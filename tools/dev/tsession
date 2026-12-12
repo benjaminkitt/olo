@@ -197,8 +197,11 @@ def synth(name, events):
     return ipc(name, {"type": "synthetic", "events": events})
 
 def mesa_egl_vendor():
-    """glvnd's vendor file for Mesa's EGL (the one whose library is Mesa's), or None."""
-    for folder in ("/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d"):
+    """glvnd's vendor file for Mesa's EGL (the one whose library is Mesa's), or None.
+
+    NixOS keeps the graphics drivers' files in /run/opengl-driver, not /usr."""
+    for folder in ("/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d",
+                   "/run/opengl-driver/share/glvnd/egl_vendor.d"):
         try:
             names = sorted(os.listdir(folder))
         except OSError:
