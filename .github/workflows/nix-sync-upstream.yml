@@ -78,18 +78,28 @@ jobs:
         if: steps.merge.outputs.changed == 'true'
         run: git push origin HEAD:main
 
-      - name: Open an issue for a conflict
-        if: steps.merge.outputs.conflict == 'true'
+      # The job's token may not push a merge that changes a workflow
+      # (upstream's .github/workflows): that, a conflict, or a flake that
+      # no longer evaluates leaves main as it was and opens an issue.
+      - name: Open an issue
+        if: steps.merge.outputs.conflict == 'true' || failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          CONFLICT: ${{ steps.merge.outputs.conflict }}
         run: |
-          title="Merging upstream conflicts"
+          title="Merging upstream needs a hand"
+          if [ "$CONFLICT" = "true" ]; then
+            why="Merging benmyles/olo's main into this fork's main conflicts."
+          else
+            why="Merging benmyles/olo's main worked, but a later step failed (see the run)."
+          fi
           if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
-            gh issue create --title "$title" --body "Merging benmyles/olo's main into this fork's main conflicts ($(git rev-parse --short upstream/main)). Resolve it locally:
+            gh issue create --title "$title" --body "$why Upstream is at $(git rev-parse --short upstream/main). Merge it locally:
 
           \`\`\`
           git fetch upstream && git merge upstream/main
           tools/nix/lfs-manifest.sh && nix flake update rust-overlay
+          nix flake check
           \`\`\`
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
