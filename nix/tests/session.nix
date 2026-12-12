@@ -109,7 +109,11 @@ pkgs.testers.runNixOSTest {
         limits = machine.succeed(f"cat /proc/{pid}/limits")
         print(limits)
         assert any(l.startswith("Max realtime priority") and l.split()[3:5] == ["70", "70"] for l in limits.splitlines()), limits
-        assert any(l.startswith("Max realtime timeout") and l.split()[3:5] == ["unlimited", "unlimited"] for l in limits.splitlines()), limits
+        # As Doctor judges it (apps/doctor/src/checks.rs, realtime): no
+        # hard limit on realtime time short of the guard's 31 s. The
+        # session lowers its own to the guard's 30 s / 31 s.
+        time_hard = next(l.split()[4] for l in limits.splitlines() if l.startswith("Max realtime timeout"))
+        assert time_hard == "unlimited" or int(time_hard) >= 31_000_000, limits
 
     with subtest("device names and dictionaries are in the session's data directories"):
         dirs = session_env("XDG_DATA_DIRS").split(":")

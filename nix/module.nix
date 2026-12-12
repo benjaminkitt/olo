@@ -167,7 +167,8 @@ in
       (lib.mkIf cfg.realtime.enable {
         # Doctor also asks for no limit on realtime time (rttime), which
         # loginLimits can't say; it is the kernel's default, and GDM's
-        # session has it (the VM test checks).
+        # session has it. The session then lowers its own to its guard's
+        # 30 s / 31 s, which Doctor accepts (the VM test checks).
         security.pam.loginLimits = [
           {
             inherit (cfg.realtime) domain;

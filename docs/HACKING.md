@@ -20136,8 +20136,10 @@ and the skills in `.claude/skills`.
   `polkit-agent-helper.socket`, is on, and `olo_system::polkit` already
   falls back to it.
 - The udev rules, the `olo-lock` PAM service, and the realtime limits
-  Doctor checks for (`rtprio` 70, `rttime` and `memlock` unlimited, for
-  `@users` by default).
+  Doctor checks for (`rtprio` 70 and `memlock` unlimited, for `@users`
+  by default). `rttime` isn't among the items NixOS's loginLimits takes;
+  with none set, GDM's session has the kernel's default, unlimited, and
+  the session lowers its own to the guard's 30 s / 31 s.
 - Device names (hwdata's pci.ids) and the hunspell dictionaries
   (`services.olo.dictionaries`) go in the system profile, where Olo finds
   them through `XDG_DATA_DIRS`. Before this, `gpus::pci_name` and the
