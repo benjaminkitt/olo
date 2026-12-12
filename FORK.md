@@ -31,9 +31,13 @@ they arise."
    module so the hook stays one line.
 3. **No new fields in upstream's types.** Not in its settings, its
    protocol, its state structs or its Cargo.toml features. Keep state in
-   the fork's module (a `thread_local!` or its own static). A change that
-   needs a setting in Preferences would touch upstream's settings, its
-   protocol and an app: ask the owner first, and prefer a fixed behaviour.
+   the fork's module (a `thread_local!` or its own static). A setting
+   the fork adds lives in the fork's own file, `~/.config/olo/fork.json`
+   (`crates/fork-settings`), never in upstream's `Settings`, and is set
+   in Olo's own UI, Preferences, not in Nix (owner, 2026-12-12: "For all
+   settings that we add to Olo specifically, they should be accessible
+   in the UI, not nix config."). Preferences writes the file itself;
+   app_server reads it again when it changes.
 4. **Upstream's documents stay upstream's.** README.md, docs/ (HACKING.md,
    AGENT-NOTES.md, the Olo Book, the journal in docs/journal) and
    CLAUDE.md, apart from the marked block at its top. Upstream's rules
@@ -89,6 +93,7 @@ and the fork's own files).
 |---|---|---|---|
 | `CLAUDE.md` (`AGENTS.md` links to it) | the very top, before `# Olo: rules for agents` | the block between `<!-- benjaminkitt/olo fork: begin -->` and `<!-- benjaminkitt/olo fork: end -->`, and a blank line | agents read this file first |
 | `crates/app_server/src/lib.rs` | after `pub use state::{AnvilState, ClientState};` | `// The fork's own (FORK.md).` and `pub mod fork;` | the fork's modules |
+| `crates/app_server/src/input_handler.rs` | `physical_key`, after the Rescue chord's `match self.rescue_chord.feed(key, pressed) { … }` | `// Fork: a window that asked for every key gets it (fork/shortcuts_inhibit.rs).` and `if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) { return self.client_key((key + 8).into(), state, time); }` | ⌘Space and other chords reach a remote desktop |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_begin`, after `self.stop_glide();` | `if crate::fork::workspace_swipe::begin(evt.fingers()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | three-finger workspace swipe |
@@ -103,11 +108,42 @@ Each `if` is written over three lines, as rustfmt lays it out.
   the LFS manifest, and nix/README.md, which says how they work)
 - `tools/nix/lfs-manifest.sh`
 - `.github/workflows/nix-sync-upstream.yml`
-- `crates/app_server/src/fork/` (`mod.rs`, `workspace_swipe.rs`)
+- `crates/app_server/src/fork/` (`mod.rs`, `workspace_swipe.rs`,
+  `shortcuts_inhibit.rs`, `shortcuts_inhibit_tests.rs`)
+- `crates/fork-settings/` (the fork's settings file; a workspace member
+  through upstream's `crates/*` glob, so no upstream manifest changes)
 
 ## Change log
 
 Newest first.
+
+### 2026-12-12: a window that asks for every key gets ⌘Space
+
+The owner asked for ⌘Space to pass through to a remote-desktop client
+running in Olo (2026-12-12): it opened Olo's palette instead of reaching
+the remote computer. Remote-desktop and VM viewers ask for every key with
+`zwp_keyboard_shortcuts_inhibit_v1`, and Olo grants it, but upstream only
+checks the grant for the window under the pointer and only before its
+own shortcut table. ⌘ chords go through the keymap first and never see
+it, so the window got a remapped Ctrl and no Space.
+
+Now, when the window with keyboard focus holds an active inhibitor, Olo
+is not locked and Rescue isn't showing, every key goes straight to that
+window as the hardware sent it: no command-key mapping, no palette, no
+shortcuts. A key pressed while it held the grant is still sent on
+release if the grant has gone. The Rescue chord, the lock screen and a
+window drag still come first, so a person can always get out.
+
+- Code: `crates/app_server/src/fork/shortcuts_inhibit.rs`; a hook in
+  `input_handler.rs` `physical_key` after the Rescue chord.
+- Tests: `fork::shortcuts_inhibit::tests::command_space_is_olos_until_the_window_asks_for_every_key`
+  runs a real Wayland client: before it asks, ⌘Space is Olo's; while
+  it holds the inhibitor it gets Super and Space pressed and released;
+  after it lets go, Olo's again. Without the hook the window got only
+  `[(97, true), (97, false)]` (the remapped Ctrl).
+- Conflicts: if upstream reorders `physical_key`, keep the hook right
+  after the Rescue chord. If upstream starts honouring inhibitors for
+  the focused window itself, drop this module.
 
 ### 2026-12-12: the next login after a switch starts the new Olo
 

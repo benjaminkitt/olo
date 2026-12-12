@@ -270,6 +270,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 return KeyAction::None;
             }
         }
+        // Fork: a window that asked for every key gets it (fork/shortcuts_inhibit.rs).
+        if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) {
+            return self.client_key((key + 8).into(), state, time);
+        }
         if self.media_key(key, pressed) {
             return KeyAction::None;
         }

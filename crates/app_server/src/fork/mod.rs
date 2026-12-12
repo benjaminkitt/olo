@@ -3,4 +3,5 @@
 //! possible. What each module does, and where it hooks into upstream's
 //! code, is in FORK.md at the repository's root.
 
+pub mod shortcuts_inhibit;
 pub mod workspace_swipe;
