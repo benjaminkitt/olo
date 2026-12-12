@@ -408,13 +408,26 @@ pub fn set_identity(name: &str, icon: &str) {
     let _ = IDENTITY.set((name.into(), icon.into()));
 }
 
+/// The cookie file's bytes, if there is one.
+fn read_cookie() -> Option<Vec<u8>> {
+    pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok())
+}
+
+/// The cookie to show the sound server, as olo_system::audio does. No
+/// cookie file (a new account, a sandbox): one of zeros, the length the
+/// protocol wants. PipeWire doesn't check what's in it, but turns away an
+/// empty one ("AUTH ... Invalid argument"), and with it the start-up sound
+/// and every sound a preview plays.
+fn cookie(read: Option<Vec<u8>>) -> Vec<u8> {
+    read.filter(|c| c.len() == 256).unwrap_or_else(|| vec![0; 256])
+}
+
 fn connect() -> Result<(UnixStream, u16), String> {
     let path = pulseaudio::socket_path_from_env().ok_or("No sound server is running.")?;
     let sock = UnixStream::connect(path).map_err(|_| "The sound server can't be reached.".to_string())?;
     let mut r = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
     let mut w = sock;
-    let cookie = pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
-    let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie };
+    let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: cookie(read_cookie()) };
     let err = |e: protocol::ProtocolError| e.to_string();
     protocol::write_command_message(&mut w, 0, &protocol::Command::Auth(auth), protocol::MAX_VERSION).map_err(err)?;
     let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut r, protocol::MAX_VERSION).map_err(err)?;
@@ -902,5 +915,17 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         let _ = self.sock.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cookie;
+
+    #[test]
+    fn no_cookie_file_is_a_cookie_of_zeros() {
+        assert_eq!(cookie(None), vec![0; 256]);
+        assert_eq!(cookie(Some(Vec::new())), vec![0; 256]);
+        assert_eq!(cookie(Some(vec![7; 256])), vec![7; 256]);
     }
 }
