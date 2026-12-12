@@ -98,7 +98,11 @@ pkgs.testers.runNixOSTest {
         machine.succeed("test -S /run/polkit/agent-helper.socket")
 
     with subtest("Olo's portal is installed where xdg-desktop-portal reads"):
-        machine.succeed("grep -rl org.freedesktop.impl.portal.desktop.olo /run/current-system/sw/share/xdg-desktop-portal/portals/")
+        # By name: the profile's portal files are symlinks, which grep -r
+        # passes over.
+        portals = "/run/current-system/sw/share/xdg-desktop-portal/portals"
+        machine.succeed(f"grep -qx DBusName=org.freedesktop.impl.portal.desktop.olo {portals}/olo.portal")
+        machine.succeed(f"grep -qx 'Interfaces=org.freedesktop.impl.portal.Secret;' {portals}/olo-secrets.portal")
 
     with subtest("the realtime limits Olo Doctor asks for are the session's"):
         pid = machine.succeed("pgrep -u alice -x olo-session | head -1").strip()
