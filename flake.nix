@@ -3,8 +3,8 @@
 
   # The fork's own flake (benjaminkitt/olo): Olo built from this tree, and
   # a NixOS module that makes it a session beside, or instead of, any
-  # other desktop. README.md ("Installing on NixOS") says how to use it;
-  # docs/HACKING.md ("NixOS") how it works.
+  # other desktop. nix/README.md says how to use it and how it works;
+  # FORK.md is the fork's rules and the log of its changes.
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";

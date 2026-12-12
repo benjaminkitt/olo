@@ -1,7 +1,7 @@
 name: Merge upstream (benmyles/olo)
 
-# The fork (benjaminkitt/olo) is upstream plus its NixOS support. Every
-# day this merges upstream's main into the fork's, brings the Nix build's
+# The fork (benjaminkitt/olo) is upstream plus the changes FORK.md lists.
+# Every day this merges upstream's main into the fork's, brings the Nix build's
 # list of LFS files (nix/lfs.json) and its Rust toolchain up to date with
 # it, checks that the flake still evaluates, and pushes. A merge that
 # conflicts is not forced: it opens an issue, and the fork stays as it
@@ -86,6 +86,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CONFLICT: ${{ steps.merge.outputs.conflict }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # REST, not `gh issue create`: GraphQL's createIssue refused the
+        # job's token even with issues: write (2026-12-12).
         run: |
           title="Merging upstream needs a hand"
           if [ "$CONFLICT" = "true" ]; then
@@ -93,8 +96,11 @@ jobs:
           else
             why="Merging benmyles/olo's main worked, but a later step failed (see the run)."
           fi
-          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
-            gh issue create --title "$title" --body "$why Upstream is at $(git rev-parse --short upstream/main). Merge it locally:
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq "[.[] | select(.title == \"$title\")] | length")
+          if [ "$open" = "0" ]; then
+            body="$why Upstream is at $(git rev-parse --short upstream/main).
+
+          Merge it locally as FORK.md says (\"When upstream conflicts\"); its table lists every line the fork adds to upstream's files:
 
           \`\`\`
           git fetch upstream && git merge upstream/main
@@ -102,5 +108,6 @@ jobs:
           nix flake check
           \`\`\`
 
-          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          Run: $RUN"
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq .html_url
           fi

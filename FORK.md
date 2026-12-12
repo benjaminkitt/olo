@@ -1,0 +1,138 @@
+# This fork: benjaminkitt/olo
+
+benjaminkitt/olo is a fork of [benmyles/olo](https://github.com/benmyles/olo).
+It adds what its owner wants and upstream doesn't have: a Nix flake and a
+NixOS module ([nix/README.md](nix/README.md)), and changes to how Olo
+behaves on the owner's computers. Upstream is merged in every day
+(`.github/workflows/nix-sync-upstream.yml`), so the fork's changes have
+to survive upstream's. This file is the fork's rules and the log of every
+change it makes; read it before changing anything, and keep it current.
+
+## The rules
+
+The owner's words (benjaminkitt, 2026-12-12): "make updates to the fork
+such that they sit apart from upstream code as much as possible, with
+the smallest possible intersection. I don't want to upstream every
+change I make; this is a hobby project for the maintainer, and I don't
+want to overwhelm them. Keep a log in the repo of all the changes we've
+made, which future agents can use to resolve upstream conflicts when
+they arise."
+
+1. **The fork's code goes in files upstream doesn't have.** In Rust, a
+   `fork` module in the crate that needs it (`crates/app_server/src/fork/`),
+   one file per change. For Nix, `flake.nix` and `nix/`; scripts in
+   `tools/nix/`; workflows named `.github/workflows/nix-*.yml`. A new file
+   never conflicts.
+2. **Upstream's files get hooks, not changes.** Where upstream's code has
+   to call the fork's, add the fewest lines that can: a call at the top
+   of a function or match arm that returns early when the fork has
+   handled it, and one `pub mod fork;` per crate. Don't move, reformat or
+   edit upstream's lines around a hook, and keep the logic in the fork's
+   module so the hook stays one line.
+3. **No new fields in upstream's types.** Not in its settings, its
+   protocol, its state structs or its Cargo.toml features. Keep state in
+   the fork's module (a `thread_local!` or its own static). A change that
+   needs a setting in Preferences would touch upstream's settings, its
+   protocol and an app: ask the owner first, and prefer a fixed behaviour.
+4. **Upstream's documents stay upstream's.** README.md, docs/ (HACKING.md,
+   AGENT-NOTES.md, the Olo Book, the journal in docs/journal) and
+   CLAUDE.md, apart from the marked block at its top. Upstream's rules
+   say to write what you learned in HACKING.md or AGENT-NOTES.md and to
+   journal visible changes: in this fork, write it here (or in
+   nix/README.md for the Nix side) and in the fork module's doc comment.
+5. **No pull requests to benmyles/olo** unless the owner asks for one, for
+   that change. It is a hobby project for its maintainer. Three were
+   opened and merged before this rule (below, "Upstreamed").
+6. **Log every change below, in the same commit:** what it does and why,
+   in the owner's words with the date; its files; and every line it adds
+   to an upstream file, in "Where the fork touches upstream's files".
+   That table is what a merge needs when upstream moves the code a hook
+   sits in.
+7. Otherwise upstream's CLAUDE.md holds: its testing, its measuring, its
+   "Writing in Olo" rules for commit messages and documents.
+
+The fork's work is on `main` (the local clone may call its branch
+`nixos`; it pushes to `origin main`). `upstream` is benmyles/olo.
+
+## When upstream conflicts
+
+The daily workflow merges upstream's main. On a conflict, or when the
+merged flake no longer evaluates, it pushes nothing and opens an issue,
+"Merging upstream needs a hand". It doesn't compile Olo, so a hook that
+upstream's change broke without a textual conflict shows up later, when
+Olo is built (`nix flake check`, or a system rebuild that uses the
+flake). In either case:
+
+1. `git fetch upstream && git merge upstream/main`.
+2. For each conflicted upstream file, take upstream's version
+   (`git checkout --theirs FILE`), then put back the fork's lines listed
+   for it in the table below. Find the place by the function or the line
+   the table names: upstream may have moved it. If upstream's change
+   means a hook no longer fits, change the fork's module to fit
+   upstream's code, not the other way round.
+3. If upstream now does what a fork change did (its own version of the
+   feature, or a pull request of ours that it merged), drop the fork's
+   change, and say so in its log entry.
+4. `tools/nix/lfs-manifest.sh` (upstream's LFS files), and
+   `nix flake update rust-overlay` if rust-toolchain.toml changed.
+5. Test: each fork module's tests (`cargo test -p app_server --lib fork::`)
+   and `nix flake check`, which builds Olo and runs the NixOS VM test.
+6. Commit the merge, add a log entry for it, push, and close the issue.
+
+## Where the fork touches upstream's files
+
+Every line the fork adds to a file upstream has. Nothing else in
+upstream's files differs (`git diff upstream/main` lists exactly these
+and the fork's own files).
+
+| File | Where | The fork's lines | For |
+|---|---|---|---|
+| `CLAUDE.md` (`AGENTS.md` links to it) | the very top, before `# Olo: rules for agents` | the block between `<!-- benjaminkitt/olo fork: begin -->` and `<!-- benjaminkitt/olo fork: end -->`, and a blank line | agents read this file first |
+
+## The fork's own files
+
+- `FORK.md` (this file)
+- `flake.nix`, `flake.lock`, `nix/` (the package, the module, the VM test,
+  the LFS manifest, and nix/README.md, which says how they work)
+- `tools/nix/lfs-manifest.sh`
+- `.github/workflows/nix-sync-upstream.yml`
+
+## Change log
+
+Newest first.
+
+### 2026-12-12: the fork's rules, and its documents out of upstream's
+
+The NixOS documents moved from README.md, docs/HACKING.md and
+docs/AGENT-NOTES.md to `nix/README.md`, so those three are upstream's
+again. This file and the block at the top of CLAUDE.md were added. The
+sync workflow's issue points here, and is opened through the REST API:
+`gh issue create` (GraphQL) was refused the job's token even with
+`issues: write`, so the conflict on 2026-12-12 opened nothing (run
+48995440260). Issues had also been off in the fork; they are on now.
+
+### 2026-12-12: merged upstream at affda2be
+
+Upstream merged our three pull requests (below) in its own form.
+`crates/preview/src/audio.rs` and `tools/dev/tsession` conflicted with
+the fork's earlier versions of the same fixes and were taken as
+upstream's, which retires the fork's commits 457e2f44 (tsession and
+Mesa's EGL vendor file) and 5171c858 (a cookie of zeros for the sound
+server).
+
+### 2026-12-11: Olo built with Nix, and a NixOS module
+
+The flake, the package, the module, the VM test, the LFS manifest and
+the daily sync (commits df6f8019, 7f63dce7, 494c8e6a, 8c47afc7,
+c8aac7f4). How they work is in nix/README.md. They touch no upstream
+file.
+
+### Upstreamed
+
+Merged into benmyles/olo on 2026-12-12, so no longer the fork's:
+
+- #35: dictionaries and PCI names are found in every XDG data directory
+  (`crates/kit-base/src/spell.rs`, `crates/system/src/gpus.rs`).
+- #36: tsession finds Mesa's EGL vendor file on NixOS.
+- #37: the sound server is shown a cookie of zeros when there is no
+  cookie file (`crates/preview/src/audio.rs`).

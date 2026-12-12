@@ -4863,29 +4863,6 @@ Pro 14" (M1 Pro, 2021: J314s)". What met an agent working on it:
   and compares it with the files in the current checkout. A binary
   reused from another checkout may compare the two checkouts' icons.
 
-## Building Olo with Nix (2026-12-11)
-
-- nixpkgs' `buildRustPackage` wraps cargo in cargo-auditable by default.
-  On this workspace it panics in a build script with `cargo metadata
-  failure: ... package app_server ... does not have feature input`: it
-  runs `cargo metadata` with each crate's features, and the nested
-  smithay workspace's `dep:`-only optional dependencies don't resolve
-  that way. `nix/package.nix` sets `auditable = false`.
-- `builtins.readFile` of an LFS file in a checkout with the real
-  contents fails with "cannot be represented as a Nix string", so the
-  flake can't read pointers from the tree. It reads `nix/lfs.json`
-  instead.
-- `OLO_RELEASE_TAG` or `OLO_RELEASE_VERSION` at build time make
-  olo-armadad bring hosts up to "this release". Leave both unset for
-  builds that aren't releases.
-- In a NixOS VM test, GDM falls back to its greeter when the Olo session
-  ends at once, and `wait_for_unit`-style checks can pass before that
-  happens. Assert the session is still the seat's active one some
-  seconds later, and look at the screenshot.
-- `nix build` of a path expression copies the whole working tree,
-  LFS contents included (about 2 GB). `nix/source.nix` keeps the copy to
-  what the build reads.
-
 ## Working with the repository
 
 - **A shell script isn't edited while it runs.** bash reads a script

@@ -1,3 +1,12 @@
+<!-- benjaminkitt/olo fork: begin -->
+> **This is benjaminkitt/olo, a fork of benmyles/olo.** Before changing
+> anything, read [FORK.md](FORK.md): the fork's changes go in files of
+> their own, upstream's files get one-line hooks at most, every change is
+> logged there, and nothing goes to upstream as a pull request unless the
+> owner asks. Where the rules below say to write in HACKING.md,
+> AGENT-NOTES.md or the journal, the fork writes in FORK.md instead.
+<!-- benjaminkitt/olo fork: end -->
+
 # Olo: rules for agents
 
 Read [docs/HACKING.md](docs/HACKING.md) before changing anything. It is the

@@ -55,29 +55,6 @@ In the terminal, the Installer has these options:
 
 With no login screen installed at all, Olo’s own is chosen for you.
 
-### Installing on NixOS
-
-This repository’s flake builds Olo from source, and its NixOS module adds **Olo Desktop** to the login screen’s session list beside GNOME or any other desktop. Add it to your system’s flake:
-
-```nix
-{
-  inputs.olo.url = "github:benjaminkitt/olo";
-  inputs.olo.inputs.nixpkgs.follows = "nixpkgs";
-
-  outputs = { nixpkgs, olo, ... }: {
-    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
-      modules = [
-        ./configuration.nix
-        olo.nixosModules.default
-        { services.olo.enable = true; }
-      ];
-    };
-  };
-}
-```
-
-Rebuild, then choose **Olo Desktop** at the login screen; `services.olo.defaultSession = true;` makes it the session the login screen starts. It is for `x86_64` NixOS 26.05 and tested with GDM. Nix builds Olo from this flake, so Deskbar offers no upgrades: `nix flake update olo` and a rebuild bring a new one. The module’s options and what it changes are in [NixOS](docs/HACKING.md#nixos-flakenix-nix).
-
 ### Download Olo Agent Armada (Standalone Linux AppImage)
 
 You don’t need Olo Desktop to run **Olo Agent Armada**. Download the standalone Linux Wayland AppImage, with bundled fonts, icons, `libghostty-vt`, and native `op` CLI integration (Olo Passwords or 1Password):
