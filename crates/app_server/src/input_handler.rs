@@ -910,17 +910,26 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     fn on_gesture_swipe_begin<B: InputBackend>(&mut self, evt: B::GestureSwipeBeginEvent) {
         self.stop_glide();
+        if crate::fork::workspace_swipe::begin(evt.fingers()) {
+            return;
+        }
         let serial = SCOUNTER.next_serial();
         let pointer = self.pointer.clone();
         pointer.gesture_swipe_begin(self, &GestureSwipeBeginEvent { serial, time: evt.time(), fingers: evt.fingers() });
     }
 
     fn on_gesture_swipe_update<B: InputBackend>(&mut self, evt: B::GestureSwipeUpdateEvent) {
+        if crate::fork::workspace_swipe::update(evt.delta()) {
+            return;
+        }
         let pointer = self.pointer.clone();
         pointer.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time: evt.time(), delta: evt.delta() });
     }
 
     fn on_gesture_swipe_end<B: InputBackend>(&mut self, evt: B::GestureSwipeEndEvent) {
+        if crate::fork::workspace_swipe::end(self, evt.cancelled()) {
+            return;
+        }
         let serial = SCOUNTER.next_serial();
         let pointer = self.pointer.clone();
         pointer.gesture_swipe_end(self, &GestureSwipeEndEvent { serial, time: evt.time(), cancelled: evt.cancelled() });
@@ -2039,6 +2048,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             S::ButtonOn { button, pressed, .. } => self.synthetic_input_inner(S::Button { button, pressed }),
             // A whole swipe, as a touchpad's would come.
             S::Swipe { fingers, dx, dy } => {
+                if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) {
+                    return;
+                }
                 pointer.gesture_swipe_begin(self, &GestureSwipeBeginEvent { serial, time, fingers });
                 pointer.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time, delta: (dx, dy).into() });
                 pointer.gesture_swipe_end(self, &GestureSwipeEndEvent { serial: SCOUNTER.next_serial(), time, cancelled: false });

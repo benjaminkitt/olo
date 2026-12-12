@@ -87,6 +87,9 @@ pub mod zoom;
 
 pub use state::{AnvilState, ClientState};
 
+// The fork's own (FORK.md).
+pub mod fork;
+
 /// Keep an inherited fd from leaking into the programs we start.
 pub fn set_cloexec(fd: i32) {
     // SAFETY: plain fcntl on an fd we own.

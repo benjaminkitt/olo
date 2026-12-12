@@ -88,6 +88,13 @@ and the fork's own files).
 | File | Where | The fork's lines | For |
 |---|---|---|---|
 | `CLAUDE.md` (`AGENTS.md` links to it) | the very top, before `# Olo: rules for agents` | the block between `<!-- benjaminkitt/olo fork: begin -->` and `<!-- benjaminkitt/olo fork: end -->`, and a blank line | agents read this file first |
+| `crates/app_server/src/lib.rs` | after `pub use state::{AnvilState, ClientState};` | `// The fork's own (FORK.md).` and `pub mod fork;` | the fork's modules |
+| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_begin`, after `self.stop_glide();` | `if crate::fork::workspace_swipe::begin(evt.fingers()) { return; }` | three-finger workspace swipe |
+| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | three-finger workspace swipe |
+| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | three-finger workspace swipe |
+| `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | three-finger workspace swipe |
+
+Each `if` is written over three lines, as rustfmt lays it out.
 
 ## The fork's own files
 
@@ -96,10 +103,40 @@ and the fork's own files).
   the LFS manifest, and nix/README.md, which says how they work)
 - `tools/nix/lfs-manifest.sh`
 - `.github/workflows/nix-sync-upstream.yml`
+- `crates/app_server/src/fork/` (`mod.rs`, `workspace_swipe.rs`)
 
 ## Change log
 
 Newest first.
+
+### 2026-12-12: three fingers swiped sideways change workspaces
+
+The owner asked for a Mac's workspace swipe, with three fingers
+("Add it, three fingers.", 2026-12-12). Upstream gives every swipe of
+three or more fingers to the window under the pointer, as the mouse's
+Back and Forward buttons, and has no gesture for workspaces.
+
+Now a three-finger swipe sideways changes the workspace on the display
+under the pointer: fingers moving left show the next workspace, right
+the previous one, without wrapping round, as the Next and Previous
+Workspace shortcuts do. A swipe counts when it travels 80 points across
+and at least twice as far across as down, the kit's own rule for Back
+and Forward. The window never sees a three-finger swipe. Four or more
+fingers still go to the window as Back and Forward. There is no setting.
+
+- Code: `crates/app_server/src/fork/workspace_swipe.rs`; hooks: one in
+  `lib.rs`, four in `input_handler.rs` (table above).
+- Tests: `cargo test -p app_server --lib fork::` (five: which swipes
+  count, the steps' ends, and that a swipe is kept from begin to end);
+  checked headless (`tsession`, two 1280x800 displays): three fingers
+  left stepped 0, 1, 2, 3 and stopped at 3; right stepped back to 0 and
+  stopped; four fingers, a 50 point swipe and a steep one changed
+  nothing; with the pointer on the second display only that display's
+  workspace changed.
+- Conflicts: upstream rewriting its gesture handlers moves the hooks. If
+  upstream adds a workspace gesture of its own, drop this one. With
+  three-finger drag on (Preferences, Touchpad: `three_finger_drag` 3),
+  libinput turns three fingers' motion into a drag and no swipe arrives.
 
 ### 2026-12-12: the fork's rules, and its documents out of upstream's
 
