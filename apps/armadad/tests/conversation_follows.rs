@@ -10,6 +10,9 @@
 //! followed where its harness says both halves of it, and every other fork is asked; and
 //! the `SessionEnd` it says at a stop is refused without a warning in the daemon's log.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -20,7 +23,7 @@ use serde_json::{Value, json};
 
 struct Daemon {
     child: Child,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     sock: PathBuf,
     work: PathBuf,
     project: PathBuf,
@@ -33,7 +36,6 @@ impl Drop for Daemon {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -76,12 +78,7 @@ done
 impl Daemon {
     fn start() -> Daemon {
         use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        // (A short folder of its own: a run's sockets are made under `rt/olo-armada`, whose
-        // path ARMADA-HOST-19 bounds at 59 bytes.)
-        let mut random = [0u8; 6];
-        std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").unwrap(), &mut random).unwrap();
-        let dir = PathBuf::from(format!("/var/tmp/olo-cf-{}", random.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("conversation");
         let home = dir.join("home");
         let (state, runtime, bin, work) = (home.join(".local/state/olo-armada"), dir.join("rt"), home.join(".local/bin"), dir.join("work"));
         for d in [&state, &runtime, &bin, &work, &dir.join("fake/do")] {
@@ -260,7 +257,7 @@ impl Daemon {
     }
 
     fn use_conversation(&self, id: Option<&str>) -> AgentView {
-        let Some(ResponseData::Agent(a)) = self.ok(Request::SessionUse { tree_id: "t".into(), handle: "a".into(), conversation_id: id.map(str::to_owned) }).data else { panic!("no agent") };
+        let Some(ResponseData::Agent(a)) = self.ok(Request::SessionUse { tree_id: "t".into(), handle: "a".into(), conversation_id: id.map(str::to_owned), conversation_cli: None }).data else { panic!("no agent") };
         a
     }
 }
@@ -343,7 +340,7 @@ fn an_unproven_change_is_a_persons_to_choose_in_one_step() {
     let listed: Vec<(&str, bool, bool, Option<&str>)> = listed.iter().map(|c| (c.id.as_str(), c.current, c.reported, c.first_words.as_deref())).collect();
     assert_eq!(listed, [("c0ffee00-0000-4000-8000-000000000001", true, false, Some("plum")), ("f0f00000-0000-4000-8000-000000000002", false, true, Some("fig"))]);
     // (Never chosen under a running harness, which goes on writing the one it is in.)
-    let running = d.ask(Request::SessionUse { tree_id: "t".into(), handle: "a".into(), conversation_id: Some("f0f00000-0000-4000-8000-000000000002".into()) }).unwrap();
+    let running = d.ask(Request::SessionUse { tree_id: "t".into(), handle: "a".into(), conversation_id: Some("f0f00000-0000-4000-8000-000000000002".into()), conversation_cli: None }).unwrap();
     assert_eq!(running.error_code.as_deref(), Some("running"), "{:?}", running.error);
 
     d.stop_agent();
@@ -364,7 +361,7 @@ fn an_unproven_change_is_a_persons_to_choose_in_one_step() {
     b.parent_handle = Some("lead".into());
     b.policy.allow_token_pool = false;
     d.ok(Request::AgentUpsert { manifest: b, start_now: false });
-    let theirs = d.ask(Request::SessionUse { tree_id: "t".into(), handle: "b".into(), conversation_id: Some("c0ffee00-0000-4000-8000-000000000001".into()) }).unwrap();
+    let theirs = d.ask(Request::SessionUse { tree_id: "t".into(), handle: "b".into(), conversation_id: Some("c0ffee00-0000-4000-8000-000000000001".into()), conversation_cli: None }).unwrap();
     assert_eq!(theirs.error_code.as_deref(), Some("not_its_conversation"), "{:?}", theirs.error);
 
     // (A person chooses: the one its harness named.)

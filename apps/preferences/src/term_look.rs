@@ -27,12 +27,20 @@ fn said(size: f32) -> String {
 /// what its pop-up offers (the one set among them, where it is none of
 /// those); `of` finds the app's look in the settings.
 pub fn ui(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings) -> &mut TermLook) {
+    ui_with_text(ui, comes, sizes, of, None);
+}
+
+/// Terminal adds Font and Style above Size. Rex keeps its existing controls.
+pub fn ui_with_text(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings) -> &mut TermLook, extra: Option<fn(&mut Ui, f32)>) {
     let look = {
         let mut s = ui.s.clone();
         of(&mut s).clone()
     };
-    let divider = crate::form::divider_for(&LABELS);
+    let divider = if extra.is_some() { crate::form::divider_for(&["Font:", "Style:", "Size:", "In light:", "In dark:"]) } else { crate::form::divider_for(&LABELS) };
     ui.bbox("Text", |ui| {
+        if let Some(extra) = extra {
+            extra(ui, divider);
+        }
         let now = look.size(comes);
         let mut offered = sizes.to_vec();
         if !offered.iter().any(|s| (s - now).abs() < 0.01) {

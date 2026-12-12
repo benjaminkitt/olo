@@ -5,36 +5,40 @@ use std::sync::{Arc, Mutex};
 
 use olo_kit::{SharedString, metrics as m};
 use olo_protocol::{NightLightMode, ThemePreference};
+use olo_xdg::cursors::Theme;
 
 use crate::{Msg, form::Ui};
 
-type Themes = Arc<[olo_xdg::cursors::Theme]>;
-
-#[derive(Default)]
-pub struct State {
-    themes: Arc<Mutex<Option<Themes>>>,
+struct PointerThemes {
+    request: u64,
+    shown: Option<Arc<[Theme]>>,
 }
 
-impl State {
-    pub fn new() -> Self {
-        let mut state = Self::default();
-        state.refresh();
-        state
-    }
+static POINTER_THEMES: Mutex<PointerThemes> = Mutex::new(PointerThemes { request: 0, shown: None });
 
-    pub fn refresh(&mut self) {
-        let themes = Arc::new(Mutex::new(None));
-        self.themes = themes.clone();
-        let proxy = olo_kit::proxy();
-        std::thread::spawn(move || {
-            let found = olo_xdg::cursors::themes();
-            *themes.lock().unwrap() = Some(found.into());
+pub fn refresh_pointer_themes() {
+    drop(read_pointer_themes(olo_xdg::cursors::themes));
+}
+
+pub(crate) fn read_pointer_themes(scan: impl FnOnce() -> Vec<Theme> + Send + 'static) -> std::thread::JoinHandle<()> {
+    let request = {
+        let mut themes = POINTER_THEMES.lock().unwrap();
+        themes.request += 1;
+        themes.request
+    };
+    let proxy = olo_kit::proxy();
+    std::thread::spawn(move || {
+        let found = scan();
+        let mut themes = POINTER_THEMES.lock().unwrap();
+        if themes.request == request && themes.shown.as_deref() != Some(found.as_slice()) {
+            themes.shown = Some(found.into());
+            drop(themes);
             proxy.send(Msg::Redraw);
-        });
-    }
+        }
+    })
 }
 
-pub fn ui(ui: &mut Ui, state: &State) {
+pub fn ui(ui: &mut Ui) {
     let a = ui.s.appearance.clone();
     ui.bbox("Theme", |ui| {
         ui.row_gap(m::SPACING * 2.0, |ui| {
@@ -88,7 +92,7 @@ pub fn ui(ui: &mut Ui, state: &State) {
     ui.slider("title-size", size, 10.0..=16.0, |s| s.step(1.0).label("Window title size").value_text(format!("{size:.0} pt")), |s, v| s.tab_font_size = v);
     let chars = ui.s.tab_title_chars as f32;
     ui.slider("title-chars", chars, 20.0..=200.0, |s| s.step(10.0).label("Longest window title").value_text(format!("{chars:.0} characters")), |s, v| s.tab_title_chars = v as u32);
-    let loaded = state.themes.lock().unwrap().clone();
+    let loaded = POINTER_THEMES.lock().unwrap().shown.clone();
     let themes = loaded.as_deref().unwrap_or_default();
     let pointer = a.pointer();
     let mut choices: Vec<(String, &str)> = vec![(String::new(), "Olo")];

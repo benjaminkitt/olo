@@ -3,7 +3,7 @@ use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use olo_armada_elevation_wire::{ACCOUNT, wire};
@@ -160,57 +160,8 @@ impl Install<'_> {
         Ok((ours.dev(), ours.ino()) == (theirs.dev(), theirs.ino()))
     }
 
-    // Atomic Fedora links /usr/local to ../var/usrlocal. Check the directories
-    // we leave through a link or .. too. canonicalize() would hide them.
     fn trusted_path(&self) -> io::Result<Option<PathBuf>> {
-        let Ok(relative) = self.executable.strip_prefix(self.root) else { return Ok(None) };
-        let mut pending = relative.to_owned();
-        let mut path = self.root.to_owned();
-        let mut links = 0;
-        let root = fs::symlink_metadata(&path)?;
-        if !root.is_dir() || !self.trusts(&root) {
-            return Ok(None);
-        }
-        loop {
-            let mut parts = pending.components();
-            match parts.next() {
-                Some(Component::Normal(name)) => path.push(name),
-                Some(Component::ParentDir) if path != self.root => {
-                    path.pop();
-                    pending = parts.as_path().to_owned();
-                    continue;
-                }
-                Some(Component::CurDir) => {
-                    pending = parts.as_path().to_owned();
-                    continue;
-                }
-                _ => return Ok(None),
-            }
-            let info = fs::symlink_metadata(&path)?;
-            let rest = parts.as_path();
-            if info.is_symlink() {
-                links += 1;
-                if links > 40 || info.uid() != self.owner {
-                    return Ok(None);
-                }
-                let target = fs::read_link(&path)?;
-                path.pop();
-                pending = if target.is_absolute() {
-                    let Ok(relative) = target.strip_prefix(self.root) else { return Ok(None) };
-                    path = self.root.to_owned();
-                    relative.join(rest)
-                } else {
-                    target.join(rest)
-                };
-            } else if rest.as_os_str().is_empty() {
-                return Ok(Some(path));
-            } else {
-                if !info.is_dir() || !self.trusts(&info) {
-                    return Ok(None);
-                }
-                pending = rest.to_owned();
-            }
-        }
+        olo_armada_elevation_wire::install::trusted_path(self.root, self.executable, self.owner, false)
     }
 
     fn trusts(&self, info: &fs::Metadata) -> bool {

@@ -240,15 +240,13 @@ mod tests {
     /// is a path into its install).
     #[test]
     fn own_icons_win() {
-        let dir = std::env::temp_dir().join(format!("olo-entry-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("slack.desktop");
+        let dir = crate::test_dir::new("entry-");
+        let p = dir.path().join("slack.desktop");
         std::fs::write(&p, "[Desktop Entry]\nType=Application\nName=Slack\nIcon=/opt/slack/slack.png\nStartupWMClass=Slack\n").unwrap();
         assert_eq!(parse(&p).unwrap().icon.as_deref(), Some("slack"));
-        let q = dir.join("someapp.desktop");
+        let q = dir.path().join("someapp.desktop");
         std::fs::write(&q, "[Desktop Entry]\nType=Application\nName=Some App\nIcon=someapp\n").unwrap();
         assert_eq!(parse(&q).unwrap().icon.as_deref(), Some("someapp"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Only a command that takes files can open one.

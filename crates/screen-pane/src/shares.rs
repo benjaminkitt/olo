@@ -100,6 +100,8 @@ pub(crate) struct Shares {
     saving: bool,
     /// How wide it's laid out (its window or tab says).
     pub(crate) width: f32,
+    /// The screen pane needs its controls to fit on one line.
+    pub(crate) short: bool,
 }
 
 impl Shares {
@@ -112,7 +114,7 @@ impl Shares {
             }
         });
         let list = ListModel::new(true);
-        let mut s = Shares { screen, state: State::Asking, search, query: String::new(), list, shown: Vec::new(), saving: false, width: 600.0 };
+        let mut s = Shares { screen, state: State::Asking, search, query: String::new(), list, shown: Vec::new(), saving: false, width: 600.0, short: false };
         s.ask(cx);
         s
     }
@@ -291,6 +293,22 @@ impl View for Shares {
         .empty_text(empty_text)
         // (Share and Stop Sharing follow what's chosen.)
         .on_select(cx.listener(|_: &mut Shares, _: &(), cx| cx.invalidate()));
+        let list = div().flex_1().min_h_0().child(list);
+        let chosen = !self.list.state().selected.is_empty() && !self.saving;
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .flex_shrink_0()
+            .gap(px(m::SPACING))
+            .child(Button::new("Stop Sharing").enabled(chosen).on_click(cx.listener(|s: &mut Shares, _, cx| s.share(false, cx))))
+            .child(Button::new("Share").enabled(chosen).on_click(cx.listener(|s: &mut Shares, _, cx| s.share(true, cx))));
+
+        if self.short {
+            let controls = div().flex().items_center().justify_between().gap(px(m::SPACING)).child(div().flex_1().min_w_0().max_w(px(260.0)).child(&self.search)).child(buttons);
+            return div().size_full().flex().flex_col().gap(px(m::TIGHT)).child(controls).child(list).into_any_element();
+        }
         // How many are shared, below the list.
         let on = d.items.iter().filter(|i| d.standing(&i.id, screen.as_deref()).shared()).count();
         let summary = match &screen {
@@ -308,16 +326,6 @@ impl View for Shares {
             }));
         let summary_width = f32::from(style::text_width(summary.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
         let label = StringView::new(summary).dim(true).wrap(true);
-        let chosen = !self.list.state().selected.is_empty() && !self.saving;
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .flex_shrink_0()
-            .gap(px(m::SPACING))
-            .child(Button::new("Stop Sharing").enabled(chosen).on_click(cx.listener(|s: &mut Shares, _, cx| s.share(false, cx))))
-            .child(Button::new("Share").enabled(chosen).on_click(cx.listener(|s: &mut Shares, _, cx| s.share(true, cx))));
         let width = self.width;
         let footer_width = summary_width + button_width("Stop Sharing", false) + button_width("Share", false) + 2.0 * m::SPACING;
         let footer = if footer_width <= width {
@@ -342,7 +350,7 @@ impl View for Shares {
             let indent = olo_kit::search::list_indent(cx);
             div().flex().flex_col().gap(px(m::SPACING)).child(div().w(px(field_w)).child(&self.search)).child(div().pl(px(indent)).child(filters.max_width(width - indent)))
         };
-        div().size_full().flex().flex_col().gap(px(m::SPACING)).child(top).child(div().flex_1().min_h_0().child(list)).child(footer).into_any_element()
+        div().size_full().flex().flex_col().gap(px(m::SPACING)).child(top).child(list).child(footer).into_any_element()
     }
 }
 

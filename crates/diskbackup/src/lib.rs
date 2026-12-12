@@ -35,6 +35,10 @@
 //!
 //! The key (32 random bytes) is kept by Olo Passwords, not in the store.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub mod backup;
 pub mod chunker;
 pub mod crypto;

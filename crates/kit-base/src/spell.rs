@@ -30,46 +30,41 @@ fn language() -> String {
         .unwrap_or_else(|| "en_US".into())
 }
 
-fn dirs() -> Vec<PathBuf> {
-    dirs_in(&olo_xdg::xdg_data_dirs())
+/// Prefer an exact locale anywhere over a related language in an earlier
+/// directory. Try each pair in place so a lone .dic cannot hide a complete
+/// dictionary or pick up another installation's affix rules.
+pub fn load() -> Option<Checker> {
+    load_in(&language(), &olo_xdg::reference::directories(), &words_file())
 }
 
-/// Where dictionaries are kept under the data directories (the person's
-/// first, then `XDG_DATA_DIRS`'), and always the usual system ones: a
-/// distribution that keeps them elsewhere (NixOS, in
-/// `/run/current-system/sw/share`) names it in `XDG_DATA_DIRS`.
-fn dirs_in(data: &[PathBuf]) -> Vec<PathBuf> {
-    let mut d: Vec<PathBuf> = data.iter().flat_map(|base| ["hunspell", "myspell", "myspell/dicts"].map(|sub| base.join(sub))).collect();
-    for usual in ["/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts"].map(PathBuf::from) {
-        if !d.contains(&usual) {
-            d.push(usual);
+fn load_in(want: &str, roots: &[PathBuf], learnt_file: &std::path::Path) -> Option<Checker> {
+    let base = want.split('_').next()?;
+    let mut found = Vec::new();
+    for root in roots {
+        for sub in ["hunspell", "myspell", "myspell/dicts"] {
+            let Ok(files) = std::fs::read_dir(root.join(sub)) else { continue };
+            for file in files.flatten() {
+                let Some(name) = file.file_name().to_str().and_then(|s| s.strip_suffix(".dic")).map(str::to_owned) else { continue };
+                let rank = if name == want {
+                    0
+                } else if name.split('_').next() == Some(base) {
+                    1
+                } else if name == "en_US" {
+                    2
+                } else {
+                    continue;
+                };
+                found.push((rank, file.path(), name));
+            }
         }
     }
-    d
-}
-
-/// The dictionary for the language (exactly, else another of its
-/// language, else American English).
-pub fn load() -> Option<Checker> {
-    let want = language();
-    let base = want.split('_').next().unwrap_or("en").to_owned();
-    let found: Vec<(PathBuf, String)> = dirs()
-        .into_iter()
-        .filter_map(|d| std::fs::read_dir(&d).ok().map(|r| (d, r)))
-        .flat_map(|(d, r)| r.flatten().filter_map(move |e| Some((d.clone(), e.file_name().to_str()?.strip_suffix(".dic")?.to_owned()))))
-        .collect();
-    let pick = |f: &dyn Fn(&str) -> bool| found.iter().find(|(_, n)| f(n)).cloned();
-    let (dir, name) = pick(&|n| n == want).or_else(|| pick(&|n| n == base || n.starts_with(&format!("{base}_")))).or_else(|| pick(&|n| n == "en_US"))?;
-    let aff = std::fs::read_to_string(dir.join(format!("{name}.aff"))).ok()?;
-    let dic = std::fs::read_to_string(dir.join(format!("{name}.dic"))).ok()?;
-    let dict = match spellbook::Dictionary::new(&aff, &dic) {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::warn!(dictionary = name, "can't read the dictionary: {e}");
-            return None;
-        }
-    };
-    let learnt = std::fs::read_to_string(words_file()).unwrap_or_default().lines().map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned).collect();
+    found.sort_by_key(|(rank, ..)| *rank);
+    let (name, dict) = found.into_iter().find_map(|(_, path, name)| {
+        let aff = olo_xdg::reference::read_text(&path.with_extension("aff"), 8 * 1024 * 1024)?;
+        let dic = olo_xdg::reference::read_text(&path, 64 * 1024 * 1024)?;
+        spellbook::Dictionary::new(&aff, &dic).ok().map(|dict| (name, dict))
+    })?;
+    let learnt = std::fs::read_to_string(learnt_file).unwrap_or_default().lines().map(str::trim).filter(|w| !w.is_empty()).map(str::to_owned).collect();
     tracing::info!(dictionary = name, "spelling ready");
     Some(Checker { dict, learnt: RwLock::new(learnt), ignored: RwLock::new(HashSet::new()), language: name })
 }
@@ -238,16 +233,32 @@ mod tests {
 
     #[test]
     fn dictionaries_in_every_data_directory() {
-        // NixOS: the system's dictionaries are in its profile, which
-        // XDG_DATA_DIRS names, not in /usr/share.
-        let data = ["/home/a/.local/share", "/run/current-system/sw/share"].map(PathBuf::from);
-        let d = dirs_in(&data);
-        assert_eq!(d[0], PathBuf::from("/home/a/.local/share/hunspell"));
-        assert!(d.contains(&PathBuf::from("/run/current-system/sw/share/hunspell")));
-        // The usual places stay, whatever XDG_DATA_DIRS says, once each.
-        assert!(d.ends_with(&["/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts"].map(PathBuf::from)));
-        let usual = ["/usr/share".into()];
-        assert_eq!(dirs_in(&usual).iter().filter(|p| p.ends_with("hunspell")).count(), 1);
+        use std::fs;
+        let tmp = crate::test_dir::new("spell-");
+        let roots = ["user", "profile"].map(|p| tmp.path().join(p));
+        let home = roots[0].join("hunspell");
+        let profile = roots[1].join("myspell/dicts");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        let install = |dir: &std::path::Path, locale: &str, word: &str| {
+            fs::write(dir.join(format!("{locale}.aff")), "SET UTF-8\n").unwrap();
+            fs::write(dir.join(format!("{locale}.dic")), format!("1\n{word}\n")).unwrap();
+        };
+        install(&home, "en_US", "garden");
+        install(&home, "fr_CA", "bleuet");
+        fs::write(home.join("fr_FR.dic"), "1\nsoleil\n").unwrap();
+        install(&profile, "fr_FR", "jardin");
+        let learnt = tmp.path().join("words");
+        let french = || load_in("fr_FR", &roots, &learnt).unwrap();
+        assert!(french().check("jardin"));
+        fs::write(home.join("fr_FR.aff"), [0xff]).unwrap();
+        assert!(french().check("jardin"));
+        install(&home, "fr_FR", "soleil");
+        assert!(french().check("soleil"));
+        fs::remove_file(home.join("fr_FR.dic")).unwrap();
+        fs::remove_file(profile.join("fr_FR.dic")).unwrap();
+        assert!(load_in("fr_BE", &roots, &learnt).unwrap().check("bleuet"));
+        assert!(load_in("it_IT", &roots, &learnt).unwrap().check("garden"));
     }
 
     #[test]

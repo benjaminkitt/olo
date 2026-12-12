@@ -279,6 +279,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // mid-drag is found by this.)
         tracing::debug!(window = window.id(), app_id = window.app_id(), title = window.title(), by = %std::panic::Location::caller(), "focused, to the front");
         self.space.raise_element(window, true);
+        self.finish_launch(window);
         // What's under the pointer may have changed.
         self.repoint_soon();
         // Alerts stay over auto-tiled tiles and Focus's window (no other

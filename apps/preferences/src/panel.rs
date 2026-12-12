@@ -605,6 +605,9 @@ impl Panel {
     pub fn least_width(self) -> Option<f32> {
         match self {
             Panel::Display | Panel::Backup => Some(480.0),
+            // Doctor puts a sidebar beside these two pages. Power's
+            // device labels wrap when the page has only its old width.
+            Panel::Power | Panel::Performance => Some(900.0),
             // (Its list over the chosen theme, on a screen under the
             // smallest: a fixed 824 points, it scrolled across.)
             Panel::Themes => Some(crate::themes::LEAST_WIDTH),
@@ -661,8 +664,8 @@ impl Panel {
             // How the phone stands, then what's told of beside where
             // codes go.
             Panel::Phone => (820, 464),
-            // Power follows its two forms and their disclosures.
-            Panel::Power => (900, 200),
+            // Leave room for translated controls beside the mode descriptions.
+            Panel::Power => (1040, 200),
             Panel::ScreenSaver => (500, 400),
             // Passwords' settings, security keys beside them.
             Panel::Security => (880, 440),
@@ -834,7 +837,6 @@ impl Panel {
 pub enum State {
     None,
     Keyboard(keyboard::State),
-    Appearance(appearance::State),
     Backgrounds(workspaces::BackgroundsState),
     Display(display::State),
     Sound(sound::State),
@@ -864,7 +866,6 @@ impl State {
     pub fn new(panel: Panel, cx: &mut Cx<PanelView>) -> State {
         match panel {
             Panel::Keyboard => State::Keyboard(keyboard::State::new(cx)),
-            Panel::Appearance => State::Appearance(appearance::State::new()),
             Panel::Backgrounds => State::Backgrounds(Default::default()),
             Panel::Display => State::Display(Default::default()),
             Panel::Sound => State::Sound(sound::State::new(cx)),
@@ -957,7 +958,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             (Page::Ai(parts), _) => ai::ui_of(&mut ui, parts),
             (Page::Passwords, State::Security(st)) => security::passwords_ui(&mut ui, st),
             (Page::Whole(panel), state) => match (panel, state) {
-                (Panel::Appearance, State::Appearance(st)) => appearance::ui(&mut ui, st),
+                (Panel::Appearance, _) => appearance::ui(&mut ui),
                 (Panel::Backgrounds, State::Backgrounds(st)) => workspaces::backgrounds_ui(&mut ui, st),
                 (Panel::Display, State::Display(st)) => display::ui(&mut ui, &outputs, power, &server, st),
                 (Panel::Keyboard, State::Keyboard(st)) => keyboard::ui(&mut ui, power, &server, st),

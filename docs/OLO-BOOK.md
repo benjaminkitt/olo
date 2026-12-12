@@ -851,6 +851,18 @@ vanished.
 
 **Controls** (`olo_kit::widgets`), each a builder that's an element:
 
+For a fixed-width font picker, call `text_system().monospaced_font_names()`
+on a worker. Use `monospaced_font_styles(family)` to get the upright
+styles that fit the grid. Pass each name as an owned string so a name
+such as “Medium” stays as the font supplies it in every language.
+`catalog.select(name, legacy_weight)` returns the chosen face and a
+bold face. Among heavier styles it picks the weight closest to 300
+above the chosen weight, preferring the heavier one on a tie. If
+none is heavier, it uses the chosen face for both. Use
+`style.font(family)` to keep the exact variation
+coordinates. If the saved style is missing, `MenuField::notify_reselect(true)`
+lets the user accept the checked substitute.
+
 | BeOS | Olo | Notes |
 | --- | --- | --- |
 | `BButton` | `Button::new("OK").default(true).on_click(..)` | `.small()`, `.enabled(false)`, `.pushed(..)` |
@@ -866,7 +878,7 @@ vanished.
 | `BScrollView`, `BScrollBar` | `ScrollView::new(&handle).child(..)` | `.horizontal(true)`, `.auto_hide(true)`, `.sticky(item, height, header)` |
 | `BListView`, `BColumnListView` | `ColumnListView::new(cx, id, &model, columns, rows, cell)` | virtual; sort, type-select, drag, context menus; a title sorts only with `.on_sort(..)`, and `Column::no_sort()` for one that sorts nothing; `ListModel::sort_rows(cx, rows, \|row, column\| SortKey)` orders the app's rows by it, as people mean it, the selection following |
 | (none: a segmented control) | `SegmentedControl::new(id, [Segment::new("Sessions").mark(Mark::Terminal), Segment::new("Activity").count(n)], chosen).on_choose(..)` | two to four choices in one sunken trough, each a plate, the chosen one pushed in, in a bar or a header; `.width(w)`; tabs own a panel, this doesn't |
-| `BTabView` | `TabView::new(id, tabs, chosen).on_select(..).child(..)` | folder tabs, as `TabStrip`'s (document tabs: Terminal's, with groups led by labels in the look's `Palette::group_colors`) |
+| `BTabView` | `TabView::new(id, tabs, chosen).on_select(..).child(..)` | Use `.whole_width()` to make room for the names. Where that cannot fit, `.fit_names()` allows an ellipsis and keeps the full name in the tip and agent tree. For document tabs, see Terminal's `TabStrip`, with groups marked in the look's `Palette::group_colors`. |
 | `BMenuBar`, `BMenu`, `BPopUpMenu` | `MenuBar::of(self, cx, \|v, cx\| v.menus(cx))`, `Menu::new("File").item(label, command).key("s")`, `menu::context_menu` | commands arrive in `View::command`; titles that don't fit a narrow window go under a » at the bar's end |
 | `BAlert` | `open_alert(cx, title, icon, message, buttons, on_choose)` | the last button is Return's, the first Escape's |
 | `BFilePanel` | `file_panel::show(..)` | open, save, a folder |
@@ -905,6 +917,16 @@ An Open panel can confirm files and folders together with
 enters a folder. The confirmation button sends the selected paths to
 the caller. Use `file_panel::show_here` to open it over the window that
 asked for it.
+
+Armada’s **Change Harness or Model…** opens a sheet from the Agent menu
+or the agent’s row menu. It reads the host’s preview on a worker and
+asks the person to confirm the change. A different harness takes over
+the same agent with a fresh conversation. The old conversation and
+its transcript stay in **Advanced… ▸ Conversation**, where each row
+names the harness that can resume it. The daemon records the handover
+with the new settings and delivers it ahead of the agent’s waiting
+messages. A person or the project’s named lead can also make the change
+with `oa agent harness`. The lead can change its own harness.
 
 **What every app does the same way** (HACKING.md, "What every app
 does the same way"): one process an app (`instance::forward` first in

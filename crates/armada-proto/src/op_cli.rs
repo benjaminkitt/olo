@@ -97,7 +97,11 @@ fn op_command(op: impl AsRef<std::path::Path>) -> Command {
 }
 
 fn read_with(op: &std::path::Path, parsed: &OpRef) -> Result<String, OpError> {
-    let out = op_command(op).args(["read", &parsed.raw]).output().map_err(|e| OpError::CommandFailed(e.to_string()))?;
+    read_output(op_command(op).args(["read", &parsed.raw]).output(), parsed)
+}
+
+fn read_output(result: std::io::Result<std::process::Output>, parsed: &OpRef) -> Result<String, OpError> {
+    let out = result.map_err(|e| OpError::CommandFailed(e.to_string()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(OpError::CommandFailed(if err.is_empty() { format!("exit {}", out.status) } else { err }));
@@ -114,19 +118,23 @@ fn read_with(op: &std::path::Path, parsed: &OpRef) -> Result<String, OpError> {
 /// Accepts either `op://VAULT/ITEM/private key` (direct `op read`) or `op://VAULT/ITEM`
 /// (tries `op read "<ref>/private key"` and falls back to `op item get` JSON).
 pub fn read_ssh_private_key(raw_ref: &str) -> Result<String, OpError> {
+    read_ssh_private_key_with(raw_ref, |mut cmd| cmd.output())
+}
+
+/// The desktop runs both commands under the same sign-in deadline.
+pub fn read_ssh_private_key_with(raw_ref: &str, mut run: impl FnMut(Command) -> std::io::Result<std::process::Output>) -> Result<String, OpError> {
     let parsed = OpRef::parse(raw_ref)?;
-    if parsed.field.is_some() {
-        return read_secret(&parsed.raw);
-    }
-    // Try standard "private key" field first (matches both Olo Passwords & 1Password SSH items).
-    let with_field = format!("op://{}/{}/private key", parsed.vault, parsed.item);
-    if let Ok(key) = read_secret(&with_field)
-        && key.contains("PRIVATE KEY")
-    {
-        return Ok(key);
-    }
     let op = find_op_binary().ok_or(OpError::NotInstalled)?;
-    let out = op_command(op).args(["item", "get", &parsed.item, "--vault", &parsed.vault, "--format", "json"]).output().map_err(|e| OpError::CommandFailed(e.to_string()))?;
+    let mut cmd = op_command(&op);
+    let field = if parsed.field.is_some() { parsed.raw.clone() } else { format!("op://{}/{}/private key", parsed.vault, parsed.item) };
+    cmd.args(["read", &field]);
+    let read = read_output(run(cmd), &parsed);
+    if parsed.field.is_some() || read.as_ref().is_ok_and(|key| key.contains("PRIVATE KEY")) {
+        return read;
+    }
+    let mut cmd = op_command(op);
+    cmd.args(["item", "get", &parsed.item, "--vault", &parsed.vault, "--format", "json"]);
+    let out = run(cmd).map_err(|e| OpError::CommandFailed(e.to_string()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(OpError::CommandFailed(err));
@@ -274,6 +282,10 @@ pub fn fetch_item(item_or_ref: &str, vault: Option<&str>) -> Result<ImportedOpIt
 }
 
 #[cfg(test)]
+#[path = "../tests/scratch/mod.rs"]
+mod scratch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -295,22 +307,7 @@ mod tests {
 
     #[test]
     fn resolves_ssh_key_and_vault_items_through_op_command() {
-        // Test with a tiny fake `op` script in /var/tmp covering `op read`, `op item list`, and `op item get`.
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-op-test-{}", crate::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // (Removed as the test ends, a failing one's too, but where OLO_KEEP_TEST_DIRS=1
-        // keeps a failed one's.)
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") {
-                    eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.0.display());
-                    return;
-                }
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _gone = Gone(dir.clone());
+        let dir = super::scratch::TestDir::make("olo-op-", "", usize::MAX, None);
         let fake_op = dir.join("op");
         std::fs::write(
             &fake_op,

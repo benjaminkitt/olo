@@ -144,7 +144,7 @@ impl Shared {
     }
 
     /// The pool turned off whole, or on again, from the next request:
-    /// what `routes` goes by. (Kept across restarts by whoever sets it:
+    /// what `route` goes by. (Kept across restarts by whoever sets it:
     /// `clients::set_off`.)
     pub fn set_off(&self, off: bool) {
         self.off.store(off, std::sync::atomic::Ordering::SeqCst);

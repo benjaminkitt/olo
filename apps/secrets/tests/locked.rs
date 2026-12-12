@@ -16,9 +16,12 @@
 //! 5. The next login, with the key PAM gives for that password, opens it
 //!    without asking.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
@@ -106,8 +109,8 @@ impl Notifications {
 #[ignore = "live: secrets, a private bus daemon"]
 #[test]
 fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-secrets-locked-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = test_dir::new("bus-");
+    let dir = folder.path().to_owned();
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::create_dir_all(dir.join("data/keyrings")).unwrap();
     std::fs::write(dir.join("data/keyrings/login.keyring"), include_bytes!("data/gnome-login.keyring")).unwrap();
@@ -120,8 +123,7 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
     )
     .unwrap();
     // (No bus to run on: said, never passed by; skipped only where that's
-    // asked for, and said so. Astra's second review, 2026-11-28, #49. Its
-    // folder goes either way: one was left in /var/tmp at each run.)
+    // asked for, and said so. Astra's second review, 2026-11-28, #49.)
     let mut daemon = match Command::new("dbus-daemon").arg(format!("--config-file={}", dir.join("bus.conf").display())).arg("--nofork").stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         Ok(d) => d,
         Err(e) => {
@@ -130,7 +132,6 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
             // the suite runs. It used to fail the suite here, which made a
             // missing tool look like a broken Olo.)
             eprintln!("skipped: no dbus-daemon to run a private bus on ({e}; TODO #41)");
-            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
     };
@@ -255,5 +256,4 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
     drop(prompter);
     let _ = daemon.kill();
     let _ = daemon.wait();
-    std::fs::remove_dir_all(&dir).unwrap();
 }

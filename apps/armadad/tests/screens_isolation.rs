@@ -12,6 +12,9 @@
 //!    create/stop/paste-secret with a plain-words message naming the installed build, and
 //!    withholding the stale desktop `bin` from agents' `PATH`).
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -29,14 +32,13 @@ const HANG_GUARD: Duration = Duration::from_secs(60);
 
 #[test]
 fn guarded_fill_distinguishes_no_daemon_from_a_lost_reply() {
-    let dir = std::env::temp_dir().join(format!("fill-reply-{}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let dir = test_dir::TestDir::within("fill-reply", 107 - "/d.sock".len());
     let sock = dir.join("d.sock");
     let fill = || {
         Command::new(env!("CARGO_BIN_EXE_oa"))
             .args(["screen", "fill", "garden", "test-item", "--window", "1", "--name", "Password", "--json"])
             .env_clear()
-            .env("HOME", &dir)
+            .env("HOME", &*dir)
             .env("OLO_ARMADA_SOCK", &sock)
             .output()
             .unwrap()
@@ -69,7 +71,6 @@ fn guarded_fill_distinguishes_no_daemon_from_a_lost_reply() {
     daemon.join().unwrap();
     assert_eq!(lost.status.code(), Some(3));
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&lost.stdout).unwrap(), serde_json::json!({"confirmed":null,"reason":"delivery_unknown"}));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A child `olo-session` stand-in (`sleep 600` invoked through a symlink named `olo-session`
@@ -121,7 +122,7 @@ impl Drop for FakeSession {
 
 struct ScratchDaemon {
     child: Child,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     home: PathBuf,
     runtime: PathBuf,
     sock: PathBuf,
@@ -131,21 +132,12 @@ impl Drop for ScratchDaemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl ScratchDaemon {
     fn start(tag: &str, install_desktop: impl FnOnce(&Path)) -> Self {
-        let dir = {
-            let candidate = std::env::temp_dir().join(format!("si-{}-{tag}", std::process::id()));
-            if candidate.join("s/run/e/0123456789abcdef/d.sock").as_os_str().len() <= 107 {
-                candidate
-            } else {
-                PathBuf::from(format!("/var/tmp/si-{}-{tag}", std::process::id()))
-            }
-        };
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(tag);
         let home = dir.join("h");
         let state = dir.join("s");
         let runtime = dir.join("rt");

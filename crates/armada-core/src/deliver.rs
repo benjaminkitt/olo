@@ -315,6 +315,7 @@ pub fn sender_line(item: &InboxItem) -> String {
         InboxKind::PressUnanswered => format!("{}: a person's press on your pin waits for your answer; id {id}]", olo_armada_proto::OPENS_ARMADA),
         InboxKind::AgentScreenStalled => format!("{}: an agent of yours holds messages on a screen it can't read; id {id}]", olo_armada_proto::OPENS_ARMADA),
         InboxKind::Elevation => format!("{}: your sudo elevation changed; id {id}]", olo_armada_proto::OPENS_ARMADA),
+        InboxKind::HarnessHandover => format!("{OPENS_PERSON}{from}{place}, through Olo Agent Armada: harness handover; id {id}]"),
         InboxKind::Message | InboxKind::Unknown => format!("{OPENS_PERSON}{from}{place}, through Olo Agent Armada; id {id}]"),
     }
 }
@@ -420,7 +421,7 @@ pub fn given_as_command(item: &InboxItem, cli: olo_armada_proto::CliKind) -> boo
 /// Whether `item` is a person's own message: sent by them (the app, their `oa send`),
 /// not a reminder, a nudge, nor a person's words an agent passes on.
 fn persons_message(item: &InboxItem) -> bool {
-    item.kind == InboxKind::Message && matches!(item.envelope, MessageEnvelope::Human { .. })
+    matches!(item.kind, InboxKind::Message | InboxKind::HarnessHandover) && matches!(item.envelope, MessageEnvelope::Human { .. })
 }
 
 /// Whether `item`, given, begins a turn for its agent as a prompt does: a message, a reminder
@@ -912,12 +913,16 @@ impl ArmadaEngine {
         use olo_armada_proto::KeptBecause;
         let (tree, handle) = (stored.manifest.tree_id.as_str(), stored.manifest.handle.as_str());
         let head = self.db.list_undelivered_inbox(tree, handle).ok()?.into_iter().find(|item| of(item))?;
+        let max = if hooked { HOOK_CONTEXT_MAX } else { TYPED_MAX };
         let (why, reason) = if head.kind == InboxKind::Unknown {
             (KeptBecause::UnknownKind, "it is of a kind this build of the daemon doesn't know".to_owned())
-        } else if hooked && !given_as_command(&head, stored.manifest.cli) && units(&entry_text(&head)) > HOOK_CONTEXT_MAX {
+        } else if (hooked || head.kind == InboxKind::HarnessHandover) && !given_as_command(&head, stored.manifest.cli) && units(&entry_text(&head)) > max {
             match super::files::write_message(self, &stored.agent_id, &head.id, &entry_text(&head)) {
                 Ok(_) => return None,
-                Err(e) => (KeptBecause::TextNotKept, format!("its whole text, too long for its hooks to carry, couldn't be put in its folder: {e}")),
+                Err(e) => {
+                    let road = if hooked { "its hooks" } else { "its typed road" };
+                    (KeptBecause::TextNotKept, format!("its whole text, too long for {road} to carry, couldn't be put in its folder: {e}"))
+                }
             }
         } else {
             return None;
@@ -1034,7 +1039,7 @@ impl ArmadaEngine {
         // nudge given is said now, by whichever road. A reminder is the daemon's own words.)
         let key = (tree.to_owned(), handle.to_owned());
         self.unknown_screen_moved(&key);
-        if items.iter().any(|i| matches!(i.kind, InboxKind::Message | InboxKind::Unknown)) {
+        if items.iter().any(|i| matches!(i.kind, InboxKind::Message | InboxKind::HarnessHandover | InboxKind::Unknown)) {
             self.keep_going_heard(&key);
         } else if items.iter().any(|i| i.kind == InboxKind::KeepGoing) {
             self.keep_going_given(&key);
@@ -1074,6 +1079,7 @@ impl ArmadaEngine {
             InboxKind::PressUnanswered => "a reminder of presses unanswered",
             InboxKind::AgentScreenStalled => "word of an agent holding messages on an unknown screen",
             InboxKind::Elevation => "word of your sudo elevation",
+            InboxKind::HarnessHandover => "a harness handover",
             InboxKind::Message | InboxKind::Unknown => "a message",
         };
         let more = if items.len() > 1 { format!(" (and {} more)", items.len() - 1) } else { String::new() };
@@ -1484,6 +1490,9 @@ impl ArmadaEngine {
         let of = |item: &InboxItem| (!out_of_quota || persons_message(item)) && !(at_turn_start && after_compaction(item));
         let head = kept.iter().find(|item| of(item)).unwrap_or(first);
         let command = given_as_command(head, stored.manifest.cli);
+        if stored.manifest.cli == CliKind::Pi && head.kind == InboxKind::HarnessHandover && !crate::harness::pi_empty_editor(screen) {
+            return Some(KeptBecause::NoPrompt);
+        }
         // (Its own roads carry it: a turn under way, by its hooks; at rest, its waiting hook.
         // Typed only once it has stood at its prompt a moment with neither: a turn's end
         // shows its prompt as its stop is held.)
@@ -1564,13 +1573,21 @@ impl ArmadaEngine {
             (FIXED_LINE.to_owned(), Vec::new(), true, false, only)
         } else {
             let total = std::cell::Cell::new(0);
-            let items = self.db.take_kept_of(tree, handle, DeliveryRoad::Typed, of, hook_may(&total, TYPED_MAX, |_| None)).unwrap_or_default();
+            let file_of = |item: &InboxItem| {
+                (item.kind == InboxKind::HarnessHandover).then(|| super::files::message_path(self, &stored.agent_id, &item.id)).flatten()
+            };
+            let items = self.db.take_kept_of(tree, handle, DeliveryRoad::Typed, of, hook_may(&total, TYPED_MAX, file_of)).unwrap_or_default();
             if items.is_empty() {
                 return None;
             }
             // (Its rules before them, where its harness was given them no other way as it
             // started and they haven't gone yet this run; out of quota, not: they wait too.)
-            let (text, rules) = if out_of_quota { (handed_over(&items), false) } else { self.with_rules_due(&key, stored, handed_over(&items)) };
+            let text = if let [handover] = items.as_slice() && handover.kind == InboxKind::HarnessHandover {
+                handed_entry(handover, TYPED_MAX, file_of(handover).as_deref())
+            } else {
+                handed_over(&items)
+            };
+            let (text, rules) = if out_of_quota { (text, false) } else { self.with_rules_due(&key, stored, text) };
             (text, items.into_iter().map(|i| i.id).collect(), false, rules, None)
         };
         // (Where no reader can see it taken, Pi's and a command's, given once written, as

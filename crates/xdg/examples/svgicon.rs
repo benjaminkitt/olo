@@ -5,6 +5,9 @@
 //! `--theme ID` first, in that theme's colours (its `recolour.txt`).
 //! `svgicon --time NAME…` measures what drawing costs beside decoding.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 /// `svgicon --time NAME…`: how long each of Olo's icons NAME takes to be
 /// had at 16, 32, 64 and 256 pixels: its drawing rendered, rendered in
 /// Platinum's colours, read back kept, and a picture of that size
@@ -23,7 +26,8 @@ fn time(names: &[String]) {
         all[all.len() / 2]
     };
     // (What's kept, kept in scratch: never in the person's cache.)
-    let cache = std::path::Path::new("/var/tmp").join(format!("olo-svgicon-{}", std::process::id()));
+    let scratch = test_dir::new("svgicon-");
+    let cache = scratch.path();
     // (In a theme's colours: Platinum's, the rules applied and the drawing rendered.)
     let rules = olo_xdg::themes::recolour("platinum");
     println!("{:<16} {:>6} {:>12} {:>12} {:>12} {:>12}", "icon", "px", "drawing µs", "themed µs", "kept µs", "picture µs");
@@ -40,11 +44,11 @@ fn time(names: &[String]) {
                 })
             });
             let kept = median(&|| {
-                olo_xdg::svg::own_in(&cache, &path, px);
+                olo_xdg::svg::own_in(cache, &path, px);
             });
             // (What a picture of that size takes to decode: the drawing's own, as a PNG.)
             let png = cache.join(format!("{name}-{px}.png"));
-            let decoded = olo_xdg::svg::render(&svg, px, true).and_then(|i| i.to_png()).and_then(|bytes| std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(&png, bytes)).ok()).map(|()| {
+            let decoded = olo_xdg::svg::render(&svg, px, true).and_then(|i| i.to_png()).and_then(|bytes| std::fs::write(&png, bytes).ok()).map(|()| {
                 median(&|| {
                     olo_xdg::decode_png(&png);
                 })
@@ -53,7 +57,6 @@ fn time(names: &[String]) {
             println!("{name:<16} {px:>6} {drawn:>12.0} {:>12} {kept:>12.0} {:>12}", or_none(themed), or_none(decoded));
         }
     }
-    let _ = std::fs::remove_dir_all(&cache);
 }
 
 fn main() {

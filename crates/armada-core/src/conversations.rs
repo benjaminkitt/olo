@@ -19,8 +19,8 @@
 //! - no other conversation does all of that too.
 //!
 //! Where these don't single one out, none is recorded and the daemon says so ([`Finding`]):
-//! known, never guessed. Pi's sessions aren't read (there is no Pi on a host it was tried
-//! on): nothing is recorded of a Pi agent's, said at its first turn's end.
+//! known, never guessed. A fresh Pi run can be given a session ID. Its header
+//! proves that the exact ID belongs to its working folder.
 //!
 //! A conversation to be resumed is checked as the agent's own ([`owner`]): by the folder its
 //! record names, and Claude Code's by the project folder it is kept under (its lines' `cwd`
@@ -48,6 +48,7 @@ pub struct Store {
     /// Codex's own home: the agent's `CODEX_HOME` where its manifest gives one, as Codex takes
     /// it (a relative one from the agent's folder), else `HOME/.codex`.
     pub codex: PathBuf,
+    pi: Vec<PathBuf>,
     /// A folder of the daemon's own, for the copies it reads.
     pub scratch: PathBuf,
 }
@@ -58,7 +59,15 @@ impl Store {
             Some(given) => Path::new(cwd).join(given),
             None => home.join(".codex"),
         };
-        Store { home: home.to_path_buf(), codex, scratch: scratch.to_path_buf() }
+        let given = |key: &str| env.get(key).filter(|value| !value.is_empty()).map(|value| Path::new(cwd).join(value));
+        let pi = [
+            given("PI_CODING_AGENT_SESSION_DIR"),
+            given("PI_CODING_AGENT_DIR").map(|dir| dir.join("sessions")),
+            Some(home.join(".pi/agent/sessions")),
+            Some(home.join(".pi/sessions")),
+        ]
+        .into_iter().flatten().collect();
+        Store { home: home.to_path_buf(), codex, pi, scratch: scratch.to_path_buf() }
     }
 
     pub fn codex_sessions(&self) -> PathBuf {
@@ -198,7 +207,7 @@ pub fn owner(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> O
         }
         CliKind::Codex => crate::harness::find_file_containing(&store.codex_sessions(), conversation_id, "jsonl"),
         CliKind::Antigravity => Some(store.agy_db(conversation_id)).filter(|p| p.is_file()),
-        CliKind::Pi => return Owner::Unknown { record: None, why: "Pi’s sessions aren’t read on this host".into() },
+        CliKind::Pi => pi_record(store, conversation_id),
         CliKind::Command => return Owner::Its,
     };
     let Some(record) = record else {
@@ -243,10 +252,50 @@ fn names(cli: CliKind, store: &Store, record: &Path) -> Names {
             }
             Err(why) => return Names::Nothing(format!("its database couldn’t be read ({why})")),
         },
+        CliKind::Pi => pi_header(record).map(|(_, folder)| folder).into_iter().collect(),
         // (Claude Code's is told by where it is kept: `owner`.)
-        CliKind::Claude | CliKind::Pi | CliKind::Command => Vec::new(),
+        CliKind::Claude | CliKind::Command => Vec::new(),
     };
     if folders.is_empty() { Names::Nothing("its record names no folder".into()) } else { Names::Folders(folders) }
+}
+
+/// Pi stores sessions directly in a configured directory, or under one
+/// directory for each working folder. The header must give the exact ID.
+pub(super) fn pi_record(store: &Store, id: &str) -> Option<PathBuf> {
+    for root in &store.pi {
+        let Ok(entries) = fs::read_dir(root) else { continue };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else { continue };
+            if file_type.is_file() && pi_filename(&entry.path(), id) {
+                return Some(entry.path());
+            }
+            if file_type.is_dir() && let Ok(children) = fs::read_dir(entry.path()) {
+                for child in children.flatten() {
+                    if child.file_type().is_ok_and(|kind| kind.is_file()) && pi_filename(&child.path(), id) {
+                        return Some(child.path());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn pi_filename(path: &Path, id: &str) -> bool {
+    path.extension().is_some_and(|ext| ext == "jsonl")
+        && path.file_stem().and_then(|name| name.to_str()).is_some_and(|name| name.rsplit_once('_').is_some_and(|(_, suffix)| suffix == id))
+        && pi_header(path).is_some_and(|(actual, _)| actual == id)
+}
+
+fn pi_header(path: &Path) -> Option<(String, PathBuf)> {
+    use std::io::Read as _;
+    let mut header = String::new();
+    BufReader::new(open_quietly(path).ok()?).take(8192).read_line(&mut header).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&header).ok()?;
+    if record["type"].as_str()? != "session" {
+        return None;
+    }
+    Some((record["id"].as_str()?.to_owned(), PathBuf::from(record["cwd"].as_str()?)))
 }
 
 /// The same folder: as written, or once links are followed where both are there.

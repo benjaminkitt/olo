@@ -13,6 +13,9 @@
 //!   KEYRING_TEST_BUS=$DBUS_SESSION_BUS_ADDRESS cargo test -p olo-secrets --test takeover -- --ignored --nocapture
 //!   tools/dev/private-keyring stop
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     io::{BufRead as _, BufReader, Write as _},
     process::{Child, Command, Stdio},
@@ -142,8 +145,8 @@ fn takes_over_from_a_running_gnome_keyring() {
         std::env::remove_var("WAYLAND_DISPLAY");
     }
     join_new_session_keyring();
-    let scratch = std::path::PathBuf::from(format!("/var/tmp/olo-secrets-test-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).unwrap();
+    let folder = test_dir::new("takeover-");
+    let scratch = folder.path().to_owned();
     // A prompter answering "test" (the private keyrings' password, and
     // the test's stand-in for the account's).
     let (tx, rx) = mpsc::channel();
@@ -281,7 +284,6 @@ fn takes_over_from_a_running_gnome_keyring() {
     let services = std::path::PathBuf::from(format!("{DIR}/run/dbus-1/services"));
     let _ = std::fs::remove_file(services.join("org.freedesktop.secrets.service"));
     drop(s);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A new keyring of GNOME Keyring's labelled `label`, its password given

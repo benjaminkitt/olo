@@ -15,12 +15,14 @@
 //! machine by zig (`zig cc`, through a wrapper written here for each
 //! target), and its terminal library is one built for that target
 //! (`vendor/ghostty-vt/lib/*-linux-musl`, `tools/build-ghostty-vt.sh`).
-//! Where zig isn't installed, or a target can't be built, the app is
-//! built without that host's daemon, and says so here: it then sets a
-//! host up with its own build or the release's, as before.
+//! Without zig the app sets a host up with its own build or the release's.
+//! A failed build for either target stops the app's build.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "../../tools/carried.rs"]
+mod carried;
 
 /// The daemon's word of what it takes across an update, read by the daemon itself in the
 /// build it hands over to: the same reading, of the daemon built here.
@@ -89,18 +91,14 @@ fn main() {
     }
     // (Both at once, each in a folder of its own: one waits on nothing
     // of the other's.)
-    let builds: Vec<_> = HOSTS
-        .iter()
-        .map(|&(triple, _)| {
-            let (root, target) = (root.clone(), target.join(triple));
-            std::thread::spawn(move || zig && build(&root, &target, triple))
-        })
-        .collect();
+    let builds = std::thread::scope(|scope| {
+        let (root, target) = (&root, &target);
+        let workers = HOSTS.map(|(triple, _)| scope.spawn(move || if zig { build(root, &target.join(triple), triple) } else { Vec::new() }));
+        workers.map(|worker| worker.join().unwrap())
+    });
     let mut id = 0xcbf29ce484222325u64;
-    for ((triple, name), built) in HOSTS.iter().zip(builds) {
-        let ok = built.join().unwrap_or(false);
+    for ((triple, name), bytes) in HOSTS.iter().zip(builds) {
         let daemon = target.join(triple).join(triple).join("release/olo-armadad");
-        let bytes = if ok { std::fs::read(&daemon).unwrap_or_default() } else { Vec::new() };
         // (Built without its word, stripped of it or its section gone at the link, a host's
         // daemon updated to this one would never be handed the people's socket, and one
         // updated from it, if the word were read elsewhere, would be handed it by mistake:
@@ -108,15 +106,11 @@ fn main() {
         if !bytes.is_empty() && !std::fs::File::open(&daemon).is_ok_and(|file| handover::takes_peoples_socket(&file)) {
             panic!("the daemon built for {name} hosts ({}) doesn't say it takes the people's socket: its section {} isn't in it whole", daemon.display(), handover::SECTION);
         }
-        if bytes.is_empty() && !skip && zig {
-            println!("cargo:warning=Olo Agent Armada's daemon for {name} hosts wasn't built ({triple}: is the target installed? `rustup target add {triple}`); the app is built without it");
-        }
         for byte in &bytes {
             id = (id ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
         let carried = out.join(format!("olo-armadad-{name}"));
-        std::fs::write(&carried, &bytes).unwrap();
-        println!("cargo:rustc-env=OLO_ARMADAD_{}={}", name.to_uppercase(), carried.display());
+        carried::publish(&carried, "OLO_ARMADAD", name, &bytes);
     }
     // The build's name: the same for the same daemons.
     println!("cargo:rustc-env=OLO_ARMADAD_ID={id:016x}");
@@ -133,26 +127,26 @@ fn main() {
 /// cargo makes the C again for. Named by this script's folder, the C and everything
 /// over it were built again each time a check followed a build or a build a check, and
 /// what one run carried was not what the other left on disk.
-fn wrappers(dir: &Path, triple: &str) -> Option<(PathBuf, PathBuf)> {
+fn wrappers(dir: &Path, triple: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::os::unix::fs::PermissionsExt;
     let zig_target = triple.replace("-unknown", "");
     let (cc, ar) = (dir.join(format!("zcc-{zig_target}")), dir.join(format!("zar-{zig_target}")));
     let script = format!("#!/bin/sh\nfor a in \"$@\"; do shift; case \"$a\" in --target=*) ;; *) set -- \"$@\" \"$a\";; esac; done\nexec zig cc -target {zig_target} -fno-sanitize=undefined \"$@\"\n");
-    std::fs::create_dir_all(dir).ok()?;
+    std::fs::create_dir_all(dir)?;
     for (file, text) in [(&cc, script.as_str()), (&ar, "#!/bin/sh\nexec zig ar \"$@\"\n")] {
         // (Left alone where it is there: another run of this script may be using it.)
         if std::fs::read_to_string(file).is_ok_and(|there| there == text) {
             continue;
         }
         let new = file.with_extension(format!("{}.new", std::process::id()));
-        std::fs::write(&new, text).ok()?;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).ok()?;
-        std::fs::rename(&new, file).ok()?;
+        std::fs::write(&new, text)?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&new, file)?;
     }
-    Some((cc, ar))
+    Ok((cc, ar))
 }
 
-fn build(root: &Path, target: &Path, triple: &str) -> bool {
+fn build(root: &Path, target: &Path, triple: &str) -> Vec<u8> {
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo.current_dir(root).args(["build", "--release", "--locked", "-p", "olo-armadad", "--bin", "olo-armadad", "--bin", "oa", "--target", triple, "--target-dir"]).arg(target);
     // (What this build was told is not for that one: its flags, its
@@ -186,7 +180,7 @@ fn build(root: &Path, target: &Path, triple: &str) -> bool {
             flags.push(format!("--remap-path-prefix={}={named}", Path::new(&dir).display()));
         }
     }
-    let Some((cc, ar)) = wrappers(target, triple) else { return false };
+    let (cc, ar) = wrappers(target, triple).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-armadad on {triple}: {e}"));
     let under = triple.replace('-', "_");
     cargo
         // (And no path of this computer in what the C compiler writes.)
@@ -205,17 +199,5 @@ fn build(root: &Path, target: &Path, triple: &str) -> bool {
         // outlives a panic in one look at them.)
         .env("CARGO_PROFILE_RELEASE_DEBUG", "0")
         .env("CARGO_PROFILE_RELEASE_STRIP", "debuginfo");
-    match cargo.output() {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            for line in String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.starts_with("error")).take(4) {
-                println!("cargo:warning={line}");
-            }
-            false
-        }
-        Err(e) => {
-            println!("cargo:warning=cargo couldn't be run for Olo Agent Armada's daemon: {e}");
-            false
-        }
-    }
+    carried::build(&mut cargo, "olo-armadad", triple, &target.join(triple).join("release/olo-armadad"))
 }

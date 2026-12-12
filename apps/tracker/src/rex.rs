@@ -1239,8 +1239,8 @@ mod tests {
 
     #[test]
     fn write_staged_paste_arms_guard_before_write_and_uses_private_permissions() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-tracker-stage-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("stage-");
+        let dir = scratch.path().join("stage");
 
         // 1. Cancel mid-write: partial staged file is deleted immediately by guard.
         let cancel_mid = AtomicBool::new(true);
@@ -1273,7 +1273,6 @@ mod tests {
         drop(g1);
         drop(g2);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1357,9 +1356,8 @@ mod tests {
     #[test]
     fn large_paste_stages_privately_sets_default_mode_reports_progress_and_cleans_up() {
         use std::os::unix::net::UnixListener;
-        let dir = PathBuf::from(format!("/var/tmp/olo-tracker-large-paste-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("large-paste-");
+        let dir = scratch.path();
         let sock = dir.join("files.sock");
         let stage_dir = dir.join("stage");
         let listener = UnixListener::bind(&sock).unwrap();
@@ -1394,7 +1392,6 @@ mod tests {
         assert_eq!(made.path, "/home/dev/docs/big.png");
         assert_eq!(progress.done_bytes.load(Ordering::Relaxed), 1_048_576);
         assert!(!staged_path.exists(), "staged paste file must be removed immediately after upload");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

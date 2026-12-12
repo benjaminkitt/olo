@@ -792,10 +792,8 @@ mod tests {
     #[test]
     fn a_put_away_given_up_on_keeps_nothing() {
         use std::io::Read as _;
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-put-away-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bus");
+        let dir = crate::test_dir::with_limit("notify-", 107 - "/bus".len());
+        let path = dir.path().join("bus");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let started = std::time::Instant::now();
         let to = path.clone();
@@ -812,7 +810,6 @@ mod tests {
         // Either is a put-away given up on whole, which is what this test asks; that the client
         // spoke first, 200 ms doesn't promise.)
         assert!(said.is_empty() || said.starts_with(b"\0AUTH"), "{said:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The listener's thread ends when its connection is closed, and the

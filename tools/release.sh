@@ -6,19 +6,17 @@
 #   tools/release.sh [OUT]     (default OUT: target/dist)
 #
 # Writes, for this machine's architecture (x86_64 or aarch64):
-#   olo-VERSION-ARCH.tar.zst         Olo itself
-#   olo-wallpapers-VERSION.tar.zst   its wallpapers (any architecture): a
-#                                    part of their own, as with them Olo
-#                                    is more than the 2 GiB a file GitHub
-#                                    takes
-#   olo-VERSION-ARCH.tar.zst.sha256  both archives' SHA-256, as
-#                                    `sha256sum` writes them: the
-#                                    installer takes every other archive
-#                                    named there as a part, fetches it
-#                                    from beside the first and unpacks it
-#                                    over it
+#   olo-VERSION-ARCH.tar.zst         Olo itself (zstd -19 --long=27)
+#   olo-wallpapers-VERSION.tar.zst   the wallpapers for any architecture
+#   olo-VERSION-ARCH.tar.zst.sha256  SHA-256 checksums of both archives
+#   olo-VERSION-ARCH.tar.zst.sha512  SHA-512 checksums of both archives
 #   olo-installer-ARCH               the installer (one program)
 #   olo-installer-ARCH.sha256
+#   olo-installer-ARCH.sha512
+#
+# Setup unpacks both archives together. Updates skip the wallpapers
+# when the installed checksum matches, even if the filename changed.
+#
 # VERSION is the date and the commit (2026.11.07-60cbfff5). The bundle
 # holds, under olo/:
 #   bin/       every olo-* program, pam_olo_keyring.so and
@@ -40,9 +38,8 @@
 # 2026-12-10, the symbols made the bundle 9.0% larger (725.8 MB to 790.9)
 # and its programs 27% (2.4 GB to 3.1 installed); with the line tables
 # too the bundle was 116% larger, which Ben chose not to ship (request 97).
-# It builds nothing: run `cargo build --release --workspace` first (the
-# installer is part of the workspace). Publishing (a GitHub release with
-# these five files) is a separate, deliberate step.
+# Run `jato build --release --workspace` first. This script packages
+# the build. Publishing to GitHub is a separate step.
 set -eu
 cd "$(dirname "$0")/.."
 OUT=${1:-target/dist}
@@ -95,8 +92,9 @@ done
 # pictures and that know a face (both were left out: a released Olo
 # read no text and had no face unlock).
 cp -r data/brand data/fonts data/ocr data/face "$SHARE/"
-# The wallpaper pack, in an archive of its own: its list, both shapes
-# (with their HDR gain maps), the previews and the tiles.
+# The wallpaper pack has its own archive to stay under GitHub's 2 GiB
+# limit. Use the last wallpaper commit time for the whole pack. For an
+# exported tree, set OLO_RELEASE_VERSION and SOURCE_DATE_EPOCH.
 WALLS="$OUT/stage-wallpapers/olo/share/olo/wallpapers"
 rm -rf "$OUT/stage-wallpapers"
 mkdir -p "$WALLS"
@@ -111,10 +109,10 @@ echo "$VERSION" > "$STAGE/olo/VERSION"
 # (MIT: the notice goes with every copy.)
 cp LICENSE "$STAGE/olo/LICENSE"
 BUNDLE="olo-$VERSION-$ARCH.tar.zst"
-tar -C "$STAGE" --owner=0 --group=0 --numeric-owner --sort=name -cf - olo | zstd -q -19 -T0 -o "$OUT/$BUNDLE" -f
+tar -C "$STAGE" --owner=0 --group=0 --numeric-owner --sort=name -cf - olo | zstd -q -19 --long=27 -T0 -o "$OUT/$BUNDLE" -f
 # (The pictures are compressed already: packed fast.)
 WALLPAPERS="olo-wallpapers-$VERSION.tar.zst"
-tar -C "$OUT/stage-wallpapers" --owner=0 --group=0 --numeric-owner --sort=name -cf - olo | zstd -q -3 -T0 -o "$OUT/$WALLPAPERS" -f
+bash tools/pack-wallpapers.sh "$OUT/stage-wallpapers" "$OUT/$WALLPAPERS"
 rm -rf "$OUT/stage-wallpapers"
 (cd "$OUT" && sha256sum "$BUNDLE" "$WALLPAPERS" > "$BUNDLE.sha256")
 (cd "$OUT" && sha512sum "$BUNDLE" "$WALLPAPERS" > "$BUNDLE.sha512")

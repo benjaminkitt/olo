@@ -1389,7 +1389,7 @@ mod tests {
     fn ctrl_goes_round_olo_files_and_other_apps() {
         assert_eq!([Scope::Olo.next(), Scope::Olo.next().next(), Scope::Olo.next().next().next()], [Scope::Files, Scope::Apps, Scope::Olo]);
         let terminal = Item::new(Kind::Application, "Terminal", Action::Spawn(vec!["olo-terminal".into()]));
-        let gimp = Item::new(Kind::Application, "GNU Image Manipulation Program", Action::Launch("gimp-3.0 %U".into(), "org.gimp.GIMP.desktop".into()));
+        let gimp = Item::new(Kind::Application, "GNU Image Manipulation Program", Action::Launch("gimp-3.0 %U".into(), Default::default()));
         let setting = Item::new(Kind::Setting, "Pinch to zoom", Action::Spawn(vec!["olo-preferences".into()]));
         let window = Item::new(Kind::Window, "Google Chrome", Action::Shortcut("1".into()));
         for olo in [&terminal, &setting, &window] {

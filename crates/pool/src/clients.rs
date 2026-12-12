@@ -13,7 +13,7 @@
 //! there before is kept in `pool-clients.json`, so putting it back (`put_back`)
 //! restores it exactly. Turning a client off in the pool only pauses it:
 //! still pointed at the proxy, its requests pass straight through on its
-//! own sign-in (`Shared::routes`, request by request), so turning it off
+//! own sign-in (`Shared::route`, request by request), so turning it off
 //! and on again needs no restart of it (nor of Codex's service), and cuts
 //! nothing under way. A client pointed at the pool the old way (Claude Code's
 //! `ANTHROPIC_BASE_URL`, Codex's `olo_pool` provider: an API endpoint of
@@ -43,7 +43,7 @@ const AGY_END: &str = "# <<< olo-pool-agy <<<";
 const MANAGED_TAG: &str = "Managed by Olo Token Pool";
 
 /// Explicit filesystem roots for client configuration so unit tests run with
-/// isolated `/var/tmp` directories and never mutate process-global env vars.
+/// private temporary directories and never mutate process-global env vars.
 #[derive(Clone, Debug)]
 struct Paths {
     home: PathBuf,
@@ -1399,7 +1399,7 @@ mod tests {
     /// nothing.
     #[test]
     fn a_retirement_puts_antigravitys_setup_back() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-retire-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-retire-");
         let p = test_paths(dir.path());
         std::fs::create_dir_all(&p.claude_dir).unwrap();
         std::fs::create_dir_all(&p.codex_dir).unwrap();
@@ -1444,7 +1444,7 @@ mod tests {
     /// puts Antigravity's setup back.
     #[test]
     fn a_retirement_removes_an_rc_file_olo_made() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-retire-made-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-retire-made-");
         let p = test_paths(dir.path());
         std::fs::create_dir_all(&p.home).unwrap();
         set_in(&p, Provider::Antigravity, true, 4100).unwrap();
@@ -1458,7 +1458,7 @@ mod tests {
     /// a retirement: no file made, none changed, and no news.
     #[test]
     fn a_retirement_is_nothing_where_antigravity_was_never_set_up() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-retire-never-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-retire-never-");
         let p = test_paths(dir.path());
         std::fs::create_dir_all(&p.home).unwrap();
         std::fs::write(p.home.join(".bashrc"), "export FOO=1\n").unwrap();
@@ -1471,7 +1471,7 @@ mod tests {
     /// An unreadable manifest is never rewritten from a default.
     #[test]
     fn a_retirement_leaves_what_the_person_edited_and_says_it() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-retire-edit-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-retire-edit-");
         let p = test_paths(dir.path());
         std::fs::create_dir_all(&p.home).unwrap();
         std::fs::write(p.home.join(".bashrc"), "export FOO=1\n").unwrap();
@@ -1511,7 +1511,7 @@ mod tests {
         let secret = "http://dana:s3cret-made-up@proxy.example:3128";
         // (A home whose clients the pool points, with what they had before.)
         let home = |name: &str| {
-            let dir = tempfile::Builder::new().prefix(&format!("olo-pool-unread-{name}-")).tempdir_in("/var/tmp").unwrap();
+            let dir = crate::test_dir::new(&format!("olo-pool-unread-{name}-"));
             let p = test_paths(dir.path());
             std::fs::create_dir_all(&p.claude_dir).unwrap();
             std::fs::create_dir_all(&p.codex_dir).unwrap();
@@ -1616,7 +1616,7 @@ mod tests {
 
     #[test]
     fn on_off_and_the_old_way_moved_over() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-clients-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-clients-");
         let p = test_paths(dir.path());
         std::fs::create_dir_all(&p.claude_dir).unwrap();
         std::fs::create_dir_all(&p.codex_dir).unwrap();
@@ -1715,7 +1715,7 @@ mod tests {
     fn antigravity_wrapper_rc_fish_pause_and_byte_exact_put_back() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::Builder::new().prefix("olo-pool-agy-clients-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-agy-clients-");
         let p = test_paths(dir.path());
         let fish_dir = p.agy_fish_dir().join("conf.d");
         std::fs::create_dir_all(&p.home).unwrap();
@@ -1798,7 +1798,7 @@ mod tests {
     fn antigravity_edge_cases_apostrophe_symlink_unmanaged_fish_and_rc_lines() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::Builder::new().prefix("olo-pool-agy-edge-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-agy-edge-");
         // Spaces AND apostrophe in HOME / XDG_CONFIG_HOME path!
         let home_dir = dir.path().join("O'Brien Home");
         let xdg_config = home_dir.join(".config");

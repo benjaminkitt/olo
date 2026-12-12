@@ -862,7 +862,7 @@ mod tests {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
     fn scratch(name: &str) -> tempfile::TempDir {
-        tempfile::Builder::new().prefix(&format!("olo-pool-import-{name}-")).tempdir_in("/var/tmp").unwrap()
+        crate::test_dir::new(&format!("olo-pool-import-{name}-"))
     }
 
     /// agy's `StoredToken` for `email`, as it writes it.

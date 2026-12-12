@@ -129,58 +129,48 @@ pub fn tokens(text: &str, keys: &[&str]) -> Vec<Token> {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    while i < b.len() {
-        if b[i].is_ascii_whitespace() {
-            i += 1;
+    while let Some(first) = text[i..].chars().next() {
+        let start = i;
+        i += first.len_utf8();
+        if first.is_whitespace() {
             continue;
         }
-        let start = i;
-        // (A `-` alone is one being typed: nothing yet.)
-        let not = b[i] == b'-';
-        if not {
-            i += 1;
-        }
-        let word_end = text[i..].find(|c: char| c.is_whitespace()).map_or(text.len(), |e| i + e);
-        let key = text[i..word_end]
+        // A lone `-` has an empty value until the next character is typed.
+        let not = first == '-';
+        let word = if not { i } else { start };
+        let word_end = text[i..].find(char::is_whitespace).map_or(text.len(), |e| i + e);
+        let key = text[word..word_end]
             .find(':')
-            .map(|k| (&text[i..i + k], i..i + k))
-            .filter(|(k, _)| !k.is_empty() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') && keys.iter().any(|known| known.eq_ignore_ascii_case(k)));
+            .map(|k| (&text[word..word + k], word..word + k))
+            .filter(|(k, _)| !k.is_empty() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') && keys.iter().any(|known| known.eq_ignore_ascii_case(k)))
+            .map(|(k, range)| (k.to_lowercase(), range));
+        let mut at = key.as_ref().map_or(word, |(_, range)| range.end + 1);
         let mut values = Vec::new();
-        if let Some((k, kr)) = &key {
-            i = kr.end + 1;
-            // Values, a comma between, each bare or quoted.
-            loop {
-                let (v, r, next) = value(text, i, true);
-                values.push((v, r));
-                i = next;
-                if b.get(i) == Some(&b',') {
-                    i += 1;
-                    continue;
-                }
+        loop {
+            let range = if b.get(at) == Some(&b'"') {
+                let from = at + 1;
+                let end = text[from..].find('"').map_or(text.len(), |e| from + e);
+                i = if end < text.len() { end + 1 } else { end };
+                from..end
+            } else {
+                i = if key.is_some() {
+                    text[at..].find(|c: char| c.is_whitespace() || c == ',').map_or(text.len(), |e| at + e)
+                } else {
+                    word_end
+                };
+                at..i
+            };
+            values.push((text[range.clone()].to_owned(), range));
+            if key.is_none() || b.get(i) != Some(&b',') {
                 break;
             }
-            out.push(Token { range: start..i, not, key: Some((k.to_lowercase(), kr.clone())), values });
-        } else {
-            let (v, r, next) = value(text, i, false);
-            i = next;
-            values.push((v, r));
-            out.push(Token { range: start..i, not, key: None, values });
+            at = i + 1;
         }
+        #[cfg(test)]
+        assert!(i > start, "search stalled at byte {start}");
+        out.push(Token { range: start..i, not, key, values });
     }
     out
-}
-
-/// A value at `i`: quoted (to the closing quote), or bare (to a space, or
-/// a comma in a filter). What it says, where, and where the text goes on.
-fn value(text: &str, i: usize, in_filter: bool) -> (String, Range<usize>, usize) {
-    let b = text.as_bytes();
-    if b.get(i) == Some(&b'"') {
-        let end = text[i + 1..].find('"').map_or(text.len(), |e| i + 1 + e);
-        let next = if end < text.len() { end + 1 } else { end };
-        return (text[i + 1..end].to_owned(), i + 1..end, next);
-    }
-    let end = text[i..].find(|c: char| c.is_whitespace() || in_filter && c == ',').map_or(text.len(), |e| i + e);
-    (text[i..end].to_owned(), i..end, end)
 }
 
 /// `v` as it is typed in a query: quoted if it has a space, a comma or a
@@ -194,15 +184,15 @@ pub fn quote(v: &str) -> String {
 /// end. Those leaving values out stay.
 pub fn set_filter(text: &mut String, keys: &[&str], key: &str, values: &[&str]) {
     let mut out = String::new();
-    let mut at = 0;
     for t in tokens(text, keys) {
         if !t.not && t.key.as_ref().is_some_and(|(k, _)| k.eq_ignore_ascii_case(key)) {
-            out.push_str(&text[at..t.range.start]);
-            at = t.range.end;
+            continue;
         }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&text[t.range]);
     }
-    out.push_str(&text[at..]);
-    let mut out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     if !values.is_empty() {
         if !out.is_empty() {
             out.push(' ');
@@ -496,6 +486,46 @@ mod tests {
         // Still being typed: nothing yet.
         assert!(Query::parse("program: -", KEYS).is_empty());
         assert_eq!(Query::parse(r#"vault:"two words""#, KEYS).values("vault")[0].as_str(), "two words");
+    }
+
+    #[test]
+    fn unicode_spaces_separate_search_words_at_their_byte_offsets() {
+        for (space, second) in [('\u{a0}', 7..11), ('\u{3000}', 8..12)] {
+            let text = format!("alpha{space}beta");
+            let words = tokens(&text, KEYS);
+            assert_eq!(words.len(), 2);
+            for (word, expected, range) in [(&words[0], "alpha", 0..5), (&words[1], "beta", second)] {
+                assert_eq!(word.range, range);
+                assert_eq!(word.values, [(expected.to_owned(), range)]);
+            }
+            assert_eq!(tokens(&format!("{space}beta{space}"), KEYS).len(), 1);
+            assert_eq!(Query::parse(&format!("-{space}beta"), KEYS), Query::parse("- beta", KEYS));
+        }
+    }
+
+    #[test]
+    fn unicode_whitespace_alone_has_no_search_terms() {
+        let spaces = "\u{a0}\u{3000}\u{2009}\u{b}";
+        assert!(tokens(spaces, KEYS).is_empty());
+        assert!(Query::parse(spaces, KEYS).is_empty());
+    }
+
+    #[test]
+    fn a_unicode_space_ends_a_bare_filter_value() {
+        let text = "level:info\u{3000}report";
+        let parts = tokens(text, KEYS);
+        assert_eq!(parts[0].range, 0..10);
+        assert_eq!(parts[0].values, [("info".to_owned(), 6..10)]);
+        assert_eq!(parts[1].range, 13..19);
+        assert_eq!(Query::parse(text, KEYS), Query::parse("level:info report", KEYS));
+    }
+
+    #[test]
+    fn changing_a_filter_preserves_spaces_inside_quotes() {
+        let mut text = String::from("\"two\u{a0}words\" level:info");
+        set_filter(&mut text, KEYS, "vault", &["blue\u{3000}sky"]);
+        set_filter(&mut text, KEYS, "level", &[]);
+        assert_eq!(text, "\"two\u{a0}words\" vault:\"blue\u{3000}sky\"");
     }
 
     #[test]

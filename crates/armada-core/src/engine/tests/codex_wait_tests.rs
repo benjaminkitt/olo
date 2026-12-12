@@ -14,7 +14,7 @@ const PROMPT: &str = include_str!("../../../../agent-screen/tests/fixtures/codex
 const CLAUDE_PROMPT: &str = include_str!("../../../../agent-screen/tests/fixtures/claude-2.1.339-at-work-under-a-draft.txt");
 const REMAP_ACCEPT: &str = "[tui.keymap.list]\naccept = [\"2\"]\n";
 const FAKE_CODEX: &str = r#"#!/usr/bin/python3
-import os, select, sys, tty
+import os, select, socket, sys, tty
 from pathlib import Path
 
 if "--version" in sys.argv:
@@ -73,16 +73,29 @@ while True:
             draw(Path("menu").read_text())
     if not select.select([0], [], [], .01)[0]:
         continue
-    if mode == "race":
-        # Codex has a response ready before its input handler takes the key.
-        mode = "prompt"
-        prompt()
-    elif mode == "race-held":
-        mode = "hold-draft"
+    if mode in ("race", "race-held"):
+        # A reply closes the picker before Codex reads its shortcut.
+        # Let the watcher see the empty composer while the key is queued.
+        if mode == "race-held":
+            # A program can deny the watcher a fresh descriptor for its PTY.
+            import fcntl, termios
+            fcntl.ioctl(0, termios.TIOCEXCL)
+        with socket.socket(socket.AF_UNIX) as gate:
+            gate.bind("read-key")
+            gate.listen()
+            prompt()
+            gate.accept()[0].close()
+        mode = "prompt" if mode == "race" else "hold-draft"
     key = os.read(0, 1 if mode == "prompt" and not draft else 4096)
     if not key:
         sys.exit(0)
+    if mode == "hold-draft" and key == b"2":
+        fcntl.ioctl(0, termios.TIOCNXCL)
     keys.write(key)
+    if mode == "offer" and key == b"\x1b":
+        mode = "prompt"
+        prompt()
+        continue
     if mode == "effort":
         if key == b"\x1b" and effort == "models":
             mode = "prompt"
@@ -241,6 +254,15 @@ impl CodexWaitPty {
         );
         let Some(ResponseData::Receipts(mut receipts)) = reply.data else { panic!("expected a receipt: {:?}", reply.error) };
         receipts.remove(0)
+    }
+
+    fn close_picker_before_reading_key(&self, mode: &str) {
+        let gate = self.dir.join("work/read-key");
+        self.draw(mode);
+        until("the picker closed before the shortcut was read", HANG_GUARD_SECS, &|| gate.exists() && self.visible(|screen| screen.contains("Ask Codex to do anything")));
+        self.wait_for_redraw_check();
+        assert_eq!(self.count(), 0, "the watcher counted a shortcut Codex hasn't read");
+        std::os::unix::net::UnixStream::connect(gate).unwrap();
     }
 
     fn rate_limit_notices(&self, outcome: &str) -> usize {
@@ -464,6 +486,73 @@ fn codex_faster_model_changed_words_get_no_key() {
     assert_eq!(rig.count(), 0);
 }
 
+/// Codex ignores a pasted answer here. The Return after it would accept
+/// the highlighted “Update now” for everyone using this installation.
+#[test]
+fn only_a_person_at_the_terminal_can_answer_codexs_update_offer() {
+    let menu = include_str!("../../../../agent-screen/tests/fixtures/codex-0.177.1-update.txt");
+    let narrow = include_str!("../../../../agent-screen/tests/fixtures/codex-0.177.1-update-narrow.txt");
+    let short = include_str!("../../../../agent-screen/tests/fixtures/codex-0.177.1-update-short.txt");
+    let rig = CodexWaitPty::new(CliKind::Codex, true, menu, false);
+    let eng = &rig.eng;
+    eng.hold_clock();
+    let lead = agent_caller(eng, "site", "lead");
+    let dana = person("dana");
+    let assist = ask(eng, &lead, Request::AgentSetAssist {
+        tree_id: "site".into(), handle: "builder".into(), keep_going: Some(true), auto_approve: None,
+        full_permissions: None, keep_going_message: None, account_mcp: None,
+    });
+    assert!(assist.ok, "{:?}", assist.error);
+    rig.draw("offer");
+    until("the update picker", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("Update available")));
+    rig.wait_for_redraw_check();
+    let AgentState::WaitingQuestion(q) = rig.state() else { panic!("expected the update offer, got {:?}", rig.state()) };
+    let answer = || Request::AnswerQuestion { tree_id: "site".into(), handle: "builder".into(), question_id: q.question_id.clone(), answer: "2".into() };
+    let esc = || Request::SendKey { tree_id: "site".into(), handle: "builder".into(), key: "esc".into() };
+    for request in [
+        answer(),
+        esc(),
+        Request::Approve { tree_id: "site".into(), handle: "builder".into(), approval_id: "old".into(), choice_index: 1, allow_mode_change: false, reason: None },
+        Request::SlowMenuAction { tree_id: "site".into(), handle: "builder".into(), keep_waiting: true },
+        Request::VerbCompact { tree_id: "site".into(), handle: "builder".into() },
+        Request::VerbSetEffort { tree_id: "site".into(), handle: "builder".into(), effort: Effort::High },
+    ] {
+        let reply = ask(eng, &lead, request);
+        assert_eq!(reply.error_code.as_deref(), Some("persons_dialog"), "{reply:?}");
+    }
+    let refused = ask(eng, &dana, answer());
+    assert_eq!(refused.error_code.as_deref(), Some("persons_dialog"), "{refused:?}");
+    assert_eq!(q.dialog.as_deref(), Some("codex_update_offer"));
+    assert!(q.options.is_empty());
+    let receipt = rig.send("Check the totals.");
+    assert_eq!(receipt.kept_because, Some(KeptBecause::PersonsDialog));
+    for picker in [narrow, short] {
+        std::fs::write(rig.dir.join("work/menu"), picker).unwrap();
+        rig.draw("offer");
+        until("the resized picker", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("esc skip") && s.contains("› 3.") == (picker == narrow)));
+        eng.turn_clock(10_000);
+        rig.wait_for_redraw_check();
+        assert_eq!(rig.state(), AgentState::WaitingQuestion(q.clone()));
+    }
+    let view = rig.agent_view();
+    assert!(view.auto_approve && view.keep_going && view.auto_answer.is_none());
+    assert_eq!(view.state, AgentState::WaitingQuestion(q));
+    assert_eq!(events_of(eng, EventKind::QuestionNeeded).len(), 1);
+    assert_eq!(rig.all_queued_bytes(), b"");
+
+    let skipped = ask(eng, &dana, esc());
+    assert!(skipped.ok, "{:?}", skipped.error);
+    until("the kept message reached the prompt", HANG_GUARD_SECS, &|| rig.keys().ends_with(b"\r") && kept_ids(eng, "builder").is_empty());
+    let keys = rig.all_queued_bytes();
+    assert!(keys.starts_with(b"\x1b"), "{keys:?}");
+    assert_eq!(String::from_utf8_lossy(&keys).matches("Check the totals.").count(), 1);
+    rig.draw("quote");
+    until("the quoted offer over a prompt", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("Update available") && s.contains("Ask Codex to do anything")));
+    rig.wait_for_redraw_check();
+    assert_eq!(rig.state(), AgentState::Idle);
+    assert_eq!(events_of(eng, EventKind::QuestionNeeded).len(), 1);
+}
+
 #[test]
 fn codex_rate_limit_keeps_the_model_and_delivers_the_waiting_message() {
     for (auto_approve, menu) in [(false, LIMIT), (true, LIMIT_NO_FOOTER), (false, WRAPPED_LIMIT.split_once("\n---\n").unwrap().1)] {
@@ -628,12 +717,11 @@ fn codex_faster_model_custom_keys_stay_with_the_person() {
 fn codex_faster_model_one_stray_digit_is_erased_if_the_picker_closed() {
     let rig = CodexWaitPty::new(CliKind::Codex, true, faster_model_snapshot(), false);
     until("Codex at its empty composer", HANG_GUARD_SECS, &|| matches!(rig.state(), AgentState::Idle));
-    rig.draw("race");
-    until("the exact stray digit erased from the composer", HANG_GUARD_SECS, &|| rig.keys().len() >= 2 && rig.visible(|screen| screen.contains("Ask Codex to do anything")));
+    rig.close_picker_before_reading_key("race");
+    until("Codex processed Backspace and redrew its empty composer", HANG_GUARD_SECS, &|| {
+        rig.keys().len() >= 2 && std::fs::read(rig.dir.join("work/composer")).is_ok_and(|draft| draft.is_empty()) && rig.visible(|screen| screen.contains("Ask Codex to do anything"))
+    });
     assert_eq!(rig.keys(), b"2\x7f");
-    let composer = std::fs::read(rig.dir.join("work/composer")).unwrap();
-    assert!(composer.is_empty());
-    println!("PTY bytes: {:02x?}, composer: {composer:?}", rig.keys());
     assert_eq!(rig.count(), 0);
 }
 
@@ -641,8 +729,11 @@ fn codex_faster_model_one_stray_digit_is_erased_if_the_picker_closed() {
 fn codex_faster_model_leaves_the_composer_after_a_persons_key() {
     let rig = CodexWaitPty::new(CliKind::Codex, false, faster_model_snapshot(), false);
     until("Codex at its empty composer", HANG_GUARD_SECS, &|| matches!(rig.state(), AgentState::Idle));
-    rig.draw("race-held");
+    rig.close_picker_before_reading_key("race-held");
     until("Codex read its shortcut", HANG_GUARD_SECS, &|| rig.keys() == b"2");
+    // The queue has drained, but the empty frame still predates the read.
+    rig.wait_for_redraw_check();
+    assert_eq!(rig.count(), 0);
     // Right at the end of a draft leaves its cells and cursor unchanged.
     let right = b"\x1b[C";
     let pressed = ask(

@@ -24,3 +24,5 @@ zstd = "0.14"
 # Tests holding slots: their locks read, one ended (held.rs).
 libc = "0.2"
 
+[dev-dependencies]
+tempfile = "3"

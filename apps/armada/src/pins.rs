@@ -847,9 +847,10 @@ impl ArmadaApp {
         let folds = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_FOLD);
         let mut menu = Menu::new("Pin").item("Full Width", "wide").checked(wide).enabled(places);
         if !places {
-            let said = match self.host_label() {
-                Some(host) => olo_kit::tr!("Update Olo on {} to place pins.", host),
-                None => olo_kit::words::tr("Update Olo on the host to place pins.").to_owned(),
+            let said = match self.connection_name() {
+                crate::HostName::Here => olo_kit::tr!("Update Olo on this computer to place pins.").to_owned(),
+                crate::HostName::Named(host) => olo_kit::tr!("Update Olo on {} to place pins.", host),
+                crate::HostName::Unknown => olo_kit::tr!("Update Olo on the host to place pins.").to_owned(),
             };
             menu = menu.detail(said);
         }

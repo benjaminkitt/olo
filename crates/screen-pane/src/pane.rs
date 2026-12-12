@@ -135,11 +135,38 @@ fn control_width(small: bool) -> f32 {
     CONTROL_LABELS.iter().map(|label| olo_kit::widgets::button_width(label, small)).fold(0.0, f32::max)
 }
 
-fn screen_location(info: &ScreenInfo) -> Option<String> {
+fn screen_host_label(info: &ScreenInfo) -> Option<&str> {
     match &info.id.location {
-        ScreenLocation::Host { host_label, .. } => Some(tr!("on host {}", host_label)),
-        ScreenLocation::Local if info.capabilities.show_location => Some(tr!("on this computer").to_owned()),
-        ScreenLocation::Local => None,
+        ScreenLocation::Host { host_label, .. } if !info.capabilities.on_this_computer => Some(host_label),
+        _ => None,
+    }
+}
+
+fn screen_location(info: &ScreenInfo) -> Option<String> {
+    match screen_host_label(info) {
+        Some(host) => Some(tr!("on host {}", host)),
+        None if info.capabilities.show_location => Some(tr!("on this computer").to_owned()),
+        None => None,
+    }
+}
+
+fn screen_state_word(info: &ScreenInfo) -> &'static str {
+    match (info.capabilities.host_disconnected, info.state) {
+        (true, ScreenState::Running) => tr!("Last seen running"),
+        (true, ScreenState::Stopped) => tr!("Last seen stopped"),
+        (true, ScreenState::Archived) => tr!("Last seen archived"),
+        (false, ScreenState::Running) => tr!("Running"),
+        (false, ScreenState::Stopped) => tr!("Stopped"),
+        (false, ScreenState::Archived) => tr!("Archived"),
+    }
+}
+
+fn screen_state_at_location(info: &ScreenInfo) -> String {
+    let state = screen_state_word(info);
+    match screen_host_label(info) {
+        Some(host) => tr!("{0} on host {1}", state, host),
+        None if info.capabilities.show_location => tr!("{0} on this computer", state),
+        None => state.to_owned(),
     }
 }
 
@@ -1077,22 +1104,13 @@ impl PaneState {
     fn header_subtitle_parts(&self, actions: usize, last_action_ms: Option<u64>, replay_started_ms: Option<u64>, now_ms: u64, show_size: bool) -> Vec<String> {
         let Some(info) = &self.info else { return Vec::new() };
         let mut parts = Vec::new();
-        let location_phrase = screen_location(info);
+        let state_at_location = screen_state_at_location(info);
         if info.capabilities.host_disconnected {
-            let state_word = match info.state {
-                ScreenState::Running => tr!("Last seen running"),
-                ScreenState::Archived => tr!("Last seen archived"),
-                ScreenState::Stopped => tr!("Last seen stopped"),
-            };
-            let base = match &location_phrase {
-                Some(loc) => format!("{state_word} {loc}"),
-                None => state_word.to_owned(),
-            };
             let when = info.disconnected_at_ms.or(last_action_ms).or(info.last_used_ms).map(|t| stats::ago(t, now_ms));
             // Single unbroken sentence ("Last seen running on build-farm 26 min ago") — no dot inside it.
             parts.push(match when {
-                Some(ago) => format!("{base} {ago}"),
-                None => base,
+                Some(ago) => format!("{state_at_location} {ago}"),
+                None => state_at_location,
             });
             if show_size && let Some((w, h)) = info.size {
                 parts.push(format!("{w} × {h}"));
@@ -1104,13 +1122,9 @@ impl PaneState {
         // drop whole when room runs out; embedded hosts with a status bar omit
         // `W × H` here to avoid repeating size (Opus Minor).
         let action_count = actions.max(info.actions.unwrap_or(0));
+        parts.push(state_at_location);
+        parts.extend(info.owner.as_ref().map(|owner| tr!("{}’s screen", owner)));
         if info.is_running() {
-            parts.push(match &location_phrase {
-                Some(loc) => format!("{} {loc}", tr!("Running")),
-                None => tr!("Running").to_owned(),
-            });
-            // (Said as whose it is: "· lead ·" left a reader to guess what the word was.)
-            parts.extend(info.owner.as_ref().map(|owner| tr!("{}’s screen", owner)));
             // (The later of the two: a screen stopped and started again has a start its
             // history, read before then, doesn't hold yet. A host's screen said "up 6
             // min" a minute after it was started again: Agent Armada, 2026-12-04.)
@@ -1123,16 +1137,6 @@ impl PaneState {
             {
                 parts.push(olo_kit::ago::age(Duration::from_millis(now_ms - t), |a| tr!("up {}", stats::span(a.as_millis() as u64))));
             }
-        } else {
-            let state_word = match info.state {
-                ScreenState::Archived => tr!("Archived"),
-                ScreenState::Stopped | ScreenState::Running => tr!("Stopped"),
-            };
-            parts.push(match &location_phrase {
-                Some(loc) => format!("{state_word} {loc}"),
-                None => state_word.to_owned(),
-            });
-            parts.extend(info.owner.as_ref().map(|owner| tr!("{}’s screen", owner)));
         }
         if action_count > 0 {
             parts.push(olo_kit::words::count(action_count as u64, "1 action", "{n} actions"));
@@ -1165,9 +1169,9 @@ impl PaneState {
     fn loading_label(&self) -> String {
         let Some(info) = &self.info else { return tr!("Opening…").to_owned() };
         match &self.live_status {
-            LiveStatus::Reconnecting => match &info.id.location {
-                ScreenLocation::Host { host_label, .. } => tr!("Reconnecting to {}…", host_label),
-                ScreenLocation::Local => tr!("Opening {}…", info.display_name()),
+            LiveStatus::Reconnecting => match screen_host_label(info) {
+                Some(host) => tr!("Reconnecting to {}…", host),
+                None => tr!("Opening {}…", info.display_name()),
             },
             _ => tr!("Opening {}…", info.display_name()),
         }
@@ -1490,6 +1494,7 @@ pub struct ScreenPane {
     /// Whether a running screen on the Live tab is shown alone in a cramped pane: the
     /// host's to ask, where something of its own names the screen ([`LIVE_ONLY_H`]).
     live_only_when_cramped: bool,
+    beside_sheet: bool,
     /// Whether the header subtitle includes `· W × H` (`true` for standalone
     /// Agent Screens; `false` when embedded in Rex which displays size + zoom
     /// in its status bar — Opus Minor).
@@ -1551,6 +1556,7 @@ impl ScreenPane {
             source_binding_gen: 0,
             hide_header_actions: false,
             live_only_when_cramped: false,
+            beside_sheet: false,
             show_header_size: true,
             watching: None,
             pending_live: Arc::new(Mutex::new(None)),
@@ -1613,6 +1619,15 @@ impl ScreenPane {
     pub fn set_live_only_when_cramped(&mut self, live_only: bool, cx: &mut Cx<Self>) {
         if self.live_only_when_cramped != live_only {
             self.live_only_when_cramped = live_only;
+            cx.invalidate();
+        }
+    }
+
+    /// A sheet beside the pane already leaves a gutter. A stopped screen
+    /// can give its tabs the outer margins before shortening any names.
+    pub fn set_beside_sheet(&mut self, beside: bool, cx: &mut Cx<Self>) {
+        if self.beside_sheet != beside {
+            self.beside_sheet = beside;
             cx.invalidate();
         }
     }
@@ -2712,11 +2727,7 @@ impl ScreenPane {
         if self.state.controlling() {
             return (tr!("You have control").to_owned(), CompactStatusTone::Control);
         }
-        let loc = match &info.id.location {
-            ScreenLocation::Host { host_label, .. } => Some(host_label.as_str()),
-            ScreenLocation::Local if info.capabilities.show_location => Some(tr!("this computer")),
-            ScreenLocation::Local => None,
-        };
+        let loc = screen_host_label(info).or_else(|| info.capabilities.show_location.then(|| tr!("This Computer")));
         let state_word = if info.is_running() { tr!("Running") } else { tr!("Stopped") };
         // (Whose it is, where that is said, as the full header says it: the host is its
         // window's heading's to say. "Running · lead" didn't say "lead" was a name.)
@@ -2840,7 +2851,8 @@ impl ScreenPane {
         let running = info.is_running();
         let disconnected = info.capabilities.host_disconnected;
         let line_parts = self.state.header_subtitle_parts(actions, last, started, now, self.show_header_size);
-        let location_suffix = screen_location(&info).map(|location| format!(" {location}"));
+        let state_word = screen_state_word(&info);
+        let has_location = info.capabilities.show_location || screen_host_label(&info).is_some();
         let compact_status = layout.hide_subtitle.then(|| self.compact_inline_status(&info));
         let title = SharedString::from(info.display_name().to_owned());
         let renaming_now = self.renaming.is_some();
@@ -2928,12 +2940,8 @@ impl ScreenPane {
             }
             // If even `"Running on <long-host>"` exceeds room, drop `" on <host>"`
             // whole before ever resorting to mid-word ellipsis.
-            if shown.len() == 1
-                && style::text_width(text.clone(), style::PLAIN_SIZE, plain.clone()) > sub_w
-                && let Some(location) = location_suffix.as_deref()
-                && let Some((head, _)) = text.split_once(location)
-            {
-                text = head.to_owned();
+            if shown.len() == 1 && has_location && style::text_width(text.clone(), style::PLAIN_SIZE, plain.clone()) > sub_w {
+                text = state_word.to_owned();
             }
             let sub_ink = if disconnected { tertiary_ink(&p, p.panel_background) } else { style::secondary_text(&p) };
             let t = style::label_fit(g, x + px(14.0), line_y, style::Align::Left, text.clone(), style::PLAIN_SIZE, plain, sub_ink, sub_w);
@@ -3681,10 +3689,28 @@ impl View for ScreenPane {
         let pane_w = self.width.unwrap_or_else(|| f32::from(cx.viewport_size().width));
         let pane_h = self.height.unwrap_or_else(|| f32::from(cx.viewport_size().height));
         let shown = self.state.shown_tab();
-        let layout = plan_pane_chrome(pane_w, pane_h, running && shown == Tab::Live, self.live_only_when_cramped);
-        // The tab's area: inside the pane's inset, then the tab view's.
-        let area_w = (pane_w - 4.0 * m::WINDOW_INSET).max(120.0);
         let compact_page = pane_h < 260.0;
+        let short_shares = compact_page && shown == Tab::Passwords && matches!(info.capabilities.passwords, PasswordsMode::Local(_));
+        let mut layout = plan_pane_chrome(pane_w, pane_h, running && shown == Tab::Live, self.live_only_when_cramped);
+        if short_shares {
+            layout.hide_subtitle = true;
+            layout.outer_py = m::TIGHT;
+            layout.outer_gap = m::TIGHT;
+        }
+        let tabs = self.state.tabs();
+        let labels: Vec<SharedString> = tabs.iter().map(|t| SharedString::from(t.label())).collect();
+        let i = tabs.iter().position(|t| *t == shown).unwrap_or(0);
+        let mut tab_view = TabView::new("screen-tabs", labels, i);
+        let mut inset = m::WINDOW_INSET;
+        if self.beside_sheet && !running {
+            let whole = tab_view.whole_width();
+            inset = ((pane_w - whole) / 2.0).floor().clamp(0.0, m::WINDOW_INSET);
+            if pane_w < whole {
+                tab_view = tab_view.fit_names();
+            }
+        }
+        // The tab view keeps its own inset inside the pane's margins.
+        let area_w = (pane_w - 2.0 * (inset + m::WINDOW_INSET)).max(120.0);
         if let Some(replay) = &self.replay {
             replay.update(cx, |r, cx| {
                 if r.width != area_w || r.running != running || r.compact_empty != compact_page {
@@ -3695,10 +3721,6 @@ impl View for ScreenPane {
                 }
             });
         }
-        let tabs = self.state.tabs();
-        let tab_strs: Vec<&str> = tabs.iter().map(|t| t.label()).collect();
-        let labels: Vec<SharedString> = tabs.iter().map(|t| SharedString::from(t.label())).collect();
-        let i = tabs.iter().position(|t| *t == shown).unwrap_or(0);
         let show_disconnected_history = matches!(shown, Tab::History | Tab::Stats)
             && should_show_disconnected_for_history(
                 info.capabilities.host_disconnected,
@@ -3722,8 +3744,9 @@ impl View for ScreenPane {
                         }
                         let (_, shares) = self.shares.as_ref().expect("made");
                         shares.update(cx, |s, cx| {
-                            if s.width != area_w {
+                            if s.width != area_w || s.short != short_shares {
                                 s.width = area_w;
+                                s.short = short_shares;
                                 cx.invalidate();
                             }
                         });
@@ -3739,7 +3762,8 @@ impl View for ScreenPane {
             return div().size_full().child(content).into_any_element();
         }
         let tab_count = tabs.len();
-        let tab_view = TabView::new("screen-tabs", labels, i).on_select(cx.listener(move |p: &mut ScreenPane, i: &usize, cx| {
+        let tab_strs: Vec<&str> = tabs.iter().map(|t| t.label()).collect();
+        let tab_view = tab_view.on_select(cx.listener(move |p: &mut ScreenPane, i: &usize, cx| {
             if let Some(tab) = tabs.get(*i) {
                 p.set_tab(*tab, cx);
             }
@@ -3796,7 +3820,7 @@ impl View for ScreenPane {
         } else {
             tab_view.child(content).into_any_element()
         };
-        div().size_full().px(px(m::WINDOW_INSET)).py(px(layout.outer_py)).flex().flex_col().gap(px(layout.outer_gap)).child(header).child(div().flex_1().min_h_0().child(tab_body)).into_any_element()
+        div().size_full().px(px(inset)).py(px(layout.outer_py)).flex().flex_col().gap(px(layout.outer_gap)).child(header).child(div().flex_1().min_h_0().child(tab_body)).into_any_element()
     }
 }
 

@@ -369,6 +369,9 @@ other: +{n} और
 5 years
 5 साल
 
+5-hour
+5 घंटे
+
 512 MB a screen
 प्रति स्क्रीन 512 MB
 
@@ -770,6 +773,9 @@ Access
 Account
 खाता
 
+Account connectors turn off.
+खाते के कनेक्टर बंद हो जाएँगे।
+
 Account on “{}”
 “{}” पर खाता
 
@@ -947,6 +953,9 @@ Add an account in Preferences
 Add an account to the pool
 पूल में एक खाता जोड़ें
 
+Add items for yourself or share them with this project’s agents.
+अपने लिए आइटम जोड़ें या उन्हें प्रोजेक्ट के एजेंटों के साथ साझा करें।
+
 Add lunch tomorrow at noon
 कल दोपहर 12 बजे भोजन का कार्यक्रम जोड़ें
 
@@ -1015,6 +1024,9 @@ Adjust Size
 
 Adjust Size…
 आकार बदलें…
+
+Admin SSH Key for This Computer
+इस कंप्यूटर के लिए व्यवस्थापक SSH कुंजी
 
 Admin SSH Key for {}
 {} के लिए व्यवस्थापक SSH कुंजी
@@ -1093,8 +1105,14 @@ Agent Screen “{}” is waiting for a code
 Agent Screens
 एजेंट स्क्रीन
 
+Agent Screens Aren’t Set Up on This Computer
+इस कंप्यूटर पर एजेंट स्क्रीन सेट नहीं हैं
+
 Agent Screens Aren’t Set Up on {}
 {} पर एजेंट स्क्रीन सेट अप नहीं हैं
+
+Agent Screens can use items shared with their project.
+एजेंट स्क्रीन अपने प्रोजेक्ट के साथ साझा आइटम इस्तेमाल कर सकती हैं।
 
 Agent Screens waiting for running screens to stop: {}. Running screens were not interrupted.
 एजेंट स्क्रीन चल रही स्क्रीन के बंद होने की प्रतीक्षा कर रहा है: {}. चल रही स्क्रीन बाधित नहीं हुईं.
@@ -1299,6 +1317,9 @@ Allow NVIDIA Fallback on Battery
 
 Allow Once
 एक बार अनुमति दें
+
+Allow Realtime
+रीयलटाइम की अनुमति दें
 
 Allow Sleep
 स्लीप की अनुमति दें
@@ -1878,6 +1899,15 @@ Armada ने जो सेटिंग नहीं पढ़ पाया, उ
 Armada renames the file it can’t read to {}, beside it, and saves its settings from now on: This Computer and what you’ve changed since it started. Rename the file back to use it again.
 Armada जिस फ़ाइल को नहीं पढ़ पाता, उसका नाम उसी जगह {} कर देता है और अब से अपनी सेटिंग सहेजता है: यह कंप्यूटर और शुरू होने के बाद आपने जो बदला। फ़ाइल को फिर से इस्तेमाल करने के लिए उसका पुराना नाम वापस रखें।
 
+Armada stops any remaining olo-agent-armada processes and deletes the account and /home/olo-agent-armada. It also removes the Vault service, its account and its data.
+Armada, olo-agent-armada की बची हुई सभी प्रक्रियाएँ बंद करता है और खाता और /home/olo-agent-armada मिटाता है। यह तिजोरी सेवा, उसका खाता और उसका डेटा भी हटाता है।
+
+Armada will move the Vault. Backups made before the move may still contain the old key.
+Armada तिजोरी स्थानांतरित करेगा। पुराने बैकअप में उसकी पुरानी कुंजी रह सकती है।
+
+Armada will remove the custom launch arguments.
+Armada कस्टम लॉन्च आर्ग्युमेंट हटा देगा।
+
 Arranging
 व्यवस्थित करना
 
@@ -1889,6 +1919,9 @@ BeOS R5 के आइकन जैसे: सपाट सतहें, 8-बि
 
 As Board
 बोर्ड के रूप में
+
+As It Should Be ({})
+सही ({})
 
 As List
 सूची के रूप में
@@ -2241,6 +2274,9 @@ Auto Approve enabled.
 Auto Approve in “{}”
 “{}” में अपने आप मंज़ूर करें
 
+Auto Approve turns off.
+अपने आप मंज़ूरी देना बंद हो जाएगा।
+
 Auto Approve {}’s boxes
 {} के बॉक्स अपने आप मंज़ूर करें
 
@@ -2292,6 +2328,9 @@ Automatic
 
 Automatic Ear Detection: pause when you take an AirPod out
 कान की पहचान: AirPod निकालने पर रोकें
+
+Automatic approval rules to remove · {}
+हटाए जाने वाले स्वचालित स्वीकृति नियम · {}
 
 Automatic host deprovisioning supports Linux hosts with systemd.
 होस्ट का स्वचालित डीप्रोविज़न systemd वाले Linux होस्ट पर काम करता है।
@@ -2924,6 +2963,12 @@ other: {n} जॉब रद्द किए गए।
 Cannot download olo-armadad on this host
 इस होस्ट पर olo-armadad डाउनलोड नहीं किया जा सकता
 
+Can’t Reach Olo Agent Armada on This Computer
+इस कंप्यूटर पर Olo Agent Armada से संपर्क नहीं हो सका
+
+Can’t Reach Screens on This Computer
+इस कंप्यूटर की स्क्रीन तक पहुँच नहीं है
+
 Can’t Reach {}
 {} तक नहीं पहुँच सकते
 
@@ -3011,6 +3056,12 @@ API ID बदलें…
 Change Background…
 पृष्ठभूमि बदलें…
 
+Change Harness
+प्रोग्राम बदलें
+
+Change Harness or Model…
+प्रोग्राम या मॉडल बदलें…
+
 Change Identity…
 पहचान बदलें…
 
@@ -3022,6 +3073,9 @@ Change Port…
 
 Change them in Preferences ▸ Keyboard ▸ Shortcuts.
 इन्हें वरीयताएँ ▸ कीबोर्ड ▸ शॉर्टकट में बदलें।
+
+Change {} to {}?
+क्या {} को {} पर बदलें?
 
 Changed both here and in 1Password: 1Password’s version replaces it here, and yours is kept as “{} (conflict)”
 यहाँ और 1Password दोनों में बदलाव हुआ। यहाँ 1Password का संस्करण लगेगा और आपका संस्करण “{} (conflict)” के नाम से रहेगा
@@ -3137,6 +3191,9 @@ Checking for updates…
 Checking out {} of {} files
 फ़ाइलें चेकआउट हो रही हैं: {} / {}
 
+Checking programs, services, devices and Olo settings.
+प्रोग्राम, सेवाएँ, डिवाइस और Olo की सेटिंग्स जाँची जा रही हैं।
+
 Checking sudo on {}…
 {} पर sudo जाँच रहे हैं…
 
@@ -3235,6 +3292,9 @@ Choose a key that root accepts there. If none works, add your public key to /roo
 Choose a network to join it.
 जुड़ने के लिए नेटवर्क चुनें।
 
+Choose a password from this project’s Vault.
+इस प्रोजेक्ट की तिजोरी से पासवर्ड चुनें।
+
 Choose a port to open it, or a forward to stop or keep it.
 किसी पोर्ट को खोलने के लिए उसे चुनें, या किसी फ़ॉरवर्ड को रोकने या रखने के लिए उसे चुनें।
 
@@ -3246,6 +3306,9 @@ Choose a to-do to see its details.
 
 Choose a widget to change it, or add one.
 बदलने के लिए विजेट चुनें या नया जोड़ें।
+
+Choose an admin SSH account to set up the Vault.
+तिजोरी सेट अप करने के लिए व्यवस्थापक का SSH खाता चुनें।
 
 Choose an agent from the list on the left, or launch the project’s lead to get started.
 बाईं सूची से कोई एजेंट चुनें, या शुरू करने के लिए प्रोजेक्ट का लीड एजेंट चलाएँ।
@@ -3598,6 +3661,9 @@ Codes texted to this phone aren’t looked for.
 Codex
 Codex
 
+Codex update offer
+Codex अपडेट का प्रस्ताव
+
 Codex’s own review decides its commands; Auto Approve answers only a box Codex itself shows.
 Codex की अपनी समीक्षा इसके कमांड तय करती है; अपने आप मंज़ूरी सिर्फ़ उसी बॉक्स का जवाब देती है जो Codex खुद दिखाता है।
 
@@ -3849,6 +3915,9 @@ Connected.
 
 Connecting again…
 फिर से जुड़ रहा है…
+
+Connecting on this computer…
+इस कंप्यूटर पर जुड़ रहा है…
 
 Connecting to Host…
 होस्ट से जुड़ रहा है…
@@ -4214,6 +4283,9 @@ Couldn’t download {}
 Couldn’t fetch the file “{}”. {}
 फ़ाइल “{}” नहीं लाई जा सकी। {}
 
+Couldn’t find the PAM module folder containing pam_unix.so.
+pam_unix.so वाला PAM मॉड्यूल फ़ोल्डर नहीं मिला।
+
 Couldn’t forward the port
 पोर्ट फ़ॉरवर्ड नहीं हो सका
 
@@ -4339,6 +4411,9 @@ Couldn’t send it. {}
 
 Couldn’t send this account’s changes. {}
 इस खाते के बदलाव नहीं भेज सके। {}
+
+Couldn’t set up the Vault. {}
+तिजोरी सेट अप नहीं हो सकी। {}
 
 Couldn’t show it: {}.
 दिखाया नहीं जा सका: {}।
@@ -4800,6 +4875,9 @@ Google Drive का बैकअप फ़ोल्डर मिटा रहे
 Deleting the unfinished backup
 अधूरा बैकअप मिटा रहे हैं
 
+Deleting this data permanently deletes the Vault’s passwords and keys on this host.
+यह डेटा मिटाने पर इस होस्ट की तिजोरी के पासवर्ड और कुंजियाँ हमेशा के लिए मिट जाएँगे।
+
 Deleting {}
 {} मिटा रहे हैं
 
@@ -4827,8 +4905,14 @@ Deprovision Host…
 Deprovision Stopped
 डीप्रोविज़न रुका
 
+Deprovision This Computer
+इस कंप्यूटर की प्रोविज़निंग हटाएँ
+
 Deprovision {}
 {} डीप्रोविज़न करें
+
+Deprovisioning This Computer…
+इस कंप्यूटर की प्रोविज़निंग हटाई जा रही है…
 
 Deprovisioning system binaries and services requires a user with sudo access (for example your admin SSH user, not olo-agent-armada).
 सिस्टम बाइनरी और सेवाओं को डीप्रोविज़न करने के लिए sudo वाला उपयोगकर्ता चाहिए (जैसे आपका एडमिन SSH उपयोगकर्ता, olo-agent-armada नहीं)।
@@ -5206,6 +5290,9 @@ Down its side
 
 Down the Side
 किनारे पर
+
+Downgrade
+पुराना संस्करण
 
 Download
 डाउनलोड
@@ -5609,8 +5696,14 @@ Encrypt it with a passphrase
 End
 समाप्त करें
 
+End Date and Time
+अंतिम तारीख और समय
+
 End Elevation
 बढ़ी अनुमति समाप्त करें
+
+End It
+बंद करें
 
 End Now
 अभी समाप्त करें
@@ -5620,6 +5713,12 @@ End Session
 
 End Test
 परीक्षण समाप्त करें
+
+End Them
+सभी बंद करें
+
+End Vault Share
+तिजोरी साझा करने का अंतिम समय
 
 End elevation for {} before elevating another run.
 दूसरे रन की अनुमति बढ़ाने से पहले {} की बढ़ी अनुमति समाप्त करें।
@@ -5663,8 +5762,14 @@ Enrolling your {}
 Enter Full Screen
 पूरी स्क्रीन में जाएँ
 
+Enter a model name.
+मॉडल का नाम डालें।
+
 Enter a username, a password, or both.
 उपयोगकर्ता नाम, पासवर्ड या दोनों डालें।
+
+Enter a valid date and time in the future.
+भविष्य की मान्य तारीख और समय डालें।
 
 Enter an SSH address for a user with sudo access (e.g. admin@build-server).
 sudo वाले उपयोगकर्ता का SSH पता लिखें (जैसे admin@build-server)।
@@ -5683,6 +5788,9 @@ Enter secret…
 
 Enter sudo password
 sudo पासवर्ड लिखें
+
+Enter the local date and time as YYYY-MM-DD HH:MM.
+स्थानीय तारीख और समय YYYY-MM-DD HH:MM प्रारूप में डालें।
 
 Enter the password for “{}” to unlock it.
 “{}” खोलने का पासवर्ड लिखें।
@@ -5713,6 +5821,9 @@ Entries
 
 Entry
 प्रविष्टि
+
+Environment variables to remove · {}
+हटाए जाने वाले एनवायरनमेंट वेरिएबल · {}
 
 Erase All Backups…
 सभी बैकअप मिटाएँ…
@@ -6162,6 +6273,9 @@ Fetching a font with emoji
 Fetching the forecast…
 पूर्वानुमान लाया जा रहा है…
 
+Fetching {}…
+{} प्राप्त हो रहा है…
+
 Fetching…
 लाया जा रहा है…
 
@@ -6356,6 +6470,9 @@ Fix and apply what's checked
 
 Fix in Olo Doctor…
 Olo Doctor में ठीक करें…
+
+Fixed ({})
+ठीक किए गए ({})
 
 Fleet
 बेड़ा
@@ -6645,8 +6762,14 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 पुराने Olo से। इसे यहाँ सँभालने के लिए अपडेट करें: इसके खाते बने रहेंगे, और जिसका यह जवाब दे रहा है वह नहीं कटेगा।
 
+From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
+अगली शुरुआत से, {} के अनुरोध इस कंप्यूटर के Token Pool और उसके खातों से होकर जाएँगे।
+
 From its next start, {}’s requests go through {}’s Token Pool and its accounts.
 अगली शुरुआत से, {} के अनुरोध {} के Token Pool और उसके खातों से होकर जाएँगे।
+
+From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
+अगली शुरुआत से {} के अनुरोध इस कंप्यूटर के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
 
 From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
 अगली शुरुआत से {} के अनुरोध {} के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
@@ -6794,6 +6917,9 @@ Give compilers and linkers only spare memory
 
 Give it a name.
 इसे नाम दें।
+
+Give the Vault its own account to protect the files that hold its passwords and keys.
+पासवर्ड और कुंजियों की फ़ाइलें सुरक्षित रखने के लिए तिजोरी का अलग खाता बनाएँ।
 
 Give the item a title.
 आइटम को शीर्षक दें।
@@ -7407,6 +7533,9 @@ Ignore the touchpad while the pointing stick is used
 Ignore the touchpad while typing
 टाइप करते समय टचपैड बंद रखें
 
+Ignored ({})
+अनदेखे ({})
+
 Image
 छवि
 
@@ -7431,6 +7560,9 @@ Import into the Vault
 Import {n} Items
 one: {n} आइटम आयात करें
 other: {n} आइटम आयात करें
+
+Imported items stay in your password store.
+इंपोर्ट किए गए आइटम आपके पासवर्ड स्टोर में रहते हैं।
 
 Imported the key.
 कुंजी आयात की गई।
@@ -7470,6 +7602,9 @@ In Use for Internet Traffic
 
 In a corner, windows stop beside it. Along the top or the bottom, it keeps that edge from windows.
 कोने में होने पर विंडो उसके बगल में रुकती हैं। ऊपर या नीचे के किनारे पर होने पर वह उस किनारे को विंडो से खाली रखता है।
+
+In a group
+समूह में
 
 In a row, at most:
 लगातार, अधिकतम:
@@ -7666,6 +7801,12 @@ Inspects this computer and removes Olo Agent Armada binaries, systemd unit, and 
 Install
 इंस्टॉल करें
 
+Install Again…
+फिर से इंस्टॉल करें…
+
+Install It
+इंस्टॉल करें
+
 Install Now
 अभी इंस्टॉल करें
 
@@ -7677,6 +7818,9 @@ Install Olo’s Skill for Agents
 
 Install Skills
 कौशल इंस्टॉल करें
+
+Install Them
+इंस्टॉल करें
 
 Install When Restarting
 रीस्टार्ट पर इंस्टॉल करें
@@ -7701,6 +7845,12 @@ olo-armadad और “oa” कमांड इंस्टॉल करें
 
 Install the Helper…
 सहायक इंस्टॉल करें…
+
+Install the Rule
+नियम इंस्टॉल करें
+
+Install the Vault service again if it doesn’t start.
+अगर तिजोरी सेवा शुरू नहीं होती है, तो उसे फिर से इंस्टॉल करें।
 
 Install the program on the host first.
 पहले होस्ट पर प्रोग्राम इंस्टॉल करें।
@@ -7885,6 +8035,9 @@ It learned from {} of your touches, but app_server didn't keep it: it's likely o
 It leaves:
 यह रहेगा:
 
+It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine); none is connected now. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
+यह नियम Olo को USB से Apple Studio Display, Pro Display XDR और LG UltraFine जैसे मॉनिटर की चमक बदलने देता है। अभी ऐसा कोई मॉनिटर जुड़ा नहीं है। सुधार /etc/udev/rules.d/70-olo-displays.rules इंस्टॉल करता है।
+
 It may be in another conversation than the one recorded, and that couldn’t be proven: {}.
 हो सकता है यह दर्ज की गई बातचीत के बजाय किसी दूसरी बातचीत में हो, और यह साबित नहीं हो सका: {}।
 
@@ -8026,14 +8179,56 @@ Its folder’s developer instructions stand; Olo Agent Armada’s rules go with 
 Its harness says it is in this one
 इसका प्रोग्राम कहता है कि यह इसी में है
 
+Launch options to remove · {}
+हटाए जाने वाले लॉन्च विकल्प · {}
+
+Moving the Vault
+तिजोरी स्थानांतरित हो रही है
+
+New items are shared with this project’s agents.
+नए आइटम प्रोजेक्ट के एजेंटों के साथ साझा होते हैं।
+
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo आपका Chrome का चुनाव सहेज नहीं सका। फिर कोशिश करें या «Olo की अपनी डाउनलोड करें» चुनें।
 
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo ने आपका चुनाव सहेज लिया, लेकिन इंस्टॉल किया हुआ Chrome नहीं चला सका।
 
+Remove Items
+आइटम हटाएँ
+
+Remove Items…
+आइटम हटाएँ…
+
+Remove the olo-agent-armada account, its home and the Vault
+olo-agent-armada खाता, उसकी होम डायरेक्टरी और तिजोरी हटाएँ
+
+Remove {} Vault items?
+तिजोरी से {} आइटम हटाएँ?
+
+Removed the selected Vault items.
+तिजोरी से चुने हुए आइटम हटा दिए गए।
+
+Removing this account permanently deletes the Vault’s passwords and keys on this host.
+यह खाता हटाने पर इस होस्ट की तिजोरी के पासवर्ड और कुंजियाँ हमेशा के लिए मिट जाएँगे।
+
 Saving which Chrome to start…
 Chrome का चुनाव सहेजा जा रहा है…
+
+Setting up the Vault service…
+तिजोरी सेवा सेट अप हो रही है…
+
+Share For
+इतने समय के लिए साझा करें
+
+Share with project’s agents
+प्रोजेक्ट के एजेंटों के साथ साझा करें
+
+The Vault service and its passwords and keys stay on this host.
+तिजोरी सेवा, उसके पासवर्ड और कुंजियाँ इस होस्ट पर बने रहेंगे।
+
+The provider account selection will be cleared.
+प्रदाता के खाते का चयन हट जाएगा।
 
 The screen’s history and pictures will be deleted. Its Chrome profile and other files will go to Trash on the host.
 स्क्रीन का इतिहास और तस्वीरें मिट जाएँगी। उसका Chrome प्रोफ़ाइल और बाकी फ़ाइलें होस्ट की रद्दी में जाएँगी।
@@ -8104,8 +8299,14 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 इसके रिलीज़ पैकेज इंस्टॉल हैं। उन्हीं से इसके सॉफ़्टवेयर स्रोत और कुंजियाँ जुड़ते हैं।
 
+Its requests go through this computer’s Token Pool and its accounts.
+इसके अनुरोध इस कंप्यूटर के Token Pool और उसके खातों से होकर जाते हैं।
+
 Its requests go through {}’s Token Pool and its accounts.
 इसके अनुरोध {} के Token Pool और उसके खातों से होकर जाते हैं।
+
+Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
+इसके अनुरोध इस कंप्यूटर के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
 
 Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
 इसके अनुरोध {} के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
@@ -8214,6 +8415,12 @@ Job {} failed
 Job {} failed (exit {})
 जॉब {} विफल (एग्ज़िट {})
 
+Job {} failed (no exit code)
+काम {} विफल हुआ (कोई निकास कोड नहीं)
+
+Job {} may be waiting for an answer in its terminal
+काम {} शायद अपने टर्मिनल में जवाब की प्रतीक्षा कर रहा है
+
 Job {} passed
 जॉब {} सफल
 
@@ -8264,6 +8471,9 @@ Keep Both
 
 Keep HDR on for {}?
 {} के लिए HDR चालू रखें?
+
+Keep If Available
+उपलब्ध हो तो रखें
 
 Keep It
 रखें
@@ -9078,8 +9288,14 @@ Looking after a server needs root. Choose a key that root accepts there. If none
 Looking after a server needs root. Unlock Olo Passwords, or add a key to it that root on {} accepts.
 सर्वर की देखरेख के लिए root चाहिए। Olo Passwords खोलें, या उसमें ऐसी कुंजी जोड़ें जिसे {} पर root स्वीकार करे।
 
+Looking again…
+फिर से जाँच हो रही है…
+
 Looking at Bluetooth…
 Bluetooth देख रहे हैं…
+
+Looking at This Computer…
+इस कंप्यूटर की जाँच हो रही है…
 
 Looking at both hosts
 दोनों होस्ट देखे जा रहे हैं
@@ -9155,6 +9371,9 @@ Loss:
 
 Lost the connection to the host
 होस्ट से कनेक्शन टूट गया
+
+Lost the connection to this computer
+इस कंप्यूटर से संपर्क टूट गया
 
 Lost the connection to {}
 {} से कनेक्शन टूट गया
@@ -9987,6 +10206,9 @@ Natural scrolling (content follows your fingers)
 Nearby
 आसपास
 
+Needed
+ज़रूरी
+
 Needed by another package
 दूसरे पैकेज को इसकी ज़रूरत है
 
@@ -10515,6 +10737,9 @@ No chat selected
 No cloud
 बादल नहीं
 
+No coding harness is available on this host.
+इस होस्ट पर कोडिंग एजेंट का कोई प्रोग्राम उपलब्ध नहीं है।
+
 No connections match.
 कोई कनेक्शन मेल नहीं खाता।
 
@@ -10577,6 +10802,9 @@ No limit
 
 No lines match.
 कोई पंक्ति मेल नहीं खाती।
+
+No longer needed
+अब ज़रूरी नहीं
 
 No matching entries
 कोई मिलती प्रविष्टि नहीं
@@ -11160,6 +11388,9 @@ Nothing of yours on {} was deleted.
 Nothing on the Board
 बोर्ड पर कुछ नहीं
 
+Nothing on this computer has been changed yet.
+इस कंप्यूटर पर अभी तक कुछ नहीं बदला गया है।
+
 Nothing on this computer is granted to “{}”. To grant it something, see Preferences ▸ Olo Rex Client.
 इस कंप्यूटर की कोई अनुमति “{}” को नहीं दी गई। अनुमति देने के लिए वरीयताएँ ▸ Olo Rex Client देखें।
 
@@ -11187,6 +11418,9 @@ Nothing read yet
 Nothing recorded yet. Press Record and talk for a few seconds.
 अभी कोई रिकॉर्डिंग नहीं है। “रिकॉर्ड करें” दबाएँ और कुछ सेकंड बोलें।
 
+Nothing to Remove on This Computer
+इस कंप्यूटर पर हटाने को कुछ नहीं
+
 Nothing to Remove on {}
 {} पर हटाने को कुछ नहीं
 
@@ -11201,6 +11435,9 @@ Nothing to do here
 
 Nothing to do.
 कुछ करने को नहीं है।
+
+Nothing to fix.
+ठीक करने के लिए कुछ नहीं है।
 
 Nothing to rename.
 नाम बदलने के लिए कुछ नहीं।
@@ -11406,6 +11643,15 @@ Olo Agent Armada ने यह होस्ट इंस्टॉल और ज�
 Olo Agent Armada installed, verified, and saved this host. Your main window is connecting now.
 Olo Agent Armada ने इस होस्ट पर इंस्टॉल किया, जाँचा और इसे सहेज लिया। आपकी मुख्य विंडो अब जुड़ रही है।
 
+Olo Agent Armada lost contact with {} when it restarted on the host.
+होस्ट पर फिर शुरू होने पर Olo Agent Armada का {} से संपर्क टूट गया।
+
+Olo Agent Armada on this computer answers 2.5 seconds after it sees a box, with no countdown: update it to choose one.
+इस कंप्यूटर पर Olo Agent Armada बॉक्स देखने के 2.5 सेकंड बाद जवाब देता है, बिना उलटी गिनती के: एक चुनने के लिए उसे अपडेट करें।
+
+Olo Agent Armada on this computer waits 20 seconds and has no limit: update it to choose these.
+इस कंप्यूटर पर Olo Agent Armada 20 सेकंड इंतज़ार करता है और इसकी कोई सीमा नहीं है: इन्हें चुनने के लिए उसे अपडेट करें।
+
 Olo Agent Armada on {} answers 2.5 seconds after it sees a box, with no countdown: update it to choose one.
 {} पर Olo Agent Armada बॉक्स देखने के 2.5 सेकंड बाद जवाब देता है, बिना उलटी गिनती के: एक चुनने के लिए उसे अपडेट करें।
 
@@ -11423,6 +11669,12 @@ Olo Desktop, संस्करण {}
 
 Olo Doctor
 Olo Doctor
+
+Olo Doctor and OS Updates need {} and {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.
+Olo Doctor और सिस्टम अपडेट को सॉफ़्टवेयर और अपडेट इंस्टॉल करने के लिए {} और {} चाहिए। Olo Doctor लापता पैकेज इंस्टॉल करने के लिए Fedora के dnf का इस्तेमाल करता है।
+
+Olo Doctor and OS Updates need {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.
+Olo Doctor और सिस्टम अपडेट को सॉफ़्टवेयर और अपडेट इंस्टॉल करने के लिए {} चाहिए। Olo Doctor लापता पैकेज इंस्टॉल करने के लिए Fedora के dnf का इस्तेमाल करता है।
 
 Olo Doctor can set up the hardware power service.
 Olo Doctor हार्डवेयर पावर सेवा सेट कर सकता है।
@@ -11631,6 +11883,18 @@ Olo की पसंद
 Olo's boot splash
 Olo की बूट स्क्रीन
 
+Olo's display rule is out of date
+Olo का डिस्प्ले नियम पुराना है
+
+Olo's display rule isn't installed
+Olo का डिस्प्ले नियम इंस्टॉल नहीं है
+
+Olo's input rule is out of date
+Olo का इनपुट नियम पुराना है
+
+Olo's input rule isn't installed
+Olo का इनपुट नियम इंस्टॉल नहीं है
+
 Olo's login screen
 Olo की लॉगिन स्क्रीन
 
@@ -11645,6 +11909,9 @@ Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchp
 
 Olo's releases couldn't be listed: {}
 Olo के संस्करणों की सूची नहीं मिल सकी: {}
+
+Olo's threads can't be realtime without being ended at 200 ms
+Olo के रीयलटाइम थ्रेड 200 ms पर बंद हो जाते हैं
 
 Olo Rex detected (untouched)
 Olo Rex मिला (अछूता)
@@ -12713,6 +12980,12 @@ Pointer
 Pointer:
 पॉइंटर:
 
+The selected items will be removed from the project’s Vault.
+चुने हुए आइटम प्रोजेक्ट की तिजोरी से हट जाएँगे।
+
+This app carries no Armada host program for {}.
+इस ऐप में {} के लिए Armada होस्ट प्रोग्राम नहीं है।
+
 This theme is unavailable. Olo’s pointer is the fallback.
 यह थीम उपलब्ध नहीं है। Olo का अपना पॉइंटर इसका विकल्प है।
 
@@ -13176,6 +13449,9 @@ other: {n} जॉब फिर से चलाए गए।
 Range
 दायरा
 
+Rate limited
+बहुत ज़्यादा अनुरोध
+
 Reach its local servers
 उसके स्थानीय सर्वर तक पहुँचें
 
@@ -13254,6 +13530,9 @@ Reading power modes…
 Reading the Google accounts connected to Olo…
 Olo से जुड़े Google खाते पढ़ रहे हैं…
 
+Reading the agent’s settings…
+एजेंट की सेटिंग पढ़ रहे हैं…
+
 Reading the backups…
 बैकअप पढ़ रहे हैं…
 
@@ -13323,6 +13602,12 @@ Recent Folders
 Recent Requests
 हाल के अनुरोध
 
+Recommendation
+अनुशंसा
+
+Recommendations
+अनुशंसाएँ
+
 Recommended
 सुझाया गया
 
@@ -13343,6 +13628,9 @@ Reconnect to it in Olo Rex Client to see this screen again.
 
 Reconnecting (try {})…
 फिर जुड़ रहे हैं (कोशिश {})…
+
+Reconnecting on this computer…
+इस कंप्यूटर पर फिर से जुड़ रहा है…
 
 Reconnecting to {}…
 {} से दोबारा जुड़ रहे हैं…
@@ -13452,11 +13740,17 @@ Refresh Quota
 Refresh rate:
 रिफ़्रेश दर:
 
+Refresh token was revoked by the provider.
+प्रदाता ने रीफ़्रेश टोकन रद्द कर दिया।
+
 Refresh:
 रिफ़्रेश:
 
 Regenerate
 फिर बनाएँ
+
+Reinstall
+फिर इंस्टॉल करें
 
 Reinstall Selected…
 चुने हुए फिर इंस्टॉल करें…
@@ -13610,9 +13904,6 @@ Remove Worktree…
 
 Remove brush
 brush हटाएँ
-
-Remove dedicated olo-agent-armada user and home directory
-अलग olo-agent-armada उपयोगकर्ता और होम डायरेक्टरी हटाएँ
 
 Remove files unused for {} days from ~/tmp
 {} दिन से इस्तेमाल न हुई फ़ाइलें ~/tmp से हटाएँ
@@ -13929,6 +14220,9 @@ Restart and Shut Down end every program and stop the system in order, as Deskbar
 
 Restart kache
 kache रीस्टार्ट करें
+
+Restart now to resume the same conversation, or use the model at the next start.
+यही बातचीत जारी रखने के लिए अभी पुनः शुरू करें, या अगली बार शुरू होने पर मॉडल इस्तेमाल करें।
 
 Restart the Window Server?\n\nThe screen goes blank for a moment while every window is drawn again; nothing you have open closes.
 विंडो सर्वर रीस्टार्ट करें?\n\nहर विंडो दोबारा बनने तक स्क्रीन एक पल के लिए खाली हो जाती है; आपका खुला हुआ कुछ भी बंद नहीं होता।
@@ -14567,6 +14861,9 @@ Screen name is too long (at most {} bytes).
 Screens
 स्क्रीन
 
+Screens on this computer
+इस कंप्यूटर पर स्क्रीन
+
 Screens on {}
 {} पर स्क्रीन
 
@@ -14937,6 +15234,9 @@ Set Up New Host…
 Set Up Olo Agent Armada Host
 Olo Agent Armada होस्ट सेट अप करें
 
+Set Up This Computer
+इस कंप्यूटर को सेट अप करें
+
 Set Up This Host Again…
 इस होस्ट को फिर से सेट अप करें…
 
@@ -15045,8 +15345,14 @@ Sets the open-files limit to {} for the programs of your account {} (olo-armadad
 Setting
 सेटिंग
 
+Setting Up Agent Screens on This Computer…
+इस कंप्यूटर पर एजेंट स्क्रीन सेट की जा रही हैं…
+
 Setting Up Agent Screens on {}…
 {} पर एजेंट स्क्रीन सेट अप हो रही हैं…
+
+Setting Up This Computer…
+यह कंप्यूटर सेट अप हो रहा है…
 
 Setting Up {}…
 {} सेट अप हो रहा है…
@@ -15498,6 +15804,9 @@ Signed in as {} ({}).
 Signed in as {}.
 {} के रूप में लॉगिन है।
 
+Signed in directly as root on this computer.
+इस कंप्यूटर पर सीधे root के रूप में लॉगिन है।
+
 Signed in directly as root on {}.
 {} पर सीधे root के रूप में लॉगिन है।
 
@@ -15683,6 +15992,9 @@ Software Update
 
 Software Update…
 सॉफ़्टवेयर अपडेट…
+
+Software can't be installed here
+यहाँ सॉफ़्टवेयर इंस्टॉल नहीं हो सकता
 
 Sol 6.1
 Sol 6.1
@@ -16579,9 +16891,6 @@ Terminal हर टैब का GitHub पुल अनुरोध और उ�
 Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
 यहाँ के शेल इस स्क्रीन के साथ बंद होते हैं। काम जारी रखना हो तो अपने सत्र का Terminal खोलें
 
-Terminates any remaining processes of olo-agent-armada and deletes the dedicated account and /home/olo-agent-armada.
-olo-agent-armada की बची हुई सभी प्रक्रियाएँ बंद करता है और अलग खाता और /home/olo-agent-armada मिटाता है।
-
 Terra 6.1
 Terra 6.1
 
@@ -16750,6 +17059,12 @@ Token Pool के पास अभी इसे सेवा देने के
 The Token Pool no longer supports Antigravity
 Token Pool अब Antigravity का समर्थन नहीं करता
 
+The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
+इस कंप्यूटर पर Token Pool {} के लिए बंद है (Providers): {} अपने ही साइन-इन से शुरू होता है।
+
+The Token Pool on this computer isn’t running: {} starts with its own sign-in.
+इस कंप्यूटर पर Token Pool नहीं चल रहा: {} अपने ही साइन-इन से शुरू होता है।
+
 The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
 {} पर Token Pool {} के लिए बंद है (Providers): {} अपने ही साइन-इन से शुरू होता है।
 
@@ -16882,6 +17197,9 @@ The bell's count in:
 
 The change couldn’t be made: {}.
 बदलाव नहीं हो सका: {}।
+
+The change’s result is unknown. Check the agent before trying again.
+बदलाव का नतीजा पता नहीं है। फिर कोशिश करने से पहले एजेंट की जाँच करें।
 
 The clipboard holds no file or picture to attach.
 क्लिपबोर्ड में संलग्न करने के लिए कोई फ़ाइल या चित्र नहीं है।
@@ -17216,6 +17534,12 @@ The network couldn't be asked for receivers.
 The network failed.
 नेटवर्क विफल रहा।
 
+The new harness reads its account’s connectors from its own settings.
+नया प्रोग्राम अपने खाते के कनेक्टर अपनी सेटिंग से पढ़ता है।
+
+The new harness uses its default effort.
+नया प्रोग्राम प्रयास का अपना डिफ़ॉल्ट स्तर इस्तेमाल करेगा।
+
 The next 12 hours
 अगले 12 घंटे
 
@@ -17230,6 +17554,9 @@ The next backup sends again what it can.
 
 The next hours, each its sky and temperature, with the chance of rain or the cloud.
 अगले घंटों का मौसम, तापमान और बारिश की संभावना या बादलों का आवरण।
+
+The old conversation stays readable. The new harness starts a new conversation and receives a handover.
+पुरानी बातचीत पढ़ी जा सकती है। नया प्रोग्राम नई बातचीत शुरू करेगा और उसे काम सौंपने का संदेश मिलेगा।
 
 The old host stopped answering
 पुराने होस्ट ने जवाब देना बंद कर दिया
@@ -17592,6 +17919,9 @@ There’s already a project named “{}” on this host. Choose another name.
 There’s no fingerprint sensor, or fprintd isn’t running.
 फ़िंगरप्रिंट सेंसर नहीं है या fprintd नहीं चल रहा।
 
+There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.
+इस कंप्यूटर पर अभी {} फ़ोल्डर नहीं है। इसे ऊपर के फ़ोल्डरों सहित बनाया जाएगा, और प्रोजेक्ट वहीं काम करेगा।
+
 There’s no folder {} on this host, and its Olo Agent Armada is older than this app: it can’t make one. Make the folder there, or update the host (Armada ▸ Set Up This Host Again…).
 इस होस्ट पर {} फ़ोल्डर नहीं है, और उसका Olo Agent Armada इस ऐप से पुराना है: वह फ़ोल्डर नहीं बना सकता। वहाँ फ़ोल्डर बनाएँ, या होस्ट अपडेट करें (Armada ▸ Set Up This Host Again…)।
 
@@ -17646,8 +17976,23 @@ This Computer
 This Computer (local)
 यह कंप्यूटर (लोकल)
 
+This Computer Can’t Draw a Screen Yet
+यह कंप्यूटर अभी स्क्रीन नहीं बना सकता
+
+This Computer Deprovisioned
+इस कंप्यूटर की प्रोविज़निंग हटा दी गई
+
 This Computer Hasn’t Connected to {} Before
 यह कंप्यूटर पहले कभी {} से नहीं जुड़ा
+
+This Computer Is Already Clean
+यह कंप्यूटर पहले से साफ़ है
+
+This Computer Is Already Set Up
+यह कंप्यूटर पहले से सेट अप है
+
+This Computer Is Ready
+यह कंप्यूटर तैयार है
 
 This Computer's Microphones
 इस कंप्यूटर के माइक्रोफ़ोन
@@ -17694,6 +18039,9 @@ This Touchpad
 This account has a two-step password.
 इस खाते पर दो-चरणीय पासवर्ड लगा है।
 
+This account’s realtime priority limit is {}. With rtkit, a program ends when its realtime thread runs for 200 ms without a pause. Allow Realtime raises the limit to {} at your next login so display, input and sound can run in realtime. Olo ends threads that stall for 30 s and reports them.
+इस खाते की रीयलटाइम प्राथमिकता सीमा {} है। rtkit किसी प्रोग्राम को बंद कर देता है अगर उसका रीयलटाइम थ्रेड 200 ms तक बिना रुके चलता है। रीयलटाइम की अनुमति दें अगले लॉगिन पर सीमा {} कर देता है ताकि डिस्प्ले, इनपुट और ध्वनि रीयलटाइम में चलें। Olo 30 s तक अटके थ्रेड बंद करता है और उनकी रिपोर्ट देता है।
+
 This action exceeded the host’s size limit and can’t be shown here.
 यह कार्रवाई होस्ट की आकार सीमा से बड़ी है और यहाँ नहीं दिखाई जा सकती।
 
@@ -17711,6 +18059,9 @@ Olo Agent Armada के इस बिल्ड में इस तरह के
 
 This computer
 यह कंप्यूटर
+
+This computer didn’t answer
+इस कंप्यूटर ने जवाब नहीं दिया
 
 This computer has no Bluetooth.
 इस कंप्यूटर में Bluetooth नहीं है।
@@ -17744,6 +18095,9 @@ This computer’s git doesn’t say who you are.
 
 This computer’s kernel can’t load another scheduler (sched_ext: Linux 6.12 and later have it), so the kernel’s own schedules.
 यह कर्नेल दूसरा शेड्यूलर लोड नहीं कर सकता, इसलिए अपना शेड्यूलर इस्तेमाल करता है। sched_ext Linux 6.12 और उसके बाद के संस्करणों में है।
+
+This conversation belongs to {}. {} cannot resume it.
+यह बातचीत {} की है। {} इसे जारी नहीं रख सकता।
 
 This display reports no modes.
 डिस्प्ले ने कोई मोड नहीं बताया।
@@ -17816,6 +18170,9 @@ other: इस फ़ोल्डर की सेटिंग्स {n} प्�
 This fork is the project’s lead now.
 यह फ़ोर्क अब प्रोजेक्ट का लीड एजेंट है।
 
+This harness takes the new model at the next start.
+यह प्रोग्राम अगली बार शुरू होने पर नया मॉडल इस्तेमाल करेगा।
+
 This holds words written right to left, which aren’t drawn here in the order they’d be copied: it isn’t offered to copy.
 इसमें दाएँ से बाएँ लिखे शब्द हैं, जो यहाँ उस क्रम में नहीं दिखाए जाते जिसमें वे कॉपी होंगे: इसे कॉपी करने के लिए नहीं दिया जाता।
 
@@ -17860,6 +18217,9 @@ This host runs an older Olo Agent Armada: there, other agents of a project use o
 
 This host’s Olo Agent Armada is older
 इस होस्ट का Olo Agent Armada पुराना है
+
+This host’s Olo Agent Armada is older. Update it to change an agent’s harness or model.
+इस होस्ट पर Olo Agent Armada का पुराना संस्करण है। एजेंट का प्रोग्राम या मॉडल बदलने के लिए इसे अपडेट करें।
 
 This host’s Olo Agent Armada is older. Update it to upload files.
 इस होस्ट पर Olo Agent Armada पुराना है। फ़ाइलें अपलोड करने के लिए इसे अपडेट करें।
@@ -18081,6 +18441,9 @@ Time
 Time Zone
 समय क्षेत्र
 
+Time in Use
+उपयोग की अवधि
+
 Time saved
 बचा समय
 
@@ -18188,6 +18551,9 @@ Today and tomorrow
 
 Today {}
 आज {}
+
+Today: {}
+आज: {}
 
 Token Pool
 Token Pool
@@ -18462,6 +18828,9 @@ Try it
 Try the Phone Again
 फ़ोन से फिर कोशिश करें
 
+Try the Vault again after the host’s service is running.
+होस्ट पर सेवा शुरू हो जाने पर तिजोरी फिर खोलें।
+
 Trying each setting on it: {} of {}…
 हर सेटिंग आज़मा रहे हैं: {} / {}…
 
@@ -18663,6 +19032,9 @@ URL
 URL:
 URL:
 
+USB input devices can miss events as they wake up. The smart-card rule can also put some security keys to sleep. Install the Rule writes /etc/udev/rules.d/95-olo-input.rules and applies it to devices already connected.
+USB इनपुट डिवाइस जागते समय कुछ इवेंट खो सकते हैं। स्मार्ट कार्ड का नियम कुछ सुरक्षा कुंजियों को सुला भी सकता है। नियम इंस्टॉल करें /etc/udev/rules.d/95-olo-input.rules लिखता है और इसे पहले से जुड़े डिवाइसों पर लागू करता है।
+
 USB power management may put it to sleep, and then it loses the first movement when the hand moves again.
 USB का पावर प्रबंधन इसे सुला सकता है। फिर हाथ हिलाने पर उसकी पहली हरकत छूट जाती है।
 
@@ -18728,6 +19100,9 @@ Undo…
 
 Unexpected input
 अनपेक्षित इनपुट
+
+Unexpected reply from the host.
+होस्ट से अनपेक्षित जवाब मिला।
 
 Unexpected reply launching lead agent.
 लीड एजेंट शुरू करते समय अनपेक्षित जवाब मिला।
@@ -18819,11 +19194,17 @@ Unsafe shutdowns
 Unsupported CPU architecture ({})
 असमर्थित CPU आर्किटेक्चर ({})
 
+Until Tomorrow
+कल तक
+
 Until Turned Off
 बंद करने तक
 
 Until this finishes, {} stays stopped.
 यह पूरा होने तक {} रुका रहेगा।
+
+Until {}
+{} तक
 
 Until:
 तब तक:
@@ -18884,6 +19265,18 @@ Update Olo on the host to attach files to a pin.
 
 Update Olo on the host to place pins.
 पिन रखने के लिए होस्ट पर Olo अपडेट करें।
+
+Update Olo on this computer
+इस कंप्यूटर पर Olo अपडेट करें
+
+Update Olo on this computer to attach files to a pin.
+पिन के साथ फ़ाइलें जोड़ने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Update Olo on this computer to change these here.
+इन्हें यहाँ बदलने के लिए इस कंप्यूटर पर Olo अपडेट करें।
+
+Update Olo on this computer to place pins.
+पिन रखने के लिए इस कंप्यूटर पर Olo अपडेट करें।
 
 Update Olo on this host to export non-adjacent actions.
 बीच में अंतर वाली कार्रवाइयाँ निर्यात करने के लिए इस होस्ट पर Olo अपडेट करें।
@@ -18953,6 +19346,9 @@ Update it to see its files.
 
 Update olo-armadad and the “oa” command
 olo-armadad और “oa” कमांड अपडेट करें
+
+Update the Vault service to match this host’s Armada daemon.
+तिजोरी सेवा को इस होस्ट के Armada डेमन के संस्करण में अपडेट करें।
 
 Update the power service in Olo Doctor to use these policies.
 इन नीतियों के लिए Olo Doctor में पावर सेवा अपडेट करें।
@@ -19131,6 +19527,12 @@ Uptime:
 Urgent at
 गंभीर मानें जब
 
+Usage credits for {}: {}
+{} के उपयोग क्रेडिट: {}
+
+Usage credits: {}
+उपयोग क्रेडिट: {}
+
 Use
 उपयोग
 
@@ -19182,6 +19584,9 @@ Use This Setting
 Use Token Pool
 Token Pool का उपयोग करें
 
+Use Token Pool turns off.
+Token Pool का इस्तेमाल बंद हो जाएगा।
+
 Use a Folder Instead…
 इसकी जगह फ़ोल्डर इस्तेमाल करें…
 
@@ -19200,11 +19605,20 @@ Passwords में पहले से रखी कुंजी इस्त�
 Use an Armada release for this host’s architecture.
 इस होस्ट की आर्किटेक्चर के लिए Armada रिलीज़ का उपयोग करें।
 
+Use an SSH key from your SSH agent or Olo Passwords for an admin account on this computer. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
+इस कंप्यूटर पर व्यवस्थापक खाते के लिए अपने SSH एजेंट या Olo पासवर्ड की SSH कुंजी का उपयोग करें। सेटअप की कुंजी का उपयोग करें या होस्ट व्यवस्थापक से अपनी कुंजी अधिकृत करने और sudo -n true जाँचने को कहें।
+
 Use an SSH key from your SSH agent or Olo Passwords for an admin account on {}. Use the key from Set Up, or ask the host admin to authorize your key and verify sudo -n true.
 {} पर व्यवस्थापक खाते के लिए अपने SSH एजेंट या Olo पासवर्ड की SSH कुंजी का उपयोग करें। सेटअप की कुंजी का उपयोग करें या होस्ट व्यवस्थापक से अपनी कुंजी अधिकृत करने और sudo -n true जाँचने को कहें।
 
+Use an admin account on this host’s SSH address.
+इस होस्ट के SSH पते पर व्यवस्थापक का खाता इस्तेमाल करें।
+
 Use any account with sudo access (e.g. admin@build-server or ubuntu@203.0.113.7).
 sudo वाला कोई भी खाता इस्तेमाल करें (जैसे admin@build-server या ubuntu@203.0.113.7)।
+
+Use as:
+इस रूप में इस्तेमाल करें:
 
 Use login user in place
 लॉगिन उपयोगकर्ता को ही इस्तेमाल करें
@@ -19247,6 +19661,9 @@ Using
 
 Using DHCP
 DHCP से
+
+Using credits
+क्रेडिट इस्तेमाल हो रहे हैं
 
 Using the most
 सबसे अधिक उपयोग
@@ -19334,6 +19751,9 @@ Vault Info…
 
 Vault Passwords
 पासवर्ड
+
+Vault Service Unavailable
+तिजोरी सेवा उपलब्ध नहीं है
 
 Vault:
 तिजोरी:
@@ -19482,6 +19902,9 @@ Waiting for power
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
 चल रही स्क्रीन के बंद होने की प्रतीक्षा: {}. चलते सत्रों को बाधित किए बिना अपडेट करने के लिए उन्हें बंद करें.
 
+Waiting for the administrator’s password…
+व्यवस्थापक के पासवर्ड की प्रतीक्षा है…
+
 Waiting for the host
 होस्ट की प्रतीक्षा
 
@@ -19499,6 +19922,9 @@ Waiting for the phone… this page follows it by itself.
 
 Waiting for the touchpad…
 टचपैड की प्रतीक्षा…
+
+Waiting for this computer…
+इस कंप्यूटर के जवाब की प्रतीक्षा है…
 
 Waiting for you to sign in to Google in the browser…
 ब्राउज़र में आपके Google लॉगिन की प्रतीक्षा…
@@ -19613,6 +20039,9 @@ Week
 
 Week Starts On
 हफ़्ते का पहला दिन
+
+Weekly
+साप्ताहिक
 
 Weights
 वज़न
@@ -19730,6 +20159,9 @@ What you type goes into {}’s own input as it stands, and a message arriving as
 
 What you type goes to {}’s program as if typed at its terminal: answer what it asks, or stop it with Ctrl+C.
 आप जो टाइप करते हैं वह {} के प्रोग्राम को ऐसे जाता है जैसे उसके टर्मिनल पर टाइप किया गया हो: वह जो पूछे उसका उत्तर दें, या Ctrl+C से उसे रोकें।
+
+What you typed didn’t reach the agent on this computer.
+आपने जो लिखा वह इस कंप्यूटर के एजेंट तक नहीं पहुँचा।
 
 What you typed didn’t reach {}.
 आपका टाइप किया {} तक नहीं पहुँचा।
@@ -20562,6 +20994,9 @@ as of {}
 as the machine has it
 मशीन के अनुसार
 
+asleep
+निष्क्रिय
+
 at least {}
 कम से कम {}
 
@@ -20582,6 +21017,9 @@ auto approving
 
 auto approving (Yes after {} s; {} answered)
 अपने आप मंज़ूरी ({} सेकंड बाद हाँ; {} जवाब दिए)
+
+awake
+सक्रिय
 
 awake: its driver doesn’t power it down when idle
 चालू: इसका ड्राइवर निष्क्रिय रहने पर इसे बंद नहीं करता
@@ -20621,6 +21059,9 @@ by {}, of {}
 
 by {}, {}
 {} द्वारा, {}
+
+bypassing pool
+पूल को छोड़कर चल रहा है
 
 cancelled
 रद्द
@@ -20748,6 +21189,9 @@ ended by signal {}
 
 ending one gives its slots back to the pool
 परीक्षण बंद करने से उसके स्लॉट पूल को लौटेंगे
+
+entry model {}
+सेट किया गया मॉडल {}
 
 erasing
 मिटा रहे हैं
@@ -21065,6 +21509,9 @@ kept going
 key file not found at {}
 {} पर कुंजी फ़ाइल नहीं मिली
 
+last resort
+आख़िरी विकल्प
+
 last seen recently
 हाल में ऑनलाइन थे
 
@@ -21121,6 +21568,9 @@ more than {} private keys in ~/.ssh
 
 ms
 ms
+
+never
+कभी नहीं
 
 new session
 नया सत्र
@@ -21199,6 +21649,9 @@ not running
 
 not set up yet
 अभी सेटअप नहीं हुआ
+
+not started
+शुरू नहीं हुआ
 
 not understood: {}
 समझ नहीं आया: {}
@@ -21464,6 +21917,9 @@ other: {n} पैकेज हटाएँ
 
 removed
 हटाया गया
+
+resets {} ({})
+{} पर रीसेट होगा ({})
 
 restoring
 बहाली जारी
@@ -22108,6 +22564,9 @@ other: {n} बैकअप
 one: {n} बैकअप चुना गया।
 other: {n} बैकअप चुने गए।
 
+{n} banked resets
+other: {n} संचित रीसेट
+
 {n} blocked
 one: {n} अवरुद्ध
 other: {n} अवरुद्ध
@@ -22135,6 +22594,10 @@ other: {n} बातचीत
 {n} couldn’t be done
 one: {n} नहीं हो सका
 other: {n} नहीं हो सके
+
+{n} critical problems
+one: {n} गंभीर समस्या
+other: {n} गंभीर समस्याएँ
 
 {n} days
 one: {n} दिन
@@ -22165,6 +22628,7 @@ one: {n} कार्यक्रम
 other: {n} कार्यक्रम
 
 {n} failed
+one: {n} विफल
 other: {n} विफल
 
 {n} files
@@ -22399,6 +22863,10 @@ other: {n} पोर्ट यहाँ फ़ॉरवर्ड हैं।
 one: ~/.ssh में {n} निजी कुंजी
 other: ~/.ssh में {n} निजी कुंजियाँ
 
+{n} problems
+one: {n} समस्या
+other: {n} समस्याएँ
+
 {n} problems reading 1Password…
 one: 1Password पढ़ने में {n} समस्या…
 other: 1Password पढ़ने में {n} समस्याएँ…
@@ -22418,6 +22886,14 @@ other: {n} लाए गए प्रोग्राम
 {n} programs can’t sign in
 one: {n} प्रोग्राम साइन इन नहीं कर सकता
 other: {n} प्रोग्राम साइन इन नहीं कर सकते
+
+{n} recommendations
+one: {n} अनुशंसा
+other: {n} अनुशंसाएँ
+
+{n} requests
+one: {n} अनुरोध
+other: {n} अनुरोध
 
 {n} running
 one: {n} चल रहा है
@@ -22486,6 +22962,9 @@ other: {n} रुके, छिपे
 {n} stopped, hidden.
 one: {n} रुका, छिपा।
 other: {n} रुके, छिपे।
+
+{n} suggestions
+other: {n} सुझाव
 
 {n} sync changes to review
 one: समीक्षा के लिए सिंक का {n} बदलाव
@@ -22694,6 +23173,9 @@ other: {n} कार्यरत
 {} accounts
 {} खाते
 
+{} added a reminder for {}: {}
+{} ने {} के लिए एक रिमाइंडर जोड़ा: {}
+
 {} ago
 {} पहले
 
@@ -22748,6 +23230,9 @@ other: {n} कार्यरत
 {} asks to use {}
 {} {} का उपयोग करने की अनुमति माँग रहा है
 
+{} asks you to decide: {}
+{} ने आपसे निर्णय माँगा है: {}
+
 {} asks you to look
 {} आपसे देखने को कह रहा है
 
@@ -22777,6 +23262,9 @@ other: {n} कार्यरत
 
 {} bytes
 {} बाइट
+
+{} can use passwordless sudo on this computer.
+{} इस कंप्यूटर पर बिना पासवर्ड वाला sudo इस्तेमाल कर सकता है।
 
 {} can use passwordless sudo on {}.
 {} {} पर बिना पासवर्ड वाला sudo इस्तेमाल कर सकता है।
@@ -22810,6 +23298,21 @@ other: {n} कार्यरत
 
 {} cd/m² at most, {} over the whole screen
 अधिकतम {} cd/m², पूरी स्क्रीन पर {} cd/m²
+
+{} changed the folder of the project “{}” to {}
+{} ने “{}” प्रोजेक्ट का फ़ोल्डर बदलकर {} किया
+
+{} changed the pin “{}”
+{} ने “{}” पिन बदला
+
+{} changed the pin “{}” {} times
+{} ने “{}” पिन {} बार बदला
+
+{} checked · {} passed
+{} जाँचे गए · {} सफल
+
+{} chose the conversation {} resumes
+{} ने वह बातचीत चुनी जिसे {} फिर शुरू करेगा
 
 {} cleared · kept for {} days, the last {}
 {} हटाई गईं · {} दिन तक नवीनतम {} रखें
@@ -22852,6 +23355,9 @@ other: {n} कार्यरत
 
 {} couldn’t take the sign-in ({}). Nothing was changed there: sign in again.
 {} लॉगिन नहीं ले सका ({})। वहाँ कुछ नहीं बदला: फिर लॉगिन करें।
+
+{} critical
+{} गंभीर
 
 {} d
 {} दिन
@@ -23006,6 +23512,9 @@ Armada के पढ़ने के बाद {} बदल गई है। इ
 {} hours ago
 {} घंटे पहले
 
+{} ignored
+{} अनदेखे
+
 {} in
 {} इनपुट
 
@@ -23044,6 +23553,9 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 
 {} in {}.
 {1} के समय के अनुसार {0}।
+
+{} in · {} out
+{} इनपुट · {} आउटपुट
 
 {} is Fedora’s own: it can be turned off, not removed.
 {} Fedora का अपना स्रोत है। इसे बंद कर सकते हैं, हटा नहीं सकते।
@@ -23098,6 +23610,15 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 
 {} is cut off (line {}, column {}).
 {} अधूरी है (पंक्ति {}, स्तंभ {})।
+
+{} is cut off from the daemon
+{} का सेवा से संपर्क टूट गया है
+
+{} is cut off from the daemon: {}
+{} का सेवा से संपर्क टूट गया है ({})
+
+{} is cut off from the daemon: its sockets were removed again and again ({} times within a minute), and aren't made again any more
+{} का सेवा से संपर्क टूट गया है। एक मिनट में {} बार सॉकेट हटने के बाद सेवा ने उन्हें फिर से बनाना बंद कर दिया।
 
 {} is disconnected from Olo. Its app stays in its Google Cloud project, to connect it again with.
 {} Olo से अलग कर दिया गया है। फिर से जोड़ने के लिए इसका ऐप इसके Google Cloud प्रोजेक्ट में बना रहेगा।
@@ -23300,6 +23821,9 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} link clipping.txt
 {} लिंक अंश.txt
 
+{} made the project “{}”, in {}
+{} ने “{}” प्रोजेक्ट {} में बनाया
+
 {} min
 {} min
 
@@ -23471,6 +23995,12 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} per second
 {} प्रति सेकंड
 
+{} pinned “{}”
+{} ने “{}” को पिन किया
+
+{} plan
+{} प्लान
+
 {} pressed in the last minute
 पिछले मिनट में {} बार दबाया
 
@@ -23480,8 +24010,20 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} profile · not in force: {}
 {} प्रोफ़ाइल · लागू नहीं: {}
 
+{} put “{}” under {} on the Status Board
+{} ने स्थिति बोर्ड पर “{}” को “{}” में रखा
+
+{} ran out of quota ({})
+{} का कोटा खत्म हुआ ({})
+
+{} ran out of quota ({}). Choose an option in the terminal.
+{} का कोटा खत्म हुआ ({})। टर्मिनल में कोई विकल्प चुनें।
+
 {} read back
 {} वापस पढ़ा
+
+{} renamed the project “{}” to “{}”
+{} ने “{}” प्रोजेक्ट का नाम बदलकर “{}” किया
 
 {} repeats. Change only this one, or every one of them?
 {} दोहराया जाता है। सिर्फ़ इस बार बदलें या हर बार?
@@ -23549,6 +24091,9 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} since {}
 {1} से {0}
 
+{} started {}
+{} ने {} शुरू किया
+
 {} starting in about {} minutes
 लगभग {1} मिनट बाद {0} शुरू
 
@@ -23573,8 +24118,17 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} stopped answering: {}
 {} ने जवाब देना बंद किया: {}
 
+{} stopped as it started: it exited with code {}: {}
+{} शुरू होते ही कोड {} के साथ बंद हुआ: {}
+
+{} stopped: it exited with code {}
+{} कोड {} के साथ बंद हुआ
+
 {} stopping in about {} minutes
 {} लगभग {} मिनट में थमेगा
+
+{} stops now.
+{} अब रुकेगा।
 
 {} suggestions since it started
 शुरुआत के बाद {} सुझाव
@@ -23606,8 +24160,17 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} to send
 {} भेजने बाकी
 
+{} told {}: {}
+{} ने {} से कहा: {}
+
 {} touches in the last minute, {} taken for palms{}
 पिछले मिनट में {} स्पर्श, {} हथेली माने गए{}
+
+{} turned Auto Approve off for {}
+{} ने {} के लिए अपने आप मंज़ूरी बंद की
+
+{} turned Auto Approve on for {}
+{} ने {} के लिए अपने आप मंज़ूरी चालू की
 
 {} typically, {} at the 95th percentile, {} to {}
 आम तौर पर {}, 95वाँ पर्सेंटाइल {}, सीमा {} से {}
@@ -23626,6 +24189,18 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 
 {} upload names are already taken.
 अपलोड के {} नाम पहले से उपयोग में हैं।
+
+{} used its own sign-in. It was paused in Token Pool.
+{} ने अपने साइन-इन का इस्तेमाल किया। Token Pool में इस क्लाइंट का इस्तेमाल रोका गया था।
+
+{} used its own sign-in. Its accounts were on {}.
+{} ने अपने साइन-इन का इस्तेमाल किया। इसके खाते {} पर थे।
+
+{} used its own sign-in. Token Pool had no account for it.
+{} ने अपने साइन-इन का इस्तेमाल किया। Token Pool में इसके लिए कोई खाता नहीं था।
+
+{} used its own sign-in. Token Pool was off.
+{} ने अपने साइन-इन का इस्तेमाल किया। Token Pool बंद था।
 
 {} uses the Token Pool from its next request.
 {} अपने अगले अनुरोध से Token Pool इस्तेमाल करता है।
@@ -23695,6 +24270,9 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 
 {} {}, {}
 {1} {0}, {2}
+
+{} {}, {}, {}
+{1} {0} {2}, {3}
 
 {}, {} there
 वहाँ {}, {} बजे
@@ -24493,6 +25071,9 @@ Give --window ID and a field to find with --name, --role or --match.
 No shown editable field matches.
 दिख रहे संपादन योग्य फ़ील्ड में कोई मेल नहीं मिला।
 
+No shown editable field matches. The focused field is named “{}”.
+दिख रहे संपादन योग्य फ़ील्ड में कोई मेल नहीं मिला। फ़ोकस वाले फ़ील्ड का नाम “{}” है।
+
 Focus an editable text field on the Agent Screen, then check again.
 एजेंट स्क्रीन पर किसी संपादन योग्य टेक्स्ट फ़ील्ड पर फ़ोकस करें, फिर दोबारा जाँचें।
 
@@ -24630,6 +25211,12 @@ Sat
 
 Sun
 रवि
+
+{0} on host {1}
+{1} पर {0}
+
+{0} on this computer
+इस कंप्यूटर पर {0}
 
 {0} {1}
 {0} {1}
@@ -24827,6 +25414,13 @@ Downgraded {n}
 one: {n} पुराने संस्करण पर ले जाया गया
 other: {n} पुराने संस्करण पर ले जाए गए
 
+Reinstall {n} packages
+one: {n} पैकेज फिर इंस्टॉल करें
+other: {n} पैकेज फिर इंस्टॉल करें
+
+Reinstall {}
+{} फिर से इंस्टॉल करें
+
 Reinstalled {n}
 one: {n} दोबारा इंस्टॉल किया गया
 other: {n} दोबारा इंस्टॉल किए गए
@@ -24854,6 +25448,10 @@ Third quarter
 
 Waning crescent
 घटता अर्धचंद्र
+
+Update {n} packages
+one: {n} पैकेज अपडेट करें
+other: {n} पैकेज अपडेट करें
 
 Update {}
 {} अपडेट करें
@@ -24920,3 +25518,60 @@ Effort saved for the next start.
 
 Unexpected reply from the daemon.
 डेमन से अप्रत्याशित जवाब मिला।
+
+Font:
+फ़ॉन्ट:
+
+Loading installed fonts…
+स्थापित फ़ॉन्ट लोड हो रहे हैं…
+
+Couldn’t load installed fonts: {}
+स्थापित फ़ॉन्ट लोड नहीं हो सके: {}
+
+This font is missing or not monospaced. Choose another font.
+यह फ़ॉन्ट स्थापित नहीं है या मोनोस्पेस नहीं है। दूसरा फ़ॉन्ट चुनें।
+
+Choose a monospaced font. All open terminals follow this setting.
+समान चौड़ाई वाला फ़ॉन्ट चुनें। यह सेटिंग सभी खुले टर्मिनलों पर लागू होती है।
+
+Weight:
+मोटाई:
+
+Thin (100)
+पतला (100)
+
+Extra light (200)
+अतिहल्का (200)
+
+Light (300)
+हल्का (300)
+
+Regular (400)
+सामान्य (400)
+
+Medium (500)
+मध्यम (500)
+
+Semibold (600)
+अर्धमोटा (600)
+
+Bold (700)
+मोटा (700)
+
+Extra bold (800)
+अतिमोटा (800)
+
+Black (900)
+सबसे मोटा (900)
+
+Style:
+शैली:
+
+Loading font styles…
+फ़ॉन्ट शैलियाँ लोड हो रही हैं…
+
+Couldn’t load font styles: {}
+फ़ॉन्ट शैलियाँ लोड नहीं हो सकीं: {}
+
+Style missing; using {}.
+शैली उपलब्ध नहीं; {} उपयोग में है।

@@ -105,8 +105,8 @@ mod tests {
     #[test]
     fn tests_holding_slots() {
         use std::os::unix::fs::MetadataExt as _;
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-kache-held-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("kache-held-");
+        let root = scratch.path();
         let tests = root.join("store/scheduler/tests");
         std::fs::create_dir_all(&tests).unwrap();
         let ino = |n: &str| {
@@ -131,6 +131,5 @@ mod tests {
         assert_eq!(h.len(), 2, "{h:?}");
         assert_eq!((h[0].pid, h[0].name.as_str(), h[0].project.as_str(), h[0].slots), (4100, "olo_kit", "olo", 2));
         assert_eq!((h[1].pid, h[1].name.as_str(), h[1].slots), (4200, "serde_test", 1));
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

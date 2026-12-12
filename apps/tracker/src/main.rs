@@ -9,6 +9,10 @@
 //! what the windows all read (Undo's names, the places, the jobs running,
 //! what each window shows) is the app's, behind locks.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod appimages;
 mod archive_win;
 mod archives;

@@ -4,7 +4,8 @@
 //! login's processes. (The test joins a new session keyring of its own
 //! first, as pam_keyinit gives a login, which needs root.)
 
-use std::path::PathBuf;
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 use olo_greet::{
     PromptKind,
@@ -46,8 +47,8 @@ fn the_login_password_s_key_reaches_the_session_keyring() {
     }
     // SAFETY: KEYCTL_JOIN_SESSION_KEYRING with no name: a new anonymous one.
     assert!(unsafe { libc::syscall(libc::SYS_keyctl, 1 as libc::c_long, std::ptr::null::<libc::c_char>()) } > 0);
-    let dir = PathBuf::from(format!("/var/tmp/olo-pam-keyring-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = test_dir::new("pam-");
+    let dir = folder.path();
     let script = dir.join("check.sh");
     std::fs::write(&script, "#!/bin/sh\nread -r p\n[ \"$p\" = \"open sesame\" ]\n").unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -75,16 +76,15 @@ fn the_login_password_s_key_reaches_the_session_keyring() {
             _ => Answer::Said(None),
         })
     };
-    let mut p = Pam::start("nopassword", &user, Some(&dir), converse()).unwrap();
+    let mut p = Pam::start("nopassword", &user, Some(dir), converse()).unwrap();
     assert_eq!(p.authenticate(), Ok(()));
     p.open_session().unwrap();
     assert_eq!(session_key(pam_olo_keyring::KEY_NAME), None);
     drop(p);
-    let mut p = Pam::start("login", &user, Some(&dir), converse()).unwrap();
+    let mut p = Pam::start("login", &user, Some(dir), converse()).unwrap();
     assert_eq!(p.authenticate(), Ok(()));
     p.open_session().unwrap();
     let kept = session_key(pam_olo_keyring::KEY_NAME).expect("the key in the session keyring");
     assert_eq!(kept.as_slice(), pam_olo_keyring::login_key(b"open sesame", uid, &pam_olo_keyring::machine_id()).as_slice());
     drop(p);
-    std::fs::remove_dir_all(dir).unwrap();
 }

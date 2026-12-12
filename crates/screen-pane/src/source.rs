@@ -268,6 +268,8 @@ pub struct PaneCapabilities {
     /// (`Running on this computer` when any remote host is listed, or
     /// `Running on <host>` for remote screens). `false` for local-only mode.
     pub show_location: bool,
+    /// The host uses a local connection, even when the screen has a host ID.
+    pub on_this_computer: bool,
     /// How the Passwords tab renders for this screen.
     pub passwords: PasswordsMode,
 }
@@ -291,6 +293,7 @@ impl PaneCapabilities {
             history_purge: true,
             host_disconnected: false,
             show_location: false,
+            on_this_computer: true,
             passwords: PasswordsMode::Local(name.into()),
         }
     }
@@ -316,6 +319,7 @@ impl PaneCapabilities {
             history_purge: false,
             host_disconnected: false,
             show_location: true,
+            on_this_computer: false,
             passwords: PasswordsMode::Unavailable("Password sharing for remote host screens isn’t available yet.".into()),
         }
     }

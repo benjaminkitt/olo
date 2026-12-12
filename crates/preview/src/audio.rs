@@ -408,18 +408,21 @@ pub fn set_identity(name: &str, icon: &str) {
     let _ = IDENTITY.set((name.into(), icon.into()));
 }
 
-/// The cookie file's bytes, if there is one.
-fn read_cookie() -> Option<Vec<u8>> {
-    pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok())
-}
+/// PipeWire rejects an empty AUTH cookie. A new account may have no file
+/// yet, so send 256 zero bytes in that case, as the system audio client does.
+fn write_auth(w: &mut UnixStream, path: Option<&std::path::Path>) -> Result<(), protocol::ProtocolError> {
+    use std::io::Read;
 
-/// The cookie to show the sound server, as olo_system::audio does. No
-/// cookie file (a new account, a sandbox): one of zeros, the length the
-/// protocol wants. PipeWire doesn't check what's in it, but turns away an
-/// empty one ("AUTH ... Invalid argument"), and with it the start-up sound
-/// and every sound a preview plays.
-fn cookie(read: Option<Vec<u8>>) -> Vec<u8> {
-    read.filter(|c| c.len() == 256).unwrap_or_else(|| vec![0; 256])
+    const SIZE: usize = 256;
+    let mut cookie = Vec::with_capacity(SIZE + 1);
+    // One extra byte distinguishes an oversized file from a valid cookie.
+    let n = path.and_then(|p| std::fs::File::open(p).ok()).and_then(|f| f.take((SIZE + 1) as u64).read_to_end(&mut cookie).ok());
+    if n != Some(SIZE) {
+        cookie.clear();
+        cookie.resize(SIZE, 0);
+    }
+    let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie };
+    protocol::write_command_message(w, 0, &protocol::Command::Auth(auth), protocol::MAX_VERSION)
 }
 
 fn connect() -> Result<(UnixStream, u16), String> {
@@ -427,9 +430,8 @@ fn connect() -> Result<(UnixStream, u16), String> {
     let sock = UnixStream::connect(path).map_err(|_| "The sound server can't be reached.".to_string())?;
     let mut r = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
     let mut w = sock;
-    let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: cookie(read_cookie()) };
     let err = |e: protocol::ProtocolError| e.to_string();
-    protocol::write_command_message(&mut w, 0, &protocol::Command::Auth(auth), protocol::MAX_VERSION).map_err(err)?;
+    write_auth(&mut w, pulseaudio::cookie_path_from_env().as_deref()).map_err(err)?;
     let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut r, protocol::MAX_VERSION).map_err(err)?;
     let version = protocol::MAX_VERSION.min(reply.version);
     let mut props = protocol::Props::new();
@@ -920,12 +922,26 @@ impl Drop for Recorder {
 
 #[cfg(test)]
 mod tests {
-    use super::cookie;
+    use super::*;
 
     #[test]
-    fn no_cookie_file_is_a_cookie_of_zeros() {
-        assert_eq!(cookie(None), vec![0; 256]);
-        assert_eq!(cookie(Some(Vec::new())), vec![0; 256]);
-        assert_eq!(cookie(Some(vec![7; 256])), vec![7; 256]);
+    fn the_sound_server_gets_a_full_cookie_even_on_a_new_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cookie");
+        let sent = || {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            write_auth(&mut client, Some(&path)).unwrap();
+            drop(client);
+            let (_, protocol::Command::Auth(auth)) = protocol::read_command_message(&mut BufReader::new(server), protocol::MAX_VERSION).unwrap() else {
+                panic!("expected AUTH");
+            };
+            auth.cookie
+        };
+
+        assert_eq!(sent(), vec![0; 256]);
+        for len in [0, 255, 256, 257] {
+            std::fs::write(&path, vec![7; len]).unwrap();
+            assert_eq!(sent(), vec![if len == 256 { 7 } else { 0 }; 256]);
+        }
     }
 }

@@ -711,7 +711,13 @@ impl ArmadaApp {
         }
         pool_head = pool_head.child(Button::new(self.pool_button()).enabled(self.conn.is_some() && self.pool_pane.doing.is_none()).on_click(cx.msg(Msg::Providers(ProvidersMsg::Manage))));
 
-        let pool_title = if self.pool_is_the_desktops() { olo_kit::words::tr("Token Pool").to_owned() } else { olo_kit::tr!("Token Pool on {}", self.active_host_label()) };
+        let pool_title = if self.pool_is_the_desktops() {
+            olo_kit::tr!("Token Pool").to_owned()
+        } else if let Some(host) = self.connection_name().in_sentence() {
+            olo_kit::tr!("Token Pool on {}", host)
+        } else {
+            olo_kit::tr!("This computer’s Token Pool").to_owned()
+        };
         let pool_count = olo_kit::words::count(self.pool.accounts.len() as u64, "1 account", "{n} accounts");
         let mut pool_box = div().flex().flex_col().gap(px(m::TIGHT)).w_full().min_w_0().child(Self::table_heading(pool_title, pool_count)).children(pool_said).child(pool_head);
         if !short {
@@ -847,7 +853,7 @@ impl ArmadaApp {
             }
         }
 
-        let checked = (!self.last_updated.is_empty()).then(|| olo_kit::tr!("Updated {}", self.last_updated));
+        let checked = self.last_updated.map(|at| olo_kit::tr!("Updated {}", crate::hhmm(at)));
         let mut footer = div().flex().flex_row().items_center().justify_end().gap(px(m::SPACING)).w_full().flex_shrink_0();
         if let Some(checked) = checked {
             footer = footer.child(StringView::new(checked).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));

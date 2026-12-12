@@ -7,7 +7,6 @@ use olo_sync::Mutex;
 use std::{
     ffi::OsString,
     io,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
 };
 
@@ -1018,7 +1017,7 @@ fn split_exec(exec: &str) -> Vec<String> {
 
 enum OpenPlan {
     Direct(Vec<OsString>),
-    DesktopEntry { argv: Vec<OsString>, app_id: String },
+    DesktopEntry { argv: Vec<OsString>, entry: Box<DesktopEntry> },
 }
 
 fn resolve_open_plan(target: &Target) -> io::Result<OpenPlan> {
@@ -1057,7 +1056,7 @@ where
         Some(Handler::Entry(e)) => {
             let argv = command_line(&e, target).ok_or_else(|| io::Error::other(format!("{} has no Exec line", e.name)))?;
             check_ours_utf8_argv(&argv)?;
-            Ok(OpenPlan::DesktopEntry { argv, app_id: e.id })
+            Ok(OpenPlan::DesktopEntry { argv, entry: e })
         }
         None => Err(io::Error::new(io::ErrorKind::NotFound, format!("no application opens {mime}"))),
     }
@@ -1065,9 +1064,22 @@ where
 
 /// Open `target` with its handler, detached from us.
 pub fn open(target: &Target) -> io::Result<()> {
+    open_activated(target, |_| None)
+}
+
+/// The caller supplies a fresh token only for an explicit launch.
+pub type Activation = fn(&DesktopEntry) -> Option<LaunchToken>;
+
+pub struct LaunchToken {
+    pub token: String,
+    /// Called while the child still owns its PID, even if it already exited.
+    pub started: Box<dyn FnOnce(u32)>,
+}
+
+pub fn open_activated(target: &Target, activate: Activation) -> io::Result<()> {
     match resolve_open_plan(target)? {
         OpenPlan::Direct(argv) => spawn(&argv),
-        OpenPlan::DesktopEntry { argv, app_id } => spawn_app(&argv, &app_id),
+        OpenPlan::DesktopEntry { argv, entry } => spawn_entry(&argv, &entry, activate, false),
     }
 }
 
@@ -1075,6 +1087,10 @@ pub fn open(target: &Target) -> io::Result<()> {
 /// them all as arguments; a desktop entry gets them all at once if its
 /// Exec takes several (%F %U), else is started once for each.
 pub fn open_with(handler: &Handler, paths: &[PathBuf]) -> io::Result<()> {
+    open_with_activated(handler, paths, |_| None)
+}
+
+pub fn open_with_activated(handler: &Handler, paths: &[PathBuf], activate: Activation) -> io::Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -1090,12 +1106,12 @@ pub fn open_with(handler: &Handler, paths: &[PathBuf]) -> io::Result<()> {
         Handler::Entry(e) => {
             if let Some(argv) = command_line_for_many(e, paths) {
                 check_ours_utf8_argv(&argv)?;
-                spawn_app(&argv, &e.id)
+                spawn_entry(&argv, e, activate, false)
             } else {
                 for p in paths {
                     let argv = command_line(e, &Target::Path(p.clone())).ok_or_else(|| io::Error::other(format!("{} has no Exec line", e.name)))?;
                     check_ours_utf8_argv(&argv)?;
-                    spawn_app(&argv, &e.id)?;
+                    spawn_entry(&argv, e, activate, false)?;
                 }
                 Ok(())
             }
@@ -1103,15 +1119,28 @@ pub fn open_with(handler: &Handler, paths: &[PathBuf]) -> io::Result<()> {
     }
 }
 
-/// Run `argv` detached (own session, no stdio), reaping it when it exits.
+/// Run `argv` in its own session and reap it when it exits.
 pub fn spawn(argv: &[OsString]) -> io::Result<()> {
-    spawn_pid(argv).map(drop)
+    spawn_pid(argv, None, false).map(drop)
 }
 
 /// Run `argv` for desktop entry `app_id`, detached, in a scope of its own
 /// (`scope`; not Olo's own programs).
 pub fn spawn_app(argv: &[OsString], app_id: &str) -> io::Result<()> {
-    let pid = spawn_pid(argv)?;
+    spawn_scoped(argv, app_id, None, false)
+}
+
+/// Launch the expanded desktop command directly. A terminal entry
+/// starts a shell or a command in Terminal with no launch token.
+pub fn spawn_entry(argv: &[OsString], entry: &DesktopEntry, activate: Activation, new_instance: bool) -> io::Result<()> {
+    if entry.terminal {
+        return spawn(argv);
+    }
+    spawn_scoped(argv, &entry.id, activate(entry), new_instance)
+}
+
+fn spawn_scoped(argv: &[OsString], app_id: &str, launch: Option<LaunchToken>, new_instance: bool) -> io::Result<()> {
+    let pid = spawn_pid(argv, launch, new_instance)?;
     if argv.first().is_some_and(|p| !crate::scope::ours(p)) {
         crate::scope::place(pid, app_id);
     }
@@ -1119,27 +1148,68 @@ pub fn spawn_app(argv: &[OsString], app_id: &str) -> io::Result<()> {
 }
 
 /// `spawn`, giving the process's id.
-fn spawn_pid(argv: &[OsString]) -> io::Result<u32> {
+fn spawn_pid(argv: &[OsString], launch: Option<LaunchToken>, new_instance: bool) -> io::Result<u32> {
+    let child = spawn_child(argv, launch.as_ref(), new_instance)?;
+    if let Some(launch) = launch {
+        (launch.started)(child.id());
+    }
+    Ok(crate::reap_child(child))
+}
+
+fn spawn_child(argv: &[OsString], launch: Option<&LaunchToken>, new_instance: bool) -> io::Result<std::process::Child> {
     let (program, args) = argv.split_first().ok_or_else(|| io::Error::other("empty command"))?;
     let mut c = std::process::Command::new(program);
-    c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    // (Its language, where we were started with none: `locale`.)
-    crate::locale::give(&mut c);
-    crate::electron::on_screen(&mut c, program);
-    crate::quirks::apply(&mut c, program);
-    // SAFETY: setsid is async-signal-safe.
-    unsafe {
-        c.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
+    crate::detach(&mut c, Some(program));
+    if let Some(launch) = launch {
+        c.env("XDG_ACTIVATION_TOKEN", &launch.token);
     }
-    c.spawn().map(crate::reap_child)
+    if new_instance {
+        c.env(crate::NEW_INSTANCE, "1");
+    }
+    c.args(args).spawn()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_children_keep_olos_log_and_only_requested_copies() {
+        use std::process::Command;
+
+        // Give the launcher its own PATH and inherited flag without
+        // changing the environment of any other test.
+        const PROBE: &str = "OLO_TEST_DESKTOP_CHILD";
+        const SEARCH: &str = "/person/bin:/other tools";
+        if let Some(dir) = std::env::var_os(PROBE) {
+            for (name, copy) in [("olo-reader", false), ("olo-copy", true), ("other", false)] {
+                let path = Path::new(&dir).join(name);
+                std::os::unix::fs::symlink("/bin/sh", &path).unwrap();
+                let script = r#"echo "${0##*/}" >&2; printf %s "${OLO_NEW_INSTANCE-unset}" > "$0.flag"; printf %s "$PATH" > "$0.path""#;
+                let argv = [path.into_os_string(), "-c".into(), script.into()];
+                assert!(spawn_child(&argv, None, copy).unwrap().wait().unwrap().success());
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "open::tests::desktop_children_keep_olos_log_and_only_requested_copies"])
+            .env(PROBE, dir.path())
+            .env("PATH", SEARCH)
+            .env(crate::NEW_INSTANCE, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(read("olo-reader.flag"), "unset");
+        assert_eq!(read("olo-copy.flag"), "1");
+        assert_eq!(read("other.flag"), "unset");
+        assert_eq!(read("olo-reader.path"), SEARCH);
+        assert_eq!(read("olo-copy.path"), SEARCH);
+        assert_eq!(read("other.path"), SEARCH);
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(log.lines().collect::<Vec<_>>(), ["olo-reader", "olo-copy"]);
+    }
 
     #[test]
     fn choices_listed_and_changed() {
@@ -1189,7 +1259,8 @@ mod tests {
 
     #[test]
     fn olo_opens_for_others() {
-        let dir = std::env::temp_dir().join(format!("olo-for-others-{}", std::process::id()));
+        let scratch = crate::test_dir::new("for-others-");
+        let dir = scratch.path();
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for b in ["olo-viewer", "olo-styled-edit"] {
@@ -1221,7 +1292,6 @@ mod tests {
         if !mime::known().is_empty() {
             assert!(cache.contains("\napplication/pdf=kde-okular.desktop;olo.viewer.desktop;\n"), "{cache}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

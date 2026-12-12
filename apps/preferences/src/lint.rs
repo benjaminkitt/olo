@@ -101,8 +101,15 @@ fn fresh() {
 /// [`fresh`]'s.
 fn fresh_prefs() -> Prefs {
     crate::form::EVERY_RESET.store(false, std::sync::atomic::Ordering::Relaxed);
+    static STYLES: std::sync::OnceLock<std::sync::Arc<olo_kit::FontFamilyStyles>> = std::sync::OnceLock::new();
+    let family = olo_kit::style::MONO_FONT;
+    let styles = STYLES.get_or_init(|| std::sync::Arc::new(olo_kit::text_system().monospaced_font_styles(family).unwrap()));
     Prefs {
         settings: Some(Settings::default()),
+        fonts: Some(Ok(vec![family.into()].into())),
+        fonts_loading: false,
+        font_styles: [(family.to_owned(), Ok(styles.clone()))].into(),
+        font_styles_loading: Default::default(),
         outputs: outputs(),
         outputs_in: true,
         holds: Vec::new(),
@@ -111,6 +118,45 @@ fn fresh_prefs() -> Prefs {
         windows: Vec::new(),
         history: Default::default(),
     }
+}
+
+#[test]
+fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
+    use std::{fs, sync::mpsc};
+
+    let mut lint = Lint::new();
+    let icons = std::env::temp_dir().join(format!("olo-pointer-themes-{}", std::process::id()));
+    fs::create_dir_all(icons.join("studio/cursors")).unwrap();
+    fs::write(icons.join("studio/index.theme"), "[Icon Theme]\nName=Studio Pointer\n").unwrap();
+    let folder = icons.clone();
+    let scan = move || olo_xdg::cursors::themes_in(std::slice::from_ref(&folder));
+    crate::appearance::read_pointer_themes(scan.clone()).join().unwrap();
+
+    let mut settings = Settings::default();
+    settings.appearance.pointer = Some("studio".into());
+    crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+    let panel = Panel::Appearance;
+    let (width, height) = PanelView::design(panel);
+    let options = WindowOptions::new(panel.window_title(), width, height);
+    let mut pointer_shown = || {
+        let settings = settings.clone();
+        lint.tree_after(&options, move |cx| PanelView::new(panel, settings.clone(), cx), |_, _| {})
+            .into_iter()
+            .find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(olo_kit::tr!("Pointer:").trim_end_matches(':')))
+            .and_then(|node| node.value)
+    };
+    assert_eq!(pointer_shown().as_deref(), Some("Studio Pointer"));
+
+    let (resume, wait) = mpsc::channel();
+    let worker = crate::appearance::read_pointer_themes(move || {
+        wait.recv().expect("the second Appearance window closed before the scan could continue");
+        scan()
+    });
+    let during_refresh = pointer_shown();
+    resume.send(()).unwrap();
+    worker.join().unwrap();
+    fs::remove_dir_all(icons).unwrap();
+    assert_eq!(during_refresh.as_deref(), Some("Studio Pointer"));
 }
 
 #[ignore = "live: rendering, headless windows"]
@@ -168,6 +214,32 @@ fn ui_lint_every_panel() {
         }
     }
     assert_clean("Preferences' panels", &found);
+}
+
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_terminal_appearance() {
+    let mut lint = Lint::new();
+    let (w, h) = Panel::Terminal.design();
+    let options = WindowOptions::new(Panel::Terminal.window_title(), w, h).fits_content();
+    let at = Panel::Terminal.sections().iter().position(|section| section.name == "Appearance").unwrap();
+    let long = "North Coast Type Foundry Monospaced Book Extended";
+    for family in [long, "Retired Typewriter"] {
+        let mut p = fresh_prefs();
+        let styles = p.font_styles[olo_kit::style::MONO_FONT].clone().unwrap();
+        assert!(!styles.styles.is_empty());
+        p.fonts = Some(Ok(vec![olo_kit::SharedString::new(long)].into()));
+        p.font_styles.insert(long.into(), Ok(styles));
+        let mut settings = Settings::default();
+        settings.terminal.font_family = family.into();
+        settings.terminal.font_style = "Retired Medium".into();
+        settings.terminal.look.text_size = 18.0;
+        p.settings = Some(settings.clone());
+        crate::set_for_tests(p);
+        lint.keeps_size("Terminal's Appearance fits its pane");
+        let found = lint.window(&options, move |cx| PanelView::at(Panel::Terminal, at, settings.clone(), cx));
+        assert_clean("Terminal's Appearance", &found);
+    }
 }
 
 /// Deskbar's widget editor for each kind of widget, chosen (the panel
@@ -282,22 +354,19 @@ fn ui_lint_display_automatic_choices_are_localized() {
     let (w, h) = Panel::Display.size();
     let options = WindowOptions::new(Panel::Display.window_title(), w as f32, h as f32).fits_content();
     let trees = lint.trees(&options, |cx| PanelView::new(Panel::Display, Settings::default(), cx));
-    let expected = if olo_kit::words::current().code == "de" {
-        [
+    let expected: &[(&str, &str)] = match olo_kit::words::current().code {
+        "de" => &[
+            ("Verwenden als", "Erweiterter Schreibtisch"),
             ("Technik", "Automatisch: Mini-LED-LCD (von Olo geschätzt)"),
             ("Farbstreifen", "Automatisch: Unbekannt (von Olo geschätzt)"),
             ("Text", "Automatisch: Graustufen mit Hinting"),
-        ]
-    } else if olo_kit::words::current().code == "en" {
-        [
-            ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"),
-            ("Stripes", "Automatic: Unknown (Olo's guess)"),
-            ("Text", "Automatic: Grey-scale, hinted"),
-        ]
-    } else {
-        return;
+        ],
+        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"), ("Stripes", "Automatic: Unknown (Olo's guess)"), ("Text", "Automatic: Grey-scale, hinted")],
+        "ja" => &[("使用方法：", "拡張デスクトップ"), ("回転：", "標準")],
+        "ru" => &[("Использовать как", "Расширенный рабочий стол"), ("Поворот", "Стандарт")],
+        _ => return,
     };
-    for (label, choice) in expected {
+    for &(label, choice) in expected {
         assert!(trees.iter().any(|(_, nodes)| nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(label) && n.value.as_deref() == Some(choice))), "{label} should show {choice:?}");
     }
 }

@@ -212,7 +212,14 @@ impl ArmadaEngine {
             }
             return Some(AgentState::Working);
         }
-        if sent.erasing && stamp == sent.stamp {
+        if stamp == sent.stamp {
+            return Some(AgentState::Working);
+        }
+        // A response can close the picker before Codex reads our shortcut.
+        // That empty frame cannot confirm a dismissal, even on a later look
+        // after Codex has read the digit. Wait for its next redraw.
+        if blank && sent.written && !sent.erasing && !sess.input_drained() {
+            self.with_run(&id, |run| run.codex_wait.sent = Some(Sent { stamp, ..sent }));
             return Some(AgentState::Working);
         }
         self.with_run(&id, |run| {

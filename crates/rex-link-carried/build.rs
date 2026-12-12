@@ -9,8 +9,8 @@
 //! folder of its own under the target folder (shared by every profile:
 //! the helper is the same for a dev build of the app and a release
 //! one), linked by the toolchain's own linker. The targets are in
-//! `rust-toolchain.toml`, so rustup has them; where one can't be built
-//! the app is built without that host's helper, and says so here.
+//! `rust-toolchain.toml`, so rustup has them. A failed build for either
+//! target stops the app's build.
 //!
 //! The helper's own link over UDP (its `quic` feature) brings TLS,
 //! whose ciphers are C, and keeping files in step (`sync`) brings zstd,
@@ -21,6 +21,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "../../tools/carried.rs"]
+mod carried;
 
 /// The hosts the helper is built for: the target, and the name its
 /// build is carried under (`src/link.rs`).
@@ -69,32 +72,20 @@ fn main() {
         println!("cargo:warning=zig isn't installed (`dnf install zig`): Olo's helper for hosts is built without its link over UDP");
     }
     let mut id = 0xcbf29ce484222325u64;
-    // (Whether every helper carried keeps files in step: built with zig.)
-    let mut syncs = true;
     for (triple, name) in HOSTS {
-        let built = target.join(triple).join("release/olo-rex-link");
         let carried = out.join(format!("olo-rex-link-{name}"));
         // (`OLO_REX_LINK_SKIP`: built without the helpers, for a build
         // that only checks the app.)
-        // (With the link where zig can compile its C for the host; and
-        // without it where that build fails, rather than no helper.)
-        let full = !skip && zig && build(&root, &target, triple, true);
-        let ok = full || (!skip && build(&root, &target, triple, false));
-        syncs &= full;
-        let bytes = if ok { std::fs::read(&built).unwrap_or_default() } else { Vec::new() };
-        if bytes.is_empty() {
-            println!("cargo:warning=Olo's helper for {name} hosts wasn't built ({triple}: is the target installed? `rustup target add {triple}`); the apps are built without it");
-        }
+        let bytes = if skip { Vec::new() } else { build(&root, &target, triple, zig) };
         for byte in &bytes {
             id = (id ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
-        std::fs::write(&carried, &bytes).unwrap();
-        println!("cargo:rustc-env=OLO_REX_LINK_{}={}", name.to_uppercase(), carried.display());
+        carried::publish(&carried, "OLO_REX_LINK", name, &bytes);
     }
     // The build's name: what the app looks for on a host is exactly
     // what it carries.
     println!("cargo:rustc-env=OLO_REX_LINK_ID={id:016x}");
-    println!("cargo:rustc-env=OLO_REX_LINK_SYNC={}", u8::from(syncs));
+    println!("cargo:rustc-env=OLO_REX_LINK_SYNC={}", u8::from(zig));
 }
 
 /// zig as the C compiler and the archiver for the host's machine: cc's
@@ -109,26 +100,26 @@ fn main() {
 /// cargo makes the C again for. Named by this script's folder, the C and everything
 /// over it were built again each time a check followed a build or a build a check, and
 /// what one run carried was not what the other left on disk.
-fn wrappers(dir: &Path, triple: &str) -> Option<(PathBuf, PathBuf)> {
+fn wrappers(dir: &Path, triple: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::os::unix::fs::PermissionsExt;
     let zig_target = triple.replace("-unknown", "");
     let (cc, ar) = (dir.join(format!("zcc-{zig_target}")), dir.join(format!("zar-{zig_target}")));
     let script = format!("#!/bin/sh\nfor a in \"$@\"; do shift; case \"$a\" in --target=*) ;; *) set -- \"$@\" \"$a\";; esac; done\nexec zig cc -target {zig_target} -fno-sanitize=undefined \"$@\"\n");
-    std::fs::create_dir_all(dir).ok()?;
+    std::fs::create_dir_all(dir)?;
     for (file, text) in [(&cc, script.as_str()), (&ar, "#!/bin/sh\nexec zig ar \"$@\"\n")] {
         // (Left alone where it is there: another run of this script may be using it.)
         if std::fs::read_to_string(file).is_ok_and(|there| there == text) {
             continue;
         }
         let new = file.with_extension(format!("{}.new", std::process::id()));
-        std::fs::write(&new, text).ok()?;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).ok()?;
-        std::fs::rename(&new, file).ok()?;
+        std::fs::write(&new, text)?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&new, file)?;
     }
-    Some((cc, ar))
+    Ok((cc, ar))
 }
 
-fn build(root: &Path, target: &Path, triple: &str, quic: bool) -> bool {
+fn build(root: &Path, target: &Path, triple: &str, quic: bool) -> Vec<u8> {
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo.current_dir(root).args(["build", "--release", "--locked", "-p", "olo-rex-link", "--bin", "olo-rex-link", "--target", triple, "--target-dir"]).arg(target);
     // (And keeping files in step, `sync`: its engine's zstd is C too; and
@@ -169,7 +160,7 @@ fn build(root: &Path, target: &Path, triple: &str, quic: bool) -> bool {
         }
     }
     if quic {
-        let Some((cc, ar)) = wrappers(target, triple) else { return false };
+        let (cc, ar) = wrappers(target, triple).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-rex-link on {triple}: {e}"));
         let under = triple.replace('-', "_");
         // (And no path of this computer in what the C compiler writes.)
         cargo.env(format!("CC_{under}"), cc).env(format!("AR_{under}"), ar).env(format!("CFLAGS_{under}"), format!("-ffile-prefix-map={}=/olo", root.display()));
@@ -184,17 +175,5 @@ fn build(root: &Path, target: &Path, triple: &str, quic: bool) -> bool {
         .env("CARGO_PROFILE_RELEASE_PANIC", "abort")
         .env("CARGO_PROFILE_RELEASE_LTO", "fat")
         .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1");
-    match cargo.output() {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            for line in String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.starts_with("error")).take(4) {
-                println!("cargo:warning={line}");
-            }
-            false
-        }
-        Err(e) => {
-            println!("cargo:warning=cargo couldn't be run for Olo's helper: {e}");
-            false
-        }
-    }
+    carried::build(&mut cargo, "olo-rex-link", triple, &target.join(triple).join("release/olo-rex-link"))
 }

@@ -282,14 +282,13 @@ mod tests {
 
     #[test]
     fn a_folder_is_opened_keyring_by_keyring() {
-        let dir = std::env::temp_dir().join(format!("olo-secrets-legacy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("legacy-");
+        let dir = folder.path();
         std::fs::write(dir.join("login.keyring"), FIXTURE).unwrap();
         std::fs::write(dir.join("Other.keyring"), b"GnomeKeyring\n\r\0\nbroken").unwrap();
         std::fs::write(dir.join("user.keystore"), b"an old one, left alone").unwrap();
-        let (opened, not) = open_all_in(&dir, "fixture password");
+        let (opened, not) = open_all_in(dir, "fixture password");
         assert_eq!((opened.len(), not), (1, vec!["Other".to_owned()]));
         assert_eq!(opened[0].items.len(), 3);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

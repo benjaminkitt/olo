@@ -66,6 +66,10 @@ pub fn list() -> Vec<Gpu> {
 }
 
 fn list_in(sys: &Path) -> Vec<Gpu> {
+    list_with(sys, pci_name)
+}
+
+fn list_with(sys: &Path, name_for: impl Fn(u16, u16) -> Option<String>) -> Vec<Gpu> {
     let inventory = olo_boot_gpu::Inventory::read(sys);
     let mut out: Vec<Gpu> = Vec::new();
     for card in inventory.cards {
@@ -92,7 +96,7 @@ fn list_in(sys: &Path) -> Vec<Gpu> {
             (m, name.to_owned(), apple_display)
         } else {
             let m = maker(vendor);
-            let name = match pci_name(vendor, product) {
+            let name = match name_for(vendor, product) {
                 Some(model) if model.starts_with(m) => model,
                 Some(model) => format!("{m} {model}"),
                 None => format!("{m} GPU"),
@@ -118,35 +122,70 @@ fn list_in(sys: &Path) -> Vec<Gpu> {
     out
 }
 
-/// A PCI device's model as the PCI ID database names it: the marketing
-/// name in its brackets where it has one ("GB206GLM [RTX PRO 2000
-/// Blackwell Generation Laptop GPU]": the latter).
-/// Looked up once for each device a program asks about and kept: the
-/// database is a megabyte and a half, read and gone through line by line,
-/// and app_server answers `Request::Gpus` on its own loop (2.7 ms a list
-/// of two GPUs before this, 2026-11-21; see `tests::live`).
-pub fn pci_name(vendor: u16, device: u16) -> Option<String> {
-    static NAMES: std::sync::Mutex<Vec<((u16, u16), Option<String>)>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, name)) = names.iter().find(|(id, _)| *id == (vendor, device)) {
-        return name.clone();
-    }
-    let name = pci_ids_paths(&olo_xdg::xdg_data_dirs()).iter().map(read).find(|t| !t.is_empty()).and_then(|db| model_in(&db, vendor, device));
-    names.push(((vendor, device), name.clone()));
-    name
-}
-
-/// Where the PCI ID database may be: hwdata's, pciutils' or its own, in
-/// each data directory (a distribution that keeps them outside /usr/share,
-/// as NixOS does, names it in `XDG_DATA_DIRS`), and always /usr/share's.
-fn pci_ids_paths(data: &[PathBuf]) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = data.iter().flat_map(|base| ["hwdata/pci.ids", "misc/pci.ids", "pci.ids"].map(|f| base.join(f))).collect();
-    for usual in ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"].map(PathBuf::from) {
-        if !paths.contains(&usual) {
-            paths.push(usual);
+/// A database may cover only some devices. Keep looking for this ID.
+fn lookup(roots: &[PathBuf], vendor: u16, device: u16) -> Option<String> {
+    for base in roots {
+        for file in ["hwdata/pci.ids", "misc/pci.ids", "pci.ids"] {
+            if let Some(db) = olo_xdg::reference::read_text(&base.join(file), 16 * 1024 * 1024)
+                && let Some(name) = model_in(&db, vendor, device)
+                && !name.is_empty()
+            {
+                return Some(name);
+            }
         }
     }
-    paths
+    None
+}
+
+type Model = std::sync::OnceLock<Option<String>>;
+type Id = (u16, u16, bool);
+
+/// Each device has a result slot. Only the index needs a lock. A reader
+/// on the compositor thread uses get(), which never waits for a lookup.
+#[derive(Default)]
+struct Names(std::sync::Mutex<Vec<(Id, std::sync::Arc<Model>)>>);
+
+static NAMES: Names = Names(std::sync::Mutex::new(Vec::new()));
+
+impl Names {
+    fn slot(&self, id: Id) -> (std::sync::Arc<Model>, bool) {
+        let mut names = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, slot)) = names.iter().find(|(key, _)| *key == id) {
+            return (slot.clone(), false);
+        }
+        let slot = std::sync::Arc::new(Model::new());
+        names.push((id, slot.clone()));
+        (slot, true)
+    }
+
+    fn cached(&self, id: Id, read: impl FnOnce() -> Option<String> + Send + 'static) -> Option<String> {
+        let (slot, first) = self.slot(id);
+        if first {
+            let worker = slot.clone();
+            let _ = std::thread::Builder::new().name("gpu-names".into()).spawn(move || {
+                worker.get_or_init(read);
+            });
+        }
+        slot.get().cloned().flatten()
+    }
+}
+
+/// A PCI device's marketing name, looked up once per process and device.
+/// The GPU tuning helper must never reuse an unprivileged lookup.
+pub fn pci_name(vendor: u16, device: u16) -> Option<String> {
+    let (slot, _) = NAMES.slot((vendor, device, olo_xdg::reference::privileged()));
+    slot.get_or_init(|| lookup(&olo_xdg::reference::directories(), vendor, device)).clone()
+}
+
+/// The compositor can reply while the startup worker is reading the
+/// database. A card first seen here starts its own lookup.
+pub fn list_cached() -> Vec<Gpu> {
+    let privileged = olo_xdg::reference::privileged();
+    cached_in(Path::new("/sys"), &NAMES, privileged, |v, d| lookup(&olo_xdg::reference::directories(), v, d))
+}
+
+fn cached_in(sys: &Path, names: &Names, privileged: bool, read: impl Fn(u16, u16) -> Option<String> + Copy + Send + 'static) -> Vec<Gpu> {
+    list_with(sys, |v, d| names.cached((v, d, privileged), move || read(v, d)).or_else(|| Some(format!("GPU ({v:04x}:{d:04x})"))))
 }
 
 fn model_in(db: &str, vendor: u16, device: u16) -> Option<String> {
@@ -252,14 +291,62 @@ mod tests {
 
     #[test]
     fn pci_ids_in_every_data_directory() {
-        // NixOS keeps hwdata's database in the system profile, which
-        // XDG_DATA_DIRS names.
-        let data = ["/home/a/.local/share", "/run/current-system/sw/share"].map(PathBuf::from);
-        let paths = pci_ids_paths(&data);
-        assert!(paths.contains(&PathBuf::from("/run/current-system/sw/share/hwdata/pci.ids")));
-        assert!(paths.ends_with(&["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"].map(PathBuf::from)));
-        let usual = ["/usr/share".into()];
-        assert_eq!(pci_ids_paths(&usual).len(), 3);
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let roots = ["home", "profile", "system"].map(|dir| tmp.path().join(dir));
+        for root in &roots {
+            fs::create_dir_all(root.join("hwdata")).unwrap();
+        }
+        fs::write(roots[0].join("pci.ids"), "8086  Intel\n\t1234  Local\n").unwrap();
+        let store = tmp.path().join("store");
+        fs::write(&store, "8086  Intel\n\t1234  Earlier\n\t4567  Profile\n").unwrap();
+        std::os::unix::fs::symlink(store, roots[1].join("hwdata/pci.ids")).unwrap();
+        fs::write(roots[2].join("pci.ids"), "8086  Intel\n\t4567  System\n").unwrap();
+        assert_eq!(lookup(&roots, 0x8086, 0x1234).as_deref(), Some("Local"));
+        assert_eq!(lookup(&roots, 0x8086, 0x4567).as_deref(), Some("Profile"));
+        assert_eq!(lookup(&roots[2..], 0x8086, 0x4567).as_deref(), Some("System"));
+    }
+
+    #[test]
+    fn a_gpu_list_answers_while_the_database_is_busy() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let tmp = tempfile::tempdir().unwrap();
+        let sys = tmp.path();
+        let card = sys.join("class/drm/card0");
+        let device = sys.join("bus/pci/devices/0000:01:00.0");
+        std::fs::create_dir_all(&card).unwrap();
+        std::fs::create_dir_all(&device).unwrap();
+        std::os::unix::fs::symlink(&device, card.join("device")).unwrap();
+        std::fs::write(device.join("class"), "0x030000").unwrap();
+        std::fs::write(device.join("vendor"), "0x8086").unwrap();
+        std::fs::write(device.join("device"), "0x1234").unwrap();
+        std::fs::write(sys.join("pci.ids"), "8086  Intel\n\t1234  Orchard\n").unwrap();
+        let names = Names::default();
+        let (reading, started) = channel();
+        let (release, resume) = channel();
+        let root = sys.to_owned();
+        let id = (0x8086, 0x1234, false);
+        let first = names.cached(id, move || {
+            reading.send(()).unwrap();
+            resume.recv_timeout(HANG_GUARD).expect("hang guard waiting for the GPU reply before releasing pci.ids");
+            lookup(&[root], id.0, id.1)
+        });
+        assert!(first.is_none());
+        started.recv_timeout(HANG_GUARD).expect("hang guard waiting for the database read");
+        let reply = || cached_in(sys, &names, false, |_, _| panic!("duplicate database read"));
+        let gpu = &reply()[0];
+        assert_eq!(gpu.name, "Intel GPU (8086:1234)");
+        release.send(()).unwrap();
+        let slot = names.slot(id).0;
+        let (sent, ready) = channel();
+        std::thread::spawn(move || {
+            slot.wait();
+            sent.send(()).unwrap();
+        });
+        ready.recv_timeout(HANG_GUARD).expect("hang guard waiting for the completed PCI name");
+        assert_eq!(reply()[0].name, "Intel Orchard");
     }
 
     #[test]

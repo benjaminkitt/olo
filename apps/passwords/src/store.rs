@@ -1479,9 +1479,7 @@ mod tests {
     /// once (the same again leaves it), and read back by its title.
     #[test]
     fn programs_keep_their_secrets() {
-        let dir = std::env::temp_dir().join(format!("olo-store-secret-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("store-secret-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let vault = v.data.vaults[0].id.clone();
         let keep = Request::KeepSecret { title: "DiskBackup Key".into(), secret: "abc123".into(), note: "the key".into() };
@@ -1496,7 +1494,6 @@ mod tests {
         let r = super::keychain(&mut v, &Request::Secrets { title: "DiskBackup Key".into() }, &ids, &vault, &|_| {});
         let Response::Secrets { values } = &r else { panic!("not secrets") };
         assert_eq!(values, &["abc123"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A one-time code a page shows to be set up: read from its picture
@@ -1508,9 +1505,7 @@ mod tests {
     /// a login with none. Nothing else of the login comes with it.
     #[test]
     fn a_logins_code_alone() {
-        let dir = std::path::Path::new("/var/tmp").join(format!("olo-store-code-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("store-code-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let vault = v.data.vaults[0].id.clone();
         let site = |url: &str| vec![Website { url: url.into(), label: "website".into(), autofill_behavior: AutofillBehavior::AnywhereOnWebsite }];
@@ -1540,16 +1535,13 @@ mod tests {
         assert!(!said.contains("hunter2") && !said.contains("ann"), "the code and nothing else");
         assert!(matches!(ask(&mut v, "https://elsewhere.example/", &with.id), Response::Error { .. }));
         assert!(matches!(&ask(&mut v, "https://example.com/", &without.id), Response::Error { message } if message.contains("no one-time code")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_pages_one_time_code_is_kept() {
         use base64::Engine as _;
         // (On disk: /tmp is memory here.)
-        let dir = std::path::Path::new("/var/tmp").join(format!("olo-store-otp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("store-otp-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let vault = v.data.vaults[0].id.clone();
         let mut p = ItemCreateParams::new(ItemCategory::Login, vault.clone(), "Example");
@@ -1595,16 +1587,13 @@ mod tests {
         assert!(matches!(super::otp_read(&mut v, &none, &ids).unwrap_err(), Response::NoCode));
         let bad = Request::OtpScan { url: "https://example.com".into(), title: String::new(), image: "!!".into() };
         assert!(matches!(super::otp_read(&mut v, &bad, &ids).unwrap_err(), Response::Error { .. }));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A page's logins come nearest first: its own host, its parent
     /// domains, then the site's other hosts.
     #[test]
     fn logins_nearest_first() {
-        let dir = std::env::temp_dir().join(format!("olo-store-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("store-test-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let vault = v.data.vaults[0].id.clone();
         let mut ids = Vec::new();
@@ -1619,7 +1608,6 @@ mod tests {
         let Response::Logins { logins } = &response else { panic!("not logins") };
         let titles: Vec<&str> = logins.iter().map(|l| l.title.as_str()).collect();
         assert_eq!(titles, ["C accounts", "B root", "A mail"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A page's card menu gets each card's title, name, brand, last four
@@ -1627,9 +1615,7 @@ mod tests {
     /// and only for a card.
     #[test]
     fn cards_for_a_card_form() {
-        let dir = std::env::temp_dir().join(format!("olo-store-cards-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("store-cards-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let vault = v.data.vaults[0].id.clone();
         let mut p = ItemCreateParams::new(ItemCategory::CreditCard, vault.clone(), "Travel Visa");
@@ -1665,16 +1651,13 @@ mod tests {
         }
         // A login isn't a card, whatever the extension asks.
         assert!(matches!(fill(&login, &cards), Response::Error { .. }));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Search sees each field with its section's title, a secret's
     /// label but never its value, and sections by their titles.
     #[test]
     fn search_sees_sections_and_fields() {
-        let dir = std::env::temp_dir().join(format!("olo-store-index-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("store-index-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let mut p = ItemCreateParams::new(ItemCategory::Server, v.data.vaults[0].id.clone(), "Box");
         p.sections = vec![onepassword::ItemSection { id: "admin".into(), title: "Admin Console".into() }, onepassword::ItemSection { id: "empty".into(), title: "Unused".into() }];
@@ -1690,6 +1673,5 @@ mod tests {
         assert_eq!(fields, [("Admin Console", "admin console URL", "console.example.net"), ("Admin Console", "console password", "")]);
         assert!(s.text.contains("Admin Console") && s.text.contains("console password"));
         assert!(!s.text.contains("Quarry") && !s.text.contains("Unused"), "{}", s.text);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

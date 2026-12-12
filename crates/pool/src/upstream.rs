@@ -850,10 +850,15 @@ pub async fn usage(client: &Client, up: &Upstreams, p: Provider, c: &Credential,
         let windows = agy_quota_summary(client, up, c, like).await.windows?;
         return Ok((windows, None));
     }
+    Ok(parse_usage(p, &usage_report(client, up, p, c, like).await?))
+}
+
+/// Keep the provider's meter format for clients that ask for a report.
+pub(crate) async fn usage_report(client: &Client, up: &Upstreams, p: Provider, c: &Credential, like: Option<&Like>) -> Result<Value, Failure> {
     // (Claude Code's own read: no query; Codex's as its session sends it.)
     let target = (p == Provider::Claude).then_some("/api/oauth/usage");
     if let Some(answer) = as_client(like, What::Usage, up, c, target, None, "Reading the quota").await {
-        return Ok(parse_usage(p, &ok_json("Reading the quota", answer?)?));
+        return ok_json("Reading the quota", answer?);
     }
     let url = match p {
         Provider::Claude => format!("{}/api/oauth/usage", up.claude),
@@ -868,8 +873,14 @@ pub async fn usage(client: &Client, up: &Upstreams, p: Provider, c: &Credential,
     if !r.status().is_success() {
         return Err(http_failure("Reading the quota", r).await);
     }
-    let d: Value = read_json_bounded(r, "Reading the quota", 2 << 20).await?;
-    Ok(parse_usage(p, &d))
+    const MOST: usize = 2 << 20;
+    let coding = r.headers().get("content-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+    if coding.is_empty() {
+        return read_json_bounded(r, "Reading the quota", MOST).await;
+    }
+    let bytes = read_body_bounded(r, MOST).await.map_err(Failure::Other)?;
+    let plain = crate::gateway::decoded_bounded(&coding, &bytes, MOST).ok_or_else(|| Failure::Other("Couldn’t decode the quota report.".into()))?;
+    serde_json::from_slice(&plain).map_err(|e| Failure::Other(format!("Reading the quota: {e}")))
 }
 
 /// Read a Claude account's organization UUID from `/api/oauth/profile`

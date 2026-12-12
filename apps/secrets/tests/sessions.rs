@@ -4,18 +4,19 @@
 //! keyring had the name by then closed another's session of that path).
 //! On a private bus with olo-secrets serving from a key file.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     collections::HashMap,
-    path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-/// What the test started, ended, and its folder removed, however it ends
-/// (a failed assertion too: it left a bus and olo-secrets running).
-struct Started(Vec<std::process::Child>, PathBuf);
+/// End the children before their folder goes, even on a panic.
+struct Started(Vec<std::process::Child>);
 
 impl Drop for Started {
     fn drop(&mut self) {
@@ -23,7 +24,6 @@ impl Drop for Started {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let _ = std::fs::remove_dir_all(&self.1);
     }
 }
 
@@ -38,8 +38,8 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 #[ignore = "live: secrets, a private bus daemon"]
 #[test]
 fn a_session_is_closed_by_its_opener_alone() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-secrets-sessions-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = test_dir::new("bus-");
+    let dir = folder.path().to_owned();
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::write(
         dir.join("bus.conf"),
@@ -59,11 +59,10 @@ fn a_session_is_closed_by_its_opener_alone() {
             // the suite runs. It used to fail the suite here, which made a
             // missing tool look like a broken Olo.)
             eprintln!("skipped: no dbus-daemon to run a private bus on ({e}; TODO #41)");
-            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
     };
-    let mut started = Started(vec![daemon], dir.clone());
+    let mut started = Started(vec![daemon]);
     wait_for("the bus", || dir.join("bus").exists());
     let bus = format!("unix:path={}/bus", dir.display());
     std::fs::write(dir.join("keyfile"), b"0123456789abcdef0123456789abcdef").unwrap();
@@ -135,5 +134,6 @@ fn a_session_is_closed_by_its_opener_alone() {
     assert_eq!(to.as_deref(), opener.unique_name().map(|n| n.as_str()), "the dismissal said to every listener");
 
     drop(started);
+    drop(folder);
     assert!(!dir.exists());
 }

@@ -10,6 +10,10 @@
 //! a search's (Find's engine is `olo-find`, the file index
 //! `olo-file-index`), since every app has this crate through olo-xdg.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub mod copy;
 pub mod file;
 pub mod names;

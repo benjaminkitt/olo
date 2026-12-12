@@ -5,7 +5,9 @@
 //! certificate for it (`authority`) and its model requests (Claude's
 //! `/v1/messages`, Codex's `/backend-api/codex/…`) are served by the pool
 //! as the gateway serves them: the account it picks, that account's
-//! sign-in in place of the client's. Everything else on those hosts goes
+//! sign-in in place of the client's. The proxy answers usage checks from
+//! the pool's meters and keeps reset credits for the pool to spend.
+//! Everything else on those hosts goes
 //! through untouched (the client's own sign-in, every header and byte,
 //! a WebSocket too), and every other host is a tunnel the pool never
 //! looks into. Codex's Responses over a WebSocket are the pool's too, as
@@ -33,7 +35,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use crate::{authority::Authority, gateway::Shared, model::Provider};
+use crate::{activity::Direct, authority::Authority, gateway::Shared, model::Provider};
 
 /// Where the proxy listens unless `OLO_POOL_PROXY_PORT` says otherwise:
 /// beside the gateway.
@@ -70,22 +72,28 @@ pub fn pooled(host: &str, path: &str) -> Option<(Provider, String)> {
     }
 }
 
-/// Which providers the pool answers for (their clients pointed at it).
-pub type Serving = Arc<dyn Fn(Provider) -> bool + Send + Sync>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    Direct(Direct),
+    Pool,
+    Opening,
+    Failed,
+    Unavailable,
+}
 
 /// Whom the proxy opens the providers' hosts for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum Who {
     /// Only the providers' own clients (`peer`): a program that merely
     /// inherited their proxy setting goes straight through.
-    Clients,
+    Clients(fn(SocketAddr, SocketAddr) -> Option<crate::peer::Program>),
     /// Any program (tests that are the client themselves).
     Anyone,
 }
 
 /// Listen on `port` (loopback; 0: any), on the current runtime; where it
 /// listens.
-pub async fn serve(shared: Arc<Shared>, authority: Arc<Authority>, port: u16, serving: Serving, who: Who) -> Result<SocketAddr, String> {
+pub async fn serve(shared: Arc<Shared>, authority: Arc<Authority>, port: u16, who: Who) -> Result<SocketAddr, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     // (The one the version before handed over, if it did.)
     let listener = crate::drain::listen(port).and_then(TcpListener::from_std).map_err(|e| format!("Can’t listen on {addr}: {e}"))?;
@@ -107,9 +115,9 @@ pub async fn serve(shared: Arc<Shared>, authority: Arc<Authority>, port: u16, se
                 _ = stop.changed() => continue,
             };
             let Ok((stream, peer)) = accepted else { continue };
-            let (shared, tls, serving) = (shared.clone(), tls.clone(), serving.clone());
+            let (shared, tls) = (shared.clone(), tls.clone());
             tokio::spawn(async move {
-                if let Err(e) = connection(stream, peer, shared, tls, serving, who).await {
+                if let Err(e) = connection(stream, peer, shared, tls, who).await {
                     tracing::debug!("pool proxy: {e}");
                 }
             });
@@ -126,7 +134,7 @@ pub fn intercepts_host(host: &str) -> bool {
 
 /// One client connection: a CONNECT, opened (a provider's host, for its
 /// client) or tunnelled (anything else).
-async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>, tls: tokio_rustls::TlsAcceptor, serving: Serving, who: Who) -> Result<(), String> {
+async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>, tls: tokio_rustls::TlsAcceptor, who: Who) -> Result<(), String> {
     let _ = client.set_nodelay(true);
     let (head, rest) = read_head(&mut client).await?;
     let text = String::from_utf8_lossy(&head);
@@ -138,14 +146,21 @@ async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>
     }
     let (host, port) = target.rsplit_once(':').map(|(h, p)| (h.trim_matches(['[', ']']).to_ascii_lowercase(), p.parse::<u16>().unwrap_or(443))).unwrap_or((target.to_ascii_lowercase(), 443));
     let provider = provider_of(&host);
-    let mut opened = port == 443 && intercepts_host(&host) && serving(provider);
-    if opened && who == Who::Clients {
+    // A raw tunnel would keep the client's own sign-in for the life
+    // of the connection, even after a handover opens the accounts.
+    let mut opened = port == 443 && intercepts_host(&host);
+    if opened && let Who::Clients(lookup) = who {
         // (Read from /proc, off the async threads.)
         let local = client.local_addr().map_err(|e| e.to_string())?;
-        let program = tokio::task::spawn_blocking(move || crate::peer::program(peer, local)).await.ok().flatten();
-        opened = program.as_ref().is_some_and(|p| p.is_client(provider));
+        let Some(program) = tokio::task::spawn_blocking(move || lookup(peer, local)).await.ok().flatten() else {
+            // An exit can race the lookup. A new CONNECT gets a new
+            // lookup. Only a program we identified can take a tunnel.
+            client.write_all(b"HTTP/1.1 503 Service Unavailable\r\nretry-after: 2\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await.map_err(|e| e.to_string())?;
+            return Ok(());
+        };
+        opened = program.is_client(provider);
         if !opened {
-            tracing::debug!("pool proxy: {host} for {:?}, not {}: straight through", program.map(|p| p.exe), provider.client());
+            tracing::debug!("pool proxy: {host} for {:?}, not {}: straight through", program.exe, provider.client());
         }
     }
     if !opened {
@@ -321,21 +336,112 @@ async fn read_head(s: &mut TcpStream) -> Result<(Vec<u8>, Vec<u8>), String> {
     }
 }
 
+/// Allow a handover or a first save to finish before asking the
+/// client to retry. No request has reached the provider at this point.
+const ACCOUNTS_WITHIN: Duration = Duration::from_secs(10);
+
+async fn route(shared: &Shared, provider: Provider) -> Route {
+    let first = shared.route(provider);
+    if first != Route::Opening {
+        return first;
+    }
+    let mut changes = shared.watch();
+    let mut stop = shared.drain.watch();
+    let wait = async {
+        loop {
+            // Subscribe before checking again so an open between the
+            // first check and the subscription cannot strand a request.
+            let current = shared.route(provider);
+            if current != Route::Opening {
+                return current;
+            }
+            tokio::select! {
+                _ = stop.wait_for(|draining| *draining) => return Route::Unavailable,
+                _ = changes.changed() => {}
+            }
+        }
+    };
+    tokio::time::timeout(ACCOUNTS_WITHIN, wait).await.unwrap_or(Route::Opening)
+}
+
+enum Operation {
+    Model(String),
+    Usage,
+    ClaudeGrants,
+    ClaudeReset,
+    CodexCredits,
+    CodexReset,
+}
+
+/// Claude asks for grants on its usage path. Only an explicit grant
+/// check counts as a credit request for a direct sign-in notice.
+fn operation(host: &str, method: &Method, path: &str, query: Option<&str>) -> Option<(Provider, Operation)> {
+    if let Some((provider, rest)) = pooled(host, path) {
+        return Some((provider, Operation::Model(rest)));
+    }
+    if method == Method::GET
+        && let Some(provider) = crate::told::is_report(host, path)
+    {
+        let grants = provider == Provider::Claude && query.is_some_and(|q| q.split('&').any(|pair| pair == "cedar_ember=1"));
+        return Some((provider, if grants { Operation::ClaudeGrants } else { Operation::Usage }));
+    }
+    match (host, method, path) {
+        ("chatgpt.com", &Method::GET, "/backend-api/wham/rate-limit-reset-credits") => Some((Provider::Codex, Operation::CodexCredits)),
+        ("chatgpt.com", &Method::POST, "/backend-api/wham/rate-limit-reset-credits/consume") => Some((Provider::Codex, Operation::CodexReset)),
+        ("api.anthropic.com", &Method::POST, path)
+            if path.strip_prefix("/api/organizations/").and_then(|s| s.strip_suffix("/reset_rate_limits")).is_some_and(|org| !org.is_empty() && !org.contains('/')) =>
+        {
+            Some((Provider::Claude, Operation::ClaudeReset))
+        }
+        _ => None,
+    }
+}
+
 /// One request on an opened connection to `host`: the pool's to serve, or
 /// passed through as it is.
 async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::body::Incoming>) -> Response {
     let (mut parts, body) = req.into_parts();
     let path = parts.uri.path().to_owned();
     let query = parts.uri.query().map(str::to_owned);
-    if upgrading(&parts.headers) {
+    let upgrade = upgrading(&parts.headers);
+    let underway = crate::drain::Underway::request(&shared, !upgrade && host == "chatgpt.com" && path == "/backend-api/codex/responses");
+    let pooled = if let Some((provider, operation)) = operation(host, &parts.method, &path, query.as_deref()) {
+        match route(&shared, provider).await {
+            Route::Pool => Some((provider, operation)),
+            Route::Direct(reason) => {
+                if !matches!(operation, Operation::Usage) {
+                    shared.note_direct(provider, reason);
+                }
+                None
+            }
+            Route::Opening | Route::Failed => {
+                let pool = shared.pool.lock().unwrap();
+                let mut why = if pool.loaded { "Token Pool is still saving a sign-in." } else { "Token Pool is still opening its accounts." }.to_owned();
+                if !pool.loaded && pool.open_tries > 0 && let Some(error) = &pool.error {
+                    why.push(' ');
+                    why.push_str(error);
+                }
+                return (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2")], why).into_response();
+            }
+            Route::Unavailable => {
+                let client = provider.client();
+                let why = format!("No {client} account is on and signed in. In Token Pool, turn on an account, sign in or pause {client}.");
+                return (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2")], why).into_response();
+            }
+        }
+    } else {
+        None
+    };
+    if upgrade {
         let Some(on) = parts.extensions.remove::<hyper::upgrade::OnUpgrade>() else {
             return (StatusCode::BAD_REQUEST, "This connection can’t switch protocols.").into_response();
         };
-        match pooled(host, &path).filter(|(p, _)| shared.routes(*p)) {
+        match pooled {
             // Codex's Responses over a WebSocket: the pool's, as it came
             // (under way until its 101 has gone; after, a tunnel).
-            Some((Provider::Codex, ref rest)) if rest == "responses" && parts.method == Method::GET && parts.headers.get(UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket")) => {
-                let underway = crate::drain::Underway::new(&shared);
+            Some((Provider::Codex, Operation::Model(ref rest)))
+                if rest == "responses" && parts.method == Method::GET && parts.headers.get(UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket")) =>
+            {
                 let answer = crate::gateway::serve_socket(shared, path, query, parts.headers, parts.extensions, on).await;
                 let (parts, body) = answer.into_parts();
                 return Response::from_parts(parts, Body::new(crate::drain::Counted { inner: body, underway }));
@@ -344,8 +450,6 @@ async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::bod
             None => return upgrade_through(&shared, host, &path, query.as_deref(), parts.method, parts.headers, on).await,
         }
     }
-    // Under way until its answer has gone (an upgrade waits for it).
-    let underway = crate::drain::Underway::request(&shared, host == "chatgpt.com" && path == "/backend-api/codex/responses");
     // (No more than `BODY_MOST`: twice what Anthropic takes.)
     let body = match tokio::time::timeout(BODY_WITHIN, http_body_util::Limited::new(body, BODY_MOST).collect()).await {
         Ok(Ok(b)) => b.to_bytes(),
@@ -356,80 +460,21 @@ async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::bod
     // The pool's, unless its client is turned off (or it has no account
     // for it): then the client's own, passed through. Decided for each
     // request, so turning a client off or on needs no restart of it.
-    let answer = match pooled(host, &path) {
-        Some((provider, rest)) if shared.routes(provider) => {
-            crate::gateway::serve_host(shared, provider, Some(host.to_owned()), rest, query, parts.method, parts.headers, parts.extensions, body).await
-        }
-        _ => {
-            // (A usage report asked by a client the pool serves: what it
-            // is told of its usage, as its answers' headers are. `told`.
-            // Antigravity's quota summary and model list are POSTs.)
-            let report = crate::told::is_report(host, &path).filter(|p| {
-                let expected = if *p == Provider::Antigravity { Method::POST } else { Method::GET };
-                parts.method == expected && shared.routes(*p)
-            });
-            let answer = through(&shared, host, &path, query.as_deref(), parts.method, parts.headers, parts.extensions, body).await;
-            match report {
-                Some(provider) => told(&shared, provider, answer).await,
-                None => answer,
-            }
-        }
+    let answer = match pooled {
+        // A dialog opened before the pool took over can still send a
+        // claim. Neither sign-in should spend a credit on that request.
+        Some((_, Operation::CodexCredits)) => axum::Json(serde_json::json!({"credits": [], "available_count": 0})).into_response(),
+        Some((_, Operation::CodexReset)) => axum::Json(serde_json::json!({"code": "no_credit", "windows_reset": 0})).into_response(),
+        Some((_, Operation::ClaudeReset)) => axum::Json(serde_json::json!({"result": "unavailable"})).into_response(),
+        Some((provider, Operation::Usage | Operation::ClaudeGrants)) => match shared.client_report(provider).await {
+            Some(data) => axum::Json(data).into_response(),
+            None => (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2")], "Token Pool couldn’t read the quota. Try again.").into_response(),
+        },
+        Some((provider, Operation::Model(rest))) => crate::gateway::serve_host(shared, provider, Some(host.to_owned()), rest, query, parts.method, parts.headers, parts.extensions, body).await,
+        None => through(&shared, host, &path, query.as_deref(), parts.method, parts.headers, parts.extensions, body).await,
     };
     let (parts, body) = answer.into_parts();
     Response::from_parts(parts, Body::new(crate::drain::Counted { inner: body, underway }))
-}
-
-/// The most of a usage report read to say it anew (they are a few KB).
-const REPORT_MOST: usize = 1 << 20;
-
-/// A usage report's answer as the client is told it: with every meter at
-/// nothing used, for as long as the pool has more to draw from than the
-/// account it would choose now (`Shared::more_to_draw`); else, and where
-/// it isn't a report the pool can read (not a 2xx, too big, a coding or
-/// a shape it doesn't know), as it came.
-async fn told(shared: &Shared, provider: Provider, answer: Response) -> Response {
-    use futures_util::StreamExt as _;
-    if !answer.status().is_success() {
-        return answer;
-    }
-    if provider != Provider::Antigravity && !shared.more_to_draw(provider, "", None) {
-        return answer;
-    }
-    let (mut parts, body) = answer.into_parts();
-    // Read up to REPORT_MOST bytes; if the response exceeds that bound, stream
-    // the buffered prefix + remainder straight through untouched rather than
-    // failing with 502.
-    let mut stream = body.into_data_stream();
-    let mut buf = Vec::new();
-    while let Some(item) = stream.next().await {
-        match item {
-            Ok(chunk) => {
-                if buf.len().saturating_add(chunk.len()) > REPORT_MOST {
-                    let prefix = futures_util::stream::iter(vec![Ok(Bytes::from(buf)), Ok(chunk)]);
-                    return Response::from_parts(parts, Body::from_stream(prefix.chain(stream)));
-                }
-                buf.extend_from_slice(&chunk);
-            }
-            Err(_) => {
-                return (StatusCode::BAD_GATEWAY, "The usage report didn’t arrive whole.").into_response();
-            }
-        }
-    }
-    let bytes = Bytes::from(buf);
-    let coding = parts.headers.get("content-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
-    let said = crate::gateway::decoded_bounded(&coding, &bytes, REPORT_MOST)
-        .and_then(|plain| serde_json::from_slice::<serde_json::Value>(&plain).ok())
-        .and_then(|mut report| crate::told::report_for(provider, &mut report, |fam| shared.more_to_draw(provider, fam, None)).then(|| report.to_string()));
-    match said {
-        Some(text) => {
-            // (Said plain: its coding and its length were the other's.)
-            parts.headers.remove("content-encoding");
-            parts.headers.remove("transfer-encoding");
-            parts.headers.insert("content-length", text.len().into());
-            Response::from_parts(parts, Body::from(text))
-        }
-        None => Response::from_parts(parts, Body::from(bytes)),
-    }
 }
 
 /// Hop-by-hop headers, which belong to one connection, not the request.
@@ -567,16 +612,49 @@ async fn upgrade_through(shared: &Arc<Shared>, host: &str, path: &str, query: Op
         out.headers_mut().append(k.clone(), v.clone());
     }
     let shared = shared.clone();
+    let model = pooled(host, path);
     tokio::spawn(async move {
         match tokio::join!(on, r.upgrade()) {
             (Ok(theirs), Ok(host)) => {
-                // (A tunnel: an upgrade waits while it carries anything.)
-                crate::drain::tunnel(&shared.drain, hyper_util::rt::TokioIo::new(theirs), host).await;
+                let client = hyper_util::rt::TokioIo::new(theirs);
+                if let Some((provider, _)) = model {
+                    let (reader, writer) = tokio::io::split(client);
+                    let guarded = DirectSocket { reader, shared: &shared, provider, frames: Default::default() };
+                    crate::drain::tunnel(&shared.drain, tokio::io::join(guarded, writer), host).await;
+                } else {
+                    crate::drain::tunnel(&shared.drain, client, host).await;
+                }
             }
             (a, b) => tracing::debug!("pool proxy: switching protocols failed: {:?} {:?}", a.err(), b.err()),
         }
     });
     out
+}
+
+/// A WebSocket opened on the client's own sign-in while the pool was
+/// off must not carry another turn once the pool takes over. Let the
+/// current reply finish, then close before sending the next message.
+/// Closing discards the whole read containing the refused frame.
+struct DirectSocket<'a, R> {
+    reader: R,
+    shared: &'a Shared,
+    provider: Provider,
+    frames: crate::socket::ClientFrames,
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for DirectSocket<'_, R> {
+    fn poll_read(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        std::task::ready!(std::pin::Pin::new(&mut this.reader).poll_read(cx, buf))?;
+        let bytes = &buf.filled()[before..];
+        let (pass, _) = this.frames.before_data(bytes, || !this.shared.drain.draining() && matches!(this.shared.route(this.provider), Route::Direct(_)));
+        if pass < bytes.len() {
+            buf.set_filled(before);
+            return std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionAborted.into()));
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
 }
 
 #[cfg(test)]

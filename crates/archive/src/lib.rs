@@ -22,6 +22,10 @@
 //! A password-protected archive says so ([`Error::Password`]) and is
 //! read again with one.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod cpio;
 mod iso;
 mod rar;

@@ -9,8 +9,10 @@
 //! (The changes are `olo_net::pretend_change`, which does what a real one
 //! does: olo-net's own test makes real ones, in a network of its own.)
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
-    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -64,8 +66,8 @@ fn a_backup_goes_on_across_network_changes() {
     let drive = Drive::new(client.clone(), "the-refresh".into(), "me@example.com".into(), folder.clone(), up.clone(), Arc::default(), endpoints.clone()).stopped_by(Some(stop.clone()));
     let store: Arc<dyn Store> = Arc::new(drive);
 
-    let base = PathBuf::from(format!("/var/tmp/olo-diskbackup-network-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let scratch = test_dir::new("network-");
+    let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
     std::fs::write(src.join("docs/note.txt"), "a note").unwrap();
@@ -137,5 +139,4 @@ fn a_backup_goes_on_across_network_changes() {
     assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     olo_net::pretend_change(true, None);
-    let _ = std::fs::remove_dir_all(&base);
 }

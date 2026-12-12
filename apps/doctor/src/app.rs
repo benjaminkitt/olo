@@ -287,13 +287,14 @@ fn tag_fill(s: Severity, p: &olo_theme::Palette) -> olo_theme::Rgba {
 /// "1 critical", "2 problems", "3 recommendations", "1 suggestion"
 /// (`alone`: "1 critical problem").
 fn counted(n: usize, s: Severity, alone: bool) -> String {
-    let plural = |one: &str| if n == 1 { one.to_owned() } else { format!("{one}s") };
+    use olo_kit::words::count;
+    let n = n as u64;
     match s {
-        Severity::Critical if alone => format!("{n} critical {}", plural("problem")),
-        Severity::Critical => format!("{n} critical"),
-        Severity::Problem => format!("{n} {}", plural("problem")),
-        Severity::Advice => format!("{n} {}", plural("recommendation")),
-        Severity::Suggestion => format!("{n} {}", plural("suggestion")),
+        Severity::Critical if alone => count(n, "1 critical problem", "{n} critical problems"),
+        Severity::Critical => olo_kit::tr!("{} critical", n),
+        Severity::Problem => count(n, "1 problem", "{n} problems"),
+        Severity::Advice => count(n, "1 recommendation", "{n} recommendations"),
+        Severity::Suggestion => count(n, "1 suggestion", "{n} suggestions"),
     }
 }
 
@@ -302,7 +303,7 @@ pub(crate) fn and_list(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => olo_kit::tr!("{} and {}", rest.join(", "), last),
     }
 }
 
@@ -651,12 +652,14 @@ impl Doctor {
     /// The summary at the top: what was found, by kind ("1 critical, 2
     /// problems and 3 suggestions."), and how it goes.
     fn summary(&self) -> (String, String) {
-        let Some(r) = &self.report else { return ("Looking this computer over…".into(), "Programs, services, devices, Olo's own setup, and what Olo suggests.".into()) };
+        let Some(r) = &self.report else {
+            return (olo_kit::tr!("Looking this computer over…").into(), olo_kit::tr!("Checking programs, services, devices and Olo settings.").into());
+        };
         let kinds: Vec<(Severity, usize)> = [Severity::Critical, Severity::Problem, Severity::Advice, Severity::Suggestion].into_iter().map(|s| (s, r.count(s))).filter(|(_, n)| *n > 0).collect();
         let parts: Vec<String> = kinds.iter().map(|&(s, n)| counted(n, s, kinds.len() == 1)).collect();
-        let title = if parts.is_empty() { "Everything is as Olo wants it.".to_owned() } else { format!("{}.", and_list(&parts)) };
+        let title = if parts.is_empty() { olo_kit::tr!("Nothing to fix.").to_owned() } else { format!("{}.", and_list(&parts)) };
         let detail = if !self.queued.is_empty() && !self.helper_ready {
-            "Waiting for the administrator's password…".to_owned()
+            olo_kit::tr!("Waiting for the administrator’s password…").to_owned()
         } else if self.busy() {
             let suggestion = self.outcomes.iter().filter(|(_, o)| **o == Outcome::Fixing).all(|(id, _)| r.find(id).is_some_and(|f| f.severity == Severity::Suggestion));
             let doing = words(suggestion.then_some(Severity::Suggestion)).0;
@@ -664,17 +667,16 @@ impl Doctor {
             // card says: the card may be out of sight.)
             match self.began.values().map(|t| t.elapsed()).max().filter(|t| *t >= SAY_HOW_LONG) {
                 Some(t) => olo_kit::tr!("{} ({})", olo_kit::words::tr(doing), how_long(t)),
-                None => doing.to_owned(),
+                None => olo_kit::words::tr(doing).to_owned(),
             }
         } else if self.scanning {
-            "Looking again…".to_owned()
+            olo_kit::tr!("Looking again…").to_owned()
         } else {
             let n = r.findings.len() + r.fine.len() + r.ignored.len();
-            let mut d = format!("{n} things looked at; {} {} fine", r.fine.len(), if r.fine.len() == 1 { "is" } else { "are" });
+            let mut d = olo_kit::tr!("{} checked · {} passed", n, r.fine.len());
             if !r.ignored.is_empty() {
-                d.push_str(&format!(", {} ignored", r.ignored.len()));
+                d.push_str(&format!(" · {}", olo_kit::tr!("{} ignored", r.ignored.len())));
             }
-            d.push('.');
             d
         };
         (title, detail)
@@ -810,7 +812,7 @@ pub(crate) fn curled(text: &str) -> String {
     // English as it is.)
     static KEYS: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
     if !text.contains('\'') || KEYS.get_or_init(|| olo_kit::words::english().iter().copied().collect()).contains(text) {
-        return text.to_owned();
+        return olo_kit::words::of_said(text);
     }
     let chars: Vec<char> = text.chars().collect();
     let mut word_start = 0;
@@ -826,7 +828,7 @@ pub(crate) fn curled(text: &str) -> String {
         let plural = before == Some('s') && after.is_none_or(|a| a.is_whitespace() || ",.;:)".contains(a)) && chars[word_start] != '\'';
         out.push(if c == '\'' && (between || plural) { '’' } else { c });
     }
-    out
+    olo_kit::words::of_said(&out)
 }
 
 fn card(name: Option<String>) -> Element {
@@ -996,7 +998,7 @@ impl View for Doctor {
             let plain: Vec<&String> = self.fixed.iter().filter(|t| !applied.iter().any(|u| u.title == **t)).collect();
             if !applied.is_empty() || !plain.is_empty() {
                 let open = self.show_fixed;
-                list = list.child(latch(format!("Fixed ({})", applied.len() + plain.len()), "fixed", open, |d, open| d.show_fixed = open, cx));
+                list = list.child(latch(olo_kit::tr!("Fixed ({})", applied.len() + plain.len()), "fixed", open, |d, open| d.show_fixed = open, cx));
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
                     let kept = crate::applied::all();
@@ -1033,7 +1035,7 @@ impl View for Doctor {
             // found (it's the long part), open while nothing is.
             if !r.fine.is_empty() {
                 let open = self.show_fine.unwrap_or(r.findings.is_empty());
-                list = list.child(latch(format!("As It Should Be ({})", r.fine.len()), "as-it-should-be", open, |d, open| d.show_fine = Some(open), cx));
+                list = list.child(latch(olo_kit::tr!("As It Should Be ({})", r.fine.len()), "as-it-should-be", open, |d, open| d.show_fine = Some(open), cx));
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
                     for f in &r.fine {
@@ -1072,7 +1074,7 @@ impl View for Doctor {
             // shown again.
             if !r.ignored.is_empty() {
                 let open = self.show_ignored;
-                list = list.child(latch(format!("Ignored ({})", r.ignored.len()), "ignored", open, |d, open| d.show_ignored = open, cx));
+                list = list.child(latch(olo_kit::tr!("Ignored ({})", r.ignored.len()), "ignored", open, |d, open| d.show_ignored = open, cx));
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
                     // (The tags in a column as wide as the widest, so the

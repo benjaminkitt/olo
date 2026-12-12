@@ -212,6 +212,7 @@ pub fn pane_capabilities_for_host(live: &LiveHostScreens, host_disconnected: boo
         history_purge: has(&["history-purge", "history_purge"]),
         host_disconnected: effective_disconnected,
         show_location: true,
+        on_this_computer: false,
         passwords: PasswordsMode::Unavailable("Password sharing for remote host screens isn’t available yet.".into()),
     }
 }

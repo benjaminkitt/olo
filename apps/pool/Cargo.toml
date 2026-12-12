@@ -29,3 +29,7 @@ serde_json.workspace = true
 # (A host's pool, watched and asked over the caller's connection: `remote`.)
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+olo-kit = { workspace = true, features = ["lint"] }

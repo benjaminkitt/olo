@@ -71,8 +71,8 @@ impl Kind {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
-    /// A desktop entry's command line, and its id.
-    Launch(String, String),
+    /// Keep the command for the recents key. Ranking uses it on every keystroke.
+    Launch(String, std::sync::Arc<desktop_entry::DesktopEntry>),
     /// One of our programs, with arguments.
     Spawn(Vec<String>),
     /// An app_server shortcut by id, done to the window that was in front.
@@ -267,9 +267,12 @@ pub fn fixed() -> Vec<Item> {
             continue;
         }
         let keywords = format!("{} {}", e.generic_name.clone().unwrap_or_default(), e.id.replace(['.', '-'], " "));
-        let action = if e.terminal { Action::Launch(format!("olo-terminal -e {cmd}"), String::new()) } else { Action::Launch(cmd, e.id.clone()) };
-        let mut item = Item::new(Kind::Application, e.name.clone(), action).keywords(keywords).subtitle(e.comment.clone().unwrap_or_default());
-        item.icon = e.icon.clone();
+        let cmd = if e.terminal { format!("olo-terminal -e {cmd}") } else { cmd };
+        let name = e.name.clone();
+        let comment = e.comment.clone().unwrap_or_default();
+        let icon = e.icon.clone();
+        let mut item = Item::new(Kind::Application, name, Action::Launch(cmd, e.into())).keywords(keywords).subtitle(comment);
+        item.icon = icon;
         items.push(item);
     }
     // The desktop's panels, then the apps' panes (an app's by its name,
@@ -849,7 +852,7 @@ pub fn perform(action: Action, front: Option<u64>) {
             }
         };
         let result = match action {
-            Action::Launch(cmd, id) => olo_xdg::spawn_detached_app(&cmd, &id).map_err(|e| e.to_string()),
+            Action::Launch(_, e) => olo_protocol::launch::desktop(&e, olo_protocol::launch::Mode::Normal).map_err(|e| e.to_string()),
             Action::Spawn(argv) => match olo_xdg::find_program(&argv[0]) {
                 Some(path) => std::process::Command::new(path)
                     .args(&argv[1..])
@@ -881,7 +884,7 @@ pub fn perform(action: Action, front: Option<u64>) {
                 }
                 if commands::invoke(pid, &command) { Ok(()) } else { Err(format!("the app didn’t do “{command}”")) }
             }
-            Action::Open(path) => olo_xdg::open::open(&olo_xdg::open::Target::Path(path)).map_err(|e| e.to_string()),
+            Action::Open(path) => olo_protocol::launch::open(&olo_xdg::open::Target::Path(path)).map_err(|e| e.to_string()),
             Action::Reveal(path) => olo_kit::tracker::open(&path).map_err(|e| e.to_string()),
             Action::Password { vault, id } => {
                 // Passwords may be quit: start it, then ask.
@@ -909,7 +912,7 @@ pub fn perform(action: Action, front: Option<u64>) {
                 }
                 Ok(())
             }
-            Action::Search(text) => olo_xdg::open::open(&olo_xdg::open::Target::Url(search_url(&text))).map_err(|e| e.to_string()),
+            Action::Search(text) => olo_protocol::launch::open(&olo_xdg::open::Target::Url(search_url(&text))).map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
             tracing::warn!("palette: {e}");
@@ -1161,7 +1164,7 @@ mod tests {
         let r = crate::model::Ranker::load_from(crate::model::baseline());
         let text = text_items(olo_protocol::Platform::Mac, true);
         let apps = [
-            Item::new(Kind::Application, "StyledEdit", Action::Launch("olo-styled-edit".into(), "olo-styled-edit".into())).subtitle("Application"),
+            Item::new(Kind::Application, "StyledEdit", Action::Launch("olo-styled-edit".into(), Default::default())).subtitle("Application"),
             Item::new(Kind::Preference, "Keyboard", Action::Shortcut("prefs-keyboard".into())).subtitle("Preferences"),
             Item::new(Kind::Window, "notes.txt", Action::Activate(3)).subtitle("StyledEdit"),
             Item::new(Kind::Command, "Save As…", Action::Menu { pid: 9, command: "Save As…".into() }).subtitle("File"),

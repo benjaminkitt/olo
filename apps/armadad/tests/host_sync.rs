@@ -16,6 +16,9 @@
 //! 6. Installed Token Pool behind `X` reports `from → to` in `DaemonStatus.host_pieces` and
 //!    `pending_updates` (with `needs_app: true`).
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -70,7 +73,7 @@ impl Drop for FakeSession {
 }
 
 struct ScratchHost {
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     home: PathBuf,
     state: PathBuf,
     runtime: PathBuf,
@@ -81,21 +84,12 @@ struct ScratchHost {
 impl Drop for ScratchHost {
     fn drop(&mut self) {
         self.stop_daemon();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl ScratchHost {
     fn new(tag: &str) -> Self {
-        let dir = {
-            let candidate = std::env::temp_dir().join(format!("hs-{}-{tag}", std::process::id()));
-            if candidate.join("s/run/e/0123456789abcdef/d.sock").as_os_str().len() <= 107 {
-                candidate
-            } else {
-                PathBuf::from(format!("/var/tmp/hs-{}-{tag}", std::process::id()))
-            }
-        };
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(tag);
         let home = dir.join("h");
         let state = dir.join("s");
         let runtime = dir.join("rt");

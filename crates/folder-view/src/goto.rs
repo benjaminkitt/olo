@@ -65,14 +65,12 @@ mod tests {
     /// came as `ls -U` gives them: QA 002).
     #[test]
     fn a_folders_names_are_offered_by_name() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-tracker-goto-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("goto-");
+        let dir = scratch.path();
         for name in ["note.txt", "readme.md", "Shot 10.png", "work", "Shot 2.png", "desktop.png", "a folder"] {
             if matches!(name, "a folder" | "work") { std::fs::create_dir(dir.join(name)).unwrap() } else { std::fs::write(dir.join(name), "x").unwrap() }
         }
-        let offered: Vec<String> = Names::list(&dir).into_iter().map(|e| e.name.to_string()).collect();
+        let offered: Vec<String> = Names::list(dir).into_iter().map(|e| e.name.to_string()).collect();
         assert_eq!(offered, ["a folder", "work", "desktop.png", "note.txt", "readme.md", "Shot 2.png", "Shot 10.png"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

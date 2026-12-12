@@ -1,0 +1,27 @@
+"""The desktop files and sockets that tsession and ui-lint share."""
+import os
+import stat
+import sys
+
+
+PRIVATE = os.environ.get("TSESSION_DIR")
+if PRIVATE and not os.path.isabs(PRIVATE):
+    sys.exit("TSESSION_DIR must be an absolute path")
+
+
+def paths(uid):
+    if PRIVATE:
+        return os.path.join(PRIVATE, "desks"), os.path.join(PRIVATE, "run")
+    return "/var/tmp/olo-dev", f"/run/user/{uid}"
+
+
+def prepare():
+    """Keep private sessions off the account's runtime directory, even during cleanup."""
+    if PRIVATE:
+        uid = os.getuid()
+        for folder in (PRIVATE, *paths(uid)):
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            info = os.lstat(folder)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+                sys.exit(f"TSESSION_DIR needs a private directory owned by this account (mode 0700) at {folder}")
+        os.environ["XDG_RUNTIME_DIR"] = paths(uid)[1]

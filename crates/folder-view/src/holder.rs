@@ -96,6 +96,11 @@ pub enum FolderAsk {
 pub trait Holder: Send + Sync + 'static {
     /// Takes what a view asks, on the app's looper.
     fn ask(&self, ask: FolderAsk);
+    /// Opening a second folder can finish after the user has switched projects or windows.
+    /// A holder that groups views can put the new one beside its source.
+    fn open_from(&self, _win: u64, path: PathBuf, from: Option<PathBuf>) {
+        self.ask(FolderAsk::Open { path, from });
+    }
     /// A folder window's state for an upgrade, as the app keeps its windows'
     /// (`View::save_state`).
     fn saved(&self, folder: SavedFolder) -> Option<String>;

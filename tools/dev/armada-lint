@@ -43,9 +43,9 @@
 # OLO_ARMADA_STATE_DIR and OLO_ARMADA_SOCK (tools/dev/ui-lint's "Armada" does): the
 # socket as `$HOME/.armada-lint/sock` says it once seeded (below, where the sockets go).
 #
-# ARMADA_LINT_SEED says what the host holds: `full` (the default: the project Website,
+# ARMADA_LINT_SEED says what the host holds: `full` (the default: the project Cedar Market,
 # its agents, board, jobs, vault and pins), `empty` (no project yet: what a host just set
-# up shows), or `terminals` (Website, and the tree an app from before ARMADA-HOST-12 made
+# up shows), or `terminals` (Cedar Market, and the tree an app from before ARMADA-HOST-12 made
 # for terminals opened with no project, holding one: the project "Terminals" of a host
 # updated since), or `screens` (two stopped screen records owned by the lead).
 #
@@ -71,6 +71,17 @@ export USER=dana LOGNAME=dana
 # What it chose is said in `$state/sock` (the daemon's socket, for whatever runs the app)
 # and `$state/run` (the runtime folder, which `end` removes where it isn't under HOME).)
 socket_most=107
+# A private lint must never fall back to sockets in the account's runtime
+# directory. Try the shorter private path if the run directory is too deep.
+if [ -n "${TSESSION_DIR:-}" ]; then
+  socket_run="$TSESSION_DIR/run"
+  socket_tmp="$TSESSION_DIR"
+  socket_account=""
+else
+  socket_run=${XDG_RUNTIME_DIR:-}
+  socket_tmp=${TMPDIR:-}
+  socket_account="/run/user/$(id -u)"
+fi
 place_sockets() {
   runtime="$HOME/.al-run"
   OLO_ARMADA_SOCK="$HOME/.armada-lint/armadad.sock"
@@ -79,7 +90,7 @@ place_sockets() {
   fi
   tag="al-$(printf '%s' "$HOME" | sha256sum | cut -c1-8)"
   case "$tag" in al-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) return 1 ;; esac
-  for base in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" "/run/user/$(id -u)"; do
+  for base in "$socket_run" "$socket_tmp" "$socket_account"; do
     case "$base" in /*) ;; *) continue ;; esac
     base=${base%/}
     [ -d "$base" ] && [ -w "$base" ] || continue
@@ -94,7 +105,7 @@ place_sockets() {
 # (Why none fits, in words: each place tried, and how long its agents' sockets would be.)
 no_place() {
   said="under HOME $((${#HOME} + 7 + 37))"
-  for base in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" "/run/user/$(id -u)"; do
+  for base in "$socket_run" "$socket_tmp" "$socket_account"; do
     case "$base" in /*) ;; *) continue ;; esac
     base=${base%/}
     if [ -d "$base" ] && [ -w "$base" ]; then
@@ -103,7 +114,9 @@ no_place() {
       said="$said, $base not a folder it can write"
     fi
   done
-  echo "armada-lint: no folder keeps its sockets within $socket_most bytes (its agents' would be, $said): give it a HOME, TMPDIR or XDG_RUNTIME_DIR shorter" >&2
+  shorter="HOME, TMPDIR or XDG_RUNTIME_DIR"
+  if [ -n "${TSESSION_DIR:-}" ]; then shorter="HOME or TSESSION_DIR"; fi
+  echo "armada-lint: no folder keeps its sockets within $socket_most bytes (its agents' would be, $said): give it a shorter $shorter" >&2
 }
 if [ "${1:-}" = fits ]; then
   if place_sockets; then
@@ -521,6 +534,8 @@ if [ "$holds" = empty ]; then
 fi
 # (Every agent and terminal is in a project, made first.)
 oa project create Website --folder "$cwd"
+# Keep Website in the Activity record and give the project picker a distinct name.
+oa project rename website "Cedar Market"
 if [ "$holds" = screens ]; then
   # Use kept screen records so the tree and the Screens tab have rows
   # without starting a screen session on each lint worker.
@@ -720,7 +735,7 @@ for pair in ${ARMADA_SKILLS-claude=current agents=older}; do
     agents=*) skills_as pi "$HOME/.agents/skills" "${pair#*=}" ;;
   esac
 done
-oa status-note website b-api "billing endpoints: 14 of 22 done"
+oa status-note website b-api "billing endpoints: 14/22"
 oa status-note website b-web "checkout page, waiting on b-api"
 oa wait-state website b-web waiting-for-lane:b-api
 oa board add website doing "Billing endpoints" --owner b-api
@@ -779,15 +794,14 @@ oa pin set website decisions --title "Decisions" --owner lead --wide on \
 # (A second project, Billing, whose decision waits on the person: the closed project
 # picker's amber count of what other projects need, in every window the lint looks at
 # (request 94). Its agent saved, never started; the person's own set, counted and told
-# nobody. Billing comes before Website by name, so dana's profile names Website, as the
-# person's choice there: the window opens on it.)
+# nobody. Billing sorts before Cedar Market, so Dana's profile selects Cedar Market.)
 mkdir -p "$HOME/src/billing"
 oa project create Billing --folder "$HOME/src/billing"
 oa agent add billing b-pay --cli command --cwd "$HOME/src/billing" --tag builder
 oa pin set billing refunds --title "Refunds" --owner b-pay --kind decision \
   --data '{"questions":[{"id":"window","question":"Refund window: 14 or 30 days?","choices":["14 days","30 days"]}]}'
 ARMADA_BIN="$host" "$(dirname "$0")/armada-people" does dana profile_save '{"profile":{"handle":"dana","active_tree":"website"}}' >>"$state/people.log" 2>&1 ||
-  { failed=$((failed + 1)); echo "armada-lint: failed: dana's profile naming Website, so the window may open on Billing" >&2; }
+  { failed=$((failed + 1)); echo "armada-lint: failed: Dana's profile could not select Cedar Market. The window may open on Billing." >&2; }
 # (ARMADA_LINT_CUT_OFF set: b-docs cut off from the daemon, its sockets' folder removed four
 # times within a minute, past the three the daemon makes again: its row, the sidebar's line
 # and Activity's item, for the lint's "Armada's Agent Cut Off". The folder is the one

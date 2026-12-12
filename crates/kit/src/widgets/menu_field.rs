@@ -65,6 +65,7 @@ pub struct MenuField {
     divider: Option<f32>,
     options: Vec<SharedString>,
     selected: usize,
+    notify_reselect: bool,
     width: Option<f32>,
     /// What it may come to show that isn't among its options now
     /// (`room_for`).
@@ -109,6 +110,7 @@ impl MenuField {
             divider: None,
             options,
             selected,
+            notify_reselect: false,
             width: None,
             room: Vec::new(),
             enabled: true,
@@ -120,6 +122,12 @@ impl MenuField {
             tip: None,
             mark: None,
         }
+    }
+
+    /// Also notify when the displayed fallback is explicitly selected.
+    pub fn notify_reselect(mut self, on: bool) -> Self {
+        self.notify_reselect = on;
+        self
     }
 
     /// A field of several choices, those `chosen` on (one for each of
@@ -273,6 +281,7 @@ impl IntoElement for MenuField {
         let label = self.label.clone();
         let name = self.label.clone().map(|l| SharedString::from(l.trim_end_matches(':').to_string())).or_else(|| self.name.clone()).unwrap_or_default();
         let (options, selected, on_change) = (self.options.clone(), self.selected, self.on_change.clone());
+        let notify_reselect = self.notify_reselect;
         let id = self.id.clone();
         let shown = current.clone();
         let quiet = self.quiet;
@@ -356,19 +365,17 @@ impl IntoElement for MenuField {
             }
             let on_change = on_change.clone();
             let on_command = actions.as_ref().map(|(_, f)| f.clone());
-            menu::popup_over(cx, menu, field, selected.min(options.len().saturating_sub(1)), move |command, cx| {
-                match command.parse::<usize>() {
-                    Ok(i) => {
-                        if let Some(f) = &on_change
-                            && i != selected
-                        {
-                            f(&i, cx);
-                        }
+            menu::popup_over(cx, menu, field, selected.min(options.len().saturating_sub(1)), move |command, cx| match command.parse::<usize>() {
+                Ok(i) => {
+                    if let Some(f) = &on_change
+                        && (i != selected || notify_reselect)
+                    {
+                        f(&i, cx);
                     }
-                    Err(_) => {
-                        if let Some(f) = &on_command {
-                            f(command, cx);
-                        }
+                }
+                Err(_) => {
+                    if let Some(f) = &on_command {
+                        f(command, cx);
                     }
                 }
             });

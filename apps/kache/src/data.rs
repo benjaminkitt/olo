@@ -1017,13 +1017,12 @@ mod tests {
         assert!(!sweep_due(340 * G, 322 * G) && sweep_due(355 * G, 322 * G));
         assert!(!sweep_due(5 * G, 0));
         // Its last sweep's held bytes: counted on for six hours.
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-kache-budget-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("kache-budget-");
+        let dir = scratch.path();
         let now = now_ms();
         std::fs::write(dir.join("auto-gc-backoff.json"), serde_json::json!({"since": (now - 3_600_000) / 1000, "interval_secs": 0, "size_after": 418 * G, "held": 118 * G}).to_string()).unwrap();
-        assert_eq!(held_now(&dir, now), Some(118 * G));
-        assert_eq!(held_now(&dir, now + 6 * 3_600_000), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(held_now(dir, now), Some(118 * G));
+        assert_eq!(held_now(dir, now + 6 * 3_600_000), None);
     }
 
     /// What kache passed to the compiler is named by why (its log's
@@ -1061,25 +1060,6 @@ mod tests {
         let events = vec![miss("once", 9_000), miss("often", 4_000), miss("often", 4_000), miss("often", 4_000)];
         let d = day_of(&events, now);
         assert_eq!(d.slowest, [("often".to_owned(), 12_000), ("once".to_owned(), 9_000)]);
-    }
-
-    /// A test's folder on disk, removed however the test ends (a failed
-    /// one left `/var/tmp/olo-kache-pool-PID` behind, 2026-11-15).
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let dir = PathBuf::from(format!("/var/tmp/olo-kache-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
     }
 
     /// The daemon's answer as it came (2026-11-15, trimmed).
@@ -1143,8 +1123,8 @@ mod tests {
     #[test]
     fn the_live_log_is_read_as_it_grows() {
         use std::io::Write as _;
-        let scratch = Scratch::new("live");
-        let dir = scratch.0.clone();
+        let scratch = crate::test_dir::new("live");
+        let dir = scratch.path();
         let path = dir.join("events.jsonl");
         let now = now_ms();
         let line = |name: &str, at: u64| format!("{}\n", serde_json::json!({"ts": chrono::DateTime::from_timestamp_millis(at as i64).unwrap().to_rfc3339(), "crate_name": name, "result": "miss"}));
@@ -1228,21 +1208,21 @@ mod tests {
     /// Slots held are read from the kernel's locks, never taken.
     #[test]
     fn the_pools_slots_held() {
-        let scratch = Scratch::new("pool");
-        let dir = scratch.0.clone();
+        let scratch = crate::test_dir::new("pool");
+        let dir = scratch.path();
         for sub in ["scheduler/permits", "scheduler/tests", "scheduler/waiters"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         let files: Vec<std::fs::File> = (0..3).map(|i| std::fs::File::create(dir.join(format!("scheduler/permits/{i}"))).unwrap()).collect();
         std::fs::write(dir.join("scheduler/waiters/a"), "").unwrap();
-        assert_eq!(pool(&dir, Some(16)).unwrap(), Pool { size: 16, compiles: 0, tests: 0, waiting: 1 });
+        assert_eq!(pool(dir, Some(16)).unwrap(), Pool { size: 16, compiles: 0, tests: 0, waiting: 1 });
         // Two leases held, as kache holds them (flock).
         for f in &files[..2] {
             assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(f), libc::LOCK_EX | libc::LOCK_NB) }, 0);
         }
-        assert_eq!(pool(&dir, Some(16)).unwrap().compiles, 2);
+        assert_eq!(pool(dir, Some(16)).unwrap().compiles, 2);
         drop(files);
-        assert_eq!(pool(&dir, Some(16)).unwrap().compiles, 0, "a lease let go");
+        assert_eq!(pool(dir, Some(16)).unwrap().compiles, 0, "a lease let go");
         assert!(pool(&dir.join("nowhere"), None).is_none());
     }
 
@@ -1251,8 +1231,8 @@ mod tests {
     /// nothing known.
     #[test]
     fn a_clean_up() {
-        let dir = Scratch::new("gc");
-        let config = dir.0.join("config.toml");
+        let dir = crate::test_dir::new("gc");
+        let config = dir.path().join("config.toml");
         assert_eq!(gc_request(&config)["gc_v2"]["effective_max_age_hours"], 0, "no settings: none");
         std::fs::write(&config, "[cache]\ngc_max_age_hours = 336\n").unwrap();
         let r = gc_request(&config);

@@ -1,16 +1,14 @@
-//! A project's Vault, sealed at rest (XChaCha20-Poly1305): what every agent of the project
-//! can read and use.
+//! Vault fields are encrypted with XChaCha20-Poly1305. The project and item identify the
+//! ciphertext, and the account that owns a Vault keeps its key in a `0600` file.
 //!
-//! - Each project has one Vault. Its items' fields are sealed with XChaCha20-Poly1305
-//!   under a 256-bit key kept owner-only (`0600`) at `$STATE_DIR/vault.key`.
-//! - AAD binds each ciphertext to `(tree_id, item_id)`, so a row can't be moved to another
-//!   project or item and still be read.
-//! - That keeps the items from a copy of the database alone (a backup, another account
-//!   on the host). It doesn't keep them from an agent: agents run as the account that owns
-//!   the key and the database.
-//! - What is filled into an agent's screens is read from its project's Vault at each fill:
-//!   an item removed is filled no more.
+//! On a configured host, the Vault service owns the key, database and audit log. The
+//! daemon and the agents share a UID and have the same access to its socket. The service
+//! applies project sharing to the identity the daemon reports. Its database and keys
+//! stay in the service's account. A legacy host still keeps its Vault in the daemon's
+//! state directory until an administrator approves Set Up.
 
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -21,7 +19,7 @@ use chacha20poly1305::{
 use olo_armada_proto::VaultFieldPayload;
 use zeroize::Zeroizing;
 
-const KEY_FILE: &str = "vault.key";
+pub(crate) const KEY_FILE: &str = "vault.key";
 const NONCE_LEN: usize = 24;
 
 /// AEAD sealer backed by a `0600` 32-byte key in `$STATE_DIR/vault.key`.
@@ -33,24 +31,46 @@ impl VaultCrypto {
     pub fn open(state_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(state_dir).map_err(|e| format!("create vault state dir: {e}"))?;
         let key_path = state_dir.join(KEY_FILE);
-        if key_path.exists() {
-            let bytes = std::fs::read(&key_path).map_err(|e| format!("read vault key: {e}"))?;
-            if bytes.len() != 32 {
-                return Err(format!("invalid vault key length {} (expected 32)", bytes.len()));
-            }
-            let mut key = Zeroizing::new([0u8; 32]);
-            key.copy_from_slice(&bytes);
-            return Ok(Self { key });
+        match Self::load_key(state_dir) {
+            Ok(key) => return Ok(Self::from_key(key)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("read Vault key: {e}")),
         }
         let mut key = Zeroizing::new([0u8; 32]);
         getrandom::fill(&mut *key).map_err(|e| format!("generate vault key: {e}"))?;
-        {
-            use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&key_path).map_err(|e| format!("create vault key file: {e}"))?;
-            f.write_all(&*key).map_err(|e| format!("write vault key: {e}"))?;
-            f.sync_all().map_err(|e| format!("sync vault key: {e}"))?;
+        let publish = || -> io::Result<()> {
+            let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&key_path)?;
+            f.write_all(&*key)?;
+            f.sync_all()?;
+            File::open(state_dir)?.sync_all()
+        };
+        match publish() {
+            Ok(()) => Ok(Self::from_key(key)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Self::load_key(state_dir).map(Self::from_key).map_err(|e| format!("read Vault key: {e}")),
+            Err(e) => Err(format!("keep Vault key: {e}")),
         }
-        Ok(Self { key })
+    }
+
+    pub(crate) fn load_key(state_dir: &Path) -> io::Result<Zeroizing<[u8; 32]>> {
+        let mut file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(state_dir.join(KEY_FILE))?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the Vault key is not a regular file"));
+        }
+        Self::read_key(&mut file)
+    }
+
+    pub(crate) fn read_key(file: &mut impl Read) -> io::Result<Zeroizing<[u8; 32]>> {
+        let mut key = Zeroizing::new([0u8; 32]);
+        file.read_exact(&mut *key)?;
+        let mut extra = Zeroizing::new([0]);
+        if file.read(&mut *extra)? != 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the Vault key must be 32 bytes"));
+        }
+        Ok(key)
+    }
+
+    pub(crate) fn from_key(key: Zeroizing<[u8; 32]>) -> Self {
+        Self { key }
     }
 
     /// Seal credential fields with fresh random 192-bit nonce and `(tree_id, item_id)` AAD.
@@ -81,4 +101,27 @@ impl VaultCrypto {
         );
         serde_json::from_slice(&plain).map_err(|e| format!("parse decrypted vault fields: {e}"))
     }
+}
+
+/// Look up a field by key, then by label if that label names only one field.
+pub(crate) fn field_named(mut fields: Vec<VaultFieldPayload>, name: &str) -> Option<VaultFieldPayload> {
+    if let Some(at) = fields.iter().position(|f| f.key.eq_ignore_ascii_case(name)) {
+        return Some(fields.swap_remove(at));
+    }
+    let mut labelled = fields.into_iter().filter(|f| f.label.eq_ignore_ascii_case(name));
+    let one = labelled.next()?;
+    labelled.next().is_none().then_some(one)
+}
+
+/// Replace each private key with its public key, if the format has an SSH public key.
+pub(crate) fn without_private_keys(mut fields: Vec<VaultFieldPayload>) -> Vec<VaultFieldPayload> {
+    for field in fields.iter_mut().filter(|f| olo_ssh_sign::looks_like_private_key(&f.value)) {
+        let public = olo_ssh_sign::derived(&field.value).map(|d| d.public).unwrap_or_default();
+        field.key = format!("{}_public", field.key);
+        field.label = format!("{} (public)", field.label);
+        zeroize::Zeroize::zeroize(&mut field.value);
+        field.value = public;
+        field.secret = false;
+    }
+    fields
 }

@@ -18,3 +18,4 @@ libc = "0.2"
 [dev-dependencies]
 # A real PAM run of the module (private services, as olo-login's tests).
 olo-greet = { path = "../greet" }
+tempfile = "3"

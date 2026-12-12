@@ -12,14 +12,6 @@ use std::{
 
 use super::*;
 
-/// A folder of the test's own, beside its program (on disk, not /tmp).
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::current_exe().unwrap().parent().unwrap().join(format!("olo-archive-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
-}
-
 /// photos/ (a.jpg, sub/b.txt, an executable, a link), and notes.txt.
 fn tree(root: &Path) -> Vec<PathBuf> {
     let p = root.join("photos");
@@ -40,7 +32,8 @@ fn quiet() -> (AtomicBool, impl FnMut(&Progress)) {
 
 #[test]
 fn every_format_round_trips() {
-    let d = scratch("round");
+    let scratch = crate::test_dir::new("round-");
+    let d = scratch.path();
     let src = d.join("src");
     fs::create_dir_all(&src).unwrap();
     let sources = tree(&src);
@@ -74,29 +67,29 @@ fn every_format_round_trips() {
         // Nothing half made left behind.
         assert!(fs::read_dir(&into).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.')));
     }
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
 fn one_thing_comes_out_beside_and_names_are_kept_free() {
-    let d = scratch("one");
+    let scratch = crate::test_dir::new("one-");
+    let d = scratch.path();
     fs::write(d.join("report.pdf"), "pdf").unwrap();
     let out = d.join(archive_name(&[d.join("report.pdf")], Format::Zip));
     assert!(out.ends_with("report.pdf.zip"));
     let (stop, mut said) = quiet();
     compress(&[d.join("report.pdf")], Format::Zip, &out, None, &Control::new(&stop, &mut said)).unwrap();
     // report.pdf is there already: the one coming out is "report 2.pdf".
-    let made = extract(&out, &d, None, &Control::new(&stop, &mut said)).unwrap();
+    let made = extract(&out, d, None, &Control::new(&stop, &mut said)).unwrap();
     assert_eq!(made, vec![d.join("report 2.pdf")]);
     assert_eq!(unique(&d.join("report.pdf.zip")), d.join("report.pdf 2.zip"));
     assert_eq!(base_name(Path::new("photos.tar.gz"), Kind::Tar(Codec::Gzip)), "photos");
     assert_eq!(base_name(Path::new("x.TGZ"), Kind::Tar(Codec::Gzip)), "x");
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
 fn passwords_are_asked_for_and_checked() {
-    let d = scratch("pw");
+    let scratch = crate::test_dir::new("pw-");
+    let d = scratch.path();
     let src = d.join("secret.txt");
     fs::write(&src, "the plans").unwrap();
     for format in [Format::Zip, Format::SevenZip] {
@@ -113,7 +106,6 @@ fn passwords_are_asked_for_and_checked() {
         extract(&out, &into, Some("hunter2"), &Control::new(&stop, &mut said)).unwrap();
         assert_eq!(fs::read_to_string(into.join("secret.txt")).unwrap(), "the plans", "{format:?}");
     }
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// A tar of `(name, kind byte, link, data)` written by hand: what tar
@@ -145,7 +137,8 @@ fn raw_tar(entries: &[(&str, u8, &str, &[u8])]) -> Vec<u8> {
 
 #[test]
 fn nothing_is_written_outside() {
-    let d = scratch("evil");
+    let scratch = crate::test_dir::new("evil-");
+    let d = scratch.path();
     let into = d.join("into");
     fs::create_dir_all(&into).unwrap();
     let evil = raw_tar(&[
@@ -171,19 +164,19 @@ fn nothing_is_written_outside() {
     assert!(into.join("ok/etc").symlink_metadata().is_err(), "an absolute link isn't made");
     // ok/sneaky/x.txt went in a real folder (the link to "." made after, or not).
     assert!(!into.join("x.txt").exists());
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
 fn a_single_compressed_file_and_cpio() {
-    let d = scratch("single");
+    let scratch = crate::test_dir::new("single-");
+    let d = scratch.path();
     let gz = d.join("log.txt.gz");
     let mut e = flate2::write::GzEncoder::new(fs::File::create(&gz).unwrap(), flate2::Compression::default());
     e.write_all(b"line\n").unwrap();
     e.finish().unwrap();
     assert_eq!(kind(&gz), Some(Kind::Single(Codec::Gzip)));
     let (stop, mut said) = quiet();
-    let made = extract(&gz, &d, None, &Control::new(&stop, &mut said)).unwrap();
+    let made = extract(&gz, d, None, &Control::new(&stop, &mut said)).unwrap();
     assert_eq!(made, vec![d.join("log.txt")]);
     assert_eq!(fs::read_to_string(d.join("log.txt")).unwrap(), "line\n");
 
@@ -218,7 +211,6 @@ fn a_single_compressed_file_and_cpio() {
     extract(&cp, &into, None, &Control::new(&stop, &mut said)).unwrap();
     assert_eq!(fs::read_to_string(into.join("init/hello")).unwrap(), "hi there");
     assert_eq!(fs::read_link(into.join("init/link")).unwrap(), PathBuf::from("hello"));
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// The smallest ISO 9660 image: a root holding HELLO.TXT;1 and a folder
@@ -265,7 +257,8 @@ fn tiny_iso() -> Vec<u8> {
 
 #[test]
 fn a_disc_image_is_read() {
-    let d = scratch("iso");
+    let scratch = crate::test_dir::new("iso-");
+    let d = scratch.path();
     let iso = d.join("disc.iso");
     fs::write(&iso, tiny_iso()).unwrap();
     assert_eq!(kind(&iso), Some(Kind::Iso));
@@ -279,7 +272,6 @@ fn a_disc_image_is_read() {
     assert_eq!(made, vec![into.join("disc")]);
     assert_eq!(fs::read_to_string(into.join("disc/HELLO.TXT")).unwrap(), "hello");
     assert_eq!(fs::read_to_string(into.join("disc/DOCS/README.TXT")).unwrap(), "readme");
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// A UDF image from `tests/data`, unpacked into `d`.
@@ -293,11 +285,12 @@ fn udf_image(d: &Path, name: &str) -> PathBuf {
 
 #[test]
 fn a_udf_image_is_read() {
-    let d = scratch("udf");
+    let scratch = crate::test_dir::new("udf-");
+    let d = scratch.path();
     let (stop, mut said) = quiet();
     // genisoimage's: UDF beside an ISO 9660 tree of 8.3 names, so the
     // long names say which tree was read.
-    let iso = udf_image(&d, "genudf.iso");
+    let iso = udf_image(d, "genudf.iso");
     assert_eq!(kind(&iso), Some(Kind::Iso));
     let mut all = list(&iso, None, &stop).unwrap();
     all.sort_by(|a, b| a.name.cmp(&b.name));
@@ -326,7 +319,7 @@ fn a_udf_image_is_read() {
     // 2.50 as a BD-R has it (a virtual allocation table under a metadata
     // partition).
     for (name, maps) in [("u102.img", &["physical"][..]), ("u201.img", &["physical"]), ("u201s.img", &["physical"]), ("u250.img", &["physical", "virtual"])] {
-        let img = udf_image(&d, name);
+        let img = udf_image(d, name);
         assert_eq!(udf::Udf::open(&img).unwrap().map_kinds(), maps, "{name}");
         assert_eq!(kind(&img), Some(Kind::Iso), "{name}");
         assert_eq!(list(&img, None, &stop).map(|l| l.len()).map_err(|e| e.to_string()), Ok(0), "{name}");
@@ -335,7 +328,7 @@ fn a_udf_image_is_read() {
     // 2.01 image with one laid over its partition in two runs, its last
     // four blocks then the rest from the start, the file set and the
     // root found through it.
-    let img = udf_image(&d, "u201.img");
+    let img = udf_image(d, "u201.img");
     let mut b = fs::read(&img).unwrap();
     let bs = 2048;
     let checksum = |t: &mut [u8]| t[4] = t[..16].iter().enumerate().filter(|(i, _)| *i != 4).fold(0u8, |s, (_, v)| s.wrapping_add(*v));
@@ -385,7 +378,6 @@ fn a_udf_image_is_read() {
     fs::write(&img, &b).unwrap();
     assert_eq!(udf::Udf::open(&img).unwrap().map_kinds(), ["physical", "metadata"]);
     assert_eq!(list(&img, None, &stop).map(|l| l.len()).map_err(|e| e.to_string()), Ok(0));
-    let _ = fs::remove_dir_all(&d);
 }
 
 /// A UDF descriptor's tag identifier, when its checksum adds up.
@@ -396,7 +388,8 @@ fn udf_tag(b: &[u8]) -> Option<u16> {
 
 #[test]
 fn stopping_leaves_nothing() {
-    let d = scratch("stop");
+    let scratch = crate::test_dir::new("stop-");
+    let d = scratch.path();
     let big = d.join("big.bin");
     fs::write(&big, vec![1u8; 4 << 20]).unwrap();
     let stop = AtomicBool::new(false);
@@ -411,8 +404,7 @@ fn stopping_leaves_nothing() {
     let r = compress(std::slice::from_ref(&big), Format::TarGz, &out, None, &Control::new(&stop, &mut progress));
     assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
     assert!(!out.exists());
-    assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "no half-made archive left");
-    let _ = fs::remove_dir_all(&d);
+    assert_eq!(fs::read_dir(d).unwrap().count(), 1, "no half-made archive left");
 }
 
 #[test]
@@ -429,7 +421,8 @@ fn safe_paths() {
 #[test]
 fn rar_is_read() {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let d = scratch("rar");
+    let scratch = crate::test_dir::new("rar-");
+    let d = scratch.path();
     let (stop, mut said) = quiet();
     for name in ["solid.rar", "unicode.rar", "crypted.rar"] {
         let rar = data.join(name);
@@ -456,12 +449,12 @@ fn rar_is_read() {
             assert_eq!(fs::metadata(&at).map(|m| m.len()).unwrap_or(u64::MAX), e.size, "{name}: {}", e.name);
         }
     }
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
 fn some_of_it_comes_out() {
-    let d = scratch("some");
+    let scratch = crate::test_dir::new("some-");
+    let d = scratch.path();
     let src = d.join("src");
     fs::create_dir_all(&src).unwrap();
     let sources = tree(&src);
@@ -479,5 +472,4 @@ fn some_of_it_comes_out() {
         assert_eq!(fs::read_to_string(into.join("sub/b.txt")).unwrap(), "hello", "{format:?}");
         assert!(!into.join("notes.txt").exists() && !into.join("run.sh").exists(), "{format:?}: only what was asked for");
     }
-    let _ = fs::remove_dir_all(&d);
 }

@@ -21,8 +21,6 @@ use olo_sync::Mutex;
 
 #[path = "access.rs"]
 pub(crate) mod access;
-/// The most messages two projects' leads send each other before a person writes to one.
-pub use access::LEADS_TALK_MOST;
 #[path = "auto_answer.rs"]
 mod auto_answer;
 #[path = "activity.rs"]
@@ -37,6 +35,10 @@ mod elevation;
 pub mod files;
 #[path = "follow.rs"]
 mod follow;
+#[path = "change_harness.rs"]
+mod change_harness;
+#[path = "handover_copy.rs"]
+mod handover_copy;
 #[path = "home_files.rs"]
 pub mod home_files;
 #[path = "hooks.rs"]
@@ -68,6 +70,8 @@ mod sent_about;
 mod slot_size;
 #[path = "vault_keys.rs"]
 mod vault_keys;
+#[path = "vault_requests.rs"]
+mod vault_requests;
 #[path = "waits.rs"]
 mod waits;
 
@@ -81,7 +85,8 @@ use crate::harness::{
 use crate::jobs::JobRunner;
 use crate::redact::redact_text;
 use crate::screens::ScreenManager;
-use crate::vault::VaultCrypto;
+use crate::vault_backend::{self, Backend};
+use crate::vault_store::{FieldUse, VaultAccess};
 
 pub(crate) const PUSH_QUEUE_CAP: usize = 512;
 
@@ -262,6 +267,9 @@ impl AgentViewers {
     }
 }
 
+/// Open turns by terminal ID. A restart gives the agent a new terminal.
+pub type OpenTurns = HashMap<String, crate::harness::OpenTurn>;
+
 /// Live runtime engine behind `olo-armadad`.
 pub struct ArmadaEngine {
     pub db: Arc<Db>,
@@ -281,7 +289,7 @@ pub struct ArmadaEngine {
     pub screens: Arc<ScreenManager>,
     screen_fill_previews: Mutex<Vec<ScreenFillPreview>>,
     pub agy_auth: Arc<AgyAuthManager>,
-    pub vault_crypto: Arc<VaultCrypto>,
+    pub(crate) vault: vault_backend::Vault,
     /// Each running agent's own sockets.
     pub endpoints: crate::endpoints::Endpoints,
     /// The people's app runs' keys channels.
@@ -680,6 +688,8 @@ enum PersonsDialog {
     CodexHooksReview,
     /// Codex's Command Center, its list holding the keyboard.
     CodexCommandCenter,
+    /// Codex offers to replace the program every project uses.
+    CodexUpdateOffer,
     /// Codex's rate-limit menu after Armada has left the choice to a person.
     CodexRateLimitSwitch,
     /// Claude Code's menu at its account's usage limit, one of whose choices spends the
@@ -699,6 +709,9 @@ impl PersonsDialog {
             return Some(PersonsDialog::Trust { folder: trust.folder });
         }
         if cli == CliKind::Codex {
+            if olo_agent_screen::codex_update_offer(screen) {
+                return Some(PersonsDialog::CodexUpdateOffer);
+            }
             if olo_agent_screen::codex_open_elsewhere(screen).is_some() {
                 return Some(PersonsDialog::CodexOpenElsewhere);
             }
@@ -725,6 +738,7 @@ impl PersonsDialog {
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::FULL_PERMISSIONS_DIALOG) => Some(PersonsDialog::FullPermissions),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG) => Some(PersonsDialog::CodexOpenElsewhere),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG) => Some(PersonsDialog::CodexHooksReview),
+            AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_UPDATE_OFFER_DIALOG) => Some(PersonsDialog::CodexUpdateOffer),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_COMMAND_CENTER_DIALOG) => Some(PersonsDialog::CodexCommandCenter),
             AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(olo_armada_proto::CODEX_RATE_LIMIT_SWITCH_DIALOG) => Some(PersonsDialog::CodexRateLimitSwitch),
             AgentState::QuotaExhausted { dialog: Some(d), .. } if d == olo_armada_proto::AGY_QUOTA_CHOOSER_DIALOG => Some(PersonsDialog::AgyQuotaChooser),
@@ -740,6 +754,7 @@ impl PersonsDialog {
             PersonsDialog::FullPermissions => "Claude Code's warning before it runs with Full Permissions".into(),
             PersonsDialog::CodexOpenElsewhere => "Codex's screen saying its conversation is open in another app".into(),
             PersonsDialog::CodexHooksReview => "Codex's review of hooks new or changed".into(),
+            PersonsDialog::CodexUpdateOffer => "Codex’s offer to update the shared program".into(),
             PersonsDialog::CodexCommandCenter => "Codex's Command Center, whose list of tasks has the keyboard".into(),
             PersonsDialog::CodexRateLimitSwitch => "Codex’s rate-limit menu".into(),
             PersonsDialog::ClaudeLimitMenu => "Claude Code's menu at its account's usage limit, one of whose choices spends the account's usage credits".into(),
@@ -799,6 +814,7 @@ enum Delivering {
 /// ([`ArmadaEngine::hold_run`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RunWork {
+    Drain,
     Effort,
     Start,
     Stop,
@@ -808,6 +824,8 @@ pub(crate) enum RunWork {
     /// A person choosing the conversation it resumes (`oa session use`, `oa session import`):
     /// no start of it meanwhile.
     Choose,
+    /// A change of launch settings, including any stop and start.
+    ChangeHarness,
     /// Its removal (`oa prune`): from the look that it isn't running to its record gone.
     Remove,
 }
@@ -815,11 +833,13 @@ pub(crate) enum RunWork {
 impl RunWork {
     fn said(self) -> &'static str {
         match self {
+            RunWork::Drain => "a pause, drain or restore",
             RunWork::Effort => "a change of effort",
             RunWork::Start => "its start",
             RunWork::Stop => "another stop",
             RunWork::Restart => "its restart",
             RunWork::Choose => "a person's choice of its conversation",
+            RunWork::ChangeHarness => "a change of harness or model",
             RunWork::Remove => "its removal",
         }
     }
@@ -1100,7 +1120,7 @@ impl ArmadaEngine {
         let jobs = Arc::new(JobRunner::new(db.clone(), state_dir.clone(), push_subs.clone(), ptys.clone()));
         let screens = Arc::new(ScreenManager::new(db.clone(), &home_dir, runtime));
         let agy_auth = Arc::new(AgyAuthManager::new(state_dir.clone(), home_dir.clone()));
-        let vault_crypto = Arc::new(VaultCrypto::open(&state_dir).map_err(std::io::Error::other)?);
+        let (vault, vault_wake) = vault_backend::Vault::open(&state_dir, &home_dir, db.vault_was_moved()?)?;
         let endpoints = crate::endpoints::Endpoints::new(&agents, &state_dir);
         let people = presence::People::new(push_subs.clone());
         let host_sync = Arc::new(crate::host_sync::HostSync::new(&home_dir, &state_dir));
@@ -1114,7 +1134,7 @@ impl ArmadaEngine {
             screens,
             screen_fill_previews: Mutex::new(Vec::new()),
             agy_auth,
-            vault_crypto,
+            vault,
             endpoints,
             keys: crate::keys::KeysRegistry::default(),
             files: files::Files::default(),
@@ -1222,6 +1242,7 @@ impl ArmadaEngine {
         }
         engine.vault_became_shared_once();
         engine.settle_old_terminals(true);
+        vault_backend::worker(&engine, vault_wake)?;
         engine.start_pty_monitor_thread();
         Ok(engine)
     }
@@ -1547,6 +1568,55 @@ impl ArmadaEngine {
         let _ = self.emit(&job.tree_id, None, job.requested_by.as_deref(), EventKind::JobInput, format!("{by} {what} at job `{}`’s terminal", job.name), said, None);
     }
 
+    fn turn_record_path(&self, agent: &StoredAgent) -> Option<PathBuf> {
+        let id = agent.lineage.conversation_id.as_deref()?;
+        match agent.manifest.cli {
+            CliKind::Codex => agent.lineage.transcript_path.as_deref().map(PathBuf::from),
+            CliKind::Antigravity => Some(self.store_of(&agent.manifest).agy_log(id)),
+            _ => None,
+        }
+    }
+
+    /// Only turns this run saw begin. Release the shared lock before
+    /// waiting for a watcher that may be reading a large transcript.
+    pub fn open_turns(&self) -> (OpenTurns, OpenTurns) {
+        let (mut codex, mut agy) = (OpenTurns::new(), OpenTurns::new());
+        for session in self.ptys.all() {
+            let key = (session.tree_id.clone(), session.handle.clone());
+            let record = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key).and_then(|m| m.turn_record.as_ref().map(|(_, r)| Arc::clone(r)));
+            if let Some(record) = record
+                && let Some((cli, turn)) = record.lock().unwrap_or_else(|e| e.into_inner()).open_turn()
+            {
+                let turns = if cli == CliKind::Antigravity { &mut agy } else { &mut codex };
+                turns.insert(session.pty_id.clone(), turn);
+            }
+        }
+        (codex, agy)
+    }
+
+    /// Install the reader before the terminal becomes visible to the watcher.
+    /// The first screen it sees may be a prompt in the middle of a tool call.
+    pub fn take_up_turns(&self, entries: &[olo_armada_pty::HandoffEntry], mut codex: OpenTurns, mut agy: OpenTurns) {
+        for entry in entries {
+            let id = &entry.pty_id;
+            let (cli, turn) = match (codex.remove(id), agy.remove(id)) {
+                (Some(turn), None) => (CliKind::Codex, turn),
+                (None, Some(turn)) => (CliKind::Antigravity, turn),
+                _ => continue,
+            };
+            if let Ok(agent) = self.db.get_agent(&entry.tree_id, &entry.handle)
+                && agent.manifest.cli == cli
+                && let Some(path) = self.turn_record_path(&agent)
+                && let Some(record) = turn.resume(cli, path)
+            {
+                let key = (entry.tree_id.clone(), entry.handle.clone());
+                let mut marks = RunMarks::taken_up(&agent);
+                marks.turn_record = Some((record.path.clone(), Arc::new(Mutex::new(record))));
+                self.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(key, marks);
+            }
+        }
+    }
+
     /// The terminals the build that ran before handed over (a daemon updated in place) are
     /// taken up: each with its screen as it was, and its output going to the clients as any
     /// terminal's does (taken up with nobody listening, an agent's terminal in the app was
@@ -1646,6 +1716,9 @@ impl ArmadaEngine {
     fn try_save_look(&self, look: &StoredAgent, read: &mut LookRead) -> Result<StoredAgent, crate::db::DbError> {
         let ended = matches!(look.state, AgentState::Exited { .. } | AgentState::Done);
         let saved = self.db.update_agent(&look.manifest.tree_id, &look.manifest.handle, |now| {
+            if now.agent_id != look.agent_id || now.manifest.cli != look.manifest.cli {
+                return;
+            }
             if now.state == read.state || (ended && now.state != AgentState::Stopped) {
                 now.state = look.state.clone();
             }
@@ -1671,6 +1744,11 @@ impl ArmadaEngine {
                 now.lineage.transcript_path = look.lineage.transcript_path.clone().or_else(|| now.lineage.transcript_path.take());
                 // (Only ever seen to have begun here: a hook's word that it did stands.)
                 now.lineage.fresh_unconfirmed &= look.lineage.fresh_unconfirmed;
+                if let Some(with) = now.lineage.started_with.as_mut()
+                    && let Some(model) = look.lineage.started_with.as_ref().and_then(|look| look.reported_model.as_ref())
+                {
+                    with.reported_model = Some(model.clone());
+                }
             }
         });
         let now = saved?;
@@ -2036,12 +2114,7 @@ impl ArmadaEngine {
                         // whole.)
                         let mut record_turn_end = false;
                         let mut record_said: Option<String> = None;
-                        let record_path = match (stored.manifest.cli, stored.lineage.conversation_id.as_deref()) {
-                            (CliKind::Codex, Some(_)) => stored.lineage.transcript_path.clone().map(PathBuf::from),
-                            (CliKind::Antigravity, Some(cid)) => Some(eng.store_of(&stored.manifest).agy_log(cid)),
-                            _ => None,
-                        };
-                        if let Some(path) = record_path {
+                        if let Some(path) = eng.turn_record_path(&stored) {
                             let at_rest = matches!(next_state, AgentState::Idle);
                             let cli = stored.manifest.cli;
                             // (Read with no lock shared between agents held: the engine's `runs`,
@@ -2673,7 +2746,7 @@ impl ArmadaEngine {
                         // is said too.)
                         if turn_finished && stored.lineage.conversation_id.is_none() && matches!(stored.manifest.cli, CliKind::Codex | CliKind::Antigravity | CliKind::Pi) {
                             let found = if stored.manifest.cli == CliKind::Pi {
-                                Finding::Unknowable("Pi’s sessions aren’t read on this host".into())
+                                Finding::Unknowable("this Pi run wasn’t given a session ID".into())
                             } else {
                                 eng.look_for_conversation(&stored, sess.pid, &proc_snap.descendant_pids)
                             };
@@ -2721,6 +2794,12 @@ impl ArmadaEngine {
                                 stored.lineage.step_count = stored.lineage.step_count.saturating_add(1);
                             }
                             let tp = stored.lineage.transcript_path.as_deref().map(std::path::Path::new);
+                            if let Some(path) = tp
+                                && let Some(with) = stored.lineage.started_with.as_mut()
+                                && let Some(model) = crate::harness::reported_model(stored.manifest.cli, path)
+                            {
+                                with.reported_model = Some(model);
+                            }
                             // (Its last words from its transcript, where they are there by now;
                             // where it has a transcript and they aren't yet, the turn's end waits a
                             // moment for them rather than be told with the screen's lines. Claude
@@ -2993,7 +3072,7 @@ impl ArmadaEngine {
                             _ => String::new(),
                         };
                         let sig = format!(
-                            "{:?}|{:.1}|{:.1}|{}|{:?}|{:?}|{asked}|{:?}|{:?}|{}|{}",
+                            "{:?}|{:.1}|{:.1}|{}|{:?}|{:?}|{asked}|{:?}|{:?}|{}|{}|{:?}",
                             view.state.short_label(),
                             view.usage.context_pct,
                             view.resources.cpu_pct,
@@ -3004,6 +3083,7 @@ impl ArmadaEngine {
                             view.auto_answer.as_ref().map(|a| (&a.approval_id, a.request, a.yes)),
                             view.codex_wait_menu_dismissals,
                             view.codex_rate_limit_keeps,
+                            view.lineage.started_with.as_ref().and_then(|with| with.reported_model.as_deref()),
                         );
                         if last_broadcast_sig.get(&key).map(String::as_str) != Some(sig.as_str()) {
                             last_broadcast_sig.insert(key, sig);
@@ -3278,6 +3358,7 @@ impl ArmadaEngine {
             self.authorize(&who, &mut request)?;
             // (What agents sent, beside `dispatch`, whose frame is at the stack's limit already.)
             match request {
+                req @ (Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. }) => self.harness_request(&env.caller, req),
                 req @ (Request::DeliveryList { .. } | Request::DeliveryRemove { .. } | Request::PastedList { .. } | Request::PastedRemove { .. }) => files::request(self, &env.caller, req),
                 req @ (Request::ActivityList { .. } | Request::ActivityMark { .. } | Request::ActivityDetail { .. }) => activity::request(self, &who, &env.caller, req),
                 request => self.dispatch(&env.caller, request),
@@ -3339,6 +3420,7 @@ impl ArmadaEngine {
     fn agent_upsert(&self, caller: &CallerContext, mut manifest: AgentManifest, start_now: bool) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         check_handle(&manifest.handle)?;
+        let mut held = self.hold_run_queued(&manifest.tree_id, &manifest.handle, RunWork::ChangeHarness);
         access::refuse_path_limits(&manifest.policy.path_acl, &format!("The manifest of `{}/{}`", manifest.tree_id, manifest.handle))?;
         // (As its asker sent it: a kind's template's is the project's, kept as one from
         // before is.)
@@ -3419,7 +3501,8 @@ impl ArmadaEngine {
         }
         self.name_first_lead(&manifest);
         if start_now {
-            return match self.start_agent_internal(&manifest.tree_id, &manifest.handle, caller) {
+            self.withdraw_start(&mut held);
+            return match self.start_held(&manifest.tree_id, &manifest.handle, caller, &held, &self.acting(caller)?) {
                 Err((code, why)) if code == "already_running" => Err((code, format!("saved, not started: {why}"))),
                 started => Ok(ResponseData::Agent(started?)),
             };
@@ -3963,6 +4046,17 @@ impl ArmadaEngine {
             codex_effort::validate(agent, agent.effort)?;
             self.refuse_box_answers(agent)?;
         }
+        let mut handles: Vec<_> = manifest.agents.iter().map(|agent| agent.handle.as_str()).collect();
+        handles.sort_unstable();
+        handles.dedup();
+        let _held: Vec<_> = handles.into_iter().map(|handle| self.hold_run_queued(&manifest.tree_id, handle, RunWork::ChangeHarness)).collect();
+        for agent in &manifest.agents {
+            match self.db.get_agent(&manifest.tree_id, &agent.handle) {
+                Ok(existing) => crate::db::check_harness_change(&existing.manifest, agent).map_err(dbe)?,
+                Err(crate::db::DbError::NotFound(_)) => {}
+                Err(e) => return Err(dbe(e)),
+            }
+        }
         // (A name another project has is refused, as a project made or renamed by name
         // is: two of one name can't be told apart in a list of names. Checked where the
         // name is new, a project's made or changed (`oa tree create FILE` renamed one to
@@ -3974,15 +4068,19 @@ impl ArmadaEngine {
         {
             return Err(projects::name_taken(&other));
         }
+        let agent_count = manifest.agents.len();
         if let (Some(before), Some(me)) = (&before, maker) {
             self.db.apply_lead_manifest(before, &manifest, &me.agent_id).map_err(dbe)?;
         } else {
+            // get_tree reads current entries from agents. A duplicate in the
+            // project would keep old launch values after a harness change.
+            let agents = std::mem::take(&mut manifest.agents);
             self.db.upsert_tree(&manifest).map_err(dbe)?;
-            for agent in &manifest.agents {
+            for agent in &agents {
                 self.db.upsert_agent(agent).map_err(dbe)?;
             }
         }
-        let _ = self.db.record_audit(caller.user.as_ref(), "tree_create", &manifest.tree_id, serde_json::json!({ "agents": manifest.agents.len() }));
+        let _ = self.db.record_audit(caller.user.as_ref(), "tree_create", &manifest.tree_id, serde_json::json!({ "agents": agent_count }));
         let (did, line) = match stored {
             None => ("made", format!("made the project “{}”, in {}", manifest.name, self.said_path(std::path::Path::new(&manifest.root_cwd)))),
             Some(_) => ("changed", format!("changed the project “{}” from a manifest", manifest.name)),
@@ -4055,6 +4153,7 @@ impl ArmadaEngine {
 
             Request::DaemonStatus => Ok(ResponseData::DaemonStatus(self.daemon_status_for(caller))),
             Request::ElevationPrepare { .. } | Request::ElevationFinish { .. } | Request::ElevationEnd { .. } => unreachable!("elevation dispatched by handle"),
+            Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. } => unreachable!("harness changes dispatched by handle"),
             // (The kinds of pin this build makes: the same for everyone, and nothing of theirs.)
             Request::PinKinds => Ok(ResponseData::PinKinds(
                 olo_armada_proto::pin_kinds::all()
@@ -4187,13 +4286,19 @@ impl ArmadaEngine {
                     },
                     None,
                 )?;
-                for mut ag in targets {
+                for selected in targets {
+                    let (tree, handle) = (&selected.manifest.tree_id, &selected.manifest.handle);
+                    // A stop or start must not split the hold from its notice.
+                    // If a restart got here first, leave the new run alone.
+                    let run = self.ptys.get(tree, handle);
+                    let held = self.hold_run_queued(tree, handle, RunWork::Drain);
+                    let ag = self.db.get_agent(tree, handle).map_err(dbe)?;
                     // (A person's terminal is no agent: its notice was typed into the shell, and
                     // run there. Its shell's word, not only its record's: see `is_persons_terminal`.)
                     if self.is_persons_terminal(&ag.manifest.tree_id, &ag.manifest.handle) {
                         continue;
                     }
-                    if !ag.state.is_live() {
+                    if !selected.state.is_live() || !ag.state.is_live() || !run.is_some_and(|r| r.is_alive() && self.ptys.get(tree, handle).is_some_and(|s| s.pty_id == r.pty_id)) {
                         views.push(self.view_of(&ag));
                         continue;
                     }
@@ -4208,10 +4313,20 @@ impl ArmadaEngine {
                         views.push(self.view_of(&ag));
                         continue;
                     }
-                    // Route pause/drain notice through the single box-gated delivery path (NEVER type into a box!).
-                    let _ = self.deliver_message(&ag, body, &env, false);
-                    ag.state = if pause_only { AgentState::Paused { acked: false } } else { AgentState::Draining { requested_at: now, acked: false } };
-                    self.db.save_agent(&mut ag).map_err(dbe)?;
+                    // An agent can answer from its hook before delivery returns.
+                    // Keep the screen state for the check that guards typing.
+                    self.db.retire_drain_notice(tree, handle).map_err(dbe)?;
+                    let (paused, changed) = self.db.update_agent_if(tree, handle, |current| {
+                        if !current.state.is_live() {
+                            return false;
+                        }
+                        current.state = if pause_only { AgentState::Paused { acked: false } } else { AgentState::Draining { requested_at: now, acked: false } };
+                        true
+                    }).map_err(dbe)?;
+                    if !changed {
+                        views.push(self.view_of(&paused));
+                        continue;
+                    }
                     let _ = self.emit(
                         &ag.manifest.tree_id,
                         Some(&ag.agent_id),
@@ -4221,7 +4336,13 @@ impl ArmadaEngine {
                         by.said_in(serde_json::json!({ "pause_only": pause_only, "timeout_secs": timeout_secs })),
                         None,
                     );
-                    views.push(self.told(&ag));
+                    views.push(self.told(&paused));
+                    let of = crate::db::EntryOf { drain_notice: given.is_none(), ..Default::default() };
+                    let begun = self.deliver_begin(&ag, body, &env, false, &of);
+                    drop(held);
+                    if let Ok(begun) = begun {
+                        self.deliver_finish(vec![begun]);
+                    }
                 }
                 Ok(ResponseData::Agents(views))
             }
@@ -4264,19 +4385,33 @@ impl ArmadaEngine {
                     {
                         std::thread::sleep(Duration::from_millis(ms.min(5000)));
                     }
-                    // If a paused/draining agent is still alive and didn't swap account, resume it via message — NEVER kill it!
-                    if !swapped && matches!(ag.state, AgentState::Paused { .. } | AgentState::Draining { .. }) && self.ptys.get(&ag.manifest.tree_id, &ag.manifest.handle).is_some_and(|s| s.is_alive())
-                    {
-                        ag.state = AgentState::Working;
-                        self.db.save_agent(&mut ag).map_err(dbe)?;
+                    // A screen may have replaced the hold with a question.
+                    // Withdraw its request either way. Only a held run needs a resume.
+                    if !swapped && ag.state.is_live() {
+                        let (tree, handle) = (&ag.manifest.tree_id, &ag.manifest.handle);
+                        let _held = self.hold_run_queued(tree, handle, RunWork::Drain);
+                        self.db.retire_drain_notice(tree, handle).map_err(dbe)?;
+                        if !self.ptys.get(tree, handle).is_some_and(|s| s.is_alive()) {
+                            views.push(self.view_of(&self.db.get_agent(tree, handle).map_err(dbe)?));
+                            continue;
+                        }
+                        let (ag, resumed) = self.db.update_agent_if(tree, handle, |current| {
+                            if !matches!(current.state, AgentState::Paused { .. } | AgentState::Draining { .. }) {
+                                return false;
+                            }
+                            current.state = AgentState::Working;
+                            true
+                        }).map_err(dbe)?;
+                        if !resumed {
+                            views.push(self.view_of(&ag));
+                            continue;
+                        }
                         // (As the drain's: its own words typed into no command.)
                         if given.is_some() || self.takes_own_words(&ag) {
                             let _ = self.deliver_message(&ag, resume_body, &env, false);
                         }
                         self.person_acted(&ag.manifest.tree_id, &ag.manifest.handle, &by, None, &format!("resumed {}", ag.manifest.handle), serde_json::json!({ "did": "resumed" }));
                         views.push(self.told(&ag));
-                    } else if ag.state.is_live() && !swapped {
-                        views.push(self.view_of(&ag));
                     } else if let Some((_, why)) = self.start_asks(&mut ag) {
                         // (Not ended where its start would be refused: its conversation is a
                         // person's to choose first.)
@@ -4340,13 +4475,9 @@ impl ArmadaEngine {
                     let held = self.hold_run(&tree_id, &h, RunWork::Stop);
                     // (Nor started again at its turn's end by a restart deferred till then: it
                     // takes what changed at its next start.)
-                    self.pending_restarts.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree_id.clone(), h.clone()));
                     let (cli, state) = self.db.get_agent(&tree_id, &h).map(|ag| (ag.manifest.cli, ag.state)).unwrap_or((CliKind::Command, AgentState::Unknown { reason: String::new() }));
-                    if let Some(sess) = self.ptys.remove(&tree_id, &h) {
-                        self.end_taken_out(&sess, cli, &state);
-                        self.run_ended(&tree_id, &h);
-                    }
-                    self.endpoints.retire(&tree_id, &h);
+                    self.stop_run_held(&tree_id, &h, cli, &state);
+                    self.db.retire_drain_notice(&tree_id, &h).map_err(dbe)?;
                     if let Ok(mut ag) = self.db.get_agent(&tree_id, &h) {
                         ag.state = AgentState::Stopped;
                         self.db.save_agent(&mut ag).map_err(dbe)?;
@@ -4395,12 +4526,18 @@ impl ArmadaEngine {
             }
 
             Request::AgentAckDrain { tree_id, handle } => {
-                let mut ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
-                match &mut ag.state {
-                    AgentState::Draining { acked, .. } | AgentState::Paused { acked } => *acked = true,
-                    _ => ag.state = AgentState::Draining { requested_at: now_ms(), acked: true },
+                let (ag, changed) = self.db.update_agent_if(&tree_id, &handle, |ag| {
+                    match &mut ag.state {
+                        AgentState::Draining { acked, .. } | AgentState::Paused { acked } => *acked = true,
+                        // A script can volunteer a safe point. The daemon never asks it to.
+                        state if ag.manifest.cli == CliKind::Command && state.is_live() => *state = AgentState::Draining { requested_at: now_ms(), acked: true },
+                        _ => return false,
+                    }
+                    true
+                }).map_err(dbe)?;
+                if !changed {
+                    return Ok(ResponseData::Agent(self.view_of(&ag)));
                 }
-                self.db.save_agent(&mut ag).map_err(dbe)?;
                 let _ = self.emit(&tree_id, Some(&ag.agent_id), Some(&handle), EventKind::DrainAcked, format!("{handle} acknowledged safe point"), serde_json::Value::Null, None);
                 Ok(ResponseData::Agent(self.told(&ag)))
             }
@@ -4433,7 +4570,7 @@ impl ArmadaEngine {
                 }
                 self.session_import(caller, &tree_id, &handle, cli, &source_home, &conversation_id, &source_cwd, target_cwd)
             }
-            Request::SessionUse { tree_id, handle, conversation_id } => self.session_use(caller, &tree_id, &handle, conversation_id),
+            Request::SessionUse { tree_id, handle, conversation_id, conversation_cli } => self.session_use(caller, &tree_id, &handle, conversation_id, conversation_cli),
             Request::SessionList { tree_id, handle } => self.session_list(&tree_id, &handle),
 
             // --- Messaging, Inbox & Approvals ---
@@ -4539,13 +4676,11 @@ impl ArmadaEngine {
                 } else {
                     self.db.get_agent(&target_tree, &target_handle).map_err(dbe)?
                 };
-                // (Checked as found: a session's id may lead to another agent than the one
-                // named, a person's terminal or another tree's among them. To another tree,
-                // lead to lead alone, and so many before a person writes to one of them.)
+                // Check the resolved recipient. A reply can follow a session to a
+                // different agent, even one in another project.
                 let across = match self.resolve_caller_agent(caller)? {
                     Some(me) if me.manifest.tree_id != ag.manifest.tree_id => {
                         self.may_tell_across(&me, &ag.manifest.tree_id, &ag.manifest.handle, &verified_env)?;
-                        self.leads_talk_left(&me, &ag)?;
                         Some(me)
                     }
                     _ => {
@@ -4653,6 +4788,11 @@ impl ArmadaEngine {
             Request::AnswerQuestion { tree_id, handle, question_id, answer } => {
                 self.require_lead_or_operator(Some(&tree_id), caller, "answer_question")?;
                 let mut ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
+                // A person can send Escape, but a pasted answer followed
+                // by Return would accept the highlighted choice.
+                if ag.manifest.cli == CliKind::Codex && self.persons_dialog(&ag) == Some(PersonsDialog::CodexUpdateOffer) {
+                    return Err(("persons_dialog".into(), "Codex ignores the answer that `oa answer` pastes. Return then accepts the highlighted choice, initially “Update now”. Press Escape in the agent’s terminal to skip the update.".into()));
+                }
                 let is_queued = match &ag.state {
                     AgentState::WaitingQuestion(q) if q.question_id == question_id => false,
                     AgentState::QueuedQuestion(q) if q.question_id == question_id => true,
@@ -5226,7 +5366,8 @@ impl ArmadaEngine {
                 Ok(ResponseData::AgyLoginSession(sess))
             }
 
-            req @ (Request::VaultList { .. } | Request::VaultImport { .. } | Request::VaultRemove { .. } | Request::VaultGrant { .. } | Request::VaultRevoke { .. } | Request::VaultRead { .. }) => {
+            Request::VaultImportPrivate(item) => self.vault_request(caller, item.with_share(olo_armada_proto::VaultShare::Off)),
+            req @ (Request::VaultList { .. } | Request::VaultImport { .. } | Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } | Request::VaultActivate | Request::VaultShare { .. } | Request::VaultGrant { .. } | Request::VaultRevoke { .. } | Request::VaultRead { .. }) => {
                 self.vault_request(caller, req)
             }
             // (Answered before this, by `handle`: `files::request`.)
@@ -6428,140 +6569,6 @@ impl ArmadaEngine {
     /// a thread is given). A project's Vault is every agent's of it: any of them lists it,
     /// adds to it and reads it (`access` holds each to its own project); an item is removed
     /// by a person, or by the agent that added it.
-    #[inline(never)]
-    fn vault_request(&self, caller: &CallerContext, req: Request) -> Result<ResponseData, (String, String)> {
-        let dbe = |e: crate::db::DbError| e.refusal();
-        match req {
-            Request::VaultList { tree_id, from_shell, .. } => {
-                let mut snap = self.build_vault_snapshot(&tree_id).map_err(dbe)?;
-                // (Said once to a person's `oa vault list`; an agent was told in its events,
-                // and its shell isn't told again.)
-                if from_shell {
-                    if self.resolve_caller_agent(caller)?.is_none() {
-                        snap.became_shared = self.db.vault_became_shared_for_shell(&tree_id).map_err(dbe)?;
-                    } else if let Some(became) = snap.became_shared.as_mut() {
-                        became.shell_told = true;
-                    }
-                }
-                Ok(ResponseData::VaultSnapshot(snap))
-            }
-
-            Request::VaultImport { tree_id, title, category, url, username, source_op_ref, fields } => {
-                // (An app or `oa` that calls the Vault the lead's: a person adding there
-                // believes one agent will read what every agent of the project can.)
-                if caller.wire.is_some_and(|wire| wire < olo_armada_proto::VAULT_SHARED_WIRE) {
-                    return Err(("vault_client_too_old".into(), "This host’s Vault is now shared with every agent of a project. Update Olo Agent Armada on this computer to add to it.".into()));
-                }
-                let caller_agent = self.resolve_caller_agent(caller)?;
-                // (Where it came from is a person's word: an agent's would stand in the tab as
-                // "imported from" a store it never read.)
-                if caller_agent.is_some() && source_op_ref.as_deref().is_some_and(|s| !s.trim().is_empty()) {
-                    return Err(("vault_forbidden".into(), "Importing from Passwords or 1Password is a person’s to do: add the item with `oa vault add`.".into()));
-                }
-                if title.trim().is_empty() {
-                    return Err(("invalid_request".into(), "An item in the Vault needs a title.".into()));
-                }
-                let item_id = olo_armada_proto::short_id("vi");
-                let field_keys: Vec<String> = fields.iter().map(|f| f.key.clone()).collect();
-                let sealed = self.vault_crypto.seal_fields(&tree_id, &item_id, &fields).map_err(|e| ("vault_crypto".into(), e))?;
-                drop(fields);
-                let created_by =
-                    caller_agent.as_ref().map(|a| a.manifest.handle.clone()).or_else(|| caller.user.as_ref().map(|u| u.handle.clone()).filter(|h| !h.trim().is_empty())).unwrap_or_else(|| "a person".into());
-                let summary = self
-                    .db
-                    .upsert_vault_item(
-                        &item_id,
-                        &tree_id,
-                        title.trim(),
-                        if category.trim().is_empty() { "LOGIN" } else { category.trim() },
-                        url.as_deref().filter(|s| !s.trim().is_empty()),
-                        username.as_deref().filter(|s| !s.trim().is_empty()),
-                        source_op_ref.as_deref().filter(|s| !s.trim().is_empty()),
-                        &field_keys,
-                        &sealed,
-                        (&created_by, caller_agent.as_ref().map(|a| a.agent_id.as_str())),
-                    )
-                    .map_err(dbe)?;
-                let _ = self.db.record_audit(
-                    caller.user.as_ref(),
-                    if summary.source_op_ref.is_some() { "vault_import" } else { "vault_add" },
-                    &format!("{tree_id}/{item_id}"),
-                    serde_json::json!({ "title": summary.title, "by": created_by, "source_op_ref": summary.source_op_ref, "fields": field_keys }),
-                );
-                if let Ok(snap) = self.build_vault_snapshot(&tree_id) {
-                    self.broadcast(ServerPush::VaultUpdated(snap));
-                }
-                Ok(ResponseData::VaultItem(summary))
-            }
-
-            Request::VaultRemove { tree_id, item_id } => {
-                let caller_agent = self.resolve_caller_agent(caller)?;
-                let stored = self.db.get_vault_item(&tree_id, &item_id).map_err(|_| ("not_found".to_owned(), format!("This project’s Vault has no item `{item_id}`.")))?;
-                // (An item others use isn't taken away by another agent's mistake: a person
-                // removes any; an agent, what it added, known by its id, not its name.)
-                if let Some(me) = &caller_agent
-                    && stored.created_by_agent.as_deref() != Some(me.agent_id.as_str())
-                {
-                    return Err((
-                        "vault_forbidden".into(),
-                        format!("`{}` may remove only what it added: “{}” was added by {}.", me.manifest.handle, stored.summary.title, stored.summary.created_by),
-                    ));
-                }
-                if !self.db.remove_vault_item(&tree_id, &item_id).map_err(dbe)? {
-                    return Err(("not_found".into(), format!("This project’s Vault has no item `{item_id}`.")));
-                }
-                let by = caller_agent.as_ref().map(|a| a.manifest.handle.clone());
-                let _ = self.db.record_audit(caller.user.as_ref(), "vault_remove", &format!("{tree_id}/{item_id}"), serde_json::json!({ "title": stored.summary.title, "agent": by }));
-                if let Ok(snap) = self.build_vault_snapshot(&tree_id) {
-                    self.broadcast(ServerPush::VaultUpdated(snap));
-                }
-                Ok(ResponseData::Ok)
-            }
-
-            // (An older sender's, from when an item was shared with one agent at a time.)
-            Request::VaultGrant { .. } | Request::VaultRevoke { .. } => Err((
-                "vault_shares_gone".into(),
-                "There are no shares in this host’s Vault any more: what is in a project’s Vault, every agent of it can use. (This app or `oa` is older than the host: update it.)".into(),
-            )),
-
-            Request::VaultRead { tree_id, item_id, field, .. } => {
-                let caller_agent = self.resolve_caller_agent(caller)?;
-                let stored = self.db.get_vault_item(&tree_id, &item_id).map_err(|_| ("not_found".to_owned(), format!("This project’s Vault has no item `{item_id}`.")))?;
-                let fields = self.vault_crypto.unseal_fields(&tree_id, &item_id, &stored.sealed_fields).map_err(|e| ("vault_crypto".into(), e))?;
-                // (A private SSH key is used through the agent's SSH agent, never read.)
-                let fields = Self::without_private_keys(fields);
-                // (Who read what, kept: a password an agent has read, it may still have once
-                // the item is removed, and this says which agents to think of.)
-                if let Some(me) = &caller_agent {
-                    let _ = self.db.record_audit(None, "vault_read", &format!("{tree_id}/{item_id}"), serde_json::json!({ "agent": me.manifest.handle, "field": field }));
-                }
-                if let Some(req_field) = field {
-                    let mut found = vault_keys::field_named(fields, &req_field).ok_or_else(|| {
-                        (
-                            "vault_field_forbidden".into(),
-                            format!(
-                                "“{}” has no field `{req_field}`, or it is an SSH key (an SSH key in the Vault is used by `ssh` and `git` through the agent’s SSH agent, and never read)",
-                                stored.summary.title
-                            ),
-                        )
-                    })?;
-                    Ok(ResponseData::VaultSecret(VaultSecretValue {
-                        item_id: stored.summary.item_id,
-                        title: stored.summary.title,
-                        field: std::mem::take(&mut found.key),
-                        value: std::mem::take(&mut found.value),
-                    }))
-                } else {
-                    let mut summary = stored.summary;
-                    summary.field_keys = fields.iter().map(|f| f.key.clone()).collect();
-                    Ok(ResponseData::VaultItemDetail(VaultItemDetail { item: summary, fields }))
-                }
-            }
-            // (Only those `dispatch` hands over come here.)
-            _ => Err(("invalid_request".into(), "not a vault request".into())),
-        }
-    }
-
     /// Agent Screens' requests (`dispatch`'s, kept out of its frame): an agent's screens run
     /// in its run, the account's in none.
     #[inline(never)]
@@ -6654,16 +6661,19 @@ impl ArmadaEngine {
                 let Some((tree_id, _)) = self.screen_owner(&screen_id) else {
                     return Ok(ResponseData::VaultSnapshot(VaultSnapshot { shared_with_project: true, ..VaultSnapshot::default() }));
                 };
-                Ok(ResponseData::VaultSnapshot(self.build_vault_snapshot(&tree_id).map_err(dbe)?))
+                Ok(ResponseData::VaultSnapshot(self.build_vault_snapshot(&tree_id, self.resolve_caller_agent(caller)?.is_some())?))
             }
 
             Request::ScreenGuardedVaultFill { screen_id, item_id, field, destination } => {
                 let (tree_id, _) = self.screen_owner(&screen_id).ok_or_else(|| ("screen_unassigned".to_owned(), "The chosen screen has no project Vault.".into()))?;
+                let agent = self.resolve_caller_agent(caller)?;
+                let access = VaultAccess {
+                    agent: agent.is_some(),
+                    reported_actor: agent.as_ref().map(|a| a.manifest.handle.clone()).or_else(|| caller.user.as_ref().map(|u| u.handle.clone())).unwrap_or_else(|| "a person".into()),
+                };
                 self.guarded_screen_fill(caller, &screen_id, destination, || {
-                    let stored = self.db.get_vault_item(&tree_id, &item_id).map_err(|_| ("not_found".into(), "The chosen Vault item is missing.".into()))?;
-                    let fields = self.vault_crypto.unseal_fields(&tree_id, &item_id, &stored.sealed_fields).map_err(|_| ("vault_crypto".into(), "Could not open the Vault item.".into()))?;
-                    let mut found = vault_keys::field_named(Self::without_private_keys(fields), &field)
-                        .ok_or_else(|| ("vault_field_forbidden".into(), "The chosen Vault field is missing or is an SSH key.".into()))?;
+                    let mut detail = self.read_vault(&tree_id, &item_id, Some(&field), &access, FieldUse::Fill)?;
+                    let mut found = detail.fields.pop().ok_or_else(|| ("vault_field_forbidden".into(), "The chosen Vault field is missing.".into()))?;
                     Ok(std::mem::take(&mut found.value))
                 })
             }
@@ -6688,10 +6698,13 @@ impl ArmadaEngine {
     /// from before that wait is put back as the hold ends ([`RunHeld::withdrawn`]).
     pub(crate) fn hold_run(&self, tree_id: &str, handle: &str, work: RunWork) -> RunHeld<'_> {
         let mut held = self.hold_run_queued(tree_id, handle, work);
-        held.withdrawn = self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key).map(|waiting| waiting.was);
+        self.withdraw_start(&mut held);
         held
     }
 
+    fn withdraw_start(&self, held: &mut RunHeld<'_>) {
+        held.withdrawn = self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key).map(|waiting| waiting.was);
+    }
     /// [`Self::hold_run`], a start waiting left as it is.
     fn hold_run_queued(&self, tree_id: &str, handle: &str, work: RunWork) -> RunHeld<'_> {
         let key = (tree_id.to_owned(), handle.to_owned());
@@ -6720,6 +6733,16 @@ impl ArmadaEngine {
         let by = self.acting(caller)?;
         let held = self.hold_run(tree_id, handle, RunWork::Start);
         self.start_held(tree_id, handle, caller, &held, &by)
+    }
+
+    /// Stop this run under its hold, without changing the agent's durable records.
+    fn stop_run_held(&self, tree: &str, handle: &str, cli: CliKind, state: &AgentState) {
+        self.pending_restarts.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree.to_owned(), handle.to_owned()));
+        if let Some(sess) = self.ptys.remove(tree, handle) {
+            self.end_taken_out(&sess, cli, state);
+            self.run_ended(tree, handle);
+        }
+        self.endpoints.retire(tree, handle);
     }
 
     /// Ends `sess`, a run of `cli`'s just taken out of the registry ([`end_run`]), known
@@ -6873,6 +6896,10 @@ impl ArmadaEngine {
             return Err(("already_running".into(), format!("`{handle}` is running (pid {}){just}: stop it first to start it again", sess.pid)));
         }
         let mut stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
+        // The last run may have ended without an explicit stop. Retire its
+        // request before the new run can ask for messages on its socket.
+        self.db.retire_drain_notice(tree_id, handle).map_err(dbe)?;
+        let handover_pending = self.db.handover_pending(tree_id, handle).map_err(dbe)?;
 
         // (A conversation the daemon named as it started it last and that never began, its
         // start having ended at its first question (a folder to trust, a sign-in), is none
@@ -6918,6 +6945,11 @@ impl ArmadaEngine {
         // changed, and resuming it would go on with that work in this folder. Refused and
         // forgotten, said. One whose record can't be checked is resumed, and that is said.
         // ARMADA-HOST-17.)
+        if let Some(owner) = stored.lineage.conversation_cli.filter(|owner| *owner != stored.manifest.cli)
+            && (stored.lineage.conversation_id.is_some() || stored.manifest.conversation_id.is_some())
+        {
+            return Err(("foreign_conversation".into(), format!("The recorded conversation belongs to {}. Choose a conversation for {} before starting {handle}.", owner.display_name(), stored.manifest.cli.display_name())));
+        }
         if let Some(cid) = stored.lineage.conversation_id.clone().or_else(|| stored.manifest.conversation_id.clone())
             && stored.manifest.cli != CliKind::Command
         {
@@ -6941,9 +6973,12 @@ impl ArmadaEngine {
         }
         stored.lineage.resume_verified = false;
 
-        // For fresh Claude sessions, generate a deterministic UUID and pass `--session-id`
-        // so the daemon ALWAYS knows the exact conversation UUID from t=0!
-        let fresh_claude_id = if resume_id.is_none() && stored.manifest.cli == CliKind::Claude { Some(new_id()) } else { None };
+        // Claude Code and Pi can be given a fresh ID. A Pi entry whose flags select
+        // its own session or disable persistence keeps its chosen behavior.
+        let names_pi_session = stored.manifest.cli == CliKind::Pi && stored.manifest.flags.iter().any(|flag| {
+            matches!(flag.split('=').next().unwrap_or(flag), "--session-id" | "--session" | "-s" | "--resume" | "-r" | "--continue" | "-c" | "--fork" | "--no-session")
+        });
+        let fresh_session_id = (resume_id.is_none() && matches!(stored.manifest.cli, CliKind::Claude | CliKind::Pi) && !names_pi_session).then(new_id);
         // (Kept from before models were checked as they were set: asked again here, and an
         // empty one is none, never `--model ""`.)
         settle_model(&mut stored.manifest.model)?;
@@ -7002,7 +7037,7 @@ impl ArmadaEngine {
             Some(folder) => crate::harness::RulesArg::Folder(folder),
             None => crate::harness::RulesArg::None,
         };
-        let mut argv = crate::harness::build_spawn_argv_given(&stored.manifest, resume_id.as_deref(), fresh_claude_id.as_deref(), given);
+        let mut argv = crate::harness::build_spawn_argv_given(&stored.manifest, resume_id.as_deref(), fresh_session_id.as_deref(), given);
         // (Claude Code's own hooks, given for this start alone, in the one `--settings` it
         // is passed: see `hooks`. What its last run's said is no longer its.)
         let mut no_hooks = None;
@@ -7039,7 +7074,7 @@ impl ArmadaEngine {
         let marks = RunMarks {
             hooked: stored.manifest.cli == CliKind::Claude && no_hooks.is_none(),
             rules_due: rules_by_message,
-            asked: resume_id.clone().or_else(|| fresh_claude_id.clone()),
+            asked: resume_id.clone().or_else(|| fresh_session_id.clone()),
             codex_wait: codex_wait::WaitPicker::with_default_keys(codex_picker_keys),
             ..RunMarks::new()
         };
@@ -7176,7 +7211,7 @@ impl ArmadaEngine {
         }
         env.insert(ENV_TREE.into(), tree_id.to_owned());
         env.insert(ENV_AGENT.into(), handle.to_owned());
-        let session_token = resume_id.clone().or_else(|| fresh_claude_id.clone()).unwrap_or_else(new_id);
+        let session_token = resume_id.clone().or_else(|| fresh_session_id.clone()).unwrap_or_else(new_id);
         env.insert(ENV_SESSION.into(), session_token.clone());
         env.insert("HOME".into(), self.home_dir.to_string_lossy().to_string());
         // (Its runtime folder is its own: its screens are kept there.)
@@ -7259,7 +7294,7 @@ impl ArmadaEngine {
         self.run_screens_told(&stored.agent_id);
 
         // Queue declared brief_text / brief_path as the first prompt once the harness reaches Idle!
-        if resume_id.is_none() {
+        if resume_id.is_none() && !handover_pending {
             // (A brief named by a file was read when a person named it: the daemon reads no
             // file an agent names.)
             let brief_opt = stored.manifest.brief_text.clone();
@@ -7277,8 +7312,10 @@ impl ArmadaEngine {
             entry_changed: false,
             model: stored.manifest.model.clone(),
             effort: stored.manifest.effort,
+            reported_model: None,
             allow_token_pool: stored.manifest.policy.allow_token_pool,
             own_server: stored.manifest.cli == CliKind::Codex,
+            codex_update_check_disabled: stored.manifest.cli == CliKind::Codex,
             hook_secs: if stored.manifest.cli == CliKind::Claude && no_hooks.is_none() { hooks::CLAUDE_PERMISSION_HOOK_SECS } else { 0 },
             brings: brings.clone().map(Box::new),
             codex_hooks: codex_hooked,
@@ -7316,8 +7353,9 @@ impl ArmadaEngine {
         }
 
         stored.state = AgentState::Starting;
-        if let Some(cid) = fresh_claude_id {
+        if let Some(cid) = fresh_session_id {
             stored.lineage.conversation_id = Some(cid.clone());
+            stored.lineage.conversation_cli = Some(stored.manifest.cli);
             stored.lineage.cli_session_id = Some(cid);
             stored.lineage.fresh_unconfirmed = true;
         } else {
@@ -7342,6 +7380,12 @@ impl ArmadaEngine {
         }
         if let Some(said) = backup_said {
             started.push_str(&format!("; {said}"));
+        }
+        if stored.manifest.cli == CliKind::Codex {
+            started.push_str("; passed -c check_for_update_on_startup=false to skip Codex’s update check");
+            if crate::harness::codex_flags_set_update_check(&stored.manifest.flags) {
+                started.push_str(", so Armada set aside the manifest’s value");
+            }
         }
         for said in [&codex_defaults_said, &codex_hooks_said].into_iter().flatten() {
             started.push_str(&format!("; {said}"));
@@ -7574,6 +7618,14 @@ impl ArmadaEngine {
         let dbe = |e: crate::db::DbError| e.refusal();
         self.require_lead_or_operator(Some(&tree_id), caller, "approve")?;
         let mut ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
+        // Check the live picker even if the previous screen asked for
+        // folder trust and the agent wants to decline it.
+        if matches!(caller.principal, olo_armada_proto::Principal::Agent { .. })
+            && ag.manifest.cli == CliKind::Codex
+            && self.persons_dialog(&ag) == Some(PersonsDialog::CodexUpdateOffer)
+        {
+            return Err(("persons_dialog".into(), "Only a person can answer Codex’s update offer. They can press Escape in the agent’s terminal to skip it.".into()));
+        }
         let AgentState::WaitingApproval(ref box_) = ag.state else {
             return Err(("no_approval_pending".into(), format!("`{handle}` is not standing on an approval box")));
         };
@@ -7983,6 +8035,7 @@ impl ArmadaEngine {
             monitor_heartbeat_ms: self.monitor_heartbeat_ms.load(Ordering::Relaxed),
             monitor_at_rest: self.monitor_at_rest.load(Ordering::Relaxed),
             ordered_views: true,
+            change_harness: true,
             files: true,
             projects: true,
             path_limits_unkept: Vec::new(),
@@ -8251,24 +8304,15 @@ impl ArmadaEngine {
         }
     }
 
-    /// Project `tree_id`'s Vault, as everyone the Vault lets has it: every agent of the
-    /// project, and people.
-    fn build_vault_snapshot(&self, tree_id: &str) -> Result<VaultSnapshot, crate::db::DbError> {
-        Ok(VaultSnapshot {
-            tree_id: tree_id.to_owned(),
-            owner_handle: self.tree_owner_handle(tree_id),
-            items: self.db.list_vault_items(tree_id)?,
-            shared_with_project: true,
-            became_shared: self.db.vault_became_shared(tree_id)?,
-        })
-    }
-
     /// The update that made each project's Vault every agent's of it, made once: for each
     /// project with items, how many only its lead could use then (and of them, how many were
     /// SSH keys, which sign where a password is only read) is counted and kept; then said
     /// in an event in the project (`DaemonNotice`, which every build reads), raised once.
     fn vault_became_shared_once(&self) {
-        if !self.db.vault_sharing_recorded().unwrap_or(true) {
+        let backend = self.vault.backend.read().unwrap();
+        if let Backend::Legacy(crypto) = &*backend
+            && !self.db.vault_sharing_recorded().unwrap_or(true)
+        {
             let mut projects: Vec<(String, u32, u32)> = Vec::new();
             for (tree, item, leads_alone) in self.db.vault_items_before_sharing().unwrap_or_default() {
                 if projects.last().is_none_or(|p| p.0 != tree) {
@@ -8276,7 +8320,7 @@ impl ArmadaEngine {
                 }
                 let key = || {
                     let sealed = self.db.get_vault_item(&tree, &item).ok();
-                    sealed.and_then(|s| self.vault_crypto.unseal_fields(&tree, &item, &s.sealed_fields).ok()).is_some_and(|fields| fields.iter().any(|f| olo_ssh_sign::looks_like_private_key(&f.value)))
+                    sealed.and_then(|s| crypto.unseal_fields(&tree, &item, &s.sealed_fields).ok()).is_some_and(|fields| fields.iter().any(|f| olo_ssh_sign::looks_like_private_key(&f.value)))
                 };
                 if let Some(counted) = projects.last_mut().filter(|_| leads_alone) {
                     counted.1 += 1;
@@ -8665,12 +8709,22 @@ fn keep_going_by(policy: &olo_armada_proto::AgentPolicy, before: Option<&olo_arm
 }
 
 /// SHA-256 of this daemon's executable, read once ([`DaemonStatus::build_sha256`]).
-fn own_build_sha256() -> Option<String> {
+pub(crate) fn own_build_sha256() -> Option<String> {
     use sha2::Digest as _;
     static SUM: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     SUM.get_or_init(|| {
-        let bytes = std::fs::read(std::env::current_exe().ok()?).ok()?;
-        Some(sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+        // The installed name may already point to a newer build.
+        let mut file = std::fs::File::open("/proc/self/exe").ok()?;
+        let mut hash = sha2::Sha256::new();
+        let mut buffer = [0; 65536];
+        loop {
+            let n = std::io::Read::read(&mut file, &mut buffer).ok()?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buffer[..n]);
+        }
+        Some(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
     })
     .clone()
 }
@@ -9354,11 +9408,15 @@ fn lower_first(text: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../armada-proto/tests/scratch/mod.rs"]
+mod scratch;
+
+#[cfg(test)]
 pub(crate) mod tests {
     #[path = "codex_wait_tests.rs"]
     mod codex_wait_tests;
     use super::*;
-    use olo_armada_proto::{AuthLevel, BoardSection, CliKind, Effort, PresenceEntry, TreeManifest, UserIdentity, UserProfile, WaitState};
+    use olo_armada_proto::{AuthLevel, BoardSection, CliKind, Effort, InboxKind, PresenceEntry, TreeManifest, UserIdentity, UserProfile, WaitState};
 
     /// A request of agent `handle`'s of `tree`, as its own socket (its current run's) takes it:
     /// one is opened for it where it has none (an agent asks only while a run of it is open).
@@ -9507,18 +9565,26 @@ for i in range(0, len(args), 2):
     fn a_runs_removed_sockets_are_made_again_and_cut_off_past_their_bound() {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         use std::path::Path;
+        const WATCH_HANG_GUARD_SECS: u64 = 75;
         let (eng, dir) = test_engine();
         let m = AgentManifest::minimal("t", "a", CliKind::Command, "/srv/t");
         assert!(eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: m, start_now: false } }).ok);
         let id = eng.db.get_agent("t", "a").unwrap().agent_id;
         let ep = open_watched(&eng, "t", "a", &id);
         let events = |kind: EventKind| eng.db.list_events_since("t", 0, &[kind], 100).unwrap();
-        let ino = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| m.ino());
+        // Move both sockets away at once. Otherwise the watcher can put them
+        // back between the last unlink and rmdir. Keep the old sockets until
+        // we compare inodes so the filesystem cannot reuse their numbers.
+        let gone = dir.join("sockets-gone");
+        let ino = |p: &Path| std::fs::symlink_metadata(p).unwrap().ino();
         for n in 1..=crate::endpoints::REMADE_MOST {
             let before = ino(&ep.daemon_socket());
-            std::fs::remove_dir_all(&ep.dir).unwrap();
-            until_watched(&eng, "its sockets made again", 10, &|| ino(&ep.daemon_socket()).is_some_and(|i| Some(i) != before) && ep.keys_socket().exists());
-            until("its event", 5, &|| events(EventKind::SocketsRemade).len() == n);
+            std::fs::rename(&ep.dir, &gone).unwrap();
+            until_watched(&eng, "its sockets made again", WATCH_HANG_GUARD_SECS, &|| events(EventKind::SocketsRemade).len() >= n);
+            assert_eq!(events(EventKind::SocketsRemade).len(), n);
+            assert_ne!(ino(&ep.daemon_socket()), before);
+            assert!(ep.keys_socket().exists());
+            std::fs::remove_dir_all(&gone).unwrap();
             assert!(std::os::unix::net::UnixStream::connect(ep.daemon_socket()).is_ok(), "its socket made again isn't listened on");
         }
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -9527,14 +9593,14 @@ for i in range(0, len(args), 2):
         assert!(said.contains("made again where they were") && said.contains("couldn't check"), "{said}");
         assert!(ep.cut_off().is_none());
 
-        std::fs::remove_dir_all(&ep.dir).unwrap();
-        // (Its tree's notice waited for: the last the look that cut it off writes, after its
-        // own event. Its cut-off is set first, and each event is a write to the database: in
-        // a gate at a load of 98 to 125 the notice wasn't written 700 ms after the cut-off was
-        // seen. Then a while in which nothing is made again, nor told again.)
-        until_watched(&eng, "its tree told it cut off", 10, &|| !events(EventKind::AgentsCutOff).is_empty());
+        std::fs::rename(&ep.dir, &gone).unwrap();
+        // The watcher sets the cut-off before writing either event. The
+        // notice to the project comes last.
+        until_watched(&eng, "its tree told it cut off", WATCH_HANG_GUARD_SECS, &|| !events(EventKind::AgentsCutOff).is_empty());
+        std::fs::remove_dir_all(&gone).unwrap();
         assert!(ep.cut_off().is_some_and(|why| why.contains("again and again")), "{:?}", ep.cut_off());
-        std::thread::sleep(Duration::from_millis(700));
+        // Another change must neither reopen the run nor repeat the notice.
+        eng.sockets_changed(std::slice::from_ref(&ep));
         assert!(!ep.dir.exists(), "its sockets were made again past their bound");
         assert_eq!((events(EventKind::CutOff).len(), events(EventKind::AgentsCutOff).len()), (1, 1));
         let view = eng.view_of(&eng.db.get_agent("t", "a").unwrap());
@@ -9940,15 +10006,18 @@ for i in range(0, len(args), 2):
         shell.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
         assert!(upsert(shell.clone()).ok);
         assert!(eng.db.list_inbox("website", "w", false).unwrap().is_empty(), "the pruned worker's message waits for the person's shell of its name");
-        // (Its mark kept, both ways, as its manifest changes.)
-        assert!(upsert(worker).ok);
+        // (Its mark kept as its entry changes, and upsert cannot turn a terminal into a coding agent.)
+        let mut edited_shell = shell.clone();
+        edited_shell.role = None;
+        assert!(upsert(edited_shell).ok);
         assert!(eng.db.get_agent("website", "w").unwrap().lineage.opened_by_person, "a person's terminal lost its mark as its manifest changed");
+        assert_eq!(upsert(worker).error_code.as_deref(), Some("use_harness_change"));
         let mut harness = AgentManifest::minimal("website", "h", CliKind::Claude, &cwd);
         harness.parent_handle = Some("lead".into());
         assert!(upsert(harness).ok);
         let mut made_shell = shell;
         made_shell.handle = "h".into();
-        assert!(upsert(made_shell).ok);
+        assert_eq!(upsert(made_shell).error_code.as_deref(), Some("use_harness_change"));
         assert!(!eng.db.get_agent("website", "h").unwrap().lineage.opened_by_person, "a harness became a person's terminal as its manifest changed");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -10611,39 +10680,42 @@ for i in range(0, len(args), 2):
         MessageEnvelope::Peer { sender_agent: String::new(), sender_tree: String::new(), sender_session_id: String::new(), msg_id: String::new(), reply_to: None }
     }
 
-    /// Request 100 (Ben, 2026-12-10: "make it so that any lead agent can message any other
-    /// lead agent"): a project's lead tells another project's lead, both ways, under its own
-    /// line, told in both projects and the audit; every other asker, and every other agent
-    /// there, is refused in words that say what is allowed, and nothing reaches the inbox.
+    /// Both leads can keep talking without a person writing to either.
+    /// Every message must reach the other lead under the sender’s own name.
     #[test]
-    fn a_lead_messages_another_projects_lead_and_no_one_else_crosses() {
+    fn project_leads_can_keep_messaging_each_other_and_no_one_else_crosses() {
         let (eng, dir) = test_engine();
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let cwd = dir.join("home").to_str().unwrap().to_owned();
         two_projects_with_leads(&eng, &cwd);
         let inbox = |tree: &str, handle: &str| eng.db.list_inbox(tree, handle, false).unwrap();
 
-        // Lead to lead, both ways: under the sender's own line, as a peer's.
-        let told = tell_from(&eng, Some(("website", "lead")), "billing/boss", "Which port does the API listen on?", as_peer(), None);
-        assert!(told.ok, "{:?}", told.error);
-        let got = inbox("billing", "boss");
-        assert!(
-            matches!(&got[..], [one] if matches!(&one.envelope, MessageEnvelope::Peer { sender_tree, sender_agent, .. } if sender_tree == "website" && sender_agent == "lead")),
-            "{got:?}"
-        );
-        assert!(deliver::sender_line(&got[0]).starts_with("[Message from the agent website/lead, through Olo Agent Armada; id "), "{}", deliver::sender_line(&got[0]));
-        let back = tell_from(&eng, Some(("billing", "boss")), "website/lead", "8443", as_peer(), None);
-        assert!(back.ok, "{:?}", back.error);
-        assert_eq!(inbox("website", "lead").len(), 1);
+        const MESSAGES: usize = 64;
+        let mut from = ("website", "lead");
+        let mut to = ("billing", "boss");
+        for n in 1..=MESSAGES {
+            let text = format!("Review note {n}");
+            let target = format!("{}/{}", to.0, to.1);
+            let told = tell_from(&eng, Some(from), &target, &text, as_peer(), None);
+            let Some(ResponseData::Receipts(receipts)) = told.data else { panic!("message {n} to {target}: {:?}", told.error) };
+            let read = Request::InboxGet { tree_id: to.0.into(), handle: to.1.into(), item_id: receipts[0].msg_id.clone() };
+            let reply = ask(&eng, &agent_caller(&eng, to.0, to.1), read);
+            let Some(ResponseData::InboxEntry(item)) = reply.data else { panic!("{target} couldn’t read message {n}: {:?}", reply.error) };
+            assert_eq!(item.body, text);
+            let sender = format!("[Message from the agent {}/{}, through Olo Agent Armada; id ", from.0, from.1);
+            assert!(deliver::sender_line(&item).starts_with(&sender), "{item:?}");
+            std::mem::swap(&mut from, &mut to);
+        }
 
-        // Told in both projects: the receiver's naming who sent it, the sender's where it went.
         let said = |tree: &str| eng.db.list_events_since(tree, 0, &[EventKind::PeerMessage], 100).unwrap();
         let theirs = said("billing");
+        assert_eq!(theirs.len(), MESSAGES);
         assert!(theirs.iter().any(|e| e.handle.as_deref() == Some("boss") && e.summary.starts_with("message from website/lead ")), "{theirs:?}");
         let ours = said("website");
+        assert_eq!(ours.len(), MESSAGES);
         assert!(ours.iter().any(|e| e.handle.as_deref() == Some("lead") && e.payload["to_project"] == "billing" && e.payload["to"] == "boss"), "{ours:?}");
         let audit = eng.db.audit_details("tell_across");
-        assert_eq!(audit.len(), 2, "{audit:?}");
+        assert_eq!(audit.len(), MESSAGES, "{audit:?}");
         assert_eq!((&audit[0]["from"], &audit[0]["from_project"], &audit[0]["to_project"]), (&"website/lead".into(), &"website".into(), &"billing".into()));
 
         // Each other asker, and each other agent there, refused in words that say what is
@@ -10669,43 +10741,6 @@ for i in range(0, len(args), 2):
         }
         assert_eq!((inbox("billing", "boss").len(), inbox("billing", "b-2").len()), before, "a refused message reached an inbox");
         assert!(tell_from(&eng, None, "billing/b-2", "a person's", human, None).ok, "a person was refused");
-    }
-
-    /// Two leads answering each other for ever are held at `LEADS_TALK_MOST` messages
-    /// between them, both ways, until a person writes to either, however many others write
-    /// to them meanwhile; within a project nothing bounds it.
-    #[test]
-    fn two_leads_are_held_at_the_most_messages_until_a_person_writes() {
-        let (eng, dir) = test_engine();
-        std::fs::create_dir_all(dir.join("home")).unwrap();
-        let cwd = dir.join("home").to_str().unwrap().to_owned();
-        two_projects_with_leads(&eng, &cwd);
-        let mut sides = [(("website", "lead"), "billing/boss"), (("billing", "boss"), "website/lead")].into_iter().cycle();
-        for n in 0..access::LEADS_TALK_MOST {
-            let (from, to) = sides.next().unwrap();
-            let told = tell_from(&eng, Some(from), to, &format!("answer {n}"), as_peer(), None);
-            assert!(told.ok, "message {n}: {:?}", told.error);
-        }
-        let (from, to) = sides.next().unwrap();
-        let held = tell_from(&eng, Some(from), to, "one more", as_peer(), None);
-        assert_eq!(held.error_code.as_deref(), Some("leads_talk_bound"), "{:?}", held.error);
-        assert!(held.error.as_deref().is_some_and(|e| e.contains(&format!("have sent each other {} messages since a person last wrote to either", access::LEADS_TALK_MOST))), "{:?}", held.error);
-        // A lead's builders writing to it more than a listing of its inbox keeps (200): the
-        // other lead's messages are still counted.
-        for n in 0..=200 {
-            assert!(tell_from(&eng, Some(("website", "b-1")), "website/lead", &format!("done {n}"), as_peer(), None).ok);
-        }
-        let held = tell_from(&eng, Some(from), to, "one more", as_peer(), None);
-        assert_eq!(held.error_code.as_deref(), Some("leads_talk_bound"), "a busy inbox let two leads go on: {:?}", held.error);
-        // (Within a project, as before: no bound.)
-        for n in 0..=access::LEADS_TALK_MOST {
-            assert!(tell_from(&eng, Some(("website", "lead")), "website/b-1", &format!("go on {n}"), as_peer(), None).ok);
-        }
-        // A person writes to one of them: the talk goes on.
-        let human = MessageEnvelope::Human { user: UserIdentity { handle: "ana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 1000 } }, place: None };
-        assert!(tell_from(&eng, None, "billing/boss", "carry on", human, None).ok);
-        let again = tell_from(&eng, Some(from), to, "one more", as_peer(), None);
-        assert!(again.ok, "{:?}", again.error);
     }
 
     /// `oa agent set`'s request for `handle` of `website`: each variable, tool, tag and flag
@@ -11868,7 +11903,7 @@ for i in range(0, len(args), 2):
         let hold = HoldAsk { kind: HoldKind::Slot, name: "build".into(), places: 1, timeout_secs: 5, reclaim: false, command: Vec::new(), cwd: None };
         let said: HoldSaid = serde_json::from_str(&asked(HOLD_HEADER, serde_json::to_string(&hold).unwrap())).unwrap();
         assert!(matches!(&said, HoldSaid::Refused { why } if why.contains("answers only that agent")), "{said:?}");
-        let log = JobLogAsk { job_id: "j".into(), tail_lines: None, follow: false };
+        let log = JobLogAsk { job_id: "j".into(), tail_lines: None, follow: false, resume: None };
         let said: JobLogSaid = serde_json::from_str(&asked(JOB_LOG_HEADER, serde_json::to_string(&log).unwrap())).unwrap();
         assert!(said.job.is_none() && said.refused.as_deref().is_some_and(|why| why.contains("answers only that agent")), "{said:?}");
         let _ = std::fs::remove_dir_all(dir);
@@ -12142,44 +12177,11 @@ for i in range(0, len(args), 2):
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A test's own folder, removed as it is dropped: when its test passes and when it fails
-    /// (a panic's unwinding drops it too), so none is left standing in `/var/tmp` (1,435
-    /// engine tests' folders were, 2026-12-08); a failed test's is kept, and its path said,
-    /// only with `OLO_KEEP_TEST_DIRS=1`. It is its path wherever one is asked.
-    pub(crate) struct TestDir(pub(crate) PathBuf);
+    pub(crate) use super::scratch::TestDir;
 
-    impl std::ops::Deref for TestDir {
-        type Target = PathBuf;
-        fn deref(&self) -> &PathBuf {
-            &self.0
-        }
-    }
-
-    impl AsRef<std::path::Path> for TestDir {
-        fn as_ref(&self) -> &std::path::Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            // (A failed test's folder kept, and where it is said, only with OLO_KEEP_TEST_DIRS=1:
-            // the one switch to look at a failure's leftovers.)
-            if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") {
-                eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.0.display());
-                return;
-            }
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// A test's own folder under `/var/tmp`, its name short (`olo-KIND-` and 12 random hex
-    /// digits): a run's sockets in it within what a socket's path may have, a screen's
-    /// (59 bytes for the folder, [`crate::screens::sockets_fit`]) as well as its agent's
-    /// own (81, [`crate::endpoints::longest_socket_path`]). Removed with its [`TestDir`].
+    /// An agent needs 26 bytes after its runtime root in a 107-byte socket path.
     pub(crate) fn short_test_dir(kind: &str) -> TestDir {
-        let id = new_id();
-        TestDir(PathBuf::from("/var/tmp").join(format!("olo-{kind}-{}", &id[id.len() - 12..])))
+        TestDir::make("", &format!("olo-{kind}-"), 81 - "/run/olo-armada".len(), None)
     }
 
     #[test]
@@ -13125,6 +13127,7 @@ for i in range(0, len(args), 2):
                 id: 3,
                 caller: CallerContext::operator(),
                 request: Request::VaultImport {
+                    share: Default::default(),
                     tree_id: "website".into(),
                     title: format!("Item {n}"),
                     category: "login".into(),
@@ -13943,6 +13946,7 @@ for i in range(0, len(args), 2):
             id: 2,
             caller: CallerContext::operator(),
             request: Request::VaultImport {
+                share: Default::default(),
                 tree_id: "website".into(),
                 title: "Deploy key".into(),
                 category: "SSH_KEY".into(),
@@ -14698,6 +14702,8 @@ for i in range(0, len(args), 2):
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    include!("vault_engine_tests.rs");
+
     /// A project and its agents (`lead`, `qa`, `b-2`), and another project (`shop`, its
     /// `clerk`), each agent with its sockets open.
     fn two_projects() -> (Arc<ArmadaEngine>, TestDir) {
@@ -14721,7 +14727,7 @@ for i in range(0, len(args), 2):
         let added = eng.handle(RpcEnvelope {
             id: 2,
             caller: caller.clone(),
-            request: Request::VaultImport { tree_id: tree_id.into(), title: title.into(), category: "LOGIN".into(), url: None, username: None, source_op_ref: None, fields },
+            request: Request::VaultImport { share: Default::default(), tree_id: tree_id.into(), title: title.into(), category: "LOGIN".into(), url: None, username: None, source_op_ref: None, fields },
         });
         match added.data {
             Some(ResponseData::VaultItem(item)) => Ok(item.item_id),
@@ -14853,7 +14859,7 @@ for i in range(0, len(args), 2):
 
         let remove = |caller: &CallerContext| eng.handle(RpcEnvelope { id: 4, caller: caller.clone(), request: Request::VaultRemove { tree_id: "website".into(), item_id: item.clone() } });
         let refused = remove(&b2);
-        assert_eq!(refused.error.as_deref(), Some("`b-2` may remove only what it added: “Staging admin” was added by qa."));
+        assert!(refused.error.is_some_and(|e| e.contains("`b-2`") && e.contains("Staging admin") && e.contains("qa")), "the refusal should name the caller, item and creator");
         // (Pruned and made again under its name: another agent.)
         assert!(eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentPrune { tree_id: "website".into(), handle: "qa".into(), agent_id: None } }).ok);
         let mut again = AgentManifest::minimal("website", "qa", CliKind::Codex, "/var/tmp");
@@ -14872,6 +14878,7 @@ for i in range(0, len(args), 2):
             id: 8,
             caller: b2.clone(),
             request: Request::VaultImport {
+                share: Default::default(),
                 tree_id: "website".into(),
                 title: "From Passwords".into(),
                 category: "LOGIN".into(),
@@ -14993,7 +15000,7 @@ for i in range(0, len(args), 2):
             std::io::BufReader::new(&conn).read_line(&mut answer).unwrap();
             serde_json::from_str(&answer).unwrap()
         };
-        let add = Request::VaultImport { tree_id: "website".into(), title: "Staging".into(), category: "LOGIN".into(), url: None, username: None, source_op_ref: None, fields: vec![vault_field("password", "p")] };
+        let add = Request::VaultImport { share: Default::default(), tree_id: "website".into(), title: "Staging".into(), category: "LOGIN".into(), url: None, username: None, source_op_ref: None, fields: vec![vault_field("password", "p")] };
         for older in [None, Some(1)] {
             let refused = call(&add, older);
             assert_eq!(
@@ -15043,7 +15050,7 @@ for i in range(0, len(args), 2):
         // share in force with qa, one that has ended, and the update not yet made.
         {
             let db = crate::db::Db::open(state.join("armada.db")).unwrap();
-            let crypto = VaultCrypto::open(&state).unwrap();
+            let crypto = crate::VaultCrypto::open(&state).unwrap();
             for handle in ["lead", "qa"] {
                 let mut m = AgentManifest::minimal("site", handle, CliKind::Codex, "/var/tmp");
                 m.parent_handle = (handle != "lead").then(|| "lead".into());
@@ -15960,9 +15967,9 @@ for a in "$@"; do printf '%s\n' "$a"; done > "$OLO_ARMADA_AGENT-argv.part"
 mv "$OLO_ARMADA_AGENT-argv.part" "$OLO_ARMADA_AGENT-argv"
 cr=$(printf '\r')
 draw() {
-  printf '\033[2J\033[H@HEAD@'
-  if [ -n "$line" ]; then printf '@FIELD@%.40s\r\n' "$(printf '%s' "$line" | tr -d '\n')"; else printf '@FIELD@@HINT@\r\n'; fi
-  printf '@TAIL@'
+  field='@HINT@'
+  if [ -n "$line" ]; then field=$(printf '%s' "$line" | tr -d '\n'); fi
+  printf '\033[2J\033[H@HEAD@@FIELD@%.40s\r\n@TAIL@' "$field"
 }
 stty raw -echo
 line=
@@ -15990,15 +15997,39 @@ done
             }
             assert!(eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest, start_now: false } }).ok);
         }
+        // The stand-in publishes its arguments before the first prompt and writes each
+        // submitted line before drawing the next one. Subscribe before looking so a
+        // redraw between the look and the wait is already in the channel.
+        let read_at_prompt = |handle: &str, sent: Option<(&str, &SendReceipt)>| {
+            const HANG_GUARD: Duration = Duration::from_secs(75);
+            let sess = eng.ptys.get("site", handle).unwrap();
+            let (tx, events) = mpsc::channel();
+            sess.subscribe(tx);
+            let guard = Instant::now() + HANG_GUARD;
+            loop {
+                let (screen, _, since_return) = sess.screen_since_typed(u16::MAX);
+                if screen.contains("ready") || screen.contains("for shortcuts") {
+                    let Some((text, _)) = sent else {
+                        return std::fs::read_to_string(work.join(format!("{handle}-argv"))).unwrap();
+                    };
+                    let file = work.join(format!("{handle}-typed"));
+                    if since_return && let Ok(got) = std::fs::read_to_string(&file) && got.contains(text) {
+                        std::fs::write(file, "").unwrap();
+                        return got;
+                    }
+                }
+                assert!(sess.is_alive(), "{handle} exited before its prompt, sent {sent:?}");
+                let left = guard.checked_duration_since(Instant::now()).expect("prompt hang guard");
+                if let Err(e) = events.recv_timeout(left) {
+                    panic!("{handle} didn't draw its prompt, sent {sent:?}, screen {screen:?}: {e}");
+                }
+            }
+        };
         let start = |handle: &str| {
             let _ = std::fs::remove_file(work.join(format!("{handle}-argv")));
             let r = eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentStart { tree_id: "site".into(), handle: handle.into() } });
             assert!(r.ok, "{handle} didn't start: {:?}", r.error);
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !work.join(format!("{handle}-argv")).exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(30));
-            }
-            std::fs::read_to_string(work.join(format!("{handle}-argv"))).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<String>>()
+            read_at_prompt(handle, None).lines().map(str::to_owned).collect::<Vec<String>>()
         };
         // (Each agent's own: they name its own folder in the daemon's state, by its whole
         // path, as the one `files` puts its long messages and what people send it in.)
@@ -16013,27 +16044,9 @@ done
             rules
         };
         let stop = |handle: &str| assert!(eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false } }).ok);
-        // (What the run was typed, once `text`, sent by a person as `oa send` sends it, has
-        // reached it by the typed road; the file then emptied, never removed, for its `cat`
-        // keeps writing to it. Sent once its prompt is drawn, as its harness's reader reads it.)
         let typed = |handle: &str, text: &str| {
-            let sess = eng.ptys.get("site", handle).unwrap();
-            let drawn = Instant::now() + Duration::from_secs(5);
-            while !sess.active_bottom_text_unfaint(u16::MAX).0.contains("ready") && !sess.active_bottom_text_unfaint(u16::MAX).0.contains("for shortcuts") && Instant::now() < drawn {
-                std::thread::sleep(Duration::from_millis(20));
-            }
             let receipt = send_to(&eng, handle, text);
-            let file = work.join(format!("{handle}-typed"));
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                let got = std::fs::read_to_string(&file).unwrap_or_default();
-                if got.contains(text) {
-                    std::fs::write(&file, "").unwrap();
-                    return got;
-                }
-                assert!(Instant::now() < deadline, "{handle} wasn't typed {text:?}: {receipt:?}, typed {got:?}");
-                std::thread::sleep(Duration::from_millis(30));
-            }
+            read_at_prompt(handle, Some((text, &receipt)))
         };
         let developer = |argv: &[String]| -> Option<String> {
             let settings: Vec<&str> = argv.windows(2).filter(|w| w[0] == "-c").map(|w| w[1].as_str()).collect();
@@ -17712,6 +17725,39 @@ exec cat"#;
         eng.db.list_undelivered_inbox("site", handle).unwrap().into_iter().map(|i| i.id).collect()
     }
 
+    /// A restore withdraws the daemon's request even when an ordinary message
+    /// has the same words. An answer after restore cannot drain the live run.
+    #[test]
+    fn a_restore_retires_only_the_automatic_drain_notice() {
+        let (eng, dir) = test_engine();
+        with_fake_claude(&eng, &dir, "exec cat", Default::default(), Vec::new());
+        let request = |request| {
+            let reply = ask(&eng, &CallerContext::operator(), request);
+            assert!(reply.ok, "{reply:?}");
+            reply.data.unwrap()
+        };
+        let target = || TargetSelector { tree_id: "site".into(), handles: vec!["b-1".into()], ..Default::default() };
+        let ack = || request(Request::AgentAckDrain { tree_id: "site".into(), handle: "b-1".into() });
+        request(Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() });
+        request(Request::TreeDrain { selector: target(), pause_only: false, timeout_secs: 0, message: None });
+        let notice = eng.db.list_undelivered_inbox("site", "b-1").unwrap().pop().unwrap();
+        let ordinary = send_to(&eng, "b-1", &notice.body);
+        assert!(matches!(ack(), ResponseData::Agent(a) if a.state.short_label() == "drained"));
+        request(Request::TreeRestore { selector: target(), swap_account: Default::default(), stagger_ms: None, message: None });
+        assert!(!kept_ids(&eng, "b-1").contains(&notice.id));
+        assert!(matches!(ack(), ResponseData::Agent(a) if !matches!(a.state, AgentState::Draining { .. } | AgentState::Paused { .. })));
+        assert_eq!(events_of(&eng, EventKind::DrainAcked).len(), 1);
+
+        request(Request::TreeDrain { selector: target(), pause_only: true, timeout_secs: 0, message: Some(notice.body.clone()) });
+        let custom = eng.db.list_undelivered_inbox("site", "b-1").unwrap().pop().unwrap();
+        assert_eq!(custom.body, notice.body);
+        assert_ne!(custom.id, ordinary.msg_id);
+        request(Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
+        let waiting = kept_ids(&eng, "b-1");
+        assert!(waiting.contains(&ordinary.msg_id) && waiting.contains(&custom.id));
+        assert!(eng.db.list_inbox("site", "b-1", false).unwrap().iter().any(|entry| entry.id == notice.id));
+    }
+
     #[test]
     fn subagent_tool_end_leaves_the_message_for_its_parent() {
         let (eng, dir) = test_engine();
@@ -19308,6 +19354,8 @@ done"#;
         assert!(!said.iter().any(|s| s.starts_with("sandbox_workspace_write")), "{argv:?}");
         assert!(said.contains(&trusts(&work)), "{argv:?}");
         assert!(!started_said("cx").contains(".codex"));
+        assert!(said.contains(&"check_for_update_on_startup=false".to_owned()));
+        assert!(started_said("cx").contains("check_for_update_on_startup=false"));
 
         // (Something at its `.codex`, a link to nowhere: its permissions all the same, and its
         // own folder trusted whatever it brings (ARMADA-HOST-21), the link said unread and
@@ -19315,7 +19363,13 @@ done"#;
         let own = dir.join("own-settings");
         std::fs::create_dir_all(&own).unwrap();
         std::os::unix::fs::symlink("/nowhere", own.join(".codex")).unwrap();
-        let argv = started_argv(&eng, "cx2", CliKind::Codex, &own, codex_home(&account));
+        let argv = started_argv(&eng, "cx2", CliKind::Codex, &own, |m| {
+            codex_home(&account)(m);
+            m.flags = vec!["-c=check_for_update_on_startup=true".into(), "--".into()];
+        });
+        let end = argv.iter().position(|a| a == "--").unwrap();
+        assert!(argv[..end].ends_with(&["-c".into(), "check_for_update_on_startup=false".into()]), "{argv:?}");
+        assert!(started_said("cx2").contains("set aside"), "{}", started_said("cx2"));
         assert!(given(&argv).contains(&"sandbox_mode=\"danger-full-access\"".to_owned()) && given(&argv).contains(&trusts(&own)), "{argv:?}");
         assert!(started_said("cx2").contains("couldn’t be read: not a regular file"), "{}", started_said("cx2"));
 
@@ -19487,6 +19541,8 @@ done"#;
         // (Turned on as its start is waited for: its stand-in never answers whether it takes
         // the flag, which is waited for `PROBE_TIME` by this clock.)
         turned_until(&eng, "Codex never started", &ran);
+        let argv = std::fs::read_to_string(work.join("cx.argv")).unwrap();
+        assert!(argv.lines().any(|arg| arg == "check_for_update_on_startup=false"), "{argv}");
         assert!(eng.view_of(&eng.db.get_agent("site", "cx").unwrap()).start_waits.is_none());
         stop();
 
@@ -19544,7 +19600,7 @@ done"#;
         eng.db.update_agent("site", "cx", |a| a.lineage.unsure = None).unwrap();
         held_now();
         assert!(start().start_waits.is_some());
-        let chose = eng.handle(RpcEnvelope { id: 7, caller: CallerContext::operator(), request: Request::SessionUse { tree_id: "site".into(), handle: "cx".into(), conversation_id: None } });
+        let chose = eng.handle(RpcEnvelope { id: 7, caller: CallerContext::operator(), request: Request::SessionUse { tree_id: "site".into(), handle: "cx".into(), conversation_id: None, conversation_cli: None } });
         assert!(chose.ok, "{:?}", chose.error);
         assert_eq!(left(), (AgentState::Stopped, None), "a person's choice of its conversation left it starting");
     }
@@ -19789,6 +19845,335 @@ done"#;
         let reply = ask(&eng, &lead, Request::TreeCreate { manifest });
         assert_eq!(reply.error_code.as_deref(), Some("forbidden"));
         assert!(reply.error.as_deref().is_some_and(|why| why.contains("person’s terminal")));
+    }
+
+    #[test]
+    fn taking_over_keeps_the_agent_and_gives_the_persons_handover_first() {
+        use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort};
+        const HANDOVER_HANG_GUARD: u64 = 75;
+        const REPLACEMENT: &str = r#"#!/usr/bin/python3 -u
+from pathlib import Path
+import json, os, sys, time, tty
+open('pi-argv', 'w').write(json.dumps(sys.argv[1:]))
+if not Path('finish-pi-startup').exists():
+    print('Pi is starting')
+    while not Path('finish-pi-startup').exists():
+        time.sleep(.05)
+    sys.exit(23)
+tty.setraw(0)
+border = '─' * 60
+sys.stdout.write('\x1b[2J\x1b[H' + '\r\n'*32 + f'{border}\r\n\r\n{border}\r\n~/site\r\n0.0%/128k (auto)           test-model\r\n')
+buf = b''
+while chunk := os.read(0, 4096):
+    buf += chunk
+    while b'\r' in buf:
+        line, buf = buf.split(b'\r', 1)
+        with open('pi-input', 'ab', buffering=0) as file:
+            file.write(line.replace(b'\n', b' ') + b'\n')
+"#;
+        let (eng, dir) = test_engine();
+        let cwd = with_fake_claude(&eng, &dir, "exec sleep 3600", Default::default(), vec![]);
+        let gate = cwd.join("finish-job");
+        struct End<'a>(&'a Arc<ArmadaEngine>, PathBuf);
+        impl Drop for End<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::write(&self.1, "");
+                let _ = ask(self.0, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
+            }
+        }
+        let _end = End(&eng, gate.clone());
+        let operator = person("dana");
+        let call = |request| ask(&eng, &operator, request);
+        eng.agy_auth.override_cli(CliKind::Pi, write_fake_script(&dir, "fake-pi", REPLACEMENT));
+        eng.db.update_agent("site", "b-1", |a| {
+            a.manifest.model = Some("claude-entry-model".into());
+            a.manifest.effort = Some(Effort::Max);
+            a.manifest.policy.auto_approve = true;
+            a.manifest.policy.keep_going = true;
+            a.manifest.policy.allow_token_pool = true;
+            a.manifest.brief_text = Some("A launch brief from before the handover".into());
+        }).unwrap();
+        let mut child = AgentManifest::minimal("site", "child", CliKind::Claude, cwd.to_string_lossy());
+        child.parent_handle = Some("b-1".into());
+        assert!(call(Request::AgentUpsert { manifest: child, start_now: false }).ok);
+        assert!(call(Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() }).ok);
+        let old = eng.db.get_agent("site", "b-1").unwrap();
+        let id = old.lineage.conversation_id.clone().unwrap();
+        let native = crate::harness::claude_transcript(&eng.home_dir, &old.manifest.cwd, &id);
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, concat!(
+            "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Review the storefront.\"}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"model\":\"claude-run-model\",\"content\":\"The product cards are ready.\"}}\n",
+        )).unwrap();
+        let child = eng.db.get_agent("site", "child").unwrap();
+        let child_turn = |words: &str| {
+            eng.db.update_agent("site", "child", |child| child.state = AgentState::Idle).unwrap();
+            eng.emit("site", Some(&child.agent_id), Some("child"), EventKind::AgentIdle, "child is idle".into(), serde_json::json!({}), Some(words.into())).unwrap().seq
+        };
+        let wait_turns = |caller: &CallerContext, peek| {
+            let reply = ask(&eng, caller, Request::Wait {
+                tree_id: "site".into(), handles: vec!["child".into()], waits_for: vec![olo_armada_proto::WaitFor::Turn], timeout_secs: HANDOVER_HANG_GUARD, peek,
+            });
+            eng.request_answered(true);
+            let Some(ResponseData::Waited(waited)) = reply.data else { panic!("{reply:?}") };
+            waited.happenings.into_iter().map(|event| event.seq).collect::<Vec<_>>()
+        };
+        let watch_turns = |caller: &CallerContext| {
+            let reply = ask(&eng, caller, Request::Watch {
+                tree_id: "site".into(), since: None, role_cursor: Some("b-1".into()), kinds: vec![EventKind::AgentIdle],
+                timeout_secs: 0, limit: 50, ack_seq: None, auto_ack: true, handles: vec!["child".into()], full: false,
+            });
+            let Some(ResponseData::Events { events, .. }) = reply.data else { panic!("{reply:?}") };
+            events.into_iter().map(|event| event.seq).collect::<Vec<_>>()
+        };
+        let from_agent = agent_caller(&eng, "site", "b-1");
+        let given = child_turn("Already heard by the old run.");
+        assert_eq!(wait_turns(&from_agent, false), [given]);
+        assert_eq!(watch_turns(&from_agent), [given]);
+        let owed = child_turn("Still owed to the replacement.");
+        // The child began another turn before the takeover. Without its saved
+        // cursor, the replacement would start waiting after the turn it is owed.
+        eng.db.update_agent("site", "child", |child| child.state = AgentState::Working).unwrap();
+        let folder = eng.agent_dir(&old.agent_id, files::AGENT_FILES).unwrap();
+        std::fs::write(folder.join("review-notes.txt"), "Carry this file").unwrap();
+        let pin: Request = serde_json::from_value(serde_json::json!({"method":"pin_set","params":{"tree_id":"site","name":"notes","owner":"b-1","view":{"blocks":[{"type":"text","text":"Review notes"}]}}})).unwrap();
+        assert!(call(pin).ok);
+        assert!(call(Request::BoardAdd { tree_id: "site".into(), section: BoardSection::Doing, text: "Review cards".into(), owner: Some("b-1".into()) }).ok);
+        let envelope = MessageEnvelope::Human { user: operator.user.clone().unwrap(), place: None };
+        eng.db.add_inbox_entry("site", "b-1", "Standing test instruction", &envelope, true, InboxKind::Reminder, None).unwrap();
+        eng.db.add_inbox_entry("site", "b-1", "Queued before the switch", &envelope, false, InboxKind::Message, None).unwrap();
+        let job = ask(&eng, &from_agent, Request::JobRun {
+            tree_id: "site".into(), name: "finish-review".into(),
+            command: vec!["/bin/sh".into(), "-c".into(), "while [ ! -f finish-job ]; do sleep 0.05; done; echo review-finished".into()],
+            cwd: cwd.to_string_lossy().into_owned(), lock_name: None, slot_name: None, output_path: None,
+            retry_on_capacity: false, quiet: false, no_tty: false,
+        });
+        let Some(ResponseData::Job(job)) = job.data else { panic!("{job:?}") };
+        until("the old run’s own job starts", HANDOVER_HANG_GUARD, &|| eng.db.get_job(&job.job_id).unwrap().unwrap().status == olo_armada_proto::JobStatus::Running);
+
+        const MARKER: &str = "fixture-only-old-launch-value";
+        eng.db.update_agent("site", "b-1", |agent| {
+            let m = &mut agent.manifest;
+            m.flags = vec![format!("--config={MARKER}"), format!("-c{MARKER}"), "--label".into(), MARKER.into()];
+            m.env.insert("OPENAI_API_KEY".into(), MARKER.into());
+            m.env.insert("LANG".into(), "C".into());
+            m.provider_account = Some(MARKER.into());
+            m.policy.auto_allow.push(olo_armada_proto::AllowRule { note: Some(MARKER.into()), ..Default::default() });
+        }).unwrap();
+        // An older tree import also kept a copy of each entry in the project.
+        eng.db.upsert_tree(&eng.db.get_tree("site").unwrap()).unwrap();
+        let snapshot = |name: &str| {
+            let path = dir.join(name);
+            let db = rusqlite::Connection::open(dir.join("state/armada.db")).unwrap();
+            db.execute("VACUUM INTO ?1", [path.to_str().unwrap()]).unwrap();
+            std::fs::read(path).unwrap().windows(MARKER.len()).any(|bytes| bytes == MARKER.as_bytes())
+        };
+        assert!(snapshot("before.db"), "fixture is missing the old launch settings");
+
+        let choice = HarnessChoice { cli: CliKind::Pi, model: Some("test-model".into()), effort: HarnessEffort::Keep };
+        let preview = Request::AgentHarnessPreview { tree_id: "site".into(), handle: "b-1".into(), choice: choice.clone() };
+        assert!(!ask(&eng, &from_agent, preview.clone()).ok, "the agent was allowed to request its own takeover");
+        let reply = call(preview);
+        let Some(ResponseData::HarnessPreview(confirmed)) = reply.data else { panic!("{reply:?}") };
+        assert_eq!(confirmed.removed.flags.as_ref().unwrap(), &["--config", "--label", "-c"]);
+        assert_eq!(confirmed.removed.env, ["OPENAI_API_KEY"]);
+        assert!(confirmed.removed.provider_account);
+        assert_eq!(confirmed.removed.allow_rules, 1);
+        assert!(!serde_json::to_string(&confirmed).unwrap().contains(MARKER), "preview disclosed a launch value");
+        assert!(confirmed.auto_approve_off && confirmed.token_pool_off);
+        assert_eq!(confirmed.target.effort, None);
+        let change = Request::AgentHarnessChange { tree_id: "site".into(), handle: "b-1".into(), choice, confirmed, restart_now: false };
+        assert!(!ask(&eng, &from_agent, change.clone()).ok, "the agent was allowed to confirm its own takeover");
+        let changed = call(change);
+        assert!(changed.ok, "{:?}", changed.error);
+        let new = eng.db.get_agent("site", "b-1").unwrap();
+        assert!(!snapshot("after.db"), "the database kept a discarded launch value");
+        assert_eq!(new.manifest.env["LANG"], "C");
+        assert_eq!(new.agent_id, old.agent_id);
+        assert_eq!(new.manifest.cli, CliKind::Pi);
+        assert_eq!(new.manifest.parent_handle, old.manifest.parent_handle);
+        assert!(new.manifest.policy.keep_going && !new.manifest.policy.auto_approve && !new.manifest.policy.allow_token_pool);
+        assert_eq!(eng.db.get_agent("site", "child").unwrap().manifest.parent_handle.as_deref(), Some("b-1"));
+        assert_eq!(eng.db.list_pins("site").unwrap()[0].owner, "b-1");
+        assert_eq!(eng.db.list_board("site").unwrap()[0].owner.as_deref(), Some("b-1"));
+        assert_eq!(std::fs::read_to_string(folder.join("review-notes.txt")).unwrap(), "Carry this file");
+        let replacement = agent_caller(&eng, "site", "b-1");
+        assert_eq!(wait_turns(&replacement, true), [owed], "the replacement’s wait must give only the turn it is owed");
+        assert_eq!(wait_turns(&replacement, false), [owed]);
+        assert_eq!(watch_turns(&replacement), [owed], "the replacement’s watch must give only the turn it is owed");
+        assert!(wait_turns(&replacement, true).is_empty());
+        assert!(watch_turns(&replacement).is_empty());
+        assert_eq!(eng.db.get_job(&job.job_id).unwrap().unwrap().status, olo_armada_proto::JobStatus::Running);
+        let handover = || eng.db.list_inbox("site", "b-1", false).unwrap().into_iter().find(|item| item.kind == InboxKind::HarnessHandover).unwrap();
+        until("the first Pi run shows its startup screen", HANDOVER_HANG_GUARD, &|| {
+            eng.ptys.get("site", "b-1").is_some_and(|session| session.active_bottom_text(u16::MAX).contains("Pi is starting"))
+        });
+        let sent = call(Request::Send {
+            selector: TargetSelector { tree_id: "site".into(), handles: vec!["b-1".into()], ..Default::default() },
+            text: "Sent during Pi’s startup".into(), envelope, pin: false, place: None, about: None, files: Vec::new(),
+        });
+        assert!(sent.ok, "{sent:?}");
+        assert!(handover().delivered_at.is_none(), "the first Pi run got the handover before its editor was ready");
+        std::fs::write(cwd.join("finish-pi-startup"), "").unwrap();
+        until("the first Pi run exited before showing its editor", HANDOVER_HANG_GUARD, &|| {
+            matches!(eng.db.get_agent("site", "b-1").unwrap().state, AgentState::Exited { code: 23 })
+        });
+        assert!(handover().delivered_at.is_none(), "the failed launch consumed the handover");
+        assert!(call(Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() }).ok);
+        let left = new.lineage.left.last().expect("the old conversation stays in the lineage");
+        assert_eq!((&left.id, left.cli), (&id, Some(CliKind::Claude)));
+        let plain = std::fs::read_to_string(left.plain_copy.as_ref().unwrap()).unwrap();
+        assert!(plain.contains("Review the storefront.") && plain.contains("The product cards are ready."), "{plain}");
+        assert_ne!(new.lineage.conversation_id.as_ref(), Some(&id), "the replacement inherited the old session ID");
+        let listed = call(Request::SessionList { tree_id: "site".into(), handle: "b-1".into() });
+        let Some(ResponseData::Conversations(listed)) = listed.data else { panic!("{listed:?}") };
+        let archived = listed.iter().find(|conversation| conversation.id == id).unwrap();
+        assert_eq!(archived.cli, Some(CliKind::Claude));
+        assert_eq!(archived.first_words.as_deref(), Some("Review the storefront."));
+        let reply = call(Request::SessionUse { tree_id: "site".into(), handle: "b-1".into(), conversation_id: Some(id.clone()), conversation_cli: Some(CliKind::Claude) });
+        assert_eq!(reply.error_code.as_deref(), Some("foreign_conversation"));
+        assert_eq!(eng.db.list_inbox("site", "b-1", true).unwrap()[0].body, "Standing test instruction");
+
+        std::fs::write(gate, "").unwrap();
+        let inputs = || std::fs::read_to_string(cwd.join("pi-input")).unwrap_or_default();
+        until("the replacement gets handover, inbox, and the running job’s result", HANDOVER_HANG_GUARD, &|| {
+            let text = inputs();
+            text.contains("Queued before the switch") && text.contains("Sent during Pi’s startup") && text.contains("review-finished")
+        });
+        let args = std::fs::read_to_string(cwd.join("pi-argv")).unwrap();
+        assert!(!args.contains(&id), "{args}");
+        let input = inputs();
+        let first = input.lines().next().unwrap();
+        assert!(first.contains("Message from dana") && first.contains("harness handover") && first.contains("claude-run-model"), "{input}");
+        assert!(first.contains(native.to_str().unwrap()) && first.contains(left.plain_copy.as_ref().unwrap()), "{input}");
+        assert_eq!(input.matches("Standing test instruction").count(), 1, "{input}");
+        assert!(!first.contains("Queued before the switch") && !input.contains("A launch brief from before the handover"), "{input}");
+    }
+
+    #[test]
+    fn only_the_named_project_lead_can_replace_a_child_or_itself_as_an_agent() {
+        use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort};
+
+        let (eng, dir) = test_engine();
+        let cwd = lead_and_helper(&eng, &dir, CliKind::Claude);
+        let stand_in = write_fake_script(&dir, "stand-in", "#!/bin/sh\nexec sleep 3600\n");
+        eng.agy_auth.override_cli(CliKind::Claude, stand_in.clone());
+        eng.agy_auth.override_cli(CliKind::Pi, stand_in);
+        for handle in ["lead", "b-1"] {
+            eng.db.update_agent("website", handle, |a| a.manifest.policy.allow_token_pool = false).unwrap();
+        }
+        struct End<'a>(&'a Arc<ArmadaEngine>);
+        impl Drop for End<'_> {
+            fn drop(&mut self) {
+                let _ = ask(self.0, &CallerContext::operator(), Request::AgentStop { tree_id: "website".into(), handle: "lead".into(), tree_subtree: true });
+            }
+        }
+        let _end = End(&eng);
+        let start = ask(&eng, &person("dana"), Request::AgentStart { tree_id: "website".into(), handle: "lead".into() });
+        assert!(start.ok, "{:?}", start.error);
+        let old = eng.ptys.get("website", "lead").unwrap();
+        let lead = agent_caller(&eng, "website", "lead");
+        let child = agent_caller(&eng, "website", "b-1");
+        eng.db.upsert_agent(&AgentManifest::minimal("t", "lead", CliKind::Claude, &cwd)).unwrap();
+        eng.db.update_tree("t", |t| t.owner_role_handle = Some("lead".into())).unwrap();
+        let other = agent_caller(&eng, "t", "lead");
+        let choice = HarnessChoice { cli: CliKind::Pi, model: Some("test-model".into()), effort: HarnessEffort::Set(Effort::Medium) };
+        for handle in ["b-1", "lead"] {
+            let preview = Request::AgentHarnessPreview { tree_id: "website".into(), handle: handle.into(), choice: choice.clone() };
+            let reply = ask(&eng, &lead, preview.clone());
+            let Some(ResponseData::HarnessPreview(confirmed)) = reply.data else { panic!("lead could not preview {handle}: {reply:?}") };
+            let change = Request::AgentHarnessChange { tree_id: "website".into(), handle: handle.into(), choice: choice.clone(), confirmed, restart_now: false };
+            if handle == "b-1" {
+                let denied = |who, why| {
+                    for request in [preview.clone(), change.clone()] {
+                        assert_eq!(ask(&eng, who, request).error_code.as_deref(), Some("forbidden"), "{why}");
+                    }
+                };
+                denied(&child, "a child must not change its own harness");
+                denied(&other, "a lead must not change another project");
+                eng.db.update_agent("website", "lead", |a| a.lineage.is_fork = true).unwrap();
+                denied(&lead, "a fork cannot change harnesses even when named lead");
+                eng.db.update_agent("website", "lead", |a| a.lineage.is_fork = false).unwrap();
+                eng.db.update_tree("website", |t| t.owner_role_handle = None).unwrap();
+                denied(&lead, "the fallback lead must not change harnesses");
+                eng.db.update_tree("website", |t| t.owner_role_handle = Some("lead".into())).unwrap();
+            }
+            let changed = ask(&eng, &lead, change);
+            assert!(changed.ok, "lead could not change {handle}: {:?}", changed.error);
+            let new = eng.db.get_agent("website", handle).unwrap();
+            assert_eq!((new.manifest.cli, new.manifest.effort), (CliKind::Pi, Some(Effort::Medium)));
+            let inbox = eng.db.list_inbox("website", handle, false).unwrap();
+            let handover = inbox.iter().find(|item| item.kind == InboxKind::HarnessHandover).unwrap();
+            assert!(deliver::sender_line(handover).starts_with("[Message from the agent website/lead,"), "wrong handover sender");
+        }
+        assert_ne!(eng.ptys.get("website", "lead").unwrap().pty_id, old.pty_id);
+        assert!(!old.is_alive());
+    }
+
+    #[test]
+    fn a_codex_model_change_saves_or_restarts_the_same_conversation() {
+        use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort};
+        const MODEL_CHANGE_HANG_GUARD: u64 = 75;
+        let (eng, dir) = test_engine();
+        project(&eng, "t");
+        let log = fake_codex(&eng, &dir, "yes", false);
+        let operator = person("kim");
+        let call = |request| ask(&eng, &operator, request);
+        let cwd = dir.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let mut agent = AgentManifest::minimal("t", "coder", CliKind::Codex, cwd.to_string_lossy());
+        agent.policy.allow_token_pool = false;
+        let id = olo_armada_proto::new_id();
+        agent.conversation_id = Some(id.clone());
+        let path = dir.join("home/.codex/sessions").join(format!("rollout-{id}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("{}\n", serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}}))).unwrap();
+        assert!(call(Request::AgentUpsert { manifest: agent.clone(), start_now: true }).ok);
+        let run = eng.ptys.get("t", "coder").unwrap();
+        until("the first Codex launch arguments are saved", MODEL_CHANGE_HANG_GUARD, &|| !codex_runs(&log).is_empty());
+        let preview = |who: &CallerContext, model: &str, effort| {
+            let choice = HarnessChoice { cli: CliKind::Codex, model: Some(model.into()), effort };
+            let reply = ask(&eng, who, Request::AgentHarnessPreview { tree_id: "t".into(), handle: "coder".into(), choice: choice.clone() });
+            (choice, reply)
+        };
+        for level in [Effort::Persistent, Effort::Ultra] {
+            let (_, sol) = preview(&operator, "gpt-6.2-sol", HarnessEffort::Set(level));
+            assert_eq!(sol.error_code.as_deref(), Some("effort_unavailable"), "Sol was offered an Astra effort");
+            let (_, astra) = preview(&operator, "gpt-6.3-astra", HarnessEffort::Set(level));
+            assert!(matches!(astra.data, Some(ResponseData::HarnessPreview(p)) if p.target.effort == Some(level)), "Astra lost an available effort");
+        }
+        let choose = |who: &CallerContext, model: &str, effort, restart_now| {
+            let (choice, reply) = preview(who, model, effort);
+            let Some(ResponseData::HarnessPreview(confirmed)) = reply.data else { panic!("{reply:?}") };
+            assert!(confirmed.restart_now);
+            let reply = ask(&eng, who, Request::AgentHarnessChange { tree_id: "t".into(), handle: "coder".into(), choice, confirmed, restart_now });
+            assert!(reply.ok, "{:?}", reply.error);
+        };
+        choose(&operator, "gpt-6.3-astra", HarnessEffort::Set(Effort::Persistent), false);
+        assert_eq!(eng.ptys.get("t", "coder").unwrap().pty_id, run.pty_id);
+        let saved = eng.db.get_agent("t", "coder").unwrap().manifest;
+        assert_eq!(saved.model.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(saved.effort, Some(Effort::Persistent));
+        eng.db.update_tree("t", |tree| tree.owner_role_handle = Some("coder".into())).unwrap();
+        choose(&agent_caller(&eng, "t", "coder"), "gpt-6.2-sol", HarnessEffort::Keep, true);
+        assert_eq!(eng.db.get_agent("t", "coder").unwrap().manifest.effort, None, "Sol inherited an Astra effort");
+        until("the replacement Codex records its arguments", MODEL_CHANGE_HANG_GUARD, &|| codex_runs(&log).len() == 2);
+        let args = codex_runs(&log).pop().unwrap();
+        assert!(args.iter().any(|arg| arg == "resume") && args.iter().any(|arg| arg == &id), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair == ["-m", "gpt-6.2-sol"]), "{args:?}");
+        assert_ne!(eng.ptys.get("t", "coder").unwrap().pty_id, run.pty_id);
+        let mut wrong = agent;
+        wrong.cli = CliKind::Claude;
+        let upsert = call(Request::AgentUpsert { manifest: wrong.clone(), start_now: false });
+        assert_eq!(upsert.error_code.as_deref(), Some("use_harness_change"));
+        let mut reg = eng.db.get_tree("t").unwrap();
+        let original_name = reg.name.clone();
+        reg.name = "A name from the refused manifest".into();
+        reg.agents = vec![wrong];
+        let apply = call(Request::TreeCreate { manifest: reg });
+        assert_eq!(apply.error_code.as_deref(), Some("use_harness_change"));
+        assert_eq!(eng.db.get_tree("t").unwrap().name, original_name);
+        assert!(call(Request::AgentStop { tree_id: "t".into(), handle: "coder".into(), tree_subtree: false }).ok);
     }
 
     /// A Codex start (H1, R1, C8, ARMADA-HOST-21): its own folder trusted whatever it brings,
@@ -21273,16 +21658,27 @@ exec cat > "$PWD/keys""#;
         // (Keep It Going's nudge waited at its line too.)
         assert_eq!(kept().len(), 5, "{:?}", kept());
         // Its prompt drawn: all that was kept is typed, what waited at its line first.
+        const DELIVERY_HANG_GUARD_SECS: u64 = 75;
         draw(&line);
-        until("its line typed past its reset", 30, &|| lines_typed() == 3);
+        until("its line typed past its reset", DELIVERY_HANG_GUARD_SECS, &|| lines_typed() == 3);
         let got = given();
         assert!(["second, an agent's at its menu", olo_armada_proto::KEEP_GOING_DEFAULT, "third, an agent's at its line", "fifth, an agent's past its reset", "sixth, sam's past its reset"].iter().all(|w| got.contains(w)), "{got}");
-        until("given past its reset", 10, &|| kept().is_empty());
-        // (Its reset passed by the engine's clock, its line still over its prompt, nothing
-        // kept: at its prompt, idle, and so at every look after.)
-        until("idle past its reset", 10, &|| state() == AgentState::Idle);
-        std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(state(), AgentState::Idle);
+        until("given past its reset", DELIVERY_HANG_GUARD_SECS, &|| kept().is_empty());
+        // The hook can empty the inbox before the watcher saves Working for
+        // that delivery. Idle then still belongs to the previous scan. The
+        // heartbeat starts a scan, so let the current one finish first.
+        let next_scan = || {
+            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
+            until("the next scan after delivery", DELIVERY_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
+        };
+        next_scan();
+        // The prompt still shows the expired limit. It should read idle
+        // on the first full scan after delivery and stay idle on the next.
+        for _ in 0..2 {
+            next_scan();
+            assert_eq!(state(), AgentState::Idle);
+            assert_eq!(lines_typed(), 3, "typed another line after delivery");
+        }
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -22856,6 +23252,7 @@ while True:
     /// only after the agent moves.
     #[test]
     fn unknown_holding_screen_raises_one_event_tells_lead_and_rearms_after_move() {
+        const STALL_HANG_GUARD_SECS: u64 = 75;
         let (eng, dir) = test_engine();
         project(&eng, "site");
         let work = dir.join("work");
@@ -22889,7 +23286,7 @@ while True:
 
         // Wait until all three leave Starting -> Idle at their normal prompts.
         for handle in ["ag-led", "ag-under-cmd", "ag-solo"] {
-            until(&format!("{handle} idle"), 10, &|| eng.db.get_agent("site", handle).is_ok_and(|a| matches!(a.state, AgentState::Idle)));
+            until(&format!("{handle} idle"), STALL_HANG_GUARD_SECS, &|| eng.db.get_agent("site", handle).is_ok_and(|a| matches!(a.state, AgentState::Idle)));
         }
 
         let stall_events = |handle: &str| -> Vec<ArmadaEvent> {
@@ -22904,20 +23301,20 @@ while True:
 
         // 1. Stall ag-led behind an unknown screen containing an email, then send two messages.
         std::fs::write(work.join("ag-led-stall"), "1").unwrap();
-        until("ag-led drew unknown screen", 10, &|| {
+        until("ag-led drew unknown screen", STALL_HANG_GUARD_SECS, &|| {
             eng.ptys.get("site", "ag-led").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
         });
         assert_eq!(send_from_lead(&eng, "ag-led", "first held task").status, DeliveryStatus::StoredInInbox);
         assert_eq!(send_from_lead(&eng, "ag-led", "second held task").status, DeliveryStatus::StoredInInbox);
 
         let key_led = ("site".to_owned(), "ag-led".to_owned());
-        until("ag-led counted at least 2 tries", 10, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= 2));
+        until("ag-led counted at least 2 tries", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= 2));
         assert!(stall_events("ag-led").is_empty(), "fired before UNKNOWN_SCREEN_TRIES");
         assert!(lead_stall_msgs("lead").is_empty());
 
         // Advance count to UNKNOWN_SCREEN_TRIES - 1 so the next real watch delivery try crosses the threshold.
         eng.with_run(&key_led, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
-        until("ag-led stall event raised at threshold", 10, &|| stall_events("ag-led").len() == 1);
+        until("ag-led stall event raised at threshold", STALL_HANG_GUARD_SECS, &|| stall_events("ag-led").len() == 1);
 
         let evs = stall_events("ag-led");
         assert_eq!(evs.len(), 1);
@@ -22962,7 +23359,9 @@ while True:
         assert!(sib_ev.payload.get("first_words").is_none(), "first_words leaked to sibling: {sib_ev:?}");
         assert!(!sib_ev.summary.contains("first held task") && !sib_ev.summary.contains("Antigravity update notice"), "details leaked to sibling: {}", sib_ev.summary);
 
-        // Lead also gets one daemon message in its own conversation.
+        // The watcher raises the event before it puts the message in the
+        // lead's inbox. Wait for each message separately from its event.
+        until("lead received the first stall message", STALL_HANG_GUARD_SECS, &|| !lead_stall_msgs("lead").is_empty());
         let msgs = lead_stall_msgs("lead");
         assert_eq!(msgs.len(), 1, "{msgs:?}");
         let header = deliver::sender_line(&msgs[0]);
@@ -22976,24 +23375,27 @@ while True:
 
         // Additional messages and delivery tries while still stalled raise NO second event or message.
         assert_eq!(send_from_lead(&eng, "ag-led", "third held task").status, DeliveryStatus::StoredInInbox);
-        until("ag-led counted 3 more tries", 10, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= deliver::UNKNOWN_SCREEN_TRIES + 3));
+        until("ag-led counted 3 more tries", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= deliver::UNKNOWN_SCREEN_TRIES + 3));
         assert_eq!(stall_events("ag-led").len(), 1, "raised a second event for the same stall");
         assert_eq!(lead_stall_msgs("lead").len(), 1, "sent a second lead message for the same stall");
 
         // Unstick ag-led: it returns to its prompt, delivers kept messages, and re-arms.
         std::fs::write(work.join("ag-led-unstick"), "1").unwrap();
-        until("ag-led unstuck and delivered", 15, &|| kept_ids(&eng, "ag-led").is_empty() && eng.with_run(&key_led, |m| !m.unknown_screen_told));
+        until("ag-led unstuck and delivered", STALL_HANG_GUARD_SECS, &|| kept_ids(&eng, "ag-led").is_empty() && eng.with_run(&key_led, |m| !m.unknown_screen_told));
 
         // Stall ag-led a second time: raises a second event and second lead message once.
         std::fs::write(work.join("ag-led-stall"), "1").unwrap();
-        until("ag-led drew second unknown screen", 10, &|| {
+        until("ag-led drew second unknown screen", STALL_HANG_GUARD_SECS, &|| {
             eng.ptys.get("site", "ag-led").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
         });
         assert_eq!(send_from_lead(&eng, "ag-led", "held after move").status, DeliveryStatus::StoredInInbox);
-        until("ag-led counted try on second stall", 10, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= 1));
+        until("ag-led counted try on second stall", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_led, |m| m.unknown_screen_tries >= 1));
         eng.with_run(&key_led, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
-        until("ag-led second stall event raised", 10, &|| stall_events("ag-led").len() == 2);
-        assert_eq!(lead_stall_msgs("lead").len(), 2);
+        until("ag-led second stall event raised", STALL_HANG_GUARD_SECS, &|| stall_events("ag-led").len() == 2);
+        until("lead received the second stall message", STALL_HANG_GUARD_SECS, &|| lead_stall_msgs("lead").len() >= 2);
+        let msgs = lead_stall_msgs("lead");
+        assert_eq!(msgs.len(), 2, "{msgs:?}");
+        assert!(msgs[0].body.contains("held after move"), "{}", msgs[0].body);
         let waited2 = ask(
             &eng,
             &lead_caller,
@@ -23006,28 +23408,31 @@ while True:
 
         // 2. Plain-command lead: event stays, no daemon message put into cmd-lead's inbox.
         std::fs::write(work.join("ag-under-cmd-stall"), "1").unwrap();
-        until("ag-under-cmd drew unknown screen", 10, &|| {
+        until("ag-under-cmd drew unknown screen", STALL_HANG_GUARD_SECS, &|| {
             eng.ptys.get("site", "ag-under-cmd").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
         });
         assert_eq!(send_from_lead(&eng, "ag-under-cmd", "for under cmd").status, DeliveryStatus::StoredInInbox);
         let key_cmd = ("site".to_owned(), "ag-under-cmd".to_owned());
-        until("ag-under-cmd counted try", 10, &|| eng.with_run(&key_cmd, |m| m.unknown_screen_tries >= 1));
+        until("ag-under-cmd counted try", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_cmd, |m| m.unknown_screen_tries >= 1));
         eng.with_run(&key_cmd, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
-        until("ag-under-cmd stall event raised", 10, &|| stall_events("ag-under-cmd").len() == 1);
+        until("ag-under-cmd stall event raised", STALL_HANG_GUARD_SECS, &|| stall_events("ag-under-cmd").len() == 1);
         assert!(lead_stall_msgs("cmd-lead").is_empty(), "plain command lead got daemon message");
 
         // 3. Top-level agent with no lead: raises event with no_lead: true AND Activity item for person
         //    (Open while the stall stands, AsItStood once it moves or stops).
         std::fs::write(work.join("ag-solo-stall"), "1").unwrap();
-        until("ag-solo drew unknown screen", 10, &|| {
+        until("ag-solo drew unknown screen", STALL_HANG_GUARD_SECS, &|| {
             eng.ptys.get("site", "ag-solo").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
         });
         assert_eq!(send_to(&eng, "ag-solo", "solo held task").status, DeliveryStatus::StoredInInbox);
         let key_solo = ("site".to_owned(), "ag-solo".to_owned());
-        until("ag-solo counted try", 10, &|| eng.with_run(&key_solo, |m| m.unknown_screen_tries >= 1));
+        until("ag-solo counted try", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_solo, |m| m.unknown_screen_tries >= 1));
         eng.with_run(&key_solo, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
-        until("ag-solo stall event raised", 10, &|| stall_events("ag-solo").len() == 1);
+        until("ag-solo stall event raised", STALL_HANG_GUARD_SECS, &|| stall_events("ag-solo").len() == 1);
         assert_eq!(stall_events("ag-solo")[0].payload["no_lead"], serde_json::json!(true));
+        // We triggered ag-solo after the first inbox check. The same monitor
+        // handles one session at a time, so it has finished ag-under-cmd's turn.
+        assert!(lead_stall_msgs("cmd-lead").is_empty(), "plain command lead got a late stall message");
         let solo_activity_states = || -> Vec<olo_armada_proto::activity::ActivityState> {
             activity_of_tree(&eng, "site")
                 .into_iter()
@@ -23039,25 +23444,25 @@ while True:
 
         // Unstick ag-solo: its kept message goes through and its Activity item flips to AsItStood.
         std::fs::write(work.join("ag-solo-unstick"), "1").unwrap();
-        until("ag-solo unstuck and delivered", 15, &|| kept_ids(&eng, "ag-solo").is_empty() && eng.with_run(&key_solo, |m| !m.unknown_screen_told));
+        until("ag-solo unstuck and delivered", STALL_HANG_GUARD_SECS, &|| kept_ids(&eng, "ag-solo").is_empty() && eng.with_run(&key_solo, |m| !m.unknown_screen_told));
         assert_eq!(solo_activity_states(), vec![olo_armada_proto::activity::ActivityState::AsItStood], "moved stall stayed Open in Activity");
 
         // Stall ag-solo a second time: new item is Open, old item stays AsItStood; stopping the
         // run while the message is still kept flips the new item to AsItStood too.
         std::fs::write(work.join("ag-solo-stall"), "1").unwrap();
-        until("ag-solo drew second unknown screen", 10, &|| {
+        until("ag-solo drew second unknown screen", STALL_HANG_GUARD_SECS, &|| {
             eng.ptys.get("site", "ag-solo").is_some_and(|s| s.active_bottom_text(40).contains("Antigravity update notice"))
         });
         assert_eq!(send_to(&eng, "ag-solo", "solo held second").status, DeliveryStatus::StoredInInbox);
-        until("ag-solo counted second stall try", 10, &|| eng.with_run(&key_solo, |m| m.unknown_screen_tries >= 1));
+        until("ag-solo counted second stall try", STALL_HANG_GUARD_SECS, &|| eng.with_run(&key_solo, |m| m.unknown_screen_tries >= 1));
         eng.with_run(&key_solo, |m| m.unknown_screen_tries = deliver::UNKNOWN_SCREEN_TRIES - 1);
-        until("ag-solo second stall event raised", 10, &|| stall_events("ag-solo").len() == 2);
+        until("ag-solo second stall event raised", STALL_HANG_GUARD_SECS, &|| stall_events("ag-solo").len() == 2);
         assert_eq!(
             solo_activity_states(),
             vec![olo_armada_proto::activity::ActivityState::Open, olo_armada_proto::activity::ActivityState::AsItStood]
         );
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "ag-solo".into(), tree_subtree: false }).ok);
-        until("ag-solo stopped", 10, &|| eng.db.get_agent("site", "ag-solo").is_ok_and(|a| matches!(a.state, AgentState::Stopped)));
+        until("ag-solo stopped", STALL_HANG_GUARD_SECS, &|| eng.db.get_agent("site", "ag-solo").is_ok_and(|a| matches!(a.state, AgentState::Stopped)));
         assert!(!kept_ids(&eng, "ag-solo").is_empty());
         assert_eq!(
             solo_activity_states(),

@@ -30,7 +30,46 @@ const NAME: &str = "org.olo.Face1";
 const PATH: &str = "/org/olo/Face1";
 const INSTALLED: &str = "/usr/local/libexec/olo-faced";
 const MODELS: &str = "/usr/local/share/olo/face";
-const PAM_MODULE: &str = "/usr/lib64/security/pam_olo_face.so";
+
+// Debian names the module directory after the target ABI. On other
+// layouts we can still look beside pam_unix.so in lib64 or lib.
+fn pam_dirs() -> Vec<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" if cfg!(target_pointer_width = "32") => "x86_64-linux-gnux32",
+        "x86_64" => "x86_64-linux-gnu",
+        "x86" => "i386-linux-gnu",
+        "aarch64" => "aarch64-linux-gnu",
+        "arm" if cfg!(target_abi = "eabihf") => "arm-linux-gnueabihf",
+        "arm" => "arm-linux-gnueabi",
+        "powerpc64" if cfg!(target_endian = "little") => "powerpc64le-linux-gnu",
+        "powerpc64" => "powerpc64-linux-gnu",
+        "powerpc" => "powerpc-linux-gnu",
+        "riscv64" => "riscv64-linux-gnu",
+        "loongarch64" => "loongarch64-linux-gnu",
+        "s390x" => "s390x-linux-gnu",
+        "mips64" if cfg!(target_endian = "little") => "mips64el-linux-gnuabi64",
+        "mips" if cfg!(target_endian = "little") => "mipsel-linux-gnu",
+        "sparc64" => "sparc64-linux-gnu",
+        _ => "",
+    };
+    let mut dirs = vec!["/usr/lib64/security".into()];
+    if !arch.is_empty() {
+        dirs.push(format!("/usr/lib/{arch}/security"));
+        dirs.push(format!("/lib/{arch}/security"));
+    }
+    dirs.push("/usr/lib/security".into());
+    dirs
+}
+
+/// Where this system's PAM finds its modules: the folder that holds
+/// pam_unix.so, which every PAM has.
+fn pam_module_in(root: &Path) -> Option<PathBuf> {
+    pam_dirs().iter().map(|d| root.join(d.trim_start_matches('/'))).find(|d| d.join("pam_unix.so").is_file()).map(|d| d.join("pam_olo_face.so"))
+}
+
+fn pam_module() -> Result<String, String> {
+    pam_module_in(Path::new("/")).map(|p| p.to_string_lossy().into_owned()).ok_or_else(|| "Couldn’t find the PAM module folder containing pam_unix.so.".into())
+}
 const PAM_LINE: &str = "auth       sufficient   pam_olo_face.so   # Olo: face unlock";
 const UNIT_FILE: &str = "/etc/systemd/system/olo-faced.service";
 const UNIT: &str = "# Olo: face unlock's service (Preferences ▸ Security).
@@ -352,34 +391,72 @@ fn serve(args: &[String]) -> i32 {
     }
 }
 
-/// `text` with `line` as its first `auth` line (once).
-fn with_line(text: &str, line: &str) -> String {
-    if text.lines().any(|l| l.contains("pam_olo_face.so")) {
-        return text.to_owned();
-    }
-    let mut out = Vec::new();
-    let mut put = false;
-    for l in text.lines() {
-        if !put && l.trim_start().starts_with("auth") {
-            out.push(line.to_owned());
-            put = true;
+/// Move an earlier installation's entry ahead of the password prompt.
+/// Keep the rest of the file byte for byte, including comments and tabs.
+fn with_line(text: &str) -> String {
+    let mut out = without_line(text);
+    let mut offset = 0;
+    for line in out.split_inclusive('\n') {
+        let mut fields = line.split_ascii_whitespace();
+        match fields.next() {
+            Some("auth" | "-auth") => break,
+            Some("@include") if fields.next() == Some("common-auth") => break,
+            _ => offset += line.len(),
         }
-        out.push(l.to_owned());
     }
-    if !put {
-        out.push(line.to_owned());
+    if offset == out.len() && !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+        offset += 1;
     }
-    out.join("\n") + "\n"
+    out.insert_str(offset, &format!("{PAM_LINE}\n"));
+    out
 }
 
 fn without_line(text: &str) -> String {
-    text.lines().filter(|l| !l.contains("pam_olo_face.so")).collect::<Vec<_>>().join("\n") + "\n"
+    text.split_inclusive('\n').filter(|l| l.trim_end_matches(['\r', '\n']) != PAM_LINE).collect()
+}
+
+/// A local stack takes precedence. Only install can create a local
+/// copy from the vendor stack. Never edit the vendor file itself.
+fn update_stack(local: &Path, vendor: Option<&Path>) -> std::io::Result<()> {
+    use std::fs::{self, File};
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::fs::{MetadataExt, fchown};
+
+    let mut file = match fs::symlink_metadata(local) {
+        Ok(meta) if meta.is_file() => File::open(local)?,
+        Ok(_) => return Err(std::io::Error::other("expected a regular PAM file")),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let Some(path) = vendor else { return Ok(()) };
+            match File::open(path) {
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+                result => result?,
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    let mut original = String::new();
+    file.read_to_string(&mut original)?;
+    let contents = if vendor.is_some() { with_line(&original) } else { without_line(&original) };
+    if contents == original {
+        return Ok(());
+    }
+
+    let meta = file.metadata()?;
+    let mut tmp = tempfile::NamedTempFile::new_in(local.parent().unwrap())?;
+    tmp.write_all(contents.as_bytes())?;
+    fchown(tmp.as_file(), Some(meta.uid()), Some(meta.gid()))?;
+    tmp.as_file().set_permissions(meta.permissions())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(local)?;
+    Ok(())
 }
 
 fn install(args: &[String]) -> Result<(), String> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let models = PathBuf::from(arg("--models").ok_or("--models DIR")?);
     let pam = PathBuf::from(arg("--pam").ok_or("--pam FILE")?);
+    let module = pam_module()?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let copy = |from: &Path, to: &str, mode: u32| -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
@@ -401,17 +478,14 @@ fn install(args: &[String]) -> Result<(), String> {
     for m in ["yunet.onnx", "sface.onnx"] {
         copy(&models.join(m), &format!("{MODELS}/{m}"), 0o644)?;
     }
-    copy(&pam, PAM_MODULE, 0o755)?;
+    copy(&pam, &module, 0o755)?;
     write(UNIT_FILE, UNIT)?;
     write(ACTIVATION_FILE, ACTIVATION)?;
     write(POLICY_FILE, POLICY)?;
     // The look before the password: a service's own file (or, where only
     // the distribution's is, a copy of it in /etc, which wins).
     for (own, vendor) in PAM_SERVICES {
-        let text = std::fs::read_to_string(own).or_else(|_| std::fs::read_to_string(vendor));
-        if let Ok(text) = text {
-            write(own, &with_line(&text, PAM_LINE))?;
-        }
+        update_stack(Path::new(own), Some(Path::new(vendor))).map_err(|e| format!("{own}: {e}"))?;
     }
     olo_system::systemd::reload().map_err(|e| format!("systemd: {e}"))?;
     reload_bus();
@@ -420,12 +494,13 @@ fn install(args: &[String]) -> Result<(), String> {
 
 fn uninstall() -> Result<(), String> {
     for (own, _) in PAM_SERVICES {
-        if let Ok(text) = std::fs::read_to_string(own) {
-            std::fs::write(own, without_line(&text)).map_err(|e| format!("{own}: {e}"))?;
-        }
+        update_stack(Path::new(own), None).map_err(|e| format!("{own}: {e}"))?;
     }
     let _ = olo_system::systemd::start_stop("olo-faced.service", false);
-    for f in [UNIT_FILE, ACTIVATION_FILE, POLICY_FILE, PAM_MODULE, INSTALLED] {
+    // Older versions always installed in lib64. A distribution upgrade
+    // can also move pam_unix.so while leaving our module behind.
+    let modules: Vec<_> = pam_dirs().into_iter().map(|dir| format!("{dir}/pam_olo_face.so")).collect();
+    for f in [UNIT_FILE, ACTIVATION_FILE, POLICY_FILE, INSTALLED].into_iter().chain(modules.iter().map(String::as_str)) {
         match std::fs::remove_file(f) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{f}: {e}")),
             _ => {}
@@ -482,11 +557,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_pam_module_goes_where_this_systems_pam_looks() {
+        for dir in [
+            "usr/lib64/security",
+            "usr/lib/security",
+            #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
+            "usr/lib/x86_64-linux-gnu/security",
+            #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
+            "lib/x86_64-linux-gnu/security",
+            #[cfg(target_arch = "aarch64")]
+            "usr/lib/aarch64-linux-gnu/security",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let folder = root.join(dir);
+            std::fs::create_dir_all(&folder).unwrap();
+            assert_eq!(pam_module_in(root), None);
+            std::fs::write(folder.join("pam_unix.so"), b"").unwrap();
+            assert_eq!(pam_module_in(root), Some(folder.join("pam_olo_face.so")));
+        }
+    }
+
+    #[test]
     fn pam_lines_in_and_out() {
         let sudo = "#%PAM-1.0\nauth       include      system-auth\naccount    include      system-auth\n";
-        let with = with_line(sudo, PAM_LINE);
+        let with = with_line(sudo);
         assert_eq!(with.lines().nth(1), Some(PAM_LINE));
-        assert_eq!(with_line(&with, PAM_LINE), with);
+        assert_eq!(with_line(&with), with);
         assert_eq!(without_line(&with), sudo);
+        // Debian's and Ubuntu's: no auth line of its own, only the include,
+        // and an install that had put the line last, after it.
+        let debian = "#%PAM-1.0\nsession    required   pam_limits.so\n@include common-auth\n@include common-account\n";
+        let with = with_line(debian);
+        assert_eq!(with.lines().nth(2), Some(PAM_LINE));
+        assert_eq!(with_line(&(debian.to_owned() + PAM_LINE + "\n")), with);
+        assert_eq!(without_line(&with), debian);
+    }
+
+    #[test]
+    fn install_and_remove_preserve_the_administrators_stack() {
+        use std::fs;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let vendor = tmp.path().join("vendor");
+        let local = tmp.path().join("sudo");
+        let header = "# pam_olo_face.so was installed manually\n@include common-auth-extra\n";
+        let auth = "  @include\tcommon-auth\nauth optional pam_olo_face.so # local\n";
+        let original = format!("{header}{auth}");
+        fs::write(&vendor, format!("{original}{PAM_LINE}\n")).unwrap();
+        fs::set_permissions(&vendor, fs::Permissions::from_mode(0o640)).unwrap();
+        update_stack(&local, Some(&vendor)).unwrap();
+        let before = fs::metadata(&local).unwrap();
+        assert_eq!(before.mode() & 0o777, 0o640);
+        assert_eq!(fs::read_to_string(&local).unwrap(), format!("{header}{PAM_LINE}\n{auth}"));
+        update_stack(&local, Some(&vendor)).unwrap();
+        assert_eq!(before.ino(), fs::metadata(&local).unwrap().ino());
+        let admin = "auth sufficient pam_olo_face.so # added locally";
+        fs::write(&local, format!("{original}{PAM_LINE}\n{admin}")).unwrap();
+        update_stack(&local, None).unwrap();
+        assert_eq!(fs::read_to_string(&local).unwrap(), format!("{original}{admin}"));
+        assert_eq!(fs::read_to_string(&vendor).unwrap(), format!("{original}{PAM_LINE}\n"));
     }
 }

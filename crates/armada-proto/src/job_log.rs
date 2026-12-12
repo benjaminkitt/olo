@@ -23,6 +23,15 @@ pub const MAX_ASK: usize = 4096;
 /// The most of a log sent where its last lines are asked for: from no further back.
 pub const TAIL_MAX_BYTES: u64 = 4 << 20;
 
+/// A raw byte offset in the file the daemon opened for this job. The
+/// device and inode only identify a replacement. They never select a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobLogPosition {
+    pub device: u64,
+    pub inode: u64,
+    pub offset: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobLogAsk {
     pub job_id: String,
@@ -32,6 +41,9 @@ pub struct JobLogAsk {
     /// Go on sending as it is written, until the job has ended.
     #[serde(default)]
     pub follow: bool,
+    /// Resume here instead of taking the tail again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<JobLogPosition>,
 }
 
 /// The daemon's first line: the job as it stands, or why its log isn't sent.
@@ -45,6 +57,10 @@ pub struct JobLogSaid {
     /// older daemon says nothing, 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub from: u64,
+    /// The file and its length at the start of a follow. A queued job
+    /// may have no file yet. Older daemons omit this too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<JobLogPosition>,
 }
 
 fn is_zero(n: &u64) -> bool {

@@ -198,8 +198,8 @@ mod tests {
     /// stale one (a process gone) passed over.
     #[test]
     fn shared_and_exclusive() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-diskbackup-test-{}-lock", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("lock-");
+        let dir = scratch.path().join("store");
         let store: Arc<dyn Store> = Arc::new(LocalStore::new(&dir));
         let key = Key::generate();
         let a = take(store.clone(), key.clone(), false).unwrap();
@@ -219,6 +219,5 @@ mod tests {
         y.held.refreshed.store(now() - LOST - 1, Relaxed);
         assert!(matches!(y.check(), Err(Error::LockLost)));
         drop(y);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

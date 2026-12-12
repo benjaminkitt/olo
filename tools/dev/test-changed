@@ -3,30 +3,28 @@
 changed modules' live ones.
 
   tools/dev/test-changed [BASE]        (default: HEAD)
+  tools/dev/test-changed --self-test   (print commands for a fixture without building)
 
-What changed is `git diff --name-only BASE` — the working tree, and the
-commits since BASE. Each path is mapped to its package (the nearest
-Cargo.toml's name; a vendored crate's, out of the workspace, which `cargo
-test -p` refuses, to the workspace's packages that use it, where
-vendor/README.md puts each patch's test) and to the live tests marked in it:
+Group the files in `git diff --name-only BASE` by Cargo workspace.
+Run the changed packages together in each workspace. For a separate
+workspace such as tools/armada-elevation, pass its root Cargo.toml to
+Jato with `--manifest-path`. A vendored change still runs the tests of
+the packages that use it.
+
+Run the fast tests first with `jato test --no-fail-fast -p A -p B …`.
+Then run the live tests marked in the changed modules with the same
+command followed by `-- --ignored --show-output NAME…`.
+Use this marker on a live test.
 
     #[ignore = "live: AREA …"]
 
-live being a real server, helper, daemon or desktop, rendering, a codec, a
-machine-wide read — a test that needs the machine rather than the code, and
-so is out of a package's default run (Ben, 2026-11-30: "we shouldn't be
-doing a full suite of live tests each time, we should only run live tests
-for the changed area -- always focused"). Then:
+A live test needs a real server, helper, daemon, desktop or codec, or
+reads machine state (Ben, 2026-11-30: "we shouldn't be doing a full
+suite of live tests each time, we should only run live tests for the
+changed area -- always focused"). If the journal changed, run
+`tools/journal.py check` once for the tree.
 
-- every changed package's fast tests, in one run: `jato test
-  --no-fail-fast -p A -p B …`;
-- the live tests of the modules that changed, in one run too, by their
-  names: `jato test --no-fail-fast -p A -p B … -- --ignored NAME…`.
-- where the journal changed (docs/journal/, tools/journal.py),
-  `tools/journal.py check`: a join of two items' entries, which git's
-  union merge makes without a conflict, can leave its files wrong.
-
-**One run for all the packages, never one a package** (Ben, 2026-12-01:
+**One run per workspace** (Ben, 2026-12-01:
 "why are we doing each package one at a time? it should do all in
 parallel"). A run a package builds each with its own set of features, so
 what they share is compiled again for every one of them, one after
@@ -46,10 +44,53 @@ whole suite (`tools/dev/test-budget`) runs before a release, not per item.
 import re
 import subprocess
 import sys
+import tomllib
+from functools import cache
 from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent.parent
 base = sys.argv[1] if len(sys.argv) > 1 else "HEAD"
+
+def self_test():
+    """Run this tool in a small tree where the two commands on PATH only print."""
+    import os
+    import shutil
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as folder:
+        root = Path(folder)
+        tool = root / "tools/dev/test-changed"
+        tool.parent.mkdir(parents=True)
+        shutil.copyfile(__file__, tool)
+        (root / "Cargo.toml").write_text('[workspace]\nmembers = ["apps/*"]\nexclude = ["apps/alone", "tools/helper"]\n')
+        changed = []
+        for path, name, extra in [
+            ("apps/one", "one", ""),
+            ("apps/alone", "alone", ""),
+            ("tools/helper", "helper", '[workspace]\nmembers = ["plugin"]'),
+            ("tools/helper/plugin", "plugin", ""),
+        ]:
+            (root / path).mkdir(parents=True)
+            (root / path / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n{extra}\n')
+            (root / path / "lib.rs").write_text(f'#[ignore = "live: fixture"]\nfn check_{name}() {{}}\n')
+            changed.append(path + "/lib.rs")
+        for program, command in [("git", "printf '%s\\n' " + " ".join(changed)), ("jato", 'echo "jato $*"')]:
+            stub = root / program
+            stub.write_text("#!/bin/sh\n" + command + "\n")
+            stub.chmod(0o700)
+        out = subprocess.check_output([sys.executable, tool], cwd=root, env={"PATH": folder}, text=True)
+        commands = [line for line in out.splitlines() if line.startswith("jato ")]
+        print(*commands, sep="\n")
+        main = "jato test --no-fail-fast -p one"
+        helper = "jato test --no-fail-fast --manifest-path tools/helper/Cargo.toml -p helper -p plugin"
+        live = " -- --ignored --show-output "
+        if commands != [main, main + live + "check_one", helper, helper + live + "check_helper check_plugin"] or "apps/alone/lib.rs" not in out:
+            sys.exit("test-changed self-test: wrong workspace, package or live test")
+        print("test-changed self-test: PASS")
+
+if base == "--self-test":
+    self_test()
+    sys.exit(0)
 
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout
@@ -66,12 +107,39 @@ if any(p.startswith("docs/journal/") or p == "tools/journal.py" for p in changed
     print("== journal: tools/journal.py check", flush=True)
     journal_off = subprocess.run([sys.executable, str(repo / "tools" / "journal.py"), "check"], cwd=repo).returncode != 0
 
-def package_of(path: Path) -> str | None:
-    for parent in [path.parent, *path.parents]:
-        manifest = parent / "Cargo.toml"
-        if manifest.is_file():
-            name = re.search(r'^name\s*=\s*"([^"]+)"', manifest.read_text(), re.M)
-            return name.group(1) if name else None
+@cache
+def manifest(folder: Path) -> dict:
+    path = folder / "Cargo.toml"
+    return tomllib.loads(path.read_text()) if path.is_file() else {}
+
+@cache
+def members(root: Path) -> set[Path]:
+    workspace = manifest(root)["workspace"]
+    def expand(key):
+        return {path for pattern in workspace.get(key, []) if pattern != "." for path in root.glob(pattern) if path.is_dir()}
+    excluded = expand("exclude")
+    return {path for path in expand("members") if not any(path.is_relative_to(skip) for skip in excluded)}
+
+def package_of(path: Path) -> tuple[Path, str] | None:
+    """Find the package, then the nearest workspace that declares it."""
+    package = None
+    for folder in path.parents:
+        if folder == repo.parent:
+            break
+        cargo = manifest(folder)
+        if not cargo:
+            continue
+        if package is None:
+            name = cargo.get("package", {}).get("name")
+            if not name:
+                return None
+            if path.is_relative_to(repo / "vendor"):
+                return repo, name  # users_of maps this to the packages that use it.
+            package = folder
+        if "workspace" in cargo:
+            if package == folder or package in members(folder):
+                return folder, name
+            break
     return None
 
 def users_of(crate: str) -> list[str]:
@@ -90,8 +158,8 @@ def users_of(crate: str) -> list[str]:
 
 live_marker = re.compile(r'#\[ignore\s*=\s*"live: ([^"]*)"\]\s*(?:\n\s*#\[[^\]]*\]\s*)*\n\s*(?:pub )?(?:async )?fn (\w+)')
 
-packages: dict[str, list[str]] = {}
-live: list[tuple[str, str, str, str]] = []   # package, test, why, path
+workspaces: dict[Path, dict[str, list[str]]] = {}
+live_tests: dict[Path, list[tuple[str, str, str, str]]] = {}   # package, test, why, path
 skipped: list[str] = []
 for rel in changed:
     path = repo / rel
@@ -99,10 +167,11 @@ for rel in changed:
         skipped.append(rel)
         continue
     # (The catalogs are olo-kit-base's data, which its words tests read.)
-    package = "olo-kit-base" if rel.startswith("data/words/") else package_of(path)
-    if package is None:
+    owner = (repo, "olo-kit-base") if rel.startswith("data/words/") else package_of(path)
+    if owner is None:
         skipped.append(rel)
         continue
+    root, package = owner
     # (A vendored crate's patch, by the workspace's packages that use it.)
     if rel.startswith("vendor/"):
         users = users_of(package)
@@ -110,62 +179,76 @@ for rel in changed:
             skipped.append(rel)
             continue
         for user in users:
-            packages.setdefault(user, []).append(f"{rel} (vendored {package}: tested through {user})")
+            workspaces.setdefault(repo, {}).setdefault(user, []).append(f"{rel} (vendored {package}: tested through {user})")
         continue
-    packages.setdefault(package, []).append(rel)
+    workspaces.setdefault(root, {}).setdefault(package, []).append(rel)
     if path.suffix == ".rs":
         for why, name in live_marker.findall(path.read_text(errors="replace")):
-            live.append((package, name, why, rel))
+            live_tests.setdefault(root, []).append((package, name, why, rel))
 
-if not packages:
+if not workspaces:
     print(f"test-changed: {len(changed)} changed, none in a package: {', '.join(skipped[:6])}{'…' if len(skipped) > 6 else ''}")
     if journal_off:
         print("test-changed: failed: the journal (tools/journal.py check, above)")
     sys.exit(1 if journal_off else 0)
 
-print(f"test-changed: {len(changed)} changed since {base}, {len(packages)} package(s)")
-for package, files in sorted(packages.items()):
-    print(f"  {package}: {', '.join(files)}")
-print(f"  live tests in the changed modules: {len(live)}")
-for package, name, why, rel in live:
-    print(f"    {package} {name}  ({why}; {rel})")
+count = sum(len(packages) for packages in workspaces.values())
+print(f"test-changed: {len(changed)} changed since {base}, {count} package(s)")
+if skipped:
+    print(f"  skipped outside workspace packages: {', '.join(skipped[:6])}{'…' if len(skipped) > 6 else ''}")
 
 failed: list[str] = ["the journal (tools/journal.py check, above)"] if journal_off else []
-named = [arg for package in sorted(packages) for arg in ("-p", package)]
-print(f"\n== fast tests: {', '.join(sorted(packages))}", flush=True)
-if subprocess.run(["jato", "test", "--no-fail-fast", *named], cwd=repo).returncode:
-    failed.append("fast tests (which, above: cargo names each failing test and target)")
-# (Each test's output follows "---- NAME stdout ----" in libtest's list of
-# successes, its standard error with it.)
-untried: dict[str, str] = {}
-if live:
-    names = sorted({name for _, name, _, _ in live})
-    print(f"\n== live: {', '.join(names)}", flush=True)
-    run = subprocess.Popen(
-        ["jato", "test", "--no-fail-fast", *named, "--", "--ignored", "--show-output", *names],
-        cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-    )
-    whose = None
-    assert run.stdout is not None
-    for line in run.stdout:
-        print(line, end="", flush=True)
-        if m := re.match(r'^---- (\S+) std(?:out|err) ----$', line):
-            whose = m.group(1).rsplit("::", 1)[-1]
-        elif re.match(r'^(successes|failures):$', line):
-            whose = None
-        elif whose and line.startswith("not tried:"):
-            untried.setdefault(whose, line.removeprefix("not tried:").strip())
-    if run.wait():
-        failed.append("live tests (which, above)")
+untried: dict[tuple[Path, str], str] = {}
+selected: set[tuple[Path, str]] = set()
+for root, packages in sorted(workspaces.items()):
+    relative = (root / "Cargo.toml").relative_to(repo)
+    print(f"\n== workspace: {relative}")
+    live = live_tests.get(root, [])
+    selected.update((relative, name) for _, name, _, _ in live)
+    for package, files in sorted(packages.items()):
+        print(f"  {package}: {', '.join(files)}")
+    print(f"  live tests in the changed modules: {len(live)}")
+    for package, name, why, rel in live:
+        print(f"    {package} {name}  ({why}; {rel})")
+
+    command = ["jato", "test", "--no-fail-fast"]
+    if root != repo:
+        command.extend(["--manifest-path", str(relative)])
+    for package in sorted(packages):
+        command.extend(["-p", package])
+    print(f"\n== fast tests: {', '.join(sorted(packages))}", flush=True)
+    if subprocess.run(command, cwd=repo).returncode:
+        failed.append(f"{relative} fast tests (which, above: cargo names each failing test and target)")
+    # (Each test's output follows "---- NAME stdout ----" in libtest's list of
+    # successes, its standard error with it.)
+    if live:
+        names = sorted({name for _, name, _, _ in live})
+        print(f"\n== live: {', '.join(names)}", flush=True)
+        run = subprocess.Popen(
+            [*command, "--", "--ignored", "--show-output", *names],
+            cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+        )
+        whose = None
+        assert run.stdout is not None
+        for line in run.stdout:
+            print(line, end="", flush=True)
+            if m := re.match(r'^---- (\S+) std(?:out|err) ----$', line):
+                whose = m.group(1).rsplit("::", 1)[-1]
+            elif re.match(r'^(successes|failures):$', line):
+                whose = None
+            elif whose and line.startswith("not tried:"):
+                untried.setdefault((relative, whose), line.removeprefix("not tried:").strip())
+        if run.wait():
+            failed.append(f"{relative} live tests (which, above)")
 
 if untried:
     print(f"\ntest-changed: {len(untried)} live test(s) not tried (passed only by returning early):")
-    for name, why in sorted(untried.items()):
-        print(f"  {name}: {why}")
+    for (relative, name), why in sorted(untried.items()):
+        print(f"  {relative} {name}: {why}")
 if failed:
     print("\ntest-changed: failed:")
     for what in failed:
         print(f"  {what}")
     sys.exit(1)
-tried = len({name for _, name, _, _ in live} - set(untried))
-print(f"\ntest-changed: {len(packages)} package(s)' fast tests and {tried} live test(s) passed" + (f"; {len(untried)} not tried" if untried else ""))
+tried = len(selected - untried.keys())
+print(f"\ntest-changed: {count} package(s)' fast tests and {tried} live test(s) passed" + (f"; {len(untried)} not tried" if untried else ""))

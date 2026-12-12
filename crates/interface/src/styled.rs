@@ -403,6 +403,7 @@ pub trait Styled: Sized {
     /// This value cascades to its child elements.
     fn font_weight(mut self, weight: FontWeight) -> Self {
         self.text_style().get_or_insert_with(Default::default).font_weight = Some(weight);
+        self.text_style().get_or_insert_with(Default::default).font_face_style = Some(SharedString::default());
         self
     }
 
@@ -583,18 +584,20 @@ pub trait Styled: Sized {
     /// Sets the font family of this element and its children.
     fn font_family(mut self, family_name: impl Into<SharedString>) -> Self {
         self.text_style().get_or_insert_with(Default::default).font_family = Some(family_name.into());
+        self.text_style().get_or_insert_with(Default::default).font_face_style = Some(SharedString::default());
         self
     }
 
     /// Sets the font of this element and its children.
     fn font(mut self, font: Font) -> Self {
-        let Font { family, features, fallbacks, weight, style } = font;
+        let Font { family, features, fallbacks, weight, style, face_style } = font;
 
         let text_style = self.text_style().get_or_insert_with(Default::default);
         text_style.font_family = Some(family);
         text_style.font_features = Some(features);
         text_style.font_weight = Some(weight);
         text_style.font_style = Some(style);
+        text_style.font_face_style = Some(face_style.unwrap_or_default());
         text_style.font_fallbacks = fallbacks;
 
         self

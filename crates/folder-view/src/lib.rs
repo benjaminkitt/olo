@@ -9,6 +9,10 @@
 //! `olo-files`' rules) and tells the view what happened. A remote host's
 //! files (`rex://HOST/PATH`) are reached through the app's [`remote::Remote`].
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub mod columns;
 pub mod folder;
 pub mod fs;

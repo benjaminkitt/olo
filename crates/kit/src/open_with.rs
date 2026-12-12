@@ -94,7 +94,7 @@ pub fn open_with(id: String, kind: String, paths: Vec<PathBuf>, always: bool) {
             }
             open::warm([kind]);
         }
-        if let Err(e) = open::open_with(&h, &paths) {
+        if let Err(e) = olo_protocol::launch::open_with(&h, &paths) {
             tracing::warn!("open with {id}: {e}");
         }
     });

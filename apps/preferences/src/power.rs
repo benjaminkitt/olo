@@ -121,9 +121,10 @@ impl Facts {
                 charge_writable: true,
                 presence: Some(true),
                 hardware: vec![
-                    ("CPU".into(), "Turbo on, 8–100% performance range".into()),
-                    ("Graphics".into(), "Intel driving the built-in display, NVIDIA asleep".into()),
-                    ("Cooling".into(), "Fans at level 3 of 7".into()),
+                    ("CPU".into(), format!("{}, {}", olo_kit::tr!("Turbo on"), olo_kit::tr!("{}–{}% performance range", 8, 100))),
+                    ("Intel".into(), olo_kit::tr!("driving {}", olo_kit::tr!("the built-in display"))),
+                    ("NVIDIA".into(), olo_kit::tr!("asleep").into()),
+                    ("Cooling".into(), olo_kit::tr!("Fan level {}", 3)),
                 ],
                 gpus: vec![("0000:00:02.0".into(), "Intel".into(), false), ("0000:01:00.0".into(), "NVIDIA".into(), true)],
                 drives: vec![("S7HDNJ0X123456".into(), "Samsung SSD 990 PRO 2TB".into())],
@@ -188,7 +189,7 @@ impl Facts {
                 .cloned()
                 .collect();
             let status = if gpu_tuning::asleep(&gpu) {
-                "asleep".to_owned()
+                olo_kit::tr!("asleep").to_owned()
             } else if !ports.is_empty() {
                 olo_kit::tr!(
                     "driving {}",
@@ -199,7 +200,7 @@ impl Facts {
                 // word, read from /proc, never asked of the card.)
                 olo_kit::words::tr("awake: its driver doesn’t power it down when idle").to_owned()
             } else {
-                "awake".into()
+                olo_kit::tr!("awake").into()
             };
             // (A display controller, with no GPU of its own, by what it is:
             // an Apple silicon Mac's beside its GPU, both Apple's.)
@@ -293,11 +294,9 @@ impl State {
 
 fn minutes_text(m: u32) -> String {
     match m {
-        0 => "Never".into(),
-        1 => "1 minute".into(),
-        60 => "1 hour".into(),
-        m if m % 60 == 0 => format!("{} hours", m / 60),
-        m => format!("{m} minutes"),
+        0 => olo_kit::tr!("Never").into(),
+        m if m % 60 == 0 => olo_kit::words::count((m / 60).into(), "1 hour", "{n} hours"),
+        m => olo_kit::words::count(m.into(), "1 minute", "{n} minutes"),
     }
 }
 
@@ -416,9 +415,11 @@ fn plan_change(ui: &Ui, shown: &gpu_tuning::Plan, kept: &gpu_tuning::Plan, set: 
 /// GPUs, the fans, the drives) is changed here and set with Apply,
 /// which asks for an administrator's password once for all of it.
 fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State) {
+    use fans::Profile;
     use gpu_tuning::{Plan, Preset, When};
     use olo_kit::IntoElement as _;
     use olo_system::{cpu_tuning::CpuPreset, nvme_power::NvmePreset};
+    const PRESETS: [Preset; 3] = [Preset::Cooler, Preset::Balanced, Preset::Fastest];
     let kept = facts.plan.clone();
     let plan = st.edited.clone().unwrap_or_else(|| kept.clone());
     let applying = st.applying.lock().unwrap().clone();
@@ -427,14 +428,31 @@ fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State
     // right, each row's as wide together as every other's (so they start
     // on one line too).
     let row = |ui: &mut Ui, label: SharedString, fields: Vec<olo_kit::Element>| {
-        ui.add(div().flex().flex_row().items_center().child(StringView::new(label)).child(div().flex_1().min_w(px(m::SPACING))).children(fields));
+        ui.add(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(div().flex_1().min_w_0().pr(px(m::SPACING)).child(StringView::new(label).wrap(true)))
+                .child(div().flex().flex_row().items_center().flex_shrink_0().children(fields)),
+        );
     };
     let field = |ui: &Ui, id: String, names: Vec<SharedString>, at: usize, width: f32, set: Box<dyn Fn(&mut Plan, usize)>| {
         MenuField::new(id, names, at).width(width).enabled(enabled).on_change(plan_change(ui, &plan, &kept, set)).into_element()
     };
     // A preset and, beside it, how fast at the most: "Balanced up to 100%".
+    let font = olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL);
+    let preset_width = CpuPreset::ALL
+        .iter()
+        .map(|p| p.name())
+        .chain(PRESETS.iter().map(|p| p.name()))
+        .chain(Profile::ALL.iter().map(|p| p.label()))
+        .chain(NvmePreset::ALL.iter().map(|p| p.name()))
+        .map(|name| f32::from(olo_kit::style::text_width(olo_kit::words::tr(name), olo_kit::style::PLAIN_SIZE, font.clone())))
+        .fold(0.0f32, f32::max);
+    let preset_width = PRESET.max((preset_width + m::TEXT_INSET + 30.0).ceil());
     let limit = olo_kit::words::tr("up to");
-    let limit_text = olo_kit::style::text_width(limit, olo_kit::style::PLAIN_SIZE, olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL));
+    let limit_text = olo_kit::style::text_width(limit, olo_kit::style::PLAIN_SIZE, font);
     let limit_width = UP_TO.max(f32::from(limit_text).ceil() + 2.0 * m::SPACING);
     let up_to = || div().w(px(limit_width)).flex_shrink_0().flex().justify_center().child(StringView::new(limit)).into_element();
     // (Where a row has no top speed: the room of one, so its menu starts
@@ -450,14 +468,13 @@ fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State
                 "power-mode-cpu".into(),
                 CpuPreset::ALL.iter().map(|p| olo_kit::words::tr(p.name()).into()).collect(),
                 CpuPreset::ALL.iter().position(|p| *p == cpu).unwrap_or(0),
-                PRESET,
+                preset_width,
                 Box::new(move |p, i| p.set_mode(mode, "cpu", (CpuPreset::ALL[i] != gpu_tuning::cpu_for_mode(mode)).then(|| CpuPreset::ALL[i].id().into()))),
             ),
             up_to(),
             field(ui, "power-mode-cpu-top".into(), tops(), top_at(plan.mode_cpu_top(mode)), TOP, Box::new(move |p, i| p.set_mode(mode, "cpu-top", (TOPS[i] != 100).then(|| TOPS[i].to_string())))),
         ];
         row(ui, olo_kit::words::tr("Processors:").into(), fields);
-        const PRESETS: [Preset; 3] = [Preset::Cooler, Preset::Balanced, Preset::Fastest];
         for (pci, maker, nvidia) in &facts.gpus {
             let (now, nvidia) = (plan.mode_gpu(mode, pci, *nvidia, on_battery), *nvidia);
             let (key, top_key) = (pci.clone(), format!("{pci}:top"));
@@ -467,7 +484,7 @@ fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State
                     format!("power-mode-gpu-{pci}"),
                     PRESETS.iter().map(|p| olo_kit::words::tr(p.name()).into()).collect(),
                     PRESETS.iter().position(|p| *p == now).unwrap_or(1),
-                    PRESET,
+                    preset_width,
                     Box::new(move |p, i| p.set_mode(mode, &key, (PRESETS[i] != Plan::gpu_as_it_comes(mode, nvidia, on_battery)).then(|| PRESETS[i].id().into()))),
                 ),
                 up_to(),
@@ -511,7 +528,6 @@ fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State
             ui.space(2.0);
         }
         if facts.fans {
-            use fans::Profile;
             let now = plan.mode_fans(mode);
             let fields = vec![
                 field(
@@ -519,7 +535,7 @@ fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State
                     "power-mode-fans".into(),
                     Profile::ALL.iter().map(|p| olo_kit::words::tr(p.label()).into()).collect(),
                     Profile::ALL.iter().position(|p| *p == now).unwrap_or(0),
-                    PRESET,
+                    preset_width,
                     Box::new(move |p, i| p.set_mode(mode, "fans", (Profile::ALL[i] != gpu_tuning::fans_for_mode(mode)).then(|| Profile::ALL[i].word().into()))),
                 ),
                 beside(),
@@ -535,7 +551,7 @@ fn mode_box(ui: &mut Ui, mode: Mode, on_battery: bool, facts: &Facts, st: &State
                     format!("power-mode-drive-{serial}"),
                     NvmePreset::ALL.iter().map(|p| olo_kit::words::tr(p.name()).into()).collect(),
                     NvmePreset::ALL.iter().position(|p| *p == now).unwrap_or(0),
-                    PRESET,
+                    preset_width,
                     Box::new(move |p, i| p.set_nvme(When::Mode(mode), &key, Some(NvmePreset::ALL[i]))),
                 ),
                 beside(),

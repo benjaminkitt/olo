@@ -42,13 +42,19 @@ impl Program {
 /// The program that made the connection from `peer` to `local` (both
 /// loopback), if this user's and /proc says.
 pub fn program(peer: SocketAddr, local: SocketAddr) -> Option<Program> {
-    let inode = socket_inode(peer, local)?;
+    let inode = socket_inode(peer, local).filter(|&inode| inode != 0)?;
     let pid = holder(inode)?;
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
     // (A binary replaced while it runs, as Claude Code updates itself.)
     let exe = exe.to_str().and_then(|e| e.strip_suffix(" (deleted)")).map(PathBuf::from).unwrap_or(exe);
-    let args =
-        std::fs::read(format!("/proc/{pid}/cmdline")).ok().map(|b| b.split(|&c| c == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()).unwrap_or_default();
+    // The npm client needs its arguments for identification. An
+    // unreadable command line is a lookup miss, as is an exiting
+    // process whose arguments have already gone.
+    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    if cmd.is_empty() {
+        return None;
+    }
+    let args = cmd.split(|&c| c == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
     Some(Program { pid, exe, args })
 }
 
@@ -129,5 +135,6 @@ mod tests {
         assert_eq!(found.pid, std::process::id());
         assert_eq!(found.exe, std::env::current_exe().unwrap());
         drop(client);
+        assert!(super::program(peer, server.local_addr().unwrap()).is_none(), "the client closed before lookup");
     }
 }

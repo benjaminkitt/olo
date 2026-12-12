@@ -19,6 +19,7 @@ olo-armada-proto.workspace = true
 olo-screen-fill-wire.workspace = true
 olo-armada-pty.workspace = true
 olo-armada-core.workspace = true
+olo-armada-elevation-wire = { path = "../../crates/armada-elevation-wire" }
 olo-pqc = { workspace = true, features = ["tls"] }
 olo-sync.workspace = true
 getrandom = "0.3"
@@ -39,5 +40,7 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [dev-dependencies]
+olo-watch.workspace = true
+tempfile = "3"
 # (A test's own terminal, opened as the daemon opens its agents'.)
 olo-pty.workspace = true

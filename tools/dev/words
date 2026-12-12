@@ -17,7 +17,7 @@
 
   words self-test
       The gatherer on a tree of its own: a helper's words gathered, an
-      id's not. PASS or FAIL.
+      id's not. Also check that each checked-in catalog can be merged.
 
   words unasked [--no-lint]
       What Olo shows that never went through the words layer, so no
@@ -215,7 +215,7 @@ def self_test():
     import tempfile
     global ROOT
     kept = ROOT
-    with tempfile.TemporaryDirectory(dir="/var/tmp") as d:
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         os.makedirs(os.path.join(d, "apps/x/src"))
         open(os.path.join(d, "apps/x/src/main.rs"), "w").write(
             "fn panel() {\n"
@@ -241,6 +241,11 @@ def self_test():
     if missed or wrong:
         sys.exit(f"words self-test: FAIL: missed {sorted(missed)}, gathered {sorted(wrong)}")
     print("words self-test: PASS (a closure's and a function's words gathered; an id's not)")
+    for path in sorted(glob.glob(os.path.join(WORDS, "*.txt"))):
+        lang = os.path.basename(path)[:-4]
+        if lang != "en":
+            merge(lang, [], None, check_only=True)
+    print("words self-test: PASS (every translation catalog merges cleanly)")
 
 
 def without_test_blocks(src):
@@ -603,7 +608,7 @@ def same_parts(english, said):
     return bool(numbered) and numbered == sorted(f"{{{i}}}" for i in range(len(plain))) and rest_got in (rest_want, [p for p in rest_want if p != "{n}"])
 
 
-def merge(lang, files, header):
+def merge(lang, files, header, *, check_only=False):
     pairs, own_header = catalog(lang)
     header = header or own_header
     if not header:
@@ -658,7 +663,9 @@ def merge(lang, files, header):
             blocks.append(w + "\n" + tr)
     if problems:
         print("\n".join(problems[:60]))
-        sys.exit(f"words: {len(problems)} problems; nothing written")
+        sys.exit(f"words: {lang}: {len(problems)} problems; nothing written")
+    if check_only:
+        return
     with open(os.path.join(WORDS, lang + ".txt"), "w") as f:
         f.write(header.rstrip("\n") + "\n# Every word of en.txt; those the same as in English (names, paths) as themselves.\n\n" + "\n\n".join(blocks) + "\n")
     print(f"words: {lang}.txt, {len(blocks)} entries", file=sys.stderr)

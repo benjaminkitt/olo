@@ -343,8 +343,8 @@ mod tests {
 
     #[test]
     fn saves_each_format() {
-        let dir = std::env::temp_dir().join(format!("olo-edit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         let img = picture(12, 7);
         for ext in ["png", "jpg", "webp", "bmp", "tiff", "gif"] {
             let p = dir.join(format!("x.{ext}"));
@@ -353,15 +353,14 @@ mod tests {
             assert_eq!((back.width(), back.height()), (12, 7), "{ext}");
         }
         assert!(write(&img, &dir.join("x.heic")).is_err());
-        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".saving")));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::read_dir(dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".saving")));
     }
 
     #[test]
     fn editor_undo_and_dirty() {
         let (tx, rx) = mpsc::channel();
-        let dir = std::env::temp_dir().join(format!("olo-editor-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         let path = dir.join("p.png");
         picture(30, 10).save(&path).unwrap();
         let mut e = Editor::new(path.clone(), (30, 10), move |ev| tx.send(ev).unwrap());
@@ -407,6 +406,5 @@ mod tests {
         }
         assert!(!e.busy && !e.saving && !e.dirty());
         assert_eq!(image::image_dimensions(&path).unwrap(), (30, 10));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

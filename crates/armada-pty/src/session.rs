@@ -696,6 +696,16 @@ impl PtySession {
         Some(InputScreen { text, cursor: term.active_cursor(), stamp })
     }
 
+    /// Has the program read all input queued at its end of the PTY?
+    /// If we cannot see the queue, we cannot confirm a read.
+    pub fn input_drained(&self) -> bool {
+        let Some(peer) = crate::job::open_peer(self.pty.master.as_raw_fd()) else { return false };
+        let mut waiting: libc::c_int = 0;
+        // SAFETY: FIONREAD writes an int through the supplied pointer.
+        let result = unsafe { libc::ioctl(peer.as_raw_fd(), libc::FIONREAD, &mut waiting) };
+        result == 0 && waiting == 0
+    }
+
     /// Write a key only while the screen and the person's input match the observation.
     pub fn write_seen_key(&self, key: &PtyKey, stamp: InputScreenStamp) -> io::Result<bool> {
         let Some(bytes) = self.pressed(key) else { return Ok(false) };
@@ -1122,6 +1132,8 @@ impl PtySession {
 
     /// Its third: read on till between sequences, or `deadline`, and then held where it is.
     fn held_by(&self, deadline: Instant) {
+        #[cfg(test)]
+        let deadline = tests::read_deadline(deadline);
         let (held, let_go) = &*self.handing_over;
         let mut hand = held.lock().unwrap_or_else(|e| e.into_inner());
         while *hand == Hand::ReadOn {
@@ -1248,7 +1260,7 @@ fn broadcast(subs: &Mutex<Vec<mpsc::Sender<PtyEvent>>>, ev: PtyEvent) {
 
 /// A process another thread asks the forking thread to start, and where its answer goes;
 /// none only wakes that thread.
-type SpawnAsk = Option<(PtySpawnConfig, mpsc::Sender<Result<SpawnedPty, PtyError>>)>;
+type SpawnAsk = Option<Box<dyn FnOnce(&PtyManager) + Send>>;
 
 /// Registry of all live PTY sessions owned by `olo-armadad`, keyed by `(tree_id, handle)`.
 pub struct PtyManager {
@@ -1329,8 +1341,8 @@ impl PtyManager {
     /// ([`PtyManager::wake_forker`]); asleep in between.
     pub fn serve_spawns(&self) {
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        while let Ok(Some((cfg, answer))) = asked.recv() {
-            self.answer(&cfg, answer);
+        while let Ok(Some(start)) = asked.recv() {
+            start(self);
         }
     }
 
@@ -1362,8 +1374,8 @@ impl PtyManager {
     pub fn serve_spawns_within(&self, within: std::time::Duration) {
         let by = std::time::Instant::now() + within;
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        while let Ok(Some((cfg, answer))) = asked.recv_timeout(by.saturating_duration_since(std::time::Instant::now())) {
-            self.answer(&cfg, answer);
+        while let Ok(Some(start)) = asked.recv_timeout(by.saturating_duration_since(std::time::Instant::now())) {
+            start(self);
         }
     }
 
@@ -1403,12 +1415,28 @@ impl PtyManager {
             Some(forker) if *forker != std::thread::current().id() => {
                 let gone = || PtyError::Io(io::Error::other("the daemon isn't starting processes now"));
                 let (answer, answered) = mpsc::channel();
-                self.asks.send(Some((cfg.clone(), answer))).map_err(|_| gone())?;
+                let cfg = cfg.clone();
+                self.asks.send(Some(Box::new(move |manager| manager.answer(&cfg, answer)))).map_err(|_| gone())?;
                 let pty = answered.recv().map_err(|_| gone())??;
                 Ok((pty, Some(Untabled(self))))
             }
             _ => SpawnedPty::spawn(cfg).map(|pty| (pty, None)),
         }
+    }
+
+    /// Start an agent's job without a terminal on the same thread as
+    /// its agent. The init's parent-death signal follows that thread
+    /// across exec. The job runner owns its start gate and waits for it.
+    pub fn spawn_job_command(&self, mut cmd: std::process::Command) -> io::Result<std::process::Child> {
+        if self.forker.get().is_none_or(|id| *id == std::thread::current().id()) {
+            return cmd.spawn();
+        }
+        let gone = || io::Error::other("the daemon isn't starting processes now");
+        let (answer, answered) = mpsc::channel();
+        self.asks.send(Some(Box::new(move |_| {
+            let _ = answer.send(cmd.spawn());
+        }))).map_err(|_| gone())?;
+        answered.recv().map_err(|_| gone())?
     }
 
     /// Job `job_id` of `tree_id` started on a terminal of its own (`crate::job`), by the
@@ -1619,6 +1647,10 @@ fn read_proc_lineage(pid: u32) -> Option<(u32, u32, u32)> {
 }
 
 #[cfg(test)]
+#[path = "../../armada-proto/tests/scratch/mod.rs"]
+mod scratch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
@@ -1698,6 +1730,33 @@ mod tests {
         sess.terminate(Duration::from_millis(300));
         assert_eq!(found, (false, 0, None), "an agent's lookup found a job's terminal");
         assert!(mgr.job_get("j1").is_some(), "the job runner's own lookup didn't find it");
+    }
+
+    /// An inherited listener can ask for a job before the main loop
+    /// starts. Even a reload already waiting behind it must let it start.
+    #[test]
+    fn a_job_queued_before_the_forker_serves_gets_its_answer() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let mgr = Arc::new(PtyManager::new());
+        mgr.fork_on_this_thread();
+        let (done, answer) = mpsc::channel();
+        let client = {
+            let mgr = mgr.clone();
+            std::thread::spawn(move || {
+                let mut cmd = std::process::Command::new("/bin/sh");
+                cmd.args(["-c", "exit 17"]);
+                let result = mgr.spawn_job_command(cmd).and_then(|mut child| child.wait());
+                done.send(result).unwrap();
+            })
+        };
+        // Receive and put back the only request so we know it arrived
+        // before the wake and before the first call to serve_spawns.
+        let request = mgr.asked.lock().unwrap().recv_timeout(HANG_GUARD).unwrap();
+        mgr.asks.send(request).unwrap();
+        mgr.wake_forker();
+        mgr.serve_spawns();
+        assert_eq!(answer.recv_timeout(HANG_GUARD).unwrap().unwrap().code(), Some(17));
+        client.join().unwrap();
     }
 
     /// A hand-over waits till each terminal the forking thread started for another thread is
@@ -1789,24 +1848,7 @@ mod tests {
 
     #[test]
     fn a_terminal_handed_over_keeps_its_screen_and_what_was_written_meanwhile() {
-        // (A name of its own: another agent's run of this test, in a PID namespace of its
-        // own, can have the same pid.)
-        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 ^ (u64::from(std::process::id()) << 32);
-        let dir = PathBuf::from(format!("/var/tmp/olo-armada-pty-handoff-{:012x}", id & 0xffff_ffff_ffff));
-        std::fs::create_dir_all(&dir).unwrap();
-        // (Removed as the test ends, a failing one's too, but where OLO_KEEP_TEST_DIRS=1
-        // keeps a failed one's.)
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") {
-                    eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.0.display());
-                    return;
-                }
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _gone = Gone(dir.clone());
+        let dir = super::scratch::TestDir::make("olo-pty-handoff-", "", usize::MAX, None);
         let mgr = PtyManager::new();
         let cfg = PtySpawnConfig {
             argv: vec!["/bin/sh".into(), "-c".into(), "echo shown-before; read a; echo meanwhile-$a; read b; echo after-$b; sleep 30".into()],
@@ -1955,55 +1997,83 @@ mod tests {
         assert!(text_of(&shot).contains("end"), "{:?}", text_of(&shot));
     }
 
-    /// Every terminal, agents' and jobs', is handed to the daemon's next build with its
-    /// screen, those in the middle of a sequence too: one that ends it is read on to its end,
-    /// one that never does is cut at the bound, and all of them together hold the update
-    /// that bound, not that bound each. (Mid-sequence, its screen was none: the next build started it blank.)
+    // Only the thread handing this test's terminals over uses this clock.
+    // Reader threads and other tests keep their own time.
+    thread_local! {
+        static READ_CLOCK: std::cell::RefCell<Option<ReadClock>> = const { std::cell::RefCell::new(None) };
+    }
+
+    struct ReadClock {
+        finish: std::fs::File,
+        output: mpsc::Receiver<PtyEvent>,
+        guard: Instant,
+        deadlines: Vec<Instant>,
+    }
+
+    /// At the first wait, let one terminal finish its escape sequence.
+    /// Once the reader has drawn it, expire the wait for every terminal.
+    pub(super) fn read_deadline(deadline: Instant) -> Instant {
+        use std::io::Write as _;
+        READ_CLOCK.with_borrow_mut(|clock| {
+            let Some(clock) = clock else { return deadline };
+            if clock.deadlines.is_empty() {
+                clock.finish.write_all(b"\n").unwrap();
+                let event = clock.output.recv_timeout(clock.guard.saturating_duration_since(Instant::now())).expect("the terminal never finished the erase");
+                assert!(matches!(event, PtyEvent::Output { ref handle, ref bytes, .. } if handle == "ends" && bytes == b"K"), "{event:?}");
+            }
+            clock.deadlines.push(deadline);
+            Instant::now()
+        })
+    }
+
+    /// An update gives agents and jobs one deadline to finish a sequence.
+    /// The next build gets a screen from each, including the ones cut short.
     #[test]
     fn every_terminal_is_handed_over_with_its_screen_within_one_bound() {
-        // (As `a_terminal_handed_to_the_next_build_keeps_its_screen`'s.)
-        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 ^ (u64::from(std::process::id()) << 32);
-        let dir = PathBuf::from(format!("/var/tmp/olo-armada-pty-fleet-{:012x}", id & 0xffff_ffff_ffff));
-        std::fs::create_dir_all(&dir).unwrap();
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _gone = Gone(dir.clone());
+        const HANDOVER_HANG_GUARD: Duration = Duration::from_secs(75);
+        let dir = super::scratch::TestDir::make("olo-pty-fleet-", "", usize::MAX, None);
         let mgr = PtyManager::new();
-        // (Twelve stopped in the middle of a colour for good; one whose colour ends once the
-        // hand-over has begun, when a file is there.)
-        let stuck: Vec<_> = (0..12).map(|i| mgr.spawn("t1".into(), format!("stuck{i}"), &run_of(&format!("printf 'stuck-{i} \\033[3'; sleep 30")), None).expect("spawn pty")).collect();
-        // (And six jobs' terminals the same, handed over with the agents': prepared after
-        // them, each on its own, they held the update the bound again for each, 3 s.)
-        let jobs: Vec<_> = (0..6).map(|i| mgr.job_spawn(&format!("j{i}"), "t1".into(), &run_of(&format!("printf 'job-{i} \\033[3'; sleep 30")), None).expect("spawn a job's pty")).collect();
+        let (tx, output) = mpsc::channel();
+        let stuck: Vec<_> = (0..12)
+            .map(|i| mgr.spawn("t1".into(), format!("stuck{i}"), &run_of(&format!("printf 'stuck-{i} \\033[2'; read hold")), Some(tx.clone())).expect("spawn pty"))
+            .collect();
+        let jobs: Vec<_> = (0..6)
+            .map(|i| mgr.job_spawn(&format!("j{i}"), "t1".into(), &run_of(&format!("printf 'job-{i} \\033[2'; read hold")), Some(tx.clone())).expect("spawn a job's pty"))
+            .collect();
+
+        // One byte completes the erase and changes the screen in the same read.
         let go = dir.join("go");
-        let ends = mgr.spawn("t1".into(), "ends".into(), &run_of(&format!("printf 'ends \\033[3'; while [ ! -e {} ]; do sleep 0.02; done; printf '2mgreen'; sleep 30", go.display())), None).expect("spawn pty");
-        let end = Instant::now() + Duration::from_secs(10);
-        while !(stuck.iter().all(|s| s.plain_text(0).contains("stuck-")) && jobs.iter().all(|s| s.plain_text(0).contains("job-")) && ends.plain_text(0).contains("ends")) {
-            assert!(Instant::now() < end, "never all shown");
-            std::thread::sleep(Duration::from_millis(10));
+        let fifo = std::ffi::CString::new(go.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: fifo is a terminated path in this test's directory.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let finish = std::fs::OpenOptions::new().read(true).write(true).open(go).unwrap();
+        let mut cfg = run_of("printf 'ends\\nerase me\\033[2'; read go < go; printf K; read hold");
+        cfg.cwd = dir.clone();
+        let ends = mgr.spawn("t1".into(), "ends".into(), &cfg, Some(tx)).expect("spawn pty");
+
+        let guard = Instant::now() + HANDOVER_HANG_GUARD;
+        let mut seen = HashMap::<String, Vec<u8>>::new();
+        while seen.values().filter(|bytes| bytes.ends_with(b"\x1b[2")).count() < 19 {
+            let event = output.recv_timeout(guard.saturating_duration_since(Instant::now())).expect("never saw all 19 partial sequences");
+            let PtyEvent::Output { handle, bytes, .. } = event else { panic!("unexpected terminal event: {event:?}") };
+            seen.entry(handle).or_default().extend(bytes);
         }
-        let going = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            std::fs::write(go, b"").unwrap();
-        });
-        let began = Instant::now();
+        READ_CLOCK.set(Some(ReadClock { finish, output, guard, deadlines: Vec::new() }));
         let (entries, job_entries) = mgr.prepare_handoffs_with_jobs(&dir, true);
-        let took = began.elapsed();
-        going.join().unwrap();
+        let deadlines = READ_CLOCK.take().unwrap().deadlines;
         assert_eq!((entries.len(), job_entries.len()), (13, 6));
-        // (The bound once, 0.5 s, and not 0.5 s for each of eighteen, 9 s.)
-        assert!(took < Duration::from_millis(2500), "the hand-over took {took:?}");
+        assert_eq!(deadlines.len(), 19);
+        assert!(deadlines.iter().all(|by| *by == deadlines[0]), "the handover gave terminals separate deadlines");
         for entry in entries.iter().chain(job_entries.iter().map(|j| &j.entry)) {
             let file = entry.screen.as_ref().unwrap_or_else(|| panic!("{} handed over with no screen", entry.handle));
             let (term, _) = olo_rex_vt::snapshot::SnapshotDecoder::decode_all(std::fs::read(file).unwrap(), false, None).unwrap();
             let text = term.format(FormatKind::Plain, false, true).unwrap_or_default();
             let shown = match crate::job::job_of(&entry.handle) {
                 Some(job) => format!("job-{}", &job[1..]),
-                None if entry.handle == "ends" => "ends green".to_owned(),
+                None if entry.handle == "ends" => {
+                    assert!(!text.contains("erase me"), "the handover cut the erase short: {text:?}");
+                    "ends".to_owned()
+                }
                 None => format!("stuck-{}", &entry.handle[5..]),
             };
             assert!(text.contains(&shown), "{}'s screen: {text:?}", entry.handle);
@@ -2061,15 +2131,7 @@ mod tests {
     /// restart", -1.)
     #[test]
     fn a_runs_end_across_a_hand_over_is_told_once_with_its_own_code() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-armada-pty-ends-{}-{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() & 0xffff_ffff_ffff));
-        std::fs::create_dir_all(&dir).unwrap();
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _gone = Gone(dir.clone());
+        let dir = super::scratch::TestDir::make("olo-pty-ends-", "", usize::MAX, None);
         let cfg = |script: String| PtySpawnConfig {
             argv: vec!["/bin/sh".into(), "-c".into(), script],
             cwd: PathBuf::from("/var/tmp"),

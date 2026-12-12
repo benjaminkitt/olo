@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 use crate::config::{AgentsSudo, HostEntry, LocalUserConfig, SshAuth};
 use crate::host_setup::{
     AgentScreensDesktop, ContainersProbe, DeprovisionProbe, DeprovisionRequest, DeprovisionStep, DeprovisionSuccess, Fetcher, HostPoolProbe, HostProbe, KeptReason,
-    LOGIN_MODE_AGENTS_ARE_YOU, LimitsDone, LimitsProbe, SetupFailure, SetupMode, SetupProgress, SetupRequest, SetupStep, SetupSuccess, SetupTarget, execute_deprovision, execute_setup,
+    LOGIN_MODE_AGENTS_ARE_YOU, LimitsDone, LimitsProbe, SetupFailure, SetupMode, SetupProgress, SetupRequest, SetupStep, SetupSuccess, SetupTarget, VaultWarning, execute_deprovision, execute_setup,
     find_local_armadad_binary, inspect_for_deprovision, inspect_host, plan_setup, plan_setup_for_release,
 };
 use crate::transport::HostKey;
@@ -614,16 +614,15 @@ impl HostSetupWizard {
         });
     }
 
-    fn target_display_label(&self) -> String {
-        self.last_request
-            .as_ref()
-            .map(|r| match &r.target {
-                _ if r.label.trim().is_empty() => r.target.display_host(),
-                // (The name Olo gives this computer, kept in English, shown in the person's language.)
-                SetupTarget::Local if r.label == crate::config::THIS_COMPUTER => olo_kit::words::tr(crate::config::THIS_COMPUTER).into(),
-                _ => r.label.clone(),
-            })
-            .unwrap_or_else(|| olo_kit::words::tr("Host").into())
+    fn target_name(&self) -> crate::HostName {
+        let Some(r) = &self.last_request else { return crate::HostName::Unknown };
+        if r.target.is_local() && (r.label.trim().is_empty() || r.label == crate::config::THIS_COMPUTER) {
+            crate::HostName::Here
+        } else if r.label.trim().is_empty() {
+            crate::HostName::Named(r.target.display_host())
+        } else {
+            crate::HostName::Named(r.label.clone())
+        }
     }
 
     fn target_display_host(&self) -> String {
@@ -726,7 +725,7 @@ impl HostSetupWizard {
     }
 
     fn render_looking(&self, cx: &mut Cx<Self>) -> Element {
-        let label = self.target_display_label();
+        let label = self.target_name();
         let host = self.target_display_host();
         div()
             .w_full()
@@ -734,15 +733,15 @@ impl HostSetupWizard {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(olo_kit::tr!("Looking at {}…", label)).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
+            .child(StringView::new(looking_at(label.in_sentence())).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
             .child(StatusBar::busy(self.phase).color(neutral_bar_color()).label("Checking Linux, systemd, sudo, Olo\u{00a0}Rex, and existing binaries"))
-            .child(StringView::new(olo_kit::tr!("Nothing on {} has been changed yet.", host)).small(true).dim(true).cut(true).height(m::LABEL_ROW))
+            .child(StringView::new(nothing_changed(self.last_request.as_ref().is_some_and(|r| r.target.is_local()), &host)).small(true).dim(true).cut(true).height(m::LABEL_ROW))
             .child(button_row().pt(px(m::TIGHT)).child(Button::new("Cancel").on_click(cx.msg(WizardMsg::Back))))
             .into_element()
     }
 
     fn render_confirm(&self, probe: &HostProbe, steps: &[SetupStep], cx: &mut Cx<Self>) -> Element {
-        let label = self.target_display_label();
+        let label = self.target_name();
         let host = self.target_display_host();
         let needs_pw = probe.needs_sudo_password(steps);
         let pw_empty = self.sudo_pw.read(cx).text().is_empty();
@@ -754,7 +753,17 @@ impl HostSetupWizard {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(if steps.is_empty() { olo_kit::tr!("{} Is Already Set Up", label) } else { olo_kit::tr!("Set Up {}", label) }).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
+            .child(
+                StringView::new(match (label.in_sentence(), steps.is_empty()) {
+                    (Some(name), true) => olo_kit::tr!("{} Is Already Set Up", name),
+                    (Some(name), false) => olo_kit::tr!("Set Up {}", name),
+                    (None, true) => olo_kit::tr!("This Computer Is Already Set Up").to_owned(),
+                    (None, false) => olo_kit::tr!("Set Up This Computer").to_owned(),
+                })
+                .bold(true)
+                .size(style::PLAIN_SIZE + 2.0)
+                .wrap(true),
+            )
             .child(StringView::new(probe.summary_line(Some(&host))).small(true).dim(true).wrap(true))
             // (Said once, where a host is set up: what an agent there can do, and what of the
             // account it can use.)
@@ -813,9 +822,9 @@ impl HostSetupWizard {
             for (idx, step) in steps.iter().enumerate() {
                 if idx == 0 || steps[idx - 1].needs_root != step.needs_root {
                     let (who, how) = if step.needs_root && probe.is_root {
-                        (olo_kit::words::tr("As root").to_owned(), olo_kit::tr!("Signed in directly as root on {}.", host))
+                        (olo_kit::words::tr("As root").to_owned(), root_sign_in(probe.is_local, &host))
                     } else if step.needs_root && probe.passwordless_sudo {
-                        (olo_kit::words::tr("As root, with sudo").to_owned(), olo_kit::tr!("{} can use passwordless sudo on {}.", probe.login_user, host))
+                        (olo_kit::words::tr("As root, with sudo").to_owned(), sudo_sign_in(probe.is_local, &host, &probe.login_user))
                     } else if step.needs_root {
                         (olo_kit::words::tr("As root, with sudo").to_owned(), olo_kit::tr!("Runs with sudo as {} using the password entered below.", probe.login_user))
                     } else {
@@ -902,7 +911,7 @@ impl HostSetupWizard {
     }
 
     fn render_working(&self, steps: &[SetupStep], at: usize, done_count: usize, said: &str, stopping: bool, cx: &mut Cx<Self>) -> Element {
-        let label = self.target_display_label();
+        let label = self.target_name();
         let total = steps.len().max(1);
         let cur_title = steps.get(at).map(|s| s.title.clone()).unwrap_or_else(|| olo_kit::words::tr("Verifying connection").into());
         let bar = if steps.is_empty() {
@@ -941,7 +950,15 @@ impl HostSetupWizard {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(olo_kit::tr!("Setting Up {}…", label)).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
+            .child(
+                StringView::new(match label.in_sentence() {
+                    Some(name) => olo_kit::tr!("Setting Up {}…", name),
+                    None => olo_kit::tr!("Setting Up This Computer…").to_owned(),
+                })
+                .bold(true)
+                .size(style::PLAIN_SIZE + 2.0)
+                .wrap(true),
+            )
             .child(bar)
             .child(under);
 
@@ -972,7 +989,7 @@ impl HostSetupWizard {
         });
 
         AlertFrame::new("info")
-            .child(alert_title(olo_kit::tr!("{} Is Ready", success.host_entry.shown_label())))
+            .child(alert_title(if success.host_entry.is_this_computer() { olo_kit::tr!("This Computer Is Ready").to_owned() } else { olo_kit::tr!("{} Is Ready", success.host_entry.shown_label()) }))
             .child(div().h(px(m::TIGHT)).flex_shrink_0())
             .child(
                 StringView::new(if self.held {
@@ -1592,6 +1609,7 @@ pub enum DeprovMsg {
 pub struct HostDeprovisionWizard {
     host_id: String,
     host_label: String,
+    this_computer: bool,
     is_local: bool,
     can_remove_entry: bool,
     stage: DeprovStage,
@@ -1614,9 +1632,78 @@ pub struct HostDeprovisionWizard {
     on_complete: OnDeprovisionComplete,
 }
 
+fn looking_at(name: Option<&str>) -> String {
+    match name {
+        Some(name) => olo_kit::tr!("Looking at {}…", name),
+        None => olo_kit::tr!("Looking at This Computer…").to_owned(),
+    }
+}
+
+fn nothing_changed(local: bool, host: &str) -> String {
+    if local { olo_kit::tr!("Nothing on this computer has been changed yet.").to_owned() } else { olo_kit::tr!("Nothing on {} has been changed yet.", host) }
+}
+
+fn root_sign_in(local: bool, host: &str) -> String {
+    if local { olo_kit::tr!("Signed in directly as root on this computer.").to_owned() } else { olo_kit::tr!("Signed in directly as root on {}.", host) }
+}
+
+fn sudo_sign_in(local: bool, host: &str, user: &str) -> String {
+    if local { olo_kit::tr!("{} can use passwordless sudo on this computer.", user) } else { olo_kit::tr!("{} can use passwordless sudo on {}.", user, host) }
+}
+
+fn deprovision_title(name: Option<&str>) -> String {
+    match name {
+        Some(name) => olo_kit::tr!("Deprovision {}", name),
+        None => olo_kit::tr!("Deprovision This Computer").to_owned(),
+    }
+}
+
 impl HostDeprovisionWizard {
+    fn name_in_sentence(&self) -> Option<&str> {
+        (!self.this_computer).then_some(self.host_label.as_str())
+    }
+
+    fn preview_host() -> HostEntry {
+        HostEntry {
+            id: "box".into(),
+            label: "build-box".into(),
+            address: "dana@build-box.invalid".into(),
+            ssh_key_op_ref: None,
+            ssh_auth: SshAuth::Auto,
+            socket_path: None,
+            admin_address: None,
+            setup_mode: None,
+            ssh_keys: false,
+            agents_sudo: Default::default(),
+            agents_sudo_kept: false,
+            containers_declined: false,
+        }
+    }
+
+    /// Preview the removal warnings without inspecting a host. There is
+    /// no saved request for begin_execute to run.
+    pub fn open_confirm_preview(warning: VaultWarning) {
+        let host = Self::preview_host();
+        let opts = WindowOptions { fixed: true, ..WindowOptions::new(olo_kit::tr!("Deprovision {}", host.shown_label()), WIZARD_WIDTH, 120.0).dialog().child() };
+        open_window(opts, move |cx| {
+            let mut this = Self::new(host, false, Arc::new(|_| {}), cx);
+            this.remove_data_and_user = warning != VaultWarning::KeepService;
+            let installed = match warning {
+                VaultWarning::DeleteAccount | VaultWarning::KeepService => "SYS_UNIT=1\nUSR_LOCAL_FD=1\nDED_USER=1\nVAULT_SERVICE=1",
+                VaultWarning::DeleteState => "USR_UNIT=1\nUSR_STATE=1",
+            };
+            let probe = Box::new(crate::host_setup::parse_deprovision_probe(
+                &format!("OS=Linux\nARCH=x86_64\nDISTRO=Fedora Linux 44\nUSER=dana\nHOME=/home/dana\nHAS_SUDO=1\nNOPASS_SUDO=1\n{installed}"), false,
+            ));
+            let request = this.build_request(cx).unwrap();
+            let steps = crate::host_setup::plan_deprovision(&probe, &request).unwrap();
+            this.stage = DeprovStage::Confirm { probe, steps };
+            this
+        });
+    }
+
     pub fn open(host: HostEntry, can_remove_entry: bool, on_complete: OnDeprovisionComplete) {
-        let title = olo_kit::tr!("Deprovision {}", host.shown_label());
+        let title = deprovision_title(crate::HostName::of(Some(&host)).in_sentence());
         // (Fixed: it follows what it shows down as well as up. One the person can size is
         // never made shorter, and a short page stood in the tall one's window.)
         let opts = WindowOptions { fixed: true, ..WindowOptions::new(title, WIZARD_WIDTH, 120.0).dialog().child() };
@@ -1626,6 +1713,7 @@ impl HostDeprovisionWizard {
     fn new(host: HostEntry, can_remove_entry: bool, on_complete: OnDeprovisionComplete, cx: &mut Cx<Self>) -> Self {
         let is_local = host.is_local();
         let shown_label = host.shown_label();
+        let this_computer = host.is_this_computer();
         let eff_auth = host.effective_ssh_auth();
         let auth_kind = match &eff_auth {
             SshAuth::Auto => AuthKind::Auto,
@@ -1666,6 +1754,7 @@ impl HostDeprovisionWizard {
         Self {
             host_id: host.id,
             host_label: shown_label,
+            this_computer,
             is_local,
             can_remove_entry,
             stage: DeprovStage::Configure,
@@ -1864,7 +1953,7 @@ impl HostDeprovisionWizard {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(olo_kit::tr!("Deprovision {}", self.host_label)).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
+            .child(StringView::new(deprovision_title(self.name_in_sentence())).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
             .child(StringView::new("Inspects the host first and shows every removal command before changing anything.").small(true).dim(true).wrap(true))
             .child(box_el);
 
@@ -1884,9 +1973,9 @@ impl HostDeprovisionWizard {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(olo_kit::tr!("Looking at {}…", self.host_label)).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
+            .child(StringView::new(looking_at(self.name_in_sentence())).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
             .child(StatusBar::busy(self.phase).color(neutral_bar_color()).label("Checking Olo Agent Armada services, binaries, user account, and Olo\u{00a0}Rex"))
-            .child(StringView::new(olo_kit::tr!("Nothing on {} has been changed yet.", host)).small(true).dim(true).cut(true).height(m::LABEL_ROW))
+            .child(StringView::new(nothing_changed(self.last_request.as_ref().is_some_and(|r| r.target.is_local()), &host)).small(true).dim(true).cut(true).height(m::LABEL_ROW))
             .child(button_row().pt(px(m::TIGHT)).child(Button::new("Cancel").on_click(cx.msg(DeprovMsg::Back))))
             .into_element()
     }
@@ -1902,9 +1991,14 @@ impl HostDeprovisionWizard {
 
         let confirm_title = if steps.is_empty() {
             // (Not "clean" where a record of Set Up's couldn't be read: what Deprovision keeps for it stands.)
-            if (has_leftover && !self.remove_data_and_user) || probe.receipt_unread.any() { olo_kit::tr!("Nothing to Remove on {}", self.host_label) } else { olo_kit::tr!("{} Is Already Clean", self.host_label) }
+            match (self.name_in_sentence(), (has_leftover && !self.remove_data_and_user) || probe.receipt_unread.any()) {
+                (Some(name), true) => olo_kit::tr!("Nothing to Remove on {}", name),
+                (Some(name), false) => olo_kit::tr!("{} Is Already Clean", name),
+                (None, true) => olo_kit::tr!("Nothing to Remove on This Computer").to_owned(),
+                (None, false) => olo_kit::tr!("This Computer Is Already Clean").to_owned(),
+            }
         } else {
-            olo_kit::tr!("Deprovision {}", self.host_label)
+            deprovision_title(self.name_in_sentence())
         };
 
         let mut col = div()
@@ -1962,12 +2056,21 @@ impl HostDeprovisionWizard {
             } else {
                 "Stops olo-armadad and removes Olo Agent Armada binaries and systemd units. Existing state directories and Olo\u{00a0}Rex are left intact."
             };
+            let mut warnings = vec![StringView::new(warn_detail).small(true).dim(true).wrap(true).into_element()];
+            if let Some(warning) = probe.vault_warning(steps) {
+                let text = match warning {
+                    VaultWarning::DeleteAccount => "Removing this account permanently deletes the Vault’s passwords and keys on this host.",
+                    VaultWarning::KeepService => "The Vault service and its passwords and keys stay on this host.",
+                    VaultWarning::DeleteState => "Deleting this data permanently deletes the Vault’s passwords and keys on this host.",
+                };
+                warnings.push(StringView::new(text).small(true).wrap(true).into_element());
+            }
             let warn_banner = crate::beos_alert_card_opt(
                 "deprov-destructive-warn",
                 "warning",
                 WARNING_AMBER,
                 if removes_user || removes_state { "Stops running agents and deletes Olo Agent Armada data" } else { "Stops running agents and removes Olo Agent Armada" },
-                vec![StringView::new(warn_detail).small(true).dim(true).wrap(true).into_element()],
+                warnings,
                 None,
             );
             col = col.child(warn_banner);
@@ -1992,9 +2095,9 @@ impl HostDeprovisionWizard {
             for (idx, step) in steps.iter().enumerate() {
                 if idx == 0 || steps[idx - 1].needs_root != step.needs_root {
                     let (who, how) = if step.needs_root && probe.is_root {
-                        (olo_kit::words::tr("As root").to_owned(), olo_kit::tr!("Signed in directly as root on {}.", host))
+                        (olo_kit::words::tr("As root").to_owned(), root_sign_in(probe.is_local, &host))
                     } else if step.needs_root && probe.passwordless_sudo {
-                        (olo_kit::words::tr("As root, with sudo").to_owned(), olo_kit::tr!("{} can use passwordless sudo on {}.", probe.login_user, host))
+                        (olo_kit::words::tr("As root, with sudo").to_owned(), sudo_sign_in(probe.is_local, &host, &probe.login_user))
                     } else if step.needs_root {
                         (olo_kit::words::tr("As root, with sudo").to_owned(), olo_kit::tr!("Runs with sudo as {} using the password entered below.", probe.login_user))
                     } else {
@@ -2105,7 +2208,15 @@ impl HostDeprovisionWizard {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(olo_kit::tr!("Deprovisioning {}…", self.host_label)).bold(true).size(style::PLAIN_SIZE + 2.0).wrap(true))
+            .child(
+                StringView::new(match self.name_in_sentence() {
+                    Some(name) => olo_kit::tr!("Deprovisioning {}…", name),
+                    None => olo_kit::tr!("Deprovisioning This Computer…").to_owned(),
+                })
+                .bold(true)
+                .size(style::PLAIN_SIZE + 2.0)
+                .wrap(true),
+            )
             .child(bar)
             .child(under)
             .child(sunken_box("deprov-working-well", checklist.into_element()))
@@ -2166,7 +2277,7 @@ impl HostDeprovisionWizard {
         let body_text = if self.can_remove_entry { olo_kit::tr!("{} Its saved entry has been removed from this computer.", body_text) } else { body_text.to_owned() };
 
         AlertFrame::new("info")
-            .child(alert_title(olo_kit::tr!("{} Deprovisioned", success.label)))
+            .child(alert_title(if self.this_computer { olo_kit::tr!("This Computer Deprovisioned").to_owned() } else { olo_kit::tr!("{} Deprovisioned", success.label) }))
             .child(div().h(px(m::TIGHT)).flex_shrink_0())
             .child(StringView::new(body_text).wrap(true))
             .child(div().h(px(m::SPACING)).flex_shrink_0())
@@ -2345,7 +2456,7 @@ impl View for HostDeprovisionWizard {
             DeprovStage::Done { success } => self.render_done(&success, cx),
             DeprovStage::Failed { failure } => self.render_failed(&failure, cx),
         };
-        crate::dialog_csd_wrap(&olo_kit::tr!("Deprovision {}", self.host_label), "host-deprov-border", content, cx)
+        crate::dialog_csd_wrap(&deprovision_title(self.name_in_sentence()), "host-deprov-border", content, cx)
     }
 }
 
@@ -2361,20 +2472,7 @@ mod tests {
     #[test]
     fn removing_a_hosts_entry_goes_back_at_return_and_at_escape() {
         let _lint = olo_kit::lint::Lint::new();
-        let host = HostEntry {
-            id: "box".into(),
-            label: "build-box".into(),
-            address: "dana@build-box.invalid".into(),
-            ssh_key_op_ref: None,
-            ssh_auth: SshAuth::Auto,
-            socket_path: None,
-            admin_address: None,
-            setup_mode: None,
-            ssh_keys: false,
-            agents_sudo: Default::default(),
-            agents_sudo_kept: false,
-            containers_declined: false,
-        };
+        let host = HostDeprovisionWizard::preview_host();
         let window = olo_kit::open_window(WindowOptions::new("Deprovision build-box", WIZARD_WIDTH, 500.0), move |cx| HostDeprovisionWizard::new(host, true, Arc::new(|_| {}), cx));
         let probe = Box::new(crate::host_setup::parse_deprovision_probe("", false));
         for key in ["enter", "escape"] {

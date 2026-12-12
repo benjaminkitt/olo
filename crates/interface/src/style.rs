@@ -319,6 +319,9 @@ pub struct TextStyle {
     /// The font style, e.g. italic
     pub font_style: FontStyle,
 
+    /// An exact face or named variable instance.
+    pub font_face_style: SharedString,
+
     /// The background color of the text
     pub background_color: Option<Hsla>,
 
@@ -353,6 +356,7 @@ impl Default for TextStyle {
             line_height: phi(),
             font_weight: FontWeight::default(),
             font_style: FontStyle::default(),
+            font_face_style: SharedString::default(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -370,6 +374,7 @@ impl TextStyle {
         let style = style.into();
         if let Some(weight) = style.font_weight {
             self.font_weight = weight;
+            self.font_face_style = SharedString::default();
         }
         if let Some(style) = style.font_style {
             self.font_style = style;
@@ -400,7 +405,14 @@ impl TextStyle {
 
     /// Get the font configured for this text style.
     pub fn font(&self) -> Font {
-        Font { family: self.font_family.clone(), features: self.font_features.clone(), fallbacks: self.font_fallbacks.clone(), weight: self.font_weight, style: self.font_style }
+        Font {
+            family: self.font_family.clone(),
+            features: self.font_features.clone(),
+            fallbacks: self.font_fallbacks.clone(),
+            weight: self.font_weight,
+            style: self.font_style,
+            face_style: (!self.font_face_style.is_empty()).then(|| self.font_face_style.clone()),
+        }
     }
 
     /// Returns the rounded line height in pixels.
@@ -410,15 +422,7 @@ impl TextStyle {
 
     /// Convert this text style into a [`TextRun`], for the given length of the text.
     pub fn to_run(&self, len: usize) -> TextRun {
-        TextRun {
-            len,
-            font: Font { family: self.font_family.clone(), features: self.font_features.clone(), fallbacks: self.font_fallbacks.clone(), weight: self.font_weight, style: self.font_style },
-            color: self.color,
-            background_color: self.background_color,
-            underline: self.underline,
-            strikethrough: self.strikethrough,
-            size: None,
-        }
+        TextRun { len, font: self.font(), color: self.color, background_color: self.background_color, underline: self.underline, strikethrough: self.strikethrough, size: None }
     }
 }
 

@@ -11,6 +11,7 @@ pub mod brings;
 pub mod events;
 pub mod fds;
 pub mod handover;
+pub mod harness_change;
 pub mod files;
 pub mod folders;
 pub mod holds;

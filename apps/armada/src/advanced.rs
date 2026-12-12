@@ -258,7 +258,7 @@ pub enum AdvancedMsg {
 
 pub struct AdvancedWindow {
     conn: Arc<ArmadaConn>,
-    host_label: String,
+    host_label: crate::HostName,
     agent: AgentView,
     /// The host's Token Pool and its programs, as the main window was last told them: what
     /// the agent's next start does with Use Token Pool ([`pool_standing`]).
@@ -295,11 +295,13 @@ pub struct AdvancedWindow {
     /// (its tip): said until the host answers again.
     said_tip: Option<(String, String)>,
     conversation: conversation_pane::ConversationPane,
+    #[cfg(test)]
+    pub(super) opening: (std::sync::mpsc::Sender<Asked>, Option<std::sync::mpsc::Receiver<Asked>>),
 }
 
 impl AdvancedWindow {
     /// The window for `agent`, on the host `host_label` names.
-    pub fn open(conn: Arc<ArmadaConn>, host_label: String, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>) -> WindowHandle<AdvancedWindow> {
+    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>) -> WindowHandle<AdvancedWindow> {
         let title = olo_kit::tr!("{} — Advanced", agent.handle).to_owned();
         // (As wide as the Reminders footer's buttons need, in the language they show.)
         let sections = sections_w();
@@ -310,7 +312,7 @@ impl AdvancedWindow {
         olo_kit::open_window(opts, move |cx| Self::new(conn, host_label, agent, pool, providers, cx))
     }
 
-    fn new(conn: Arc<ArmadaConn>, host_label: String, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>, cx: &mut Cx<Self>) -> Self {
+    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>, cx: &mut Cx<Self>) -> Self {
         let editor_scroll = ScrollHandle::new();
         let editor = cx.new_view(|_| TextField::new().name("Reminder").multiline(false).scrolled_by(&editor_scroll));
         let nudge_scroll = ScrollHandle::new();
@@ -360,6 +362,11 @@ impl AdvancedWindow {
             said: None,
             said_tip: None,
             conversation: Default::default(),
+            #[cfg(test)]
+            opening: {
+                let (tx, rx) = std::sync::mpsc::channel();
+                (tx, Some(rx))
+            },
             agent,
         };
         me.model_from_agent(cx);
@@ -718,7 +725,10 @@ impl AdvancedWindow {
                     .width(width)
                     .enabled(false),
                 MenuField::new("advanced-going-row", vec![SharedString::from(olo_kit::tr!("No limit"))], 0).label(olo_kit::tr!("In a row, at most:")).divider(div_x).width(width).enabled(false),
-                olo_kit::tr!("Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.", self.host_label).to_owned(),
+                match self.host_label.in_sentence() {
+                    Some(host) => olo_kit::tr!("Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.", host),
+                    None => olo_kit::tr!("Olo Agent Armada on this computer waits 20 seconds and has no limit: update it to choose these.").to_owned(),
+                },
             ),
         };
         let mut pane = div()
@@ -809,7 +819,13 @@ impl AdvancedWindow {
                             .width(width)
                             .enabled(false),
                     )
-                    .child(StringView::new(olo_kit::tr!("Olo Agent Armada on {} answers 2.5 seconds after it sees a box, with no countdown: update it to choose one.", self.host_label)).wrap(true));
+                    .child(
+                        StringView::new(match self.host_label.in_sentence() {
+                            Some(host) => olo_kit::tr!("Olo Agent Armada on {} answers 2.5 seconds after it sees a box, with no countdown: update it to choose one.", host),
+                            None => olo_kit::tr!("Olo Agent Armada on this computer answers 2.5 seconds after it sees a box, with no countdown: update it to choose one.").to_owned(),
+                        })
+                        .wrap(true),
+                    );
             }
         }
         // (What its harness asks, with Full Permissions and without: Claude Code's hook holding
@@ -899,15 +915,7 @@ impl AdvancedWindow {
         // when both say so. Greyed, a person couldn't take the leave back before lending
         // that harness's accounts; the words say what its next start does, and why. They
         // said the pool was used on a host where none ran: the lead's live run, 2026-12-08.)
-        let host = self.host_label.as_str();
-        let pool_said = match (self.agent.allow_token_pool, pool_standing(self.agent.cli, &self.pool, &self.providers)) {
-            (false, _) => olo_kit::tr!("{} starts with its own sign-in.", handle).to_owned(),
-            (true, PoolStanding::Serves) => olo_kit::tr!("Its requests go through {}’s Token Pool and its accounts.", host).to_owned(),
-            (true, PoolStanding::NoAccount { kind }) => olo_kit::tr!("Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.", host, kind).to_owned(),
-            (true, PoolStanding::NotRunning) => olo_kit::tr!("The Token Pool on {} isn’t running: {} starts with its own sign-in.", host, handle).to_owned(),
-            (true, PoolStanding::Off { program }) => olo_kit::tr!("The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.", host, program, handle).to_owned(),
-            (true, PoolStanding::NotItsHarness { program }) => olo_kit::tr!("The Token Pool doesn’t serve {}: {} starts with its own sign-in.", program, handle).to_owned(),
-        };
+        let pool_said = if self.agent.allow_token_pool { self.pool_message(false) } else { olo_kit::tr!("{} starts with its own sign-in.", handle) };
         pane = pane.child(
             div()
                 .flex()
@@ -921,6 +929,40 @@ impl AdvancedWindow {
             pane = pane.child(StringView::new(olo_kit::tr!("{} is running: these take effect at its next start.", handle)).wrap(true));
         }
         pane.into_element()
+    }
+
+    /// The pane and the confirmation describe the same next start. The
+    /// confirmation names the agent because it opens in a separate window.
+    fn pool_message(&self, confirming: bool) -> String {
+        let host = self.host_label.in_sentence();
+        let handle = &self.agent.handle;
+        match pool_standing(self.agent.cli, &self.pool, &self.providers) {
+            PoolStanding::Serves if confirming => match host {
+                Some(host) => olo_kit::tr!("From its next start, {}’s requests go through {}’s Token Pool and its accounts.", handle, host),
+                None => olo_kit::tr!("From its next start, {}’s requests go through this computer’s Token Pool and its accounts.", handle),
+            },
+            PoolStanding::Serves => match host {
+                Some(host) => olo_kit::tr!("Its requests go through {}’s Token Pool and its accounts.", host),
+                None => olo_kit::tr!("Its requests go through this computer’s Token Pool and its accounts.").to_owned(),
+            },
+            PoolStanding::NoAccount { kind } if confirming => match host {
+                Some(host) => olo_kit::tr!("From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.", handle, host, kind),
+                None => olo_kit::tr!("From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.", handle, kind),
+            },
+            PoolStanding::NoAccount { kind } => match host {
+                Some(host) => olo_kit::tr!("Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.", host, kind),
+                None => olo_kit::tr!("Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.", kind),
+            },
+            PoolStanding::NotRunning => match host {
+                Some(host) => olo_kit::tr!("The Token Pool on {} isn’t running: {} starts with its own sign-in.", host, handle),
+                None => olo_kit::tr!("The Token Pool on this computer isn’t running: {} starts with its own sign-in.", handle),
+            },
+            PoolStanding::Off { program } => match host {
+                Some(host) => olo_kit::tr!("The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.", host, program, handle),
+                None => olo_kit::tr!("The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.", program, handle),
+            },
+            PoolStanding::NotItsHarness { program } => olo_kit::tr!("The Token Pool doesn’t serve {}: {} starts with its own sign-in.", program, handle),
+        }
     }
 }
 
@@ -1011,6 +1053,13 @@ impl View for AdvancedWindow {
                 if got.is_ok() {
                     self.host_heard(cx);
                 }
+                #[cfg(test)]
+                if got.is_ok() && matches!(asked, Asked::Probe | Asked::Reminders) {
+                    let (tx, reply) = (self.opening.0.clone(), asked.clone());
+                    cx.after_flush(move |_| {
+                        let _ = tx.send(reply);
+                    });
+                }
                 match (asked, got) {
                     (_, Err(Failure::Older)) => {
                         self.older = true;
@@ -1023,7 +1072,7 @@ impl View for AdvancedWindow {
                     // (Said raw it was "Resource temporarily unavailable (os error 11)".)
                     (Asked::Probe, Err(Failure::Unanswered(_))) => {}
                     (_, Err(Failure::Unanswered(e))) => {
-                        let said = crate::trouble_said(Some(&self.host_label), &e);
+                        let said = self.host_label.trouble(&e);
                         self.said = Some((said.clone(), true));
                         self.said_tip = Some((said, olo_kit::words::of_said(&e)));
                     }
@@ -1237,18 +1286,7 @@ impl View for AdvancedWindow {
                 }
                 // (Asked first, Cancel the default: the host's accounts are a person's to lend.)
                 let handle = self.agent.handle.clone();
-                let then = match pool_standing(self.agent.cli, &self.pool, &self.providers) {
-                    PoolStanding::Serves => olo_kit::tr!("From its next start, {}’s requests go through {}’s Token Pool and its accounts.", handle, self.host_label).to_owned(),
-                    PoolStanding::NoAccount { kind } => {
-                        olo_kit::tr!("From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.", handle, self.host_label, kind)
-                            .to_owned()
-                    }
-                    // (What its next start does, in the pane's words: the leave is kept, and
-                    // used once the pool runs, or Providers turns it on, for this harness.)
-                    PoolStanding::NotRunning => olo_kit::tr!("The Token Pool on {} isn’t running: {} starts with its own sign-in.", self.host_label, handle).to_owned(),
-                    PoolStanding::Off { program } => olo_kit::tr!("The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.", self.host_label, program, handle).to_owned(),
-                    PoolStanding::NotItsHarness { program } => olo_kit::tr!("The Token Pool doesn’t serve {}: {} starts with its own sign-in.", program, handle).to_owned(),
-                };
+                let then = self.pool_message(true);
                 let message = format!("{}\n\n{then}", olo_kit::tr!("Let {} use the Token Pool?", handle));
                 let view = cx.view_ref();
                 let _ = olo_kit::widgets::open_alert(cx, olo_kit::tr!("Olo Agent Armada"), "warning", &message, &[olo_kit::tr!("Use Token Pool"), olo_kit::tr!("Cancel")], move |choice, wcx| {
@@ -1293,7 +1331,13 @@ impl View for AdvancedWindow {
         // The footer: what became of the last thing done, and Close.
         let mut said = div().flex_1().min_w_0();
         if self.older {
-            said = said.child(StringView::new(olo_kit::tr!("Update Olo on {} to change these here.", self.host_label)).wrap(true));
+            said = said.child(
+                StringView::new(match self.host_label.in_sentence() {
+                    Some(host) => olo_kit::tr!("Update Olo on {} to change these here.", host),
+                    None => olo_kit::tr!("Update Olo on this computer to change these here.").to_owned(),
+                })
+                .wrap(true),
+            );
         } else if let Some((text, failed)) = &self.said {
             let shown = if *failed { inline_error(text.clone()) } else { StringView::new(text.clone()).dim(true).wrap(true).into_element() };
             said = said.child(match &self.said_tip {

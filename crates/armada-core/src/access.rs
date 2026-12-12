@@ -64,10 +64,6 @@ fn flags_held_to(me: &StoredAgent, existing: Option<&StoredAgent>, cli: CliKind,
     )))
 }
 
-/// The most messages two projects' leads send each other, both ways, before a person writes
-/// to one of them again ([`ArmadaEngine::leads_talk_left`]): ten exchanges.
-pub const LEADS_TALK_MOST: usize = 20;
-
 fn refuse(why: impl Into<String>) -> Refusal {
     ("forbidden".into(), why.into())
 }
@@ -269,26 +265,6 @@ impl ArmadaEngine {
         }
     }
 
-    /// Whether lead `me` may send one more message to lead `to` of another project: two
-    /// leads answering each other for ever is held at [`LEADS_TALK_MOST`] messages between
-    /// them, both ways, since a person last wrote to either (counted in their inboxes as
-    /// kept, whole: [`crate::db::Db::messages_between_since_a_person`]; nothing else stored).
-    /// Between agents of one project nothing bounds it, as before.
-    pub(crate) fn leads_talk_left(&self, me: &StoredAgent, to: &StoredAgent) -> Result<(), Refusal> {
-        let (a, b) = ((me.manifest.tree_id.as_str(), me.manifest.handle.as_str()), (to.manifest.tree_id.as_str(), to.manifest.handle.as_str()));
-        let sent = self.db.messages_between_since_a_person(a, b).map_err(|e| ("db".to_owned(), e.to_string()))?;
-        if sent < LEADS_TALK_MOST {
-            return Ok(());
-        }
-        Err((
-            "leads_talk_bound".into(),
-            format!(
-                "`{}/{}` and `{}/{}` have sent each other {sent} messages since a person last wrote to either: the next waits for a person’s message to one of you, so two leads can’t answer each other for ever. Tell the person you work for, in words, what you need from `{}`",
-                me.manifest.tree_id, me.manifest.handle, to.manifest.tree_id, to.manifest.handle, to.manifest.tree_id
-            ),
-        ))
-    }
-
     pub(crate) fn is_project_owner(&self, me: &StoredAgent) -> bool {
         me.manifest.cli != CliKind::Command
             && !me.lineage.is_fork
@@ -348,8 +324,8 @@ impl ArmadaEngine {
         if existing.is_some() && self.is_persons_terminal(tree, &manifest.handle) {
             return Err(refuse(format!("`{}` is a person’s terminal. Ask that person to change it.", manifest.handle)));
         }
-        if before.is_some_and(|old| old.cli != manifest.cli) {
-            return Err(refuse("Keep this agent’s current CLI. Change Harness or Model will handle the conversation handover in a future update."));
+        if let Some(old) = before {
+            crate::db::check_harness_change(old, manifest).map_err(|error| refuse(error.to_string()))?;
         }
         if manifest.handle == *handle {
             self.require_project_owner(me, tree)?;
@@ -434,6 +410,7 @@ impl ArmadaEngine {
             Request::TreeUp { tree_id, .. } => own(tree_id).and(lead_only("start the whole project")),
             Request::TreeDrain { selector, .. } | Request::TreeRestore { selector, .. } => own(&selector.tree_id).and(lead_only("drain or restore the project")),
 
+            Request::AgentHarnessPreview { tree_id, .. } | Request::AgentHarnessChange { tree_id, .. } => self.require_project_owner(me, tree_id),
             Request::AgentList { tree_id, .. } => {
                 if tree_id.is_none() {
                     *tree_id = Some(tree.clone());
@@ -644,7 +621,7 @@ impl ArmadaEngine {
                 Ok(())
             }
             Request::JobCancel { job_id } | Request::JobWait { job_id, .. } => {
-                let job = self.db.get_job(job_id).ok().flatten().ok_or_else(|| refuse(format!("no job `{job_id}`")))?;
+                let job = self.db.get_job(job_id).map_err(|e| e.refusal())?.ok_or_else(|| refuse(crate::jobs::no_job(job_id)))?;
                 own(&job.tree_id)?;
                 let mine = job.requested_by.as_deref().is_some_and(|by| by == handle || self.is_below(&tree, by, &handle));
                 if matches!(req, Request::JobCancel { .. }) && !lead && !mine {
@@ -719,6 +696,7 @@ impl ArmadaEngine {
                 *screen_id = None;
                 Ok(())
             }
+            Request::VaultShare { .. } => Err(("vault_share_is_a_persons".into(), "Only people can change Vault sharing.".into())),
 
             // A person's alone: signing in, the pool, the skills, profiles and presence, the host's
             // folders, terminals' input, colours and what their programs copied, making trees
@@ -734,6 +712,9 @@ impl ArmadaEngine {
             | Request::FsList { .. }
             | Request::PathLimitsRemove
             | Request::HostSyncRetry
+            | Request::VaultActivate
+            | Request::VaultImportPrivate(_)
+            | Request::VaultRemoveMany { .. }
             | Request::TempClean { .. }
             | Request::MessageHistory { .. }
             | Request::ProfileGet { .. }

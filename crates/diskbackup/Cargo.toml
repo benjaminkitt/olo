@@ -40,3 +40,6 @@ tracing-subscriber = { workspace = true, optional = true }
 base64 = "0.22"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+
+[dev-dependencies]
+tempfile = "3"

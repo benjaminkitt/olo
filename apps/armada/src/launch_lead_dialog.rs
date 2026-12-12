@@ -53,7 +53,7 @@ pub(crate) fn model_presets(cli: CliKind) -> &'static [(&'static str, Option<&'s
 
 pub struct LaunchLeadDialog {
     conn: Arc<ArmadaConn>,
-    host_label: String,
+    host_label: crate::HostName,
     /// The project it is launched in (its id, its name): the one the window shows. (Every
     /// agent is in a project, made first: ARMADA-HOST-12.)
     tree_id: String,
@@ -92,7 +92,7 @@ pub enum LaunchLeadMsg {
 
 impl LaunchLeadDialog {
     /// Open the dialog in the chosen project, with `cli` selected if given.
-    pub fn open(conn: Arc<ArmadaConn>, host_label: String, project: TreeSummary, home: String, wire: u32, cli: Option<CliKind>, on_launched: OnLeadLaunched) -> WindowHandle<Self> {
+    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, project: TreeSummary, home: String, wire: u32, cli: Option<CliKind>, on_launched: OnLeadLaunched) -> WindowHandle<Self> {
         // (Fixed: it follows what it shows down as well as up, a model of the person's own
         // being one more row.)
         let opts = WindowOptions { fixed: true, ..WindowOptions::new("Launch Lead Agent", 560.0, 320.0).dialog().child() };
@@ -100,7 +100,7 @@ impl LaunchLeadDialog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn new(conn: Arc<ArmadaConn>, host_label: String, project: TreeSummary, home: String, wire: u32, cli: Option<CliKind>, on_launched: OnLeadLaunched, cx: &mut Cx<Self>) -> Self {
+    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, project: TreeSummary, home: String, wire: u32, cli: Option<CliKind>, on_launched: OnLeadLaunched, cx: &mut Cx<Self>) -> Self {
         let handle = cx.new_view(|_| TextField::new().name("Lead Handle").hint("lead").with_text("lead"));
         let folder = if project.root_cwd.is_empty() { &home } else { &project.root_cwd };
         let cwd = cx.new_view(|_| TextField::new().name("Working Directory").hint("A folder on the host").with_text(crate::projects::shown_path(folder, &home).into_owned()).may_shorten());
@@ -456,7 +456,7 @@ mod tests {
             ("/home/zoe2/src/website", "/home/zoe2/src/website"),
         ] {
             let project = TreeSummary { root_cwd: path.into(), ..project("website", "Website", 0) };
-            let window = LaunchLeadDialog::open(conn.clone(), "build-box".into(), project, status(true).home, olo_armada_proto::WIRE_LEVEL, None, Arc::new(|_| {}));
+            let window = LaunchLeadDialog::open(conn.clone(), crate::HostName::Named("build-box".into()), project, status(true).home, olo_armada_proto::WIRE_LEVEL, None, Arc::new(|_| {}));
             let until = Instant::now() + LAUNCH_HANG_GUARD;
             let at = loop {
                 let nodes = olo_kit::lint::nodes(&window);

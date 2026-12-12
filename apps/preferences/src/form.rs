@@ -470,8 +470,21 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
     pub fn menu(&mut self, id: &str, options: Vec<SharedString>, selected: usize, with: impl FnOnce(MenuField) -> MenuField, set: impl Fn(&mut Settings, usize) + 'static) {
         let set = Rc::new(set);
         let probe = set.clone();
-        self.probe(move |s| probe(s, selected));
-        self.menu_of(id, options, selected, with, move |s, i| set(s, i));
+        self.menu_with_probe(id, (options, selected), with, move |s| probe(s, selected), move |s, i| set(s, i));
+    }
+
+    /// The saved value may differ from the effective selection (a missing
+    /// font style, for example). Reset probes the saved value.
+    pub fn menu_with_probe(
+        &mut self,
+        id: &str,
+        selection: (Vec<SharedString>, usize),
+        with: impl FnOnce(MenuField) -> MenuField,
+        probe: impl Fn(&mut Settings) + 'static,
+        set: impl Fn(&mut Settings, usize) + 'static,
+    ) {
+        self.probe(probe);
+        self.menu_of(id, selection.0, selection.1, with, set);
     }
 
     fn menu_of(&mut self, id: &str, options: Vec<SharedString>, selected: usize, with: impl FnOnce(MenuField) -> MenuField, set: impl Fn(&mut Settings, usize) + 'static) {

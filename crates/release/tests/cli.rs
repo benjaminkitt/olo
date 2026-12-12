@@ -1,21 +1,17 @@
 //! End-to-end tests of the `olo-release` CLI against a local HTTP server
 //! through `OLO_RELEASES` (never touches GitHub).
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     io::{Read as _, Write as _},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
-
-struct Gone(PathBuf);
-impl Drop for Gone {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn serve(answer: impl Fn(&str) -> Option<(String, Vec<u8>)> + Send + 'static) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -47,10 +43,8 @@ fn serve(answer: impl Fn(&str) -> Option<(String, Vec<u8>)> + Send + 'static) ->
 
 #[test]
 fn olo_release_cli_follows_repo_flag_and_records_fork_install() {
-    let dir = std::env::temp_dir().join(format!("olo-release-cli-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let _gone = Gone(dir.clone());
+    let scratch = test_dir::new("release-cli-");
+    let dir = scratch.path();
 
     let main_name = format!("olo-2026.12.10-deadbeef-{}.tar.zst", olo_release::arch());
     let sums_name = format!("{main_name}.sha256");

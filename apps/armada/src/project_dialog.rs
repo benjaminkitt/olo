@@ -46,7 +46,7 @@ impl Refused {
 
 pub struct ProjectDialog {
     conn: Arc<ArmadaConn>,
-    host_label: String,
+    host_label: crate::HostName,
     /// The daemon's account's home, for a folder given from `~` to a daemon from before.
     home: String,
     ask: ProjectAsk,
@@ -81,7 +81,7 @@ pub enum ProjectMsg {
 }
 
 impl ProjectDialog {
-    pub fn open(conn: Arc<ArmadaConn>, host_label: String, home: String, ask: ProjectAsk, projects: bool, trees: Vec<TreeSummary>, on_done: OnProject) {
+    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, home: String, ask: ProjectAsk, projects: bool, trees: Vec<TreeSummary>, on_done: OnProject) {
         let title = match ask {
             ProjectAsk::New => "New Project",
             ProjectAsk::Rename { .. } => "Rename Project",
@@ -92,7 +92,7 @@ impl ProjectDialog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn new(conn: Arc<ArmadaConn>, host_label: String, home: String, ask: ProjectAsk, projects: bool, trees: Vec<TreeSummary>, on_done: OnProject, cx: &mut Cx<Self>) -> Self {
+    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, home: String, ask: ProjectAsk, projects: bool, trees: Vec<TreeSummary>, on_done: OnProject, cx: &mut Cx<Self>) -> Self {
         let first = match &ask {
             ProjectAsk::New => String::new(),
             ProjectAsk::Rename { name, .. } => name.clone(),
@@ -323,7 +323,16 @@ impl View for ProjectDialog {
                 "warning",
                 WARNING_AMBER,
                 olo_kit::tr!("Make the folder {}?", folder),
-                vec![StringView::new(olo_kit::tr!("There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.", folder, self.host_label)).small(true).dim(true).wrap(true).into_element()],
+                vec![
+                    StringView::new(match self.host_label.in_sentence() {
+                        Some(host) => olo_kit::tr!("There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.", folder, host),
+                        None => olo_kit::tr!("There’s no folder {} on this computer yet. It is made, with any folders above it, and the project works there.", folder),
+                    })
+                    .small(true)
+                    .dim(true)
+                    .wrap(true)
+                    .into_element(),
+                ],
                 actions,
             ));
         }
@@ -360,7 +369,7 @@ mod tests {
             let _ = made.lock().unwrap().send(tree_id);
         });
         let opts = WindowOptions::new("New Project", 480.0, 120.0).dialog().fits_content();
-        let window = olo_kit::open_window(opts, move |cx| ProjectDialog::new(conn, "build-box".into(), "/home/zoe".into(), ProjectAsk::New, projects, trees, on_done, cx));
+        let window = olo_kit::open_window(opts, move |cx| ProjectDialog::new(conn, crate::HostName::Named("build-box".into()), "/home/zoe".into(), ProjectAsk::New, projects, trees, on_done, cx));
         (window, made_rx)
     }
 

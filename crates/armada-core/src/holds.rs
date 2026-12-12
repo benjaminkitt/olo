@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use olo_armada_proto::holds::{HoldAsk, HoldSaid};
-use olo_armada_proto::job_log::{JobLogAsk, JobLogSaid, TAIL_MAX_BYTES};
+use olo_armada_proto::job_log::{JobLogAsk, JobLogPosition, JobLogSaid, TAIL_MAX_BYTES};
 use olo_armada_proto::{CallerContext, Principal};
 
 use crate::engine::access::Who;
@@ -69,7 +69,7 @@ pub fn serve_hold(engine: &ArmadaEngine, said: &str, conn: UnixStream, principal
 /// line, then its bytes, followed as they are written where asked, until the job has ended.
 pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, principal: &Principal) {
     let refuse = |out: &mut UnixStream, why: String| {
-        if let Ok(json) = serde_json::to_string(&JobLogSaid { job: None, refused: Some(why), from: 0 }) {
+        if let Ok(json) = serde_json::to_string(&JobLogSaid { job: None, refused: Some(why), from: 0, end: None }) {
             let _ = out.write_all(format!("{json}\n").as_bytes());
         }
     };
@@ -92,22 +92,32 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
     if !engine.may_read_job(&who, &job) {
         return refuse(&mut out, format!("the log of job `{}` is for the agent that asked for it, those above that agent, and its tree’s lead", job.name));
     }
-    // (Its end heard of before anything is read: none of its last bytes is missed.)
-    let ended = if ask.follow { engine.jobs.on_end(&job.job_id) } else { None };
+    // Open only this job's file, after the reader check. A resume must
+    // still refer to that same open file and fit inside it.
     let path = job.output_path.clone().unwrap_or_default();
     let path = Path::new(&path);
-    let opened = |mut log: std::fs::File| {
-        let at = match ask.tail_lines {
-            Some(lines) => tail_start(&mut log, lines),
-            None => 0,
-        };
-        (log, at)
+    let mut first = open_log(path);
+    let end = first.as_ref().filter(|_| ask.follow).and_then(|file| {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = file.metadata().ok()?;
+        Some(JobLogPosition { device: meta.dev(), inode: meta.ino(), offset: meta.len() })
+    });
+    let from = match ask.resume {
+        Some(at) if end.is_some_and(|e| e.device == at.device && e.inode == at.inode && at.offset <= e.offset) => at.offset,
+        Some(_) => return refuse(&mut out, format!("the log for job `{0}` changed or disappeared. Check it with `oa job log {0}`.", ask.job_id)),
+        None => match (&mut first, ask.tail_lines) {
+            (Some(log), Some(lines)) => tail_start(log, lines),
+            _ => 0,
+        },
     };
-    // (Opened before the first line, which says where what is sent begins: the app says what
-    // of a long log it doesn't show.)
-    let mut first = open_log(path).map(opened);
-    let from = first.as_ref().map_or(0, |(_, at)| *at);
-    let Ok(json) = serde_json::to_string(&JobLogSaid { job: Some(job), refused: None, from }) else { return };
+    let ended = if ask.follow { engine.jobs.on_end(&job.job_id) } else { None };
+    // A queued job can create its log and end between open and on_end.
+    // If it had no log when asked, all its bytes are new, even for --tail 0.
+    if ask.follow && ended.is_none() && first.is_none() {
+        first = open_log(path);
+    }
+    let mut first = first.map(|log| (log, from));
+    let Ok(json) = serde_json::to_string(&JobLogSaid { job: Some(job), refused: None, from, end }) else { return };
     if out.write_all(format!("{json}\n").as_bytes()).is_err() {
         return;
     }
@@ -141,7 +151,7 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
                 let Some(wd) = path.parent().and_then(|at| add_watch(at, libc::IN_CREATE)) else { return };
                 folder = Some(wd);
             }
-            if let Some(found) = first.take().or_else(|| open_log(path).map(opened)) {
+            if let Some(found) = first.take().or_else(|| open_log(path).map(|log| (log, 0))) {
                 // (Its own watch made before it is read: a write after the read is told. The
                 // folder's other files wake it no more.)
                 if add_watch(path, libc::IN_MODIFY | libc::IN_CLOSE_WRITE).is_none() {
@@ -183,7 +193,7 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
         if fds[1].revents != 0 {
             // (Ended: what it wrote, from where it was, or the whole of a log made as it
             // ended, one that never ran.)
-            if let Some((mut file, mut at)) = log.or_else(|| open_log(path).map(opened)) {
+            if let Some((mut file, mut at)) = log.or_else(|| open_log(path).map(|log| (log, 0))) {
                 let _ = send_from(&mut file, &mut at, &mut out);
             }
             return;

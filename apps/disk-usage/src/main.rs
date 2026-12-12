@@ -9,6 +9,10 @@
 //! told how the scan is going and what was removed by the threads that
 //! do them.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod chart;
 mod scan;
 mod volumes;

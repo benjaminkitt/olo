@@ -105,8 +105,8 @@ mod tests {
 
     #[test]
     fn zip_and_targz() {
-        let dir = std::env::temp_dir().join(format!("ql-arch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         let zp = dir.join("a.zip");
         {
             let mut w = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
@@ -133,16 +133,14 @@ mod tests {
         let Ok(Update::Body(Body::Listing { items, note, .. })) = archive(&tp, "b.tar.gz", &cancel) else { panic!() };
         assert_eq!(items[0].name, "x.bin");
         assert!(note.starts_with("Tar archive (gzip)"), "{note}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn folder_follows_symlink_modes_and_preserves_exec_bits() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = std::path::PathBuf::from(format!("/var/tmp/ql-folder-mode-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
 
         let exec = dir.join("deploy.sh");
         std::fs::write(&exec, b"#!/bin/sh\n").unwrap();
@@ -156,11 +154,10 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("missing_target.sh"), dir.join("broken.sh")).unwrap();
 
         let cancel = Arc::new(AtomicBool::new(false));
-        let Body::Listing { items, .. } = folder(&dir, &cancel).unwrap() else { panic!() };
+        let Body::Listing { items, .. } = folder(dir, &cancel).unwrap() else { panic!() };
         let mode_of = |name: &str| items.iter().find(|i| i.name == name).unwrap().mode;
         assert_ne!(mode_of("deploy.sh") & 0o111, 0);
         assert_eq!(mode_of("link_notes.py") & 0o111, 0, "symlink to 0644 must not inherit 0777");
         assert_eq!(mode_of("broken.sh") & 0o111, 0, "broken symlink must fall back to non-exec 0644");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

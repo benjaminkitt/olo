@@ -5,10 +5,12 @@
 //! the loopback address; then a whole repository: backed up, a big file
 //! resumably, restored, tidied.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     io::{Read, Write},
     net::TcpStream,
-    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -94,8 +96,8 @@ fn sign_in_then_back_up_restore_and_tidy() {
     store.delete("snapshots/c").unwrap();
 
     // A whole repository on it.
-    let base = PathBuf::from(format!("/var/tmp/olo-diskbackup-drive-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    let scratch = test_dir::new("drive-");
+    let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
     std::fs::write(src.join("docs/note.txt"), "a note").unwrap();
@@ -164,6 +166,5 @@ fn sign_in_then_back_up_restore_and_tidy() {
     assert_eq!((g.slow_down, g.expire, g.cut, g.misplaced), (0, 0, 0, 0), "every fault met, every piece where it belongs");
     eprintln!("{} requests, {} token fetches, {} chunked bodies", g.requests, g.tokens, g.chunked);
     drop(g);
-    let _ = std::fs::remove_dir_all(base);
     let _ = AtomicUsize::new(0).load(Relaxed);
 }

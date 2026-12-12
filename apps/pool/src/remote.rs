@@ -1167,8 +1167,8 @@ mod tests {
     fn a_running_pool_is_never_stopped_or_restarted_when_upgrade_handover_fails() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let root = std::env::temp_dir().join(format!("olo-pool-handover-safety-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let folder = crate::test_dir::new("handover-");
+        let root = folder.path();
         let home = root.join("home");
         let pool_dir = home.join(DIR);
         let bin_dir = root.join("bin");
@@ -1259,8 +1259,6 @@ mod tests {
         assert!(!ctl_seen.contains("\"stop\""), "handover must not stop pool: {ctl_seen}");
         let sys_seen = std::fs::read_to_string(&sys_log).unwrap();
         assert!(!sys_seen.contains("restart"), "handover must not restart systemd unit: {sys_seen}");
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

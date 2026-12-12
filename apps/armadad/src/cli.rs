@@ -16,13 +16,12 @@ use olo_screen_fill_wire::{Find as FillFind, REFUSED_EXIT as FILL_REFUSED, Refus
 
 use crate::provision::{format_authorized_key, setup_host};
 use crate::quic_server::run_quic_bridge;
+use olo_armada_proto::VaultShare;
 use crate::server::{RpcFailure, default_socket_path, default_state_dir, run_daemon, unix_rpc, unix_rpc_tracked};
 use crate::stdio_bridge::run_stdio_bridge;
 
-/// `oa --help`, its numbers from the rules they are said of ([`olo_armada_core::temp::RUNS_DAYS`],
-/// [`olo_armada_core::engine::LEADS_TALK_MOST`]), so the words can't drift from them.
 fn help() -> String {
-    HELP.replace("{RUNS_DAYS}", &olo_armada_core::temp::RUNS_DAYS.to_string()).replace("{LEADS_TALK_MOST}", &olo_armada_core::engine::LEADS_TALK_MOST.to_string())
+    HELP.replace("{RUNS_DAYS}", &olo_armada_core::temp::RUNS_DAYS.to_string())
 }
 
 const HELP: &str = "\
@@ -138,6 +137,12 @@ AGENTS:
                                                  next start (-- replaces its flags; -- alone takes them
                                                  away). Never restarts it: oa agent show says while it runs
                                                  with what it started with
+  oa agent harness TREE HANDLE --cli CLI [--model M] [--effort E] [--restart-now] [--yes]
+                                                 A person or the project's named lead can change any
+                                                 agent in that project, including the lead. Forks cannot.
+                                                 The same harness takes the settings at its next start,
+                                                 or Codex resumes now with an explicit model.
+                                                 Another harness takes over the same agent with a handover.
   oa lead launch TREE --cli CLI --cwd DIR [--handle lead] [--model M] [--effort E]
                [--full-permissions] [--auto-approve] [--keep-going]
   oa assist TREE HANDLE [--auto-approve on|off] [--keep-going on|off] [--full-permissions on|off]
@@ -205,12 +210,11 @@ INBOX, MESSAGING & APPROVALS:
                                                  own folder first, then named to it (no words: by their
                                                  names). An agent sends files with `oa file send`
   oa tell TREE/HANDLE TEXT|--file PATH [--reply-to SID] [--relayed-from PERSON]
-                                                 A message by durable identity, marked as its sender's:
-                                                 an agent's own, or a person's it passes on (--relayed-from,
-                                                 agents only); from a person's shell, the person's.
-                                                 An agent writes in its own project; its lead to another
-                                                 project's lead too, as itself, {LEADS_TALK_MOST} messages
-                                                 between the two at most till a person writes to either
+                                                 The daemon names the sender. People can write to any
+                                                 agent. Only agents can use --relayed-from to pass on
+                                                 a person's words within their own project.
+                                                 To write outside its project, an agent must be the
+                                                 lead and write as itself to the other project's lead.
   oa inbox TREE HANDLE [--pinned]                List agent durable inbox (--pinned: its reminders)
   oa inbox unpin TREE HANDLE ITEM_ID             Remove a reminder (as oa reminder rm)
   oa reminder list TREE HANDLE                   An agent's reminders: given to it again, under the
@@ -401,11 +405,13 @@ REMOTE TOKEN POOL & AGENT SCREENS:
         If the daemon's reply is lost, confirmed is null.
         A dialog drawn inside the same window can take focus after the field check.
 
-A PROJECT'S VAULT (EVERY AGENT OF THE PROJECT READS AND USES WHAT IS IN IT):
+A PROJECT'S VAULT (AGENTS CAN USE SHARED ITEMS):
   oa vault list TREE                             What is in the project's Vault, and who added it
   oa vault add TREE TITLE [--username U] [--password-stdin] [--url URL] [--notes TEXT] [--category C]
                                                  Add an item (any agent of the project, or a person)
-  oa vault import TREE op://VAULT/ITEM           A person's: an item of their Olo Passwords or 1Password
+  oa vault import TREE op://VAULT/ITEM [--private]
+                                                 Import from Passwords or 1Password
+  oa vault share TREE ITEM… [--for 1h | --off]   Change sharing for project agents
   oa vault get TREE ITEM_ID [--field KEY]        Read a field, or the item (an SSH key isn't read: ssh and
                                                  git sign with it through the agent's SSH agent)
   oa vault rm TREE ITEM_ID                       Remove an item: a person, or the agent that added it
@@ -474,6 +480,28 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     // `stdio-bridge`).
     if args[0] == "daemon" && args.get(1).is_none_or(|a| a.starts_with('-')) {
         return run_daemon_cmd(&args[1..]);
+    }
+    if args[0] == "vault-service" {
+        return match crate::vault_service::run() {
+            Ok(()) => 0,
+            Err(why) => {
+                eprintln!("Armada Vault: {why}");
+                1
+            }
+        };
+    }
+    if args[0] == "vault-provision" {
+        let [_, daemon_user] = args.as_slice() else {
+            eprintln!("Usage: olo-armadad vault-provision DAEMON_USER");
+            return 2;
+        };
+        return match crate::vault_service::provision(daemon_user) {
+            Ok(()) => 0,
+            Err(why) => {
+                eprintln!("Armada Vault: {why}");
+                1
+            }
+        };
     }
     if args[0] == "bridge" {
         return run_bridge_cmd(&args[1..]);
@@ -562,6 +590,9 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     if clean[0] == "prune" {
         return crate::prune_cmd::run(&clean[1..], json_out);
     }
+    if clean[0] == "agent" && clean.get(1).is_some_and(|a| a == "harness") {
+        return crate::harness_cmd::run(&clean[2..], json_out);
+    }
     if matches!(clean[0].as_str(), "job" | "slot" | "lock") {
         return crate::job_cmd::run(&clean, json_out);
     }
@@ -582,7 +613,7 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         parse_request(&clean).map(|req| (req, None))
     } {
         Ok(parsed) => parsed,
-        Err(e) if guarded_fill && e == FillRefusal::FindRequired.words() => return print_screen_fill(FillReport::refused(FillRefusal::FindRequired), json_out),
+        Err(e) if guarded_fill && e == FillRefusal::FindRequired.words() => return print_screen_fill(&FillReport::refused(FillRefusal::FindRequired), json_out),
         Err(e) => {
             eprintln!("error: {e}");
             return 2;
@@ -671,10 +702,10 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
                 return show_agent(reply, target, json_out);
             }
             if let Some(ResponseData::ScreenFillReport(report)) = &reply.data {
-                return print_screen_fill(*report, json_out);
+                return print_screen_fill(report, json_out);
             }
             if guarded_fill && reply.error_code.as_deref() == Some("invalid_json") {
-                return print_screen_fill(FillReport::refused(FillRefusal::Unsupported), json_out);
+                return print_screen_fill(&FillReport::refused(FillRefusal::Unsupported), json_out);
             }
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
@@ -683,6 +714,13 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
             if !reply.ok {
                 eprintln!("error ({}): {}", reply.error_code.as_deref().unwrap_or("error"), reply.error.as_deref().unwrap_or("unknown error"));
                 return 1;
+            }
+            if matches!(env.request, Request::AgentAckDrain { .. })
+                && let Some(ResponseData::Agent(agent)) = &reply.data
+                && !matches!(agent.state, AgentState::Paused { .. } | AgentState::Draining { .. })
+            {
+                println!("Nothing to acknowledge. No pause or drain is pending for {}. Go on with your work.", agent.handle);
+                return 0;
             }
             if let Some(ResponseData::Last(h)) = &reply.data {
                 crate::cli_wait::print_happening(&clean[1], h);
@@ -731,9 +769,11 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
     }
 }
 
-fn print_screen_fill(report: FillReport, json: bool) -> i32 {
+fn print_screen_fill(report: &FillReport, json: bool) -> i32 {
     if json {
         println!("{}", serde_json::json!(report));
+    } else if let (Some(FillRefusal::NoMatch), Some(name)) = (report.reason, &report.focused_name) {
+        eprintln!("No shown editable field matches. The focused field is named “{name}”. Confirmed characters: {}.", report.confirmed);
     } else if let Some(reason) = report.reason {
         eprintln!("{} Confirmed characters: {}.", reason.words(), report.confirmed);
     } else {
@@ -888,13 +928,14 @@ fn show_agent(reply: RpcReply, target: ShowTarget<'_>, json_out: bool) -> i32 {
         println!("  elevated: sudo without a password until {} UTC", elevation_end(elevation.until_epoch_secs));
     }
     println!("  folder:  {}", a.cwd);
-    if let Some(m) = a.model.as_deref().filter(|m| !m.is_empty()) {
-        println!("  model:   {m}{}", a.effort.map(|e| format!(" ({} effort)", e.as_str())).unwrap_or_default());
-    } else if let Some(effort) = a.effort {
-        println!("  effort:  {}", effort.as_str());
-    }
-    if let Some((model, effort)) = a.live_codex_footer() {
-        println!("  running: {model} {effort}");
+    if a.cli != CliKind::Command {
+        let reported = a.lineage.started_with.as_ref().and_then(|start| start.reported_model.as_deref()).filter(|_| a.pid.is_some());
+        if let Some((model, effort)) = a.live_codex_footer() {
+            println!("  running: {model} {effort}");
+        } else if let Some(model) = reported {
+            println!("  run model: {model}");
+        }
+        println!("  entry model: {}{}", a.model.as_deref().unwrap_or("CLI default"), a.effort.map(|e| format!(" ({} effort)", e.as_str())).unwrap_or_default());
     }
     if let Some(p) = &a.parent_handle {
         println!("  lead:    {p}");
@@ -925,6 +966,9 @@ fn show_agent(reply: RpcReply, target: ShowTarget<'_>, json_out: bool) -> i32 {
     // review decides its commands.)
     if let Some(with) = &a.lineage.started_with {
         if a.cli == CliKind::Codex {
+            if with.codex_update_check_disabled {
+                println!("  updates: passed -c check_for_update_on_startup=false to skip Codex’s update check");
+            }
             if with.codex_hooks {
                 println!("  hooks:   Olo Agent Armada’s, the account’s and its folder’s, run unreviewed (Codex’s check of hooks is off for it)");
             } else {
@@ -1134,12 +1178,19 @@ fn print_conversations(list: &[olo_armada_proto::ConversationInfo]) {
             Some(at) if c.there => format!("written {}, {}", ago(at), size_said(c.bytes)),
             _ => "its record isn't there".to_owned(),
         };
-        println!("{} {}  {what}  {written}", if c.current { "*" } else { " " }, c.id);
+        let harness = c.cli.map(|cli| format!("  {}", cli.display_name())).unwrap_or_default();
+        println!("{} {}{harness}  {what}  {written}", if c.current { "*" } else { " " }, c.id);
         if let Some(from) = &c.derived_from {
             println!("    begun from {from}{}", c.derived_via.as_deref().filter(|v| !v.is_empty()).map(|v| format!(" ({v})")).unwrap_or_default());
         }
         if let Some(words) = &c.first_words {
             println!("    “{words}”");
+        }
+        if let Some(path) = &c.transcript_path {
+            println!("    transcript: {path}");
+        }
+        if let Some(path) = &c.plain_copy {
+            println!("    plain copy: {path}");
         }
     }
 }
@@ -1778,7 +1829,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             if fresh == chosen.is_some() {
                 return Err("give the conversation's ID, or --fresh for none: one of them".into());
             }
-            Ok(Request::SessionUse { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into(), conversation_id: chosen })
+            Ok(Request::SessionUse { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into(), conversation_id: chosen, conversation_cli: None })
         }
         Some("session") if a(1) == Some("list") => Ok(Request::SessionList { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into() }),
         Some("session") if a(1) == Some("import") => Ok(Request::SessionImport {
@@ -2246,7 +2297,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
         Some("vault") => match a(1) {
             Some("list") => {
                 if args.iter().any(|x| x == "--agent" || x.starts_with("--agent=")) {
-                    return Err("`--agent` is gone: every agent of a project has the whole of its Vault (oa vault list TREE).".into());
+                    return Err("`--agent` is gone. Use `oa vault list TREE` to see the items available to you.".into());
                 }
                 Ok(Request::VaultList { tree_id: a(2).ok_or("missing TREE")?.into(), agent_handle: None, from_shell: true })
             }
@@ -2254,7 +2305,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 let tree_id = a(2).ok_or("missing TREE")?.to_owned();
                 let op_ref = a(3).ok_or("missing op://VAULT/ITEM")?.to_owned();
                 let imported = olo_armada_proto::op_cli::fetch_item(&op_ref, None).map_err(|e| format!("import from `op`: {e}"))?;
-                Ok(Request::VaultImport {
+                Ok(olo_armada_proto::VaultPrivateImport {
                     tree_id,
                     title: imported.title,
                     category: imported.category,
@@ -2262,7 +2313,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                     username: imported.username,
                     source_op_ref: Some(imported.source_op_ref),
                     fields: imported.fields,
-                })
+                }.request(!args.iter().any(|arg| arg == "--private")))
             }
             Some("add") => {
                 let tree_id = a(2).ok_or("missing TREE")?.to_owned();
@@ -2290,11 +2341,11 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 if let Some(ref n) = notes {
                     fields.push(VaultFieldPayload { key: "notes".into(), label: "Notes".into(), value: n.clone(), secret: true });
                 }
-                Ok(Request::VaultImport { tree_id, title, category, url, username, source_op_ref: None, fields })
+                Ok(Request::VaultImport { tree_id, title, category, url, username, source_op_ref: None, fields, share: VaultShare::On })
             }
             Some("rm") => Ok(Request::VaultRemove { tree_id: a(2).ok_or("missing TREE")?.into(), item_id: a(3).ok_or("missing ITEM_ID")?.into() }),
-            // (Said here, the daemon not asked: an older script's share is no share.)
-            Some("grant" | "revoke") => Err("There are no shares in the Vault any more: what is in a project’s Vault, every agent of it can read and use. (oa vault list TREE)".into()),
+            Some("share") => parse_vault_share(args, olo_armada_proto::now_ms()),
+            Some("grant" | "revoke") => Err("Use `oa vault share TREE ITEM` to share with the whole project's agents.".into()),
             Some("get") => Ok(Request::VaultRead {
                 tree_id: a(2).ok_or("missing TREE")?.into(),
                 item_id: a(3).ok_or("missing ITEM_ID")?.into(),
@@ -2302,7 +2353,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 screen_id: flag_val(args, "--screen"),
                 screen_token: std::env::var("OLO_ARMADA_SCREEN_TOKEN").ok().filter(|s| !s.is_empty()),
             }),
-            _ => Err("usage: oa vault list|add|import|get|rm".into()),
+            _ => Err("usage: oa vault list|add|import|share|get|rm".into()),
         },
         Some("agy") => match a(1) {
             Some("status") => Ok(Request::AgyAuthStatus),
@@ -2408,7 +2459,7 @@ fn words_of_file(path: &str) -> Result<String, String> {
 /// after `=` (`--ttl=30m`), and each of `bare`; any other word, an option given twice, or one
 /// with no value (the last word, or another option after it) is an error. (Read as not
 /// given, a vault share's `--ttl` at the end, when there were shares, made one till revoked.)
-fn options_of(words: &[String], valued: &[&str], bare: &[&str]) -> Result<std::collections::BTreeMap<String, String>, String> {
+pub(crate) fn options_of(words: &[String], valued: &[&str], bare: &[&str]) -> Result<std::collections::BTreeMap<String, String>, String> {
     options_given(words, valued, &[], bare).map(|given| given.once)
 }
 
@@ -2830,6 +2881,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             }
         }
         ResponseData::Conversations(list) => print_conversations(list),
+        ResponseData::HarnessPreview(_) => {}
         ResponseData::Waited(waited) => crate::cli_wait::print_waited("TREE", waited),
         ResponseData::Last(h) => crate::cli_wait::print_happening("TREE", h),
         ResponseData::HostPieces(hp) => {
@@ -3099,7 +3151,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             }
         }
         ResponseData::ScreenFillReport(report) => {
-            print_screen_fill(*report, false);
+            print_screen_fill(report, false);
         }
         ResponseData::ScreenFillTarget(_) => {}
         ResponseData::AgyAuthStatus(st) => {
@@ -3149,7 +3201,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         }
         ResponseData::VaultSnapshot(v) => print_vault(v),
         ResponseData::VaultItem(it) => {
-            println!("added {} “{}” (fields: {}): every agent of project {} can read and use it", it.item_id, it.title, it.field_keys.join(", "), it.tree_id)
+            let sharing = if it.share == VaultShare::Off { "unshared" } else { "shared with project agents" };
+            println!("added {} “{}” to {} ({sharing})", it.item_id, it.title, it.tree_id)
         }
         ResponseData::VaultSecret(s) => println!("{}", s.value),
         ResponseData::VaultItemDetail(d) => println!("{}", serde_json::to_string_pretty(d).unwrap_or_default()),
@@ -3157,45 +3210,74 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
     }
 }
 
-/// A project's Vault, as `oa vault list` says it: once after the update that made it every
-/// agent's, what that changed; then a line an item, its id first (what `get` and `rm` take).
+fn parse_vault_share(args: &[String], at: i64) -> Result<Request, String> {
+    let usage = "Usage: oa vault share TREE ITEM… [--for 1h | --off]";
+    let tree_id = args.get(2).ok_or(usage)?.clone();
+    let (items, options) = args[3..].split_at(args[3..].iter().position(|arg| arg.starts_with("--")).unwrap_or(args.len() - 3));
+    if items.is_empty() {
+        return Err(usage.into());
+    }
+    let share = match options {
+        [] => VaultShare::On,
+        [option] if option == "--off" => VaultShare::Off,
+        [option, duration] if option == "--for" => {
+            let split = duration.find(|c: char| !c.is_ascii_digit()).ok_or(usage)?;
+            let (number, unit) = duration.split_at(split);
+            let unit = match unit {
+                "m" => 60_000,
+                "h" => 3_600_000,
+                "d" => 86_400_000,
+                _ => return Err(usage.into()),
+            };
+            let end = number.parse::<i64>().ok().filter(|n| *n > 0)
+                .and_then(|n| n.checked_mul(unit)).and_then(|ms| at.checked_add(ms)).ok_or(usage)?;
+            VaultShare::Until(end)
+        }
+        _ => return Err(usage.into()),
+    };
+    Ok(Request::VaultShare { tree_id, item_ids: items.to_vec(), share })
+}
+
 fn print_vault(v: &olo_armada_proto::VaultSnapshot) {
+    use olo_armada_proto::VaultStorage;
+    match v.storage {
+        VaultStorage::Moving => { println!("Armada is moving this host’s Vault."); return; }
+        VaultStorage::Unavailable => { println!("The Vault service is unavailable."); return; }
+        _ => {}
+    }
     if let Some(became) = v.became_shared.as_ref().filter(|b| !b.shell_told) {
         println!("{}\n", became.said());
     }
-    // (Who uses it, as the daemon says: one from before the shared Vault, still running after
-    // `oa` was updated, keeps it its lead's until the host is set up again.)
-    let shared = v.shared_with_project;
     if v.items.is_empty() {
-        let whose = if shared { "every agent of this project can read and use" } else { "only this project’s lead can use until this host is set up again" };
-        println!("Project {}’s Vault is empty. What you put here, {whose}:", v.tree_id);
+        println!("Project {}’s Vault has no items to list.", v.tree_id);
         println!("  oa vault add {} TITLE --username U --password-stdin", v.tree_id);
         return;
     }
     let items = v.items.len();
-    let them = if items == 1 { "it" } else { "them" };
-    let whose = if shared { format!("every agent of the project can read and use {them}") } else { format!("only its lead can use {them} until this host is set up again") };
-    println!("Project {}’s Vault: {items} item{}, {whose}.", v.tree_id, if items == 1 { "" } else { "s" });
-    let rows: Vec<[String; 6]> = v
-        .items
-        .iter()
-        .map(|it| {
-            let or_dash = |s: &Option<String>| s.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("–").to_owned();
-            [it.item_id.clone(), it.title.clone(), or_dash(&it.username), or_dash(&it.url), if it.added_by_agent { format!("agent {}", it.created_by) } else { it.created_by.clone() }, day_of(it.created_at)]
-        })
-        .collect();
-    let heads = ["ID", "TITLE", "USERNAME", "FOR", "ADDED BY", "ADDED (UTC)"];
-    // (Each column as wide as its widest, to a point: a long address is cut, never the id.)
-    let caps = [usize::MAX, 32, 28, 36, 20, usize::MAX];
+    println!("Project {}’s Vault · {items} item{}", v.tree_id, if items == 1 { "" } else { "s" });
+    let at = olo_armada_proto::now_ms();
+    let rows: Vec<[String; 7]> = v.items.iter().map(|it| {
+        let or_dash = |s: &Option<String>| s.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("–").to_owned();
+        let shared = match it.share {
+            _ if !v.shared_with_project => "Lead only".into(),
+            VaultShare::On => "On".into(),
+            VaultShare::Until(end) if end > at => format!("Until {} {}", day_of(end), clock_of(end)),
+            _ => "Off".into(),
+        };
+        [it.item_id.clone(), it.title.clone(), shared, or_dash(&it.username), or_dash(&it.url),
+         if it.added_by_agent { format!("agent {}", it.created_by) } else { it.created_by.clone() }, day_of(it.created_at)]
+    }).collect();
+    let heads = ["ID", "TITLE", "SHARED (UTC)", "USERNAME", "FOR", "ADDED BY", "ADDED (UTC)"];
+    let caps = [usize::MAX, 32, usize::MAX, 28, 36, 20, usize::MAX];
     let cut = |text: &str, cap: usize| if text.chars().count() > cap { format!("{}…", text.chars().take(cap - 1).collect::<String>()) } else { text.to_owned() };
-    let widths: Vec<usize> = (0..6).map(|c| rows.iter().map(|r| cut(&r[c], caps[c]).chars().count()).chain([heads[c].len()]).max().unwrap_or(0)).collect();
-    let line = |cells: [&str; 6]| {
+    let widths: Vec<usize> = (0..heads.len()).map(|c| rows.iter().map(|r| cut(&r[c], caps[c]).chars().count()).chain([heads[c].len()]).max().unwrap_or(0)).collect();
+    let line = |cells: [&str; 7]| {
         let padded: Vec<String> = cells.iter().enumerate().map(|(c, text)| format!("{:<w$}", cut(text, caps[c]), w = widths[c])).collect();
         println!("  {}", padded.join("  ").trim_end());
     };
     line(heads);
     for row in &rows {
-        line([&row[0], &row[1], &row[2], &row[3], &row[4], &row[5]]);
+        line(row.each_ref().map(String::as_str));
     }
 }
 
@@ -3363,6 +3445,26 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vault_share_accepts_minutes_hours_days_and_off_and_refuses_ambiguous_deadlines() {
+        let parse = |options: &str| {
+            let args: Vec<_> = format!("vault share web one two {options}").split_whitespace().map(str::to_owned).collect();
+            parse_vault_share(&args, 42)
+        };
+        for (options, expected) in [
+            ("", VaultShare::On), ("--off", VaultShare::Off), ("--for 15m", VaultShare::Until(900_042)),
+            ("--for 1h", VaultShare::Until(3_600_042)), ("--for 2d", VaultShare::Until(172_800_042)),
+        ] {
+            let Request::VaultShare { tree_id, item_ids, share } = parse(options).unwrap() else { panic!() };
+            assert_eq!(tree_id, "web");
+            assert_eq!(item_ids, ["one", "two"]);
+            assert_eq!(share, expected);
+        }
+        for options in ["--for", "--for 0m", "--for -2h", "--for 1", "--for 1.5h", "--for 2s", "--for 9223372036854775807d", "--off --for 2h", "--for 2d --off"] {
+            assert!(parse(options).is_err(), "{options}");
+        }
+    }
 
     fn parse(words: &[&str]) -> Result<Request, String> {
         parse_request(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())

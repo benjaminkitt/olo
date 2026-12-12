@@ -425,7 +425,8 @@ mod tests {
 
     #[test]
     fn kept_sealed_and_opened_again() {
-        let dir = std::env::temp_dir().join(format!("olo-secrets-store-{}", std::process::id()));
+        let folder = crate::test_dir::new("store-");
+        let dir = folder.path();
         let path = dir.join("secrets.store");
         let key = new_key();
         let mut s = Store::open(&path, key.clone()).unwrap();
@@ -440,7 +441,6 @@ mod tests {
         // The session collection is kept in memory only.
         assert!(again.collection(SESSION).unwrap().items.is_empty());
         assert!(Store::open(&path, new_key()).is_err(), "another key");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

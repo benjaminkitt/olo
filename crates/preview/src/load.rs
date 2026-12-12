@@ -321,22 +321,6 @@ pub fn summary(e: &Item) -> String {
 mod tests {
     use super::*;
 
-    /// A folder of the test's own under /var/tmp, made new (never one
-    /// that was there, which another test may own); the test deletes it.
-    fn fresh_test_dir(prefix: &str) -> std::path::PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        loop {
-            let dir = std::path::PathBuf::from(format!("/var/tmp/{prefix}-{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            match std::fs::create_dir(&dir) {
-                Ok(()) => return dir,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("a test folder: {e}"),
-            }
-        }
-    }
-
     /// What's read to show a drawing or a font stops at its limit: an
     /// SVGZ unpacking past it is too big, as is a file past it; under
     /// it, whole. A picture is decoded from the file opened, a TGA by
@@ -361,7 +345,8 @@ mod tests {
     /// before anything opens it.
     #[test]
     fn images_that_cant_be_shown_say_why_plainly() {
-        let dir = fresh_test_dir("olo-preview-image-test");
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         let write = |name: &str, bytes: &[u8]| {
             let p = dir.join(name);
             std::fs::write(&p, bytes).unwrap();
@@ -397,6 +382,5 @@ mod tests {
         for said in [damaged, failed(image(&write("half.jpg", b"\xff\xd8\xff\xe0 cut short"), 512))] {
             assert!(!said.contains('{') && !said.contains("ChunkType") && !said.contains("Format error") && !said.contains('\''), "{said}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

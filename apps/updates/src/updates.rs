@@ -266,11 +266,16 @@ impl State {
             return;
         }
         let names: Vec<String> = keys.iter().filter_map(|k| updates.updates.iter().find(|u| u.new.key() == *k)).map(|u| u.new.name.clone()).collect();
-        let what = match (op, names.as_slice()) {
-            (Op::Reinstall, [one]) => format!("Reinstall {one}"),
-            (Op::Reinstall, _) => format!("Reinstall {}", words::count(keys.len(), "package", "packages")),
-            (_, [one]) => format!("Update {one}"),
-            _ => format!("Update {}", words::count(keys.len(), "package", "packages")),
+        let title = match (op, names.as_slice()) {
+            (Op::Reinstall, [one]) => olo_kit::tr!("Reinstall {}", one),
+            (Op::Reinstall, _) => olo_kit::words::count(keys.len() as u64, "Reinstall 1 package", "Reinstall {n} packages"),
+            (_, [one]) => olo_kit::tr!("Update {}", one),
+            _ => olo_kit::words::count(keys.len() as u64, "Update 1 package", "Update {n} packages"),
+        };
+        let verb = if matches!(op, Op::Reinstall) { "Reinstall" } else { "Update" };
+        let comment = match names.as_slice() {
+            [one] => format!("{verb} {one}"),
+            _ => format!("{verb} {}", words::count(keys.len(), "package", "packages")),
         };
         // Asked for as dnf names what's installed (an update's new build
         // may be another architecture: `Update::upgrade_spec`).
@@ -282,7 +287,7 @@ impl State {
                 _ => k.clone(),
             })
             .collect();
-        review::open(Plan { title: what.clone(), ops: vec![(op, specs)], release: None, offline_only: false, comment: what }, cx.messenger());
+        review::open(Plan { title, ops: vec![(op, specs)], release: None, offline_only: false, comment }, cx.messenger());
     }
 }
 

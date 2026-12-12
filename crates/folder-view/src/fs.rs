@@ -928,7 +928,7 @@ fn open_one(e: &Entry, from: Option<&OpenedFrom>, folders: usize) {
     match (from, e.is_dir) {
         (_, false) => open_now(e),
         (Some(f), true) if folders == 1 => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone() }),
-        (Some(f), true) => crate::ask(crate::FolderAsk::Open { path: e.path.clone(), from: Some(f.path.clone()) }),
+        (Some(f), true) => crate::holder().open_from(f.win, e.path.clone(), Some(f.path.clone())),
         (None, true) => crate::ask(crate::FolderAsk::Open { path: e.path.clone(), from: None }),
     }
 }
@@ -964,7 +964,7 @@ fn open_now(entry: &Entry) {
         let name = entry.name.clone();
         std::thread::spawn(move || match crate::remote::read_to_cache(&rp) {
             Ok(local) => {
-                if let Err(e) = opener::open(&opener::Target::Path(local)) {
+                if let Err(e) = olo_protocol::launch::open(&opener::Target::Path(local)) {
                     crate::ask(crate::FolderAsk::Said(olo_kit::tr!("Couldn’t open “{}”: {}", name, e)));
                 }
             }
@@ -980,7 +980,7 @@ fn open_now(entry: &Entry) {
     let (path, program) = (entry.path.clone(), matches!(entry.kind, Kind::Executable | Kind::Application));
     // Finding the handler reads files: not on the UI thread.
     std::thread::spawn(move || {
-        let r = if program { opener::spawn(&[path.clone().into_os_string()]) } else { opener::open(&opener::Target::Path(path.clone())) };
+        let r = if program { opener::spawn(&[path.clone().into_os_string()]) } else { olo_protocol::launch::open(&opener::Target::Path(path.clone())) };
         if let Err(e) = r {
             tracing::warn!("open {}: {e}", path.display());
         }
@@ -1073,32 +1073,8 @@ pub fn permissions_string(mode: u32, is_dir: bool) -> String {
     s
 }
 
-/// For tests, here and in the apps on this crate (feature `testing`).
-#[cfg(any(test, feature = "testing"))]
-pub mod testing {
-    use std::path::PathBuf;
-
-    /// A folder of the test's own under /var/tmp, made new (never one
-    /// that was there: another test's, of a process with the same id in
-    /// another namespace, isn't taken or deleted); the test deletes it.
-    pub fn fresh_test_dir(prefix: &str) -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        loop {
-            let dir = PathBuf::from(format!("/var/tmp/{prefix}-{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            match std::fs::create_dir(&dir) {
-                Ok(()) => return dir,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("a test folder: {e}"),
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::testing::fresh_test_dir;
     use super::*;
 
     /// Rename never takes a name that is there, whatever is there: a link
@@ -1106,9 +1082,8 @@ pub(crate) mod tests {
     /// rename went over it), and a file keeps its own. (BUG-16.)
     #[test]
     fn rename_never_takes_a_name_that_is_there() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-tracker-rename-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("rename-");
+        let dir = scratch.path();
         let (notes, link, other) = (dir.join("notes.txt"), dir.join("draft.txt"), dir.join("other.txt"));
         fs::write(&notes, "mine").unwrap();
         fs::write(&other, "another").unwrap();
@@ -1120,7 +1095,6 @@ pub(crate) mod tests {
         assert_eq!((fs::read_to_string(&notes).unwrap(), fs::read_to_string(&other).unwrap()), ("mine".to_owned(), "another".to_owned()));
         assert_eq!(rename(&notes, "final.txt").unwrap(), dir.join("final.txt"));
         assert_eq!(fs::read_to_string(dir.join("final.txt")).unwrap(), "mine");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1154,8 +1128,8 @@ pub(crate) mod tests {
 
     #[test]
     fn downloads_show_as_they_will_be() {
-        let dir = std::env::temp_dir().join(format!("olo-tracker-dl-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("dl-");
+        let dir = scratch.path();
         let p = dir.join("Report.pdf.crdownload");
         std::fs::write(&p, vec![0u8; 3 * 1024 * 1024 + 100_000]).unwrap();
         let e = entry(&p).unwrap();
@@ -1170,7 +1144,6 @@ pub(crate) mod tests {
         let odd = dir.join(".crdownload");
         std::fs::write(&odd, b"x").unwrap();
         assert_eq!(entry(&odd).unwrap().downloading, None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
 
@@ -1179,7 +1152,8 @@ pub(crate) mod tests {
     /// opened, saying why, as it is when it's opened.
     #[test]
     fn broken_links_say_so() {
-        let dir = fresh_test_dir("olo-tracker-links-test");
+        let scratch = crate::test_dir::new("links-");
+        let dir = scratch.path();
         std::fs::create_dir_all(dir.join("inner")).unwrap();
         let target = dir.join("notes.txt");
         std::fs::write(&target, b"hello").unwrap();
@@ -1280,7 +1254,6 @@ pub(crate) mod tests {
         assert_eq!(two, "“near.txt” and “far.txt” can’t be opened.\n\nThe items they point to are missing.");
         let three = why(&[&near, &far, &looped, &good]).unwrap();
         assert_eq!(three, "“near.txt” and 2 other links can’t be opened.\n\nThe items they point to are missing or can’t be reached.");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1311,13 +1284,14 @@ pub(crate) mod tests {
 
         // `list_local_cancellable` aborts promptly when `cancel` is already set —
         // even on an empty directory before `read_dir` runs.
-        let dir = fresh_test_dir("olo-tracker-cancel-list");
+        let scratch = crate::test_dir::new("cancel-list-");
+        let dir = scratch.path();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cancel = std::sync::atomic::AtomicBool::new(true);
-        let err_empty = list_local_cancellable(&dir, false, &counter, &cancel).unwrap_err();
+        let err_empty = list_local_cancellable(dir, false, &counter, &cancel).unwrap_err();
         assert_eq!(err_empty.kind(), std::io::ErrorKind::Interrupted);
         std::fs::write(dir.join("a.txt"), b"a").unwrap();
-        let err = list_local_cancellable(&dir, false, &counter, &cancel).unwrap_err();
+        let err = list_local_cancellable(dir, false, &counter, &cancel).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
 
         // `olo_xdg::mime::for_path` and `fs::opener_name` never block on an extensionless FIFO.
@@ -1338,7 +1312,6 @@ pub(crate) mod tests {
         if res.is_err() {
             let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
         }
-        let _ = std::fs::remove_dir_all(&dir);
         let (_, op) = res.expect("mime::for_path / opener_name hung on FIFO");
         assert_eq!(op, None);
     }

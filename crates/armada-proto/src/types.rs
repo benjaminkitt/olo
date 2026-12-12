@@ -231,6 +231,9 @@ pub struct StartedWith {
     pub entry_changed: bool,
     #[serde(default)]
     pub model: Option<String>,
+    /// The last model named in a turn written by this run’s harness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_model: Option<String>,
     #[serde(default)]
     pub allow_token_pool: bool,
     /// Codex: this run had a background server of its own (`--no-daemon`), never the
@@ -238,6 +241,10 @@ pub struct StartedWith {
     /// screen ends (false for a run of an older daemon's, which may have had it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_server: bool,
+    /// This start asked Codex to skip its update check. Managed settings
+    /// can override the request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_update_check_disabled: bool,
     /// Claude Code's limit for its `PermissionRequest` hook, in seconds: 0 where it was
     /// given none, or by a daemon from before (which gave 5). Auto Approve holds the hook's
     /// answer only where this outlasts the hold.
@@ -822,6 +829,9 @@ pub struct SessionLineage {
     pub codex_footer: Option<Box<(String, String)>>,
     #[serde(default)]
     pub conversation_id: Option<String>,
+    /// The harness that owns the active resume ID. An older record was for its entry's CLI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_cli: Option<CliKind>,
     #[serde(default)]
     pub cli_session_id: Option<String>,
     #[serde(default)]
@@ -901,39 +911,28 @@ impl SessionLineage {
     /// left by `via` at `at_ms`. Nothing where `to` is the one it is in. What is counted of
     /// the conversation (its turns) begins again, and whether its resume was proven is
     /// for the new one to be proven again.
-    pub fn moved_to(&mut self, to: &str, transcript: Option<String>, via: ConversationChange, at_ms: i64) -> bool {
-        if self.conversation_id.as_deref() == Some(to) {
+    pub fn moved_to(&mut self, to: &str, transcript: Option<String>, via: ConversationChange, at_ms: i64, cli: CliKind) -> bool {
+        if self.conversation_id.as_deref() == Some(to) && self.conversation_cli.is_none_or(|owner| owner == cli) {
+            self.conversation_cli = Some(cli);
             return false;
         }
-        if let Some(from) = self.conversation_id.take() {
-            self.left.retain(|l| l.id != from && l.id != to);
-            self.left.push(LeftConversation { id: from.clone(), via, at_ms });
-            if self.left.len() > LeftConversation::KEPT {
-                self.left.remove(0);
-            }
-            self.prior_session_ids.retain(|p| *p != from && p != to);
-            self.prior_session_ids.push(from);
-            if self.prior_session_ids.len() > LeftConversation::KEPT {
-                self.prior_session_ids.remove(0);
-            }
-        }
-        self.left.retain(|l| l.id != to);
+        self.begin_afresh(via, at_ms, cli);
+        self.left.retain(|l| l.id != to || l.cli.is_some_and(|owner| owner != cli));
         self.prior_session_ids.retain(|p| p != to);
         self.conversation_id = Some(to.to_owned());
+        self.conversation_cli = Some(cli);
         self.cli_session_id = Some(to.to_owned());
         self.transcript_path = transcript;
-        self.step_count = 0;
-        self.resume_verified = false;
-        self.fresh_unconfirmed = false;
         true
     }
 
     /// No conversation now: its next start begins afresh, the one it was in kept as
     /// [`Self::moved_to`] keeps it.
-    pub fn begin_afresh(&mut self, via: ConversationChange, at_ms: i64) {
+    pub fn begin_afresh(&mut self, via: ConversationChange, at_ms: i64, cli: CliKind) {
+        let owner = self.conversation_cli.take().unwrap_or(cli);
         if let Some(from) = self.conversation_id.take() {
-            self.left.retain(|l| l.id != from);
-            self.left.push(LeftConversation { id: from.clone(), via, at_ms });
+            self.left.retain(|l| l.id != from || l.cli.is_some_and(|other| other != owner));
+            self.left.push(LeftConversation { id: from.clone(), via, at_ms, cli: Some(owner), transcript_path: self.transcript_path.take(), plain_copy: None });
             if self.left.len() > LeftConversation::KEPT {
                 self.left.remove(0);
             }
@@ -958,6 +957,13 @@ pub struct LeftConversation {
     /// How it was left: what began the one after it.
     pub via: ConversationChange,
     pub at_ms: i64,
+    /// None in records made before an agent could change harness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<CliKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_copy: Option<String>,
 }
 
 impl LeftConversation {
@@ -983,6 +989,8 @@ pub enum ConversationChange {
     Person,
     /// A person imported it (`oa session import`).
     Import,
+    /// A person changed the agent's harness and started a fresh conversation.
+    Harness,
     /// A later daemon's word this one doesn't know.
     #[serde(other)]
     Other,
@@ -998,6 +1006,7 @@ impl ConversationChange {
             ConversationChange::New => "a new conversation of its harness's",
             ConversationChange::Person => "a person's choice",
             ConversationChange::Import => "an import",
+            ConversationChange::Harness => "a change of harness",
             ConversationChange::Other => "a change",
         }
     }
@@ -1023,6 +1032,12 @@ pub struct ConversationUnsure {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConversationInfo {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<CliKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_copy: Option<String>,
     /// The one its next start resumes.
     #[serde(default)]
     pub current: bool,

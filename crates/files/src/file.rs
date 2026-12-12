@@ -271,31 +271,13 @@ mod tests {
     /// runtime folder is a volume of its own wherever there is one.
     #[test]
     fn a_mounted_volumes_root_is_told_from_a_folder() {
-        let plain = PathBuf::from(format!("/var/tmp/olo-xdg-mount-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&plain);
-        fs::create_dir_all(&plain).unwrap();
-        assert!(!OwnFolder::open(&plain).unwrap().is_mount_root());
-        let _ = fs::remove_dir_all(&plain);
+        let scratch = crate::test_dir::new("mount-");
+        let plain = scratch.path();
+        assert!(!OwnFolder::open(plain).unwrap().is_mount_root());
         // SAFETY: no arguments, no failure.
         let runtime = PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }));
         if let Ok(own) = OwnFolder::open(&runtime) {
             assert!(own.is_mount_root(), "{} is a mount of its own", runtime.display());
-        }
-    }
-
-    /// A folder of a test's own under /var/tmp, made new (never one that was
-    /// there); the test deletes it.
-    fn fresh(prefix: &str) -> PathBuf {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        loop {
-            let dir = PathBuf::from(format!("/var/tmp/{prefix}-{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            match fs::create_dir(&dir) {
-                Ok(()) => return dir,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("a test folder: {e}"),
-            }
         }
     }
 
@@ -313,7 +295,8 @@ mod tests {
     /// `EEXIST` and the numbering never ended.
     #[test]
     fn the_fallback_renames_only_where_there_is_nothing() {
-        let dir = fresh("olo-file-fallback");
+        let scratch = crate::test_dir::new("file-fallback-");
+        let dir = scratch.path();
         let (mine, theirs) = (dir.join("mine"), dir.join("theirs"));
         // (Nothing there: renamed.)
         fs::write(&mine, b"mine").unwrap();
@@ -333,7 +316,7 @@ mod tests {
         assert_eq!(e.raw_os_error(), Some(libc::ENOTDIR), "{e}");
         assert_eq!(fs::read(&mine).unwrap(), b"mine2");
         // (And by a descriptor: the same three, the child being its own name.)
-        let fd = open_dir(&dir);
+        let fd = open_dir(dir);
         let staged = std::ffi::OsStr::new("staged");
         fs::write(dir.join(staged), b"staged").unwrap();
         let published = dir.join("published");
@@ -347,7 +330,6 @@ mod tests {
         let e = without_replacing_from(&fd, staged, &a_file.join("child")).unwrap_err();
         assert_eq!(e.raw_os_error(), Some(libc::ENOTDIR), "{e}");
         assert!(dir.join(staged).exists());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A staged copy is published by the descriptor of the directory it was made
@@ -356,7 +338,8 @@ mod tests {
     /// public path, where a synchroniser can put another file of its own.)
     #[test]
     fn a_stage_published_by_its_descriptor_cannot_be_redirected() {
-        let dir = fresh("olo-file-stage");
+        let scratch = crate::test_dir::new("file-stage-");
+        let dir = scratch.path();
         let stage = dir.join("stage");
         fs::create_dir(&stage).unwrap();
         fs::write(stage.join("child"), b"ours").unwrap();
@@ -377,7 +360,6 @@ mod tests {
         assert_eq!(e.raw_os_error(), Some(libc::EEXIST), "{e}");
         assert_eq!(fs::read(&taken).unwrap(), b"theirs");
         assert_eq!(fs::read(dir.join("moved/child2")).unwrap(), b"ours2", "still staged");
-        let _ = fs::remove_dir_all(&dir);
     }
     /// A folder of the person's own that isn't writable goes to another
     /// parent all the same, by either rename, with its own mode after —
@@ -388,7 +370,8 @@ mod tests {
     fn a_read_only_folder_of_ones_own_is_moved_with_its_mode_kept() {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |p: &Path| fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
-        let dir = fresh("olo-file-own");
+        let scratch = crate::test_dir::new("file-own-");
+        let dir = scratch.path();
         for (name, bits) in [("ro", 0o555), ("none", 0o000)] {
             let (from, to) = (dir.join(name), dir.join("into").join(name));
             fs::create_dir_all(from.join("sub")).unwrap();
@@ -410,6 +393,5 @@ mod tests {
             fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
             fs::set_permissions(&from, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 }

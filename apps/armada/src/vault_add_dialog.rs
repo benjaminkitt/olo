@@ -93,6 +93,7 @@ impl VaultAddDialog {
             username: (!username.is_empty()).then_some(username),
             source_op_ref: None,
             fields,
+            share: olo_armada_proto::VaultShare::On,
         })
     }
 
@@ -243,7 +244,10 @@ mod tests {
                 |_, cx| cx.invalidate(),
             );
             let add = format!("{nodes:?}");
-            let said = [add.as_str(), reach.empty(), reach.importing(), &reach.landed("Staging admin", false), &reach.landed("Staging admin", true)];
+            let item: VaultItemSummary = serde_json::from_value(serde_json::json!({
+                "item_id": "fixture", "tree_id": "website", "title": "Staging admin", "category": "LOGIN", "created_by": "dana", "created_at": 0, "updated_at": 0,
+            })).unwrap();
+            let said = [add.as_str(), reach.empty(), reach.importing(), &reach.landed(&item, false), &reach.landed(&item, true)];
             for words in said {
                 assert!(words.to_lowercase().contains(says), "{snapshot}: doesn’t say “{says}”: {words}");
             }

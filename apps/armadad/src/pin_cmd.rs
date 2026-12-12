@@ -842,6 +842,7 @@ mod tests {
                     monitor_heartbeat_ms: 0,
                     monitor_at_rest: false,
                     ordered_views: true,
+                    change_harness: false,
                     files: true,
                     path_limits_unkept: Vec::new(),
                     old_ssh_folders: Vec::new(),

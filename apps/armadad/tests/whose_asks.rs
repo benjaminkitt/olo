@@ -48,15 +48,6 @@ fn ended_how(status: std::process::ExitStatus) -> String {
     }
 }
 
-/// A test's folder beside its daemons', removed as it is dropped, a failing test's too. Made
-/// before the daemons that use it, so it is dropped after them.
-struct Gone(PathBuf);
-impl Drop for Gone {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Daemon {
     /// A daemon whose state is where the account's would be in `HOME` (so that an `oa` that
     /// lost its socket finds the people's there), with `bin/oa` on its agents' PATH; its state
@@ -199,6 +190,469 @@ fn person() -> CallerContext {
 /// `oa ARGS` as a run's script asks it, what it said and its exit put in `DIR/NAME`.
 fn oa_into(dir: &Path, name: &str, args: &str) -> String {
     format!("oa {args} > {d}/{name} 2>&1; echo \"exit=$?\" >> {d}/{name}", d = dir.display())
+}
+
+/// Claude Code can receive a pause at its next tool call, after a stop
+/// and start. Even a reply to an earlier notice must leave this run alone.
+#[test]
+fn an_old_pause_cannot_drain_the_next_run() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    use olo_armada_proto::ResponseData;
+
+    for menu in [false, true] {
+        let daemon = Daemon::start("pause", false);
+        let dir = &daemon.dir;
+        let cli = |args: &[&str]| {
+            let out = Command::new(dir.join("bin/oa"))
+                .args(args)
+                .env_clear()
+                .env("HOME", &daemon.home)
+                .env("USER", "dana")
+                .env("OLO_ARMADA_STATE_DIR", daemon.sock.parent().unwrap())
+                .env("OLO_ARMADA_SOCK", &daemon.sock)
+                .env("XDG_RUNTIME_DIR", dir.join("rt"))
+                .output().unwrap();
+            assert!(out.status.success(), "{args:?} {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let claude = daemon.home.join(".local/bin/claude");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(dir.join("limit"), include_str!("../../../crates/agent-screen/tests/fixtures/claude-2.1.339-rate-limit-options.txt")).unwrap();
+        std::fs::write(&claude, r#"#!/bin/sh
+set -e
+while read -r step; do
+    printf '\033[2J\033[999;1H'
+    case "$step" in
+        work) printf '✶ Thinking… (2s · esc to interrupt)' ;;
+        limit) cat limit ;;
+        ack)
+            echo '{"hook_event_name":"PostToolUse","tool_name":"Bash"}' | oa hook claude > hook
+            oa ack-drain t sam > answer
+            touch answered ;;
+        *) printf '● %s\n\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts' "$step" ;;
+    esac
+done < steps
+"#).unwrap();
+        std::fs::set_permissions(claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(Command::new("mkfifo").arg(dir.join("steps")).status().unwrap().success());
+        let steps = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("steps")).unwrap();
+        let wait = |what: &str, ready: &dyn Fn() -> bool| {
+            let hang_guard = Instant::now() + Duration::from_secs(75);
+            while !ready() {
+                assert!(Instant::now() < hang_guard, "{what}: {}", cli(&["agent", "show", "t", "sam"]));
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        let listed = || {
+            let reply: RpcReply = serde_json::from_str(&cli(&["list", "--json"])).unwrap();
+            let Some(ResponseData::Agents(mut agents)) = reply.data else { panic!("{reply:?}") };
+            agents.pop().unwrap()
+        };
+        let draw = |step: &str, state: &str| {
+            writeln!(&steps, "{step}").unwrap();
+            wait(state, &|| listed().state.short_label() == state);
+        };
+        daemon.in_project();
+        cli(&["agent", "add", "t", "sam", "--cli", "claude", "--cwd", dir.to_str().unwrap(), "--env", &format!("PATH={}:/usr/bin:/bin", dir.join("bin").display()), "--token-pool", "off", "--start"]);
+        draw("work", "working");
+        draw("old", "idle");
+        assert!(listed().last_message.unwrap().contains("old"));
+        if menu {
+            draw("limit", "quota");
+        } else {
+            draw("work", "working");
+        }
+        cli(&["tree", "pause", "t"]);
+        cli(&["stop", "t", "sam"]);
+        cli(&["start", "t", "sam"]);
+        writeln!(&steps, "ack").unwrap();
+        wait("answer", &|| dir.join("answered").exists());
+        let answer = std::fs::read_to_string(dir.join("answer")).unwrap();
+        assert!(answer.contains("Nothing to acknowledge"), "{answer}");
+        let hook = std::fs::read_to_string(dir.join("hook")).unwrap();
+        assert!(!hook.contains("ack-drain"), "{hook}");
+        draw("work", "working");
+        cli(&["tree", "restore", "t"]);
+        draw("fresh", "idle");
+        assert!(listed().last_message.unwrap().contains("fresh"));
+        let show = cli(&["agent", "show", "t", "sam"]);
+        assert!(show.lines().any(|line| line.contains("last said") && line.contains("fresh")), "{show}");
+    }
+}
+
+/// Wait for the single agent's screen or record to reach the watcher.
+fn wait_for_view(daemon: &Daemon, what: &str, ready: impl Fn(&olo_armada_proto::AgentView) -> bool) -> olo_armada_proto::AgentView {
+    let hang_guard = Instant::now() + Duration::from_secs(75);
+    loop {
+        let reply = daemon.ask(Request::AgentList { tree_id: Some("t".into()), tag: None, include_screens: false }).unwrap();
+        let Some(olo_armada_proto::ResponseData::Agents(mut agents)) = reply.data else { panic!("{reply:?}") };
+        let agent = agents.pop().unwrap();
+        if ready(&agent) {
+            return agent;
+        }
+        assert!(Instant::now() < hang_guard, "{what}: {agent:?}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// A Codex prompt can look idle during a tool call. The new build must
+/// remember the turn it saw start, and let it end while a job still runs.
+#[test]
+fn an_open_codex_turn_stays_working_across_an_update() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut daemon = Daemon::start("turn", false);
+    daemon.in_project();
+    let dir = daemon.dir.clone();
+    let codex = daemon.home.join(".local/bin/codex");
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    std::fs::write(dir.join("prompt"), include_str!("../../../crates/agent-screen/tests/fixtures/codex-0.174.0-at-prompt.txt")).unwrap();
+    std::fs::write(&codex, r#"#!/bin/sh
+set -e
+if [ "$2" = --version ]; then echo 'codex-cli 0.174.0'; exit; fi
+id=0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e
+folder=$CODEX_HOME/sessions/2026/12/09
+mkdir -p "$folder"
+log=$folder/rollout-2026-12-09T01-00-17-$id.jsonl
+exec 4>"$log"
+printf '{"type":"session_meta","payload":{"id":"%s","cwd":"%s"}}\n' "$id" "$PWD" >&4
+cat prompt
+exec 3<steps
+read -r step <&3
+echo '{"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}}' >&4
+printf '{"hook_event_name":"SessionStart","source":"startup","session_id":"%s","transcript_path":"%s"}\n' "$id" "$log" | oa hook codex >/dev/null
+oa job run t child -- sh -c 'touch ready; read line < gate' | awk 'NR==1 {print $2}' > job
+read -r step <&3
+printf '\033[40;55H37%% ctx'
+read -r step <&3
+oa status-note t sam checking > note
+echo '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"one","last_agent_message":"Tests finished."}}' >&4
+read -r step <&3
+printf '\033[40;55H54%% ctx'
+read -r step <&3
+"#).unwrap();
+    std::fs::set_permissions(codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(Command::new("mkfifo").current_dir(&dir).args(["gate", "steps"]).status().unwrap().success());
+    let mut steps = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("steps")).unwrap();
+    let mut agent = AgentManifest::minimal("t", "sam", CliKind::Codex, dir.to_str().unwrap());
+    agent.env.insert("PATH".into(), format!("{}:/usr/bin:/bin", dir.join("bin").display()));
+    agent.env.insert("CODEX_HOME".into(), daemon.home.join(".codex").to_string_lossy().into_owned());
+    agent.policy.allow_token_pool = false;
+    let made = daemon.ask(Request::AgentUpsert { manifest: agent, start_now: true }).unwrap();
+    assert!(made.ok, "{made:?}");
+
+    wait_for_view(&daemon, "prompt", |a| a.state.short_label() == "idle");
+    writeln!(steps, "begin").unwrap();
+    wait_for_view(&daemon, "turn and job", |a| a.state.short_label() == "working" && dir.join("ready").exists());
+    daemon.hand_over();
+    // The new percentage proves the new daemon has read the idle-looking screen.
+    writeln!(steps, "draw").unwrap();
+    wait_for_view(&daemon, "new screen", |a| a.usage.context_pct == 37.0);
+    writeln!(steps, "finish").unwrap();
+    wait_for_view(&daemon, "reply", |a| a.state.short_label() == "idle" && a.last_message.as_deref() == Some("Tests finished."));
+    let note = std::fs::read_to_string(dir.join("note")).unwrap();
+    assert!(note.contains("state=working"), "{note}");
+    let id = std::fs::read_to_string(dir.join("job")).unwrap();
+    assert_eq!(shown(&daemon, id.trim()).status, olo_armada_proto::JobStatus::Running);
+
+    daemon.hand_over();
+    writeln!(steps, "draw again").unwrap();
+    let seen = wait_for_view(&daemon, "screen after the second update", |a| a.usage.context_pct == 54.0);
+    assert_eq!(seen.state.short_label(), "idle");
+    assert_eq!(seen.last_message.as_deref(), Some("Tests finished."));
+    assert_eq!(shown(&daemon, id.trim()).status, olo_armada_proto::JobStatus::Running);
+}
+
+/// Antigravity can show its prompt during a tool call. Only the planner's
+/// answer ends that turn. The next answer must still reach the lead once.
+#[test]
+fn an_open_antigravity_turn_stays_working_across_an_update() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    use olo_armada_proto::{AgentState, EventKind, ResponseData};
+
+    let mut daemon = Daemon::start("agy", false);
+    daemon.in_project();
+    let dir = daemon.dir.clone();
+    let agy = daemon.home.join(".local/bin/agy");
+    std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
+    std::fs::write(dir.join("prompt"), include_str!("../../../crates/agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt")).unwrap();
+    std::fs::write(dir.join("limit"), include_str!("../../../crates/agent-screen/tests/fixtures/agy-1.5.26-quota-reached.txt")).unwrap();
+    // The daemon finds this conversation by the lock the program holds
+    // and the workspace URI in its database, as on a real host.
+    std::fs::write(&agy, r#"#!/usr/bin/python3
+import sqlite3, sys
+from pathlib import Path
+if '--version' in sys.argv:
+    print('1.5.26')
+    sys.exit()
+base = Path.home() / '.gemini/antigravity-cli'
+cid = '00000000-0000-4000-8000-0000000a6e01'
+log = base / 'brain' / cid / '.system_generated/logs/transcript.jsonl'
+for folder in (base / 'presence', base / 'conversations', log.parent):
+    folder.mkdir(parents=True, exist_ok=True)
+lock = (base / 'presence' / (cid + '.lock')).open('w')
+out = log.open('w')
+db = sqlite3.connect(base / 'conversations' / (cid + '.db'))
+db.execute('CREATE TABLE trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB)')
+uri = Path.cwd().as_uri().encode()
+db.execute("INSERT INTO trajectory_metadata_blob VALUES('main', ?)", (b'\x3a' + bytes([len(uri)]) + uri,))
+db.commit()
+def draw(screen):
+    print('\033[2J\033[999;1H' + screen, flush=True)
+draw(Path('prompt').read_text())
+for step in open('steps'):
+    step = step.strip()
+    if step.startswith('{'):
+        print(step, file=out, flush=True)
+    elif step.isdigit():
+        print('\033[40;55H' + step + '% ctx', flush=True)
+    elif step == 'approval':
+        draw("Command\n" + '─'*70 + "\nRequesting permission for:\n   pwd\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel")
+    elif step == 'chooser':
+        draw(Path('limit').read_text().split('\n' + '─'*120 + '\n>')[0] + "\n > 1. Upgrade your plan\n   2. Wait for the reset\n\n↑/↓ Navigate · enter Select")
+    else:
+        draw(Path(step).read_text())
+"#).unwrap();
+    std::fs::set_permissions(agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(Command::new("mkfifo").current_dir(&dir).arg("steps").status().unwrap().success());
+    let mut steps = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("steps")).unwrap();
+    let mut agent = AgentManifest::minimal("t", "ana", CliKind::Antigravity, dir.to_str().unwrap());
+    agent.policy.allow_token_pool = false;
+    let made = daemon.ask(Request::AgentUpsert { manifest: agent, start_now: true }).unwrap();
+    assert!(made.ok, "{made:?}");
+    let mut step = |line: &str| writeln!(steps, "{line}").unwrap();
+    wait_for_view(&daemon, "conversation", |a| a.state == AgentState::Idle && a.lineage.conversation_id.is_some());
+    step(r#"{"type":"USER_INPUT","content":"Where am I?"}"#);
+    step(r#"{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command"}]}"#);
+    wait_for_view(&daemon, "tool call", |a| a.state == AgentState::Working);
+    daemon.hand_over();
+    step("37");
+    let seen = wait_for_view(&daemon, "screen after exec", |a| a.usage.context_pct == 37.0);
+    assert_eq!(seen.state, AgentState::Working);
+    step("approval");
+    wait_for_view(&daemon, "approval", |a| matches!(a.state, AgentState::WaitingApproval(_)));
+    step("limit");
+    wait_for_view(&daemon, "limit", |a| matches!(a.state, AgentState::QuotaExhausted { dialog: None, .. }));
+    step("chooser");
+    wait_for_view(&daemon, "person's chooser", |a| a.state.limit_menu_stands());
+    step("prompt");
+    wait_for_view(&daemon, "still working", |a| a.state == AgentState::Working);
+    step(r#"{"type":"PLANNER_RESPONSE","content":"Here."}"#);
+    wait_for_view(&daemon, "first reply", |a| a.state == AgentState::Idle && a.last_message.as_deref() == Some("Here."));
+    step(r#"{"type":"USER_INPUT","content":"Go on."}"#);
+    step(r#"{"type":"PLANNER_RESPONSE","content":"Done."}"#);
+    wait_for_view(&daemon, "second reply", |a| a.state == AgentState::Idle && a.last_message.as_deref() == Some("Done."));
+    daemon.hand_over();
+    step("54");
+    let seen = wait_for_view(&daemon, "screen after second exec", |a| a.usage.context_pct == 54.0);
+    assert_eq!(seen.state, AgentState::Idle);
+    assert_eq!(seen.last_message.as_deref(), Some("Done."));
+    let reply = daemon.ask(Request::Watch {
+        tree_id: "t".into(), since: Some(0), role_cursor: None, kinds: vec![EventKind::AgentIdle], timeout_secs: 0,
+        limit: 20, ack_seq: None, auto_ack: false, handles: vec!["ana".into()], full: true,
+    }).unwrap();
+    let Some(ResponseData::Events { events, .. }) = reply.data else { panic!("{reply:?}") };
+    assert_eq!(events.iter().filter(|e| e.last_message.as_deref() == Some("Done.")).count(), 1, "{events:?}");
+}
+
+/// Both readers are following before exec. Their job must keep streaming
+/// while it runs, even with a terminal line half drawn at the update.
+#[test]
+fn a_jobs_log_keeps_streaming_across_an_update() {
+    use std::io::Write as _;
+    let mut daemon = Daemon::start("log-update", false);
+    daemon.run("sam", r#"
+        mkfifo start gate finish
+        id=$(oa job run t log -- sh -c 'printf "omit\nbefore\nold\r"; read x < gate; printf "new\nafter\n"; read x < finish; echo end; exit 17' | awk 'NR==1 {print $2}')
+        oa job log "$id" --follow >plain 2>plain.err &
+        a=$!
+        read x < start
+        oa job log "$id" --follow --raw --tail 2 >raw 2>raw.err &
+        b=$!
+        wait "$a"; echo "exit=$?" >plain.exit
+        wait "$b"; echo "exit=$?" >raw.exit
+    "#, false);
+    let dir = daemon.dir.clone();
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap_or_default();
+    let await_bytes = |name: &str, expected: &[u8]| {
+        let hang_guard = Instant::now() + Duration::from_secs(75);
+        loop {
+            let bytes = read(name);
+            if bytes == expected {
+                break;
+            }
+            assert!(
+                expected.starts_with(&bytes) && !dir.join(format!("{name}.exit")).exists() && Instant::now() < hang_guard,
+                "{name} got {bytes:?}, {}", String::from_utf8_lossy(&read(&format!("{name}.err")))
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let release = |name: &str| {
+        let mut gate = std::fs::OpenOptions::new().read(true).write(true).open(dir.join(name)).unwrap();
+        gate.write_all(b"go\n").unwrap();
+        gate
+    };
+    await_bytes("plain", b"omit\nbefore\n");
+    let _start = release("start");
+    await_bytes("raw", b"before\r\nold\r");
+    daemon.hand_over();
+    let _gate = release("gate");
+    await_bytes("plain", b"omit\nbefore\nnew\nafter\n");
+    await_bytes("raw", b"before\r\nold\rnew\r\nafter\r\n");
+    let _finish = release("finish");
+    await_bytes("plain.exit", b"exit=17\n");
+    await_bytes("raw.exit", b"exit=17\n");
+    assert_eq!(read("plain"), b"omit\nbefore\nnew\nafter\nend\n");
+    assert_eq!(read("raw"), b"before\r\nold\rnew\r\nafter\r\nend\r\n");
+}
+
+fn shown(daemon: &Daemon, id: &str) -> olo_armada_proto::JobRecord {
+    let reply = daemon.ask(Request::JobShow { job_id: id.into() }).expect("the daemon answers");
+    let Some(olo_armada_proto::ResponseData::Job(job)) = reply.data else { panic!("no job {id}: {:?}", reply.error) };
+    job
+}
+
+/// Both waits are reading from the agent's socket as the daemon updates.
+/// The same job keeps its log, holds and socket rights even without a terminal.
+#[test]
+fn an_agents_open_job_wait_gets_the_end_across_an_update() {
+    let mut daemon = Daemon::start("job-wait", false);
+    daemon.run("kim", r#"echo "$OLO_ARMADA_SOCK" > kim.sock; sleep 600"#, false);
+    written(&daemon.dir, "kim.sock");
+    daemon.run("sam", r#"
+        mkfifo gate pipe-gate
+        tty=$(oa job run t tty -- sh -c 'touch tty-started; read line < gate; exit 17' | awk 'NR==1 {print $2}')
+        pipe=$(oa job run t pipe --no-tty --slot build --lock check -- env OLO_ARMADA_SOCK="$OLO_ARMADA_SOCK" sh -c '
+            echo "before $$"
+            echo $$ > pipe-started
+            read line < pipe-gate
+            oa whoami > own 2>&1; echo "exit=$?" >> own
+            OLO_ARMADA_SOCK=$(cat kim.sock) oa whoami > other 2>&1; echo "exit=$?" >> other
+            env -i HOME="$HOME" PATH="$PATH" oa list > people 2>&1; echo "exit=$?" >> people
+            echo "after $$" >&2
+            exit 23
+        ' | awk 'NR==1 {print $2}')
+        echo "$pipe" > pipe-id
+        oa job wait "$tty" > tty.out 2>&1 &
+        a=$!
+        oa job wait "$pipe" > pipe.out 2>&1 &
+        b=$!
+        echo "$a $b" > waits
+        wait "$a"; echo "exit=$?" >> tty.out
+        wait "$b"; echo "exit=$?" >> pipe.out
+        oa job log "$pipe" > log; echo "exit=$?" >> log
+    "#, false);
+    let id = written(&daemon.dir, "pipe-id");
+    let shell = written(&daemon.dir, "pipe-started");
+    let before = shown(&daemon, &id);
+    let check_holds = |daemon: &Daemon, held: bool| {
+        use olo_armada_proto::ResponseData::{Locks, Slots};
+        let Some(Slots(slots)) = daemon.ask(Request::SlotList).unwrap().data else { panic!("no slots") };
+        let Some(Locks(locks)) = daemon.ask(Request::LockList).unwrap().data else { panic!("no locks") };
+        assert_eq!(slots.iter().any(|s| s.name == "build" && s.held_by.contains(&id)), held, "{slots:?}");
+        assert_eq!(locks.iter().any(|l| l.name == "check" && l.held_by.as_ref() == Some(&id)), held, "{locks:?}");
+    };
+    check_holds(&daemon, true);
+    let pids = written(&daemon.dir, "waits");
+    let reading = |pid: &str| {
+        let Ok(call) = std::fs::read_to_string(format!("/proc/{pid}/syscall")) else { return false };
+        let mut fields = call.split_whitespace();
+        let Some(op) = fields.next().and_then(|s| s.parse::<libc::c_long>().ok()) else { return false };
+        let Some(fd) = fields.next().and_then(|s| i32::from_str_radix(s.trim_start_matches("0x"), 16).ok()) else { return false };
+        (op == libc::SYS_read || op == libc::SYS_recvfrom)
+            && std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).is_ok_and(|p| p.as_os_str().as_encoded_bytes().starts_with(b"socket:"))
+    };
+    let hang_guard = Instant::now() + Duration::from_secs(75);
+    while !daemon.dir.join("tty-started").exists() || !daemon.dir.join("pipe-started").exists() || !pids.split_whitespace().all(reading) {
+        assert!(Instant::now() < hang_guard, "the two jobs and their waits never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    daemon.hand_over();
+    let after = shown(&daemon, &id);
+    assert_eq!(after.status, olo_armada_proto::JobStatus::Running, "{after:?}");
+    assert_eq!(after.pid.zip(after.pid_started).unwrap(), before.pid.zip(before.pid_started).unwrap());
+    check_holds(&daemon, true);
+    // Keep the fifo open even if the shell has yet to reach its read.
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::io::Write as _;
+    let mut gate = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(daemon.dir.join("gate")).unwrap();
+    gate.write_all(b"go\n").unwrap();
+    let mut pipe_gate = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(daemon.dir.join("pipe-gate")).unwrap();
+    pipe_gate.write_all(b"go\n").unwrap();
+    let tty = daemon.said("tty.out");
+    let pipe = daemon.said("pipe.out");
+    assert!(tty.contains("exit=17"), "{tty}");
+    assert!(pipe.contains("exit=23\n"), "{pipe}");
+    assert_eq!(daemon.said("log"), format!("before {shell}\nafter {shell}\nexit=0\n"));
+    assert!(daemon.said("own").contains("exit=0"));
+    for file in ["people", "other"] {
+        let refusal = daemon.said(file);
+        assert!(refusal.contains("`t/sam`") && !refusal.contains("exit=0"), "{refusal}");
+    }
+    check_holds(&daemon, false);
+    for out in [tty, pipe] {
+        assert_eq!(out.matches("connection to the daemon closed").count(), 1, "{out}");
+    }
+}
+
+/// The new daemon can cancel a job it inherited. Its death still ends a
+/// second job, including a descendant outside the job's process group.
+#[test]
+fn an_agents_job_without_a_terminal_ends_on_cancel_or_daemon_death() {
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let mut daemon = Daemon::start("job-end", false);
+    daemon.run("sam", r#"
+        for name in cancel stop; do
+            oa job run t "$name" --no-tty -- sh -c '
+                setsid sh -c "echo $$ \$\$ > $0.pids; exec sleep 600" &
+                wait
+            ' "$name" | awk 'NR==1 {print $2}' > "$name.id"
+        done
+        sleep 600
+    "#, false);
+    let processes = |name: &str| {
+        let children: Vec<_> = written(&daemon.dir, &format!("{name}.pids")).split_whitespace().map(|s| {
+            let pid = s.parse::<i32>().unwrap();
+            // SAFETY: pidfd_open returns a new descriptor on success.
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
+            assert!(fd >= 0, "{pid}: {}", std::io::Error::last_os_error());
+            // SAFETY: the descriptor above belongs to this test.
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        }).collect();
+        assert_eq!(children.len(), 2);
+        children
+    };
+    let (cancel, stop) = (processes("cancel"), processes("stop"));
+    let check_processes = |children: &[OwnedFd], ended: bool| {
+        let timeout = if ended { HANG_GUARD.as_millis() as i32 } else { 0 };
+        for child in children {
+            let mut event = libc::pollfd { fd: child.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one pollfd, referring to a live descriptor.
+            let ready = unsafe { libc::poll(&raw mut event, 1, timeout) };
+            assert!(ready >= 0, "{}", std::io::Error::last_os_error());
+            assert_eq!(event.revents & libc::POLLIN != 0, ended, "job process {child:?}");
+        }
+    };
+    let id = written(&daemon.dir, "cancel.id");
+    let other = written(&daemon.dir, "stop.id");
+    daemon.hand_over();
+    check_processes(&cancel, false);
+    assert!(daemon.ask(Request::JobCancel { job_id: id.clone() }).unwrap().ok);
+    let reply = daemon.ask(Request::JobWait { job_id: id, timeout_secs: HANG_GUARD.as_secs() }).unwrap();
+    let Some(olo_armada_proto::ResponseData::Job(job)) = reply.data else { panic!("{:?}", reply.error) };
+    assert_eq!(job.status, olo_armada_proto::JobStatus::Cancelled, "{job:?}");
+    assert_eq!(job.cancelled_by.as_deref(), Some("@olo-test"));
+    check_processes(&cancel, true);
+    assert_eq!(shown(&daemon, &other).status, olo_armada_proto::JobStatus::Running);
+    check_processes(&stop, false);
+    daemon.child.kill().unwrap();
+    daemon.child.wait().unwrap();
+    check_processes(&stop, true);
 }
 
 #[test]
@@ -391,10 +845,8 @@ fn no_program_started_as_the_daemon_hands_itself_over_holds_its_sockets_or_termi
         }
     };
     for round in 0..10 {
-        // (The round before's jobs all ended before this round's are asked: what an update
-        // leaves waiting its turn is the next build's to start, and carried from round to
-        // round, this round's eight waited behind every one of them (340 at the sixth
-        // update) and weren't done within their 10 s.)
+        // The new daemon starts jobs still queued at handover. Finish the
+        // previous round so this round starts with all four places free.
         ran(&daemon, &jobs, &signalled, &mut left);
         jobs.clear();
         let go = d.join(format!("go-{round}"));
@@ -417,11 +869,22 @@ fn no_program_started_as_the_daemon_hands_itself_over_holds_its_sockets_or_termi
                 let name = e.file_name().to_string_lossy().into_owned();
                 name.starts_with(&prefix) && !name.ends_with(".tmp")
             });
-            done.count() >= 8
+            done.take(8).count() == 8
         };
         daemon.hand_over_after(|| {
+            const JOB_START_HANG_GUARD: Duration = Duration::from_secs(75);
+            // Each job publishes its descriptor list by renaming it. Watch
+            // before releasing the slot so the first eight cannot go unseen.
+            let (changed, changes) = std::sync::mpsc::sync_channel(1);
+            let _watch = olo_watch::watch_dir_entries([d.join("fds")], &[], move |_| {
+                let _ = changed.try_send(());
+            })
+            .expect("watch the jobs' descriptor lists");
             std::fs::write(&go, "").unwrap();
-            within("the jobs in turn starting", started);
+            let guard = Instant::now() + JOB_START_HANG_GUARD;
+            while !started() {
+                changes.recv_timeout(guard.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("round {round} waiting for eight jobs to start: {e}"));
+            }
             signalled.push(olo_armada_proto::now_ms());
         });
     }
@@ -704,8 +1167,7 @@ fn a_second_daemon_on_the_same_runtime_folder_leaves_the_firsts_runs_alone() {
     let a_sock = PathBuf::from(written(&d, "a.sock"));
     // (Its own state folder short enough for a run's sockets: where the runtime folder's
     // `olo-armada` is the first's, its runs go there.)
-    let state = PathBuf::from(format!("/var/tmp/olo-aw-{}-2", std::process::id()));
-    let _gone = Gone(state.clone());
+    let state = test_dir::TestDir::new("second");
     let second = Daemon::start_in("second", false, Some(state.clone()), Some(d.join("rt")));
     second.run("x", &format!("echo \"$OLO_ARMADA_SOCK\" > {d}/x.sock; sleep 600", d = second.dir.display()), false);
     let x_sock = written(&second.dir, "x.sock");
@@ -730,8 +1192,7 @@ fn runtime_of(base: &Path, len: usize) -> PathBuf {
 /// to a screen's, a home of more than about 31 bytes started no agent at all.)
 #[test]
 fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
-    let base = PathBuf::from(format!("/var/tmp/olo-aw-{}-edge", std::process::id()));
-    let _gone = Gone(base.clone());
+    let base = test_dir::TestDir::new("edge");
     let fits = Daemon::start_in("edge81", false, None, Some(runtime_of(&base, 81)));
     let d = fits.dir.clone();
     fits.run("a", &format!("echo \"$OLO_ARMADA_SOCK\" > {d}/a.sock; {}; sleep 600", oa_into(&d, "a-own", "whoami"), d = d.display()), false);
@@ -759,8 +1220,7 @@ fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
 /// its sockets (whatever else this test's host lacks to show one).
 #[test]
 fn a_screen_whose_sockets_dont_fit_isnt_opened_and_its_agent_runs_on() {
-    let base = PathBuf::from(format!("/var/tmp/olo-aw-{}-screen", std::process::id()));
-    let _gone = Gone(base.clone());
+    let base = test_dir::TestDir::within("screen", 59 - "/x/olo-armada".len());
     for (len, fits) in [(59, true), (60, false)] {
         let daemon = Daemon::start_in(&format!("screen{len}"), false, None, Some(runtime_of(&base, len)));
         daemon.in_project();

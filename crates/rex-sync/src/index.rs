@@ -1182,16 +1182,7 @@ impl<R: Read> HashingReader<R> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn scratch_dir(name: &str) -> PathBuf {
-        static SEQ: AtomicUsize = AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-sync-test-{name}-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// Exact names: those files and the folders on their way, nothing a
     /// pattern would have taken with them.
@@ -1204,6 +1195,7 @@ mod tests {
 
     #[test]
     fn unchanged_tree_reads_zero_files() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("zero-reads");
         fs::create_dir_all(root.join("sub")).unwrap();
         fs::write(root.join("a.txt"), b"hello world").unwrap();
@@ -1228,12 +1220,11 @@ mod tests {
         .unwrap();
         assert_eq!(second_reads.load(Ordering::Relaxed), 0);
         assert_eq!(idx1, idx2);
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn symlinks_are_never_followed() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("no-follow");
         let outside = scratch_dir("outside");
         fs::write(outside.join("secret.txt"), b"do not read").unwrap();
@@ -1244,13 +1235,11 @@ mod tests {
         assert_eq!(idx.entries.len(), 2);
         assert!(matches!(idx.entries["escape_dir"].kind, EntryKind::Symlink(_)));
         assert!(matches!(idx.entries["escape_file"].kind, EntryKind::Symlink(_)));
-
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
     fn encode_decode_round_trip_and_damage_refused() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("codec");
         fs::create_dir_all(root.join("dir")).unwrap();
         fs::write(root.join("dir/file.txt"), b"some data here").unwrap();
@@ -1284,8 +1273,6 @@ mod tests {
         let mut bad = encoded.clone();
         bad[20] ^= 1;
         assert!(Index::decode(&bad).is_err());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1323,6 +1310,7 @@ mod tests {
         assert!(!f.matches_entry("a.tmp"));
         assert!(!f.matches_entry("proj/b.tmp"));
 
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("anchored-exclude");
         fs::create_dir_all(root.join(".cache/sub")).unwrap();
         fs::create_dir_all(root.join("proj/.cache")).unwrap();
@@ -1337,8 +1325,6 @@ mod tests {
         assert!(!idx.entries.contains_key("root.log"));
         assert!(idx.entries.contains_key("proj/.cache/keep"));
         assert!(idx.entries.contains_key("proj/app.log"));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// Item 4b + Item 5: hard links encode/decode cleanly and fixed-length
@@ -1346,6 +1332,7 @@ mod tests {
     /// by `validate_rel_path`.
     #[test]
     fn hardlinks_roundtrip_in_index_and_part_files_skipped() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("hl-part-idx");
         fs::write(root.join("a.txt"), b"shared bytes").unwrap();
         fs::hard_link(root.join("a.txt"), root.join("b.txt")).unwrap();
@@ -1390,12 +1377,11 @@ mod tests {
             Skipped { unread: SkippedKind { count: u64::MAX, paths: vec![] }, non_utf8: SkippedKind { count: 1, paths: vec![] }, special: SkippedKind::default(), mounts: SkippedKind::default() };
         assert_eq!(overflow.total(), u64::MAX);
         assert!(!overflow.is_empty());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn small_files_omit_chunks_and_large_files_keep_them() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("chunk-threshold");
         fs::write(root.join("small.txt"), b"tiny file").unwrap();
         fs::write(root.join("large.bin"), vec![0x5Au8; chunk::CHUNK_MIN_SIZE as usize + 1024]).unwrap();
@@ -1422,8 +1408,6 @@ mod tests {
         let mut old_ver = idx.encode();
         old_ver[8..12].copy_from_slice(&1u32.to_le_bytes());
         assert!(Index::decode(&old_ver).is_err());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     fn read_proc_mem_kib(key: &str) -> Option<u64> {
@@ -1441,11 +1425,11 @@ mod tests {
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn index_bench_200k_memory() {
-        let base = PathBuf::from("/var/tmp/olo-agents/engine-big/mem-bench-200k");
+        let scratch = crate::test_dir::new("index-bench-");
+        let base = scratch.path();
         let tree = base.join("tree");
         let cache = base.join("index.cache");
-        if !tree.join("done").exists() {
-            let _ = fs::remove_dir_all(&tree);
+        {
             fs::create_dir_all(&tree).unwrap();
             for d in 0..200 {
                 let dir = tree.join(format!("d{d:03}"));
@@ -1470,7 +1454,6 @@ mod tests {
                 }
                 fs::write(tree.join(format!("large/big_{i}.bin")), &buf).unwrap();
             }
-            fs::write(tree.join("done"), b"").unwrap();
         }
 
         let t0 = std::time::Instant::now();

@@ -1715,6 +1715,9 @@ fn event_item(ev: &ArmadaEvent, now: &Now) -> Option<ActivityItem> {
                 ..base(ev, ActivityKind::Agent)
             })
         }
+        EventKind::DaemonNotice if ev.payload.get("vault_share_expired").is_some() || ev.payload.get("vault_share_refused").is_some() => {
+            Some(ActivityItem { line: ev.summary.clone(), target: ActivityTarget::Unknown, state: ActivityState::AsItStood, ..base(ev, ActivityKind::Agent) })
+        }
         // (Host piece catch-up: held, failed, or missing helper asks the person; a completed
         // upgrade is one quiet item naming every piece that moved.)
         EventKind::DaemonNotice if ev.payload.get("host_update").and_then(|v| v.as_str()).is_some() => {
@@ -2997,7 +3000,7 @@ mod tests {
         let (eng, _dir) = test_engine();
         site(&eng);
         let (sam, ana) = (person_now("sam"), person_now("ana"));
-        let choose = |who: &CallerContext| ask(&eng, who, Request::SessionUse { tree_id: "site".into(), handle: "b-1".into(), conversation_id: None }).unwrap();
+        let choose = |who: &CallerContext| ask(&eng, who, Request::SessionUse { tree_id: "site".into(), handle: "b-1".into(), conversation_id: None, conversation_cli: None }).unwrap();
         let asked = |page: &ActivityPage| page.items.iter().filter(|i| i.kind == ActivityKind::WantsYou).map(|i| (i.state, i.answered_by.as_ref().map(|a| a.name.clone()))).collect::<Vec<_>>();
         choose(&sam);
         // (Asked after sam chose, and answered since by no one: not sam's answer.)

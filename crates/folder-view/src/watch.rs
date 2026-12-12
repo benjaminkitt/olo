@@ -440,30 +440,6 @@ fn run(fd: OwnedFd, wake: OwnedFd, rx: mpsc::Receiver<BTreeSet<PathBuf>>, send: 
 mod tests {
     use super::*;
 
-    /// A test's own folder in `/var/tmp`, made new
-    /// ([`crate::fs::testing::fresh_test_dir`]), and removed as it is
-    /// dropped, a failed test's too.
-    struct TestDir(PathBuf);
-
-    impl TestDir {
-        fn new(kind: &str) -> TestDir {
-            TestDir(crate::fs::testing::fresh_test_dir(kind))
-        }
-    }
-
-    impl std::ops::Deref for TestDir {
-        type Target = Path;
-        fn deref(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// A watcher of `dir`, its watch in place (as it says).
     fn watching(dir: &Path) -> (Watcher, mpsc::Receiver<Vec<Change>>) {
         let (tx, rx) = mpsc::channel();
@@ -495,7 +471,8 @@ mod tests {
     /// was listed, for good.
     #[test]
     fn what_changed_before_a_folder_was_watched_is_listed_again() {
-        let root = TestDir::new("fv-watch-late");
+        let scratch = crate::test_dir::new("fv-watch-late-");
+        let root = scratch.path();
         let (dir, empty) = (root.join("files"), root.join("empty"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(&empty).unwrap();
@@ -518,7 +495,8 @@ mod tests {
 
     #[test]
     fn a_folder_swapped_for_another_is_still_followed() {
-        let root = TestDir::new("fv-watch-swap");
+        let scratch = crate::test_dir::new("fv-watch-swap-");
+        let root = scratch.path();
         let (dir, empty) = (root.join("files"), root.join("empty"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(&empty).unwrap();
@@ -536,7 +514,8 @@ mod tests {
 
     #[test]
     fn a_folder_put_back_later_is_followed() {
-        let root = TestDir::new("fv-watch-back");
+        let scratch = crate::test_dir::new("fv-watch-back-");
+        let root = scratch.path();
         let dir = root.join("a").join("files");
         std::fs::create_dir_all(&dir).unwrap();
         let (_w, rx) = watching(&dir);
@@ -555,7 +534,8 @@ mod tests {
 
     #[test]
     fn a_folder_whose_parent_is_renamed_is_let_go() {
-        let root = TestDir::new("fv-watch-above");
+        let scratch = crate::test_dir::new("fv-watch-above-");
+        let root = scratch.path();
         let dir = root.join("a").join("files");
         std::fs::create_dir_all(&dir).unwrap();
         let (_w, rx) = watching(&dir);
@@ -575,7 +555,8 @@ mod tests {
 
     #[test]
     fn sees_changes() {
-        let root = TestDir::new("fv-watch");
+        let scratch = crate::test_dir::new("fv-watch-");
+        let root = scratch.path();
         let dir = root.join("files");
         std::fs::create_dir_all(&dir).unwrap();
         let (_w, rx) = watching(&dir);

@@ -4,8 +4,10 @@
 //! second time to an asker long gone). On a private bus with olo-secrets
 //! serving from a key file and this test's own prompter.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
-    path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
@@ -16,8 +18,8 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 const PASSWORD: &str = "fixture password";
 
-/// What the test started, ended, and its folder removed, however it ends.
-struct Started(Vec<std::process::Child>, PathBuf);
+/// End the children before their folder goes, even on a panic.
+struct Started(Vec<std::process::Child>);
 
 impl Drop for Started {
     fn drop(&mut self) {
@@ -25,7 +27,6 @@ impl Drop for Started {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let _ = std::fs::remove_dir_all(&self.1);
     }
 }
 
@@ -42,8 +43,8 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 #[ignore = "live: secrets, a private bus daemon"]
 #[test]
 fn a_dismissed_prompt_answered_after_opens_nothing() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-secrets-prompts-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = test_dir::new("bus-");
+    let dir = folder.path().to_owned();
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::write(
         dir.join("bus.conf"),
@@ -63,11 +64,10 @@ fn a_dismissed_prompt_answered_after_opens_nothing() {
             // the suite runs. It used to fail the suite here, which made a
             // missing tool look like a broken Olo.)
             eprintln!("skipped: no dbus-daemon to run a private bus on ({e}; TODO #41)");
-            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
     };
-    let mut started = Started(vec![daemon], dir.clone());
+    let mut started = Started(vec![daemon]);
     wait_for("the bus", || dir.join("bus").exists());
     let bus = format!("unix:path={}/bus", dir.display());
     // (This test's prompter is on that bus: the only test in this
@@ -139,5 +139,6 @@ fn a_dismissed_prompt_answered_after_opens_nothing() {
     assert!(opened.is_empty() && again.as_str() != "/", "the password given to a dismissed prompt opened the collection");
     drop(prompter);
     drop(started);
+    drop(folder);
     assert!(!dir.exists());
 }

@@ -167,14 +167,15 @@ mod tests {
 
     #[test]
     fn reads_the_pack_and_picks_by_shape_and_mode() {
-        let dir = std::env::temp_dir().join(format!("olo-wallpapers-{}", std::process::id()));
+        let scratch = crate::test_dir::new("wallpapers-");
+        let dir = scratch.path();
         for d in ["4k", "ultrawide"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
             for n in ["dusk", "dusk-dark", "blue"] {
                 std::fs::write(dir.join(d).join(format!("{n}.png")), "png").unwrap();
             }
         }
-        let pack = parse("# comment\ndusk|Dusk|Mac OS 9\nblue|Blue\nweave|Weave|Mac OS 9|tile:64\n", &dir);
+        let pack = parse("# comment\ndusk|Dusk|Mac OS 9\nblue|Blue\nweave|Weave|Mac OS 9|tile:64\n", dir);
         assert_eq!(
             pack.iter().map(|w| (w.name.as_str(), w.label.as_str(), w.collection.as_str(), w.dark, w.tile)).collect::<Vec<_>>(),
             [("dusk", "Dusk", "Mac OS 9", true, None), ("blue", "Blue", "Olo", false, None), ("weave", "Weave", "Mac OS 9", false, Some(64.0))]
@@ -182,30 +183,30 @@ mod tests {
         // A tile is its file in tiles/, at any size, light or dark.
         std::fs::create_dir_all(dir.join("tiles")).unwrap();
         std::fs::write(dir.join("tiles/weave.png"), "png").unwrap();
-        assert_eq!(resolve_in(&dir, "pack:weave", (300, 100), true), Some(dir.join("tiles/weave.png")));
-        assert_eq!(moved_in(&dir, "pack:weave"), None);
+        assert_eq!(resolve_in(dir, "pack:weave", (300, 100), true), Some(dir.join("tiles/weave.png")));
+        assert_eq!(moved_in(dir, "pack:weave"), None);
         // A JPEG with no ultrawide version: its 4K one on any screen.
         std::fs::write(dir.join("4k/boing.jpg"), "jpg").unwrap();
-        assert_eq!(resolve_in(&dir, "pack:boing", (300, 100), false), Some(dir.join("4k/boing.jpg")));
-        assert_eq!(moved_in(&dir, "pack:boing"), None);
+        assert_eq!(resolve_in(dir, "pack:boing", (300, 100), false), Some(dir.join("4k/boing.jpg")));
+        assert_eq!(moved_in(dir, "pack:boing"), None);
         // WebP (the pack's own now), before a PNG or JPEG of the same
         // name; a WebP tile and dark version too.
         std::fs::write(dir.join("4k/boing.webp"), "webp").unwrap();
-        assert_eq!(resolve_in(&dir, "pack:boing", (300, 100), false), Some(dir.join("4k/boing.webp")));
+        assert_eq!(resolve_in(dir, "pack:boing", (300, 100), false), Some(dir.join("4k/boing.webp")));
         std::fs::write(dir.join("tiles/knit.webp"), "webp").unwrap();
-        assert_eq!(resolve_in(&dir, "pack:knit", (300, 100), false), Some(dir.join("tiles/knit.webp")));
-        assert_eq!(moved_in(&dir, "pack:knit"), None);
+        assert_eq!(resolve_in(dir, "pack:knit", (300, 100), false), Some(dir.join("tiles/knit.webp")));
+        assert_eq!(moved_in(dir, "pack:knit"), None);
         std::fs::write(dir.join("4k/glass.webp"), "webp").unwrap();
         std::fs::write(dir.join("4k/glass-dark.webp"), "webp").unwrap();
-        assert!(parse("glass|Glass\n", &dir)[0].dark);
-        assert_eq!(resolve_in(&dir, "pack:glass", (100, 100), true), Some(dir.join("4k/glass-dark.webp")));
+        assert!(parse("glass|Glass\n", dir)[0].dark);
+        assert_eq!(resolve_in(dir, "pack:glass", (100, 100), true), Some(dir.join("4k/glass-dark.webp")));
         assert!(is_picture("glass.webp") && is_picture("glass.png") && is_picture("boing.jpg"));
         assert!(!is_picture("glass.gain.png") && !is_picture("pack.txt") && !is_picture("xwebp"));
         assert_eq!(pack[0].setting(), "pack:dusk");
         assert_eq!(resolve("/x/mine.jpg", (100, 100), true), Some(PathBuf::from("/x/mine.jpg")));
         assert_eq!(resolve("  ", (100, 100), true), None);
-        assert_eq!(resolve_in(&dir, "pack:dusk", (100, 100), true), Some(dir.join("4k/dusk-dark.png")));
-        assert_eq!(resolve_in(&dir, "pack:blue", (300, 100), true), Some(dir.join("ultrawide/blue.png")));
+        assert_eq!(resolve_in(dir, "pack:dusk", (100, 100), true), Some(dir.join("4k/dusk-dark.png")));
+        assert_eq!(resolve_in(dir, "pack:blue", (300, 100), true), Some(dir.join("ultrawide/blue.png")));
         // One that's gone: the theme's it's named for, else the default's.
         let (default, platinum) = (olo_theme::looks::resolve(crate::themes::DEFAULT).wallpaper, olo_theme::looks::resolve("platinum").wallpaper);
         for d in ["4k", "ultrawide"] {
@@ -213,19 +214,18 @@ mod tests {
                 std::fs::write(dir.join(d).join(format!("{n}.png")), "png").unwrap();
             }
         }
-        assert_eq!(resolve_in(&dir, "pack:bebox", (100, 100), true), Some(dir.join(format!("4k/{default}.png"))));
-        assert_eq!(resolve_in(&dir, "pack:platinum", (100, 100), true), Some(dir.join(format!("4k/{platinum}.png"))));
+        assert_eq!(resolve_in(dir, "pack:bebox", (100, 100), true), Some(dir.join(format!("4k/{default}.png"))));
+        assert_eq!(resolve_in(dir, "pack:platinum", (100, 100), true), Some(dir.join(format!("4k/{platinum}.png"))));
         // And the setting kept as what's shown.
-        assert_eq!(moved_in(&dir, "pack:platinum"), Some(format!("pack:{platinum}")));
-        assert_eq!(moved_in(&dir, "pack:toybox"), Some(format!("pack:{default}")));
-        assert_eq!(moved_in(&dir, "pack:dusk"), None);
-        assert_eq!(moved_in(&dir, "/x/mine.jpg"), None);
+        assert_eq!(moved_in(dir, "pack:platinum"), Some(format!("pack:{platinum}")));
+        assert_eq!(moved_in(dir, "pack:toybox"), Some(format!("pack:{default}")));
+        assert_eq!(moved_in(dir, "pack:dusk"), None);
+        assert_eq!(moved_in(dir, "/x/mine.jpg"), None);
         // One the pack lists whose file isn't there (an install missing
         // it): kept as chosen, the default drawn meanwhile.
         std::fs::write(dir.join("pack.txt"), "dusk|Dusk|Mac OS 9\nlost|Lost|Mac OS 9\n").unwrap();
-        assert_eq!(moved_in(&dir, "pack:lost"), None);
-        assert_eq!(resolve_in(&dir, "pack:lost", (100, 100), false), Some(dir.join(format!("4k/{default}.png"))));
-        assert_eq!(moved_in(&dir, "pack:toybox"), Some(format!("pack:{default}")));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(moved_in(dir, "pack:lost"), None);
+        assert_eq!(resolve_in(dir, "pack:lost", (100, 100), false), Some(dir.join(format!("4k/{default}.png"))));
+        assert_eq!(moved_in(dir, "pack:toybox"), Some(format!("pack:{default}")));
     }
 }

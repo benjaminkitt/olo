@@ -103,7 +103,7 @@ pub(crate) fn view(replay: &Child<Replay>, running: bool, width: f32, compact: b
     facts.push((tr!("Ran for").into(), span(st.ran_ms).into()));
     facts.push((tr!("In use").into(), span(st.active_ms).into()));
     let caption = if running { tr!("Running now") } else { tr!("Stopped") };
-    let use_card = Card::new(format!("stats-use-{key}"), "Use").figure(span(st.active_ms)).caption(caption).child(Facts::new(facts));
+    let use_card = Card::new(format!("stats-use-{key}"), "Time in Use").figure(span(st.active_ms)).caption(caption).child(Facts::new(facts));
 
     // Actions by kind.
     let kinds: Vec<(&str, usize)> = KINDS.iter().map(|(_, label, ks)| (olo_kit::words::tr(label), ks.iter().map(|k| st.actions.get(*k).copied().unwrap_or(0)).sum())).filter(|(_, n)| *n > 0).collect();

@@ -39,9 +39,9 @@ Without it they are English, whatever OLO_LANGUAGE the caller has. What the
 lint finds by its words (Armada's Can't Reach page and its status line's
 "Connecting…") it looks up in that catalog, as the app does.
 --check-words reports visible English with a catalog match and words
-the catalog did not supply. The first kind is an error in the Display,
-Weather, OS Updates and Armada Screens fixtures. The other entries report
-both kinds for review. The words run has a cache entry of its own.
+the catalog did not supply. English with a match is an error in Display,
+Power, GPUs, Weather, OS Updates, Doctor and Token Pool, and on Armada's
+Agent, Activity and Screens pages. The words run has its own cache entry.
 
 Every app at once, each in a headless session of its own (a copy of the
 made-up home, its own sound server), --jobs at a time (a quarter of the
@@ -52,6 +52,9 @@ begun only once the machine has room (`wait_for_room`: a quarter of an
 hour of waiting at most for the whole run, then on regardless), all at
 idle priority (the person's desktop first); the look and scale are changed and the app
 asked again until it has drawn them, never waited for longer.
+
+Set TSESSION_DIR to a private absolute path for the lint's desktops,
+sockets and work folders. UI_LINT_WORK_IN still overrides the work folder.
 
 Results are kept (~/.cache/olo-dev/ui-lint.json, one for each app and
 way of running it: each screen, scales, --tiles, --review and build
@@ -76,16 +79,16 @@ lint and what the lint runs beside them, `cargo build -p app_server -p
 olo-preview -p olo-fakesound -p PACKAGE` (and `-p olo-dnf-fake` for OS
 Updates' fake package service), not the whole workspace in release.
 """
-import hashlib, json, os, secrets, signal, socket, subprocess, sys, threading, time
+import hashlib, json, os, runpy, secrets, signal, socket, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TSESSION = os.path.join(ROOT, "tools/dev/tsession")
-BASE = "/var/tmp/olo-dev"
+PATHS = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))
+BASE, RUNTIME = PATHS["paths"](os.getuid())
 # This run's own name, at random: its work folder's and its sessions'. (By its pid, two
 # lints in PID namespaces of their own had the same name, and one removed the other's
 # folder.)
 RUN = secrets.token_hex(4)
-RUNTIME = f"/run/user/{os.getuid()}"
 # Which builds it runs: release (the pre-push hook's, and what's ready),
 # or with --dev the dev profile's (target/debug), as it's being worked on.
 PROFILE = "debug" if "--dev" in sys.argv[1:] else "release"
@@ -162,6 +165,7 @@ def apps(home):
         # (Made-up people and messages: no phone, no service.)
         ("Phone", ["olo-phone"], {"OLO_PHONE_DEMO": "1"}, False),
         ("Passwords", ["olo-passwords"], {"OLO_PASSWORDS_KEYFILE": os.path.join(home, ".pw-key")}, False),
+        ("Agent Screens' Passwords", ["olo-screen", "watch", "qa"], {"@screen-passwords": "1"}, False),
         ("StyledEdit", ["olo-styled-edit", os.path.join(home, "README.md")], {}, False),
         ("Telegram", ["olo-telegram"], {"OLO_TELEGRAM_DEMO": "4", "OLO_TELEGRAM_CACHE": tg + "/cache", "OLO_TELEGRAM_SECRETS": tg + "/secrets"}, False),
         # (Hosts and Ports, a host's own page, its Rex server, its
@@ -256,9 +260,9 @@ def apps(home):
         ("Weather", ["olo-weather"], {"OLO_WEATHER_DEMO": "1"}, False),
         ("Deskbar", ["olo-deskbar"], {}, True),
     ]
-    # (Deskbar's panel offers Mail's accounts: the demo's, never this
-    # computer's own account list and its migration, read by a lint.)
-    out += [(f"prefs:{p}", ["olo-preferences", p], {"OLO_MAIL_DEMO": "1"} if p == "deskbar" else {}, False) for p in PANELS]
+    # Use sample Mail accounts in Deskbar and sample graphics devices in Power.
+    preferences_fixtures = {"deskbar": {"OLO_MAIL_DEMO": "1"}, "gpus": {"OLO_POWER_DEMO": "1"}}
+    out += [(f"prefs:{p}", ["olo-preferences", p], preferences_fixtures.get(p, {}), False) for p in PANELS]
     # (A pane's first section by the pane's name, as it opens; the others
     # by theirs: "prefs:rex", "prefs:rex:appearance".)
     for pane, sections in PANES.items():
@@ -350,7 +354,7 @@ def keep_failed(name, home):
     kept = os.path.join(KEPT, f"{time.strftime('%Y%m%d-%H%M%S')}-{name}")
     try:
         os.makedirs(kept, exist_ok=True)
-        for src in glob.glob(os.path.join(BASE, name, "*.log")) + glob.glob(os.path.join(BASE, name, "*.json")):
+        for src in glob.glob(os.path.join(glob.escape(BASE), name, "*.log")) + glob.glob(os.path.join(glob.escape(BASE), name, "*.json")):
             shutil.copy(src, kept)
         crashes = os.path.join(home, ".local/state/olo/crashes")
         if os.path.isdir(crashes):
@@ -379,7 +383,7 @@ def keep_seed(name, home, words):
     kept = os.path.join(seeds, f"{time.strftime('%Y%m%d-%H%M%S')}-{slug(name)}-{secrets.token_hex(3)}")
     try:
         os.makedirs(kept)
-        for f in [*sorted(glob.glob(os.path.join(home, ".armada-lint", "*.log"))), *re.findall(r"its crash report: ([^;\n]+\.json);", words)]:
+        for f in [*sorted(glob.glob(os.path.join(glob.escape(home), ".armada-lint", "*.log"))), *re.findall(r"its crash report: ([^;\n]+\.json);", words)]:
             try:
                 shutil.copy(f, kept)
             except OSError:
@@ -1307,7 +1311,7 @@ def signature(exe, screen, scales, show_review, tiles=False, language=None):
     catalog."""
     h = hashlib.sha256()
     programs, scripts = BESIDE.get(os.path.basename(exe), ((), ()))
-    for f in ("tools/dev/ui-lint", "tools/dev/tsession", "tools/dev/fixture-home", *scripts):
+    for f in ("tools/dev/ui-lint", "tools/dev/tsession", "tools/dev/tsession-paths", "tools/dev/fixture-home", *scripts):
         try:
             h.update(open(os.path.join(ROOT, f), "rb").read())
         except OSError:
@@ -1742,10 +1746,10 @@ def armada_away(name, pid, server, daemon, notes=None, within=40, waited=None):
     entry: builder-10's "Armada's Rename Project", tiled, failed only where it runs out of a
     horizontal third, 21 errors on its three buttons, 2026-12-09.) Read by its words, in the
     run's language (said_in: its window's title, the page's three buttons, the status
-    line's four ways of saying it connects, said_pattern); "Not connected" alone is a file
+    line's connection messages, said_pattern); "Not connected" alone is a file
     manager's and a host's too."""
     title, try_again, set_up, manage = (said_in(w) for w in ("Olo Agent Armada", "Try Again", "Set Up Host…", "Manage Hosts…"))
-    connecting_said = [said_pattern(w) for w in ("Connecting…", "Connecting again…", "Connecting to {}…", "Connecting to {} again…")]
+    connecting_said = [said_pattern(w) for w in ("Connecting…", "Connecting again…", "Connecting on this computer…", "Reconnecting on this computer…", "Connecting to {}…", "Connecting to {} again…")]
     deadline = Deadline(within, 120, pid, server, daemon)
     pressed = []
     while True:
@@ -1821,6 +1825,48 @@ def slug(text):
     return "".join(c if c.isalnum() else "-" for c in text.lower()).strip("-")
 
 
+SCREEN_VAULT_ITEMS = ("Staging Portal", "Team Wiki", "Test Mail")
+
+
+def screen_passwords_fixture(home):
+    """Serve shareable item names on the fixture's Passwords socket."""
+    import socketserver
+    state = os.path.join(home, ".local/state")
+    screen = os.path.join(state, "olo/screens/qa")
+    os.makedirs(screen, exist_ok=True)
+    open(os.path.join(screen, "actions.jsonl"), "a").close()
+    path = os.path.join(home, "keychain.sock")
+    items = [{"vault": "test", "vault_title": "Studio", "id": str(i), "title": title,
+              "subtitle": "qa@example.com", "kind": "Login"} for i, title in enumerate(SCREEN_VAULT_ITEMS)]
+
+    class Passwords(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.request.settimeout(2)
+            if json.loads(self.rfile.readline()).get("type") == "shares":
+                self.wfile.write((json.dumps({"type": "shares", "items": items, "everywhere": ["0"], "screens": {}}) + "\n").encode())
+
+    server = socketserver.UnixStreamServer(path, Passwords)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, {"XDG_STATE_HOME": state, "OLO_KEYCHAIN_SOCKET": path}
+
+
+def screen_passwords_row(name, pid, wid):
+    """The populated Passwords tab keeps one whole row in view."""
+    tab = said_in("Vault Passwords")
+    asking = said_in("Asking Passwords… (unlock it if it asks).")
+    deadline = Deadline(5, 120, pid)
+    while True:
+        _, nodes = window_tree(name, pid, wid) or ({}, [])
+        if not any(n.get("role") == "Tab" and n.get("name") == tab and n.get("selected") for n in nodes):
+            return None
+        if any(n.get("role") == "Row" and not n.get("offscreen") and n.get("height", 0) >= 19.5
+               and any(title in (n.get("name") or "") for title in SCREEN_VAULT_ITEMS) for n in nodes):
+            return None
+        if not any(n.get("name") == asking for n in nodes) or deadline.reached():
+            return {"level": "Error", "kind": "passwords-row", "text": "the Passwords tab shows no whole Vault item row"}
+        time.sleep(0.05)
+
+
 def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=False, tiles=False, shots=None, where=""):
     """One app, in a headless session of its own (a copy of the made-up
     home, its own sound server): what it found, as (errors, reviews, lines
@@ -1844,6 +1890,7 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
     lines = []
     fake = None
     armada = None
+    screen_passwords = None
     try:
         # (--owner: the session ends with this run, killed or not.)
         # (At 2×, as most screens are; at the first scale asked for when
@@ -1853,6 +1900,9 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
         first = "2" if 2 in scales else f"{scales[0]:g}"
         go_on()
         sh("start", name, screen, "--light", "--scale", first, "--home", home, "--owner", str(os.getpid()), check=True)
+        if env.pop("@screen-passwords", None):
+            screen_passwords, screen_env = screen_passwords_fixture(home)
+            env.update(screen_env)
         if env.pop("@rex-hosts", None):
             st = ipc(name, {"type": "get_settings"})["settings"]
             st.setdefault("rex", {})["hosts"] = REX_HOSTS
@@ -2002,7 +2052,13 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
         # (Armada's windows, at each look, also for the account's name: naming_account.)
         def reviewed(*a, **k):
             found = drawn(*a, **k)
-            return found + naming_account(pid, ACCOUNT_WORD) if found is not None and armada else found
+            if found is not None and armada:
+                found += naming_account(pid, ACCOUNT_WORD)
+            if found is not None and screen_passwords:
+                for window in windows_of(name, pid):
+                    if finding := screen_passwords_row(name, pid, window["id"]):
+                        found.append((window["title"], finding))
+            return found
         # Each finding once, with the looks it came up in; and each tab
         # not looked at, with why and in which looks.
         seen = {}
@@ -2010,6 +2066,8 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
         looked_at = set()
         def missed(window, found, at):
             looked, misses, lost = found
+            if screen_passwords and said_in("Vault Passwords") not in looked:
+                seen.setdefault(("Error", window, None, "passwords-row", "the fixture could not open the Passwords tab"), []).append(at)
             looked_at.update((window, tab, at) for tab in looked)
             for tab, why, over in misses:
                 unseen.setdefault((window, tab, why, over), []).append(at)
@@ -2095,13 +2153,22 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             checked_words = [k for k in seen if k[3].startswith("words-")]
             count = sum(k[3] == "words-english" for k in checked_words)
             word_lines.append(f"{app}{where}: words check found {count} English and {len(checked_words) - count} without a lookup")
-            # Scope failures to the fixtures covered by the German words item.
             # A review candidate without a catalog match can be data such as a place name.
-            strict_words = app in {"prefs:display", "Weather", "OS Updates", "Armada's Screens"}
+            strict_window = app in {"prefs:display", "prefs:power", "prefs:gpus", "Weather", "OS Updates",
+                                    "Doctor", "Token Pool", "Token Pool on a host"}
+            armada_tabs = {
+                "Armada": ("Agent", "Activity"),
+                "Armada's Activity": ("Activity",),
+                "Armada's Agent Cut Off": ("Agent", "Activity"),
+                "Armada's Screens": ("Agent Screens", "Screens", "History", "Stats", "Vault Passwords"),
+            }
+            strict_tabs = {label for tab in armada_tabs.get(app, ()) for label in (tab, said_in(tab))}
+            if app in armada_tabs:
+                strict_tabs.add(None)
             for key in checked_words:
                 _, window, tab, kind, text = key
                 at = seen.pop(key)
-                if strict_words and kind == "words-english":
+                if (strict_window or tab in strict_tabs) and kind == "words-english":
                     seen[("error", *key[1:])] = at
                 else:
                     word_lines.append(f"  - review {kind} in {window}{' ▸ ' + tab if tab else ''}: {text} ({', '.join(at)})")
@@ -2135,6 +2202,9 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             helper_ended(work, fakesound)
             if fake:
                 helper_ended(work, fake)
+            if screen_passwords:
+                screen_passwords.shutdown()
+                screen_passwords.server_close()
             if armada:
                 # (Its agents stopped and its jobs cancelled within a minute of its own time and
                 # the `end`'s, as long again as they were held, two minutes of that at most.)
@@ -2499,14 +2569,14 @@ def watch(lint, work, keep=False):
     # folder after it was removed.)
     daemons = {}
     for kind in ("helpers", "seeding"):
-        for f in glob.glob(os.path.join(work, f"{kind}-*")):
+        for f in glob.glob(os.path.join(glob.escape(work), f"{kind}-*")):
             try:
                 handle = stop_ours(int(os.path.basename(f)[len(kind) + 1:]), int(open(f).read()))
             except (OSError, ValueError):
                 continue
             if handle is not None and kind == "seeding":
                 daemons[int(os.path.basename(f)[len(kind) + 1:])] = handle
-    for f in glob.glob(os.path.join(work, "home*", ".armada-lint", "daemon.pid")):
+    for f in glob.glob(os.path.join(glob.escape(work), "home*", ".armada-lint", "daemon.pid")):
         try:
             pid = int(open(f).read())
             # (Still the seed's daemon, by its command line: it closes its `exe` to us.)
@@ -2560,7 +2630,7 @@ def self_test():
 
     # (Short: a seed's agents' sockets are made under the home it is given, and a socket's
     # path has 107 bytes. In "ui-lint-self-test-…" no agent of the stopped lints' started.)
-    scratch = tempfile.mkdtemp(prefix="uilt-", dir="/var/tmp")
+    scratch = tempfile.mkdtemp(prefix="uilt-", dir=PATHS["PRIVATE"] or "/var/tmp")
     try:
         home, target, path = (os.path.join(scratch, d) for d in ("home", "target", "bin"))
         for d in (home, os.path.join(target, PROFILE), path):
@@ -2618,7 +2688,7 @@ def self_test():
             os.makedirs(os.path.join(scratch, "home-named"))
             # (Its folder in one of its own, so what is left in it is found: a run's folder is
             # named by the run, not its process.)
-            named_in = os.path.join(scratch, account)
+            named_in = os.path.join(scratch, "n" if account in scratch.split(os.sep) else account)
             os.makedirs(named_in)
             args = ["/usr/bin/python3", os.path.abspath(__file__), *(["--dev"] if PROFILE == "debug" else []), "--no-cache", "--scales", "1", "Armada"]
             fixture_env = {**{k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "OLO_SOCKET", "ARMADA_PEOPLE")},
@@ -3222,7 +3292,9 @@ def looks_self_test(scratch, missing):
     # seed stopped, "29 errors"): the seed puts them in a short folder of its own, TMPDIR's
     # here, and the window is linted; that folder goes with its daemon. The work folder deep
     # enough that a home can't hold them, shallow enough for the sound server's.)
-    deep, deep_home = os.path.join(scratch, "w-deep-deep-deep-deep"), os.path.join(scratch, "hdeep")
+    # The private root may already put HOME past the socket limit.
+    deep = os.path.join(scratch, "w".ljust(43 - len(os.fsencode(scratch)), "d"))
+    deep_home = os.path.join(scratch, "hdeep")
     os.makedirs(deep)
     os.makedirs(deep_home)
     run = subprocess.Popen([*me, "--no-cache", "--scales", "1", "Armada's Hosts"], env={**base, "HOME": deep_home, "UI_LINT_WORK_IN": deep, "TMPDIR": scratch},
@@ -3230,7 +3302,7 @@ def looks_self_test(scratch, missing):
     # (The folder its seed chose, as the seed says it, read while the run lasts.)
     bound, chosen = Deadline(300, 120, run.pid), None
     while chosen is None and run.poll() is None and not bound.reached(*children_of(run.pid)):
-        for said in glob.glob(os.path.join(deep, "olo-live-lint-*", "home0", ".armada-lint", "run")):
+        for said in glob.glob(os.path.join(glob.escape(deep), "olo-live-lint-*", "home0", ".armada-lint", "run")):
             try:
                 chosen = open(said).read().strip() or None
             except OSError:
@@ -3321,7 +3393,7 @@ def looks_self_test(scratch, missing):
         # they were held, two minutes of that at most.)
         bound, ready, running = Deadline(180, 120, run.pid), False, []
         while not ready and run.poll() is None and not bound.reached(*children_of(run.pid)):
-            ready = bool(glob.glob(os.path.join(work_in, "olo-live-lint-*", "home*", ".armada-lint", when)))
+            ready = bool(glob.glob(os.path.join(glob.escape(work_in), "olo-live-lint-*", "home*", ".armada-lint", when)))
             if ready and sig == signal.SIGKILL:
                 # (Its agents' runs and its people, there to be ended: a second for them.)
                 for _ in range(10):
@@ -3565,6 +3637,7 @@ def main():
         watch(int(a[1]), a[2], a[3:4] == ["keep"])
         return 0
     if "--self-test" in a:
+        PATHS["prepare"]()
         return self_test()
     if "--help" in a or "-h" in a:
         print(__doc__)
@@ -3643,7 +3716,7 @@ def main():
     picked = [x for i, x in enumerate(a) if not x.startswith("--") and (i == 0 or a[i - 1] not in ("--scales", "--screen", "--screens", "--jobs", "--shots", "--layouts", "--language"))]
     # (Its folder by the run's own name, at random; in UI_LINT_WORK_IN where it is given,
     # as the self-test gives one of its own.)
-    work = os.path.join(os.environ.get("UI_LINT_WORK_IN") or "/var/tmp", f"olo-live-lint-{RUN}")
+    work = os.path.join(os.environ.get("UI_LINT_WORK_IN") or PATHS["PRIVATE"] or "/var/tmp", f"olo-live-lint-{RUN}")
     master = os.path.join(work, "home")
     specs = apps(master)
     # (Each entry's app, for the run's end: the program it runs.)
@@ -3730,6 +3803,7 @@ def main():
     # for the run's deepest home, where no folder keeps those short enough, in armada-lint's
     # words. Each seed refused alone before, and a run from an agent's TMPDIR said "29
     # errors", every one "not linted", 2026-12-10.)
+    PATHS["prepare"]()
     deepest_sound = os.path.join(work, f"pulse{len(todo) - 1}.sock")
     if todo and len(deepest_sound.encode()) > 107:
         print(f"ui-lint: not run: its sound servers' sockets would be {len(deepest_sound.encode())} bytes under {work}, and a socket's path has at most 107; UI_LINT_WORK_IN names a shorter folder for the run", flush=True)

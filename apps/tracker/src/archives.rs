@@ -431,17 +431,16 @@ mod tests {
     /// Passwords on a socket of the test's own (never the person's).
     #[test]
     fn passwords_keep_an_archives_password() {
-        // (A short path of its own on disk: beside the test's binary, in a
-        // build folder of an agent's, it was past a socket's 108 bytes.)
-        let sock = std::path::PathBuf::from(format!("/var/tmp/olo-tracker-kc-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&sock);
+        let scratch = crate::test_dir::with_limit("kc-", 107 - "/kc.sock".len());
+        let sock = scratch.path().join("kc.sock");
         let listener = UnixListener::bind(&sock).unwrap();
         // SAFETY: set before the calls that read it; nothing else here asks Passwords.
         unsafe { std::env::set_var("OLO_KEYCHAIN_SOCKET", &sock) };
         let kept: Arc<Mutex<HashMap<String, String>>> = Arc::default();
         let store = kept.clone();
-        std::thread::spawn(move || {
-            for s in listener.incoming().flatten() {
+        let server = std::thread::spawn(move || {
+            for s in listener.incoming().take(3) {
+                let s = s.unwrap();
                 let mut line = String::new();
                 BufReader::new(&s).read_line(&mut line).unwrap();
                 let request = serde_json::from_str::<Request>(&line).unwrap();
@@ -465,6 +464,6 @@ mod tests {
         super::keep_password(a, "hunter2").unwrap();
         assert_eq!(kept.lock().unwrap().get("Archive: photos.7z").map(String::as_str), Some("hunter2"));
         assert_eq!(super::saved_password(a), Ok(Some("hunter2".into())));
-        let _ = std::fs::remove_file(&sock);
+        server.join().unwrap();
     }
 }

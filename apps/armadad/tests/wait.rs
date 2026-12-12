@@ -5,7 +5,9 @@
 //! remembered across the daemon's restart, and what wasn't is given after it; and a wait
 //! whose `oa` is killed (a harness's tool timing out) is held no longer.
 
-use std::path::PathBuf;
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -35,7 +37,7 @@ done
 
 struct Daemon {
     child: Child,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
 }
 
 impl Drop for Daemon {
@@ -45,7 +47,6 @@ impl Drop for Daemon {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -53,8 +54,7 @@ impl Daemon {
     /// A daemon on a state of its own, the stand-in its agents' `claude`.
     fn start() -> Daemon {
         use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        let dir = PathBuf::from(format!("/var/tmp/olo-armadad-wait-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("wait");
         for d in ["home", "state", "rt", "bin", "a", "b"] {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join(d)).unwrap();
         }

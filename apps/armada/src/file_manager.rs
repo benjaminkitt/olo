@@ -65,6 +65,7 @@ pub struct FileManager {
     pub id: u64,
     /// Its host's id (its paths are `armada://ID/~/…`).
     pub host: String,
+    pub tree_id: Option<String>,
     pub view: olo_kit::Child<FolderWin>,
     /// Where it is, as its row says: the deepest folder it shows (`~/src/olo`).
     pub place: String,
@@ -77,6 +78,8 @@ pub struct FileManager {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Kept {
     pub host: String,
+    #[serde(default)]
+    pub tree_id: Option<String>,
     pub folder: SavedFolder,
 }
 
@@ -94,7 +97,7 @@ impl FileManager {
     /// A file manager of `host`'s (named `label`, its account's home `home`), at `path`
     /// (in its home), shown as `kept` says where it was kept; its view's asks to `to`.
     #[allow(clippy::too_many_arguments)]
-    pub fn new<V: olo_kit::View>(to: &olo_kit::Messenger<Told>, host: &str, label: &str, home: &str, path: PathBuf, view: ViewMode, hidden: bool, kept: Option<SavedFolder>, cx: &mut olo_kit::Cx<V>) -> FileManager {
+    pub fn new<V: olo_kit::View>(to: &olo_kit::Messenger<Told>, host: &str, tree_id: Option<String>, label: &str, home: &str, path: PathBuf, view: ViewMode, hidden: bool, kept: Option<SavedFolder>, cx: &mut olo_kit::Cx<V>) -> FileManager {
         let id = new_view_id(to);
         let pane = InPane { within: home_of(host), within_full: home.to_owned(), changes: false, incoming_files: false, host: label.to_owned() };
         let (sort, location, selected) = kept.as_ref().map_or((None, None, Vec::new()), |f| (f.own_sort.then_some(f.sort), f.location_path(), f.selected_paths()));
@@ -113,7 +116,7 @@ impl FileManager {
             }
             w
         });
-        FileManager { id, host: host.to_owned(), view, place, saved: kept }
+        FileManager { id, host: host.to_owned(), tree_id, view, place, saved: kept }
     }
 
     /// What its view said of itself ([`FolderAsk::Told`]) taken: where it is and what it
@@ -126,7 +129,7 @@ impl FileManager {
     }
 
     pub fn kept(&self) -> Option<Kept> {
-        self.saved.clone().map(|folder| Kept { host: self.host.clone(), folder })
+        self.saved.clone().map(|folder| Kept { host: self.host.clone(), tree_id: self.tree_id.clone(), folder })
     }
 }
 
@@ -142,7 +145,7 @@ pub fn followed(watched: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
 #[derive(Clone)]
 pub enum Told {
     /// A view asked something of the app.
-    Asked(Handed),
+    Asked(Option<u64>, Handed),
     /// Folders followed changed.
     Changed(Arc<Vec<Change>>),
 }
@@ -188,9 +191,12 @@ fn tell(told: Told) {
                 to.send(told.clone());
             }
         }
-        Told::Asked(handed) => {
-            let of = handed.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(view_of);
-            if let Some(to) = of.and_then(|id| windows.by_view.get(&id)).or(windows.last.as_ref()) {
+        Told::Asked(of, _) => {
+            let to = match of {
+                Some(id) => windows.by_view.get(id),
+                None => windows.last.as_ref(),
+            };
+            if let Some(to) = to {
                 to.send(told.clone());
             }
         }
@@ -233,7 +239,12 @@ struct Held;
 
 impl olo_folder_view::Holder for Held {
     fn ask(&self, ask: FolderAsk) {
-        tell(Told::Asked(Handed(Arc::new(Mutex::new(Some(ask))))));
+        tell(Told::Asked(view_of(&ask), Handed(Arc::new(Mutex::new(Some(ask))))));
+    }
+
+    fn open_from(&self, win: u64, path: PathBuf, from: Option<PathBuf>) {
+        let ask = FolderAsk::Open { path, from };
+        tell(Told::Asked(Some(win), Handed(Arc::new(Mutex::new(Some(ask))))));
     }
 
     /// (A file manager's state is kept with the window's: `SavedWindowState`.)

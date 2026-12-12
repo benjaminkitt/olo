@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parents[2]
 TSESSION = ROOT / "tools/dev/tsession"
@@ -22,29 +23,25 @@ scratch = Path(tempfile.mkdtemp(prefix="tsstop-", dir=os.environ["TMPDIR"]))
 name = scratch.name
 
 
-def ts(desk, *args, fixture=""):
+def ts(desk, *args, fixture="", inherited=None):
     shim = """
-import runpy, sys
-script, base, runtime, fixture, *args = sys.argv[1:]
+import runpy, signal, sys
+script, fixture, *args = sys.argv[1:]
 module = runpy.run_path(script)
-settings = module["main"].__globals__
-settings.update(BASE=base, RUNTIME=runtime, OLD_BASES=[])
-if fixture:
-    import signal
-    # The test child handles USR1 by starting a delayed exit. STOP leaves
-    # it in /proc for the hang guard to report.
-    if fixture == "slow":
-        signal.SIGKILL = signal.SIGUSR1
-    elif fixture == "stuck":
-        signal.SIGKILL = signal.SIGSTOP
-        settings["KILL_HANG_GUARD"] = 0.1
+# The test child handles USR1 by starting a delayed exit. STOP leaves
+# it in /proc for the hang guard to report.
+if fixture == "slow":
+    signal.SIGKILL = signal.SIGUSR1
+elif fixture == "stuck":
+    signal.SIGKILL = signal.SIGSTOP
+    module["main"].__globals__["KILL_HANG_GUARD"] = 0.1
 sys.argv = [script, *args]
 module["main"]()
 """
-    home, runtime, base = (desk / part for part in ("h", "r", "d"))
+    home = desk / "h"
     env = {
         "PATH": f"{TARGET / 'debug'}:/usr/bin:/bin",
-        "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "TMPDIR": str(desk),
+        "HOME": str(home), "TMPDIR": str(desk), "TSESSION_DIR": str(desk),
         "XDG_STATE_HOME": str(home / "state"), "XDG_CONFIG_HOME": str(home / "config"),
         "XDG_CACHE_HOME": str(home / "cache"), "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={desk / 'no-system-bus'}",
         "TZ": "UTC", "LC_ALL": "C.UTF-8", "LC_TIME": "C.UTF-8", "LANG": "C.UTF-8",
@@ -52,14 +49,17 @@ module["main"]()
         "CARGO_TARGET_DIR": str(TARGET), "TSESSION_PROFILE": "debug", "TSESSION_TREE_ONLY": "1",
         "OLO_CALENDAR_DEMO": "1", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0",
     }
+    if inherited:
+        env.update({k: v for k, v in inherited.items() if isinstance(v, str)})
     if fixture == "slow-bus":
         wrapper = desk / "slow-bus"
         wrapper.write_text('#!/bin/sh\nsleep 6\nexec olo-bus "$2"\n')
         wrapper.chmod(0o700)
         env["TSESSION_BUSD"] = str(wrapper)
     try:
+        command = ["-c", shim, str(TSESSION), fixture] if fixture in ("slow", "stuck") else [str(TSESSION)]
         result = subprocess.run(
-            ["/usr/bin/python3", "-c", shim, str(TSESSION), str(base), str(runtime), fixture, *args],
+            ["/usr/bin/python3", *command, *args],
             env=env, capture_output=True, text=True, timeout=HANG_GUARD,
         )
     except subprocess.TimeoutExpired as e:
@@ -70,30 +70,31 @@ module["main"]()
 
 
 def info(desk):
-    return desk / "d" / name / "env.json"
+    return desk / "desks" / name / "env.json"
 
 
 def windows(desk):
     return json.loads(ts(desk, "ipc", name, '{"type":"list_windows"}'))["windows"]
 
 
-def start(desk, fixture=""):
-    for part in ("h", "r", "d"):
-        (desk / part).mkdir(parents=True, mode=0o700)
-    ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"), "--owner", "none", fixture=fixture)
+def start(desk, fixture="", inherited=None):
+    desk.mkdir(mode=0o700, exist_ok=True)
+    (desk / "h").mkdir(mode=0o700)
+    ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"), "--owner", "none", fixture=fixture, inherited=inherited)
     pid = int(ts(desk, "run", name, "olo-calendar").split()[-1])
     until = time.monotonic() + HANG_GUARD
     while time.monotonic() < until:
         if any(w.get("pid") == pid and w.get("content") and not w.get("settling") for w in windows(desk)):
             return pid
-        time.sleep(0.05)
     raise TimeoutError("test desktop's first frame hang guard expired")
 
 
 def slow_stop(fixture):
     desk = scratch / fixture
-    folder = desk / "d" / name
-    folder.mkdir(parents=True)
+    desk.mkdir(mode=0o700)
+    (desk / "desks").mkdir(mode=0o700)
+    folder = info(desk).parent
+    folder.mkdir()
     child = """
 import signal
 def delayed_exit(sig, frame):
@@ -105,10 +106,12 @@ print("ready", flush=True)
 while True:
     signal.pause()
 """
-    proc = subprocess.Popen([sys.executable, "-c", child, "tsession-stop-child"],
+    marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+    info(desk).write_text(json.dumps({**marker, "WAYLAND_DISPLAY": "fixture"}))
+    proc = subprocess.Popen([sys.executable, "-c", child, "tsession-stop-child"], env=marker,
                             start_new_session=True, stdout=subprocess.PIPE)
     try:
-        assert select.select([proc.stdout], [], [], 30)[0], "test child did not start"
+        assert select.select([proc.stdout], [], [], HANG_GUARD)[0], "test child did not start"
         assert proc.stdout.readline() == b"ready\n"
         (folder / "child.pid").write_text(str(proc.pid))
         try:
@@ -126,17 +129,115 @@ while True:
             print("Stop waited for the slow child and skipped its unreaped zombie.")
     finally:
         proc.kill()
-        proc.wait(timeout=10)
+        proc.wait(timeout=HANG_GUARD)
         proc.stdout.close()
 
 
-def main():
-    a, b = (scratch / part for part in ("a", "b"))
+@contextmanager
+def detached(env, exports=""):
+    """A client outside the recorded trees, with a child that hides its ID."""
+    # The child announces itself after exec with an empty environment.
+    # It ignores TERM so stop has to keep its pidfd after the parent exits.
+    child = """
+import os, signal
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print(os.getpid(), flush=True)
+signal.pause()
+"""
+    client = """
+import signal, subprocess, sys
+subprocess.Popen([sys.executable, "-c", sys.argv[1]], env={}, start_new_session=True)
+signal.pause()
+"""
+    command = [sys.executable, "-c", client, child]
+    if exports:
+        command = ["/bin/sh", "-ec", exports + '\nexec "$@"', "client", *command]
+    with subprocess.Popen(command, env={k: v for k, v in env.items() if isinstance(v, str)},
+                          start_new_session=True, stdout=subprocess.PIPE) as proc:
+        try:
+            assert select.select([proc.stdout], [], [], HANG_GUARD)[0], "detached client's child did not start"
+            with os.fdopen(os.pidfd_open(int(proc.stdout.readline())), "rb") as handle:
+                try:
+                    yield proc, handle
+                finally:
+                    if not select.select([handle], [], [], 0)[0]:
+                        signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=HANG_GUARD)
+
+
+@contextmanager
+def mounted(inner, outer):
+    subprocess.run(["mount", "--bind", inner, outer], check=True, timeout=HANG_GUARD)
     try:
+        yield
+    finally:
+        # The second desktop still has the mount open.
+        subprocess.run(["umount", "--lazy", outer], check=True, timeout=HANG_GUARD)
+
+
+def overlapping_mounts():
+    # The test has its own PID and mount namespaces. Both compositors
+    # open wayland-1 at the same path, each on its own mount.
+    outer, inner = scratch / "x", scratch / "y"
+    inner.mkdir(mode=0o700)
+    start(outer)
+    left = json.loads(info(outer).read_text())
+    with mounted(inner, outer):
+        second = start(outer, inherited=left)
+        right = json.loads(info(outer).read_text())
+        assert left["OLO_SOCKET"] == right["OLO_SOCKET"] and left["sockets"] != right["sockets"]
+    with (detached({}, ts(outer, "env", name)) as (forgotten, child),
+          detached(right) as (nested, other_child), detached({}) as (unrelated, _)):
+        # A stale pid file now names a different process group leader.
+        (info(outer).parent / "old.pid").write_text(str(unrelated.pid))
+        with os.fdopen(os.pidfd_open(second), "rb") as app:
+            print(ts(outer, "stop", name).strip())
+            assert not select.select([app], [], [], 0)[0], "stopping the outer desktop closed the second Calendar"
+        assert unrelated.poll() is None, "stop trusted a reused group number"
+        assert forgotten.poll() == -signal.SIGTERM, "stop left its own detached client"
+        assert nested.poll() is None, "the nested desktop kept its parent's ID"
+        exited = select.select([child, other_child], [], [], 0)[0]
+        assert child in exited, "stop left a detached client's child without an ID"
+        assert other_child not in exited, "stop ended the nested client's child"
+        with mounted(inner, outer):
+            assert any(w.get("pid") == second for w in windows(outer)), "the second Calendar lost its window"
+            # An old record can prove its own leaders, but no detached client.
+            right.pop("OLO_TEST_DESKTOP_ID")
+            info(outer).write_text(json.dumps(right))
+            with os.fdopen(os.pidfd_open(second), "rb") as app:
+                print(ts(outer, "stop", name).strip())
+                assert select.select([app], [], [], 0)[0], "stop left the old desktop's Calendar"
+            assert nested.poll() is None, "the old desktop claimed a detached process"
+    print("The second Calendar answered. Stop ended the outer client's child and spared the inner one.")
+
+
+def main():
+    if sys.argv[1:] == ["--mounts"]:
+        try:
+            overlapping_mounts()
+        finally:
+            shutil.rmtree(scratch)
+        return
+    # A private path is literal, including when stop looks for pid files.
+    a, b = scratch / "a[1]", scratch / "a1"
+    try:
+        # An empty setting uses the defaults. Help checks it without touching shared desktops.
+        subprocess.run([sys.executable, TSESSION, "--help"], env={"TSESSION_DIR": ""}, stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--kill-child",
+                        "--mount-proc", sys.executable, __file__, "--mounts"], check=True)
         slow_stop("slow")
         slow_stop("stuck")
         first, second = start(a, "slow-bus"), start(b)
         left, right = (json.loads(info(desk).read_text()) for desk in (a, b))
+        for desk, session in ((a, left), (b, right)):
+            assert Path(session["XDG_RUNTIME_DIR"]) == desk / "run"
+            assert Path(session["OLO_SOCKET"]).parent == desk / "run"
+            for folder in (desk / "desks", desk / "run"):
+                assert folder.stat().st_mode & 0o7777 == 0o700, f"{folder} is no longer private"
+            assert ts(desk, "list").split()[0] == name
         assert left["OLO_TEST_DESKTOP"] == right["OLO_TEST_DESKTOP"] == name
         assert left["WAYLAND_DISPLAY"] == right["WAYLAND_DISPLAY"]
         assert left["XDG_RUNTIME_DIR"] != right["XDG_RUNTIME_DIR"]

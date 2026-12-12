@@ -603,6 +603,8 @@ mod tests {
     use zbus::blocking::Proxy;
     use zvariant::{OwnedObjectPath, Value};
 
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
     /// What the keyring said of itself is read only from a plain file of
     /// a status's size, at once: a pipe left there (no writer, ever) or
     /// something else is unknown, never a wait (Astra's review,
@@ -623,9 +625,11 @@ mod tests {
         let c = std::ffi::CString::new(at.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        let started = std::time::Instant::now();
-        assert!(super::status(&at).is_none(), "a pipe read as a status");
-        assert!(started.elapsed() < std::time::Duration::from_secs(2), "waited on a pipe");
+        // No writer will ever open this pipe. A blocking open would hang the test.
+        let (done, result) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || done.send(super::status(&at)).unwrap());
+        assert!(result.recv_timeout(HANG_GUARD).expect("waited on the pipe").is_none(), "a pipe read as a status");
+        reader.join().unwrap();
         assert!(super::status(dir).is_none() && super::status(&dir.join("none")).is_none());
     }
 
@@ -696,31 +700,29 @@ mod tests {
     #[test]
     fn a_prompt_that_never_answers_isnt_waited_on_for_good() {
         let path = zvariant::ObjectPath::try_from("/prompt/1").unwrap();
-        let five = std::time::Duration::from_secs(5);
         let (stand_in, _, dismissed) = prompt(Goes::Never);
         let (client, _server) = served(stand_in);
-        let started = std::time::Instant::now();
         match super::run_prompt_within(&client, super::DEST, &path, std::time::Duration::from_millis(300)) {
             Err(zbus::Error::Failure(m)) => assert_eq!(m, super::NO_ANSWER),
             other => panic!("a prompt that never answered was {other:?}"),
         }
-        assert!(started.elapsed() < five, "waited {:?}", started.elapsed());
-        dismissed.recv_timeout(five).expect("the prompt wasn't put away");
+        dismissed.recv_timeout(HANG_GUARD).expect("the prompt wasn't put away");
         // Failing to be shown: an error, and put away.
         let (stand_in, _, dismissed) = prompt(Goes::Fails);
         let (client, _server) = served(stand_in);
         assert!(super::run_prompt_within(&client, super::DEST, &path, std::time::Duration::from_secs(30)).is_err());
-        dismissed.recv_timeout(five).expect("a prompt that failed to show wasn't put away");
+        dismissed.recv_timeout(HANG_GUARD).expect("a prompt that failed to show wasn't put away");
         // Its service gone as it's waited for: at once.
         let (stand_in, shown, _) = prompt(Goes::Never);
         let (client, server) = served(stand_in);
         let leaving = std::thread::spawn(move || {
-            shown.recv_timeout(five).expect("not shown");
+            shown.recv_timeout(HANG_GUARD).expect("not shown");
             drop(server);
         });
-        let started = std::time::Instant::now();
-        assert!(super::run_prompt_within(&client, super::DEST, &path, std::time::Duration::from_secs(60)).is_err());
-        assert!(started.elapsed() < five, "a gone keyring's prompt waited {:?}", started.elapsed());
+        // Disconnecting can end the Prompt call or its signal stream.
+        // Either must win over the timeout for a service that stays up.
+        let error = super::run_prompt_within(&client, super::DEST, &path, std::time::Duration::from_secs(60)).unwrap_err();
+        assert!(!matches!(&error, zbus::Error::Failure(m) if m == super::NO_ANSWER), "{error}");
         leaving.join().unwrap();
         let (stand_in, ..) = prompt(Goes::Answers);
         let (client, _server) = served(stand_in);

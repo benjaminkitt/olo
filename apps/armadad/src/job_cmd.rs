@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::holds::{HOLD_HEADER, HoldAsk, HoldKind, HoldSaid, MAX_HOLD_LINE};
-use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk, JobLogSaid};
+use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk, JobLogPosition, JobLogSaid};
 use olo_armada_proto::{AuthLevel, CallerContext, ENV_AGENT, ENV_SESSION, ENV_TREE, JobRecord, JobStatus, JobsListed, Request, ResponseData, RpcEnvelope, RpcReply, SlotInfo, UserIdentity, WIRE_LEVEL};
 
 use crate::server::{connect_failed, default_socket_path, unix_rpc_within};
@@ -51,11 +51,9 @@ Its log's file (--out NAME's too) holds its terminal's bytes, as a person's pane
 lines end CR LF, and colours and lines drawn again are in it. `oa job log` gives its words,
 a line drawn again as it last stood (--raw: the bytes). It keeps 64 MiB as it comes, then
 its last 4 MiB at its end.
-It ends with the daemon where the daemon stops, or is updated to a build from before jobs
-had terminals (an update to a later one hands it over). --no-tty runs it as before, for a
-job that must outlive the daemon or that nobody will answer: no terminal and no input, its
-output a file's (no colour), no ceiling to its log, and a person's outlives a daemon that
-ends.
+With --no-tty the job gets no input and writes directly to its log, with no size limit.
+Jobs keep running across updates. Both builds must support handing over the job, or
+the update ends it. Only a person's --no-tty job survives a daemon stop or crash.
 An ended job can be archived: it leaves `oa job list` and the Jobs view's list (--archived
 lists the archived alone, --all both), its record, log and events kept as they were, and
 it is removed with the project's other ended jobs when its retention says (30 days unless
@@ -866,7 +864,7 @@ fn job_wait(args: &[String], json: bool) -> i32 {
                 if !json {
                     eprintln!("error ({}): {}", reply.error_code.as_deref().unwrap_or("error"), reply.error.as_deref().unwrap_or("unknown error"));
                 }
-                1
+                if reply.error_code.as_deref() == Some("wait_timeout") { EXIT_TIMED_OUT } else { 1 }
             }
         };
         if code == 0 {
@@ -876,58 +874,74 @@ fn job_wait(args: &[String], json: bool) -> i32 {
     code
 }
 
-/// Job `id` waited for by the daemon, till `until`. Where the daemon goes as it waits (an
-/// update in place, or a stop and a start: the job goes on), asked again as soon as one
-/// answers at its socket, said once; its socket's folder watched from before each ask, so a
-/// daemon that binds it again wakes it at once, and nothing is asked meanwhile. Where none
-/// answers at the first ask, that at once, as for any `oa` command. (An agent's `oa job wait`
-/// ended "the daemon closed the connection", exit 1, at each update, its job running on.)
+/// The new daemon inherits the listening socket. Ask it again on disconnect,
+/// even when nothing changes in its folder. If the socket went away too,
+/// watch for the next bind, starting before the connect to avoid missing it.
 fn ask_job_wait(id: &str, until: Instant) -> Result<RpcReply, String> {
+    use std::io::ErrorKind;
     let sock = socket();
-    let folder = sock.parent().unwrap_or(Path::new("/")).to_path_buf();
+    let folder = sock.parent().unwrap_or(Path::new("/"));
+    let timed_out = || RpcReply::err(1, "wait_timeout", format!("Timed out waiting for job `{id}`. Check it with `oa job show {id}`."));
     let mut went = false;
     loop {
-        let left = until.saturating_duration_since(Instant::now());
-        let asked = RpcEnvelope { id: 1, caller: caller(), request: Request::JobWait { job_id: id.to_owned(), timeout_secs: left.as_secs().max(1) } };
-        let watch = FolderWatch::new(&folder);
+        // An earlier job can use the whole wait. Ask once for each id
+        // anyway so the caller still learns how a finished job ended.
+        if went && Instant::now() >= until {
+            return Ok(timed_out());
+        }
+        let watch = if went { FolderWatch::new(folder) } else { None };
         match UnixStream::connect(&sock) {
+            Err(_) if Instant::now() >= until => return Ok(timed_out()),
             Err(e) if !went => return Err(connect_failed(&sock, &e)),
-            Err(_) => {}
-            Ok(stream) => match job_wait_on(stream, &asked, left + Duration::from_secs(30)) {
-                Ok(reply) => return Ok(reply),
-                Err(Some(e)) => return Err(e),
-                Err(None) => {}
-            },
-        }
-        if !went {
-            went = true;
-            eprintln!("oa: its connection to the daemon closed while it waited for job {id} (the daemon updated, or stopped): asked again as soon as a daemon answers");
-        }
-        if left.is_zero() {
-            return Err(format!("no daemon answered again in its time: how job {id} stands isn't known here (`oa job show {id}` once one does)"));
-        }
-        // (Where the folder can't be watched, every 2 s at most.)
-        if !matches!(watch.map(|w| w.wait(Some(left))), Some(Watched::Changed | Watched::Quiet)) {
-            std::thread::sleep(left.min(Duration::from_secs(2)));
+            Err(_) => {
+                let left = until.saturating_duration_since(Instant::now());
+                if !matches!(watch.map(|w| w.wait(Some(left))), Some(Watched::Changed | Watched::Quiet)) {
+                    std::thread::sleep(left.min(Duration::from_secs(2)));
+                }
+            }
+            Ok(stream) => {
+                let left = until.saturating_duration_since(Instant::now());
+                if went && left.is_zero() {
+                    return Ok(timed_out());
+                }
+                let timeout_secs = (left.as_secs() + u64::from(left.subsec_nanos() != 0)).max(1);
+                let asked = RpcEnvelope { id: 1, caller: caller(), request: Request::JobWait { job_id: id.to_owned(), timeout_secs } };
+                // A reconnect can queue on a listener before the new daemon
+                // starts reading. That time counts against the original wait.
+                let read_for = if went { left } else { left + Duration::from_secs(30) };
+                let err = match job_wait_on(stream, &asked, read_for) {
+                    Ok(reply) => return Ok(reply),
+                    Err(e) => e,
+                };
+                match err.kind() {
+                    ErrorKind::TimedOut | ErrorKind::WouldBlock => return Ok(timed_out()),
+                    ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => {}
+                    _ => return Err(err.to_string()),
+                }
+                if !went {
+                    went = true;
+                    eprintln!("oa: its connection to the daemon closed while it waited for job {id} (the daemon updated, or stopped): asked again as soon as a daemon answers");
+                } else {
+                    // A listener that keeps dropping requests mustn't spin the client.
+                    std::thread::sleep(until.saturating_duration_since(Instant::now()).min(Duration::from_secs(2)));
+                }
+            }
         }
     }
 }
 
-/// `asked` on `stream`, its answer read for as long as `wait`: None where the daemon went
-/// before it answered (its connection closed or reset).
-fn job_wait_on(mut stream: UnixStream, asked: &RpcEnvelope, wait: Duration) -> Result<RpcReply, Option<String>> {
-    let _ = stream.set_read_timeout(Some(wait));
-    let line = asked.line_at(WIRE_LEVEL).map_err(|e| Some(e.to_string()))?;
-    if stream.write_all(format!("{line}\n").as_bytes()).is_err() {
-        return Err(None);
-    }
+/// Keep a read timeout distinct from a connection lost before the reply.
+fn job_wait_on(mut stream: UnixStream, asked: &RpcEnvelope, wait: Duration) -> std::io::Result<RpcReply> {
+    stream.set_read_timeout(Some(wait))?;
+    let mut line = asked.line_at(WIRE_LEVEL).map_err(std::io::Error::other)?;
+    line.push('\n');
+    stream.write_all(line.as_bytes())?;
     let mut reply = String::new();
-    match BufReader::new(stream).read_line(&mut reply) {
-        Ok(0) => Err(None),
-        Ok(_) => serde_json::from_str(&reply).map_err(|e| Some(format!("invalid reply from daemon: {e}"))),
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err(Some(e.to_string())),
-        Err(_) => Err(None),
+    BufReader::new(stream).read_line(&mut reply)?;
+    if !reply.ends_with('\n') {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
+    serde_json::from_str(&reply).map_err(|e| std::io::Error::other(format!("invalid reply from daemon: {e}")))
 }
 
 /// A job's exit code for `oa job wait`, and how it stands in words.
@@ -1148,70 +1162,131 @@ fn job_log(args: &[String]) -> i32 {
         Ok(n) => n,
         Err(code) => return code,
     };
-    let (follow, raw) = (has(args, "--follow"), has(args, "--raw"));
+    let ask = JobLogAsk { job_id, tail_lines, follow: has(args, "--follow"), resume: None };
+    read_job_log(ask, has(args, "--raw")).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        1
+    })
+}
+
+/// A close can mean the job ended or the daemon updated. Ask for the
+/// remaining bytes until the reply itself says the job has ended. This
+/// also catches output written between the close and the next request.
+fn read_job_log(mut ask: JobLogAsk, raw: bool) -> std::io::Result<i32> {
+    use std::io::{Error, ErrorKind};
     let sock = socket();
-    let mut conn = match UnixStream::connect(&sock) {
-        Ok(conn) => conn,
-        Err(e) => {
-            eprintln!("error: cannot connect to `olo-armadad` at {}: {e}", sock.display());
-            return 1;
-        }
-    };
-    let ask = JobLogAsk { job_id: job_id.clone(), tail_lines, follow };
-    let Ok(json) = serde_json::to_string(&ask) else { return 1 };
-    if conn.write_all(format!("{JOB_LOG_HEADER} {json}\n").as_bytes()).is_err() {
-        eprintln!("error: the daemon closed the connection");
-        return 1;
-    }
-    let mut reader = BufReader::new(conn);
-    let mut first = String::new();
-    if reader.by_ref().take(1 << 20).read_line(&mut first).unwrap_or(0) == 0 {
-        eprintln!("error: the daemon closed the connection");
-        return 1;
-    }
-    match serde_json::from_str::<JobLogSaid>(&first) {
-        Ok(JobLogSaid { refused: Some(why), .. }) => {
-            eprintln!("error: {why}");
-            return 1;
-        }
-        Ok(_) => {}
-        Err(_) if serde_json::from_str::<RpcReply>(&first).is_ok() => {
-            eprintln!("error: this daemon is older than `oa job log`: update it");
-            return 1;
-        }
-        Err(_) => {
-            eprintln!("error: the daemon said what this `oa` doesn't read: {}", first.trim());
-            return 1;
-        }
-    }
     let mut strip = olo_armada_proto::job_log::Stripper::default();
     let mut out = std::io::stdout().lock();
     let mut buf = vec![0u8; 64 * 1024];
+    let mut next = None;
+    let mut told = false;
+    let mut stalled = false;
     loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        };
-        let written = if raw { out.write_all(&buf[..n]) } else { out.write_all(&strip.feed(&buf[..n])) };
-        if written.and_then(|()| out.flush()).is_err() {
-            return 1;
+        let (said, mut reader) = open_job_log(&sock, &ask, next.is_some(), &mut told)?;
+        let job = said.job.ok_or_else(|| Error::other(format!("the daemon gave no record for job `{}`.", ask.job_id)))?;
+        let running = matches!(job.status, JobStatus::Queued | JobStatus::Running);
+        if next.is_some() && running && !told {
+            eprintln!("oa: the connection closed. Following job {} again.", ask.job_id);
+            told = true;
         }
-    }
-    if !raw && out.write_all(&strip.finish()).and_then(|()| out.flush()).is_err() {
-        return 1;
-    }
-    if !follow {
-        return 0;
-    }
-    match call(Request::JobWait { job_id, timeout_secs: 1 }, Duration::from_secs(30)) {
-        Ok(RpcReply { ok: true, data: Some(ResponseData::Job(job)), .. }) => {
+        let mut at = said.from;
+        let wanted = next.unwrap_or(at);
+        if at > wanted || next.is_some() && said.end.is_some_and(|end| end.offset < wanted) {
+            return Err(Error::other(format!("the log for job `{0}` changed. Check it with `oa job log {0}`.", ask.job_id)));
+        }
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if ask.follow && matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => break,
+                Err(e) => return Err(e),
+            };
+            // A daemon that predates resume sends the whole file. Count raw
+            // bytes before stripping escapes, including an unfinished line.
+            let skip = wanted.saturating_sub(at).min(n as u64) as usize;
+            at += n as u64;
+            if skip == n {
+                continue;
+            }
+            let written = if raw { out.write_all(&buf[skip..n]) } else { out.write_all(&strip.feed(&buf[skip..n])) };
+            if written.and_then(|()| out.flush()).is_err() {
+                return Ok(1);
+            }
+        }
+        if !ask.follow || (!running && said.end.is_none_or(|end| at >= end.offset)) {
+            if at < wanted {
+                return Err(Error::other(format!("the log for job `{0}` is shorter now. Check it with `oa job log {0}`.", ask.job_id)));
+            }
+            if !raw && out.write_all(&strip.finish()).and_then(|()| out.flush()).is_err() {
+                return Ok(1);
+            }
+            if !ask.follow {
+                return Ok(0);
+            }
             let (code, words) = how_it_stands(&job, 0);
             eprintln!("oa: job {} [{}] {words}", job.job_id, job.name);
-            code
+            return Ok(code);
         }
-        _ => 1,
+        // A listener that accepts and drops the same request repeatedly
+        // must not spin the client.
+        if stalled && at <= wanted {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        stalled = next.is_some() && at <= wanted;
+        let offset = at.max(wanted);
+        next = Some(offset);
+        ask.tail_lines = None;
+        ask.resume = said.end.map(|end| JobLogPosition { offset, ..end });
+    }
+}
+
+/// The listener normally survives exec. Watch its folder only while
+/// reconnecting, in case the next build needs to bind it again.
+fn open_job_log(sock: &Path, ask: &JobLogAsk, reconnect: bool, told: &mut bool) -> std::io::Result<(JobLogSaid, BufReader<UnixStream>)> {
+    use std::io::{Error, ErrorKind};
+    let line = format!("{JOB_LOG_HEADER} {}\n", serde_json::to_string(ask)?);
+    let mut retry = reconnect;
+    loop {
+        let watch = if retry { sock.parent().and_then(FolderWatch::new) } else { None };
+        let conn = match UnixStream::connect(sock) {
+            Ok(conn) => conn,
+            Err(e) if retry && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                let pause = Duration::from_secs(2);
+                if !matches!(watch.map(|w| w.wait(Some(pause))), Some(Watched::Changed | Watched::Quiet)) {
+                    std::thread::sleep(pause);
+                }
+                continue;
+            }
+            Err(e) => return Err(Error::other(connect_failed(sock, &e))),
+        };
+        let mut first = String::new();
+        conn.set_read_timeout(Some(Duration::from_secs(75)))?;
+        let mut reader = BufReader::new(conn);
+        let result = reader.get_mut().write_all(line.as_bytes()).and_then(|()| reader.by_ref().take(1 << 20).read_line(&mut first));
+        match result {
+            Ok(_) if first.ends_with('\n') => reader.get_ref().set_read_timeout(None)?,
+            Ok(_) if first.len() == 1 << 20 => return Err(Error::other("the daemon's job log header is too long")),
+            Err(e) if !matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => return Err(e),
+            _ if ask.follow => {
+                if !*told {
+                    eprintln!("oa: the daemon closed the connection. Trying again.");
+                    *told = true;
+                }
+                if retry {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                retry = true;
+                continue;
+            }
+            _ => return Err(Error::other("the daemon closed the connection")),
+        }
+        match serde_json::from_str::<JobLogSaid>(&first) {
+            Ok(JobLogSaid { refused: Some(why), .. }) => return Err(Error::other(why)),
+            Ok(said) if said.job.as_ref().is_some_and(|j| j.job_id == ask.job_id) => return Ok((said, reader)),
+            _ if serde_json::from_str::<RpcReply>(&first).is_ok() => return Err(Error::other("this daemon is older than `oa job log`: update it")),
+            _ => return Err(Error::other(format!("the daemon gave no log for job `{}`. Check the host and job id.", ask.job_id))),
+        }
     }
 }
 

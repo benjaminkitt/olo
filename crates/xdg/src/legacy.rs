@@ -120,49 +120,42 @@ pub fn new_program(name: &str) -> String {
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("olo-legacy-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn the_old_folder_moves_and_leaves_a_link() {
-        let base = scratch("move");
+        let scratch = crate::test_dir::new("legacy-move-");
+        let base = scratch.path();
         std::fs::create_dir_all(base.join("tabula/sub")).unwrap();
         std::fs::write(base.join("tabula/sub/x.json"), "{}").unwrap();
-        move_dir(&base).unwrap();
+        move_dir(base).unwrap();
         assert_eq!(std::fs::read_to_string(base.join("olo/sub/x.json")).unwrap(), "{}");
         assert_eq!(std::fs::read_link(base.join("tabula")).unwrap(), Path::new("olo"));
         assert_eq!(std::fs::read_to_string(base.join("tabula/sub/x.json")).unwrap(), "{}");
         // Again: nothing to do.
-        move_dir(&base).unwrap();
+        move_dir(base).unwrap();
         assert!(base.join("olo/sub/x.json").is_file());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn two_folders_are_left_alone() {
-        let base = scratch("both");
+        let scratch = crate::test_dir::new("legacy-both-");
+        let base = scratch.path();
         std::fs::create_dir_all(base.join("tabula")).unwrap();
         std::fs::create_dir_all(base.join("olo")).unwrap();
         std::fs::write(base.join("tabula/a"), "old").unwrap();
-        move_dir(&base).unwrap();
+        move_dir(base).unwrap();
         assert_eq!(std::fs::read_to_string(base.join("tabula/a")).unwrap(), "old");
         assert!(!base.join("olo/a").exists());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn runtime_files_are_found_under_the_old_name() {
-        let dir = scratch("run");
-        assert_eq!(runtime_file(&dir, "olo-wayland-1.sock"), dir.join("olo-wayland-1.sock"));
+        let scratch = crate::test_dir::new("legacy-run-");
+        let dir = scratch.path();
+        assert_eq!(runtime_file(dir, "olo-wayland-1.sock"), dir.join("olo-wayland-1.sock"));
         std::fs::write(dir.join("tabula-wayland-1.sock"), "").unwrap();
-        assert_eq!(runtime_file(&dir, "olo-wayland-1.sock"), dir.join("tabula-wayland-1.sock"));
+        assert_eq!(runtime_file(dir, "olo-wayland-1.sock"), dir.join("tabula-wayland-1.sock"));
         std::fs::write(dir.join("olo-wayland-1.sock"), "").unwrap();
-        assert_eq!(runtime_file(&dir, "olo-wayland-1.sock"), dir.join("olo-wayland-1.sock"));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(runtime_file(dir, "olo-wayland-1.sock"), dir.join("olo-wayland-1.sock"));
     }
 
     #[test]

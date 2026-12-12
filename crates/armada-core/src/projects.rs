@@ -239,7 +239,14 @@ impl ArmadaEngine {
     /// where it holds terminals. As the daemon starts (`at_start`), and as its last terminal
     /// closes.
     pub(crate) fn settle_old_terminals(&self, at_start: bool) {
-        match self.db.settle_old_terminals() {
+        use crate::vault_backend::Backend;
+        use crate::vault_wire::{Call, Reply};
+        let backend = self.vault.backend.read().unwrap();
+        let has_service_vault = match &*backend {
+            Backend::Legacy(_) => false,
+            _ => !matches!(backend.call(Call::List { tree: OLD_TERMINALS.into(), agent: false }), Ok(Reply::List(items)) if items.is_empty()),
+        };
+        match self.db.settle_old_terminals(has_service_vault) {
             Ok(OldTerminals::None) => {}
             Ok(OldTerminals::Named) => {
                 tracing::info!("the tree of terminals opened with no project holds terminals: it is the project “Terminals” now");

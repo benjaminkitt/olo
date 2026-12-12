@@ -142,9 +142,8 @@ mod tests {
 
     #[test]
     fn a_mark_is_its_makers() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-xdg-session-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("olo-real-session");
+        let dir = crate::test_dir::new("xdg-session-");
+        let path = dir.path().join("olo-real-session");
         mark_at(&path, "wayland-1").unwrap();
         assert_eq!(read(&path), Some(("wayland-1".to_owned(), std::process::id())));
         // Another session's (a later login's) isn't ours to take away.
@@ -159,6 +158,5 @@ mod tests {
         assert_eq!(read(&path), None);
         std::fs::write(&path, "").unwrap();
         assert_eq!(read(&path), None);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

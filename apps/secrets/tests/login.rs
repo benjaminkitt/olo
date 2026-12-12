@@ -6,8 +6,11 @@
 //! whose password differs (changed since) can't without asking, and
 //! there's no one here to ask, so it says so and leaves the seal as it was.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -60,8 +63,8 @@ fn run(dir: &Path, bus: &str, login: &[u8; 32]) -> serde_json::Value {
 #[ignore = "live: secrets, a private bus daemon"]
 #[test]
 fn the_login_password_opens_the_store() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-secrets-login-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = test_dir::new("bus-");
+    let dir = folder.path().to_owned();
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::create_dir_all(dir.join("data")).unwrap();
     std::fs::write(
@@ -99,5 +102,4 @@ fn the_login_password_opens_the_store() {
     assert_eq!(std::fs::read(dir.join("secrets.login")).unwrap(), sealed);
     let _ = daemon.kill();
     let _ = daemon.wait();
-    std::fs::remove_dir_all(&dir).unwrap();
 }

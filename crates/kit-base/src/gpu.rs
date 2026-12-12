@@ -124,7 +124,7 @@ fn nvidia_drives_nothing(sys: &Path) -> bool {
 mod tests {
     #[test]
     fn beside_another() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::test_dir::new("gpu-");
         let tmp = scratch.path();
         let pci = tmp.join("bus/pci/devices");
         let other = pci.join("0000:00:02.0");

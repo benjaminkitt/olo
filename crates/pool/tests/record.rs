@@ -6,11 +6,14 @@
 //! Codex pointed at the pool's proxy, and wrote an empty record over the
 //! one that held what they had before (found-8).
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{path::Path, process::Command};
 
 #[test]
 fn put_back_leaves_a_record_it_cant_read_and_the_clients_as_they_are() {
-    let dir = tempfile::Builder::new().prefix("olo-pool-put-back-").tempdir_in("/var/tmp").unwrap();
+    let dir = test_dir::new("olo-pool-put-back-");
     let at = |p: &str| dir.path().join(p);
     for d in ["home/.claude", "home/.codex", "config/olo", "state", "cache", "data", "run"] {
         std::fs::create_dir_all(at(d)).unwrap();

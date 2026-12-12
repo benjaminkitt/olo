@@ -311,9 +311,8 @@ mod tests {
     /// when, and read back; one of a file changed since isn't.
     #[test]
     fn made_kept_and_read_back() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-tracker-thumbs-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("thumbs-");
+        let dir = scratch.path();
         // SAFETY: the only test that sets it; read as the cache's folder.
         unsafe { std::env::set_var("XDG_CACHE_HOME", dir.join("cache")) };
         let file = dir.join("wide.png");
@@ -360,6 +359,5 @@ mod tests {
         // Not a picture.
         std::fs::write(dir.join("not.png"), b"no").unwrap();
         assert!(make(&dir.join("not.png"), Of::Picture, 96, 2.0, None).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

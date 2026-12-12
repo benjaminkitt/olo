@@ -7,10 +7,13 @@
 //!
 //! Run with: `cargo run --release -p olo-rex-sync --example bench`
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -127,15 +130,12 @@ fn fmt_bytes(n: u64) -> String {
 }
 
 fn main() {
-    let base = PathBuf::from(format!("/var/tmp/olo-rex-sync-bench-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).expect("create bench dir");
-
     let mut rows = Vec::new();
 
     // 1. Nothing changed in a tree of 5,000 files.
     {
-        let root = base.join("noop5k");
+        let scratch = test_dir::new("sync-noop5k-");
+        let root = scratch.path();
         let (src, dst, caches) = (root.join("src"), root.join("dst"), root.join("cache"));
         fs::create_dir_all(&src).unwrap();
         for d in 0..50 {
@@ -153,12 +153,12 @@ fn main() {
         let (rep, elapsed) = run_sync(&src, &dst, &sc, &dc, Options::default());
         assert_eq!(rep.same, 5000);
         rows.push(BenchRow { name: "Nothing changed (5,000 files)", change: "0 B".into(), report: rep, elapsed });
-        let _ = fs::remove_dir_all(&root);
     }
 
     // 2. 200 MB JSONL file with 4 KiB appended.
     {
-        let root = base.join("append200m");
+        let scratch = test_dir::new("sync-append200m-");
+        let root = scratch.path();
         let (src, dst, caches) = (root.join("src"), root.join("dst"), root.join("cache"));
         fs::create_dir_all(&src).unwrap();
         let next_turn = write_jsonl(&src.join("session.jsonl"), 200 << 20, 0);
@@ -173,12 +173,12 @@ fn main() {
         assert_eq!(rep.appended, 1);
         assert_eq!(fs::metadata(src.join("session.jsonl")).unwrap().len(), fs::metadata(dst.join("session.jsonl")).unwrap().len());
         rows.push(BenchRow { name: "200 MB JSONL + 4 KiB append", change: format!("+{appended} B"), report: rep, elapsed });
-        let _ = fs::remove_dir_all(&root);
     }
 
     // 3. One byte changed in the middle of a 50 MB structured binary file.
     {
-        let root = base.join("edit50m");
+        let scratch = test_dir::new("sync-edit50m-");
+        let root = scratch.path();
         let (src, dst, caches) = (root.join("src"), root.join("dst"), root.join("cache"));
         fs::create_dir_all(&src).unwrap();
         let file = src.join("records.bin");
@@ -205,12 +205,12 @@ fn main() {
         assert_eq!(rep.patched, 1);
         assert_eq!(Index::scan(&src, &Filter::all(), None).unwrap().tree_hash(), Index::scan(&dst, &Filter::all(), None).unwrap().tree_hash());
         rows.push(BenchRow { name: "1 byte changed in 50 MB binary", change: "1 B edit".into(), report: rep, elapsed });
-        let _ = fs::remove_dir_all(&root);
     }
 
     // 4. Rename of a 50 MB file.
     {
-        let root = base.join("rename50m");
+        let scratch = test_dir::new("sync-rename50m-");
+        let root = scratch.path();
         let (src, dst, caches) = (root.join("src"), root.join("dst"), root.join("cache"));
         fs::create_dir_all(&src).unwrap();
         write_structured_binary(&src.join("release-v1.bin"), 50 << 20);
@@ -227,12 +227,12 @@ fn main() {
         assert!(!dst.join("release-v1.bin").exists());
         assert!(dst.join("release-v2.bin").exists());
         rows.push(BenchRow { name: "Rename of a 50 MB file", change: "50 MiB rename".into(), report: rep, elapsed });
-        let _ = fs::remove_dir_all(&root);
     }
 
     // 5. 500 new small files (~2 KiB of text each).
     {
-        let root = base.join("small500");
+        let scratch = test_dir::new("sync-small500-");
+        let root = scratch.path();
         let (src, dst, caches) = (root.join("src"), root.join("dst"), root.join("cache"));
         fs::create_dir_all(&src).unwrap();
         let mut total_raw = 0usize;
@@ -252,10 +252,7 @@ fn main() {
         assert_eq!(rep.new, 500);
         assert_eq!(Index::scan(&src, &Filter::all(), None).unwrap().tree_hash(), Index::scan(&dst, &Filter::all(), None).unwrap().tree_hash());
         rows.push(BenchRow { name: "500 new small text files (~2 KiB each)", change: fmt_bytes(total_raw as u64), report: rep, elapsed });
-        let _ = fs::remove_dir_all(&root);
     }
-
-    let _ = fs::remove_dir_all(&base);
 
     println!("| Scenario | Change | Sent (S->R) | Recv (R->S) | Total Wire | Data Raw -> Compressed | Time |");
     println!("| --- | --- | ---: | ---: | ---: | --- | ---: |");

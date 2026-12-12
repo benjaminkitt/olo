@@ -13,7 +13,7 @@
 //! when the record changes, the section is shown again, or the host is heard again after it
 //! didn't answer.
 
-use olo_armada_proto::{ConversationChange, ConversationInfo, Request, ResponseData};
+use olo_armada_proto::{CliKind, ConversationChange, ConversationInfo, Request, ResponseData};
 use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
 use olo_kit::{Cx, Element, FontWeight, IntoElement as _, Painter, ParentElement as _, Styled as _, div, metrics as m, px, style, theme};
 
@@ -93,7 +93,7 @@ fn said_of(agent: &olo_armada_proto::AgentView) -> String {
     let l = &agent.lineage;
     let left: Vec<&str> = l.left.iter().map(|c| c.id.as_str()).collect();
     let unsure = l.unsure.as_ref().map(|u| format!("{}@{}", u.reported.as_deref().unwrap_or("-"), u.at_ms)).unwrap_or_default();
-    format!("{:?}|{}|{unsure}", l.conversation_id, left.join(","))
+    format!("{}|{:?}|{}|{unsure}", agent.cli.as_str(), l.conversation_id, left.join(","))
 }
 
 /// How a conversation stands to the agent, in a row's second line.
@@ -111,6 +111,7 @@ fn standing(c: &ConversationInfo, now: i64, h24: bool) -> String {
             ConversationChange::Fork => olo_kit::tr!("Left for a branch {}", at(ms)).to_owned(),
             ConversationChange::Person => olo_kit::tr!("Left as a person chose another {}", at(ms)).to_owned(),
             ConversationChange::Import => olo_kit::tr!("Left for an imported one {}", at(ms)).to_owned(),
+            ConversationChange::Harness => olo_kit::tr!("Left {}", at(ms)).to_owned(),
             ConversationChange::Other => olo_kit::tr!("Left {}", at(ms)).to_owned(),
         }
     } else if c.derived_via.as_deref() == Some("clear") {
@@ -118,10 +119,11 @@ fn standing(c: &ConversationInfo, now: i64, h24: bool) -> String {
     } else {
         olo_kit::tr!("Begun from one of these").to_owned()
     };
-    match c.last_written_ms {
+    let state = match c.last_written_ms {
         Some(ms) if c.there => format!("{how} · {} · {}", olo_kit::tr!("written {}", at(ms)), olo_armada_proto::files::size_said(c.bytes)),
         _ => format!("{how} · {}", olo_kit::tr!("its record isn’t there")),
-    }
+    };
+    c.cli.map_or_else(|| state.clone(), |cli| format!("{} · {state}", cli.display_name()))
 }
 
 impl AdvancedWindow {
@@ -160,8 +162,8 @@ impl AdvancedWindow {
     /// The conversations listed: the one selected stays so; else the one its harness named
     /// where it is unsure, else the one it resumes.
     fn conversations_taken(&mut self, list: Vec<ConversationInfo>) {
-        let selected = self.conversation_selected().map(|c| c.id.clone());
-        let at = selected.and_then(|id| list.iter().position(|c| c.id == id)).or_else(|| list.iter().position(|c| c.reported)).or_else(|| list.iter().position(|c| c.current));
+        let selected = self.conversation_selected().map(|c| (c.id.clone(), c.cli));
+        let at = selected.and_then(|(id, cli)| list.iter().position(|c| c.id == id && c.cli == cli)).or_else(|| list.iter().position(|c| c.reported)).or_else(|| list.iter().position(|c| c.current));
         self.conversation.listed(list);
         let mut state = self.conversation.list.state_mut();
         match at {
@@ -171,14 +173,15 @@ impl AdvancedWindow {
     }
 
     /// `oa session use`, as a person: `chosen`, or none (afresh).
-    fn conversation_use(&mut self, chosen: Option<String>, cx: &mut Cx<Self>) {
+    fn conversation_use(&mut self, chosen: Option<(String, Option<CliKind>)>, cx: &mut Cx<Self>) {
         if self.busy {
             return;
         }
         self.busy = true;
         self.said = None;
         let afresh = chosen.is_none();
-        let request = Request::SessionUse { tree_id: self.agent.tree_id.clone(), handle: self.agent.handle.clone(), conversation_id: chosen };
+        let (conversation_id, conversation_cli) = chosen.map_or((None, None), |(id, cli)| (Some(id), cli));
+        let request = Request::SessionUse { tree_id: self.agent.tree_id.clone(), handle: self.agent.handle.clone(), conversation_id, conversation_cli };
         let conn = self.conn.clone();
         let messenger = cx.messenger();
         olo_kit::app_kit::pool::run(move || {
@@ -223,7 +226,7 @@ impl AdvancedWindow {
                         }
                     }
                     Err(Failure::Unanswered(e)) => {
-                        let said = crate::trouble_said(Some(&self.host_label), &e);
+                        let said = self.host_label.trouble(&e);
                         self.conversation.failed(said.clone());
                         if over_a_list {
                             self.said = Some((said.clone(), true));
@@ -236,8 +239,8 @@ impl AdvancedWindow {
                 self.conversation_shown(cx);
             }
             ConversationMsg::Resume => {
-                if let Some(id) = self.conversation_selected().filter(|c| !c.current && c.there).map(|c| c.id.clone()) {
-                    self.conversation_use(Some(id), cx);
+                if let Some(chosen) = self.conversation_selected().filter(|c| !c.current && c.there && c.cli.is_none_or(|cli| cli == self.agent.cli)).map(|c| (c.id.clone(), c.cli)) {
+                    self.conversation_use(Some(chosen), cx);
                 }
             }
             ConversationMsg::Fresh => self.conversation_use(None, cx),
@@ -257,7 +260,7 @@ impl AdvancedWindow {
                     Err(Failure::Older) => self.conversation.older = true,
                     Err(Failure::Said(e)) => self.said = Some((e, true)),
                     Err(Failure::Unanswered(e)) => {
-                        let said = crate::trouble_said(Some(&self.host_label), &e);
+                        let said = self.host_label.trouble(&e);
                         self.said = Some((said.clone(), true));
                         self.said_tip = Some((said, e));
                     }
@@ -275,7 +278,10 @@ impl AdvancedWindow {
             return pane
                 .child(crate::armada_empty_well(
                     "software-update",
-                    olo_kit::tr!("Update Olo on {}", self.host_label),
+                    match self.host_label.in_sentence() {
+                        Some(host) => olo_kit::tr!("Update Olo on {}", host),
+                        None => olo_kit::tr!("Update Olo on this computer").to_owned(),
+                    },
                     olo_kit::tr!("{}’s conversation is chosen here once the host has this version of Olo Agent Armada.", handle),
                     false,
                 ))
@@ -341,10 +347,10 @@ impl AdvancedWindow {
             }
         };
         pane = pane.child(div().w_full().flex_1().min_h_0().child(body));
-        let chosen = self.conversation_selected().is_some_and(|c| !c.current && c.there);
+        let foreign = self.conversation_selected().and_then(|c| c.cli).filter(|cli| *cli != self.agent.cli);
+        let chosen = foreign.is_none() && self.conversation_selected().is_some_and(|c| !c.current && c.there);
         let recorded = self.agent.lineage.conversation_id.is_some() || self.agent.lineage.unsure.is_some();
         let can = !running && !self.busy && !self.older;
-        // (The note while it runs stands clear of the buttons either side.)
         let mut buttons = div()
             .flex()
             .flex_row()
@@ -352,12 +358,18 @@ impl AdvancedWindow {
             .gap(px(m::SPACING))
             .w_full()
             .child(Button::new(olo_kit::tr!("Resume This One")).enabled(can && chosen).on_click(cx.msg(AdvancedMsg::Conversation(ConversationMsg::Resume))));
-        if running {
-            buttons = buttons.child(div().flex_1().min_w_0().child(StringView::new(olo_kit::tr!("Stop {} to choose its conversation.", handle)).dim(true).cut(true)));
-        } else {
-            buttons = buttons.child(div().flex_1());
+        if let Some(cli) = foreign {
+            pane = pane.child(StringView::new(olo_kit::tr!("This conversation belongs to {}. {} cannot resume it.", cli.display_name(), self.agent.cli.display_name())).dim(true).wrap(true));
+            if let Some(path) = self.conversation_selected().and_then(|c| c.plain_copy.as_ref().or(c.transcript_path.as_ref())).cloned() {
+                buttons = buttons.child(Button::new("Copy Path").on_click(move |_, _| {
+                    olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(path.clone()));
+                }));
+            }
         }
-        buttons = buttons.child(Button::new(olo_kit::tr!("Start Afresh")).enabled(can && recorded).on_click(cx.msg(AdvancedMsg::Conversation(ConversationMsg::Fresh))));
+        if running {
+            pane = pane.child(StringView::new(olo_kit::tr!("Stop {} to choose its conversation.", handle)).dim(true).wrap(true));
+        }
+        buttons = buttons.child(div().flex_1()).child(Button::new(olo_kit::tr!("Start Afresh")).enabled(can && recorded).on_click(cx.msg(AdvancedMsg::Conversation(ConversationMsg::Fresh))));
         pane.child(buttons).into_element()
     }
 }

@@ -497,7 +497,7 @@ fn load(fresh: bool, progress: &mut dyn FnMut(String, Option<f32>)) -> Result<Lo
             }
             let (done, total) = downloads.iter().fold((0i64, 0i64), |(a, b), d| (a + d.3, b + d.2));
             let now = downloads.iter().rev().find(|d| d.3 < d.2).or(downloads.last()).map(|d| d.1.clone()).unwrap_or_default();
-            progress(format!("Fetching {now}…"), (total > 0).then(|| done as f32 / total as f32));
+            progress(olo_kit::tr!("Fetching {}…", now), (total > 0).then(|| done as f32 / total as f32));
         },
         |s| s.read_repos(),
     );

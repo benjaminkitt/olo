@@ -1229,8 +1229,18 @@ mod tests {
         let rows = trees.iter().flat_map(|(_, nodes)| nodes).filter(|node| node.role == "Row").collect::<Vec<_>>();
         assert!(rows.len() >= 3, "the fixture should show several forecast days");
         let language = olo_kit::words::current().code;
+        let saturday = match language {
+            "de" => Some("Sa. 12."),
+            "ja" => Some("12日(土)"),
+            "ko" => Some("12일(토)"),
+            "zh-Hans" => Some("12日 周六"),
+            "zh-Hant" => Some("12日 週六"),
+            _ => None,
+        };
+        if let Some(saturday) = saturday {
+            assert!(rows.iter().any(|row| row.name.as_ref().is_some_and(|day| day.starts_with(saturday))), "{rows:#?}");
+        }
         if language == "de" {
-            assert!(rows.iter().any(|row| row.name.as_ref().is_some_and(|day| day.starts_with("Sa. 12."))), "{rows:#?}");
             assert!(rows.iter().any(|row| row.value.as_ref().is_some_and(|text| text.contains("Regen 60 %") && text.contains("Gewitter 60 %") && text.contains("Wolken 67 %"))), "{rows:#?}");
             assert!(rows.iter().any(|row| row.value.as_ref().is_some_and(|text| text.contains("Trocken"))), "{rows:#?}");
         }

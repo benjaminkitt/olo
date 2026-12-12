@@ -24,6 +24,9 @@ pub mod screens;
 pub mod skills;
 pub mod temp;
 pub mod vault;
+mod vault_backend;
+pub mod vault_store;
+pub mod vault_wire;
 
 pub use agy_auth::AgyAuthManager;
 pub use db::{Db, DbError};

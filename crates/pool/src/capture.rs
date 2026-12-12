@@ -2062,7 +2062,7 @@ mod tests {
     #[test]
     fn what_a_client_left_running_ends_with_its_capture() {
         use std::os::unix::process::CommandExt as _;
-        let dir = tempfile::Builder::new().prefix("olo-pool-capture-left-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-capture-left-");
         let (ours, theirs) = (dir.path().join("ours"), dir.path().join("theirs"));
         let apart = |home: &Path| {
             let mut c = std::process::Command::new("/usr/bin/sleep");
@@ -2102,7 +2102,7 @@ mod tests {
     /// sign-in of another account). The others are given none to change.
     #[test]
     fn a_sandboxed_agy_finds_no_bus() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-capture-env-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-capture-env-");
         let sb = Sandbox { dir: dir.path().join("sandbox") };
         let env = |p| client_env(&sb, p, 17999, Path::new("/nonexistent/ca.pem"), Path::new("/nonexistent/bin/agy"));
         let agy = env(Provider::Antigravity);
@@ -2342,7 +2342,7 @@ mod tests {
         }
         let with = |body: &str| Capture { requests: vec![sent("Bearer {{access_token}}"), renewal(form, body)], ..capture("Bearer {{access_token}}") };
 
-        let dir = tempfile::Builder::new().prefix("olo-pool-capture-kept-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-capture-kept-");
         let at = dir.path().join("captures/acc-a.json");
         // Never kept.
         assert!(save_to(&at, &capture("Bearer ya29.another-accounts-token")).unwrap_err().contains("isn’t a placeholder"));
@@ -2402,7 +2402,7 @@ mod tests {
             account_uuid: None,
             hellos: vec![],
         };
-        let dir = tempfile::Builder::new().prefix("olo-pool-capture-race-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-capture-race-");
         let at = dir.path().join("acc.json");
         std::fs::write(&at, serde_json::to_vec(&capture("Bearer ya29.another-accounts-token")).unwrap()).unwrap();
         let read = std::fs::metadata(&at).unwrap();
@@ -2455,7 +2455,7 @@ mod tests {
     #[test]
     fn the_program_found_can_be_run() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::Builder::new().prefix("olo-pool-capture-path-").tempdir_in("/var/tmp").unwrap();
+        let dir = crate::test_dir::new("olo-pool-capture-path-");
         let (first, second, third) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("c"));
         for d in [&first, &second, &third] {
             std::fs::create_dir_all(d).unwrap();

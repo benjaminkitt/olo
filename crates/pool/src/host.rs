@@ -227,6 +227,8 @@ pub struct View {
     pub served: Vec<Served>,
     #[serde(default)]
     pub activity: std::collections::VecDeque<crate::activity::Minute>,
+    #[serde(default)]
+    pub direct: Vec<crate::activity::DirectUse>,
     /// The account whose client is being captured now.
     #[serde(default)]
     pub capturing: Option<String>,
@@ -271,6 +273,7 @@ impl Shared {
                 open: p.open.iter().filter(|o| o.provider.is_served()).cloned().collect(),
                 served: p.served.iter().filter(|s| s.provider.is_served()).cloned().collect(),
                 activity: p.activity.minutes.clone(),
+                direct: p.activity.direct.clone(),
                 ..View::default()
             }
         };
@@ -303,6 +306,7 @@ impl Shared {
             p.open = view.open.clone();
             p.served = view.served.iter().cloned().collect();
             p.activity.minutes = view.activity.clone();
+            p.activity.direct = view.direct.clone();
             p.error = view.error.clone();
             p.save_error = view.save_error.clone();
             p.loaded = view.loaded;

@@ -8,6 +8,9 @@
 //!   cargo test -p olo-token-pool --test clients -- --ignored --nocapture
 //! ```
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use olo_sync::Mutex;
 use std::{net::SocketAddr, path::Path, sync::Arc};
 
@@ -77,12 +80,11 @@ async fn claude_code_on_its_subscription_through_the_proxy() {
     saved.accounts.push(a);
     saved.credentials.insert("pooled".into(), Credential { access: "pool-account-token".into(), refresh: None, expires_at: Some(now() + 3600), account_id: None });
     let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{up}")), || {});
-    let dir = tempfile::Builder::new().prefix("olo-pool-claude-").tempdir_in("/var/tmp").unwrap();
+    let dir = test_dir::new("olo-pool-claude-");
     let authority = Arc::new(Authority::ephemeral());
     let ca = dir.path().join("pool-ca.pem");
     std::fs::write(&ca, &authority.cert_pem).unwrap();
-    let s = shared.clone();
-    let proxy = intercept::serve(shared.clone(), authority, 0, Arc::new(move |p| s.serves(p)), intercept::Who::Clients).await.unwrap();
+    let proxy = intercept::serve(shared.clone(), authority, 0, intercept::Who::Clients(olo_token_pool::peer::program)).await.unwrap();
 
     // Claude Code as the pool leaves it: its own subscription sign-in
     // (a fake one), the proxy and the pool's certificate in its settings.
@@ -176,18 +178,19 @@ async fn codex_on_its_subscription_through_the_proxy() {
     saved.accounts.push(a);
     saved.credentials.insert("pooled".into(), Credential { access: "pool-account-token".into(), refresh: None, expires_at: Some(now() + 3600), account_id: Some("pool-account".into()) });
     let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{up}")), || {});
-    let dir = tempfile::Builder::new().prefix("olo-pool-codex-").tempdir_in("/var/tmp").unwrap();
+    // With a 56-byte TMPDIR, Codex's 43-byte control socket suffix leaves
+    // eight bytes for the slash, the prefix and six random characters.
+    let dir = test_dir::new("c");
     let authority = Arc::new(Authority::ephemeral());
     // The system's roots and the pool's, as Codex's setting replaces the roots.
     let roots = ["/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let bundle = dir.path().join("pool-ca-bundle.pem");
     std::fs::write(&bundle, format!("{roots}\n{}", authority.cert_pem)).unwrap();
-    let s = shared.clone();
-    let proxy = intercept::serve(shared.clone(), authority, 0, Arc::new(move |p| s.serves(p)), intercept::Who::Clients).await.unwrap();
+    let proxy = intercept::serve(shared.clone(), authority, 0, intercept::Who::Clients(olo_token_pool::peer::program)).await.unwrap();
 
     // Codex as the pool leaves it: its own ChatGPT sign-in (a fake one), the
     // proxy and the bundle in the `.env` it reads as it starts.
-    let home = dir.path().join("codex");
+    let home = dir.path().to_owned();
     write(&home.join(".env"), &format!("HTTPS_PROXY={}\nSSL_CERT_FILE={}\nNO_PROXY=localhost,127.0.0.1,::1\n", intercept::url(proxy.port()), bundle.display()));
     let auth =
         json!({"https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "their-account", "chatgpt_user_id": "user-1"}, "email": "someone@example.com", "exp": now() + 3600});
@@ -269,8 +272,8 @@ impl Drop for StopDaemon {
 async fn codex_daemon_follows_the_pool() {
     use olo_token_pool::codex_daemon::{self, Control, Followed};
     let Some(bin) = std::env::var_os("CODEX_BIN") else { panic!("set CODEX_BIN to Codex's binary") };
-    let dir = tempfile::Builder::new().prefix("olo-pool-codexd-").tempdir_in("/var/tmp").unwrap();
-    let home = dir.path().join("codex");
+    let dir = test_dir::new("c");
+    let home = dir.path().to_owned();
     // SAFETY: set before anything else in this test reads them.
     unsafe {
         std::env::set_var("OLO_POOL_NO_TUNNEL", "1");
@@ -313,8 +316,7 @@ async fn codex_daemon_follows_the_pool() {
     let roots = ["/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt"].iter().find_map(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     let bundle = dir.path().join("pool-ca-bundle.pem");
     std::fs::write(&bundle, format!("{roots}\n{}", authority.cert_pem)).unwrap();
-    let s = shared.clone();
-    let proxy = intercept::serve(shared.clone(), authority, 0, Arc::new(move |p| s.serves(p)), intercept::Who::Clients).await.unwrap();
+    let proxy = intercept::serve(shared.clone(), authority, 0, intercept::Who::Clients(olo_token_pool::peer::program)).await.unwrap();
 
     // Codex with its daemon started before the pool was turned on (its
     // proxy then one that goes nowhere, to keep it off the network).
@@ -548,12 +550,11 @@ async fn agy_on_its_subscription_through_the_proxy() {
     saved.credentials.insert("agy-pool-2".into(), Credential { access: "pool-agy-token-2".into(), refresh: None, expires_at: Some(now() + 3600), account_id: Some("pool-project-2".into()) });
     let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{up}")), || {});
 
-    let dir = tempfile::Builder::new().prefix("olo-pool-agy-").tempdir_in("/var/tmp").unwrap();
+    let dir = test_dir::new("olo-pool-agy-");
     let authority = Arc::new(Authority::ephemeral());
     let ca = dir.path().join("pool-ca.pem");
     std::fs::write(&ca, &authority.cert_pem).unwrap();
-    let s = shared.clone();
-    let proxy_clients = intercept::serve(shared.clone(), authority.clone(), 0, Arc::new(move |p| s.serves(p)), intercept::Who::Clients).await.unwrap();
+    let proxy_clients = intercept::serve(shared.clone(), authority.clone(), 0, intercept::Who::Clients(olo_token_pool::peer::program)).await.unwrap();
 
     // Fake agy OAuth token inside isolated sandbox HOME.
     let home = dir.path().join("home");
@@ -609,8 +610,7 @@ async fn agy_on_its_subscription_through_the_proxy() {
     //    so zero real network calls occur, and use a test-only CONNECT dispatcher
     //    that answers `www.googleapis.com` locally while forwarding Cloud Code hosts
     //    verbatim to `intercept::serve`.
-    let s2 = shared.clone();
-    let proxy_any = intercept::serve(shared.clone(), authority.clone(), 0, Arc::new(move |p| s2.serves(p)), intercept::Who::Anyone).await.unwrap();
+    let proxy_any = intercept::serve(shared.clone(), authority.clone(), 0, intercept::Who::Anyone).await.unwrap();
     let (ui_ca_pem, ui_server_cfg) = fake_userinfo_tls();
     let combined_ca = dir.path().join("pool-ca-with-test-userinfo.pem");
     std::fs::write(&combined_ca, format!("{}\n{ui_ca_pem}", authority.cert_pem)).unwrap();

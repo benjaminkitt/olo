@@ -1725,13 +1725,11 @@ pub(crate) mod tests {
         z.finish().unwrap();
     }
 
-    fn made() -> (Deck, std::path::PathBuf) {
-        // (On disk: /tmp is memory here.)
-        let dir = std::path::Path::new("/var/tmp").join(format!("olo-pptx-test-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        deck(&dir.join("deck.pptx"));
-        (Deck::open(&dir.join("deck.pptx")).unwrap(), dir)
+    fn made() -> (Deck, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deck.pptx");
+        deck(&path);
+        (Deck::open(&path).unwrap(), dir)
     }
 
     /// A slide's text comes out as the file sets it: a title and a body
@@ -1740,10 +1738,9 @@ pub(crate) mod tests {
     /// by level, a run's own colour and weight, long lines wrapped.
     #[test]
     fn a_slides_text_as_its_master_sets_it() {
-        let (mut d, dir) = made();
+        let (mut d, _dir) = made();
         assert_eq!((d.len(), d.size), (3, (960.0, 540.0)));
         let svg = d.svg(0).unwrap();
-        let _ = std::fs::remove_dir_all(dir);
         for gone in ["Master title", "Master text", "Layout title", "Layout text"] {
             assert!(!svg.contains(gone), "{gone} is a placeholder's sample");
         }
@@ -1766,10 +1763,9 @@ pub(crate) mod tests {
     /// the colours where they are.
     #[test]
     fn shapes_and_pictures_drawn() {
-        let (mut d, dir) = made();
+        let (mut d, _dir) = made();
         let slide = d.render(1, 540.0).unwrap();
         let whole = d.render(2, 540.0).unwrap();
-        let _ = std::fs::remove_dir_all(dir);
         assert_eq!(slide.size, [960, 540]);
         let at = |b: &Bitmap, x: usize, y: usize| -> [u8; 3] { b.rgba[(y * b.size[0] + x) * 4..][..3].try_into().unwrap() };
         let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= 6);

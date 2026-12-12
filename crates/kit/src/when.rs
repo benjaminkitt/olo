@@ -1,11 +1,11 @@
-//! Times as a list of conversations and a conversation show them, in
-//! the person's time zone and the Deskbar clock's 12- or 24-hour style
-//! (`settings::watch`: `clock.twenty_four_hour`). (Telegram's, moved
-//! here when Phone wanted the same.)
+//! Local dates and times for lists, conversations and status lines.
+//! The settings watch keeps the Deskbar clock choice up to date.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use chrono::{DateTime, Datelike, Local, TimeZone};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
+
+use crate::widgets::month::{DateOrder, Day, date_order};
 
 /// The Deskbar clock's style, as app_server last said it (the kit's watch
 /// of the look keeps it: `theme`).
@@ -28,49 +28,90 @@ fn local(unix: i64) -> DateTime<Local> {
     Local.timestamp_opt(unix, 0).single().unwrap_or_else(Local::now)
 }
 
+/// A local time in Deskbar's clock style, with seconds for scheduled starts.
+pub fn clock_time(at: NaiveTime, h24: bool, show_seconds: bool) -> String {
+    let clock = olo_protocol::ClockSettings { twenty_four_hour: h24, show_seconds, show_day: false };
+    clock.format(at.hour(), at.minute(), at.second(), 0)
+}
+
 /// "1:05 PM" or "13:05".
 pub fn time(unix: i64, h24: bool) -> String {
-    clock_time(&local(unix), h24)
+    clock_time(local(unix).time(), h24, false)
 }
 
-fn clock_time(t: &DateTime<Local>, h24: bool) -> String {
-    if h24 { t.format("%H:%M").to_string() } else { t.format("%-I:%M %p").to_string() }
+fn calendar(date: NaiveDate) -> Day {
+    Day::new(date.year(), date.month() as u8, date.day() as u8)
 }
 
-/// A compact timestamp. Today is shown as a clock time. Other days
-/// include the localized month and day.
+/// Today's clock time, with the month and day for other dates.
 pub fn date_and_time(unix: i64, now: i64, h24: bool) -> String {
-    let t = local(unix);
-    let at = clock_time(&t, h24);
-    if t.date_naive() == local(now).date_naive() {
+    timestamp(local(unix), local(now).date_naive(), h24, false)
+}
+
+/// A future time. Include the year when the date crosses New Year.
+pub fn ahead(unix: i64, now: i64, h24: bool) -> String {
+    timestamp(local(unix), local(now).date_naive(), h24, true)
+}
+
+fn timestamp(t: DateTime<Local>, today: NaiveDate, h24: bool, year_if_different: bool) -> String {
+    let at = clock_time(t.time(), h24, false);
+    if t.date_naive() == today {
         return at;
     }
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let month = crate::words::tr(MONTHS[t.month0() as usize]);
-    crate::tr!("{} {}, {}", month, t.day(), at)
-}
-
-/// A chat row's time: today's as a time, this week's as a day, this
-/// year's as a date, else with the year.
-pub fn short(unix: i64, now: i64, h24: bool) -> String {
-    let (t, n) = (local(unix), local(now));
-    let days = n.date_naive().signed_duration_since(t.date_naive()).num_days();
-    match days {
-        ..=0 => time(unix, h24),
-        1..=6 => t.format("%a").to_string(),
-        _ if t.year() == n.year() => t.format("%b %-d").to_string(),
-        _ => t.format("%-m/%-d/%y").to_string(),
+    let day = calendar(t.date_naive());
+    let with_year = year_if_different && t.year() != today.year();
+    if crate::words::current().code == "en" && date_order() != DateOrder::MonthDayYear {
+        return format!("{}, {at}", written_date(day, true, with_year));
+    }
+    let month = day.month_name(true);
+    if with_year {
+        crate::tr!("{} {}, {}, {}", month, t.day(), t.year(), at)
+    } else {
+        crate::tr!("{} {}, {}", month, t.day(), at)
     }
 }
 
-/// A conversation's day heading, in the person's words: "Today",
-/// "Yesterday", "Monday", "October 12", "October 12, 2025". (The names
-/// of days and months are English still: docs/TODO.md, formats.)
+/// A list row shows the time today, a weekday for the last six days
+/// and a date with a short month after that.
+pub fn short(unix: i64, now: i64, h24: bool) -> String {
+    let t = local(unix);
+    let today = local(now).date_naive();
+    if t.date_naive() >= today {
+        clock_time(t.time(), h24, false)
+    } else {
+        past_day(t.date_naive(), today, true)
+    }
+}
+
+fn past_day(date: NaiveDate, today: NaiveDate, short: bool) -> String {
+    let day = calendar(date);
+    if (today - date).num_days() <= 6 {
+        day.weekday_name(short).into()
+    } else {
+        written_date(day, short, date.year() != today.year())
+    }
+}
+
+/// A heading spells out the month even where the date field uses ISO.
+fn written_date(day: Day, short: bool, with_year: bool) -> String {
+    if matches!(crate::words::current().code, "ja" | "ko" | "zh-Hans" | "zh-Hant") {
+        let date = crate::tr!("{1} {0}", day.month_name(true), day.day);
+        return if with_year { crate::tr!("{0} {1}", day.year, date) } else { date };
+    }
+    if date_order() == DateOrder::YearMonthDay {
+        let month = if with_year { day.month_year(short) } else { day.month_name(short).into() };
+        return format!("{month} {}", day.day);
+    }
+    day.date(short, with_year)
+}
+
+/// A conversation's day heading in the selected language.
 pub fn day(unix: i64, now: i64) -> String {
-    match days_ago(unix, now) {
+    let (date, today) = (local(unix).date_naive(), local(now).date_naive());
+    match (today - date).num_days() {
         ..=0 => crate::words::tr("Today").into(),
         1 => crate::words::tr("Yesterday").into(),
-        _ => day_en(unix, now),
+        _ => past_day(date, today, false),
     }
 }
 
@@ -78,7 +119,7 @@ pub fn day(unix: i64, now: i64) -> String {
 /// as text).
 pub fn day_en(unix: i64, now: i64) -> String {
     let (t, n) = (local(unix), local(now));
-    match days_ago(unix, now) {
+    match (n.date_naive() - t.date_naive()).num_days() {
         ..=0 => "Today".into(),
         1 => "Yesterday".into(),
         2..=6 => t.format("%A").to_string(),
@@ -87,37 +128,16 @@ pub fn day_en(unix: i64, now: i64) -> String {
     }
 }
 
-/// When `unix` was, set in a sentence, in the person's words: "today
-/// at 1:05 PM", "yesterday at 1:05 PM", "Monday at 1:05 PM". Each said
-/// whole: a language puts its words for "today" and "at" where it
-/// does.
+/// A date and time in a sentence, such as “yesterday at 1:05 PM”.
 pub fn day_at(unix: i64, now: i64, h24: bool) -> String {
-    let at = time(unix, h24);
-    match days_ago(unix, now) {
+    let t = local(unix);
+    let today = local(now).date_naive();
+    let at = clock_time(t.time(), h24, false);
+    match (today - t.date_naive()).num_days() {
         ..=0 => crate::tr!("today at {}", at),
         1 => crate::tr!("yesterday at {}", at),
-        _ => crate::tr!("{} at {}", day_en(unix, now), at),
+        _ => crate::tr!("{} at {}", past_day(t.date_naive(), today, false), at),
     }
-}
-
-/// A moment to come, briefly: "3:05 PM" today, else "Dec 15, 12:50 AM",
-/// and with its year where it falls in another ("Jan 2, 2027, 9:00
-/// AM"). ([`day_at`] says what has been; this, what will be. Month
-/// names are English still.)
-pub fn ahead(unix: i64, now: i64, h24: bool) -> String {
-    let (t, n) = (local(unix), local(now));
-    let at = time(unix, h24);
-    match days_ago(unix, now) {
-        0 => at,
-        _ if t.year() == n.year() => format!("{}, {at}", t.format("%b %-d")),
-        _ => format!("{}, {at}", t.format("%b %-d, %Y")),
-    }
-}
-
-/// How many days before `now`'s `unix` was (0: the same day, less if
-/// it's to come).
-fn days_ago(unix: i64, now: i64) -> i64 {
-    local(now).date_naive().signed_duration_since(local(unix).date_naive()).num_days()
 }
 
 /// The day `unix` falls on (to tell days apart).
@@ -134,22 +154,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn days() {
-        let now = now();
-        assert_eq!(day(now, now), "Today");
-        assert_eq!(day(now - 86_400, now), "Yesterday");
-        assert_eq!(day_en(now - 86_400, now), "Yesterday");
-        assert!(day_at(now, now, true).starts_with("today at "));
-        assert!(short(now, now, true).contains(':'));
-        assert_eq!(short(now - 3 * 86_400, now, true).len(), 3);
-    }
-
-    #[test]
-    fn timestamp_includes_the_day_only_when_it_differs() {
-        let moment = Local.with_ymd_and_hms(2026, 12, 9, 14, 2, 0).single().unwrap().timestamp();
-        let tomorrow = Local.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).single().unwrap().timestamp();
-        assert_eq!(date_and_time(moment, moment, true), "14:02");
-        assert_eq!(date_and_time(moment, tomorrow, true), "Dec 9, 14:02");
-        assert_eq!(date_and_time(moment, tomorrow, false), "Dec 9, 2:02 PM");
+    fn dates_use_the_catalog_and_the_selected_clock() {
+        // The catalog and time zone belong to the process. Keep the
+        // other kit tests in their original language.
+        const CASE: &str = "OLO_TEST_WHEN_LANGUAGE";
+        let Ok(lang) = std::env::var(CASE) else {
+            for lang in ["en", "en_GB", "de", "ja", "ko", "zh-Hans"] {
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "when::tests::dates_use_the_catalog_and_the_selected_clock", "--nocapture"])
+                    .env(CASE, lang)
+                    .env("TZ", "UTC")
+                    .env_remove("LC_ALL")
+                    .env("LC_TIME", if lang == "en_GB" { "en_GB" } else { "C" })
+                    .output()
+                    .unwrap();
+                assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{lang}: {result:?}");
+            }
+            return;
+        };
+        crate::words::set(if lang == "en_GB" { "en" } else { &lang });
+        let at = |y, m, d, hour| chrono::Utc.with_ymd_and_hms(y, m, d, hour, 21, 9).unwrap().timestamp();
+        let friday = at(2026, 12, 18, 15);
+        let before = at(2026, 12, 12, 12);
+        let monday = at(2026, 12, 21, 0);
+        let next_year = at(2027, 1, 2, 15);
+        let (reset, rollover, brief, heading, older, prior, today, yesterday) = match lang.as_str() {
+            "en" => ("Dec 18, ", "Jan 2, 2027, ", "Fri", "Friday at ", "December 18", "December 18, 2026", "Today", "Yesterday"),
+            "en_GB" => ("18 Dec, ", "2 Jan 2027, ", "Fri", "Friday at ", "18 December", "18 December 2026", "Today", "Yesterday"),
+            "de" => ("18. Dez., ", "2. Jan. 2027, ", "Fr.", "Freitag um ", "18. Dezember", "18. Dezember 2026", "Heute", "Gestern"),
+            "ja" => ("12月18日 ", "2027年1月2日 ", "金", "金曜日 ", "12月18日", "2026年12月18日", "今日", "昨日"),
+            "ko" => ("12월 18일 ", "2027년 1월 2일 ", "금", "금요일 ", "12월 18일", "2026년 12월 18일", "오늘", "어제"),
+            "zh-Hans" => ("12月18日 ", "2027年1月2日 ", "五", "星期五 ", "12月18日", "2026年12月18日", "今天", "昨天"),
+            _ => unreachable!(),
+        };
+        for (h24, clock) in [(false, "3:21 PM"), (true, "15:21")] {
+            assert_eq!(ahead(friday, before, h24), format!("{reset}{clock}"));
+            assert_eq!(ahead(next_year, before, h24), format!("{rollover}{clock}"));
+            assert_eq!(date_and_time(friday, monday, h24), format!("{reset}{clock}"));
+            assert_eq!(date_and_time(friday, friday, h24), clock);
+            assert_eq!(short(friday, monday, h24), brief);
+            assert_eq!(day_at(friday, monday, h24), format!("{heading}{clock}"));
+        }
+        assert_eq!(day(friday, friday), today);
+        assert_eq!(day(friday, friday + 86_400), yesterday);
+        assert_eq!(day(friday, friday + 7 * 86_400), older);
+        assert_eq!(day(friday, next_year), prior);
+        if matches!(lang.as_str(), "ja" | "ko" | "zh-Hans") {
+            assert_eq!(short(friday, next_year, true), prior);
+            assert_eq!(day_at(friday, next_year, true), format!("{prior} 15:21"));
+        }
+        assert_eq!(day_en(friday, monday), "Friday");
+        assert_eq!(time(monday, false), "12:21 AM");
+        assert_eq!(time(before, false), "12:21 PM");
     }
 }

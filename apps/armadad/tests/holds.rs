@@ -359,10 +359,12 @@ fn job_wait_exits_with_how_the_job_ended() {
     assert_eq!(code, 2);
     assert!(err.contains("`extra` is one too many"), "{err}");
 
-    let id = d.job(&["t", "long", "--", "sleep", "30"]);
-    let (code, out, _) = d.run(&["job", "wait", &id, "--timeout", "1"]);
-    assert_eq!(code, 124, "{out}");
-    assert!(out.contains("still running after 1 s"), "{out}");
+    // The first job uses the whole wait. The second has already ended.
+    let id = d.job(&["t", "long", "--", "sh", "-c", "mkfifo gate && read line < gate"]);
+    let (code, out, err) = d.run(&["job", "wait", &id, &ended[1], "--timeout", "1"]);
+    assert_eq!(code, 124, "{out}{err}");
+    assert!(out.contains("still running after 1 s"), "{out}{err}");
+    assert!(out.contains(&format!("job {} [j] failed (exit 3)", ended[1])), "{out}{err}");
     assert_eq!(d.run(&["job", "cancel", &id]).0, 0);
     let (code, out, _) = d.run(&["job", "wait", &id, "--timeout", "20"]);
     assert_eq!(code, 125, "{out}");
@@ -374,6 +376,44 @@ fn job_wait_exits_with_how_the_job_ended() {
     let (code, _, err) = d.run(&["job", "run", "t", "noprog", "--", "no-such-program-here"]);
     assert_eq!(code, 1);
     assert!(err.contains("`no-such-program-here` isn't on the daemon's PATH"), "{err}");
+}
+
+/// A follower catching up after the job ended gets only the missing
+/// bytes. The same position cannot skip into a replacement file.
+#[test]
+fn a_followers_position_belongs_to_the_open_log() {
+    use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk, JobLogPosition, JobLogSaid};
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::os::unix::net::UnixStream;
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let d = Daemon::start("resume");
+    let id = d.job(&["t", "talk", "--no-tty", "--", "printf", "one\ntwo\n"]);
+    assert_eq!(d.run(&["job", "wait", &id]).0, 0);
+    let read = |resume| {
+        let ask = JobLogAsk { job_id: id.clone(), tail_lines: None, follow: true, resume };
+        let mut s = UnixStream::connect(d.sock()).unwrap();
+        s.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        writeln!(s, "{JOB_LOG_HEADER} {}", serde_json::to_string(&ask).unwrap()).unwrap();
+        let mut s = BufReader::new(s);
+        let mut first = String::new();
+        s.read_line(&mut first).unwrap();
+        let mut bytes = Vec::new();
+        s.read_to_end(&mut bytes).unwrap();
+        (serde_json::from_str::<JobLogSaid>(&first).unwrap(), bytes)
+    };
+    let (first, _) = read(None);
+    let resume = Some(JobLogPosition { offset: 4, ..first.end.unwrap() });
+    let (rest, bytes) = read(resume);
+    assert_eq!((rest.from, bytes.as_slice()), (4, b"two\n".as_slice()));
+    let path = first.job.unwrap().output_path.unwrap();
+    std::fs::write(&path, b"x").unwrap();
+    let (shorter, bytes) = read(resume);
+    assert!(shorter.refused.is_some() && bytes.is_empty());
+    let replacement = d.work().join("new");
+    std::fs::write(&replacement, b"another job\n").unwrap();
+    std::fs::rename(replacement, path).unwrap();
+    let (changed, bytes) = read(resume);
+    assert!(changed.refused.is_some() && bytes.is_empty());
 }
 
 /// A job's log is read whole, its last lines, or followed as it is written until the job
@@ -395,6 +435,11 @@ fn a_jobs_log_is_followed_till_it_ends() {
     let (code, out, _) = d.run(&["job", "log", &id, "--tail", "1"]);
     assert_eq!(code, 0);
     assert_eq!(out, "99%\n");
+    // Close the reader before oa writes, as a pipeline can do.
+    let (_, closed) = std::io::pipe().unwrap();
+    let piped = d.oa(&["job", "log", &id]).stdout(closed).output().unwrap();
+    assert_eq!(piped.status.code(), Some(1));
+    assert!(piped.stderr.is_empty(), "{}", String::from_utf8_lossy(&piped.stderr));
 }
 
 /// A tree's own slot rations its jobs alone: two of its jobs run one after the other while
@@ -407,13 +452,28 @@ fn a_trees_own_slot_rations_its_own_jobs_alone() {
     assert_eq!(d.run(&["slot", "set", "build", "4"]).0, 0);
     let (code, out, err) = d.run(&["slot", "set", "build", "1", "--tree", "web"]);
     assert_eq!(code, 0, "{out}{err}");
-    let first = d.job(&["web", "a", "--slot", "build", "--", "sh", "-c", "sleep 1; echo a >> order"]);
-    until(10, "web's first holding", || d.slot("web/build").held_by == [first.clone()]);
+    const JOB_HANG_GUARD_SECS: u64 = 75;
+    let wait = |id: &str| {
+        let (code, out, err) = d.run(&["job", "wait", id, "--timeout", &JOB_HANG_GUARD_SECS.to_string()]);
+        assert_eq!(code, 0, "{id}: {out}{err}");
+    };
+    let gate = d.work().join("gate");
+    let first = d.job(&["web", "a", "--slot", "build", "--", "sh", "-c", "mkfifo gate && read -r line < gate && echo a >> order"]);
+    until(JOB_HANG_GUARD_SECS, "web's first holding", || gate.exists() && d.slot("web/build").held_by == [first.as_str()]);
+    // Open both ends so the test can release a even if its shell has yet to open the FIFO.
+    let mut release = std::fs::OpenOptions::new().read(true).write(true).open(&gate).unwrap();
     let second = d.job(&["web", "b", "--slot", "build", "--", "sh", "-c", "echo b >> order"]);
+    until(JOB_HANG_GUARD_SECS, "web's second waiting", || d.slot("web/build").queued == [second.as_str()]);
     let other = d.job(&["api", "c", "--slot", "build", "--", "sh", "-c", "echo c >> order"]);
-    for id in [&first, &second, &other] {
-        assert_eq!(d.run(&["job", "wait", id, "--timeout", "20"]).0, 0);
-    }
+    wait(&other);
+    let slot = d.slot("web/build");
+    assert_eq!(slot.held_by, [first.as_str()]);
+    assert_eq!(slot.queued, [second.as_str()]);
+    assert_eq!(d.lines("order"), ["c"]);
+
+    std::io::Write::write_all(&mut release, b"go\n").unwrap();
+    wait(&first);
+    wait(&second);
     assert_eq!(d.lines("order"), ["c", "a", "b"]);
     let (code, _, err) = d.run(&["job", "run", "api", "x", "--slot", "biuld", "--", "true"]);
     assert_eq!(code, 1);

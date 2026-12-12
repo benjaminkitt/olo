@@ -319,19 +319,15 @@ impl Chosen {
     /// Started as the menu starts it.
     fn launch(&self) {
         match self {
-            Chosen::Entry(e) => {
-                if let Err(err) = e.launch() {
-                    tracing::warn!("launch {}: {err}", e.id);
-                }
-            }
+            Chosen::Entry(e) => launch_entry(e.clone(), olo_protocol::launch::Mode::Normal),
             Chosen::Ours { bin, .. } => spawn(bin),
         }
     }
 
     /// Another window of it, its program running (`app`: its windows').
     fn another(&self, app: &str) {
-        let r = match self {
-            Chosen::Entry(e) => another_window(e, app),
+        match self {
+            Chosen::Entry(e) => another_window(e.clone(), app),
             Chosen::Ours { bin, .. } => {
                 if new_window_app(app) {
                     let app = app.to_owned();
@@ -339,11 +335,7 @@ impl Chosen {
                 } else {
                     spawn(bin);
                 }
-                Ok(())
             }
-        };
-        if let Err(err) = r {
-            tracing::warn!("another window of {app}: {err}");
         }
     }
 }
@@ -1717,14 +1709,13 @@ impl Deskbar {
                 if let Some(e) = self.installed.entries.iter().find(|e| e.id == id).cloned() {
                     let apps: Vec<String> = self.windows.iter().map(|w| w.app_id.clone()).collect();
                     let running = apps.into_iter().find(|app| self.entry(app).is_some_and(|x| x.id == e.id));
-                    let _ = if CHOSEN_WITH_COMMAND.with(|c| c.get()) {
-                        e.launch_new_instance()
+                    if CHOSEN_WITH_COMMAND.with(|c| c.get()) {
+                        launch_entry(e, olo_protocol::launch::Mode::NewInstance);
                     } else if let Some(app) = running {
-                        another_window(&e, &app)
+                        another_window(e, &app);
                     } else {
                         launch_unless_on_a_screen(Chosen::Entry(e));
-                        Ok(())
-                    };
+                    }
                 }
             }
             _ => match cmd {
@@ -1828,7 +1819,7 @@ impl Deskbar {
     fn launch_again(&mut self, team_key_: &str) {
         let Some(app) = self.windows.iter().find(|w| team_key_ == team_key(w)).map(|w| w.app_id.clone()) else { return };
         let started = match self.entry(&app) {
-            Some(e) => e.launch_new_instance(),
+            Some(e) => return launch_entry(e, olo_protocol::launch::Mode::NewInstance),
             // One of Olo's own with no entry installed (a test's home):
             // its program, as Olo names them (olo.terminal, olo-terminal).
             None if olo_xdg::apps::our_app(&app).is_some() => {
@@ -1928,7 +1919,7 @@ impl Deskbar {
         let Some(handler) = self.handler(key) else { return };
         tracing::debug!(key, ?paths, "dropped");
         std::thread::spawn(move || {
-            if let Err(e) = olo_xdg::open::open_with(&handler, &paths) {
+            if let Err(e) = olo_protocol::launch::open_with(&handler, &paths) {
                 tracing::warn!("couldn't open the dropped files with {}: {e}", handler.name());
             }
         });
@@ -2177,18 +2168,22 @@ enum Taken {
 /// One of Olo's with a single window comes forward: it has no second.
 /// The window opens on the display and workspace the person is on, as
 /// every new window does.
-fn another_window(entry: &olo_xdg::desktop_entry::DesktopEntry, app: &str) -> std::io::Result<()> {
+fn another_window(entry: DesktopEntry, app: &str) {
     if new_window_app(app) {
         let app = app.to_owned();
         std::thread::spawn(move || olo_kit::instance::forward(&app, &["--new-window".to_owned()]));
-        return Ok(());
+        return;
     }
-    if olo_protocol::app_keys::CHROMIUM_APPS.contains(&app)
-        && let Some(cmd) = entry.command()
-    {
-        return olo_xdg::spawn_detached_app_with(&format!("{cmd} --new-window"), &entry.id, &[]);
-    }
-    entry.launch()
+    use olo_protocol::launch::Mode;
+    launch_entry(entry, if olo_protocol::app_keys::CHROMIUM_APPS.contains(&app) { Mode::NewWindow } else { Mode::Normal });
+}
+
+fn launch_entry(entry: desktop_entry::DesktopEntry, mode: olo_protocol::launch::Mode) {
+    std::thread::spawn(move || {
+        if let Err(err) = olo_protocol::launch::desktop(&entry, mode) {
+            tracing::warn!("launch {}: {err}", entry.id);
+        }
+    });
 }
 
 /// The agent screen where application `entry` has windows (its program
@@ -3270,7 +3265,7 @@ fn hit_tipped(view: &ViewRef<BarView>, key: &str, r: Bounds<Pixels>, tip_text: O
 
 /// Whether Super (⌘ on a Mac's keys) or Control was held as a menu's item
 /// was chosen or a row clicked: an app started then is a copy of its own
-/// (`DesktopEntry::launch_new_instance`). Deskbar never has the keyboard,
+/// (`olo_protocol::launch::Mode::NewInstance`). Deskbar never has the keyboard,
 /// so Wayland doesn't say: app_server is asked (`HeldModifiers`), at
 /// the click only.
 fn command_held() -> bool {

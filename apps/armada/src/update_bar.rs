@@ -23,8 +23,7 @@ use crate::{ArmadaApp, Msg, settings_notice};
 /// Height of the full-width top-level Update strip under the menu bar.
 pub const UPDATE_BAR_HEIGHT: f32 = m::CONTROL_HEIGHT + 8.0;
 
-/// Minimum room needed to place the compact Update strip inside the menu bar's right side.
-const LINE_LEAST: f32 = 160.0;
+const DOT_WIDTH: f32 = 8.0;
 
 /// What pressing the Update bar's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +56,9 @@ pub enum UpdateTone {
 pub struct HostUpdateBanner {
     /// Concise single-line label shown in the bar.
     pub summary: String,
+    /// Only an ordinary update offer can give up its summary in the menu bar.
+    /// Keep the translated names separately so versions and instructions go first.
+    components: Option<String>,
     /// Full tooltip / detail shown on hover and to accessibility tools.
     pub detail: String,
     /// Label of the action button on the right of the bar, or `None` when informational only.
@@ -115,6 +117,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             (None, None)
         };
         return Some(HostUpdateBanner {
+            components: None,
             summary,
             detail,
             button_label,
@@ -124,7 +127,13 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         });
     }
 
-    let mut pieces: Vec<String> = Vec::new();
+    let mut pieces = Vec::new();
+    let mut names = Vec::new();
+    let mut add_piece = |name: &'static str, from: Option<&str>, to: Option<&str>| {
+        let label = olo_kit::words::tr(name);
+        names.push(label);
+        pieces.push(format_piece(label, from, to));
+    };
     let mut needs_wizard = false;
     let mut screens_only_behind = false;
     let mut skills_only_behind = false;
@@ -140,7 +149,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     };
     if daemon_behind_eff {
         needs_wizard = true;
-        pieces.push(format_piece("Daemon", daemon_rel, app_rel));
+        add_piece("Daemon", daemon_rel, app_rel);
     }
 
     let target_for_host = app_rel.or(daemon_rel);
@@ -213,7 +222,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     }
     if screens_behind {
         screens_only_behind = true;
-        pieces.push(format_piece("Agent Screens", screens_from.as_deref(), screens_target.or(target_for_host)));
+        add_piece("Agent Screens", screens_from.as_deref(), screens_target.or(target_for_host));
     }
 
     // 3. Token Pool: never mark a pool newer than the target release as behind.
@@ -243,7 +252,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     }
     if pool_behind {
         needs_wizard = true;
-        pieces.push(format_piece("Token Pool", pool_from.as_deref(), target_for_host));
+        add_piece("Token Pool", pool_from.as_deref(), target_for_host);
     }
 
     // 4. Host Helper
@@ -257,7 +266,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         if !helper_newer {
             needs_wizard = true;
             if !screens_behind {
-                pieces.push(format_piece("Helper", hp.helper.release.as_deref(), target_for_host));
+                add_piece("Helper", hp.helper.release.as_deref(), target_for_host);
             }
         }
     }
@@ -267,7 +276,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         && matches!(hp.skills.sync, PieceSyncState::Pending { .. } | PieceSyncState::Failed { .. })
     {
         skills_only_behind = true;
-        pieces.push(olo_kit::words::tr("Skills").to_owned());
+        add_piece("Skills", None, None);
     }
 
     if !pieces.is_empty() {
@@ -278,6 +287,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             let summary = olo_kit::tr!("Update waiting for running screens to stop ({}): {}", names, joined);
             let detail = olo_kit::tr!("Stop {} to update Agent Screens without interrupting running sessions.", names);
             return Some(HostUpdateBanner {
+                components: None,
                 summary,
                 detail,
                 button_label: Some(olo_kit::words::tr("View Screens").to_owned()),
@@ -290,6 +300,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         if !needs_wizard && screens_only_behind && !skills_only_behind && screens_updating {
             let summary = olo_kit::tr!("Updating {}…", joined);
             return Some(HostUpdateBanner {
+                components: None,
                 summary: summary.clone(),
                 detail: summary,
                 button_label: Some(olo_kit::words::tr("View Screens").to_owned()),
@@ -305,6 +316,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             let summary = olo_kit::tr!("Update failed: {} ({})", joined, why);
             let detail = olo_kit::tr!("{} failed: {}. Press Update to try again.", joined, why);
             return Some(HostUpdateBanner {
+                components: None,
                 summary,
                 detail,
                 button_label: Some(olo_kit::words::tr("Update").to_owned()),
@@ -328,7 +340,11 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             (UpdateAction::RetryHostSync, olo_kit::words::tr("Update").to_owned())
         };
         let tone = if warn { UpdateTone::Warning } else { UpdateTone::Ready };
-        return Some(HostUpdateBanner { summary, detail, button_label: Some(button_label), action: Some(action), tone, held_by });
+        let failed = host_pieces.is_some_and(|hp| {
+            (pool_behind && matches!(hp.pool.sync, PieceSyncState::Failed { .. })) || matches!(hp.skills.sync, PieceSyncState::Failed { .. })
+        });
+        let components = (!warn && !failed).then(|| names.join(", "));
+        return Some(HostUpdateBanner { summary, components, detail, button_label: Some(button_label), action: Some(action), tone, held_by });
     }
 
     // Host matches this app: if the Olo desktop's `Heard` file reports a newer Olo release Y > X,
@@ -337,6 +353,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         let summary = olo_kit::tr!("Olo {} is available: update this computer first", newer_y);
         let detail = olo_kit::tr!("Open About Olo’s Software Update to update this computer to Olo {} before updating hosts.", newer_y);
         return Some(HostUpdateBanner {
+            components: None,
             summary,
             detail,
             button_label: Some(olo_kit::words::tr("Software Update…").to_owned()),
@@ -349,8 +366,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     None
 }
 
-fn format_piece(name: &'static str, from: Option<&str>, to: Option<&str>) -> String {
-    let label = olo_kit::words::tr(name);
+fn format_piece(label: &str, from: Option<&str>, to: Option<&str>) -> String {
     match (from.filter(|s| !s.is_empty()), to.filter(|s| !s.is_empty())) {
         (Some(f), Some(t)) if f != t => format!("{label} {f} \u{2192} {t}"),
         (None, Some(t)) => format!("{label} \u{2192} {t}"),
@@ -482,11 +498,22 @@ impl ArmadaApp {
     /// `menu_bar_free` is true and horizontal room allows).
     pub(crate) fn build_update_bar(&self, width: f32, height: f32, titles_end: f32, menu_bar_free: bool, cx: &mut Cx<Self>) -> Option<UpdateBarSlot> {
         let banner = self.host_update_banner()?;
-        let line_room = (width - m::WINDOW_INSET - titles_end - m::SPACING).max(0.0);
-        if height < settings_notice::ROW_UNDER && menu_bar_free && line_room >= LINE_LEAST {
-            let x = titles_end + m::SPACING;
-            let line = self.render_update_bar_line(&banner, cx);
-            return Some(UpdateBarSlot::Line { line, x, width: line_room });
+        if height < settings_notice::ROW_UNDER && menu_bar_free {
+            let right = width - m::WINDOW_INSET;
+            let room = right - titles_end - m::SPACING;
+            let button = banner.button_label.as_ref().zip(banner.action);
+            let fixed = DOT_WIDTH + button.map_or(0.0, |(label, _)| m::TIGHT + olo_kit::widgets::button_width_of(label.clone(), true));
+            // Reserve the action first. A failed or waiting update needs its words
+            // even if that means a row below the menus.
+            let words = std::iter::once(banner.summary.as_str()).chain(banner.components.as_deref()).find(|label| {
+                let text = style::text_width((*label).to_owned(), style::SMALL_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL));
+                fixed + m::TIGHT + f32::from(text).ceil() <= room.floor()
+            });
+            if words.is_some() || (banner.components.is_some() && button.is_some() && fixed <= room.floor()) {
+                let width = if words.is_some() { room } else { fixed };
+                let line = self.render_update_bar_line(&banner, words, cx);
+                return Some(UpdateBarSlot::Line { line, x: right - width, width });
+            }
         }
         let strip = self.render_update_bar_strip(&banner, cx);
         Some(UpdateBarSlot::Under(strip, UPDATE_BAR_HEIGHT))
@@ -546,7 +573,7 @@ impl ArmadaApp {
                             .relative()
                             .flex_1()
                             .min_w_0()
-                            .child(StringView::new(banner.summary.clone()).small(true).cut(true).height(m::LABEL_ROW))
+                            .child(StringView::new(banner.summary.clone()).small(true).cut_words(true).height(m::LABEL_ROW))
                             .child(olo_kit::widgets::control("update-bar-words", 0.0, 0.0, |_, _, _| {}).fills().tip(banner.detail.clone())),
                     )
                     .children(btn),
@@ -556,7 +583,7 @@ impl ArmadaApp {
             .agent_value(banner.detail.clone())
     }
 
-    fn render_update_bar_line(&self, banner: &HostUpdateBanner, cx: &mut Cx<Self>) -> Element {
+    fn render_update_bar_line(&self, banner: &HostUpdateBanner, words: Option<&str>, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let accent = match banner.tone {
             UpdateTone::Warning => WARNING_AMBER,
@@ -564,10 +591,10 @@ impl ArmadaApp {
         };
         let dot = canvas(move |g, b| {
             let cy = b.top() + b.size.height / 2.0;
-            let r = Bounds::new(point(b.left(), cy - px(4.0)), Size::new(px(8.0), px(8.0)));
-            g.paint_quad(fill(r, style::c(accent)).corner_radii(px(4.0)));
+            let r = Bounds::new(point(b.left(), cy - px(DOT_WIDTH / 2.0)), Size::new(px(DOT_WIDTH), px(DOT_WIDTH)));
+            g.paint_quad(fill(r, style::c(accent)).corner_radii(px(DOT_WIDTH / 2.0)));
         })
-        .w(px(8.0))
+        .w(px(DOT_WIDTH))
         .h(px(olo_kit::menu::BAR_HEIGHT))
         .flex_shrink_0();
 
@@ -586,13 +613,18 @@ impl ArmadaApp {
             .flex_row()
             .items_center()
             .gap(px(m::TIGHT))
-            .child(dot)
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .child(StringView::new(banner.summary.clone()).small(true).cut(true).height(m::LABEL_ROW))
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .gap(px(m::TIGHT))
+                    .items_center()
+                    .child(dot)
+                    .children(words.map(|label| StringView::new(label.to_owned()).small(true).height(m::LABEL_ROW)))
                     .child(olo_kit::widgets::control("update-bar-line-words", 0.0, 0.0, |_, _, _| {}).fills().tip(banner.detail.clone())),
             )
             .children(btn)
@@ -638,6 +670,44 @@ mod tests {
             skills: HostPieceInfo { name: "Skills".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             pending_updates: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_short_window_keeps_the_update_action_and_explains_a_failure_or_wait() {
+        use crate::projects::test_host::{ask, drawn_sized};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let (summary, left) = ask(&window, |app, cx| {
+            app.daemon_behind = true;
+            let left = settings_notice::titles_end(&app.menus(cx)) + m::SPACING;
+            cx.invalidate();
+            (app.host_update_banner().unwrap().summary, left)
+        });
+        let bar = olo_kit::menu::BAR_HEIGHT;
+        for (room, expected) in [(520.0, Some(summary.as_str())), (170.0, Some("Daemon")), (100.0, None)] {
+            let width = (left + room + m::WINDOW_INSET).ceil();
+            let (nodes, _) = drawn_sized(&window, width, 357.0, |nodes| nodes.iter().any(|n| n.role == "Alert"));
+            let alert = nodes.iter().find(|n| n.role == "Alert" && n.name.as_deref() == Some(&summary)).unwrap();
+            assert!(alert.y < bar && alert.x >= left.floor(), "{alert:?}");
+            let action = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Update…") && n.y < bar).expect("Update in the menu bar");
+            assert!(action.x + action.width <= width && !action.offscreen);
+            let words = nodes.iter().find(|n| n.role == "Label" && n.y < bar && n.x >= alert.x);
+            assert_eq!(words.and_then(|n| n.name.as_deref()), expected, "{room} pt for the update");
+        }
+        for sync in [PieceSyncState::Failed { reason: "offline".into() }, PieceSyncState::Held { screens: vec!["qa".into()] }] {
+            let summary = ask(&window, move |app, cx| {
+                let mut pieces = current_pieces("v2026.12.10");
+                pieces.screens.sync = sync;
+                app.status = Some(status_with(None, Some(pieces)));
+                app.daemon_behind = false;
+                cx.invalidate();
+                app.host_update_banner().unwrap().summary
+            });
+            let (nodes, _) = drawn_sized(&window, (left + 190.0).ceil(), 357.0, |nodes| nodes.iter().any(|n| n.role == "Alert"));
+            let alert = nodes.iter().find(|n| n.role == "Alert" && n.name.as_deref() == Some(&summary)).unwrap();
+            assert!(alert.y >= bar && nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(&summary)), "{alert:?}");
+        }
+        window.close();
     }
 
     #[test]

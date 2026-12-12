@@ -84,6 +84,8 @@ debug = []
 profile-with-tracy-mem = []
 
 [dev-dependencies]
+# A Wayland client that drops text onto its own window.
+olo-interface.workspace = true
 tempfile = "3"
 # DRM modes made in tests (`keep_current_modes`' timings).
 drm-ffi = "0.9"

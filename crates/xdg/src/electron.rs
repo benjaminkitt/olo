@@ -65,16 +65,15 @@ mod tests {
 
     #[test]
     fn electron_apps_known_by_their_files() {
-        let dir = std::env::temp_dir().join(format!("olo-electron-test-{}", std::process::id()));
-        let app = dir.join("slack");
-        std::fs::create_dir_all(dir.join("resources")).unwrap();
+        let dir = crate::test_dir::new("electron-");
+        let app = dir.path().join("slack");
+        std::fs::create_dir_all(dir.path().join("resources")).unwrap();
         std::fs::write(&app, b"\x7fELF").unwrap();
         assert!(!is_electron(app.as_os_str()));
-        std::fs::write(dir.join("resources/app.asar"), b"").unwrap();
+        std::fs::write(dir.path().join("resources/app.asar"), b"").unwrap();
         assert!(is_electron(app.as_os_str()));
-        let script = dir.join("code");
+        let script = dir.path().join("code");
         std::fs::write(&script, b"#!/usr/bin/env sh\nELECTRON_RUN_AS_NODE=1 \"$VSCODE_PATH/code\" \"$CLI\" \"$@\"\n").unwrap();
         assert!(is_electron(script.as_os_str()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

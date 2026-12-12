@@ -461,6 +461,8 @@ fi
 # (Built from a checkout of its own: the working tree may change meanwhile.)
 ROOT=$(tools/hooks/checkout-at "$SHA" "$WORK/src" 2>> "$LOG") || fail "couldn't check out $SHA (see $LOG)"
 cd "$ROOT"
+# Check the release commit's wallpaper history before building anything.
+problem=$(bash tools/pack-wallpapers.sh --check 2>&1) || fail "$problem"
 # (The release's container has its target mounted over the checkout's
 # target/, and the suite's build here writes to target/ itself: made
 # first, as the caller's. Left for the container to make as its mount
@@ -936,13 +938,15 @@ suite_failed() {
 counts() {
     /usr/bin/python3 -c 'import json, sys
 try:
-    c = json.load(sys.stdin).get("counters", {})
+    stats = json.load(sys.stdin)
 except ValueError:
     sys.exit(0)
-print(*(c.get(k, 0) for k in ("hit", "miss", "script_hit", "script_miss", "build_hit")))'
+print("Jato", sys.argv[1], "stored_bytes", stats.get("stored_bytes", "?"), "limit_bytes", stats.get("limit_bytes", "?"), file=sys.stderr)
+c = stats.get("counters", {})
+print(*(c.get(k, 0) for k in ("hit", "miss", "script_hit", "script_miss", "build_hit")))' "$1" 2>> "$LOG"
 }
-suite_counts() { [ -z "$MACHINE" ] || "$VM" ssh "$MACHINE" "JATO_CACHE_DIR=$OWN/suite-jato $OWN/bin/jato stats --json" 2>> "$LOG" | counts || true; }
-release_counts() { IN="jato stats --json" in_image 2>> "$LOG" | counts || true; }
+suite_counts() { [ -z "$MACHINE" ] || "$VM" ssh "$MACHINE" "JATO_CACHE_DIR=$OWN/suite-jato JATO_MAX_SIZE=${SUITE_JATO_GB}GiB $OWN/bin/jato stats --json" 2>> "$LOG" | counts "suite $1" || true; }
+release_counts() { IN="jato stats --json" in_image 2>> "$LOG" | counts "release $1" || true; }
 counts_said() {
     local b a
     read -r -a b <<< "$1"
@@ -975,8 +979,8 @@ if [ -n "$MACHINE" ]; then
     say "limits in a container: open files $cfiles; user.max_inotify_instances $cinst, user.max_inotify_watches $cwatches"
 fi
 lap "container image"
-before_suite=$(suite_counts)
-before_release=$(release_counts)
+before_suite=$(suite_counts before)
+before_release=$(release_counts before)
 if [ -n "$MACHINE" ]; then
     rm -f "$WORK/memory.tsv"
     guest sh "$WORK/machine-memory.sh" "$WORK" > /dev/null 2>&1 &
@@ -1011,6 +1015,9 @@ if [ -n "$MACHINE" ]; then
     said=$(guest sudo dmesg 2> /dev/null | grep -iE 'out of memory|oom-kill' | tail -3 || true)
     [ -z "$said" ] || say "memory ran out: $(printf '%s\n' "$said" | tr '\n' ' ')"
 fi
+# Keep the cache sizes even when one of the builds failed.
+after_suite=$(suite_counts after)
+after_release=$(release_counts after)
 SUITE=$(cat "$WORK/suite-build.out")
 [ "$suite_rc" = 0 ] || suite_failed "the suite's test programs didn't build$CACHE_SAID (see $LOG)" "$SUITE"
 while IFS= read -r line; do
@@ -1018,11 +1025,11 @@ while IFS= read -r line; do
 done <<< "$SUITE"
 [ "$release_rc" = 0 ] || fail "the release build failed$CACHE_SAID (see $LOG)"
 if [ -n "$MACHINE" ]; then
-    say "the suite's test programs, built in $suite_s s: $(counts_said "$before_suite" "$(suite_counts)")"
+    say "the suite's test programs, built in $suite_s s: $(counts_said "$before_suite" "$after_suite")"
 else
     say "the suite's test programs, built in $suite_s s (in this computer's Jato cache, others' builds in it too: not counted)"
 fi
-say "the release, built in $release_s s: $(counts_said "$before_release" "$(release_counts)")"
+say "the release, built in $release_s s: $(counts_said "$before_release" "$after_release")"
 say "both built in $both s, side by side"
 TIMES+=("suite's build $suite_s s" "release build $release_s s")
 lap "builds"
@@ -1032,7 +1039,7 @@ if [ -n "$MACHINE" ]; then
     # refused, dry run 1w.)
     sizes=()
     read -r -a sizes < <(guest du -sh "$SRC_AT/target" "$OWN/suite-jato" "$OWN/targets/release" "$OWN/jato" 2>> "$LOG" | cut -f1 | tr '\n' ' ') || true
-    say "on the kept disk: ${sizes[0]:-?} of the suite's target, ${sizes[1]:-?} of its Jato cache (budget $SUITE_JATO_GB GiB), ${sizes[2]:-?} of the release's target, ${sizes[3]:-?} of its cache (budget $RELEASE_JATO_GB GiB)"
+    say "on the kept disk: ${sizes[0]:-?} of the suite's target, ${sizes[1]:-?} of its Jato cache including its index, ${sizes[2]:-?} of the release's target, ${sizes[3]:-?} of its cache including its index"
     # (Neither build may write into what it builds: the suite runs that.)
     said=$(guest git -C "$SRC_AT" status --porcelain=v1 --untracked-files=all 2>> "$LOG") || fail "the copy's git status couldn't be read (see $LOG)"
     [ -z "$said" ] || fail "a build wrote into the commit's copy: $(printf '%s\n' "$said" | head -5 | tr '\n' ' ')"

@@ -247,53 +247,14 @@ mod tests {
         Box::leak(Box::new(Store::new()))
     }
 
-    /// A test's own folder in `/var/tmp` (`olo-KIND-` and 12 random hex
-    /// digits), made new (never one that was there), and removed as it is
-    /// dropped, a failed test's too.
-    struct TestDir(PathBuf);
-
-    impl TestDir {
-        fn new(kind: &str) -> TestDir {
-            use std::hash::BuildHasher as _;
-            loop {
-                let id = std::collections::hash_map::RandomState::new().hash_one(Instant::now()) & 0xffff_ffff_ffff;
-                let dir = Path::new("/var/tmp").join(format!("olo-{kind}-{id:012x}"));
-                match std::fs::create_dir(&dir) {
-                    Ok(()) => return TestDir(dir),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                    Err(e) => panic!("a test folder: {e}"),
-                }
-            }
-        }
-    }
-
-    impl std::ops::Deref for TestDir {
-        type Target = Path;
-        fn deref(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl AsRef<Path> for TestDir {
-        fn as_ref(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// [`flush`] writes what is saved though the store's thread has had no
     /// turn (a busy computer, an app quitting), whole and private as that
     /// thread writes it: it had waited a second for the thread, and
     /// returned with nothing written.
     #[test]
     fn flush_writes_what_is_saved_though_the_stores_thread_has_had_no_turn() {
-        let dir = TestDir::new("store-held");
-        let path = dir.join("deeper").join("settings.json");
+        let dir = crate::test_dir::new("store-held-");
+        let path = dir.path().join("deeper").join("settings.json");
         let store = a_store();
         store.hold.set(true, None);
         store.save(path.clone(), br#"{"size":12}"#.to_vec());
@@ -311,8 +272,8 @@ mod tests {
     /// waits for it, and then writes the newer.
     #[test]
     fn a_newer_save_is_never_written_over_by_an_older_one() {
-        let dir = TestDir::new("store-order");
-        let path = dir.join("settings.json");
+        let dir = crate::test_dir::new("store-order-");
+        let path = dir.path().join("settings.json");
         let store = a_store();
         store.hold.set(false, Some(path.clone()));
         store.save(path.clone(), b"older".to_vec());
@@ -334,8 +295,8 @@ mod tests {
     /// and nothing is left beside it.
     #[test]
     fn two_writers_of_one_file_never_mix() {
-        let dir = TestDir::new("store-two");
-        let path = dir.join("history.json");
+        let dir = crate::test_dir::new("store-two-");
+        let path = dir.path().join("history.json");
         let (a, b) = (vec![b'a'; 200_000], vec![b'b'; 150_000]);
         let writers: Vec<_> = [a.clone(), b.clone()]
             .into_iter()
@@ -361,8 +322,8 @@ mod tests {
 
     #[test]
     fn written_whole_and_private() {
-        let dir = TestDir::new("store-test");
-        let path = dir.join("deeper").join("settings.json");
+        let dir = crate::test_dir::new("store-test-");
+        let path = dir.path().join("deeper").join("settings.json");
         save(&path, &serde_json::json!({"size": 12}));
         save(&path, &serde_json::json!({"size": 14}));
         flush();
@@ -374,7 +335,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         // Not there, or not JSON of that shape: none.
-        assert_eq!(load::<serde_json::Value>(&dir.join("none.json")), None);
+        assert_eq!(load::<serde_json::Value>(&dir.path().join("none.json")), None);
         assert_eq!(load::<Vec<u32>>(&path), None);
     }
 }

@@ -1179,6 +1179,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // showed go over it where it is, below.)
         let first = surface_initial_mapped(surface);
         self.place_first_content(surface, window);
+        // A new toplevel can take focus before it sets its app id.
+        if first && self.focused_window().as_ref() == Some(window) {
+            self.finish_launch(window);
+        }
         if first {
             self.recentre_children(surface);
         }

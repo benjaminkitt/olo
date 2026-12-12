@@ -4,6 +4,10 @@
 //! sign-ins and reading quota as it goes. Usage is counted from the
 //! providers' reports; what is asked and answered is never kept.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub mod activity;
 pub mod authority;
 pub mod capture;

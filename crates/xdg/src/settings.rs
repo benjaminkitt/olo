@@ -407,6 +407,8 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "terminal", tab: "General", group: "Git Worktrees", name: "Choose…", role: "Button" },
     Setting { panel: "terminal", tab: "General", group: "Administrator Commands", name: "Ask for sudo’s password in a window", role: "CheckBox" },
     Setting { panel: "terminal", tab: "General", group: "Command Suggestions", name: "Suggest commands from a model of your own", role: "CheckBox" },
+    Setting { panel: "terminal", tab: "Appearance", group: "Text", name: "Font", role: "ComboBox" },
+    Setting { panel: "terminal", tab: "Appearance", group: "Text", name: "Style", role: "ComboBox" },
     Setting { panel: "terminal", tab: "Appearance", group: "Text", name: "Size", role: "ComboBox" },
     Setting { panel: "terminal", tab: "Appearance", group: "Colors", name: "Light or dark, as the desktop is", role: "RadioButton" },
     Setting { panel: "terminal", tab: "Appearance", group: "Colors", name: "Always light", role: "RadioButton" },

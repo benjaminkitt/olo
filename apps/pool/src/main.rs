@@ -30,7 +30,7 @@ use std::{
 };
 
 use olo_kit::instance;
-use olo_pool_ui::{APP_ID, aggregate, clock, span, tokens, ui};
+use olo_pool_ui::{APP_ID, aggregate, clock_in, span, tokens, ui};
 use olo_token_pool::{
     clients, codex_daemon,
     gateway::{self, Shared},
@@ -187,7 +187,7 @@ fn status(port: u16, as_json: bool) -> std::process::ExitCode {
         } else if let Some(u) = a["blocked_until"].as_i64() {
             // (Answered from usage credits by its provider: the last
             // the pool turns to, or never.)
-            if a["paid_until"].as_i64().is_some() { format!("out of quota until {}, usage credits: {credits_are}", clock(u)) } else { format!("out of quota until {}", clock(u)) }
+            if a["paid_until"].as_i64().is_some() { format!("out of quota until {}, usage credits: {credits_are}", clock_in(u, true)) } else { format!("out of quota until {}", clock_in(u, true)) }
         } else {
             "ready".into()
         };
@@ -195,7 +195,7 @@ fn status(port: u16, as_json: bool) -> std::process::ExitCode {
         let state = if credits > 0 { format!("{state}, {credits} reset credit{}", if credits == 1 { "" } else { "s" }) } else { state };
         println!("{} [{}] {}", a["name"].as_str().unwrap_or(""), a["provider"].as_str().unwrap_or(""), state);
         for w in a["windows"].as_array().into_iter().flatten() {
-            let reset = w["resets_at"].as_i64().filter(|&r| r > t).map(|r| format!(", resets {} ({})", clock(r), span(r - t))).unwrap_or_default();
+            let reset = w["resets_at"].as_i64().filter(|&r| r > t).map(|r| format!(", resets {} ({})", clock_in(r, true), span(r - t))).unwrap_or_default();
             println!("  {}: {:.0}% used{reset}", w["label"].as_str().unwrap_or(""), w["used"].as_f64().unwrap_or(0.0));
         }
         let d = &a["today"];
@@ -223,7 +223,7 @@ fn clients_now(as_json: bool) -> std::process::ExitCode {
         Some(d) => {
             let version = d.version.as_deref().unwrap_or("?");
             let state = if d.stale { "started before the pool’s settings last changed".to_owned() } else { d.connections.describe(Provider::Codex) };
-            println!("Codex’s service: Codex {version}, pid {}, since {} ({}): {state}", d.pid, clock(d.started), span(t - d.started));
+            println!("Codex’s service: Codex {version}, pid {}, since {} ({}): {state}", d.pid, clock_in(d.started, true), span(t - d.started));
             match &d.threads {
                 Ok(threads) => {
                     for th in threads {
@@ -244,7 +244,7 @@ fn clients_now(as_json: bool) -> std::process::ExitCode {
         println!("{} ({}):", prov.client(), list.len());
         for p in list {
             let place = p.cwd.as_deref().map(|c| c.display().to_string()).unwrap_or_default();
-            println!("  pid {} in {place}, since {} ({}): {}", p.pid, clock(p.started), span(t - p.started), p.connections.describe(prov));
+            println!("  pid {} in {place}, since {} ({}): {}", p.pid, clock_in(p.started, true), span(t - p.started), p.connections.describe(prov));
         }
     }
     std::process::ExitCode::SUCCESS

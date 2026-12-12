@@ -139,6 +139,18 @@ impl TextSystem {
         names
     }
 
+    /// Families whose regular face has equal printable ASCII advances.
+    /// Call this on a worker because it reads font files.
+    pub fn monospaced_font_names(&self) -> Vec<String> {
+        self.platform_text_system.monospaced_font_names()
+    }
+
+    /// Fixed-width upright faces and named instances of a monospaced family.
+    /// Call this on a worker. Use the font's own names in every language.
+    pub fn monospaced_font_styles(&self, family: &str) -> Result<FontFamilyStyles> {
+        self.platform_text_system.monospaced_font_styles(family)
+    }
+
     /// Add a font's data to the text system.
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.platform_text_system.add_fonts(fonts)
@@ -1066,23 +1078,81 @@ pub struct Font {
 
     /// The font style.
     pub style: FontStyle,
+
+    /// An exact upright face or named variable instance within the family.
+    pub face_style: Option<SharedString>,
+}
+
+/// An upright style declared by a font file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontFaceStyle {
+    pub name: String,
+    pub weight: FontWeight,
+    pub(crate) other_axes: Vec<(String, u32)>,
+    pub(crate) default_axes: bool,
+}
+
+/// A family's upright styles, ordered by increasing weight.
+#[derive(Clone, Debug)]
+pub struct FontFamilyStyles {
+    pub family: String,
+    pub styles: Vec<FontFaceStyle>,
+}
+
+pub struct FontStyleSelection<'a> {
+    pub normal: &'a FontFaceStyle,
+    pub bold: &'a FontFaceStyle,
+    pub missing: bool,
+}
+
+impl FontFamilyStyles {
+    /// Match the saved name exactly, or use the older weight setting if
+    /// the name is empty. A missing style falls back to Regular or the
+    /// upright face closest to regular weight.
+    pub fn select(&self, name: &str, legacy_weight: FontWeight) -> Option<FontStyleSelection<'_>> {
+        let regular = self.styles.iter().find(|s| s.name.eq_ignore_ascii_case("Regular")).or_else(|| self.styles.iter().min_by_key(|s| (s.weight.0 - 400.0).abs().to_bits()))?;
+        let requested = if name.is_empty() {
+            if legacy_weight == FontWeight::NORMAL { Some(regular) } else { self.styles.iter().filter(|s| s.weight == legacy_weight).min_by_key(|s| (!s.default_axes, s.name.len())) }
+        } else {
+            self.styles.iter().find(|s| s.name == name)
+        };
+        let normal = requested.unwrap_or(regular);
+        // Keep the contrast of Regular (400) and Bold (700). At equal
+        // distances choose the heavier weight, then match the other axes.
+        let target = normal.weight.0 + 300.0;
+        let bold = self
+            .styles
+            .iter()
+            .filter(|s| s.weight > normal.weight)
+            .min_by_key(|s| ((s.weight.0 - target).abs().to_bits(), s.weight.0 < target, s.other_axes != normal.other_axes))
+            .unwrap_or(normal);
+        Some(FontStyleSelection { normal, bold, missing: requested.is_none() && (!name.is_empty() || legacy_weight != FontWeight::NORMAL) })
+    }
+}
+
+impl FontFaceStyle {
+    pub fn font(&self, family: impl Into<SharedString>) -> Font {
+        Font { weight: self.weight, face_style: Some(self.name.clone().into()), ..font(family) }
+    }
 }
 
 /// Get a [`Font`] for a given name.
 pub fn font(family: impl Into<SharedString>) -> Font {
-    Font { family: family.into(), features: FontFeatures::default(), weight: FontWeight::default(), style: FontStyle::default(), fallbacks: None }
+    Font { family: family.into(), features: FontFeatures::default(), weight: FontWeight::default(), style: FontStyle::default(), fallbacks: None, face_style: None }
 }
 
 impl Font {
     /// Set this Font to be bold
     pub fn bold(mut self) -> Self {
         self.weight = FontWeight::BOLD;
+        self.face_style = None;
         self
     }
 
     /// Set this Font to be italic
     pub fn italic(mut self) -> Self {
         self.style = FontStyle::Italic;
+        self.face_style = None;
         self
     }
 }

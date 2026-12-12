@@ -1,6 +1,8 @@
 //! The pool's activity over time: each minute's requests by client (with
-//! their tokens and how many failed), kept for a day, for the chart in
-//! the Clients window and `olo-pool --status --json`. Only counts, so it
+//! their tokens and how many failed), kept for a day for the chart in the
+//! Activity tab and `olo-pool --status --json`. The first direct request
+//! of the day for each client and reason adds a notice without changing
+//! those counts. Activity contains no credentials or request bodies. It
 //! is kept apart from the sealed accounts, in a plain file of its own
 //! (`state_dir()/pool-activity.json`), written at most once a minute.
 
@@ -8,7 +10,7 @@ use std::{collections::VecDeque, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Outcome, Request};
+use crate::model::{Outcome, Provider, Request};
 
 /// How long it is kept.
 pub const KEEP_MINUTES: i64 = 24 * 60;
@@ -29,10 +31,32 @@ pub struct Minute {
     pub output_tokens: u64,
 }
 
+/// Why the client used its own sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direct {
+    Off,
+    Paused,
+    Empty,
+    Elsewhere,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectUse {
+    pub at: i64,
+    pub provider: Provider,
+    pub reason: Direct,
+    /// The computers keeping the provider's sign-ins at the time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepers: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Activity {
     /// Oldest first.
     pub minutes: VecDeque<Minute>,
+    #[serde(default)]
+    pub direct: Vec<DirectUse>,
     /// Changed since it was last written.
     #[serde(skip)]
     pub dirty: bool,
@@ -59,6 +83,19 @@ pub fn hidden(client: &str) -> bool {
 }
 
 impl Activity {
+    /// Keep the first notice for the local day, even if a request
+    /// arrived while the activity file was still loading.
+    pub(crate) fn note_direct(&mut self, notice: DirectUse) -> bool {
+        let day = |at| chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).date_naive());
+        if self.direct.iter().any(|d| d.provider == notice.provider && d.reason == notice.reason && day(d.at) == day(notice.at)) {
+            return false;
+        }
+        let at = self.direct.partition_point(|d| d.at <= notice.at);
+        self.direct.insert(at, notice);
+        self.dirty = true;
+        true
+    }
+
     /// Count request `r` in its minute.
     pub fn record(&mut self, r: &Request) {
         let minute = r.at.div_euclid(60);
@@ -84,6 +121,7 @@ impl Activity {
     /// Forget what is older than a day before `now` (seconds).
     pub fn prune(&mut self, now: i64) {
         let oldest = now.div_euclid(60) - KEEP_MINUTES;
+        self.direct.retain(|d| d.at.div_euclid(60) > oldest);
         while self.minutes.front().is_some_and(|m| m.minute <= oldest) {
             self.minutes.pop_front();
         }
@@ -140,6 +178,7 @@ impl Activity {
     /// What was kept, if there is any.
     pub fn load() -> Activity {
         let mut a: Activity = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        a.prune(crate::model::now());
         a.minutes.make_contiguous().sort_by_key(|m| m.minute);
         a
     }

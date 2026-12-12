@@ -58,9 +58,10 @@ fi
 if grep -qxF 'data/words/de.txt' <<< "$changed"; then
     german_catalog=true
 fi
-if ! "$ui_code" && ! "$german_catalog"; then
-    passed
-    exit 0
+# Run tools/dev/carried-build-check even if the push changes no UI code.
+carried=false
+if grep -qxE '(apps/pool|crates/(armadad-carried|diskbackup-host|rex-link-carried))/build\.rs|tools/(carried\.rs|dev/carried-build-check)' <<< "$changed"; then
+    carried=true
 fi
 # Which apps: all of them when the kits (or what they're built on) changed,
 # else those touched.
@@ -74,11 +75,12 @@ if "$ui_code" && ! grep -qE '^(crates/(kit|interface|kit-base|theme|preview)/|ve
             # of theirs, the folder's name matching none, 2026-12-09.)
             updates) picked+=("OS Updates") ;;
             pool) picked+=("Token Pool" "Token Pool on a host") ;;
+            screen) picked+=("Agent Screens' Passwords") ;;
             *) picked+=("$app") ;;
         esac
     done
     if grep -q '^crates/screen-pane/' <<< "$changed"; then
-        picked+=("Armada's Screens" Rex)
+        picked+=("Agent Screens' Passwords" "Armada's Screens" Rex)
     fi
     # Only those with a window the lint opens (not the Token Pool's, a
     # daemon's), matched as ui-lint matches a name (its letters, digits
@@ -96,7 +98,7 @@ if "$ui_code" && ! grep -qE '^(crates/(kit|interface|kit-base|theme|preview)/|ve
     fi
     picked=("${known[@]}")
 fi
-if ! "$ui_code" && ! "$german_catalog"; then
+if ! "$ui_code" && ! "$german_catalog" && ! "$carried"; then
     passed
     exit 0
 fi
@@ -111,6 +113,14 @@ fi
 # could be edited while they ran, seven minutes a push).
 tree=$(tools/hooks/checkout-at "$sha" "${OLO_PREPUSH_TREE:-/var/tmp/olo-prepush/tree}")
 cd "$tree"
+if "$carried"; then
+    echo "pre-push: checking the host programs…" >&2
+    env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/carried-build-check >&2
+    if ! "$ui_code" && ! "$german_catalog"; then
+        passed
+        exit 0
+    fi
+fi
 echo "pre-push: release build, then the live layout lint…" >&2
 began=$SECONDS
 # (Through Jato where it's there: it keeps the builds it has made.)

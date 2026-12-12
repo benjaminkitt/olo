@@ -405,10 +405,8 @@ mod tests {
     /// shows no picture, and hands nothing on).
     #[test]
     fn a_notes_picture_fills_its_place_from_the_file_it_came_with() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-kit-covering-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("screenshot1.png");
+        let dir = crate::test_dir::new("kit-covering-");
+        let path = dir.path().join("screenshot1.png");
         image::RgbaImage::from_fn(400, 100, |x, _| if x < 200 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 0, 255, 255]) }).save(&path).unwrap();
         let id = FileId::of(&path).unwrap();
         let made = make_covering(&path, id, (40, 40)).expect("made");
@@ -420,9 +418,8 @@ mod tests {
         // (The whole of it kept small, for what a drag carries.)
         assert_eq!((made.whole.width(), made.whole.height()), (384, 96));
         // Deleted, and another taken under its name.
-        std::fs::rename(&path, dir.join("trashed.png")).unwrap();
+        std::fs::rename(&path, dir.path().join("trashed.png")).unwrap();
         image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 255, 0, 255])).save(&path).unwrap();
         assert!(make_covering(&path, id, (40, 40)).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

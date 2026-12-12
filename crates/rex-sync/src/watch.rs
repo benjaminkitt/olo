@@ -286,32 +286,26 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-sync-watch-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn watches_respect_exclude_and_shallow() {
-        let root = scratch("dirs");
+        let scratch = crate::test_dir::new("watch-dirs-");
+        let root = scratch.path();
         for d in ["a/b", "target/debug", "c"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         let filtered = Filter { exclude: vec!["target".into()], ..Filter::default() };
-        assert_eq!(watched_dirs(&root, filtered), ["", "a", "a/b", "c"]);
-        assert_eq!(watched_dirs(&root, Filter::shallow()), [""]);
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(watched_dirs(root, filtered), ["", "a", "a/b", "c"]);
+        assert_eq!(watched_dirs(root, Filter::shallow()), [""]);
     }
 
     #[test]
     fn spawn_watch_notifies_ignores_excluded_and_stops_cleanly() {
-        let root = scratch("live");
+        let scratch = crate::test_dir::new("watch-live-");
+        let root = scratch.path();
         std::fs::create_dir_all(root.join("sub")).unwrap();
         let (tx, rx) = mpsc::channel();
         let filter = Filter { recursive: true, exclude: vec!["*.tmp".into(), "ignored".into()], ..Filter::default() };
-        let handle = spawn_watch(root.clone(), filter, 100, move |ev| tx.send(ev).is_ok()).unwrap();
+        let handle = spawn_watch(root.to_owned(), filter, 100, move |ev| tx.send(ev).is_ok()).unwrap();
 
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), WatchEvent::Watching);
 
@@ -329,15 +323,15 @@ mod tests {
         let t0 = Instant::now();
         handle.stop();
         assert!(t0.elapsed() < Duration::from_secs(1), "stop took {:?}", t0.elapsed());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn shallow_watch_ignores_subdirectory_changes() {
-        let root = scratch("shallow");
+        let scratch = crate::test_dir::new("watch-shallow-");
+        let root = scratch.path();
         std::fs::create_dir_all(root.join("nested")).unwrap();
         let (tx, rx) = mpsc::channel();
-        let handle = spawn_watch(root.clone(), Filter::shallow(), 100, move |ev| tx.send(ev).is_ok()).unwrap();
+        let handle = spawn_watch(root.to_owned(), Filter::shallow(), 100, move |ev| tx.send(ev).is_ok()).unwrap();
 
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), WatchEvent::Watching);
         std::fs::write(root.join("nested/deep.txt"), b"ignored").unwrap();
@@ -348,6 +342,5 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), WatchEvent::Changed);
 
         handle.stop();
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

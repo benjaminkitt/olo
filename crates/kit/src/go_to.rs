@@ -536,12 +536,12 @@ mod tests {
     #[test]
     fn a_folder_listed() {
         // (On disk: /tmp is memory here.)
-        let dir = Path::new("/var/tmp").join(format!("olo-go-to-{}", std::process::id()));
+        let scratch = crate::test_dir::new("go-to-");
+        let dir = scratch.path();
         std::fs::create_dir_all(dir.join("Sub")).unwrap();
         std::fs::write(dir.join("a.txt"), b"a").unwrap();
         std::fs::write(dir.join(".hidden"), b"").unwrap();
-        let listed: Vec<(String, bool)> = Plain::list(&dir).into_iter().map(|e| (e.name, e.is_dir)).collect();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let listed: Vec<(String, bool)> = Plain::list(dir).into_iter().map(|e| (e.name, e.is_dir)).collect();
         assert_eq!(listed, [("Sub".to_owned(), true), (".hidden".to_owned(), false), ("a.txt".to_owned(), false)]);
         assert!(Plain::list(Path::new("/nonexistent-olo")).is_empty());
     }

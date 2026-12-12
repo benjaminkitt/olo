@@ -55,16 +55,18 @@ fn query(fd: &OwnedFd, unit: u8, selector: u8, q: u8, data: &mut [u8]) -> io::Re
     if r < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
+type Control<'a> = dyn Fn(u8, u8, u8, &mut [u8]) -> io::Result<()> + 'a;
+
 /// A control's length (bytes), if it has one.
-fn len(fd: &OwnedFd, unit: u8, selector: u8) -> Option<usize> {
+fn len(control: &Control<'_>, unit: u8, selector: u8) -> Option<usize> {
     let mut b = [0u8; 2];
-    query(fd, unit, selector, GET_LEN, &mut b).ok()?;
+    control(unit, selector, GET_LEN, &mut b).ok()?;
     Some(u16::from_le_bytes(b) as usize).filter(|n| (1..=64).contains(n))
 }
 
-fn get(fd: &OwnedFd, unit: u8, selector: u8, q: u8, n: usize) -> Option<Vec<u8>> {
+fn get(control: &Control<'_>, unit: u8, selector: u8, q: u8, n: usize) -> Option<Vec<u8>> {
     let mut b = vec![0u8; n];
-    query(fd, unit, selector, q, &mut b).ok().map(|_| b)
+    control(unit, selector, q, &mut b).ok().map(|_| b)
 }
 
 /// Set a control (`value` its whole length).
@@ -103,6 +105,10 @@ pub fn units(interface: &Path) -> Vec<(u8, Vec<u8>)> {
     out
 }
 
+/// The brightness of frames lit by the flood before anything is set: an
+/// unlit infrared camera indoors sees little (the ThinkPad's tens).
+const LIT_ALREADY: f32 = 120.0;
+
 /// A frame's brightness: the mean of its middle half (where a face is).
 fn brightness(g: &Gray) -> f32 {
     g.mean_in([g.w as f32 / 4.0, g.h as f32 / 4.0, g.w as f32 / 2.0, g.h as f32 / 2.0])
@@ -110,8 +116,8 @@ fn brightness(g: &Gray) -> f32 {
 
 /// The brightest of the next few frames (an emitter that flashes every
 /// other frame lights one of them).
-fn lit(frames: &mut dyn Frames, n: usize) -> f32 {
-    (0..n).filter_map(|_| frames.frame(Duration::from_millis(500)).ok()).map(|f| brightness(&f)).fold(0.0, f32::max)
+fn lit(frames: &mut dyn Frames, n: usize) -> Option<f32> {
+    (0..n).filter_map(|_| frames.frame(Duration::from_millis(500)).ok()).map(|f| brightness(&f)).reduce(f32::max)
 }
 
 /// Values to try for a control `n` long whose current value is `cur`
@@ -146,34 +152,58 @@ fn candidates(cur: &[u8], max: Option<&[u8]>, def: Option<&[u8]>) -> Vec<Vec<u8>
 /// lit already or nothing tried lit it. Each control tried is put back.
 /// `say` hears what's being tried.
 pub fn find(fd: &OwnedFd, frames: &mut dyn Frames, interface: &Path, camera: &str, say: &dyn Fn(&str)) -> Option<Emitter> {
-    // Let the exposure settle, then what dark is.
+    probe(frames, camera, say, || units(interface), &|unit, selector, request, data| query(fd, unit, selector, request, data))
+}
+
+fn probe(
+    frames: &mut dyn Frames,
+    camera: &str,
+    say: &dyn Fn(&str),
+    units: impl FnOnce() -> Vec<(u8, Vec<u8>)>,
+    control: &Control<'_>,
+) -> Option<Emitter> {
+    // Let exposure settle. Without a reading we cannot tell whether
+    // the camera already lights its own flood.
     for _ in 0..8 {
         let _ = frames.frame(Duration::from_millis(500));
     }
-    let base = lit(frames, 4);
+    let base = lit(frames, 4)?;
+    // Lit already: a camera that lights its own flood while it streams
+    // (HP's Luxvisions, 30c9:0040, at 254 of 255) needs no control, and
+    // writing its vendor controls one after another is what took that
+    // one off the bus (2026-12-11).
+    if base >= LIT_ALREADY {
+        say(&format!("lit already at {base:.0}"));
+        return None;
+    }
     say(&format!("dark at {base:.0}"));
-    for (unit, selectors) in units(interface) {
+    for (unit, selectors) in units() {
         for selector in selectors {
-            let Some(n) = len(fd, unit, selector) else { continue };
+            let Some(n) = len(control, unit, selector) else { continue };
             // Only what can be both read and set.
-            let info = get(fd, unit, selector, GET_INFO, 1).map(|b| b[0]).unwrap_or(0);
+            let info = get(control, unit, selector, GET_INFO, 1).map(|b| b[0]).unwrap_or(0);
             if info & 0x03 != 0x03 {
                 continue;
             }
-            let Some(cur) = get(fd, unit, selector, GET_CUR, n) else { continue };
-            let (max, def) = (get(fd, unit, selector, GET_MAX, n), get(fd, unit, selector, GET_DEF, n));
-            for value in candidates(&cur, max.as_deref(), def.as_deref()) {
-                if set(fd, unit, selector, &value).is_err() {
+            let Some(mut cur) = get(control, unit, selector, GET_CUR, n) else { continue };
+            let (max, def) = (get(control, unit, selector, GET_MAX, n), get(control, unit, selector, GET_DEF, n));
+            for mut value in candidates(&cur, max.as_deref(), def.as_deref()) {
+                if control(unit, selector, SET_CUR, &mut value).is_err() {
                     continue;
                 }
-                let now = lit(frames, 6);
+                // A black frame is a reading. If the stream stops, try to
+                // restore the previous value and leave the camera alone.
+                let Some(now) = lit(frames, 6) else {
+                    let _ = control(unit, selector, SET_CUR, &mut cur);
+                    return None;
+                };
                 say(&format!("unit {unit} control {selector} {value:02x?}: {now:.0}"));
                 // The flood: well over the dark frames.
                 if now > base + 25.0 && now > base * 1.5 {
                     return Some(Emitter { camera: camera.to_owned(), unit, selector, value });
                 }
             }
-            let _ = set(fd, unit, selector, &cur);
+            let _ = control(unit, selector, SET_CUR, &mut cur);
         }
     }
     None
@@ -182,6 +212,54 @@ pub fn find(fd: &OwnedFd, frames: &mut dyn Frames, interface: &Path, camera: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Camera {
+        light: Option<u8>,
+        control: std::cell::Cell<u8>,
+        writes: std::cell::RefCell<Vec<u8>>,
+        unplug: bool,
+    }
+
+    impl Frames for &Camera {
+        fn frame(&mut self, _: Duration) -> io::Result<Gray> {
+            if self.unplug && self.control.get() != 0 {
+                return Err(io::ErrorKind::NotConnected.into());
+            }
+            let base = self.light.ok_or(io::ErrorKind::NotConnected)?;
+            let level = if self.control.get() == 2 { 220 } else { base };
+            Ok(Gray { w: 4, h: 4, data: vec![level; 16] })
+        }
+    }
+
+    fn camera(light: Option<u8>, unplug: bool) -> (Option<Emitter>, Vec<u8>) {
+        let camera = Camera { light, control: 0.into(), writes: Default::default(), unplug };
+        let found = probe(&mut &camera, "test", &|_| {}, || vec![(1, vec![1])], &|_, _, request, data| {
+            match request {
+                GET_LEN => data.copy_from_slice(&1u16.to_le_bytes()),
+                GET_INFO => data[0] = 3,
+                GET_CUR => data[0] = camera.control.get(),
+                SET_CUR => {
+                    camera.writes.borrow_mut().push(data[0]);
+                    camera.control.set(data[0]);
+                }
+                _ => return Err(io::ErrorKind::Unsupported.into()),
+            }
+            Ok(())
+        });
+        (found, camera.writes.into_inner())
+    }
+
+    #[test]
+    fn no_emitter_writes_without_frames_or_with_a_self_lit_camera() {
+        assert_eq!(camera(None, false), (None, vec![]));
+        assert_eq!(camera(Some(254), false), (None, vec![]));
+    }
+
+    #[test]
+    fn black_frames_allow_another_try_but_a_lost_stream_restores_the_control() {
+        assert_eq!(camera(Some(0), false).0.unwrap().value, [2]);
+        assert_eq!(camera(Some(20), true), (None, vec![1, 0]));
+    }
 
     #[test]
     fn values_to_try() {

@@ -169,13 +169,6 @@ mod tests {
         o
     }
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("olo-undo-{name}-{}", std::process::id()));
-        let _ = sfs::remove_dir_all(&d);
-        sfs::create_dir_all(&d).unwrap();
-        d
-    }
-
     /// An Undo that is refused — something else has the item's old name
     /// now — keeps its step: once the name is free the same Undo puts the
     /// item back, and an older step is never taken back in its place. (The
@@ -183,7 +176,8 @@ mod tests {
     /// of an older move instead: QA 020.)
     #[test]
     fn a_refused_undo_keeps_its_step() {
-        let d = dir("refused");
+        let scratch = crate::test_dir::new("refused-");
+        let d = scratch.path();
         for sub in ["a", "b"] {
             sfs::create_dir_all(d.join(sub)).unwrap();
         }
@@ -217,14 +211,14 @@ mod tests {
         assert!(undo(&mut h).error.is_none());
         assert_eq!(sfs::read_to_string(d.join("a/notes.txt")).unwrap(), "notes");
         assert_eq!(h.next_undo().map(|s| s.change.what()).as_deref(), Some("“old.txt”"), "then the older one");
-        let _ = sfs::remove_dir_all(&d);
     }
 
     /// A move of many files undone puts each back where it was, and redone
     /// moves them again, as often as wanted; the menu names it.
     #[test]
     fn a_move_goes_back_and_forth() {
-        let d = dir("move");
+        let scratch = crate::test_dir::new("move-");
+        let d = scratch.path();
         sfs::create_dir_all(d.join("a")).unwrap();
         sfs::create_dir_all(d.join("b")).unwrap();
         for n in ["x.txt", "y.txt"] {
@@ -245,7 +239,6 @@ mod tests {
             assert!(o.error.is_none(), "{o:?}");
             assert!(d.join("b/x.txt").exists() && d.join("b/y.txt").exists() && !d.join("a/x.txt").exists());
         }
-        let _ = sfs::remove_dir_all(&d);
     }
 
     /// A rename undone is the old name back; not over something that has
@@ -253,7 +246,8 @@ mod tests {
     /// touched.
     #[test]
     fn a_rename_undone_or_said_why_not() {
-        let d = dir("rename");
+        let scratch = crate::test_dir::new("rename-");
+        let d = scratch.path();
         sfs::write(d.join("new.txt"), "it").unwrap();
         let mut h = History::default();
         h.done("Rename", Change::Moved(vec![(d.join("old.txt"), d.join("new.txt"))]));
@@ -271,7 +265,6 @@ mod tests {
         h.done("Rename", Change::Moved(vec![(d.join("a"), d.join("gone"))]));
         let o = turn(&mut h, false);
         assert!(o.error.as_deref().is_some_and(|e| e.contains("isn't there any more")), "{o:?}");
-        let _ = sfs::remove_dir_all(&d);
     }
 
     /// Icons put back where they were: what that did is the same places

@@ -26,6 +26,10 @@
 //! `--start`, `--restart` and `--stop` act on the service with no window
 //! (Doctor's fix), and `--clean-up` cleans up the store.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod data;
 mod glance;
 mod held;

@@ -617,9 +617,8 @@ mod tests {
     #[test]
     fn writers_of_one_name_at_once_each_keep_their_file() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from(format!("/var/tmp/olo-xdg-new-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("new-");
+        let dir = scratch.path();
         let source = dir.join("source.bin");
         fs::write(&source, b"copied").unwrap();
         fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).unwrap();
@@ -653,38 +652,24 @@ mod tests {
             }
         }
         assert_eq!((written.len(), copied), (writers * each / 2, writers * each / 2));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// How many rounds two Deletes starting at once are tried.
     const ROUNDS: u32 = 200;
 
-    /// A folder of a test's own under /var/tmp, made new (never one that was
-    /// there: another run's, or a process with the same id in another
-    /// namespace, is not taken or deleted); the test deletes it.
-    struct Scratch(PathBuf);
+    struct Scratch(tempfile::TempDir);
 
     impl Scratch {
         fn new(what: &str) -> Scratch {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-            loop {
-                let dir = PathBuf::from(format!("/var/tmp/olo-trash-{what}-{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-                match fs::create_dir(&dir) {
-                    Ok(()) => return Scratch(dir),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                    Err(e) => panic!("a test folder: {e}"),
-                }
-            }
+            Scratch(crate::test_dir::new(what))
         }
 
         fn path(&self, name: &str) -> PathBuf {
-            self.0.join(name)
+            self.0.path().join(name)
         }
 
         fn trash(&self) -> PathBuf {
-            self.0.join("Trash")
+            self.0.path().join("Trash")
         }
 
         /// `from` moved into this Trash, as a caller does: a rename only.
@@ -711,9 +696,9 @@ mod tests {
 
     /// A folder of a test's own on /dev/shm (another file system here), made
     /// new; None where it is missing or is this one, said.
-    fn on_another_volume(prefix: &str) -> Option<PathBuf> {
+    fn on_another_volume(prefix: &str, here: &Path) -> Option<tempfile::TempDir> {
         use std::os::unix::fs::MetadataExt as _;
-        let (shm, here) = (Path::new("/dev/shm"), Path::new("/var/tmp"));
+        let shm = Path::new("/dev/shm");
         match (fs::metadata(shm), fs::metadata(here)) {
             (Ok(a), Ok(b)) if a.dev() != b.dev() => {}
             _ => {
@@ -721,23 +706,7 @@ mod tests {
                 return None;
             }
         }
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        loop {
-            let dir = shm.join(format!("{prefix}-{}-{now}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-            match fs::create_dir(&dir) {
-                Ok(()) => return Some(dir),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("a test folder: {e}"),
-            }
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+        Some(crate::test_dir::create(shm, prefix, 6))
     }
 
     /// How long a test waits for a thread to reach its mark before saying so.
@@ -939,7 +908,7 @@ mod tests {
         fs::write(&from, b"mine").unwrap();
         let taken = s.path("taken.txt");
         let mut first = true;
-        let moved = move_into_free(&s.0, "taken.txt", &from, |f: &Path, t: &Path| {
+        let moved = move_into_free(s.0.path(), "taken.txt", &from, |f: &Path, t: &Path| {
             if first {
                 first = false;
                 fs::write(&taken, b"theirs").unwrap();
@@ -1189,16 +1158,15 @@ mod tests {
     /// copies across is Tracker's, with progress: its own test.
     #[test]
     fn across_file_systems() {
-        let Some(other) = on_another_volume("olo-trash-exdev") else { return };
         let s = Scratch::new("exdev");
-        let from = other.join("across.txt");
+        let Some(other) = on_another_volume("trash-", s.0.path()) else { return };
+        let from = other.path().join("across.txt");
         fs::write(&from, b"across").unwrap();
         let e = s.trash_it(&from).unwrap_err();
         assert_eq!(e.raw_os_error(), Some(libc::EXDEV), "{e}");
         assert_eq!(fs::read(&from).unwrap(), b"across");
         assert_eq!(s.names("files"), Vec::<String>::new());
         assert_eq!(s.names("info"), Vec::<String>::new(), "no record left behind");
-        let _ = fs::remove_dir_all(&other);
     }
 
     /// A name is a name, not a path: one with a "/" in it (or none at all) is

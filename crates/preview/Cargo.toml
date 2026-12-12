@@ -57,5 +57,6 @@ ttf-parser = "0.25"
 base64 = "0.22"
 
 [dev-dependencies]
+tempfile = "3"
 # Videos made for its tests (`seeks_into_a_long_picture`).
 olo-video.workspace = true

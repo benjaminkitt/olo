@@ -18,7 +18,7 @@ pub type OnFolderChosen = Arc<dyn Fn(String) + Send + Sync>;
 
 pub struct RemoteFolderDialog {
     conn: Arc<ArmadaConn>,
-    host_label: String,
+    host_label: crate::HostName,
     path: Child<TextField>,
     listing: Option<DirListing>,
     list: ListModel,
@@ -59,12 +59,12 @@ fn listing_error(e: String) -> String {
 
 impl RemoteFolderDialog {
     /// Opens the panel on `start` (the account's home when empty or not there).
-    pub fn open(conn: Arc<ArmadaConn>, host_label: String, start: String, on_chosen: OnFolderChosen) {
+    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, start: String, on_chosen: OnFolderChosen) {
         let opts = WindowOptions::new("Choose a Folder", 520.0, 440.0).dialog().child().fits_content();
         open_window(opts, move |cx| Self::new(conn, host_label, start, on_chosen, cx));
     }
 
-    fn new(conn: Arc<ArmadaConn>, host_label: String, start: String, on_chosen: OnFolderChosen, cx: &mut Cx<Self>) -> Self {
+    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, start: String, on_chosen: OnFolderChosen, cx: &mut Cx<Self>) -> Self {
         let path = cx.new_view(|_| TextField::new().name("Folder").hint("/home/…").with_text(start.clone()));
         cx.subscribe(&path, |this, ev: &TextFieldEvent, cx| {
             if matches!(ev, TextFieldEvent::Entered) {
@@ -198,7 +198,16 @@ impl View for RemoteFolderDialog {
             .flex_col()
             .gap(px(m::SPACING))
             .p(px(m::WINDOW_INSET))
-            .child(StringView::new(format!("On {}", self.host_label)).small(true).dim(true).cut(true).height(m::LABEL_ROW))
+            .child(
+                StringView::new(match self.host_label.in_sentence() {
+                    Some(name) => olo_kit::tr!("On {}", name),
+                    None => olo_kit::tr!("On this computer").to_owned(),
+                })
+                .small(true)
+                .dim(true)
+                .cut(true)
+                .height(m::LABEL_ROW),
+            )
             .child(
                 div()
                     .flex()

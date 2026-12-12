@@ -6,6 +6,10 @@
 //! on device pixels at every scale), the BeOS controls, and what every
 //! app does the same way.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub mod agent;
 pub mod ago;
 mod app;

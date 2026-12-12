@@ -150,12 +150,18 @@ impl HostEntry {
         self.address.trim().eq_ignore_ascii_case("local")
     }
 
+    /// Only the default label of the local host belongs to Olo. A person
+    /// can also name a remote host “This Computer” or give this one a name.
+    pub fn is_this_computer(&self) -> bool {
+        self.is_local() && self.label == THIS_COMPUTER
+    }
+
     /// The host's name as shown: the local host's own default ([`THIS_COMPUTER`], ours) in the
     /// person's language, and any other as it is stored, never translated: a name the person
     /// gave. (A local host the person named "This Computer" by hand is shown in their
     /// language too: the same words, ours.)
     pub fn shown_label(&self) -> String {
-        if self.is_local() && self.label == THIS_COMPUTER { olo_kit::words::tr(THIS_COMPUTER).to_owned() } else { self.label.clone() }
+        if self.is_this_computer() { olo_kit::words::tr(THIS_COMPUTER).to_owned() } else { self.label.clone() }
     }
 
     /// Resolve effective SSH authentication method, honoring legacy `ssh_key_op_ref`.
@@ -503,7 +509,7 @@ pub(crate) struct AppFiles {
     pub(crate) activity_saved: PathBuf,
     /// (A test's window's folder, removed with the window.)
     #[cfg(test)]
-    _dir: Option<crate::test_dir::TestDir>,
+    _dir: Option<crate::test_dir::WindowDir>,
 }
 
 impl AppFiles {
@@ -517,17 +523,16 @@ impl AppFiles {
         }
     }
 
-    /// A test's window's: in a folder of the window's own, made as it first saves and removed
-    /// with it; or the account's where the test was given a home of its own (`pin_files`',
-    /// whose window opened after finds what the first saved).
+    /// Each test window owns a folder unless the test supplies a private
+    /// home for several windows to share (`pin_files`).
     #[cfg(test)]
     pub(crate) fn of_a_test() -> AppFiles {
         let (hosts, activity_saved) = (config_dir().join("hosts.json"), crate::activity_tab::Saved::file_in(&olo_kit::state_dir()));
         if crate::test_dir::is_a_tests(&hosts) && crate::test_dir::is_a_tests(&activity_saved) {
             return AppFiles { hosts, activity_saved, _dir: None };
         }
-        let dir = crate::test_dir::TestDir::unmade("window-files");
-        AppFiles { hosts: dir.join("hosts.json"), activity_saved: dir.join("saved.json"), _dir: Some(dir) }
+        let dir = crate::test_dir::WindowDir::new();
+        AppFiles { hosts: dir.0.join("hosts.json"), activity_saved: dir.0.join("saved.json"), _dir: Some(dir) }
     }
 }
 

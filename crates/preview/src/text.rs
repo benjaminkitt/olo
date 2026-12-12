@@ -111,20 +111,17 @@ fn as_shown(line: &str, found: Vec<(Range<usize>, Tok)>) -> Spans {
 mod tests {
     use super::*;
 
-    /// A folder of files in /var/tmp, removed when dropped.
-    struct Files(std::path::PathBuf);
+    struct Files(tempfile::TempDir);
 
     impl Files {
-        fn new(name: &str) -> Files {
-            let dir = std::path::PathBuf::from(format!("/var/tmp/olo-ql-text-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Files(dir)
+        fn new() -> Files {
+            Files(tempfile::tempdir().unwrap())
         }
 
         /// What a preview of the file `name` holding `text` comes to:
         /// its note and each line's (class, text) once coloured.
         fn preview(&self, name: &str, text: &str) -> (String, Vec<Vec<(Tok, String)>>) {
-            let p = self.0.join(name);
+            let p = self.0.path().join(name);
             std::fs::write(&p, text).unwrap();
             let mut got = Vec::new();
             load(&p, &Arc::new(AtomicBool::new(false)), &mut |u| got.push(u));
@@ -134,15 +131,9 @@ mod tests {
         }
     }
 
-    impl Drop for Files {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn colours_rust() {
-        let files = Files::new("rust");
+        let files = Files::new();
         let (note, lines) = files.preview("a.rs", "// hi\nfn main() { let x = \"s\"; 42 }\n");
         assert_eq!(lines[0], [(Tok::Comment, "// hi".to_owned())]);
         let toks: Vec<Tok> = lines[1].iter().map(|x| x.0).collect();
@@ -156,7 +147,7 @@ mod tests {
     /// previews as what it is, with something of it coloured.
     #[test]
     fn the_files_asked_for_are_coloured() {
-        let files = Files::new("asked");
+        let files = Files::new();
         let has = |lines: &[Vec<(Tok, String)>], tok: Tok, text: &str| lines.iter().flatten().any(|(t, s)| *t == tok && s == text);
         for (name, text, kind, tok, coloured) in [
             ("login.feature", "Feature: Login\n  Scenario: Ok\n    Given a user\n", "Gherkin", Tok::Keyword, "Feature:"),
@@ -181,7 +172,7 @@ mod tests {
     /// tabs are shown as spaces.
     #[test]
     fn colours_follow_tabs_shown_as_spaces() {
-        let files = Files::new("tabs");
+        let files = Files::new();
         let (_, lines) = files.preview("main.go", "package main\nfunc main() {\n\tx := \"a\"\t// c\n}\n");
         assert_eq!(lines[2], [(Tok::String, "\"a\"".to_owned()), (Tok::Comment, "// c".to_owned())]);
     }

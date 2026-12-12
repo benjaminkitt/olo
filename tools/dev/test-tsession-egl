@@ -1,0 +1,38 @@
+#!/usr/bin/python3
+"""Check Mesa selection without changing any graphics profile."""
+from pathlib import Path
+import json
+import runpy
+import tempfile
+
+
+def check(root):
+    choose = runpy.run_path(str(Path(__file__).with_name("tsession")))["mesa_egl_vendor"]
+
+    def manifest(base, name, data):
+        path = root / base / "glvnd/egl_vendor.d" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+        return str(path)
+
+    def library(path):
+        return {"ICD": {"library_path": path}}
+
+    # A software desktop must never fall back to another vendor.
+    manifest("etc", "10_other.json", library("libEGL_other.so.0"))
+    assert choose(root) is None
+    profile = manifest("run/opengl-driver/share", "50_mesa.json",
+                       library("/nix/store/example/lib/libEGL_mesa.so.0"))
+    assert choose(root) == profile
+    manifest("etc", "20_list.json", [])
+    manifest("etc", "30_null.json", None)
+    manifest("etc", "40_empty.json", {"ICD": None})
+    assert choose(root) == profile
+    system = manifest("usr/share", "50_mesa.json", library("libEGL_mesa.so"))
+    assert choose(root) == system
+    local = manifest("etc", "50_mesa.json", library("libEGL_mesa.so.0"))
+    assert choose(root) == local
+
+
+with tempfile.TemporaryDirectory() as scratch:
+    check(Path(scratch))

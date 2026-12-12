@@ -4,7 +4,6 @@
 //! presence channel is the SSH account's person whatever the app says.
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,22 +14,6 @@ mod test_dir;
 /// The hello an app writes first to a bridge it starts (`olo_armada_proto::bridge`).
 fn hello(handle: &str, email: &str, name: &str, key_fp: Option<&str>) -> String {
     olo_armada_proto::bridge::BridgeHello { handle: handle.into(), email: email.into(), name: name.into(), key_fp: key_fp.map(str::to_owned), writer: None }.line()
-}
-
-/// Its folder, removed however the test ends: a panic too.
-struct Removed(PathBuf);
-impl Drop for Removed {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A folder of the test's own under /var/tmp (a socket's path must be short).
-fn folder(tag: &str) -> (PathBuf, Removed) {
-    let dir = PathBuf::from("/var/tmp").join(format!("olo-{tag}-bridge-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    (dir.clone(), Removed(dir))
 }
 
 /// `olo-armadad bridge rpc` is told its person in its first line of input, as the flags of
@@ -44,14 +27,14 @@ fn folder(tag: &str) -> (PathBuf, Removed) {
 #[test]
 fn a_bridge_is_told_its_person_in_its_first_line_and_serves_nothing_without_it() {
     use std::os::unix::net::UnixListener;
-    let (dir, _removed) = folder("hello");
+    let dir = test_dir::TestDir::new("hello");
     let sock = dir.join("d.sock");
     let daemon = UnixListener::bind(&sock).unwrap();
     let bridge = |input: Option<&[u8]>| {
         let mut started = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
             .args(["bridge", "rpc", "--sock"])
             .arg(&sock)
-            .env("HOME", &dir)
+            .env("HOME", &*dir)
             .env_remove("OLO_ARMADA_KEY_FP")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -182,14 +165,7 @@ fn the_quic_bridge_ends_when_its_ssh_channel_closes() {
 #[test]
 #[ignore = "live: a daemon with a terminal, and the QUIC bridge to it"]
 fn the_largest_copy_a_terminal_keeps_reaches_an_app_over_the_socket_and_quic() {
-    // (A folder of its own, short whatever runs it, as ARMADA-HOST-19's tests have theirs
-    // (`/var/tmp/olo-KIND-` and 12 hex digits): its agent's sockets are made below it,
-    // `run/olo-armada/e/RUN/d.sock`, 69 bytes in all, and a socket's path has at most
-    // 107. Under a runner's own state folder, a long one left no room: "path must be
-    // shorter than SUN_LEN", the lead's run of 2026-12-08. Never the person's daemon's.)
-    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 ^ (u64::from(std::process::id()) << 32);
-    let dir = PathBuf::from("/var/tmp").join(format!("olo-qc-{:012x}", id & 0xffff_ffff_ffff));
-    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir).unwrap();
+    let dir = test_dir::TestDir::new("copy");
     std::fs::create_dir_all(dir.join("home")).unwrap();
     // (A runtime folder of its own: a daemon of this account takes its agents' sockets'
     // folder from it, and removes the run folders there that aren't its own.)
@@ -224,11 +200,11 @@ fn the_largest_copy_a_terminal_keeps_reaches_an_app_over_the_socket_and_quic() {
         let program = r#"printf '\033]5522;type=write\033\\'; i=0; while [ $i -lt 64 ]; do printf '\033]5522;type=wdata:mime=dGV4dC9wbGFpbg==;'; head -c 131072 /dev/zero | tr '\0' x | base64 -w0; printf '\033\\'; sleep 0.05; i=$((i + 1)); done; printf '\033]5522;type=wdata\033\\'; exec sleep 600"#;
         // (Its project first: every agent is in one, ARMADA-HOST-12.)
         let mut made = Command::new(env!("CARGO_BIN_EXE_oa"));
-        ours(made.args(["project", "create", "site", "--folder"]).arg(&dir));
+        ours(made.args(["project", "create", "site", "--folder"]).arg(&*dir));
         let made = made.output().unwrap();
         assert!(made.status.success(), "oa project create: {}", String::from_utf8_lossy(&made.stderr));
         let mut add = Command::new(env!("CARGO_BIN_EXE_oa"));
-        ours(add.args(["agent", "add", "site", "copier", "--cli", "command", "--cwd"]).arg(&dir).args(["--start", "--", "/bin/sh", "-c", program]));
+        ours(add.args(["agent", "add", "site", "copier", "--cli", "command", "--cwd"]).arg(&*dir).args(["--start", "--", "/bin/sh", "-c", program]));
         let added = add.output().unwrap();
         assert!(added.status.success(), "oa agent add: {}", String::from_utf8_lossy(&added.stderr));
         // (The program's 11 MB of escapes come first, as its output pushed to every reader: a
@@ -318,7 +294,6 @@ fn the_largest_copy_a_terminal_keeps_reaches_an_app_over_the_socket_and_quic() {
     }
     let _ = daemon.kill();
     let _ = daemon.wait();
-    let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = outcome {
         std::panic::resume_unwind(e);
     }
@@ -379,14 +354,14 @@ impl rustls::client::danger::ServerCertVerifier for Pinned {
 #[test]
 fn a_presence_channel_over_ssh_is_the_bridges_person() {
     use olo_armada_proto::presence::{PresenceVia, Presenting};
-    let (dir, _removed) = folder("present");
+    let dir = test_dir::TestDir::new("present");
     let sock = dir.join("d.sock");
     let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     let mut bridge = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
         .args(["bridge", "present"])
         .arg("--sock")
         .arg(&sock)
-        .env("HOME", &dir)
+        .env("HOME", &*dir)
         .env_remove("OLO_ARMADA_KEY_FP")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -433,7 +408,7 @@ fn a_jobs_log_crosses_both_bridges_whole() {
     let dir = test_dir::TestDir::new("joblog-bridge");
     let sock = dir.join("d.sock");
     let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-    let ask = JobLogAsk { job_id: "job-1".into(), tail_lines: Some(10), follow: false };
+    let ask = JobLogAsk { job_id: "job-1".into(), tail_lines: Some(10), follow: false, resume: None };
     let asked = format!("{JOB_LOG_HEADER} {}\n", serde_json::to_string(&ask).unwrap());
     const ANSWER: &[u8] = b"{\"job\":null,\"from\":7}\n\x1b[31mred\x1b[0m\r\nprogress 50%\rprogress 100%\nlast";
     // (The daemon: each road's connection, its first line, and the log answered.)

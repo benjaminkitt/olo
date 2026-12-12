@@ -1,10 +1,45 @@
-//! The Vault tab: a project's Vault, which every agent of the project can read and use (Ben,
-//! 2026-12-08: "the vault is just what is shared with agents (any agent)"), in one table:
-//! what each item is called, its username, where it signs in, who added it and when. Added
-//! by hand (Add Item…) or imported from a person's Passwords or 1Password; removed by a
-//! person here, or by the agent that added it.
+//! A project's Vault table, sharing controls and Set Up offer.
 
 use super::*;
+use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ShareChoice {
+    On,
+    Off,
+    Minutes(i64),
+    Tomorrow,
+    Custom,
+}
+
+impl ShareChoice {
+    fn from_command(command: &str) -> Option<Self> {
+        match command {
+            "on" => Some(Self::On),
+            "off" => Some(Self::Off),
+            "15m" => Some(Self::Minutes(15)),
+            "1h" => Some(Self::Minutes(60)),
+            "4h" => Some(Self::Minutes(240)),
+            "tomorrow" => Some(Self::Tomorrow),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
+fn share_menu() -> Menu {
+    Menu::new("Share")
+        .item("Share", "on")
+        .item("Stop Sharing", "off")
+        .submenu(
+            Menu::new("Share For")
+                .item("For 15 Minutes", "15m")
+                .item("For 1 Hour", "1h")
+                .item("For 4 Hours", "4h")
+                .item("Until Tomorrow", "tomorrow")
+                .item("Choose…", "custom"),
+        )
+}
 
 /// What the tab keeps between two drawings of it: worked out when the Vault changes
 /// ([`ArmadaApp::vault_changed`]), not at each drawing (a measure of every item, a push from
@@ -20,11 +55,13 @@ pub struct VaultPane {
     added: Vec<String>,
     /// Who added each, in words that tell an agent from a person.
     bys: Vec<String>,
+    sharing: Vec<String>,
     /// How wide the short columns ask to be: as wide as the widest of what they hold.
     user_w: f32,
     place_w: f32,
     by_w: f32,
     added_w: f32,
+    share_w: f32,
 }
 
 impl VaultPane {
@@ -36,7 +73,10 @@ impl VaultPane {
 
 impl Default for VaultPane {
     fn default() -> Self {
-        VaultPane { items: ListModel::new(false), reveal: false, places: Vec::new(), added: Vec::new(), bys: Vec::new(), user_w: 90.0, place_w: 80.0, by_w: 80.0, added_w: 70.0 }
+        VaultPane {
+            items: ListModel::new(true), reveal: false, places: Vec::new(), added: Vec::new(), bys: Vec::new(), sharing: Vec::new(),
+            user_w: 90.0, place_w: 80.0, by_w: 80.0, added_w: 70.0, share_w: 74.0,
+        }
     }
 }
 
@@ -47,6 +87,7 @@ impl Default for VaultPane {
 /// share it, so "every agent" there had a person wait for a builder that never got it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VaultReach {
+    Selective,
     /// Every agent of the project: a host since a project's Vault became all of its agents'.
     Project,
     /// Its lead alone until the host is set up again: an older host.
@@ -59,6 +100,9 @@ impl VaultReach {
     /// As the host's word on a project's Vault says (a daemon since says
     /// `shared_with_project`; an older one says nothing of it).
     pub(crate) fn of(vault: &VaultSnapshot) -> Self {
+        if vault.storage == VaultStorage::Service {
+            return Self::Selective;
+        }
         match (vault.shared_with_project, vault.tree_id.is_empty()) {
             (true, _) => Self::Project,
             (false, false) => Self::Lead,
@@ -69,6 +113,7 @@ impl VaultReach {
     /// Under "The Vault Is Empty".
     pub(crate) fn empty(self) -> &'static str {
         match self {
+            Self::Selective => olo_kit::tr!("Add items for yourself or share them with this project’s agents."),
             Self::Project => olo_kit::tr!("What you put here, every agent of this project can read and use."),
             Self::Lead => olo_kit::tr!("What you put here, only this project’s lead can use until this host is set up again."),
             Self::Unknown => olo_kit::tr!("Passwords and SSH keys you put here are kept for this project."),
@@ -83,6 +128,7 @@ impl VaultReach {
     /// At the top of Add to the Vault, said before anything is typed.
     pub(crate) fn adding(self) -> Option<&'static str> {
         match self {
+            Self::Selective => Some(olo_kit::tr!("New items are shared with this project’s agents.")),
             Self::Project => Some(olo_kit::tr!("Every agent of this project can read and use what you add here.")),
             Self::Lead => Some(olo_kit::tr!("Only this project’s lead can use what you add here, until this host is set up again.")),
             Self::Unknown => None,
@@ -92,6 +138,7 @@ impl VaultReach {
     /// At the top of Import into the Vault, said before anything is chosen.
     pub(crate) fn importing(self) -> &'static str {
         match self {
+            Self::Selective => olo_kit::tr!("Imported items stay in your password store."),
             Self::Project => olo_kit::tr!("Every agent of this project can read and use what you import here. It stays in your password store as it is."),
             Self::Lead => olo_kit::tr!("Only this project’s lead can use what you import here, until this host is set up again. It stays in your password store as it is."),
             Self::Unknown => olo_kit::tr!("What you import here stays in your password store as it is."),
@@ -100,8 +147,11 @@ impl VaultReach {
 
     /// Said once `title` is in (`imported` from a password store, or added by hand): whole
     /// sentences, each through the words layer.
-    pub(crate) fn landed(self, title: &str, imported: bool) -> String {
+    pub(crate) fn landed(self, item: &VaultItemSummary, imported: bool) -> String {
+        let title = &item.title;
         match (self, imported) {
+            (Self::Selective, true) => olo_kit::tr!("Imported “{}” into the Vault.", title),
+            (Self::Selective, false) => olo_kit::tr!("Added “{}” to the Vault.", title),
             (Self::Project, true) => olo_kit::tr!("Imported “{}” into the Vault: every agent of this project can use it.", title),
             (Self::Project, false) => olo_kit::tr!("Added “{}” to the Vault: every agent of this project can use it.", title),
             (Self::Lead, true) => olo_kit::tr!("Imported “{}” into the Vault: only this project’s lead can use it until this host is set up again.", title),
@@ -114,6 +164,7 @@ impl VaultReach {
     /// The Screens tab's word on where a screen's passwords come from.
     pub(crate) fn screens(self) -> &'static str {
         match self {
+            Self::Selective => olo_kit::tr!("Agent Screens can use items shared with their project."),
             Self::Project => olo_kit::tr!("Every agent’s screens have every item in its project’s Vault."),
             Self::Lead => olo_kit::tr!("On this host a lead’s screens have every item in its project’s Vault, and another agent’s only what its lead shares with it, until the host is set up again."),
             Self::Unknown => olo_kit::tr!("An agent’s screens are filled from its project’s Vault."),
@@ -123,6 +174,7 @@ impl VaultReach {
     /// Where Fill Password…'s sheet types from, as the screen's project's Vault came for it.
     pub(crate) fn filling(self) -> &'static str {
         match self {
+            Self::Selective => olo_kit::tr!("Choose a password from this project’s Vault."),
             Self::Project => olo_kit::tr!("From this project’s Vault, which every agent of it can use."),
             Self::Lead => olo_kit::tr!("From this project’s Vault as this older host gives it: every item to its lead’s screens, and to another agent’s only what the lead shares with it."),
             Self::Unknown => olo_kit::tr!("From this project’s Vault."),
@@ -133,7 +185,7 @@ impl VaultReach {
     pub(crate) fn nothing_to_fill(self) -> &'static str {
         match self {
             Self::Lead => olo_kit::tr!("This project’s Vault has no password to type yet. On this host only its lead’s screens are filled from what you add, until the host is set up again."),
-            Self::Project | Self::Unknown => olo_kit::tr!("This project’s Vault has no password to type yet: add one in the Vault tab."),
+            Self::Project | Self::Selective | Self::Unknown => olo_kit::tr!("This project’s Vault has no password to type yet: add one in the Vault tab."),
         }
     }
 }
@@ -174,15 +226,90 @@ fn place_of(url: &str) -> String {
 }
 
 impl ArmadaApp {
+    fn can_install_vault(&self) -> bool {
+        matches!(self.vault.storage, VaultStorage::Legacy | VaultStorage::Unavailable) || self.vault.service_update
+    }
+
+    pub(crate) fn vault_set_up(&mut self, cx: &mut Cx<Self>) {
+        if !self.can_install_vault() || self.vault_setting_up.is_some() {
+            return;
+        }
+        match self.elevation_host().cloned() {
+            Some(host) if !host.is_local() => {
+                if let Some(admin) = host.admin_address.clone() {
+                    let keys = crate::elevation::Credentials { admin, auth: host.effective_ssh_auth() };
+                    self.run_vault_setup(Some(keys), cx);
+                } else {
+                    let key = self.host_key();
+                    let tell = cx.messenger();
+                    crate::elevation::select_admin(host, move |keys| {
+                        tell.send(Msg::VaultSetUpWith(key.clone(), keys));
+                    });
+                }
+            }
+            _ => self.run_vault_setup(None, cx),
+        }
+    }
+
+    pub(crate) fn run_vault_setup(&mut self, admin: Option<crate::elevation::Credentials>, cx: &mut Cx<Self>) {
+        if !self.can_install_vault() || self.vault_setting_up.is_some() {
+            return;
+        }
+        let Some(status) = self.status.clone() else { return };
+        let host = self.elevation_host().cloned();
+        let key = self.host_key();
+        self.vault_setting_up = Some(key.clone());
+        cx.work(move || crate::host_setup::set_up_vault(host.as_ref(), admin.as_ref(), &status), move |result| Msg::VaultSetUpDone(key, result));
+        cx.invalidate();
+    }
+
+    pub(crate) fn choose_vault_share(&mut self, choice: ShareChoice, cx: &mut Cx<Self>) {
+        if self.vault.storage != VaultStorage::Service || self.selected_vault_items.is_empty() || self.pending_confirm.is_some() {
+            return;
+        }
+        let Some(tree) = self.active_tree.clone() else { return };
+        let host = self.host_key();
+        let items = self.selected_vault_items.clone();
+        let now = Local::now();
+        let share = match choice {
+            ShareChoice::On => VaultShare::On,
+            ShareChoice::Off => VaultShare::Off,
+            ShareChoice::Minutes(minutes) => VaultShare::Until(now.timestamp_millis() + minutes * 60_000),
+            ShareChoice::Tomorrow => {
+                let tomorrow = now.date_naive().succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0));
+                let end = tomorrow.and_then(|midnight| Local.from_local_datetime(&midnight).earliest())
+                    .unwrap_or_else(|| now + chrono::Duration::days(1));
+                VaultShare::Until(end.timestamp_millis())
+            }
+            ShareChoice::Custom => {
+                let tell = cx.messenger();
+                CustomShare::open(now, move |end| {
+                    tell.send(Msg::VaultShareAt { host: host.clone(), tree: tree.clone(), items: items.clone(), share: VaultShare::Until(end) });
+                });
+                return;
+            }
+        };
+        self.message(Msg::VaultShareAt { host, tree, items, share }, cx);
+    }
+
     /// The Vault changed (the host's word on it, or an item just added): its items by name,
     /// what the table says of each, and the widths its short columns ask.
     pub(crate) fn vault_changed(&mut self) {
         crate::vault_by_name(&mut self.vault.items);
+        if !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable) {
+            let ids: HashSet<_> = self.vault.items.iter().map(|item| &item.item_id).collect();
+            self.selected_vault_items.retain(|id| ids.contains(id));
+        }
         let now = olo_kit::when::now();
         let h24 = olo_kit::when::twenty_four_hour();
         let pane = &mut self.vault_pane;
         pane.places = self.vault.items.iter().map(|i| i.url.as_deref().map(place_of).unwrap_or_default()).collect();
         pane.added = self.vault.items.iter().map(|i| olo_kit::when::short(i.created_at / 1000, now, h24)).collect();
+        pane.sharing = self.vault.items.iter().map(|i| match i.share {
+            VaultShare::On => olo_kit::words::tr("Shared").to_owned(),
+            VaultShare::Until(end) if end > now * 1000 => olo_kit::tr!("Until {}", olo_kit::when::date_and_time(end / 1000, now, h24)),
+            _ => olo_kit::words::tr("Not Shared").to_owned(),
+        }).collect();
         // (Who added each, an agent told from a person, whom it may be named as: "agent
         // b-api", the word first, so a name cut short in a narrow column still says it.)
         pane.bys = self.vault.items.iter().map(|i| if i.added_by_agent { olo_kit::tr!("agent {}", i.created_by) } else { i.created_by.clone() }).collect();
@@ -194,30 +321,29 @@ impl ArmadaApp {
         pane.place_w = (widest(&mut pane.places.iter().map(String::as_str)) + 14.0).ceil().clamp(80.0, 180.0);
         pane.by_w = (bys + 14.0).ceil().clamp(80.0, 160.0);
         pane.added_w = (widest(&mut pane.added.iter().map(String::as_str)) + 14.0).ceil().clamp(70.0, 110.0);
+        pane.share_w = (widest(&mut pane.sharing.iter().map(String::as_str)) + 14.0).ceil().clamp(74.0, 150.0);
     }
 
     /// The table's selection is made to say what is selected (by id), as the table is
     /// ordered now.
     fn sync_vault_selection(&self) {
-        let row = self.selected_vault_item.as_deref().and_then(|id| self.vault.items.iter().position(|i| i.item_id == id));
         let list = &self.vault_pane.items;
-        if list.selected_row() != row {
-            match row {
-                Some(row) => list.select_row(row),
-                None => {
-                    let mut state = list.state_mut();
-                    state.selected.clear();
-                    state.anchor = None;
-                    state.cursor = None;
-                }
-            }
+        let ids: HashSet<_> = self.selected_vault_items.iter().collect();
+        let selected: BTreeSet<_> = (0..self.vault.items.len())
+            .filter(|shown| self.vault.items.get(list.app_row(*shown)).is_some_and(|item| ids.contains(&item.item_id))).collect();
+        let mut state = list.state_mut();
+        if state.selected != selected {
+            let first = selected.first().copied();
+            state.anchor = first;
+            state.cursor = first;
+            state.selected = selected;
         }
     }
 
     /// The table's selection changed.
     pub(crate) fn vault_picked(&mut self, cx: &mut Cx<Self>) {
-        let row = self.vault_pane.items.selected_row();
-        self.selected_vault_item = row.and_then(|r| self.vault.items.get(r).map(|i| i.item_id.clone()));
+        self.selected_vault_items = self.vault_pane.items.selected_rows().into_iter()
+            .filter_map(|row| self.vault.items.get(row).map(|item| item.item_id.clone())).collect();
         cx.invalidate();
     }
 
@@ -225,16 +351,31 @@ impl ArmadaApp {
     /// too narrow for them.
     pub(crate) fn vault_context(&mut self, row: usize, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Self>) {
         let Some(item) = self.vault.items.get(self.vault_pane.items.app_row(row)) else { return };
-        self.selected_vault_item = Some(item.item_id.clone());
+        if !self.selected_vault_items.contains(&item.item_id) {
+            self.selected_vault_items = vec![item.item_id.clone()];
+        }
         let idle = self.pending_confirm.is_none() && self.sheet == InlineSheet::None;
-        let menu = Menu::new("Item").item("Remove Item…", "remove").enabled(idle);
+        let mut menu = Menu::new("Item");
+        if self.vault.storage == VaultStorage::Service && idle {
+            menu = menu.submenu(share_menu());
+        }
+        let menu = menu.item(self.remove_vault_label(), "remove").enabled(idle);
         let view = cx.view_ref();
         olo_kit::menu::context_menu(cx, menu, at, move |command, wcx| {
-            if command == "remove" {
-                view.send(wcx, Msg::RemoveSelectedVaultItem);
+            match command {
+                "remove" => view.send(wcx, Msg::RemoveSelectedVaultItem),
+                other => {
+                    if let Some(choice) = ShareChoice::from_command(other) {
+                        view.send(wcx, Msg::VaultShareChoice(choice));
+                    }
+                }
             }
         });
         cx.invalidate();
+    }
+
+    fn remove_vault_label(&self) -> &'static str {
+        if self.selected_vault_items.len() > 1 { "Remove Items…" } else { "Remove Item…" }
     }
 
     /// Where the update that shared the Vault with every agent is said, as this person closed
@@ -290,7 +431,9 @@ impl ArmadaApp {
 
     pub(crate) fn build_vault_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
         let has_project = self.active_tree.is_some();
-        let can_add = self.conn.is_some() && has_project;
+        let storage = self.vault.storage;
+        let ready = !matches!(storage, VaultStorage::Moving | VaultStorage::Unavailable);
+        let can_add = self.conn.is_some() && has_project && ready;
 
         // The columns: the title has the room first; the short columns are as wide as what
         // they hold asks, each going whole where there isn't room for it (where it signs in
@@ -301,8 +444,9 @@ impl ArmadaApp {
         // title in the person's language too before the title's room is worked out: German's
         // "Hinzugefügt von" and "Hinzugefügt" grew after, and the last went out of the well.)
         let mut short: Vec<(&'static str, Column)> =
-            [("Username", pane.user_w), ("For", pane.place_w), ("Added By", pane.by_w), ("Added", pane.added_w)]
+            [("Shared", pane.share_w), ("Username", pane.user_w), ("For", pane.place_w), ("Added By", pane.by_w), ("Added", pane.added_w)]
                 .into_iter()
+                .filter(|(name, _)| *name != "Shared" || storage == VaultStorage::Service)
                 // ("For" in English, as a string the kit doesn't look up: the catalogs' "For" is a
                 // duration in six languages, and this column says the site a login is for.)
                 .map(|(name, w)| (name, Column::new(if name == "For" { SharedString::from(name.to_string()) } else { SharedString::from(name) }, w).fits_title()))
@@ -320,6 +464,7 @@ impl ArmadaApp {
         let items = &self.vault.items;
         self.sorted(cx, "vault-items", &self.vault_pane.items, &titles, items.len(), |row, title| match title {
             "Title" => sort_text(&items[row].title),
+            "Shared" => SortKey::Time(match items[row].share { VaultShare::Off => 0, VaultShare::On => i64::MAX, VaultShare::Until(end) => end }),
             "Username" => sort_text(items[row].username.as_deref().unwrap_or_default()),
             "For" => sort_text(self.vault_pane.places.get(row).map_or("", String::as_str)),
             "Added By" => sort_text(self.vault_pane.bys.get(row).map_or("", String::as_str)),
@@ -327,7 +472,7 @@ impl ArmadaApp {
         });
         self.sync_vault_selection();
         if std::mem::take(&mut self.vault_pane.reveal)
-            && let Some(shown) = self.selected_vault_item.as_ref().and_then(|id| self.vault.items.iter().position(|i| &i.item_id == id)).and_then(|row| self.vault_pane.items.shown_row(row))
+            && let Some(shown) = self.selected_vault_items.first().and_then(|id| self.vault.items.iter().position(|i| &i.item_id == id)).and_then(|row| self.vault_pane.items.shown_row(row))
         {
             self.vault_pane.items.reveal(cx, shown);
         }
@@ -343,6 +488,7 @@ impl ArmadaApp {
             let said = match cell.column.checked_sub(1).and_then(|c| shown.get(c)) {
                 // (No key before each: every row had the same one, which says nothing.)
                 None => return cell.text(g, item.title.clone()),
+                Some(&"Shared") => or_none(this.vault_pane.sharing.get(row).map_or("", String::as_str)),
                 Some(&"Username") => or_none(item.username.as_deref().unwrap_or_default()),
                 Some(&"For") => or_none(this.vault_pane.places.get(row).map_or("", String::as_str)),
                 Some(&"Added By") => or_none(this.vault_pane.bys.get(row).map_or("", String::as_str)),
@@ -354,12 +500,21 @@ impl ArmadaApp {
         .on_select(cx.msg(Msg::VaultPicked))
         .on_context(cx.msg_with(|(row, at): &(usize, olo_kit::Point<olo_kit::Pixels>)| Msg::VaultContext(*row, *at)));
         let table = sorts(table, cx, "vault-items", &self.vault_pane.items, &titles);
-        let items: Element = if !has_project {
+        let items: Element = if storage == VaultStorage::Moving {
+            armada_empty_well_with("passwords", "Moving the Vault", "", true, avail_w.min(360.0), vec![olo_kit::widgets::turning_of(READING_RING)])
+        } else if storage == VaultStorage::Unavailable {
+            let retry = Button::new("Try Again").on_click(cx.msg(Msg::VaultRetry)).into_element();
+            armada_empty_well_with("passwords", "Vault Service Unavailable", "Try the Vault again after the host’s service is running.", true, avail_w.min(360.0), vec![retry])
+        } else if !has_project {
             armada_empty_well_for("passwords", "No Project Yet", "A Vault is a project’s. Launch a lead agent to make this host’s first project.", avail_h)
         } else if self.vault.items.is_empty() {
             armada_empty_well_for("passwords", "The Vault Is Empty", VaultReach::of(&self.vault).empty(), avail_h)
         } else {
-            table.into_element()
+            div().size_full().on_key_down(cx.listener(|this, e: &olo_kit::KeyDownEvent, cx| {
+                if matches!(e.keystroke.key.as_str(), "delete" | "backspace") && !e.keystroke.modifiers.modified() {
+                    this.message(Msg::RemoveSelectedVaultItem, cx);
+                }
+            })).child(table).into_element()
         };
 
         // Its heading, beside the way back to the agents where a page has that in its head.
@@ -385,6 +540,24 @@ impl ArmadaApp {
         };
 
         let mut page = div().size_full().flex().flex_col().gap(px(m::STACK)).child(heading);
+        if self.can_install_vault() {
+            let (label, description) = match storage {
+                VaultStorage::Legacy => ("Set Up…", "Give the Vault its own account to protect the files that hold its passwords and keys."),
+                VaultStorage::Unavailable => ("Install Again…", "Install the Vault service again if it doesn’t start."),
+                _ => ("Update…", "Update the Vault service to match this host’s Armada daemon."),
+            };
+            let setting_up = self.vault_setting_up.as_ref() == Some(&self.host_key());
+            let said = if setting_up { "Setting up the Vault service…" } else { description };
+            let mut install = Button::new(label).enabled(!setting_up && self.conn.is_some()).on_click(cx.msg(Msg::VaultSetUp));
+            if storage == VaultStorage::Legacy {
+                install = install.tip("Armada will move the Vault. Backups made before the move may still contain the old key.");
+            }
+            page = page.child(
+                div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).flex_shrink_0()
+                    .child(div().flex_1().min_w_0().child(StringView::new(said).small(true).dim(true).wrap(true)))
+                    .child(install),
+            );
+        }
         // (Whose it all is, said once: under the heading while there is anything in it and no
         // notice is shown. The update's notice says it; an older host's says otherwise, where
         // it would be false; the empty well says it in its own words. It stays while an alert
@@ -392,7 +565,7 @@ impl ArmadaApp {
         // as a horizontal third it gives way to the list, which kept a row and a half beside
         // it: the heading and the count stay.)
         let notice = self.vault_notice(cx);
-        if let Some(said) = VaultReach::of(&self.vault).listed().filter(|_| !self.vault.items.is_empty() && notice.is_none() && avail_h >= 200.0) {
+        if let Some(said) = VaultReach::of(&self.vault).listed().filter(|_| storage != VaultStorage::Legacy && !self.vault.items.is_empty() && notice.is_none() && avail_h >= 200.0) {
             page = page.child(StringView::new(said).small(true).dim(true).wrap(true));
         }
         if let Some(notice) = notice {
@@ -406,7 +579,7 @@ impl ArmadaApp {
         // The footer: put one in by hand or from a person's store, take one out; when it was
         // last asked, and asking again. (Each button whole or not there, the last to go
         // first: what goes is in the row's menu, and the app's.)
-        let has_item = self.selected_vault_item.is_some() && !self.vault.items.is_empty();
+        let has_item = !self.selected_vault_items.is_empty() && !self.vault.items.is_empty() && ready;
         let idle = self.pending_confirm.is_none() && self.sheet == InlineSheet::None;
         let tip = |button: Button| if has_project { button } else { button.tip("A Vault is a project’s: launch a lead agent to make this host’s first project.") };
         let mut footer = div()
@@ -420,17 +593,78 @@ impl ArmadaApp {
         if avail_w >= 380.0 {
             footer = footer.child(tip(Button::new("Import from Passwords…").enabled(can_add).on_click(cx.msg(Msg::OpenVaultImportDialog))));
         }
-        if avail_w >= 520.0 {
-            footer = footer.child(Button::new("Remove Item…").enabled(has_item && idle).on_click(cx.msg(Msg::RemoveSelectedVaultItem)));
+        if storage == VaultStorage::Service {
+            let view = cx.view_ref();
+            footer = footer.child(Button::new("Share").menu().enabled(has_item && idle).on_click(move |_, wcx| {
+                let bounds = wcx.listener_bounds();
+                olo_kit::menu::popup(wcx, share_menu(), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| {
+                    if let Some(choice) = ShareChoice::from_command(command) {
+                        view.send(wcx, Msg::VaultShareChoice(choice));
+                    }
+                });
+            }));
+        }
+        if avail_w >= 620.0 {
+            footer = footer.child(Button::new(self.remove_vault_label()).enabled(has_item && idle).on_click(cx.msg(Msg::RemoveSelectedVaultItem)));
         }
         footer = footer.child(div().flex_1().min_w_0());
-        if avail_w >= 820.0 {
-            footer = footer.child(StringView::new(olo_kit::tr!("Updated {}", self.last_updated)).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
+        if avail_w >= 820.0 && let Some(at) = self.last_updated {
+            footer = footer.child(StringView::new(olo_kit::tr!("Updated {}", crate::hhmm(at))).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
         }
         if avail_w >= 700.0 {
             footer = footer.child(Button::new("Refresh").on_click(cx.listener(|this, _, cx| this.refresh_live(cx))));
         }
         page.child(footer).into_element()
+    }
+}
+
+struct CustomShare {
+    date: Child<TextField>,
+    apply: Arc<dyn Fn(i64) + Send + Sync>,
+    error: bool,
+}
+
+impl CustomShare {
+    fn open(now: DateTime<Local>, apply: impl Fn(i64) + Send + Sync + 'static) {
+        let text = (now + chrono::Duration::hours(1)).format("%Y-%m-%d %H:%M").to_string();
+        let apply = Arc::new(apply);
+        open_window(WindowOptions::new("End Vault Share", 390.0, 1.0).dialog().child().fits_content(), move |cx| {
+            let date = cx.new_view(|_| TextField::new().name("End Date and Time").with_text(text.clone()));
+            cx.subscribe(&date, |this: &mut Self, event: &TextFieldEvent, cx| {
+                if matches!(event, TextFieldEvent::Entered) {
+                    this.message(true, cx);
+                }
+            });
+            date.focus(cx);
+            Self { date, apply: apply.clone(), error: false }
+        });
+    }
+}
+
+impl View for CustomShare {
+    type Message = bool;
+
+    fn message(&mut self, save: bool, cx: &mut Cx<Self>) {
+        if save {
+            let end = NaiveDateTime::parse_from_str(self.date.read(cx).text().trim(), "%Y-%m-%d %H:%M").ok()
+                .and_then(|date| Local.from_local_datetime(&date).single()).filter(|end| *end > Local::now());
+            let Some(end) = end else {
+                self.error = true;
+                cx.invalidate();
+                return;
+            };
+            (self.apply)(end.timestamp_millis());
+        }
+        cx.close_window();
+    }
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let body = div().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).w_full()
+            .child(StringView::new("Enter the local date and time as YYYY-MM-DD HH:MM.").wrap(true))
+            .child(TextControl::new(cx, &self.date).label("End Date and Time"))
+            .children(self.error.then(|| olo_kit::widgets::inline_error("Enter a valid date and time in the future.")))
+            .child(button_row().child(Button::new("Cancel").on_click(cx.msg(false))).child(Button::new("Set").default(true).on_click(cx.msg(true))));
+        crate::dialog_csd_wrap(olo_kit::words::tr("End Vault Share"), "vault-share", body.into_element(), cx)
     }
 }
 

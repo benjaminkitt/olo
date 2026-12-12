@@ -1,0 +1,62 @@
+//! Private folders for Armada's tests. Two runners can have the same PID.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub(crate) const RANDOM_BYTES: usize = 12;
+
+// Armada needs the shared parent and creator, with a different socket budget per test.
+#[allow(dead_code)]
+#[path = "../../../../tools/dev/test_dir.rs"]
+mod disk;
+pub(crate) use disk::root;
+
+pub(crate) struct TestDir(pub(crate) PathBuf);
+
+impl TestDir {
+    /// Reserve room for sockets before creating the directory. The caller
+    /// gives the longest path the directory itself can have, in bytes.
+    pub(crate) fn make(prefix: &str, tag: &str, limit: usize, parent: Option<OsString>) -> Self {
+        let max_parent = limit - 1 - prefix.len() - RANDOM_BYTES;
+        let base = if let Some(override_dir) = parent.filter(|p| !p.is_empty()) {
+            fs::create_dir_all(&override_dir).unwrap();
+            let base = PathBuf::from(override_dir).canonicalize().unwrap();
+            let len = base.as_os_str().len();
+            assert!(len <= max_parent, "OLO_ARMADAD_TEST_TMPDIR is {len} bytes long. Use at most {max_parent} bytes to leave room for this test's sockets.");
+            base
+        } else {
+            let base = root();
+            if base.as_os_str().len() <= max_parent { base } else { PathBuf::from("/var/tmp") }
+        };
+        // Drop the descriptive tag before giving up space for the random name.
+        let tag = if base.as_os_str().len() + tag.len() <= max_parent { tag } else { "" };
+        let dir = disk::create(&base, &format!("{prefix}{tag}"), RANDOM_BYTES);
+        assert!(dir.path().as_os_str().len() <= limit, "too long for sockets: {}", dir.path().display());
+        // TestDir owns cleanup, including the option to keep a failed test's files.
+        Self(dir.keep())
+    }
+}
+
+impl std::ops::Deref for TestDir {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") {
+            eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.0.display());
+            return;
+        }
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}

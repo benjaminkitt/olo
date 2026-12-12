@@ -5,6 +5,10 @@
 //! (`commands`), with what the layout review finds (`review`), a list's
 //! selection (`list`) and the keyboard profile's keys (`keys`).
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 pub mod airplay;
 #[cfg(target_os = "linux")]
 pub mod clipboard;

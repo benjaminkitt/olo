@@ -270,10 +270,52 @@ pub struct TurnRecord {
 /// into memory and parsed every line, at every start.
 pub const RECORD_LOOK_BYTES: u64 = 4 << 20;
 
+/// Where the watcher left an open turn at exec. No transcript
+/// text is needed. A long line may still be passing under the reader.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct OpenTurn {
+    path: PathBuf,
+    turn: String,
+    read_to: u64,
+    passing: bool,
+}
+
+impl OpenTurn {
+    /// The saved path is a check. Read only the current conversation's file.
+    pub(crate) fn resume(self, cli: CliKind, path: PathBuf) -> Option<TurnRecord> {
+        if path != self.path {
+            return None;
+        }
+        let mut record = TurnRecord::of(cli, path)?;
+        if record.agy {
+            // Antigravity names no turns. Its next answer needs a new
+            // number or the watcher can mistake it for one already told.
+            record.begun = self.turn.parse().ok()?;
+            if record.begun > self.read_to {
+                return None;
+            }
+        }
+        record.under_way = Some(self.turn);
+        record.begun_seen = true;
+        record.read_to = self.read_to;
+        record.passing = self.passing;
+        Some(record)
+    }
+}
+
 impl TurnRecord {
     /// `cli`'s record at `path`; none for a harness whose record isn't read so.
     pub fn of(cli: CliKind, path: PathBuf) -> Option<TurnRecord> {
         matches!(cli, CliKind::Codex | CliKind::Antigravity).then(|| TurnRecord { path, agy: cli == CliKind::Antigravity, look_bytes: RECORD_LOOK_BYTES, ..TurnRecord::default() })
+    }
+
+    /// An unfinished turn from the history of an earlier run stays history.
+    pub(crate) fn open_turn(&self) -> Option<(CliKind, OpenTurn)> {
+        if !self.begun_seen {
+            return None;
+        }
+        let cli = if self.agy { CliKind::Antigravity } else { CliKind::Codex };
+        Some((cli, OpenTurn { turn: self.under_way.clone()?, path: self.path.clone(), read_to: self.read_to, passing: self.passing }))
     }
 
     /// Reads on from where the last look ended, at most [`Self::look_bytes`] of it: how
@@ -805,6 +847,9 @@ pub struct CodexStart<'a> {
 /// 105 s, seen, 0.174), the rest are reports.
 pub const CODEX_HOOK_EVENTS: &[(&str, u32)] = &[("SessionStart", 5), ("UserPromptSubmit", 5), ("PermissionRequest", 600), ("Stop", 5), ("PostCompact", 5)];
 
+/// Key Codex reads for its startup update check.
+const CODEX_UPDATE_CHECK: &str = "check_for_update_on_startup";
+
 /// Codex's `-c` settings for a start, each a `KEY=VALUE` to follow a `-c`, to go after its
 /// manifest's flags (`own`): the one list of what the daemon gives Codex by `-c`. A key its
 /// manifest's flags set themselves (`-c KEY=…`, or `--sandbox`, `--ask-for-approval` and
@@ -866,7 +911,19 @@ pub fn codex_settings(start: &CodexStart<'_>, own: &[String]) -> Vec<String> {
             out.push(format!("mcp_servers={{{}}}", off.join(",")));
         }
     }
+    // An update would replace the program every project uses. Put this
+    // last even when the manifest asks Codex to check for updates.
+    out.push(format!("{CODEX_UPDATE_CHECK}=false"));
     out
+}
+
+pub fn codex_flags_set_update_check(flags: &[String]) -> bool {
+    // Codex also accepts an equals sign after the short option. Recognize
+    // that spelling here without changing which permission flags win.
+    codex_own_keys(flags).iter().any(|key| key == CODEX_UPDATE_CHECK)
+        || flags.iter().take_while(|f| *f != "--").any(|f| {
+            f.strip_prefix("-c=").and_then(|s| s.split_once('=')).is_some_and(|(key, _)| key.trim() == CODEX_UPDATE_CHECK)
+        })
 }
 
 /// The keys a Codex manifest's own flags set by `-c` (`-c KEY=…`, `-cKEY=…`, `--config
@@ -1083,7 +1140,7 @@ pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>,
             if manifest.policy.full_permissions {
                 argv.push("--approve".into());
             }
-            if let Some(id) = resume_id {
+            if let Some(id) = resume_id.or(fresh_session_id) {
                 argv.extend(["--session-id".into(), id.to_owned()]);
             }
             if let Some(m) = given_model(manifest) {
@@ -1154,19 +1211,8 @@ pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_i
             }
         }
         CliKind::Pi => {
-            // Pi stores sessions as JSONL files under `$PI_CODING_AGENT_SESSION_DIR`,
-            // `$PI_CODING_AGENT_DIR/sessions`, or `~/.pi/agent/sessions`.
-            let candidates = [
-                std::env::var_os("PI_CODING_AGENT_SESSION_DIR").map(PathBuf::from),
-                std::env::var_os("PI_CODING_AGENT_DIR").map(|d| PathBuf::from(d).join("sessions")),
-                Some(home.join(".pi/agent/sessions")),
-                Some(home.join(".pi/sessions")),
-            ];
-            for root in candidates.into_iter().flatten() {
-                if let Some(p) = find_file_containing(&root, conversation_id, "jsonl") {
-                    take(&mut probe, p);
-                    break;
-                }
+            if let Some(path) = crate::conversations::pi_record(store, conversation_id) {
+                take(&mut probe, path);
             }
         }
         CliKind::Command => {}
@@ -1492,6 +1538,29 @@ pub fn preview(words: &str) -> String {
 /// while its words were awaited: a resumed conversation's is hundreds of MB.)
 const WORDS_LOOK_MAX: u64 = 64 << 20;
 const WORDS_LOOK_FIRST: u64 = 1 << 20;
+
+/// The latest model named by the harness in the conversation’s own record.
+/// The launcher’s requested model and synthetic messages are not proof.
+pub(crate) fn reported_model(cli: CliKind, path: &Path) -> Option<String> {
+    let mut model = None;
+    let _ = lines_from_end(path, RECORD_LOOK_BYTES, |line| {
+        if !line.contains("\"model\"") {
+            return false;
+        }
+        let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else { return false };
+        let named = match (cli, record["type"].as_str()) {
+            (CliKind::Claude, Some("assistant")) if record["isApiErrorMessage"].as_bool() != Some(true) => record.pointer("/message/model"),
+            (CliKind::Codex, Some("turn_context")) => record.pointer("/payload/model"),
+            (CliKind::Pi, Some("message")) if record.pointer("/message/role").and_then(serde_json::Value::as_str) == Some("assistant") => record.pointer("/message/model"),
+            _ => None,
+        };
+        model = named.and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b':')))
+            .map(str::to_owned);
+        model.is_some()
+    });
+    model
+}
 
 /// `path`'s lines from its end, the last first, as far back as `max` bytes, to `take` until
 /// it says it has what it wants. Only whole lines: one cut where the reading stopped is
@@ -1983,8 +2052,7 @@ pub fn classify_screen(cli: CliKind, screen_text: &str, prev_state: &AgentState)
         );
     }
 
-    // Codex's shared-server lock, hook review and Command Center all require a
-    // person at the terminal. Each question identifies the screen in `dialog`.
+    // Each of these Codex screens needs a person at the terminal.
     if cli == CliKind::Codex {
         let named = olo_agent_screen::codex_open_elsewhere(screen_text)
             .map(|said| (olo_armada_proto::CODEX_OPEN_ELSEWHERE_DIALOG, format!("Codex says: “{said}” Its conversation is still held by Codex’s shared background server from a run before. A person presses R in its terminal once that has let it go; an agent may stop it (`oa stop`), never answer it.")))
@@ -1992,6 +2060,12 @@ pub fn classify_screen(cli: CliKind, screen_text: &str, prev_state: &AgentState)
                 olo_agent_screen::codex_hooks_review(screen_text).map(|said| {
                     (olo_armada_proto::CODEX_HOOKS_REVIEW_DIALOG, format!("Codex says: “{said}” Trusting them is kept in the account’s Codex settings: a person answers it in its terminal; an agent may stop it (`oa stop`), never answer it."))
                 })
+            })
+            .or_else(|| {
+                olo_agent_screen::codex_update_offer(screen_text).then(|| (
+                    olo_armada_proto::CODEX_UPDATE_OFFER_DIALOG,
+                    "Codex offers to update the program shared by all projects. A person can press Escape in the agent’s terminal to skip it.".to_owned(),
+                ))
             })
             .or_else(|| {
                 olo_agent_screen::codex_command_center(screen_text).then(|| {
@@ -2122,7 +2196,7 @@ pub fn classify_screen(cli: CliKind, screen_text: &str, prev_state: &AgentState)
                 || t.contains("⠴")
         });
         // (A marked choice is no prompt: a chooser at its foot reads as at work, never idle.)
-        let at_prompt = tail_lines.iter().any(|l| pi_prompt_row(l));
+        let at_prompt = tail_lines.iter().any(|l| pi_prompt_row(l)) || pi_empty_editor(screen_text);
         if active_spinner {
             (AgentState::Working, compacted)
         } else if at_prompt {
@@ -2133,6 +2207,19 @@ pub fn classify_screen(cli: CliKind, screen_text: &str, prev_state: &AgentState)
     } else {
         (AgentState::Working, compacted)
     }
+}
+
+/// Pi's default editor draws one empty row between two rules. The working
+/// folder and context count follow the editor.
+pub(crate) fn pi_empty_editor(screen: &str) -> bool {
+    let foot: Vec<_> = screen.lines().rev().map(str::trim).skip_while(|line| line.is_empty()).take(6).collect();
+    let rule = |line: &str| line.chars().count() >= 12 && line.chars().all(|c| c == '─');
+    foot.windows(5).any(|rows| {
+        let [stats, folder, bottom, field, top] = rows else { return false };
+        let context = stats.split_whitespace().any(|word| word.contains("%/") || word.starts_with("?/"));
+        let model_missing = stats.split_whitespace().any(|word| word == "no-model");
+        context && !model_missing && folder.starts_with(['/', '~']) && bottom == top && rule(bottom) && field.is_empty()
+    })
 }
 
 /// Whether `row` is Pi's own prompt, as Pi's screen is read here: `>` or `❯` alone or with
@@ -3453,9 +3540,18 @@ mod tests {
         add(&transcript, &step(serde_json::json!({ "type": "GENERIC", "content": "a.txt" })));
         agy.read_on();
         assert!(agy.under_way_now(), "a tool's call ended its turn");
+        let (cli, open) = agy.open_turn().unwrap();
+        assert!(open.resume(cli, rollout).is_none(), "carried the turn into a different file");
+        let (_, open) = agy.open_turn().unwrap();
         add(&transcript, &step(serde_json::json!({ "type": "PLANNER_RESPONSE", "status": "DONE", "content": "done" })));
         agy.read_on();
         assert_eq!((agy.under_way.clone(), agy.untold_end()), (None, Some(Some("done".to_owned()))));
+        // A shorter transcript after exec belongs to the history the new
+        // watcher finds. Its unfinished turn may belong to an earlier run.
+        fs::write(&transcript, step(serde_json::json!({ "type": "USER_INPUT", "content": "Old" }))).unwrap();
+        let mut resumed = open.resume(cli, transcript.clone()).unwrap();
+        resumed.read_on();
+        assert!(!resumed.under_way_now());
         assert!(TurnRecord::of(CliKind::Claude, transcript).is_none());
     }
 

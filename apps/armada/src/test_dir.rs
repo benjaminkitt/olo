@@ -1,66 +1,88 @@
-//! A test's own folder, removed as it is dropped: when its test passes and when it fails (a
-//! panic's unwinding drops it too), so none is left standing in `/var/tmp`; a failed test's
-//! is kept, and its path said, only with `OLO_KEEP_TEST_DIRS=1`. Its name is random, so no
-//! test removes a folder it didn't make. It is its path wherever one is asked.
-
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
-pub(crate) struct TestDir(PathBuf);
+#[path = "../../../crates/armada-proto/tests/scratch/mod.rs"]
+mod scratch;
+pub(crate) use scratch::TestDir;
 
 impl TestDir {
-    /// `/var/tmp/olo-armada-KIND-` and 12 random hex digits, made.
-    pub(crate) fn new(kind: &str) -> TestDir {
-        let dir = Self::unmade(kind);
-        std::fs::create_dir_all(&dir.0).unwrap();
-        dir
-    }
-
-    /// [`TestDir::new`]'s name, made by what first writes in it (a test window's, which most
-    /// windows never save in, and some tests never close).
-    pub(crate) fn unmade(kind: &str) -> TestDir {
-        let id = olo_armada_proto::new_id();
-        TestDir(PathBuf::from(format!("/var/tmp/olo-armada-{kind}-{}", &id[id.len() - 12..])))
+    pub(crate) fn new(kind: &str) -> Self {
+        Self::make(&format!("olo-armada-{kind}."), "", 107 - "/mock-rpc.sock".len(), None)
     }
 }
 
-/// A daemon's socket where none listens or ever will: in a test's own folder that is never
-/// made (its name random), so a call there fails at once, as one to a daemon gone does, and
-/// reaches nothing (`transport::test_roads`). For a test whose window has a connection it
-/// never answers on.
+/// A test can finish with its window still open on another thread.
+/// Drop its folder on close, or when the test program exits.
+pub(crate) struct WindowDir(pub(crate) PathBuf);
+
+static WINDOWS: LazyLock<Mutex<Vec<TestDir>>> = LazyLock::new(|| {
+    extern "C" fn close_remaining() {
+        WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    // SAFETY: the callback has the C ABI, takes no arguments and uses only static data.
+    assert_eq!(unsafe { libc::atexit(close_remaining) }, 0);
+    Mutex::new(Vec::new())
+});
+
+impl WindowDir {
+    pub(crate) fn new() -> Self {
+        let dir = TestDir::new("window-files");
+        let path = dir.clone();
+        WINDOWS.lock().unwrap().push(dir);
+        Self(path)
+    }
+}
+
+impl Drop for WindowDir {
+    fn drop(&mut self) {
+        let mut open = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(index) = open.iter().position(|dir| **dir == self.0) {
+            open.swap_remove(index);
+        }
+    }
+}
+
+/// A connection to a daemon that has gone away. Drop the folder before returning.
 pub(crate) fn nowhere() -> PathBuf {
-    TestDir::unmade("nowhere").join("d.sock")
+    TestDir::new("nowhere").join("d.sock")
 }
 
-/// Whether `path` is in a test's own folder, a [`TestDir`]'s (`/var/tmp/olo-armada-KIND-`
-/// and its 12 hex digits), as a test's own home is (`pin_files`'): what a test may reach of
-/// the account's files ([`crate::config::account_file`]). Never another folder of
-/// `/var/tmp/olo-armada-…`: the lead's runs' and the live runs' are there too.
+/// The app and its child processes may use a test home or a socket inside
+/// one of our private directories. Other Armada runs share the parent.
 pub(crate) fn is_a_tests(path: &Path) -> bool {
     use std::path::Component;
     let a_test_dirs = |name: &str| {
         name.strip_prefix("olo-armada-")
-            .and_then(|rest| rest.rsplit_once('-'))
-            .is_some_and(|(kind, id)| !kind.is_empty() && id.len() == 12 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+            .and_then(|rest| rest.rsplit_once('.'))
+            .is_some_and(|(kind, id)| !kind.is_empty() && id.len() == scratch::RANDOM_BYTES && id.bytes().all(|b| b.is_ascii_alphanumeric()))
     };
-    path.strip_prefix("/var/tmp")
-        .ok()
-        .is_some_and(|rest| rest.components().all(|part| matches!(part, Component::Normal(_))) && rest.components().next().is_some_and(|folder| folder.as_os_str().to_str().is_some_and(a_test_dirs)))
+    [scratch::root(), PathBuf::from("/var/tmp")].iter().any(|parent| {
+        path.strip_prefix(parent).ok().is_some_and(|rest| {
+            rest.components().all(|part| matches!(part, Component::Normal(_))) && rest.components().next().is_some_and(|folder| folder.as_os_str().to_str().is_some_and(a_test_dirs))
+        })
+    })
 }
 
-/// What a test may reach of the account's files is a test's own folder and what is in it,
-/// and nothing wider: never a path climbing out of one, another folder of `/var/tmp` (the
-/// lead's runs', the live runs', anyone's), `/var/tmp` itself, a home's, or a relative one.
-/// (The guard had no test: widened, a test would write the account's files again unseen,
-/// found-7.)
 #[test]
 fn a_tests_own_folder_is_a_testdirs_and_nothing_wider() {
+    use std::os::unix::fs::PermissionsExt as _;
     let dir = TestDir::new("guard-test");
+    let other = TestDir::new("guard-test");
+    assert_ne!(*dir, *other);
+    assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    let path = other.clone();
+    drop(other);
+    assert!(!path.exists());
+    assert!(dir.is_dir());
     let inside = |rest: &str| format!("{}/{rest}", dir.display());
     for own in [dir.display().to_string(), inside("hosts.json"), inside("config/olo-agent-armada/hosts.json")] {
         assert!(is_a_tests(Path::new(&own)), "{own}: a test's own");
     }
     for outside in [
         inside("../olo-armada-lead/hosts.json"),
+        "/var/tmp/olo-armada-.0123456789ab/hosts.json".into(),
+        "/var/tmp/olo-armada-guard.0123456789a!/hosts.json".into(),
+        "/tmp/olo-armada-guard.0123456789ab/hosts.json".into(),
         "/var/tmp/olo-armada-x/../y".into(),
         "/var/tmp/olo-armada-lead/hosts.json".into(),
         "/var/tmp/olo-armada-live/state".into(),
@@ -77,30 +99,5 @@ fn a_tests_own_folder_is_a_testdirs_and_nothing_wider() {
         String::new(),
     ] {
         assert!(!is_a_tests(Path::new(&outside)), "{outside:?}: not a test's own");
-    }
-}
-
-impl std::ops::Deref for TestDir {
-    type Target = PathBuf;
-    fn deref(&self) -> &PathBuf {
-        &self.0
-    }
-}
-
-impl AsRef<Path> for TestDir {
-    fn as_ref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        // (A failed test's folder kept, and where it is said, only with OLO_KEEP_TEST_DIRS=1:
-        // the one switch to look at a failure's leftovers.)
-        if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") {
-            eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.0.display());
-            return;
-        }
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }

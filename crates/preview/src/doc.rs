@@ -797,15 +797,14 @@ mod tests {
 
     #[test]
     fn markdown_pictures() {
-        let dir = std::env::temp_dir().join(format!("olo-md-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 10, 10, 255])).save(dir.join("a.png")).unwrap();
-        let b = parse_markdown_in("Before ![A](a.png) after\n\n<img src=\"./a.png\" alt='B'>\n", Some(&dir));
+        let b = parse_markdown_in("Before ![A](a.png) after\n\n<img src=\"./a.png\" alt='B'>\n", Some(dir));
         assert!(matches!(&b[0], Block::Para(s) if plain(s) == "Before"));
         assert!(matches!(&b[1], Block::Picture { image, alt, .. } if image.size == [4, 3] && alt == "A"));
         assert!(matches!(&b[2], Block::Para(s) if plain(s) == "after"));
         assert!(matches!(&b[3], Block::Picture { alt, .. } if alt == "B"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -701,11 +701,10 @@ pub struct Account {
     /// Its latest requests, newest last (at most [`RECENT`]).
     #[serde(default)]
     pub recent: VecDeque<Request>,
-    /// Where its sign-in is kept, if not here: the pool that renews it
-    /// (a Rex host's, by the host's id; or, on a host, the name of the
-    /// pool that lent it). This pool then never renews it itself, and
-    /// asks the keeper for a newer one (`gateway::hosted`): a
-    /// provider's refresh token is spent once, by one pool.
+    /// Another pool keeps this sign-in. On a desktop this is the
+    /// host's id. A host can still have the name of the pool that
+    /// lent it the sign-in in an older build. Neither borrows it back
+    /// (`gateway::hosted`).
     #[serde(default)]
     pub kept_on: Option<String>,
     /// Kept here for a while for one host alone (by its id), and since when

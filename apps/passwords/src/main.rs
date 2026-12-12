@@ -4223,9 +4223,7 @@ mod tests {
     /// for the next; one bound since by another is left alone.
     #[test]
     fn a_quitting_passwords_lets_go_of_its_sockets() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-passwords-served-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("passwords-served-");
         let path = dir.join("keychain.sock");
         let _listening = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let served = super::Served::now(path.clone()).unwrap();
@@ -4235,7 +4233,6 @@ mod tests {
         let _theirs = std::os::unix::net::UnixListener::bind(&path).unwrap();
         served.release();
         assert!(path.exists(), "another's left alone");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A passkey is used without anyone asked only on an agent's screen

@@ -11,10 +11,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use olo_armada_proto::{OpItemOverview, Request, ResponseData, VaultItemSummary};
+use olo_armada_proto::{OpItemOverview, ResponseData, VaultItemSummary, VaultPrivateImport};
 use olo_kit::{
     Child, Cx, Element, FontWeight, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View, WindowOptions, div, metrics as m, open_window, px, style, theme,
-    widgets::{BBox, Button, Cell, Column, ColumnListView, ListModel, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_row, inline_error},
+    widgets::{BBox, Button, Cell, CheckBox, Column, ColumnListView, ListModel, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_row, inline_error},
 };
 
 use crate::transport::ArmadaConn;
@@ -32,6 +32,7 @@ pub struct VaultImportDialog {
     tree_id: String,
     /// Who will use what is imported, as the host says.
     reach: crate::vault_tab::VaultReach,
+    share: bool,
     search: Child<TextField>,
     /// Every item the store listed, and what each is searched by (lower case).
     items: Vec<OpItemOverview>,
@@ -72,6 +73,7 @@ pub enum VaultImportMsg {
     /// is open, through each search).
     Sorted,
     ImportSelected,
+    Share(bool),
     /// One item is in the vault (`Ok`), or failed (its name and why).
     Progress(Result<Box<VaultItemSummary>, (String, String)>),
     /// The import ended: stopped or through, with the failures.
@@ -111,6 +113,7 @@ impl VaultImportDialog {
             conn,
             tree_id,
             reach,
+            share: true,
             search,
             items: Vec::new(),
             haystacks: Vec::new(),
@@ -196,6 +199,7 @@ impl VaultImportDialog {
         self.importing = Some((0, picked.len(), stop.clone()));
         self.error = None;
         let (conn, tree_id, messenger) = (self.conn.clone(), self.tree_id.clone(), cx.messenger());
+        let share = self.share;
         olo_kit::app_kit::pool::run(move || {
             let mut failed = Vec::new();
             for item in picked {
@@ -204,7 +208,7 @@ impl VaultImportDialog {
                 }
                 // (By its id, in its vault: two items may share a name, and a name may hold a `/`.)
                 let res = olo_armada_proto::op_cli::fetch_item(&item.id, Some(&item.vault_name)).map_err(|e| e.to_string()).and_then(|got| {
-                    match conn.call(Request::VaultImport {
+                    match conn.call(VaultPrivateImport {
                         tree_id: tree_id.clone(),
                         title: got.title,
                         category: got.category,
@@ -212,7 +216,7 @@ impl VaultImportDialog {
                         username: got.username,
                         source_op_ref: Some(got.source_op_ref),
                         fields: got.fields,
-                    })? {
+                    }.request(share))? {
                         ResponseData::VaultItem(summary) => Ok(Box::new(summary)),
                         _ => Err(olo_kit::words::tr("the host answered something else than the item").into()),
                     }
@@ -291,6 +295,10 @@ impl View for VaultImportDialog {
             }
             VaultImportMsg::SelectionChanged | VaultImportMsg::Sorted => cx.invalidate(),
             VaultImportMsg::ImportSelected => self.import_selected(cx),
+            VaultImportMsg::Share(share) => {
+                self.share = share;
+                cx.invalidate();
+            }
             VaultImportMsg::Progress(res) => {
                 if let Some((done, _, _)) = &mut self.importing {
                     *done += 1;
@@ -412,7 +420,7 @@ impl View for VaultImportDialog {
             crate::armada_empty_well_with("passwords", "Reading Your Password Store", "If Passwords asks, allow it there.", true, 300.0, vec![bar])
         };
 
-        let store_box = BBox::new("From Your Password Store")
+        let mut store_box = BBox::new("From Your Password Store")
             .child(
                 div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.search).label("Search:"))).child(
                     MenuField::new("armada-vault-import-vault", vault_opts, self.vault_idx)
@@ -421,8 +429,11 @@ impl View for VaultImportDialog {
                         .on_change(cx.msg_with(|i: &usize| VaultImportMsg::SelectVault(*i))),
                 ),
             )
-            .child(div().h(px(232.0)).w_full().child(listed))
-            .child(actions);
+            .child(div().h(px(232.0)).w_full().child(listed));
+        if self.reach == crate::vault_tab::VaultReach::Selective {
+            store_box = store_box.child(CheckBox::new("Share with project’s agents", self.share).enabled(!busy).on_toggle(cx.msg_with(|v: &bool| VaultImportMsg::Share(*v))));
+        }
+        let store_box = store_box.child(actions);
 
         // (Whose it will be, said before anything is chosen, as the host has it.)
         let mut col = div()
@@ -488,6 +499,7 @@ mod tests {
             conn,
             tree_id: "t".into(),
             reach: crate::vault_tab::VaultReach::Project,
+            share: true,
             search: cx.new_view(|_| TextField::new()),
             items: Vec::new(),
             haystacks: Vec::new(),

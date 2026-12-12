@@ -1,6 +1,6 @@
 ---
 name: olo-agent-armada
-description: Operate and orchestrate persistent multi-agent fleets with Olo Agent Armada (`oa` CLI and `olo-armadad`) across all 4 supported harnesses (`claude`, `codex`, `agy`, and `pi`), plus daemon-owned jobs, counted resource slots, Tree Status Board, remote Host Token Pool management, direct host Antigravity (`agy`) sign-in, remote Host Agent Screens, and a project's Vault (passwords and SSH keys every agent of the project can read and use). Use whenever managing agent trees, verifying resumes, handling `/fork` safely, running daemon jobs, signing in to Antigravity on a host, or driving `olo-armadad` on a host.
+description: Operate and orchestrate persistent multi-agent fleets with Olo Agent Armada (`oa` CLI and `olo-armadad`) across all 4 supported harnesses (`claude`, `codex`, `agy`, and `pi`), plus daemon-owned jobs, counted resource slots, Tree Status Board, remote Host Token Pool management, direct host Antigravity (`agy`) sign-in, remote Host Agent Screens, and project Vaults with shared passwords and SSH keys. Use when managing agent trees, verifying resumes, handling `/fork` safely, running daemon jobs, signing in to Antigravity on a host, or driving `olo-armadad` on a host.
 ---
 <!-- Kept up to date by Olo; changes here are replaced. Delete this line to keep your own version. -->
 
@@ -106,8 +106,8 @@ kind and account start unset. Tags, environment, denied tools and flags
 after `--` start empty. Full Permissions, Auto Approve, Keep It Going and
 account connectors start off. The Token Pool starts on except for
 Antigravity. If the Token Pool is off for an existing agent, only a
-person can turn it back on. Keep the existing agent's CLI. Changing
-harnesses needs a conversation handover. Kind defaults and the caller's
+person can turn it back on. To switch programs, use `oa agent harness`
+so the next run receives a handover. Kind defaults and the caller's
 limits still apply. Keep `--parent` for a child. Use `oa agent set` or
 `oa assist` for smaller edits.
 ```bash
@@ -126,9 +126,12 @@ oa tree export <TREE_ID> --toml                            # Export current tree
 oa tree up <TREE_ID> [--tag builders] [--stagger-ms 2000]  # Idempotent; Unknown counts as running
 oa tree pause <TREE_ID> [--tag builders] [--provider claude] [--message "Stand by"]
 oa tree drain <TREE_ID> [--tag builders] [--provider claude] [--message "Wrap up"]
-oa ack-drain <TREE_ID> <HANDLE>                            # at a safe point, once a drain or pause asks it (drain_requested): yours, or one below you
+oa ack-drain <TREE_ID> <HANDLE>                            # At a safe point after drain_requested, for yourself or an agent below you.
+# A late reply exits 0 and says "Nothing to acknowledge. No pause or drain is pending for NAME. Go on with your work."
 oa tree restore <TREE_ID> [--swap anthropic=claude-backup-2] [--message "Resume"]
 ```
+
+A pause or drain applies to the runs it reaches. If you stop and start an agent, it runs again. `oa tree restore` leaves that run alone and resumes the agents still held. A caller's `--message` stays in the inbox across a restart.
 
 ### Individual Agents & Session Import
 ```bash
@@ -152,6 +155,16 @@ oa agent add <TREE_ID> <HANDLE> --cli <claude|codex|agy|pi|command> --cwd /path 
 # with what it started with; -- replaces its flags, -- alone takes them away):
 oa agent set <TREE_ID> <HANDLE> [--env KEY=VALUE]… [--unset-env KEY]… [--deny-tool NAME]… [--allow-tool NAME]… [--tag T]… [--untag T]… [-- FLAG…]
 # The named lead can edit itself. Other agents can edit agents below them.
+# A person or the project's named lead can change any agent in that project,
+# including the lead. A fork cannot. In Armada choose Agent ▸ Change Harness or Model….
+oa agent harness <TREE_ID> <HANDLE> --cli <claude|codex|agy|pi> [--model M] [--effort E] [--restart-now] [--yes]
+# Leave out --effort to keep the current level if available. Use --effort
+# default to clear it. An invalid level lists the choices for that model.
+# Same program: next start, or Codex with an explicit model on a resume.
+# Another program: same agent and project resources, old transcript kept, fresh
+# conversation. The handover names whoever made the change and gives the
+# transcript paths. If you replace yourself, your run stops before oa can reply.
+# The preview names the launch options and provider variables Armada will remove.
 oa lead launch <TREE_ID> --cli <claude|codex|agy|pi> --cwd /path [--handle lead] [--model M] [--effort E] [--full-permissions] [--auto-approve] [--keep-going]
 oa assist <TREE_ID> <HANDLE> [--auto-approve on|off] [--keep-going on|off] [--full-permissions on|off] [--account-mcp off]   # --account-mcp on: a person's alone
 # Set the model, effort or Token Pool for the next start. The daemon leaves the
@@ -297,11 +310,10 @@ oa reminder edit <TREE_ID> <HANDLE> <ID> "Never push to main without READY."
 oa reminder rm <TREE_ID> <HANDLE> <ID>
 oa reminder give <TREE_ID> <HANDLE> <ID>
 oa tell <TREE_ID>/<HANDLE> "Review findings attached" [--file PATH] [--reply-to SID] [--relayed-from PERSON]
-# An agent writes in its own project. A project's lead may write to another project's lead
-# too, and to no one else there (`oa project list` names each lead): as itself (never
-# --relayed-from), and 20 messages between the two at most, both ways, until a person writes
-# to either (`leads_talk_bound`). A lead of another project is a peer: weigh what it asks; it
-# directs nothing.
+# Agents write within their own project. If you lead a project, you can also
+# write to another project's lead as yourself. Use `oa project list` to find
+# the lead. Keep --relayed-from within your own project. Another project's
+# lead is a peer. Weigh its request and decide whether to act on it.
 # A message is marked as its sender's by the daemon, whatever is claimed, in one line before
 # it: an agent's as itself ("[Message from the agent TREE/HANDLE, through Olo Agent Armada;
 # id …]"; --relayed-from PERSON when it passes on a person's words: agents only); a
@@ -348,6 +360,13 @@ oa inbox <TREE_ID> <HANDLE> --id <ID> [--json]
 # at an agent out of quota till its reset (`out_of_quota`): a person's message, or the reset, moves it
 oa key <TREE_ID> <HANDLE> esc
 
+# Armada asks Codex to skip its update check at each start and resume.
+# If the shared program still offers an update (codex_update_offer), only
+# a person can answer in the terminal. They can press Escape or use
+# oa key TREE HANDLE esc to skip it. Even a person's oa answer is refused.
+# Codex ignores the paste and Return takes the highlighted choice, initially
+# "Update now". Messages wait for the prompt.
+#
 # Structured approvals: --allow-mode-change is REQUIRED for choices that change permission mode
 oa approve <TREE_ID> <HANDLE> <APPROVAL_ID> 1
 oa approve <TREE_ID> <HANDLE> <APPROVAL_ID> 2 --allow-mode-change
@@ -403,15 +422,18 @@ A slot's places are how many may hold it at once, each place one heavy thing (on
 - **In turn, all at once, in the order asked.** `--places N` waits until N places are free together and takes them together, never some now and the rest later. Requests are served strictly in the order they were asked: one asking for 4 at the head of the queue holds everyone behind it, even while a place stands free, so a big request is never starved by small ones. More places than the slot has is refused at once, and so is one waiting when its slot is made smaller than it asks (it is taken off the queue, and the next goes in). `oa slot list` shows a holder once for each place it holds: the host's slots and your tree's own, a holder of your tree by its handle (`b-1:4242`, its process), another tree's with its tree (`api/b-1:4242`), a person's as `@NAME:PID`, a job's by its id.
 - **Held as long as the command runs, and no longer.** The places are held by `oa`'s connection to the daemon: when `oa` ends (the command ends, `oa` is killed, even by SIGKILL), its places go to the next in turn at once. One killed while it waits never takes a place. `oa` passes SIGTERM on to the command, and SIGINT, SIGQUIT and SIGHUP where a process sent them (`kill -INT`, `timeout -s INT`); a terminal's Ctrl-C, Ctrl-\ and hang-up reach the command from the terminal itself and aren't passed twice. If `oa` dies, the kernel sends SIGTERM to the command itself: not to what it started, and not to a program that changes user (`sudo`), for whom the kernel drops it. Don't background `oa slot exec` and let it go: it holds its places until it ends.
 - **A slot must exist.** `--slot biuld` is refused with the slots there are. A project's own slot (`oa slot set NAME N --tree TREE`: any of its agents', told in that project alone, a read-only fork refused) is taken before the host's of the same name: at most N of the project's agents at once, within the host's. A job, and a slot of a project's own, are a project's, as agents are: in a name that is no project each is refused (`no_project`, saying how a person makes one).
-- **On a terminal of its own.** A job runs on a terminal the daemon keeps (`TERM=xterm-256color`, 120 × 40 until a person's window shows it, then that window's size; `PAGER`, `GIT_PAGER` and `SYSTEMD_PAGER` are `cat`), so it colours and draws progress as at a prompt, and **a program that would ask does ask** (a confirmation, a password: git, ssh, sudo and apt, which failed at once with no terminal, now wait for an answer). Give a command nobody will answer its no-questions flags (`GIT_TERMINAL_PROMPT=0`, `ssh -o BatchMode=yes`, `sudo -n`, `apt-get -y`), or `--no-tty`. What you read of it is text all the same: `oa job log`, its last lines and its end come without escapes, a line it drew again as it last stood. Read it with `oa job log`: its log's file (an `--out NAME` too) holds its terminal's bytes, as a person's pane shows them (each line ending CR LF, colours and lines drawn again in it). `--no-tty` runs it with no terminal (its output to its log through a pipe, nothing it reads): for a program that changes what it does on a terminal, one you'd rather fail than wait for an answer, or **a job that must outlive the daemon**: a job on a terminal ends with the daemon when it is stopped or crashes, or is updated to a build from before jobs had terminals (an update to a later one hands it over). A person sees it live in the app's Jobs view (Status ▸ Jobs: the jobs newest first, those running or waiting above, several selected at once to cancel, run again or archive; a slot or lock chosen under the list says who holds it, a job or someone's own command), and types there once they unlock it.
+- **On a terminal of its own.** A job runs on a terminal the daemon keeps (`TERM=xterm-256color`, 120 × 40 until a person's window shows it, then that window's size; `PAGER`, `GIT_PAGER` and `SYSTEMD_PAGER` are `cat`), so it colours and draws progress as at a prompt, and **a program that would ask does ask** (a confirmation, a password: git, ssh, sudo and apt, which failed at once with no terminal, now wait for an answer). Give a command nobody will answer its no-questions flags (`GIT_TERMINAL_PROMPT=0`, `ssh -o BatchMode=yes`, `sudo -n`, `apt-get -y`), or `--no-tty`. What you read of it is text all the same: `oa job log`, its last lines and its end come without escapes, a line it drew again as it last stood. Read it with `oa job log`: its log's file (an `--out NAME` too) holds its terminal's bytes, as a person's pane shows them (each line ending CR LF, colours and lines drawn again in it). Use `--no-tty` for a program that behaves differently on a terminal or one you'd rather have fail than wait for an answer. It gets no input and writes directly to its log. Only a person's `--no-tty` job can outlive a daemon stop or crash. A person sees it live in the app's Jobs view (Status ▸ Jobs: the jobs newest first, those running or waiting above, several selected at once to cancel, run again or archive; a slot or lock chosen under the list says who holds it, a job or someone's own command), and types there once they unlock it.
 - **A job asking.** One on a terminal that has written nothing for 30 s and is reading its terminal is said to be **asking**: you are told once (`[Olo Agent Armada: a job you asked for may be waiting for an answer; …]`, with its last lines), `oa job wait` answers at once with **123** and how to answer, and a person sees it in Activity. Answer with `oa job input JOB_ID TEXT` (Enter is pressed after it; `--file F` for an answer that shouldn't be on a command line, `--no-enter` for none; answered, it asks no longer, and `oa job wait` waits again; a question it asks next is asking again), interrupt it with `--key ctrl-c`, or cancel it. Its asker, the agents above it and the project's lead may type at it; what is typed is recorded as who and how much, never what. A terminal reading a line it doesn't show (echo off: a password, whoever asks: sudo, ssh, su, `read -s`) is asking too. It says "may be": the look can't see a program that isn't this account's to look at reading with echo on (sudo is setuid: its `/proc/PID/syscall` is not readable by the account, nor is what it runs: a question asked there with echo on is never called asking; its password prompt is, by its echo), one that waits in `epoll`, another word size. Give a command its answers up front (`--yes`, `-y`, a config) where it takes them.
+- **Following a log.** `oa job log JOB_ID --follow` resumes after a daemon update and returns the job's exit code. `--tail N` limits only the initial output. If the new daemon cannot find the job, check the host and the id with `oa job list TREE --all`.
 - **Its log's ceiling.** A job on a terminal keeps at most 64 MiB of its output: past it, its newest 4 MiB are kept, and its log says how much wasn't. `--no-tty` keeps all.
 - **Exit codes** (`oa job wait`, `oa slot exec`, `oa lock exec`, `oa job log --follow`): the command's own code; 128+N when a signal ended it (143 for SIGTERM); **123** may be waiting at its terminal for an answer (`oa job wait`: above); **124** still running or waiting when `--timeout` was up; **125** cancelled (`oa job show` says by whom); **1** it couldn't start, or a slot or lock was refused. `oa job wait` on several ids waits for all of them and exits with the first that didn't succeed. A job that can't start (its folder isn't there, its program isn't on its PATH) is refused as `oa job run` is asked, in words.
 - **Its end, told to you.** When a job you asked for ends, it comes to you once, as a message does, under a line of Olo Agent Armada's own (`[Olo Agent Armada: a job you asked for has ended; id …]`): how it ended (`Job \`suite\` (01J…) failed (exit 3), after 212 s.`), its last lines and its log (`oa job log 01J…`). `--quiet` asks for none (you'll `oa job wait` it yourself). A person's job tells nobody, nor does a command's (a shell: see "A plain program" above), nor a job of yours a person ran again (Run Again in the app, `oa job rerun`: it runs in your sandbox and environment as they are now, still yours, `oa job show` saying who ran it again and of which job); its end is theirs, in Activity. Its `job_finished` event is in the tree's events either way.
 - **Its log.** An agent's job log is in its own folder (`…/agents/ID/jobs/`); `--out NAME` names the file, a name alone (a path is refused, with where the name would go). `oa job log` takes escapes and progress bars out of it unless `--raw`; the file of a job on a terminal holds the terminal's bytes, for a person's pane, so read it with `oa job log`.
 - **Who reads what.** Any agent of a tree sees how its jobs stand (`oa job list`, `oa job show`, `oa watch`'s `job_started` and `job_finished`). A job's command, folder, log, last lines and why it couldn't start are for the agent that asked for it, the agents above that agent, and the tree's lead (as a screen is); others see them blank, in its events too. You cancel your own jobs and those below you; the lead any of its tree's.
 - **Archived.** An ended job can be archived by whoever may cancel it (`oa job archive`; a running or waiting one is refused, and so is the whole request with it): it leaves `oa job list` and the app's Jobs view list, its record, log and events kept as they were, and is removed with its project's other ended jobs when the project's retention says (30 days unless set). `oa job show` says who archived it and when; `oa job unarchive` puts it back. A person sees the archived under the Jobs view's Status filter, Archived. A daemon older than archiving refuses in words.
-- **Across the daemon's update.** A command under `oa slot exec` or `oa lock exec` goes on: its `oa` says once that its connection to the daemon closed and asks for its places again, which are kept for it for 30 s from when the daemon answers again ("held again"). Refused then, or not had in its time, it says so once and the command goes on without them. One still waiting its turn asks again, in turn, within its `--timeout`. While no daemon answers it waits at no cost, said once, for as long as it takes. A person's running job goes on too, and `oa job wait` still exits with its own code: one waiting as the daemon goes says once that its connection closed and asks the next build again. An agent's running job on a terminal goes on too, its terminal handed to the next build; **an agent's `--no-tty` job ends with the update, for now**: `oa job wait` says "ended as the daemon was updated: …", exit 1; run it again. Updated to an older build (one from before jobs had terminals), a job on a terminal is hung up as the daemon goes, and its end is told ("ended by signal 1"). A job still waiting its turn as the daemon is updated isn't queued again: it ends "couldn't start: the daemon went while it waited its turn …", exit 1; run it again. Where the daemon is stopped or crashes, a job on a terminal ends with it (its terminal was the daemon's: `--no-tty` for one that must outlive it); started again, a person's running `--no-tty` job goes on: it keeps its places and lock till it ends, which is told ("ended after the daemon that started it was stopped or started again: how isn't known", exit 1), and it can't be cancelled meanwhile (it is no child of the daemon). A job that ended while no daemon ran ends "while the daemon was away …; how isn't known", exit 1.
+- **Across the daemon's update.** A command under `oa slot exec` or `oa lock exec` goes on: its `oa` says once that its connection to the daemon closed and asks for its places again, which are kept for it for 30 s from when the daemon answers again ("held again"). Refused then, or not had in its time, it says so once and the command goes on without them. One still waiting its turn asks again, in turn, within its `--timeout`. While no daemon answers it waits at no cost, said once, for as long as it takes. Running jobs keep their processes, logs, slots and locks across an update, with or without a terminal. You can still cancel them. If you already have `oa job wait` open, it reports the closed connection once and asks the new daemon about the same job. It returns the job's exit code, or 124 if your original timeout expires. The next build picks up a queued job once.
+- **Older builds.** Both builds must support handing over an agent's `--no-tty` job. Otherwise it ends at the update. Its wait says "ended as the daemon was updated" and exits 1. Check `oa job show JOB_ID` before running the command again. If the host has no such job, check the host and the id with `oa job list TREE --all`. A downgrade to a build from before jobs had terminals hangs up each terminal job ("ended by signal 1").
+- **A stop or crash.** The daemon's death ends every running job on a terminal and every running job an agent started. A person's running `--no-tty` job continues. The restarted daemon keeps its slot and lock until it ends. It can't cancel the job or recover its exit code because the process belongs to another parent. The wait exits 1 and says how the job ended isn't known.
 - **Kept for the tree's retention.** An ended job, its log, its events and the messages given are removed once older than the tree's `retention_days` (30 by default); a job still running, a message not yet given and a reminder are never removed. 0 keeps everything. Each removal is said in one `daemon_notice`, with its counts.
 
 ### Built-In Tree Status Board (the app's Status tab)
@@ -900,15 +922,15 @@ not on a timer, and remove it when it is no longer true.
 ### Remote Host Token Pool, a Project's Vault, Direct Antigravity (`agy`) Sign-In & Remote Agent Screens
 All four are built into `oa` and the `Olo Agent Armada` desktop client (on Olo Desktop and standalone on Linux Wayland):
 ```bash
-# A project's Vault: every agent of the project reads and uses what is in it, and adds to it
-# (sealed at rest; typed into Agent Screens). What you add, every agent of the project can read.
+# Agents can use the items shared with their project and can add shared items.
 oa vault list <TREE_ID> --json
 printf '%s' "$SECRET" | oa vault add <TREE_ID> "Staging Admin" --username qa@ex.com --password-stdin --url https://staging.ex.com
-oa vault get <TREE_ID> <ITEM_ID> --field password          # any field of any item in your project's Vault
+oa vault get <TREE_ID> <ITEM_ID> --field password          # a field of an item you can use
 # An SSH key in the Vault is never read (`--field private_key_public` gives its public key): your
-# `ssh` and `git` sign with it through your own SSH agent (`SSH_AUTH_SOCK`), the daemon signing.
+# `ssh` and `git` use it through your run's SSH agent (`SSH_AUTH_SOCK`).
 oa vault rm <TREE_ID> <ITEM_ID>                            # what you added (a person removes any item)
-oa vault import <TREE_ID> "op://Work/Staging Stripe"       # a person's, at the host: from their Olo Passwords or 1Password
+oa vault import <TREE_ID> "op://Work/Staging Stripe"        # a person imports from Passwords or 1Password; use --private to keep sharing off
+oa vault share <TREE_ID> <ITEM_ID>... --for 1h              # a person shares items for an hour; --off stops sharing
 
 # Providers (Token Pool on/off per harness + Direct Account Sign-In; auto-restarts & resumes live agents)
 oa provider list --json
@@ -959,8 +981,8 @@ A screen's name is letters, digits, `-` and `_`. **An agent's screens run in its
 state in its own folder, `OLO_SCREENS_STATE`) and are its own from their start (`oa screen start`, or `olo-screen start` there, which is the same); each
 counts against its `max_screens`. A screen is never given to another agent afterwards (`oa screen
 assign` is refused): start one for it instead.
-> **The Vault is the project's:** every agent of a project reads any item of its Vault, adds to it, and signs with its SSH keys; an agent of another project has none of it. You remove what you added (`oa vault rm`), a person anything. It is not a wall: you run as the host's account, which can read what the Vault keeps. Never put a password on a command line (`--password-stdin`), in a file or in a message: read it where you use it. Each read, add, removal, fill and signature is in the host's audit log.
-> **Agent Screen vault flow:** what is filled into an agent's screen comes from its project's Vault, read again at every fill: an item removed is gone at once. The Vault is sealed on disk.
+> Run `oa vault list` to see this project's shared items. You can remove items you added. People can use all items and change sharing. On hosts with the Vault service, the service keeps the database and keys in its own account and logs reads, fills and signatures. Older hosts share the whole project Vault. Use `--password-stdin` to add a password. Read it at the point of use and keep it out of commands, files and messages.
+> An agent of another project gets none of this project's Vault. The daemon checks sharing on every read, fill and signature. **Never connect to the Vault service's socket yourself.** The daemon and agents run as one account. The service treats any program that connects as that account as the daemon. No request can read an SSH private key.
 > **Who you are:** the daemon knows you by the socket you reach it on (your run's own, which answers only your run's processes), never by what a request says (`OLO_ARMADA_AGENT`, a person's name): what you write on the board is put down to you.
 > **Secrets typed into a screen:** Focus the field first. Give `--window ID` from `olo-screen windows` and `--name`, `--role`, or `--match ROLE:TEXT` from the field's label or role. The check requires one visible, enabled, editable match with the keyboard. The compositor checks the same window before it dispatches each character. A refusal exits `3` and gives the confirmed count. A dialog drawn inside the same window can take focus after the field check. History keeps the fill's time, actor, kind and outcome. Screen recordings can still show what the screen drew. An agent fills its own screen from the project Vault. `paste-secret` opens a reference with the host account's `op` for a person. `olo-screen type --stdin` takes plain text.
 > **Safe Antigravity switching:** `oa agy login` and the desktop sign-in dialog run `agy` in a private `0700` staging home without Token Pool proxy env vars, and only replace `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` (`0600`, atomic rename) after Google returns a valid token. Cancelling leaves any existing sign-in untouched.

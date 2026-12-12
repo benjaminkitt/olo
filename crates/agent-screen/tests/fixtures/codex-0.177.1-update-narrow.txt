@@ -1,0 +1,17 @@
+
+  Update available
+  · 0.177.1 →
+  0.177.3
+  Release notes:
+  https://github.c
+  om/openai/codex/
+  releases/latest
+↑
+  2. Skip
+› 3. Skip until next
+     version
+
+
+
+  enter continue ·
+  esc skip

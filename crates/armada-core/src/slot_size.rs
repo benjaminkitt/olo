@@ -111,16 +111,16 @@ fn sensible(name: &str, places: u32, tree: bool) -> Result<(), (String, String)>
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use crate::engine::tests::{TestDir, short_test_dir};
     use std::sync::Arc;
     use std::time::Duration;
 
-    use olo_armada_proto::{AgentManifest, ArmadaEvent, AuthLevel, CliKind, Request, RpcEnvelope, RpcReply, TERMINAL_ROLE, UserIdentity, new_id};
+    use olo_armada_proto::{AgentManifest, ArmadaEvent, AuthLevel, CliKind, Request, RpcEnvelope, RpcReply, TERMINAL_ROLE, UserIdentity};
 
     use super::*;
 
-    fn test_engine() -> (Arc<ArmadaEngine>, PathBuf) {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-slot-size-test-{}", new_id()));
+    fn test_engine() -> (Arc<ArmadaEngine>, TestDir) {
+        let dir = short_test_dir("slot");
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         std::fs::create_dir_all(dir.join("home")).unwrap();
@@ -274,7 +274,6 @@ mod tests {
         assert_eq!(website[website_before].summary, "this tree's own slot `build`: made with 2 places, set by `b-1`");
         assert_eq!((website[website_before].payload["tree"].as_bool(), website[website_before].payload["handle"].as_str()), (Some(true), Some("b-1")));
         assert_eq!(website[website_before + 1].summary, "this tree's own slot `build`: taken away (it had 2 places), set by `b-1`");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// `build` sized by the computer: one place, never none, on the smallest (a slot of none

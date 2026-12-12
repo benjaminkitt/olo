@@ -33,6 +33,10 @@
 //! `OLO_SECRETS_KEYFILE` keeps the store's key in a file, and
 //! `OLO_SECRETS_STORE` puts the store elsewhere.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod activated;
 mod gnome;
 mod kernel;

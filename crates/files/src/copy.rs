@@ -82,9 +82,8 @@ mod tests {
     /// whole), and a copy let run has the bytes, mode and date of its source.
     #[test]
     fn cancel_removes_partial_copy() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-files-copy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("files-copy-");
+        let dir = scratch.path();
         let from = dir.join("f.bin");
         std::fs::write(&from, vec![7u8; 1 << 20]).unwrap();
         std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o640)).unwrap();
@@ -101,6 +100,5 @@ mod tests {
         assert_eq!(whole.permissions().mode() & 0o7777, 0o640);
         assert_eq!(whole.modified().unwrap(), md.modified().unwrap());
         assert_eq!(progress.done_bytes.load(Ordering::Relaxed), 1 << 20);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

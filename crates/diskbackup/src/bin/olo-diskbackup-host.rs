@@ -345,7 +345,8 @@ struct Shared {
     upgrade: AtomicBool,
     erasing: AtomicBool,
     stop_service: AtomicBool,
-    exited: (Mutex<bool>, std::sync::Condvar),
+    stopped: (Mutex<bool>, std::sync::Condvar),
+    shutdown_replies: RwLock<()>,
 }
 
 impl Shared {
@@ -366,7 +367,8 @@ impl Shared {
             upgrade: AtomicBool::new(false),
             erasing: AtomicBool::new(false),
             stop_service: AtomicBool::new(false),
-            exited: (Mutex::new(false), std::sync::Condvar::new()),
+            stopped: (Mutex::new(false), std::sync::Condvar::new()),
+            shutdown_replies: RwLock::new(()),
         })
     }
 
@@ -513,16 +515,16 @@ impl Shared {
         }
     }
 
-    fn mark_exited(&self) {
-        let (lock, cv) = &self.exited;
+    fn mark_stopped(&self) {
+        let (lock, cv) = &self.stopped;
         if let Ok(mut done) = lock.lock() {
             *done = true;
             cv.notify_all();
         }
     }
 
-    fn wait_exited(&self, timeout: Duration) -> bool {
-        let (lock, cv) = &self.exited;
+    fn wait_stopped(&self, timeout: Duration) -> bool {
+        let (lock, cv) = &self.stopped;
         let Ok(guard) = lock.lock() else { return false };
         let (guard, _) = cv.wait_timeout_while(guard, timeout, |done| !*done).unwrap_or_else(|e| e.into_inner());
         *guard
@@ -825,7 +827,10 @@ fn serve() -> ExitCode {
     }
 
     let _ = fs::remove_file(host::socket());
-    shared.mark_exited();
+    shared.mark_stopped();
+    // Wake the shutdown callers first. They hold the read side until their
+    // replies have been flushed or the socket write has failed.
+    let _drained = shared.shutdown_replies.write().unwrap_or_else(|e| e.into_inner());
     ExitCode::SUCCESS
 }
 
@@ -1526,6 +1531,17 @@ fn handle_conn(mut conn: UnixStream, shared: Arc<Shared>, tx: mpsc::Sender<Event
         return;
     }
 
+    // Register before handle_ask can stop the loop. An idle connection or
+    // a watcher must never keep the process alive.
+    let _reply_guard = if matches!(ask, Ask::Upgrade | Ask::StopService) {
+        const SEND_TIMEOUT: Duration = Duration::from_secs(3);
+        if conn.set_write_timeout(Some(SEND_TIMEOUT)).is_err() {
+            return;
+        }
+        Some(shared.shutdown_replies.read().unwrap_or_else(|e| e.into_inner()))
+    } else {
+        None
+    };
     let reply = handle_ask(ask, &shared, &tx, &limits);
     let json_reply = match reply {
         Ok(v) => v,
@@ -1687,7 +1703,7 @@ fn handle_ask(ask: Ask, shared: &Arc<Shared>, tx: &mpsc::Sender<Event>, limits: 
                 olo_net::nudge();
             }
             let _ = tx.send(Event::Upgrade);
-            let _ = shared.wait_exited(Duration::from_secs(30));
+            let _ = shared.wait_stopped(Duration::from_secs(30));
             Ok(json!({ "upgrading": true }))
         }
         Ask::StopService => {
@@ -1695,7 +1711,7 @@ fn handle_ask(ask: Ask, shared: &Arc<Shared>, tx: &mpsc::Sender<Event>, limits: 
             shared.cancel.store(true, Relaxed);
             olo_net::nudge();
             let _ = tx.send(Event::StopService);
-            let _ = shared.wait_exited(Duration::from_secs(10));
+            let _ = shared.wait_stopped(Duration::from_secs(10));
             Ok(json!({ "stopped": true }))
         }
     }

@@ -17,6 +17,7 @@ use crate::{style, theme};
 
 /// A scroll bar's breadth.
 pub const SCROLL_BAR: f32 = 14.0;
+const KNOB_MIN: f32 = SCROLL_BAR + 4.0;
 /// How far an arrow scrolls at a click (then on, while it's held).
 const LINE: f32 = 16.0;
 /// How long an arrow is held before it scrolls on, and how fast it does
@@ -76,8 +77,7 @@ struct Bar {
 
 /// The bar's parts: the arrows at each end and the track between.
 struct Geometry {
-    back: Bounds<Pixels>,
-    forward: Bounds<Pixels>,
+    arrows: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     track: Bounds<Pixels>,
     knob: Option<Bounds<Pixels>>,
     /// How far the knob can travel, and the content's.
@@ -106,21 +106,22 @@ impl Bar {
 
     fn geometry(&self, bar: Bounds<Pixels>, scale: f32) -> Geometry {
         let (offset, max, view) = self.offsets();
-        // (A bar shorter than its two arrows, in a view a few points
-        // tall, has them half its length each, not one over the other:
-        // Calendar's hours in a third of a screen's height.)
+        // Keep both arrows only if the knob can travel between them.
+        // In Armada's History tab two 10 pt arrows left a 1 pt track.
         let len = f32::from(if self.vertical { bar.size.height } else { bar.size.width });
-        let a = px(SCROLL_BAR.min((len / 2.0).floor()).max(0.0));
-        let (back, forward, track) = if self.vertical {
+        let a = px(SCROLL_BAR);
+        let (arrows, track) = if len <= 2.0 * SCROLL_BAR + KNOB_MIN {
+            (None, bar)
+        } else if self.vertical {
+            let size = size(bar.size.width, a);
             (
-                Bounds { origin: bar.origin, size: size(bar.size.width, a) },
-                Bounds { origin: point(bar.left(), bar.bottom() - a), size: size(bar.size.width, a) },
+                Some((Bounds { origin: bar.origin, size }, Bounds { origin: point(bar.left(), bar.bottom() - a), size })),
                 Bounds::from_corners(point(bar.left(), bar.top() + a), point(bar.right(), bar.bottom() - a)),
             )
         } else {
+            let size = size(a, bar.size.height);
             (
-                Bounds { origin: bar.origin, size: size(a, bar.size.height) },
-                Bounds { origin: point(bar.right() - a, bar.top()), size: size(a, bar.size.height) },
+                Some((Bounds { origin: bar.origin, size }, Bounds { origin: point(bar.right() - a, bar.top()), size })),
                 Bounds::from_corners(point(bar.left() + a, bar.top()), point(bar.right() - a, bar.bottom())),
             )
         };
@@ -130,7 +131,8 @@ impl Bar {
         let mut knob = None;
         let mut travel = 0.0;
         if max > 0.5 && track_len > 8.0 && content > 0.0 {
-            let knob_len = (track_len * view / content).clamp((SCROLL_BAR + 4.0).min(track_len), track_len);
+            let least = KNOB_MIN.min(if arrows.is_some() { track_len } else { track_len / 2.0 });
+            let knob_len = (track_len * view / content).clamp(least, track_len);
             travel = track_len - knob_len;
             let pos = (offset / max).clamp(0.0, 1.0) * travel;
             let k = if self.vertical {
@@ -142,15 +144,19 @@ impl Bar {
             let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
             knob = Some(Bounds::from_corners(point(snap(k.left()), snap(k.top())), point(snap(k.right()), snap(k.bottom()))));
         }
-        Geometry { back, forward, track, knob, travel, max }
+        Geometry { arrows, track, knob, travel, max }
     }
 
     fn part_at(&self, g: &Geometry, p: Point<Pixels>) -> Option<Part> {
-        if g.back.contains(&p) {
-            Some(Part::Back)
-        } else if g.forward.contains(&p) {
-            Some(Part::Forward)
-        } else if g.knob.is_some_and(|k| k.contains(&p)) {
+        if let Some((back, forward)) = g.arrows {
+            if back.contains(&p) {
+                return Some(Part::Back);
+            }
+            if forward.contains(&p) {
+                return Some(Part::Forward);
+            }
+        }
+        if g.knob?.contains(&p) {
             Some(Part::Knob)
         } else if g.track.contains(&p) {
             Some(Part::Track)
@@ -176,11 +182,12 @@ impl Bar {
         } else {
             style::hline(g, bar.left(), bar.right(), bar.top(), style::shade(&p, bg, 1.35));
         }
+        let Some((back, forward)) = geo.arrows else { return };
         let down = |part| held == Some(part) && enabled;
         let (d0, d1) = if self.vertical { (Arrow::Up, Arrow::Down) } else { (Arrow::Left, Arrow::Right) };
-        arrow_button(g, geo.back, d0, down(Part::Back), enabled, &p);
-        arrow_button(g, geo.forward, d1, down(Part::Forward), enabled, &p);
-        for (b, name) in [(geo.back, d0.name()), (geo.forward, d1.name())] {
+        arrow_button(g, back, d0, down(Part::Back), enabled, &p);
+        arrow_button(g, forward, d1, down(Part::Forward), enabled, &p);
+        for (b, name) in [(back, d0.name()), (forward, d1.name())] {
             g.agent(agent::Node { role: "Button", name: Some(name.into()), bounds: b, enabled, clickable: enabled, ..Default::default() });
         }
     }
@@ -190,7 +197,7 @@ impl Bar {
     fn paint_knob(&self, g: &mut Painter, bar: Bounds<Pixels>, held: bool) {
         let p = theme::palette();
         let geo = self.geometry(bar, g.scale_factor());
-        let enabled = geo.max > 0.5;
+        let enabled = geo.knob.is_some();
         if let Some(k) = geo.knob {
             knob(g, k, self.vertical, held && enabled, &p);
         }

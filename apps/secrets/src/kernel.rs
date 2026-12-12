@@ -68,7 +68,8 @@ fn forget(store: &std::path::Path) {
 mod tests {
     #[test]
     fn kept_and_forgotten() {
-        let store = std::path::PathBuf::from(format!("/var/tmp/olo-secrets-kernel-test-{}/secrets.store", std::process::id()));
+        let dir = crate::test_dir::new("key-");
+        let store = dir.path().join("secrets.store");
         assert!(super::get(&store).is_none());
         if !super::put(&store, &[7; 32]) {
             eprintln!("no kernel keyring here");

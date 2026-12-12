@@ -4,8 +4,8 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, atomic::AtomicBool},
-    time::Duration,
+    sync::{Arc, OnceLock, atomic::AtomicBool},
+    time::{Duration, Instant},
 };
 
 use tracing::{info, warn};
@@ -89,6 +89,15 @@ use smithay::{
     },
 };
 
+#[derive(Debug)]
+pub(crate) struct Connected(Instant);
+
+impl Default for Connected {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
@@ -99,6 +108,8 @@ pub struct ClientState {
     pub pid: Option<i32>,
     /// Through olo-wlproxy, which keeps it through our restart.
     pub proxied: bool,
+    pub(crate) connected: Connected,
+    pub(crate) launched: OnceLock<DesktopChild>,
 }
 
 /// The process behind a client: the program itself, also when it comes
@@ -110,7 +121,6 @@ pub fn client_pid(client: &Client, dh: &DisplayHandle) -> Option<i32> {
     client.get_credentials(dh).ok().map(|c| c.pid)
 }
 impl ClientData for ClientState {
-    /// Notification that a client was initialized
     fn initialized(&self, _client_id: ClientId) {}
     /// Notification that a client is disconnected
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {
@@ -412,10 +422,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// The stacking (window ids, bottom first) as a client's windows began
     /// to go, its id and when (`layout::remember_placement`).
     pub closing_stack: Option<(Vec<u64>, smithay::reexports::wayland_server::backend::ClientId, std::time::Instant)>,
-    /// The client that last used a token handed out for a launch, and
-    /// when: its next requests a moment on are granted too
-    /// (`request_activation`).
-    pub launch_grant: Option<(smithay::reexports::wayland_server::backend::ClientId, std::time::Instant)>,
+    launches: Launches,
     /// Windows back after a restart before the display they were on was
     /// found (DRM finds displays a second or so after the clients
     /// reconnect): out of sight, their places kept, until it is or the
@@ -796,15 +803,253 @@ const MAX_LAUNCH_TOKENS: usize = 64;
 /// surface has no client to tell whose it was.
 struct HandedOn;
 
-/// How long a launch's token covers its client's other requests.
+/// Chrome may ask twice, first for a picture in picture and then for
+/// the window with the new tab. This grace belongs to that client alone.
 const LAUNCH_GRANT: Duration = Duration::from_secs(2);
+
+/// A launcher can report one child on the connection that received
+/// its token. It confirms the pidfd before it lets anyone reap the
+/// child. A delayed request after the launcher gave up cannot confirm.
+pub(crate) struct LaunchReceipt {
+    entry: String,
+    issued: Instant,
+    child: Option<DesktopChild>,
+}
+
+impl LaunchReceipt {
+    pub(crate) fn new(entry: String) -> Self {
+        Self { entry, issued: Instant::now(), child: None }
+    }
+
+    pub(crate) fn pin(&mut self, pid: u32) -> bool {
+        if self.child.is_some() || self.entry.is_empty() {
+            return false;
+        }
+        self.child = DesktopChild::open(pid, std::mem::take(&mut self.entry), self.issued);
+        self.child.is_some()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct DesktopChild {
+    pid: i32,
+    fd: std::os::fd::OwnedFd,
+    entry: String,
+    issued: Instant,
+}
+
+impl DesktopChild {
+    fn open(pid: u32, entry: String, issued: Instant) -> Option<Self> {
+        use std::os::fd::FromRawFd;
+        let pid = i32::try_from(pid).ok()?;
+        // SAFETY: pidfd_open takes a PID and flags and returns a new fd or -1.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) } as i32;
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: the descriptor returned above belongs to us.
+        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        Some(Self { pid, fd, entry, issued })
+    }
+
+    fn alive(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut pfd = libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one pollfd with a live descriptor. Never wait on the UI thread.
+        unsafe { libc::poll(&mut pfd, 1, 0) == 0 }
+    }
+}
+
+/// Only the association survives a reload. No token or permission to raise a window does.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ReturningApp {
+    started: u64,
+    entry: String,
+}
+
+struct DesktopLaunch {
+    launcher: bool,
+    app: olo_protocol::launch::DesktopApp,
+    token: XdgActivationToken,
+    at: Instant,
+}
+
+#[derive(Default)]
+struct Launches {
+    desktop: Vec<DesktopLaunch>,
+    waiting: Vec<DesktopChild>,
+    returning: HashMap<i32, ReturningApp>,
+    proxied: Vec<std::sync::Weak<ClientState>>,
+    restoring: bool,
+    client: Option<(ClientId, Instant)>,
+}
+
+impl std::fmt::Debug for Launches {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launches").field("pending", &self.desktop.len()).finish_non_exhaustive()
+    }
+}
+
+impl Launches {
+    fn issue(&mut self, launch: DesktopLaunch) {
+        self.expire(launch.at);
+        if self.desktop.len() == MAX_LAUNCH_TOKENS {
+            self.desktop.remove(0);
+        }
+        self.desktop.push(launch);
+    }
+
+    fn expire(&mut self, now: Instant) {
+        self.desktop.retain(|l| now.duration_since(l.at) < LAUNCH_TOKEN_LIFETIME);
+    }
+
+    fn confirm(&mut self, receipt: LaunchReceipt) {
+        let Some(child) = receipt.child else { return };
+        self.waiting.retain(DesktopChild::alive);
+        if self.waiting.len() == MAX_LAUNCH_TOKENS {
+            self.waiting.remove(0);
+        }
+        self.waiting.push(child);
+    }
+
+    fn returning_apps(&self) -> HashMap<i32, ReturningApp> {
+        self.proxied
+            .iter()
+            .filter_map(|weak| {
+                let state = weak.upgrade()?;
+                let child = state.launched.get()?;
+                let started = olo_system::background::started(child.pid as u32)?;
+                // Check after the read in case the PID changed hands.
+                child.alive().then(|| (child.pid, ReturningApp { started, entry: child.entry.clone() }))
+            })
+            .collect()
+    }
+
+    /// Only a checked proxy can reconnect an app. Open the new pidfd
+    /// before reading the start time, then check that it still pins the app.
+    fn proxy_connected(&mut self, state: &Arc<ClientState>, peer: impl FnOnce() -> Option<i32>) {
+        let Some(pid) = state.pid else { return };
+        self.proxied.retain(|weak| weak.strong_count() != 0);
+        self.proxied.push(Arc::downgrade(state));
+        if !self.returning.contains_key(&pid) || peer() != Some(pid) {
+            return;
+        }
+        let Some(app) = self.returning.remove(&pid) else { return };
+        if let Some(child) = DesktopChild::open(pid as u32, app.entry, state.connected.0)
+            && olo_system::background::started(pid as u32) == Some(app.started)
+            && child.alive()
+        {
+            let _ = state.launched.set(child);
+        }
+    }
+
+    /// A wrapper that execs the app keeps its PID. A grandchild cannot
+    /// claim the launch. Only one connection can take the association.
+    fn bind<'a>(&mut self, state: &'a ClientState, pid: impl FnOnce() -> Option<i32>) -> Option<&'a DesktopChild> {
+        if state.launched.get().is_none() && !self.waiting.is_empty() {
+            // A reported PID can rule a proxy out. Only the socket check can let it in.
+            if state.proxied && !self.waiting.iter().any(|c| Some(c.pid) == state.pid) {
+                return None;
+            }
+            let pid = pid()?;
+            let i = self.waiting.iter().position(|c| c.pid == pid && c.issued <= state.connected.0 && c.alive())?;
+            let child = self.waiting.swap_remove(i);
+            tracing::debug!(pid, entry = %child.entry, "Wayland client connected for a desktop launch");
+            let _ = state.launched.set(child);
+        }
+        state.launched.get().filter(|child| child.alive())
+    }
+
+    fn matching(&mut self, now: Instant, id: &str, child: &DesktopChild, raising: bool) -> Option<usize> {
+        self.expire(now);
+        self.desktop.iter().position(|l| {
+            l.launcher
+                && (!raising || l.at > child.issued)
+                && l.app.id == child.entry
+                && !id.is_empty()
+                && (l.app.id == id || l.app.startup_wm_class.as_deref() == Some(id))
+        })
+    }
+
+    /// None rejects the request outright. An expired token cannot seed
+    /// a fresh grant on the same client, even with other input pending.
+    fn client_grant(&mut self, now: Instant, data: &XdgActivationTokenData, client: Option<ClientId>) -> Option<bool> {
+        if now.duration_since(data.timestamp) >= LAUNCH_TOKEN_LIFETIME {
+            return None;
+        }
+        if data.user_data.get::<IssuedToken>().is_some() {
+            self.client = client.map(|c| (c, now));
+            return Some(true);
+        }
+        Some(self.client.as_ref().is_some_and(|(c, at)| Some(c) == client.as_ref() && now.duration_since(*at) < LAUNCH_GRANT))
+    }
+}
+
+fn launch_app_id(surface: &WlSurface) -> Option<String> {
+    with_states(surface, |s| s.data_map.get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()?.lock().ok()?.app_id.clone())
+}
+
+/// A direct connection identifies its process by the socket credentials.
+/// Only Olo's own proxy can speak for another socket's peer.
+fn launch_pid(client: &Client, display: &DisplayHandle) -> Option<i32> {
+    let cred = client.get_credentials(display).ok()?;
+    if let Some(state) = client.get_data::<ClientState>().filter(|s| s.proxied) {
+        // SAFETY: getuid has no preconditions.
+        if cred.uid != unsafe { libc::getuid() } || !crate::ipc::sibling(cred.pid, &["olo-wlproxy"]) {
+            return None;
+        }
+        return state.pid;
+    }
+    Some(cred.pid)
+}
 
 impl<BackendData: Backend> AnvilState<BackendData> {
     /// A token that brings forward whatever window uses it, for a program
     /// about to be started. Anyone who can reach the IPC socket can raise
     /// windows anyway (`Request::Activate`).
-    pub fn issue_activation_token(&mut self) -> String {
-        self.activation_token_with(None)
+    pub fn issue_activation_token(&mut self, app: Option<(olo_protocol::launch::DesktopApp, bool)>) -> String {
+        self.activation_token_with(None, app)
+    }
+
+    pub(crate) fn returning_apps(&self) -> HashMap<i32, ReturningApp> {
+        self.launches.returning_apps()
+    }
+
+    pub(crate) fn expect_returning_apps(&mut self, apps: HashMap<i32, ReturningApp>) {
+        self.launches.returning = apps;
+    }
+
+    pub(crate) fn confirm_child(&mut self, receipt: LaunchReceipt) {
+        self.launches.confirm(receipt);
+    }
+
+    fn desktop_grant(&mut self, now: Instant, surface: &WlSurface, token: Option<&XdgActivationToken>) -> Option<usize> {
+        let client = surface.client()?;
+        let state = client.get_data::<ClientState>()?;
+        let child = self.launches.bind(state, || launch_pid(&client, &self.display_handle));
+        if let Some(token) = token
+            && let Some(i) = self.launches.desktop.iter().position(|l| l.token == *token)
+        {
+            // A forwarded token also works for a running instance started
+            // elsewhere. An association with a different entry rules it out.
+            return state.launched.get().is_none_or(|c| c.entry == self.launches.desktop[i].app.id).then_some(i);
+        }
+        let child = child?;
+        self.launches.matching(now, &launch_app_id(surface)?, child, token.is_some())
+    }
+
+    /// A normal first window or a click can also finish a launch.
+    /// While a child is waiting, an unbound direct client costs one
+    /// SO_PEERCRED per focus change and a scan of at most 64 PIDs.
+    /// A proxy needs a peer check only if its reported PID is waiting.
+    pub(crate) fn finish_launch(&mut self, window: &WindowElement) {
+        if !self.launches.restoring
+            && (!self.launches.desktop.is_empty() || !self.launches.waiting.is_empty())
+            && let Some(surface) = window.wl_surface()
+            && let Some(i) = self.desktop_grant(Instant::now(), &surface, None)
+        {
+            self.xdg_activation_state.remove_token(&self.launches.desktop.remove(i).token);
+        }
     }
 
     pub fn issue_launch_token(&mut self, pid: i32) -> Option<(String, String)> {
@@ -815,18 +1060,23 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return None;
         }
         let place = LaunchPlace { pid, output: output.name(), workspace: self.showing(&output) };
-        Some((self.activation_token_with(Some(place)), display))
+        Some((self.activation_token_with(Some(place), None), display))
     }
 
-    fn activation_token_with(&mut self, place: Option<LaunchPlace>) -> String {
+    fn activation_token_with(&mut self, place: Option<LaunchPlace>, app: Option<(olo_protocol::launch::DesktopApp, bool)>) -> String {
         // Unused ones don't pile up.
         self.xdg_activation_state.retain_tokens(|_, data| data.timestamp.elapsed() < Duration::from_secs(60));
         let data = XdgActivationTokenData::default();
-        data.user_data.insert_if_missing(|| IssuedToken);
         if let Some(place) = place {
             data.user_data.insert_if_missing(|| place);
+        } else if app.is_none() {
+            data.user_data.insert_if_missing(|| IssuedToken);
         }
-        let (token, _) = self.xdg_activation_state.create_external_token(data);
+        let (token, data) = self.xdg_activation_state.create_external_token(data);
+        if let Some((app, launcher)) = app {
+            tracing::debug!(app = %app.id, "desktop launch token issued");
+            self.launches.issue(DesktopLaunch { app, launcher, token: token.clone(), at: data.timestamp });
+        }
         token.to_string()
     }
 }
@@ -859,17 +1109,10 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
             }
             return;
         }
-        // A window comes forward only when the user just did something in
-        // the app that asks (the token carries a recent input serial from
-        // the focused client), or when one of our own programs asks: Olo
-        // apps relaunched from Deskbar or Tracker forward the request to
-        // the running instance, which has no fresh serial of its own.
-        // Anything else (a terminal's bell, an app presenting itself) would
-        // steal focus and cover what the user is doing, alerts included.
-        // (The input is the token's maker's: an app with the keyboard
-        // opening a link in another app makes the token with its click and
-        // hands it on, so the app that has it may be the maker, not the
-        // one whose window comes forward.)
+        let now = Instant::now();
+        let Some(launched) = self.launches.client_grant(now, &token_data, surface.client().map(|c| c.id())) else { return };
+        // A focused app can hand the token from its own input to
+        // another app, for example when opening a link.
         let maker = token_data.client_id.clone().or_else(|| token_data.surface.as_ref().and_then(|s| s.client()).map(|c| c.id()));
         let fresh = token_data.serial.as_ref().is_some_and(|(serial, _)| {
             self.seat.get_keyboard().is_some_and(|k| {
@@ -877,39 +1120,149 @@ impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
                 k.last_enter().is_some_and(|enter| serial.is_no_older_than(&enter)) && focused.is_some() && (focused == surface.client().map(|c| c.id()) || focused == maker)
             })
         });
-        // One of our programs handing its user's click on to another app
-        // (a notification clicked brings the app that sent it forward), or
-        // a token we handed out for a launch (olo-chrome opening a link).
-        let issued = token_data.user_data.get::<IssuedToken>().is_some();
-        let handed = token_data.user_data.get::<HandedOn>().is_some() || issued;
-        // A launch's token covers its client a moment: Chrome spends the
-        // one it was handed on the first window it brings forward, which
-        // may be a call it pops out as the link's tab opens (picture in
-        // picture, which doesn't come forward), and asks anew, with no
-        // input of its own, for the window with the tab.
-        use smithay::reexports::wayland_server::Resource;
-        let client = surface.client().map(|c| c.id());
-        let launched = client.is_some() && self.launch_grant.as_ref().is_some_and(|(c, at)| Some(c) == client.as_ref() && at.elapsed() < LAUNCH_GRANT);
-        if issued && let Some(c) = &client {
-            self.launch_grant = Some((c.clone(), std::time::Instant::now()));
-        }
-        if !fresh && !handed && !launched && !self.is_our_program(&surface) {
-            let app = smithay::wayland::compositor::with_states(&surface, |s| s.data_map.get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>().and_then(|d| d.lock().ok()?.app_id.clone()));
-            tracing::info!(?app, token_app = ?token_data.app_id, "activation request ignored (no recent input)");
+        let handed = token_data.user_data.get::<HandedOn>().is_some();
+
+        // A token created by a different client needs its own proof
+        // of input. The running app can ask for one on its own connection.
+        let desktop = if maker.is_none() || maker == surface.client().map(|c| c.id()) {
+            self.desktop_grant(now, &surface, Some(&token))
+        } else {
+            None
+        };
+        if !fresh && !handed && !launched && desktop.is_none() && !self.is_our_program(&surface) {
+            tracing::info!(app = ?launch_app_id(&surface), token_app = ?token_data.app_id, "activation request ignored (no recent input)");
             return;
         }
-        if token_data.timestamp.elapsed().as_secs() < 10 {
-            // Just grant the wish
-            let w = self.space.elements().find(|window| window.wl_surface().map(|s| *s == surface).unwrap_or(false)).cloned();
-            // Parked windows (minimized, other workspace) too.
-            let w = w.or_else(|| self.parked.0.borrow().iter().find(|window| window.wl_surface().is_some_and(|s| *s == surface)).cloned());
-            // (Picture in picture is over everything already, and the
-            // keyboard stays where it is.)
-            if let Some(window) = w.filter(|w| !w.meta().pip.get()) {
-                self.restore(&window);
+        // Minimized windows and windows on other workspaces are parked.
+        // A picture in picture stays above them without taking focus.
+        let window = self.window_for_surface(&surface).or_else(|| self.parked.0.borrow().iter().find(|w| w.wl_surface().is_some_and(|s| *s == surface)).cloned());
+        if let Some(window) = window.filter(|w| !w.meta().pip.get()) {
+            if let Some(i) = desktop {
+                let launch = self.launches.desktop.remove(i);
+                tracing::debug!(app = %launch.app.id, elapsed = ?now.duration_since(launch.at), "desktop launch activated");
+                self.xdg_activation_state.remove_token(&launch.token);
             }
+            // focus_window must not spend a second launch.
+            self.launches.restoring = desktop.is_some();
+            self.restore(&window);
+            self.launches.restoring = false;
         }
     }
+}
+
+#[test]
+fn only_the_same_live_app_can_return_through_the_proxy() {
+    let pid = std::process::id() as i32;
+    let proxy = || Arc::new(ClientState { pid: Some(pid), proxied: true, ..Default::default() });
+    let mut receipt = LaunchReceipt::new("Maple".into());
+    assert!(receipt.pin(pid as u32));
+    let mut before = Launches::default();
+    before.confirm(receipt);
+    let first = proxy();
+    before.proxy_connected(&first, || Some(pid));
+    before.bind(&first, || Some(pid)).unwrap();
+
+    let apps = before.returning_apps();
+    let mut after = Launches { returning: apps, ..Default::default() };
+    let impostor = proxy();
+    after.proxy_connected(&impostor, || None);
+    assert!(impostor.launched.get().is_none());
+    let app = proxy();
+    after.proxy_connected(&app, || Some(pid));
+    let child = app.launched.get().unwrap();
+    let now = child.issued + Duration::from_secs(1);
+    assert!(after.matching(now, "Maple", child, true).is_none());
+    let entry = olo_protocol::launch::DesktopApp { id: "Maple".into(), startup_wm_class: None };
+    after.issue(DesktopLaunch { app: entry, launcher: true, token: String::from("reopen").into(), at: now });
+    assert!(after.matching(now, "Maple", child, true).is_some());
+
+    let mut recycled = before.returning_apps();
+    recycled.get_mut(&pid).unwrap().started += 1;
+    after.returning = recycled;
+    let other = proxy();
+    after.proxy_connected(&other, || Some(pid));
+    assert!(other.launched.get().is_none(), "a different process with the same PID inherited the launch");
+}
+
+#[test]
+fn launch_permissions_end_at_their_deadlines() {
+    use std::os::unix::net::UnixStream;
+
+    let mut launches = Launches::default();
+    let mut receipt = LaunchReceipt::new("Maple".into());
+    assert!(receipt.pin(std::process::id()));
+    let child = receipt.child.unwrap();
+    let start = child.issued + Duration::from_secs(1);
+    let app = olo_protocol::launch::DesktopApp { id: "Maple".into(), startup_wm_class: None };
+    launches.issue(DesktopLaunch { app, launcher: true, token: String::from("first").into(), at: start });
+    let tick = Duration::from_nanos(1);
+    assert!(launches.matching(start + Duration::from_secs(10) - tick, "Maple", &child, true).is_some());
+    assert!(launches.matching(start + Duration::from_secs(10), "Maple", &child, true).is_none());
+
+    let display = Display::<()>::new().unwrap();
+    let (peer, _socket) = UnixStream::pair().unwrap();
+    let client = display.handle().insert_client(peer, Arc::new(ClientState::default())).unwrap();
+    let id = client.id();
+    launches.waiting.push(child);
+    let peer = launches.bind(client.get_data().unwrap(), || launch_pid(&client, &display.handle()));
+    assert!(peer.is_some(), "the Wayland peer was the live child");
+    let issued = XdgActivationTokenData { timestamp: start, ..Default::default() };
+    issued.user_data.insert_if_missing(|| IssuedToken);
+    let now = start + Duration::from_secs(10);
+    let own = XdgActivationTokenData { timestamp: now, ..Default::default() };
+    let mut check = |when, token| launches.client_grant(when, token, Some(id.clone()));
+    assert_eq!(check(now, &issued), None);
+    assert_eq!(check(now, &own), Some(false), "an expired token let its client take focus");
+    own.user_data.insert_if_missing(|| IssuedToken);
+    assert_eq!(check(now, &own), Some(true));
+    let next = XdgActivationTokenData { timestamp: now, ..Default::default() };
+    assert_eq!(check(now + Duration::from_secs(2) - tick, &next), Some(true));
+    assert_eq!(check(now + Duration::from_secs(2), &next), Some(false));
+}
+
+#[test]
+fn a_desktop_launch_belongs_to_the_live_child_and_its_entry() {
+    use std::process::{Command, Stdio};
+
+    let mut launches = Launches::default();
+    let mut receipt = LaunchReceipt::new("Maple".into());
+    let mut wrapper = Command::new("/bin/sh").args(["-c", "exec cat"]).stdin(Stdio::piped()).spawn().unwrap();
+    let pid = wrapper.id() as i32;
+    assert!(receipt.pin(wrapper.id()));
+    let at = receipt.issued;
+    launches.confirm(receipt);
+    let connection = ClientState::default;
+    let app = connection();
+    assert!(launches.bind(&connection(), || Some(pid + 1)).is_none(), "a grandchild claimed the launch");
+    let child = launches.bind(&app, || Some(pid)).unwrap();
+    assert!(launches.bind(&connection(), || Some(pid)).is_none(), "a second socket claimed the child");
+    let issue = |id: &str, at| DesktopLaunch {
+        app: olo_protocol::launch::DesktopApp { id: id.into(), startup_wm_class: Some("org.example.Maple".into()) },
+        token: id.to_string().into(),
+        launcher: true,
+        at,
+    };
+    let later = at + Duration::from_secs(1);
+    launches.issue(issue("Maple", at));
+    launches.issue(issue("Other", later));
+    assert!(launches.matching(later, "org.example.Maple", child, true).is_none(), "the first launch or another entry raised the window");
+    launches.issue(issue("Maple", later));
+    assert!(launches.matching(later, "Other", child, true).is_none());
+    assert!(launches.matching(later, "org.example.Maple", child, true).is_some());
+    // Leave a receipt unclaimed as well. A later connection may have
+    // the same numeric PID after the original child has exited.
+    let mut pending = LaunchReceipt::new("Maple".into());
+    assert!(pending.pin(wrapper.id()));
+    launches.confirm(pending);
+    assert!(wrapper.wait().unwrap().success());
+    assert!(launches.bind(&app, || Some(pid)).is_none());
+    assert!(launches.bind(&connection(), || Some(pid)).is_none(), "a recycled PID kept the association");
+
+    let display = Display::<()>::new().unwrap();
+    let (peer, _socket) = std::os::unix::net::UnixStream::pair().unwrap();
+    let state = ClientState { proxied: true, pid: Some(pid), ..Default::default() };
+    let client = display.handle().insert_client(peer, Arc::new(state)).unwrap();
+    assert_eq!(launch_pid(&client, &display.handle()), None, "a stranger spoke for the app");
 }
 
 impl<BackendData: Backend> XdgDialogHandler for AnvilState<BackendData> {}
@@ -1520,7 +1873,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             layout: crate::layout::load(),
             veil: None,
             closing_stack: None,
-            launch_grant: None,
+            launches: Launches::default(),
             waiting_for_display: Vec::new(),
             display_wait_until: None,
             restored: Vec::new(),
@@ -2110,8 +2463,10 @@ fn proxied_wayland_socket<BackendData: Backend + 'static>(handle: &LoopHandle<'s
                 }
                 if let Ok(s) = (**stream).try_clone() {
                     let state = ClientState { pid: (pid > 0).then_some(pid), proxied: true, ..Default::default() };
-                    if let Err(err) = data.display_handle.insert_client(s, Arc::new(state)) {
-                        warn!("Error adding wayland client: {}", err);
+                    let state = Arc::new(state);
+                    match data.display_handle.insert_client(s, state.clone()) {
+                        Ok(client) => data.launches.proxy_connected(&state, || launch_pid(&client, &data.display_handle)),
+                        Err(err) => warn!("Error adding wayland client: {}", err),
                     }
                 }
                 Ok(PostAction::Remove)

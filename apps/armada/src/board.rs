@@ -578,8 +578,8 @@ impl ArmadaApp {
             .child(Button::new(dismiss_label(n)).enabled(n > 0 && self.conn.is_some() && self.pending_confirm.is_none()).on_click(cx.msg(Msg::DismissSelectedBoardEntries)))
             .child(div().flex_1().min_w_0());
         // (When it was heard gives way before Refresh, and both before Dismiss.)
-        if width >= 364.0 {
-            row = row.child(StringView::new(olo_kit::tr!("Updated {}", self.last_updated)).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
+        if width >= 364.0 && let Some(at) = self.last_updated {
+            row = row.child(StringView::new(olo_kit::tr!("Updated {}", crate::hhmm(at))).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
         }
         if width >= 244.0 {
             row = row.child(Button::new("Refresh").on_click(cx.listener(|this, _, cx| this.refresh_live(cx))));
@@ -1258,7 +1258,7 @@ mod tests {
             app.active_tree = Some("site".into());
             app.agents = vec![agent("a")];
             app.board = board;
-            app.last_updated = "16:36".into();
+            app.last_updated = chrono::NaiveTime::from_hms_opt(16, 36, 0);
             // (Counts on two other tabs, 999 pins and 999 items not seen: the tabs fold in a
             // page as wide as the footer comes into the head at only with them, in Russian too.)
             app.activity.pins_new = (0..999).map(|i| olo_armada_proto::activity::PinNew { name: format!("pin-{i}"), added: true, seqs: Vec::new() }).collect();
@@ -1271,8 +1271,7 @@ mod tests {
         let middle =
             |nodes: &[olo_kit_base::commands::UiNode], role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).map(|n| (n.y + n.height / 2.0).round());
         let heard = |nodes: &[olo_kit_base::commands::UiNode]| {
-            // (When it was heard, in the test's language: "Обновлено 16:36".)
-            let updated = olo_kit::tr!("Updated {}", "16:36");
+            let updated = olo_kit::tr!("Updated {}", crate::hhmm(chrono::NaiveTime::from_hms_opt(16, 36, 0).unwrap()));
             middle(nodes, "Label", &updated).is_some() && middle(nodes, "Label", &updated) == middle(nodes, "Button", olo_kit::words::tr("Refresh"))
         };
         folded_shows(&window, 680.0, &[(368.0, "when the board was heard", &heard)]);

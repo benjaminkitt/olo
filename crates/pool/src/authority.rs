@@ -178,6 +178,9 @@ fn lock_ca_dir(dir: &Path) -> Result<CaLock, String> {
 fn assert_test_dir_isolated(dir: &Path) {
     let in_test = cfg!(test) || std::env::var_os("OLO_POOL_TEST_ISOLATE").is_some();
     if in_test && std::env::var_os("OLO_ALLOW_REAL_CONFIG").is_none() {
+        #[cfg(test)]
+        assert!(tests::owns(dir), "the test does not own this CA directory");
+        #[cfg(not(test))]
         assert!(dir.starts_with("/var/tmp"), "tests must NEVER open/write CAs outside /var/tmp (got {}); use Authority::open_in() or Authority::ephemeral() with a /var/tmp dir", dir.display());
     }
 }
@@ -421,6 +424,44 @@ fn write_public(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    thread_local! {
+        static OWNED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    // Only this test can open its CA, even if another test shares TMPDIR.
+    struct CaDir(tempfile::TempDir);
+
+    impl CaDir {
+        fn new() -> Self {
+            let dir = crate::test_dir::new("ca-");
+            OWNED.with_borrow_mut(|p| assert!(p.replace(dir.path().to_owned()).is_none()));
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for CaDir {
+        fn drop(&mut self) {
+            OWNED.set(None);
+        }
+    }
+
+    // Only the registering thread may open this CA. A spawn_blocking worker must use its own.
+    pub(super) fn owns(dir: &Path) -> bool {
+        OWNED.with_borrow(|p| p.as_deref() == Some(dir))
+    }
+
+    #[test]
+    #[should_panic(expected = "the test does not own this CA directory")]
+    fn opening_a_ca_in_a_sibling_directory_is_refused() {
+        let _ours = CaDir::new();
+        let other = crate::test_dir::new("ca-");
+        let _ = Authority::open_in(other.path());
+    }
+
     /// A legacy 2-host CA (permitting only `api.anthropic.com` and `chatgpt.com`)
     /// is left 100% byte-for-byte untouched on upgrade (so running Claude Code
     /// and Codex sessions keep working undisturbed), while a companion
@@ -430,7 +471,7 @@ mod tests {
         use rustls::client::danger::ServerCertVerifier as _;
         use rustls::pki_types::pem::PemObject as _;
 
-        let dir = tempfile::Builder::new().prefix("olo-pool-ca-legacy-").tempdir_in("/var/tmp").unwrap();
+        let dir = CaDir::new();
         let legacy_key = KeyPair::generate().unwrap();
         let legacy_params = params_for(chrono::Utc::now(), NAME, LEGACY_HOSTS);
         let legacy_pem = legacy_params.self_signed(&legacy_key).unwrap().pem();
@@ -501,7 +542,7 @@ mod tests {
     /// STILL opens and builds a valid ServerConfig while surfacing `agy_error`.
     #[test]
     fn companion_ca_failure_preserves_legacy_claude_and_codex_proxy() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-ca-ro-").tempdir_in("/var/tmp").unwrap();
+        let dir = CaDir::new();
         let legacy_key = KeyPair::generate().unwrap();
         let legacy_pem = params_for(chrono::Utc::now(), NAME, LEGACY_HOSTS).self_signed(&legacy_key).unwrap().pem();
         std::fs::write(dir.path().join("pool-ca.pem"), &legacy_pem).unwrap();
@@ -523,7 +564,7 @@ mod tests {
     /// stale companion files so client and server always agree on the CA.
     #[test]
     fn stale_companion_ca_is_ignored_and_cleaned_when_primary_covers_agy() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-ca-stale-").tempdir_in("/var/tmp").unwrap();
+        let dir = CaDir::new();
         let fresh = Authority::open_in(dir.path()).unwrap();
         // Plant a stale companion CA left over from before primary rotation.
         let stale_key = KeyPair::generate().unwrap();
@@ -546,7 +587,7 @@ mod tests {
     /// and Antigravity with no redundant companion file.
     #[test]
     fn fresh_install_creates_single_four_host_ca() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-ca-fresh-").tempdir_in("/var/tmp").unwrap();
+        let dir = CaDir::new();
         let opened = Authority::open_in(dir.path()).unwrap();
         assert!(opened.agy_cert_pem.is_none());
         assert!(opened.has_agy() && opened.agy_error.is_none());
@@ -563,7 +604,7 @@ mod tests {
     /// an error on fresh installs.
     #[test]
     fn key_restore_invalidates_cache_and_missing_os_roots_preserve_bundle() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-ca-cache-").tempdir_in("/var/tmp").unwrap();
+        let dir = CaDir::new();
         let opened = Authority::open_in(dir.path()).unwrap();
         let key_path = dir.path().join("pool-ca.key");
         let saved_key = std::fs::read(&key_path).unwrap();

@@ -285,9 +285,8 @@ mod tests {
     #[test]
     fn rendered_once() {
         // (On disk: /tmp is memory here.)
-        let dir = Path::new("/var/tmp").join(format!("olo-svg-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (cache, drawing) = (dir.join("cache"), dir.join("icons/svg/square.svg"));
+        let dir = crate::test_dir::new("svg-");
+        let (cache, drawing) = (dir.path().join("cache"), dir.path().join("icons/svg/square.svg"));
         std::fs::create_dir_all(drawing.parent().unwrap()).unwrap();
         std::fs::write(&drawing, DRAWING).unwrap();
         let kept = || std::fs::read_dir(&cache).map(|d| d.flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default();
@@ -322,7 +321,6 @@ mod tests {
         let to_blue = Recolour::parse("turn 100-140 to 240 1 0\n").unwrap();
         assert_eq!(pixel(&own_recoloured_in(&cache, &drawing, 32, "test", &to_blue).unwrap(), 16, 16), [0, 0, 255, 255]);
         assert_eq!(kept().len(), 3, "the theme's old keeping went");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Every drawing in Olo's sets is on the 64 grid, has its outlines'

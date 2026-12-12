@@ -224,6 +224,9 @@ pub fn read_said(stream: &UnixStream, timeout: Duration) -> Result<String, Strin
     if line.len() > MOST_SAID {
         return Err("the backup service answered more than an answer is".into());
     }
+    if !line.ends_with(b"\n") {
+        return Err("the backup service closed the connection before finishing its reply".into());
+    }
     String::from_utf8(line).map_err(|e| e.to_string())
 }
 

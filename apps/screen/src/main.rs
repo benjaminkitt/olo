@@ -2534,11 +2534,34 @@ struct ScreenTree {
 /// taken, in order.
 fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut Vec<commands::WindowTree>, windows: &[String]) -> Vec<Frame> {
     let root = nodes.first().map(|n| n.id);
-    let mut shown = Vec::new();
+    // Reserve all exact matches first. Rounding a menu by one point
+    // must not give it the tree of the next menu.
+    let fits = |p: &Frame, t: &commands::WindowTree, tolerance: u64| {
+        t.layer.is_none()
+            && i64::from(t.width).abs_diff(i64::from(p.width)) <= tolerance
+            && i64::from(t.height).abs_diff(i64::from(p.height)) <= tolerance
+            && (t.title.is_empty() || !windows.contains(&t.title))
+    };
+    let mut menus = Vec::with_capacity(popups.len());
     for p in popups {
-        let fits = |t: &commands::WindowTree| t.layer.is_none() && t.width as i32 == p.width && t.height as i32 == p.height && (t.title.is_empty() || !windows.contains(&t.title));
-        let Some(i) = rest.iter().position(fits) else { continue };
-        let menu = rest.remove(i);
+        let exact = rest.iter().position(|t| fits(p, t, 0));
+        menus.push(exact.map(|i| rest.remove(i)));
+    }
+    for (i, p) in popups.iter().enumerate() {
+        if menus[i].is_some() {
+            continue;
+        }
+        // At fractional scales take a rounded match only if the
+        // remaining tree and popup each have a single possible partner.
+        let mut choices = rest.iter().enumerate().filter(|(_, t)| fits(p, t, 1));
+        let Some((index, tree)) = choices.next() else { continue };
+        if choices.next().is_none() && !popups.iter().enumerate().any(|(j, other)| j != i && menus[j].is_none() && fits(other, tree, 1)) {
+            menus[i] = Some(rest.remove(index));
+        }
+    }
+    let mut shown = Vec::new();
+    for (p, menu) in popups.iter().zip(menus) {
+        let Some(menu) = menu else { continue };
         let after = nodes.iter().map(|n| n.id).max().map_or(0, |m| m + 1);
         for mut n in menu.nodes {
             n.id += after;
@@ -3312,6 +3335,31 @@ mod tests {
         assert!(take_trees(&all, &mut answers, Some(3)).is_err(), "asked of one, it can't be told");
     }
 
+    #[test]
+    fn rounded_menus_leave_exact_matches_for_their_own_popup() {
+        let menu = |width, name: &str| commands::WindowTree {
+            width,
+            height: 60,
+            nodes: vec![commands::UiNode { name: Some(name.into()), ..Default::default() }],
+            ..Default::default()
+        };
+        let first = Frame { x: 40, y: 10, width: 200, height: 60 };
+        let second = Frame { x: 250, width: 201, ..first };
+        for popups in [[first, second], [second, first]] {
+            let mut rest = vec![menu(201, "Style"), menu(199, "Font")];
+            let mut nodes = Vec::new();
+            assert_eq!(with_popups(&mut nodes, &popups, &mut rest, &[]), popups);
+            for (node, popup) in nodes.iter().zip(popups) {
+                assert_eq!(node.name.as_deref(), Some(if popup == first { "Font" } else { "Style" }));
+                assert_eq!(node.x, popup.x as f32);
+            }
+        }
+        let mut rest = vec![menu(199, "Font"), menu(201, "Style")];
+        assert!(with_popups(&mut Vec::new(), &[first], &mut rest, &[]).is_empty());
+        let mut rest = vec![menu(201, "Style")];
+        assert!(with_popups(&mut Vec::new(), &[first, Frame { width: 202, ..second }], &mut rest, &[]).is_empty());
+    }
+
     /// A popup's tree is never one titled as a window of its app's that
     /// took no tree, but a window of another program's title doesn't
     /// keep a submenu out.
@@ -3377,7 +3425,9 @@ mod tests {
             // (A submenu: titled by its item.)
             tree("Paste", 120, 40, vec![node(0, None, "Window", Some("Paste"), 0.0, 0.0), node(1, Some(0), "MenuItem", Some("As Plain Text"), 4.0, 4.0)]),
         ];
-        let popups = [Frame { x: 400, y: 300, width: 200, height: 60 }, Frame { x: 0, y: 0, width: 77, height: 77 }, Frame { x: 598, y: 320, width: 120, height: 40 }];
+        // At fractional scales the tree and compositor can disagree by
+        // one logical point, as Terminal's font popup did at 1.25×.
+        let popups = [Frame { x: 400, y: 300, width: 200, height: 61 }, Frame { x: 0, y: 0, width: 77, height: 77 }, Frame { x: 598, y: 320, width: 121, height: 40 }];
         let shown = with_popups(&mut nodes, &popups, &mut rest, &["Notes".to_owned(), "Letter".to_owned()]);
         assert_eq!(shown, vec![popups[0], popups[2]]);
         assert_eq!(rest.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["", "Letter"], "the tree no popup fits stays, and another window's");

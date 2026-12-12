@@ -1331,6 +1331,19 @@ pub fn codex_command_center(screen: &str) -> bool {
     lines[head..].iter().rev().take(3).any(|l| l.contains("↑/↓ move") && l.contains("enter open"))
 }
 
+/// Codex 0.177.1 wraps the heading, link and footer independently. A
+/// five-row terminal shows only the heading and footer. The in-session
+/// notice says “Update available!” and has no picker. Quoted menus have
+/// a prompt or other output below them.
+pub fn codex_update_offer(screen: &str) -> bool {
+    let Some(at) = screen.rfind("Update available") else { return false };
+    if !screen[..at].rsplit('\n').next().unwrap_or_default().trim().is_empty() {
+        return false;
+    }
+    let picker: String = screen[at..].split_whitespace().collect();
+    picker.starts_with("Updateavailable·") && picker.contains('→') && picker.ends_with("entercontinue·escskip")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodexRateLimitMenu {
     Drawing,
@@ -1562,7 +1575,7 @@ pub fn claude_limit_line(screen: &str) -> Option<String> {
 /// Whether one of Codex's screens that are a person's stands on `screen`: its lock over a
 /// conversation held elsewhere, its review of hooks or its Command Center.
 fn codex_persons_screen(screen: &str) -> bool {
-    codex_open_elsewhere(screen).is_some() || codex_hooks_review(screen).is_some() || codex_command_center(screen) || codex_warnings_open(screen)
+    codex_open_elsewhere(screen).is_some() || codex_hooks_review(screen).is_some() || codex_command_center(screen) || codex_update_offer(screen) || codex_warnings_open(screen)
 }
 
 fn codex_warnings_open(screen: &str) -> bool {

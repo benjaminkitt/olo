@@ -5,6 +5,21 @@
 //! file the other side lacks or holds in another form, and the wire
 //! between them. Built by `olo-rex-link sync` on a host and by the app.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+/// A test can pass owned paths to workers. Keep their common parent until the test ends.
+#[cfg(test)]
+fn scratch_dirs() -> impl Fn(&str) -> std::path::PathBuf {
+    let root = test_dir::new("sync-");
+    move |name| {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+}
+
 pub mod chunk;
 pub mod index;
 pub mod recipe;

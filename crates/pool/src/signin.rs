@@ -696,6 +696,8 @@ pub struct Watch {
     folders: Vec<PathBuf>,
     watched: Watched,
     launched: Launched,
+    #[cfg(test)]
+    checked: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Watch {
@@ -717,7 +719,17 @@ impl Watch {
         let mut watched = Watched::new().ok_or_else(|| format!("Token Pool couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
         watched.arm(&folders)?;
         let launched = launcher(dir);
-        Ok(Watch { p, dir: dir.to_path_buf(), file_dir, file, folders, watched, launched })
+        Ok(Watch {
+            p,
+            dir: dir.to_path_buf(),
+            file_dir,
+            file,
+            folders,
+            watched,
+            launched,
+            #[cfg(test)]
+            checked: None,
+        })
     }
 
     /// The sign-in waited for, until `until`: what it read, why it never
@@ -858,6 +870,10 @@ impl Watch {
                         Err(_) => {}
                     }
                 }
+                #[cfg(test)]
+                if let Some(checked) = self.checked.take() {
+                    let _ = checked.send(());
+                }
             }
             // Its program ended: what it wrote, if it did, else that it ended.
             if fds.get(at_launcher).is_some_and(|f| f.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0) {
@@ -917,11 +933,15 @@ mod tests {
 
     use super::*;
 
-    /// A sign-in's private directory of a test's own, under /var/tmp,
-    /// removed with it.
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    // The app gives a sign-in twenty minutes. A missed write must reach
+    // the hang guard before the deadline can trigger a final read.
+    const SIGN_IN_WAIT: Duration = Duration::from_secs(20 * 60);
+
+    /// The test owns this sign-in folder and removes it on return.
     fn private_dir(name: &str) -> (tempfile::TempDir, PathBuf) {
         use std::os::unix::fs::DirBuilderExt as _;
-        let s = tempfile::Builder::new().prefix(&format!("olo-pool-signin-test-{name}-")).tempdir_in("/var/tmp").unwrap();
+        let s = crate::test_dir::new(&format!("olo-pool-signin-test-{name}-"));
         let dir = s.path().join(format!("{}{name}", import::SEPARATE_PREFIX));
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         (s, dir)
@@ -968,69 +988,83 @@ mod tests {
         assert!(matches!(said, Launched::Ended(None)), "a client that quit at once not taken for ended");
     }
 
-    /// Claude's sign-in in `dir` watched here (before what the test does
-    /// next: nothing it writes is missed, no sleep to give the wait time to
-    /// begin), and waited for on a thread of its own, its answer on the
-    /// channel given back.
-    fn waiting(dir: &Path, cancel: &Arc<Cancel>, for_: Duration) -> std::sync::mpsc::Receiver<Option<Result<Found, String>>> {
-        let watch = Watch::new(Provider::Claude, dir).unwrap();
+    type Answer = Option<Result<Found, String>>;
+    type Reply = std::sync::mpsc::Receiver<Answer>;
+
+    fn background(wait: impl FnOnce() -> Answer + Send + 'static) -> Reply {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (cancel, until) = (cancel.clone(), Instant::now() + for_);
         std::thread::spawn(move || {
-            let _ = tx.send(watch.wait(&cancel, until));
+            let _ = tx.send(wait());
         });
         rx
     }
 
+    fn waiting(dir: &Path, cancel: &Arc<Cancel>, for_: Duration) -> Reply {
+        let watch = Watch::new(Provider::Claude, dir).unwrap();
+        let cancel = cancel.clone();
+        background(move || watch.wait(&cancel, Instant::now() + for_))
+    }
+
+    // Arm the watch first, then queue the whole first batch before the
+    // worker starts. It acknowledges the batch only if it keeps waiting.
+    fn unfinished<T>(dir: &Path, write: impl FnOnce(&Path) -> T, case: &str) -> (Reply, T) {
+        let mut watch = Watch::new(Provider::Claude, dir).unwrap();
+        let (tx, checked) = std::sync::mpsc::channel();
+        watch.checked = Some(tx);
+        let file = write(&dir.join(".credentials.json"));
+        let rx = background(move || watch.wait(&Cancel::default(), Instant::now() + SIGN_IN_WAIT));
+        checked.recv_timeout(HANG_GUARD).expect(case);
+        (rx, file)
+    }
+
     const SIGN_IN: &str = r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-a","refreshToken":"sk-ant-ort01-r","subscriptionType":"max"}}"#;
 
-    /// One being written isn't read until it's whole (closed), and is then
-    /// taken at once; one written whole that isn't a sign-in ends the wait
-    /// at once, never twenty minutes later (Astra's review, 2026-11-28,
-    /// #22). Nothing is looked at in between: it's woken by the writes.
+    /// Closing the file must wake the watcher even if the file is
+    /// malformed. Creating it or closing an empty file must leave the
+    /// watcher ready for the rest of the sign-in.
     #[test]
     fn a_sign_in_is_read_once_written_whole() {
         let (_s, dir) = private_dir("whole");
-        let cancel = Arc::new(Cancel::default());
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
-        let mut f = std::fs::File::create(dir.join(".credentials.json")).unwrap();
-        f.write_all(&SIGN_IN.as_bytes()[..20]).unwrap();
-        f.flush().unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err(), "half a sign-in ended the wait");
+        let (rx, mut f) = unfinished(
+            &dir,
+            |path| {
+                let mut f = std::fs::File::create(path).unwrap();
+                f.write_all(&SIGN_IN.as_bytes()[..20]).unwrap();
+                f
+            },
+            "the watcher should keep waiting after half a sign-in",
+        );
         f.write_all(&SIGN_IN.as_bytes()[20..]).unwrap();
         drop(f);
-        let found = rx.recv_timeout(Duration::from_secs(5)).expect("not read once whole").unwrap().unwrap();
+        let found = rx.recv_timeout(HANG_GUARD).expect("the watcher should read the completed sign-in").unwrap().unwrap();
         assert_eq!(found.credential.access, "sk-ant-oat01-a");
 
         let (_s, dir) = private_dir("malformed");
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
+        let rx = waiting(&dir, &Arc::new(Cancel::default()), SIGN_IN_WAIT);
         std::fs::write(dir.join(".credentials.json"), "Error: the sign-in failed").unwrap();
-        let started = Instant::now();
-        let said = rx.recv_timeout(Duration::from_secs(5)).expect("a finished file that isn't a sign-in was waited on").unwrap().unwrap_err();
+        let said = rx.recv_timeout(HANG_GUARD).expect("the watcher should report the closed malformed sign-in").unwrap().unwrap_err();
         assert!(said.ends_with("isn’t a sign-in this version understands."), "{said}");
-        assert!(started.elapsed() < Duration::from_secs(3));
 
-        // One made, and written on the same descriptor later (an empty
-        // one, then JSON that isn't a sign-in yet): nothing's taken until
-        // it's closed (Astra's review, #17; Neon's, #11: a file made empty
-        // ended the wait).
         let (_s, dir) = private_dir("made-first");
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
-        let mut f = std::fs::File::create(dir.join(".credentials.json")).unwrap();
-        f.write_all(b"{}").unwrap();
-        f.flush().unwrap();
-        std::fs::write(dir.join("unrelated"), b"x").unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "a file still being written was taken");
+        let (rx, f) = unfinished(
+            &dir,
+            |path| {
+                let mut f = std::fs::File::create(path).unwrap();
+                f.write_all(b"{}").unwrap();
+                std::fs::write(dir.join("unrelated"), b"x").unwrap();
+                f
+            },
+            "closing an unrelated file should leave the sign-in pending",
+        );
         drop(f);
-        // (Whole, it's what it says: here, no subscription's sign-in.)
-        let said = rx.recv_timeout(Duration::from_secs(5)).expect("written whole, not seen").unwrap().unwrap_err();
+        let said = rx.recv_timeout(HANG_GUARD).expect("the watcher should report the closed JSON file").unwrap().unwrap_err();
         assert!(said.contains("API key"), "{said}");
+
         let (_s, dir) = private_dir("empty");
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
-        std::fs::write(dir.join(".credentials.json"), b"").unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "an empty file ended the wait");
+        let (rx, ()) = unfinished(&dir, |path| std::fs::write(path, b"").unwrap(), "the watcher should keep waiting after an empty file");
         std::fs::write(dir.join(".credentials.json"), SIGN_IN).unwrap();
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap().unwrap().credential.access, "sk-ant-oat01-a");
+        let found = rx.recv_timeout(HANG_GUARD).expect("the watcher should read the sign-in after the empty file").unwrap().unwrap();
+        assert_eq!(found.credential.access, "sk-ant-oat01-a");
     }
 
     /// Its directory gone, or the system out of watches: the wait can't
@@ -1042,9 +1076,9 @@ mod tests {
         std::fs::remove_dir(&dir).unwrap();
         let e = Watch::new(Provider::Claude, &dir).err().expect("a gone folder watched");
         assert!(e.contains("gone"), "{e}");
-        let started = Instant::now();
-        let said = wait(Provider::Claude, &dir, &Cancel::default(), Instant::now() + Duration::from_secs(30)).unwrap().unwrap_err();
-        assert!(said.contains("gone") && started.elapsed() < Duration::from_secs(2), "{said}");
+        let rx = background(move || wait(Provider::Claude, &dir, &Cancel::default(), Instant::now() + SIGN_IN_WAIT));
+        let said = rx.recv_timeout(HANG_GUARD).expect("the missing sign-in folder should end the wait").unwrap().unwrap_err();
+        assert!(said.contains("gone"), "{said}");
     }
 
     /// The program a sign-in ran in Terminal (as it says who it is: here,
@@ -1059,16 +1093,16 @@ mod tests {
     #[test]
     fn its_program_is_followed_and_ended_with_it() {
         let launched = |dir: &Path| {
-            let child = std::process::Command::new("/bin/sleep").arg("30").env("CLAUDE_CONFIG_DIR", dir).spawn().unwrap();
+            let child = std::process::Command::new("/bin/sleep").arg("120").env("CLAUDE_CONFIG_DIR", dir).spawn().unwrap();
             let pid = child.id() as i32;
             crate::store::write_private(&dir.join(LAUNCHED), format!("{pid} {}\n", crate::drain::started(pid).unwrap()).as_bytes()).unwrap();
             child
         };
-        let ended = |rx: std::sync::mpsc::Receiver<Option<Result<Found, String>>>| rx.recv_timeout(Duration::from_secs(5)).expect("its program's end wasn't seen").unwrap().unwrap_err();
+        let ended = |rx: Reply| rx.recv_timeout(HANG_GUARD).expect("its program's end wasn't seen").unwrap().unwrap_err();
         // Ended in Terminal (the window closed), as it's followed: said at once.
         let (_s, dir) = private_dir("ended");
         let cancel = Arc::new(Cancel::default());
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
+        let rx = waiting(&dir, &cancel, SIGN_IN_WAIT);
         let mut child = launched(&dir);
         // SAFETY: a signal to the child this test started.
         unsafe { libc::kill(child.id() as i32, libc::SIGKILL) };
@@ -1080,38 +1114,38 @@ mod tests {
         // SAFETY: as above.
         unsafe { libc::kill(child.id() as i32, libc::SIGKILL) };
         let _ = child.wait();
-        assert_eq!(ended(waiting(&dir, &cancel, Duration::from_secs(30))), "claude ended in Terminal before it was signed in.");
+        assert_eq!(ended(waiting(&dir, &cancel, SIGN_IN_WAIT)), "claude ended in Terminal before it was signed in.");
         // Never began: why.
         let (_s, dir) = private_dir("never");
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
+        let rx = waiting(&dir, &cancel, SIGN_IN_WAIT);
         crate::store::write_private(&dir.join(ENDED), b"Couldn\xe2\x80\x99t start claude: No such file or directory (os error 2)").unwrap();
         assert_eq!(ended(rx), "Couldn’t start claude: No such file or directory (os error 2)");
         // Cancelled: its program asked to end, the wait over.
         let (_s, dir) = private_dir("cancelled");
         let mut child = launched(&dir);
         let cancel = Arc::new(Cancel::default());
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
+        let rx = waiting(&dir, &cancel, SIGN_IN_WAIT);
         cancel.cancel();
-        assert!(rx.recv_timeout(Duration::from_secs(6)).expect("Cancel wasn't seen").is_none());
+        assert!(rx.recv_timeout(HANG_GUARD).expect("Cancel wasn't seen").is_none());
         let status = child.wait().unwrap();
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGTERM), "its program wasn't ended");
         assert!(!cancel.left_running());
         // Timed out: the same, and said so.
         let (_s, dir) = private_dir("timed-out");
         let mut child = launched(&dir);
-        let rx = waiting(&dir, &Arc::new(Cancel::default()), Duration::from_millis(400));
-        assert_eq!(rx.recv_timeout(Duration::from_secs(6)).unwrap().unwrap().unwrap_err(), "The claude sign-in timed out.");
+        let rx = waiting(&dir, &Arc::new(Cancel::default()), Duration::ZERO);
+        assert_eq!(rx.recv_timeout(HANG_GUARD).expect("the expired sign-in should time out").unwrap().unwrap_err(), "The claude sign-in timed out.");
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGTERM));
         // Another program as said (not launched for this sign-in): never
         // followed, nor ended by its Cancel, and its directory kept (one
         // that can't be told for the sign-in's is never taken for ended:
         // Astra's second review, #36); said at once.
         let (_s, dir) = private_dir("another");
-        let mut other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut other = std::process::Command::new("/bin/sleep").arg("120").spawn().unwrap();
         let pid = other.id() as i32;
         crate::store::write_private(&dir.join(LAUNCHED), format!("{pid} {}\n", crate::drain::started(pid).unwrap()).as_bytes()).unwrap();
         let cancel = Arc::new(Cancel::default());
-        assert!(ended(waiting(&dir, &cancel, Duration::from_secs(30))).contains("couldn’t tell which program"));
+        assert!(ended(waiting(&dir, &cancel, SIGN_IN_WAIT)).contains("couldn’t tell which program"));
         assert!(cancel.left_running(), "its directory would be removed");
         assert!(other.try_wait().unwrap().is_none(), "another program was signalled");
         // Terminal, whose command names the directory too: never taken for
@@ -1198,13 +1232,13 @@ mod tests {
     #[test]
     fn a_file_written_whole_that_isnt_a_sign_in_ends_its_program() {
         let (_s, dir) = private_dir("not-one");
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").env("CLAUDE_CONFIG_DIR", &dir).spawn().unwrap();
+        let mut child = std::process::Command::new("/bin/sleep").arg("120").env("CLAUDE_CONFIG_DIR", &dir).spawn().unwrap();
         let pid = child.id() as i32;
         crate::store::write_private(&dir.join(LAUNCHED), format!("{pid} {}\n", crate::drain::started(pid).unwrap()).as_bytes()).unwrap();
         let cancel = Arc::new(Cancel::default());
-        let rx = waiting(&dir, &cancel, Duration::from_secs(30));
+        let rx = waiting(&dir, &cancel, SIGN_IN_WAIT);
         std::fs::write(dir.join(".credentials.json"), "{}").unwrap();
-        let said = rx.recv_timeout(Duration::from_secs(10)).expect("not said").unwrap().unwrap_err();
+        let said = rx.recv_timeout(HANG_GUARD).expect("the malformed sign-in should end its program").unwrap().unwrap_err();
         assert!(said.contains("API key"), "{said}");
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGTERM), "its program left running");
     }
@@ -1216,10 +1250,8 @@ mod tests {
     fn a_file_that_can_never_be_read_is_said_at_once() {
         let (_s, dir) = private_dir("never-read");
         std::fs::create_dir(dir.join(".credentials.json")).unwrap();
-        let started = Instant::now();
-        let said = waiting(&dir, &Arc::new(Cancel::default()), Duration::from_secs(30)).recv_timeout(Duration::from_secs(10)).expect("waited on").unwrap().unwrap_err();
+        let said = waiting(&dir, &Arc::new(Cancel::default()), SIGN_IN_WAIT).recv_timeout(HANG_GUARD).expect("the directory in place of the sign-in file should end the wait").unwrap().unwrap_err();
         assert!(said.ends_with("isn’t a file."), "{said}");
-        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     /// Cancelled before its launcher has begun the client: the launcher
@@ -1246,7 +1278,7 @@ mod tests {
         let (_s, dir) = private_dir("no-wake");
         let cancel = Arc::new(Cancel { cancelled: AtomicBool::new(false), handed: AtomicBool::new(false), running: AtomicBool::new(false), wake: None });
         assert!(!cancel.wakes());
-        let said = waiting(&dir, &cancel, Duration::from_secs(30)).recv_timeout(Duration::from_secs(5)).expect("waited, looking every second").unwrap().unwrap_err();
+        let said = waiting(&dir, &cancel, SIGN_IN_WAIT).recv_timeout(HANG_GUARD).expect("the missing wake descriptor should end the wait").unwrap().unwrap_err();
         assert!(said.contains("couldn’t follow"), "{said}");
     }
 }

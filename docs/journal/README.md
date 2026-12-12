@@ -6,11 +6,113 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-12
 
+### More room for counts in Agent Armada
+
+*12:45* — The Agent tab shows one agent waiting for help. Status shows 108 decisions. Both counts now have three points above and below the digits, as does the count beside Amber in the project menu.
+
+![More room for counts in Agent Armada](2026-12-12/124511-more-room-for-counts-in-agent-armada.png)
+
+### Model names in a short Token Pool window
+
+*12:11* — The German Activity tab used to show “gpt…” next to “Fehlgeschlagen · 502”. The row now shows gpt-5.4-codex and 502. Its tip gives the weekday and the full status. The Time and Account headings line up with their rows at fractional scales.
+
+![Model names in a short Token Pool window](2026-12-12/121130-model-names-in-a-short-token-pool-window.png)
+
+### Armada names the Codex update offer
+
+*11:27* — Codex can offer to update the program every project uses. Armada holds messages until a person answers in the terminal. Press Escape to skip the update.
+
+![Armada names the Codex update offer](2026-12-12/112720-armada-names-the-codex-update-offer.png)
+
+### Short scroll bars give the knob room to move
+
+*11:06* — With the update strip open, the arrows in Armada’s History tab left one point for the track. The kit now gives the knob the whole track on bars up to 46 points long. Both History and the Vault sheet scroll here.
+
+![Short scroll bars give the knob room to move](2026-12-12/110640-short-scroll-bars-give-the-knob-room-to-move.png)
+
+### Token Pool shows the whole failure and its code
+
+*11:00* — The Status column fits “Fehlgeschlagen · 502”. At this width, point to the Codex line to read the input and output totals.
+
+![Token Pool shows the whole failure and its code](2026-12-12/110020-token-pool-shows-the-whole-failure-and-its-code.png)
+
+### Token Pool before the German labels fit
+
+*11:00* — At 346 points wide, the Status column hid the start of “Fehlgeschlagen” and the Codex totals ran past the legend’s edge.
+
+![Token Pool before the German labels fit](2026-12-12/110019-token-pool-before-the-german-labels-fit.png)
+
+### Armada fits the German Vault title and update
+
+*10:45* — The Vault sheet gives the screen name and instruction two lines in a quarter tile. The menu bar shows which component needs an update and keeps the full message in a tip.
+
+![Armada fits the German Vault title and update](2026-12-12/104537-armada-fits-the-german-vault-title-and-update.png)
+
+### Armada keeps file managers with their project
+
+*10:44* — Switching from Amber to Blue hides Amber’s folder and terminal. Returning to Amber brings both rows back.
+
+![Armada keeps file managers with their project](2026-12-12/104429-armada-keeps-file-managers-with-their-project.png)
+
+### Two cuts in Armada’s German quarter tile
+
+*10:34* — The Vault sheet loses the end of the instruction to type a password into “Review notes”. The update beside the menus stops at “Diesen Hos…”.
+
+![Two cuts in Armada’s German quarter tile](2026-12-12/103437-two-cuts-in-armada-s-german-quarter-tile.png)
+
+### Quota resets in the desktop language
+
+*09:39* — Armada shows the reset in German as “18. Dez.” instead of “Dec 18”. Token Pool follows the Deskbar clock on its graph and in its request list. Mail and Phone use the calendar’s names for older messages.
+
+![Quota resets in the desktop language](2026-12-12/093926-quota-resets-in-the-desktop-language.png)
+
+### Token Pool shows when clients use their own sign-ins
+
+*09:05* — Activity shows why Claude Code or Codex used its own sign-in. For each reason, Recent Requests lists the first such request of the day. It leaves the chart and totals unchanged.
+
+![Token Pool shows when clients use their own sign-ins](2026-12-12/090545-token-pool-shows-when-clients-use-their-own-sign.png)
+
+### Armada shows the full Dutch tab name on hover
+
+*08:46* — Even with both margins gone, the three Dutch names need 64 more points than the pane has. The tab ends in an ellipsis. Hovering reveals “Wachtwoorden”, and the agent tree keeps the same full name.
+
+![Armada shows the full Dutch tab name on hover](2026-12-12/084603-armada-shows-the-full-dutch-tab-name-on-hover.png)
+
+### Armada shows the full Vault Passwords tab
+
+*08:44* — In a quarter tile, a stopped screen used to show “Vault Passw…” beside the Vault sheet. The pane now lends the tabs 13 points from each side so all three names fit.
+
+![Armada shows the full Vault Passwords tab](2026-12-12/084447-armada-shows-the-full-vault-passwords-tab.png)
+
+### Terminal shows which style replaces a missing one
+
+*07:45* — Choose the checked style in Preferences to keep it. Open Terminal tabs follow the change.
+
+![Terminal shows which style replaces a missing one](2026-12-12/074533-terminal-shows-which-style-replaces-a-missing-on.png)
+
+### Armada keeps the Vault buttons in view
+
+*04:34* — The menus and the reply scroll between the title and the buttons. When the screen refuses a fill, the sheet shows the reason and the confirmed character count.
+
+![Armada keeps the Vault buttons in view](2026-12-12/043420-armada-keeps-the-vault-buttons-in-view.png)
+
+### Armada’s Vault sheet before the fix
+
+*04:34* — A refusal in a quarter tile pushed Cancel and Type It below the window and cut off Check Focused Field.
+
+![Armada’s Vault sheet before the fix](2026-12-12/043420-armada-s-vault-sheet-before-the-fix.png)
+
 ### Separate brightness levels for two built-in screens
 
 *01:02* — On devices such as the AYN Thor, a local udev rule can match each backlight to its screen. Choose a screen in Preferences ▸ Display to adjust its brightness, or move the pointer there and use the brightness keys. Olo remembers each level at login.
 
 ![Separate brightness levels for two built-in screens](2026-12-12/010220-separate-brightness-levels-for-two-built-in-scre.png)
+
+### Armada reconnects when the network changes
+
+*00:53* — The laptop lost its wired connection to Office. Armada keeps the terminal visible and waits for a route. When Wi-Fi comes up, each window reconnects and shows what happened on the host while it was away.
+
+![Armada reconnects when the network changes](2026-12-12/005339-armada-reconnects-when-the-network-changes.png)
 
 ### GPT 6.3 Astra in Launch Lead Agent
 
@@ -18,7 +120,25 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![GPT 6.3 Astra in Launch Lead Agent](2026-12-12/001341-gpt-6-3-astra-in-launch-lead-agent.png)
 
+### Display shows the use of a second screen in German
+
+*00:07* — With two screens connected, Preferences labels the menu “Verwenden als”. The selected display extends the desktop and has touch enabled.
+
+![Display shows the use of a second screen in German](2026-12-12/000729-display-shows-the-use-of-a-second-screen-in-germ.png)
+
 ## 2026-12-11
+
+### A stopped screen on this computer in German
+
+*23:16* — The host picker says “Dieser Computer”. The screen heading and the stopped status use “auf diesem Computer”.
+
+![A stopped screen on this computer in German](2026-12-11/231611-a-stopped-screen-on-this-computer-in-german.png)
+
+### Armada shows project and agent events in German
+
+*23:16* — Activity translates who made the project, renamed it and started each agent. The project names and notes on the files stay as their authors wrote them.
+
+![Armada shows project and agent events in German](2026-12-11/231611-armada-shows-project-and-agent-events-in-german.png)
 
 ### Armada explains how to retry elevation
 
@@ -32,17 +152,65 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Telegram shows attachments above the message](2026-12-11/230105-telegram-shows-attachments-above-the-message.png)
 
+### Armada shares selected Vault items
+
+*22:36* — The Shared column shows which items agents can use and when timed shares end. Share and Remove act on the selected rows. The import sheet shares new items by default.
+
+![Armada shares selected Vault items](2026-12-11/223603-armada-shares-selected-vault-items.png)
+
+### Armada moves the Vault into its own account
+
+*22:36* — The Vault tab offers Set Up on a legacy host. An administrator approves once and Armada moves the project items to the Vault service.
+
+![Armada moves the Vault into its own account](2026-12-11/223602-armada-moves-the-vault-into-its-own-account.png)
+
 ### Switch touch on each display
 
 *22:26* — Select a display in Preferences to switch its touch screen on or off. The second display in this test desktop has a touch screen of its own.
 
 ![Switch touch on each display](2026-12-11/222629-switch-touch-on-each-display.png)
 
+### Power aligns the processor and GPU menus
+
+*21:43* — The preset and limit menus line up across rows. The wider Power window leaves room for the translated labels and buttons.
+
+![Power aligns the processor and GPU menus](2026-12-11/214316-power-aligns-the-processor-and-gpu-menus.png)
+
+### Power GPU menus before the alignment fix
+
+*21:43* — The longer Japanese NVIDIA label pushes its two menus to the right.
+
+![Power GPU menus before the alignment fix](2026-12-11/214316-power-gpu-menus-before-the-alignment-fix.png)
+
+### OS Updates reviews three packages in German
+
+*21:19* — The review title counts the selected packages. The table translates the actions and shows which packages were chosen or needed.
+
+![OS Updates reviews three packages in German](2026-12-11/211930-os-updates-reviews-three-packages-in-german.png)
+
 ### Telegram link previews fit their text
 
 *21:13* — The fourth row of a link preview could run past the card (left). It now ends with an ellipsis, and the preview measures the rows it shows (right).
 
 ![Telegram link previews fit their text](2026-12-11/211327-telegram-link-previews-fit-their-text.png)
+
+### Armada changes an agent’s harness
+
+*21:01* — Dana reviews the settings before Pi takes over Studio. The handover includes the Claude Code transcript and Studio’s reminders.
+
+![Armada changes an agent’s harness](2026-12-11/210148-armada-changes-an-agent-s-harness.png)
+
+### Vault rows in a short Agent Screens tile
+
+*21:00* — The search field and sharing buttons use one row, leaving room for two Vault items in the German horizontal third.
+
+![Vault rows in a short Agent Screens tile](2026-12-11/210034-vault-rows-in-a-short-agent-screens-tile.png)
+
+### Agent Screens’ Passwords before the tile fix
+
+*21:00* — In a horizontal third, the Passwords table stopped at its column headings.
+
+![Agent Screens’ Passwords before the tile fix](2026-12-11/210034-agent-screens-passwords-before-the-tile-fix.png)
 
 ### Display when the boot GPU is unknown
 
@@ -140,6 +308,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Google Chrome: start the one installed on this computer](2026-12-11/123138-google-chrome-start-the-one-installed-on-this-co.png)
 
+### Terminal: styles from the font files
+
+*12:29* — The Style menu lists only upright faces declared by the selected family. Nouveau IBM offers Medium, matching the Vim font at 13 points. Bold uses the next heavier available style, or the selected style when there is none. A missing saved style shows its fallback beside the menu.
+
+![Terminal: styles from the font files](2026-12-11/122942-terminal-styles-from-the-font-files.png)
+
 ### Pointer: a cursor theme instead of Olo's own
 
 *12:11* — Preferences ▸ Appearance ▸ Pointer lists Olo and the installed cursor themes. The compositor's cursors update when the theme loads. Restart apps that draw their own cursors. At 2× and enlarged, the crops show arrows and resize cursors from Olo, Adwaita and Breeze Light.
@@ -170,6 +344,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Move and resize with Left Alt or Super](2026-12-11/112206-move-and-resize-with-left-alt-or-super.png)
 
+### Choose Terminal font weight
+
+*11:19* — Terminal Appearance now selects a font family, weight and point size. Nouveau IBM, Medium (500), 13 matches the font setting in Vim. A weight change applies live to cached output; Reset restores Regular (400) without changing Rex.
+
+![Choose Terminal font weight](2026-12-11/111941-choose-terminal-font-weight.png)
+
 ### Power ▸ Current hardware state on an Apple silicon Mac
 
 *10:18* — On a MacBook Pro 14" (M1 Pro) the CPU row shows the governor, as there is no energy preference to show (Low Latency is now the performance governor there, Adaptive Performance schedutil), and the GPU and the display controller are told apart: Apple, Display. Both were "GPU" before.
@@ -188,11 +368,23 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Codex picker dismissals in Activity](2026-12-11/090339-codex-picker-dismissals-in-activity.png)
 
+### Terminal offers only fixed-width fonts
+
+*09:02* — Preferences checks the regular face’s printable character widths in Rust, without fontconfig tools. Saved missing or proportional choices remain visible with guidance and can be reset. Agent Screens also retains menu items when fractional pixel rounding changes a popup’s reported size by one point.
+
+![Terminal offers only fixed-width fonts](2026-12-11/090249-terminal-offers-only-fixed-width-fonts.png)
+
 ### Agent Screens clear history and pictures
 
 *08:34* — Clear History removes automatic screenshots and recordings. Delete erases the history first, then moves the rest of the screen folder to Trash.
 
 ![Agent Screens clear history and pictures](2026-12-11/083424-agent-screens-clear-history-and-pictures.png)
+
+### Choose Terminal’s font in Preferences
+
+*07:19* — Terminal Appearance lists installed font families. A choice applies to every open terminal, including cached static output, without changing its rows and columns. Reset restores the default monospaced font.
+
+![Choose Terminal’s font in Preferences](2026-12-11/071956-choose-terminal-s-font-in-preferences.png)
 
 ### A Chrome window on an Agent Screen
 

@@ -780,7 +780,6 @@ pub fn apply_mutations(root: &Path, copies: &[(String, String)], removes: &[Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn file_entry(path: &str, content: &[u8], mtime_ns: i64, mode: u32) -> Entry {
         Entry {
@@ -948,19 +947,18 @@ mod tests {
 
     #[test]
     fn apply_mutations_copies_removes_and_mkdirs_safely() {
-        let root = PathBuf::from(format!("/var/tmp/olo-rex-sync-twoway-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("twoway-");
+        let root = scratch.path();
         fs::create_dir_all(root.join("sub")).unwrap();
         fs::write(root.join("sub/a.txt"), b"original").unwrap();
         fs::write(root.join("sub/keep.tmp"), b"excluded").unwrap();
 
-        apply_mutations(&root, &[("sub/a.txt".into(), "sub/a.conflict-desktop-20261125-100000.txt".into())], &["sub/a.txt".into(), "sub".into()], &[("fresh/nested".into(), 0o755)]).unwrap();
+        apply_mutations(root, &[("sub/a.txt".into(), "sub/a.conflict-desktop-20261125-100000.txt".into())], &["sub/a.txt".into(), "sub".into()], &[("fresh/nested".into(), 0o755)]).unwrap();
 
         assert!(!root.join("sub/a.txt").exists());
         assert_eq!(fs::read(root.join("sub/a.conflict-desktop-20261125-100000.txt")).unwrap(), b"original");
         // Non-empty dir kept safely.
         assert_eq!(fs::read(root.join("sub/keep.tmp")).unwrap(), b"excluded");
         assert!(root.join("fresh/nested").is_dir());
-        fs::remove_dir_all(root).unwrap();
     }
 }

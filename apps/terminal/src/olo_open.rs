@@ -41,7 +41,7 @@ fn main() -> ExitCode {
             status = status.max(MISSING);
             continue;
         }
-        if let Err(e) = olo_xdg::open::open(&target) {
+        if let Err(e) = olo_protocol::launch::open(&target) {
             eprintln!("xdg-open: {a}: {e}");
             status = status.max(FAILED);
         }

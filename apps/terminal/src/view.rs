@@ -34,7 +34,7 @@ use alacritty_terminal::{
     },
     vte::ansi::{Color, CursorShape, NamedColor, Rgb},
 };
-use olo_kit::{Bounds, ContentMask, FontId, FontWeight, GlyphId, GlyphRun, Hsla, Modifiers, Painter, PathBuilder, Pixels, RenderImage, TextRun, point, px, size, style};
+use olo_kit::{Bounds, ContentMask, FontId, GlyphId, GlyphRun, Hsla, Modifiers, Painter, PathBuilder, Pixels, RenderImage, TextRun, point, px, size, style};
 
 use crate::{
     colors::{Scheme, mix},
@@ -67,9 +67,9 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    pub fn new(scale: f32, size: f32) -> Metrics {
+    pub fn new(scale: f32, size: f32, font: &olo_kit::Font) -> Metrics {
         let ts = olo_kit::text_system();
-        let id = ts.resolve_font(&style::mono_font(FontWeight::NORMAL));
+        let id = ts.resolve_font(font);
         let fs = px(size);
         let advance = ts.advance(id, fs, 'M').map_or(size * 0.6, |a| f32::from(a.width));
         let ascent = f32::from(ts.ascent(id, fs));
@@ -197,6 +197,7 @@ struct RowCache {
 #[derive(PartialEq)]
 struct RowKey {
     metrics: Metrics,
+    font: Fonts,
     scheme: Scheme,
     /// The program's own colours (OSC 4, 10, 11, …).
     colors: Vec<Option<Rgb>>,
@@ -280,10 +281,23 @@ struct Style {
     italic: bool,
 }
 
-fn font_for(st: Style) -> olo_kit::Font {
-    let mut f = style::mono_font(if st.bold { FontWeight::BOLD } else { FontWeight::NORMAL });
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fonts {
+    pub normal: olo_kit::Font,
+    pub bold: olo_kit::Font,
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self { normal: style::mono_font(olo_kit::FontWeight::NORMAL), bold: style::mono_font(olo_kit::FontWeight::BOLD) }
+    }
+}
+
+fn font_for(base: &Fonts, st: Style) -> olo_kit::Font {
+    let mut f = if st.bold { &base.bold } else { &base.normal }.clone();
     if st.italic {
         f.style = olo_kit::FontStyle::Italic;
+        f.face_style = None;
     }
     f
 }
@@ -314,6 +328,7 @@ pub struct Paint<'a> {
     pub source: &'a Source,
     pub scheme: &'a Scheme,
     pub metrics: Metrics,
+    pub font: &'a Fonts,
     pub focused: bool,
     /// The link under the pointer, underlined.
     pub hover: Option<&'a Hover>,
@@ -323,12 +338,12 @@ pub struct Paint<'a> {
 
 /// `text`'s glyphs (printable ASCII) in `st`'s font, from what's been
 /// found already: None if the font lacks one (it's shaped, with fallback).
-fn ascii_glyphs(g: &Painter, found: &mut Vec<(Style, FontId, Box<[Option<Option<GlyphId>>; 95]>)>, st: Style, text: &str) -> Option<(FontId, Vec<GlyphId>)> {
+fn ascii_glyphs(g: &Painter, found: &mut Vec<(Style, FontId, Box<[Option<Option<GlyphId>>; 95]>)>, base: &Fonts, st: Style, text: &str) -> Option<(FontId, Vec<GlyphId>)> {
     let ts = g.text_system();
     let k = match found.iter().position(|(s, _, _)| s.bold == st.bold && s.italic == st.italic) {
         Some(k) => k,
         None => {
-            found.push((st, ts.resolve_font(&font_for(st)), Box::new([None; 95])));
+            found.push((st, ts.resolve_font(&font_for(base, st)), Box::new([None; 95])));
             found.len() - 1
         }
     };
@@ -357,7 +372,7 @@ fn same_cells(a: &[Cell], b: &[Cell]) -> bool {
 
 /// Draw the screen into `rect`.
 pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
-    let Paint { source: s, scheme, metrics: m, focused, hover, preedit } = p;
+    let Paint { source: s, scheme, metrics: m, font, focused, hover, preedit } = p;
     pane.bounds.set(rect);
     // Being reflowed to a new width: its background, while that takes (the
     // new width shows the next frame).
@@ -454,9 +469,12 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
     let style_of = |c: &Cell, fg| Style { fg: hsla(fg), bold: c.flags.contains(Flags::BOLD), italic: c.flags.contains(Flags::ITALIC) };
     let spacer = |c: &Cell| c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
 
-    let key = RowKey { metrics: m, scheme: scheme.clone(), colors: (0..COUNT).map(|i| colors[i]).collect() };
+    let key = RowKey { metrics: m, font: font.clone(), scheme: scheme.clone(), colors: (0..COUNT).map(|i| colors[i]).collect() };
     let mut cache = pane.rows.borrow_mut();
     if cache.key.as_ref() != Some(&key) {
+        if cache.key.as_ref().is_none_or(|key| key.font != *font) {
+            cache.ascii.clear();
+        }
         cache.key = Some(key);
         cache.rows.clear();
     }
@@ -596,7 +614,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
             // screen of short lines 2 ms at 1×); the same as shaping gives
             // a monospaced font's own characters.
             if text.bytes().all(|b| (0x21..0x7f).contains(&b))
-                && let Some(ids) = ascii_glyphs(g, &mut cache.ascii, *st, text)
+                && let Some(ids) = ascii_glyphs(g, &mut cache.ascii, font, *st, text)
             {
                 let (font, ids) = ids;
                 for (&(_, col), id) in starts.iter().zip(ids) {
@@ -604,7 +622,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
                 }
                 continue;
             }
-            let font = font_for(*st);
+            let font = font_for(font, *st);
             let run = TextRun { len: text.len(), font, color: st.fg, background_color: None, underline: None, strikethrough: None, size: None };
             let layout = g.text_system().layout_line_now(text, px(m.size), &[run]);
             for shaped in &layout.runs {
@@ -634,7 +652,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
         // borrows a free cell beside it.
         for (col, text, st, n) in emoji {
             let span = if n == 1 && col + 1 < cols && !used[col + 1] { 2 } else { n };
-            let run = TextRun { len: text.len(), font: font_for(st), color: st.fg, background_color: None, underline: None, strikethrough: None, size: None };
+            let run = TextRun { len: text.len(), font: font_for(font, st), color: st.fg, background_color: None, underline: None, strikethrough: None, size: None };
             let layout = g.text_system().layout_line_now(&text, px(m.size), &[run]);
             let w = f32::from(layout.width);
             let x0 = col as f32 * cw + ((span.min(2) as f32 * cw - w) / 2.0 * m.scale).round() / m.scale + (span.saturating_sub(2)) as f32 * cw / 2.0;
@@ -698,7 +716,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
     if let Some(text) = preedit.filter(|t| !t.is_empty()) {
         let (x, y) = at(cursor.point.line.0, cursor.point.column.0);
         let fg = hsla(scheme.resolve(Color::Named(NamedColor::Foreground), colors));
-        let run = TextRun { len: text.len(), font: style::mono_font(FontWeight::NORMAL), color: fg, background_color: None, underline: None, strikethrough: None, size: None };
+        let run = TextRun { len: text.len(), font: font.normal.clone(), color: fg, background_color: None, underline: None, strikethrough: None, size: None };
         let line = g.text_system().shape_line(text.to_owned().into(), px(m.size), &[run], Some(px(cw)));
         let w = f32::from(line.width).max(cw);
         g.paint_quad(olo_kit::fill(Bounds { origin: point(px(x), px(y)), size: size(px(w), px(ch)) }, background));
@@ -728,7 +746,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) {
                 if !spacer(cell) && !draws_nothing(c) && !is_box(c) && preedit.is_none_or(str::is_empty) {
                     let st = style_of(cell, bg_default);
                     let text: String = std::iter::once(c).chain(cell.zerowidth().into_iter().flatten().copied()).collect();
-                    let run = TextRun { len: text.len(), font: font_for(st), color: background, background_color: None, underline: None, strikethrough: None, size: None };
+                    let run = TextRun { len: text.len(), font: font_for(font, st), color: background, background_color: None, underline: None, strikethrough: None, size: None };
                     let line = g.text_system().shape_line(text.into(), px(m.size), &[run], None);
                     let lx = x + ((w - f32::from(line.width)) / 2.0 * m.scale).round() / m.scale;
                     paint_at_baseline(g, &line, lx, y + m.baseline);

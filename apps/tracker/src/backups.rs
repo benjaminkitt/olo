@@ -221,9 +221,8 @@ mod tests {
     /// saying so each time; asked again with nothing changed, left as it is.
     #[test]
     fn its_state_is_followed_only_while_its_set_up() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-tracker-follow-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("follow-");
+        let dir = scratch.path();
         let (settings, state) = (dir.join("settings.json"), dir.join("state.json"));
         std::fs::write(&settings, b"{}").unwrap();
         std::fs::write(&state, b"{}").unwrap();
@@ -244,6 +243,5 @@ mod tests {
         assert!(!*following.lock().unwrap());
         assert!(!heard_after_write(&state, &heard, Duration::from_millis(400)), "still followed once it isn't set up");
         drop(watch);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

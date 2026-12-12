@@ -88,10 +88,10 @@ pub fn nice_ceiling(v: f64) -> f64 {
 /// How long ago `seconds` was, as a readout says it.
 fn ago(seconds: f64) -> String {
     match seconds {
-        s if s < 1.5 => "now".into(),
-        s if s < 90.0 => format!("{s:.0} s ago"),
-        s if s < 5400.0 => format!("{:.0} min ago", s / 60.0),
-        s => format!("{:.1} h ago", s / 3600.0),
+        s if s < 1.5 => crate::tr!("now").into(),
+        s if s < 90.0 => crate::tr!("{} s ago", format_args!("{s:.0}")),
+        s if s < 5400.0 => crate::tr!("{} min ago", format_args!("{:.0}", s / 60.0)),
+        s => crate::tr!("{} h ago", format_args!("{:.1}", s / 3600.0)),
     }
 }
 
@@ -336,6 +336,7 @@ impl IntoElement for Graph {
     fn into_element(self) -> Element {
         let Graph { id, series, now, clock, span, max, unit, grid_seconds, smooth, well, y_labels, x_labels, on_click, on_hover, counts, places } = self;
         let clickable = on_click.is_some();
+        let now_label = crate::tr!("now");
         let mut element = canvas(move |g, b| {
             let p = theme::palette();
             let s = g.scale_factor();
@@ -549,8 +550,8 @@ impl IntoElement for Graph {
                 let right_limit = if places {
                     f32::from(plot.right()) - 2.0
                 } else {
-                    let now_w = f32::from(style::text_width("now", label_size, label_font.clone()));
-                    style::label(g, right_edge, cy, style::Align::Right, "now", label_size, label_font.clone(), axis_ink);
+                    let now_w = f32::from(style::text_width(now_label, label_size, label_font.clone()));
+                    style::label(g, right_edge, cy, style::Align::Right, now_label, label_size, label_font.clone(), axis_ink);
                     f32::from(right_edge) - now_w - 8.0
                 };
                 let left_limit = f32::from(plot.left()) + 5.0;

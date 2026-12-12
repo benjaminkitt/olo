@@ -328,8 +328,8 @@ mod tests {
 
     #[test]
     fn sizes_add_up_and_hard_links_count_once() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-disk-usage-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("disk-usage-");
+        let dir = scratch.path().to_owned();
         std::fs::create_dir_all(dir.join("a/b")).unwrap();
         std::fs::write(dir.join("a/b/big"), vec![1u8; 256 * 1024]).unwrap();
         std::fs::write(dir.join("a/small"), b"hi").unwrap();
@@ -364,6 +364,5 @@ mod tests {
         assert_eq!(t.nodes[ROOT as usize].files, 4);
         assert_eq!(t.find(&dir.join("a")), Some(a));
         assert_eq!(t.children(ROOT, 0)[0], if t.nodes[big as usize].size > 0 { a } else { twin });
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

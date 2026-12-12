@@ -367,15 +367,15 @@ mod tests {
     /// one that took it between). (BUG-16.)
     #[test]
     fn extractions_of_one_name_at_once_each_land() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-archive-settle-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("archive-settle-");
+        let dir = scratch.path();
         let into = dir.join("into");
         fs::create_dir_all(&into).unwrap();
         let (workers, each) = (4, 30);
         let landed: Vec<PathBuf> = std::thread::scope(|s| {
             let threads: Vec<_> = (0..workers)
                 .map(|w| {
-                    let (dir, into) = (&dir, &into);
+                    let into = &into;
                     s.spawn(move || {
                         (0..each)
                             .flat_map(|i| {
@@ -392,7 +392,6 @@ mod tests {
         });
         let held: std::collections::HashSet<String> = landed.iter().map(|p| fs::read_to_string(p).unwrap()).collect();
         assert_eq!((landed.len(), held.len(), fs::read_dir(&into).unwrap().count()), (workers * each, workers * each, workers * each), "every one landed, whole, under its own name");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

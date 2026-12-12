@@ -29,7 +29,7 @@ use std::{
 use olo_protocol::{Frame, Reply, Request, WindowInfo};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-    protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{wl_buffer, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
 };
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
@@ -179,6 +179,17 @@ struct ClientState {
     commit_size: Option<(i32, i32)>,
     configured: bool,
     layer_configured: Option<(u32, u32)>,
+    presses: usize,
+}
+
+delegate_noop!(ClientState: ignore wl_seat::WlSeat);
+
+impl Dispatch<wl_pointer::WlPointer, ()> for ClientState {
+    fn event(state: &mut Self, _: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_pointer::Event::Button { state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed), .. } = event {
+            state.presses += 1;
+        }
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for ClientState {
@@ -186,6 +197,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientState {
         if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_seat" => {
+                    let seat: wl_seat::WlSeat = registry.bind(name, version.min(5), qh, ());
+                    seat.get_pointer(qh, ());
+                }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.wm_base = Some(registry.bind(name, version.min(2), qh, ())),
                 "zxdg_decoration_manager_v1" => state.deco_mgr = Some(registry.bind(name, 1, qh, ())),
@@ -420,6 +435,23 @@ fn wait_until<T>(server: &TestServer, wins: &mut [&mut FloatWindow], desc: &str,
         }
         assert!(Instant::now() < deadline, "timed out waiting for: {desc}");
         std::thread::sleep(Duration::from_millis(12));
+    }
+}
+
+#[test]
+#[ignore = "live: app_server routes clicks at the screen edge to Deskbar"]
+fn bottom_row_gets_clicks_against_the_screen_edges() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+
+    let server = TestServer::start("2560x1600");
+    let mut bar = FakeDeskbar::open(&server, Anchor::Bottom | Anchor::Left | Anchor::Right, 30, 1280, 30);
+    // A mouse pushed past the bottom stops at 799.999. At 2× the last
+    // device pixel on the right starts at 1279.5 points.
+    for (x, y) in [(640.0, 799.999), (1279.5, 785.0)] {
+        let events = vec![Move { x, y }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }];
+        assert!(matches!(server.request(&Request::Synthetic { events }), Reply::Ok));
+        bar.queue.roundtrip(&mut bar.app).unwrap();
+        assert_eq!(std::mem::take(&mut bar.app.presses), 1, "Deskbar click at ({x}, {y})");
     }
 }
 

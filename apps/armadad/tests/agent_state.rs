@@ -6,6 +6,9 @@
 //! what it runs for them there is given the same. A manifest that gives an agent a state
 //! folder keeps its screens under that; a person's terminal keeps the account's.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -14,7 +17,7 @@ use olo_armada_proto::{AgentManifest, AuthLevel, CallerContext, CliKind, Request
 
 struct Daemon {
     child: Child,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     home: PathBuf,
     state: PathBuf,
     sock: PathBuf,
@@ -24,7 +27,6 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -35,16 +37,7 @@ impl Daemon {
     fn start(name: &str, state_home: Option<&str>) -> Daemon {
         use std::os::unix::fs::DirBuilderExt as _;
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = {
-            let base = std::env::temp_dir();
-            let candidate = base.join(format!("as-{}-{name}", std::process::id()));
-            if candidate.join("s/run/e/0123456789abcdef/d.sock").as_os_str().len() <= 107 {
-                candidate
-            } else {
-                PathBuf::from(format!("/var/tmp/as-{}-{name}", std::process::id()))
-            }
-        };
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new(name);
         let home = dir.join("h");
         let state = dir.join("s");
         let runtime = dir.join("rt");

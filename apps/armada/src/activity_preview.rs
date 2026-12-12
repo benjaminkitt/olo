@@ -1770,7 +1770,7 @@ fn fetch_text_preview(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &
 }
 
 fn fetch_job_log_tail(conn: &ArmadaConn, job_id: &str) -> Result<JobLogTail, String> {
-    let stream = conn.open_job_log(&JobLogAsk { job_id: job_id.to_owned(), tail_lines: Some(JOB_TAIL_LINES), follow: false })?;
+    let stream = conn.open_job_log(&JobLogAsk { job_id: job_id.to_owned(), tail_lines: Some(JOB_TAIL_LINES), follow: false, resume: None })?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let mut reader = BufReader::new(stream);
     let from = crate::jobs_view::first_line(&mut reader)?;

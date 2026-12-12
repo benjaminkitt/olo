@@ -19,10 +19,22 @@ use tracing::{debug, info, warn};
 
 use crate::state::{AnvilState, Backend};
 
+/// The running program can outlive its installed copy across an upgrade.
+pub(crate) fn sibling(pid: i32, names: &[&str]) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let (Ok(theirs), Ok(mine)) = (std::fs::read_link(format!("/proc/{pid}/exe")), std::env::current_exe()) else { return false };
+    let Some(name) = theirs.file_name() else { return false };
+    let bytes = name.as_bytes();
+    let name = bytes.strip_suffix(b" (deleted)").unwrap_or(bytes);
+    theirs.parent() == mine.parent() && names.iter().any(|n| n.as_bytes() == name)
+}
+
 /// One client connection. Writes are blocking; replies are small.
 pub struct Conn {
     stream: UnixStream,
     dead: RefCell<bool>,
+    launch: RefCell<Option<crate::state::LaunchReceipt>>,
 }
 
 impl Conn {
@@ -56,6 +68,10 @@ impl Conn {
     /// program `name` from beside app_server (the same user, by
     /// `SO_PEERCRED`, and its executable).
     pub fn peer_is_ours(&self, name: &str) -> bool {
+        self.peer_is_one_of(&[name])
+    }
+
+    fn peer_is_one_of(&self, names: &[&str]) -> bool {
         use std::os::fd::AsRawFd;
         // SAFETY: as in `peer`.
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -65,13 +81,7 @@ impl Conn {
         if got != 0 || cred.uid != unsafe { libc::getuid() } {
             return false;
         }
-        let dir = |p: std::path::PathBuf| {
-            let s = p.to_string_lossy().into_owned();
-            std::path::PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
-        };
-        let (Ok(theirs), Ok(mine)) = (std::fs::read_link(format!("/proc/{}/exe", cred.pid)), std::env::current_exe()) else { return false };
-        let (theirs, mine) = (dir(theirs), dir(mine));
-        theirs.file_name().is_some_and(|n| n == name) && theirs.parent().is_some() && theirs.parent() == mine.parent()
+        sibling(cred.pid, names)
     }
 
     /// The process at the other end, as "name (pid)", for the log.
@@ -549,7 +559,7 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
         return;
     };
     let _ = read_half.set_nonblocking(true);
-    let conn = Rc::new(Conn { stream, dead: RefCell::new(false) });
+    let conn = Rc::new(Conn { stream, dead: RefCell::new(false), launch: RefCell::default() });
     let mut buf = Vec::<u8>::new();
     let res = state.handle.insert_source(Generic::new(read_half, Interest::READ, Mode::Level), move |_, stream: &mut NoIoDrop<UnixStream>, state| {
         let mut chunk = [0u8; 4096];
@@ -643,6 +653,9 @@ impl<B: Backend + 'static> AnvilState<B> {
                 | Request::PointerDisplay
                 | Request::PowerStatus
                 | Request::ActivationToken
+                | Request::DesktopActivationToken { .. }
+                | Request::DesktopChild { .. }
+                | Request::ConfirmDesktopChild
                 | Request::LaunchActivationToken { .. }
                 | Request::Timings { .. }
                 | Request::HoldLoop { .. }
@@ -697,7 +710,29 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let (undo, redo) = self.arrangement_names();
                 Reply::ArrangementUndo { undo, redo }
             }
-            Request::ActivationToken => Reply::ActivationToken { token: self.issue_activation_token() },
+            Request::ActivationToken => Reply::ActivationToken { token: self.issue_activation_token(None) },
+            Request::DesktopActivationToken { app } => {
+                // Only a launcher we know can identify a child. Keep the
+                // receipt on the connection that asked for this token.
+                let launcher = conn.peer_is_one_of(&["olo-deskbar", "olo-palette", "olo-tracker", "olo-open"]);
+                let entry = launcher.then(|| app.id.clone());
+                let token = self.issue_activation_token(Some((app, launcher)));
+                *conn.launch.borrow_mut() = entry.map(crate::state::LaunchReceipt::new);
+                Reply::ActivationToken { token }
+            }
+            Request::DesktopChild { pid } => {
+                if conn.launch.borrow_mut().as_mut().is_some_and(|receipt| receipt.pin(pid)) {
+                    Reply::Ok
+                } else {
+                    Reply::Error { message: "No desktop child to register.".into() }
+                }
+            }
+            Request::ConfirmDesktopChild => {
+                if let Some(receipt) = conn.launch.take() {
+                    self.confirm_child(receipt);
+                }
+                Reply::Ok
+            }
             Request::LaunchActivationToken { pid } => match self.issue_launch_token(pid) {
                 Some((token, display)) => Reply::LaunchActivationToken { token, display },
                 None => Reply::Error { message: "This display cannot issue a launch location.".into() },
@@ -1090,7 +1125,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Gpus => {
                 let now = self.backend_data.render_node();
                 let priorities = self.backend_data.queue_priorities();
-                let gpus = olo_system::gpus::list()
+                let gpus = olo_system::gpus::list_cached()
                     .into_iter()
                     .map(|g| olo_protocol::GpuInfo {
                         rendering: now.is_some() && (g.render == now || g.card == now),
@@ -1529,7 +1564,7 @@ mod sift_tests {
 
     fn conn() -> Rc<Conn> {
         let (ours, _theirs) = UnixStream::pair().expect("a socket pair");
-        Rc::new(Conn { stream: ours, dead: RefCell::new(false) })
+        Rc::new(Conn { stream: ours, dead: RefCell::new(false), launch: RefCell::default() })
     }
 
     /// A named press where its window is: made, and its letting go, even
@@ -1641,7 +1676,7 @@ mod tests {
         for kinds in [None, Some(vec![EventKind::OwnWindows]), Some(vec![EventKind::Focus]), Some(vec![EventKind::Settings])] {
             let (ours, theirs) = UnixStream::pair().unwrap();
             theirs.set_nonblocking(true).unwrap();
-            ipc.subscribe(&Rc::new(Conn { stream: ours, dead: RefCell::new(false) }), kinds);
+            ipc.subscribe(&Rc::new(Conn { stream: ours, dead: RefCell::new(false), launch: RefCell::default() }), kinds);
             readers.push(BufReader::new(theirs));
         }
         let mut sent = |ipc: &mut IpcState, windows: Vec<WindowInfo>| -> Vec<Option<Vec<u64>>> {

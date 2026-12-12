@@ -39,4 +39,4 @@ olo-find.workspace = true
 olo-preview = { workspace = true, features = ["kit"] }
 
 [dev-dependencies]
-olo-folder-view = { workspace = true, features = ["testing"] }
+tempfile = "3"

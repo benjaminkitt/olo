@@ -455,8 +455,8 @@ mod tests {
 
     #[test]
     fn knows_the_daemon_by_its_start() {
-        let dir = std::env::temp_dir().join(format!("olo-codex-daemon-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("codex-");
+        let dir = folder.path();
         let file = dir.join("daemon.pid");
         // A stand-in for Codex's daemon: a program called with `app-server`.
         // (`; :` keeps the shell from exec'ing sleep, which would take
@@ -485,7 +485,6 @@ mod tests {
         let _ = child.wait();
         // Stopping one that's gone is done already.
         stop(&d).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

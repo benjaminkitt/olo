@@ -3992,14 +3992,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
-    fn scratch_dir(name: &str) -> PathBuf {
-        static SEQ: AtomicUsize = AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-sync-wire-{name}-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn sync_folders(src: &Path, dst: &Path, src_cache: Option<PathBuf>, dst_cache: Option<PathBuf>, opts: Options) -> (Report, Report) {
         let (a, b) = UnixStream::pair().unwrap();
         let src_dir = src.to_path_buf();
@@ -4053,6 +4045,7 @@ mod tests {
 
     #[test]
     fn full_sync_identical_trees_and_noop_under_2kib() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("full-src");
         let dst = scratch_dir("full-dst");
         let caches = scratch_dir("full-cache");
@@ -4080,14 +4073,11 @@ mod tests {
         assert!(r2.errors.is_empty());
         assert_eq!(s2.same, 3);
         assert!(s2.wire_bytes() < 2048, "expected < 2 KiB on wire for no-op sync, got {} B", s2.wire_bytes());
-
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
-        let _ = fs::remove_dir_all(&caches);
     }
 
     #[test]
     fn append_4kib_to_20mb_under_8kib_on_wire() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("append20-src");
         let dst = scratch_dir("append20-dst");
         let caches = scratch_dir("append20-cache");
@@ -4108,14 +4098,11 @@ mod tests {
         assert_eq!(r2.appended, 1);
         assert!(s2.wire_bytes() < 8192, "expected < 8 KiB on wire for 4 KiB append to 20 MB file, got {} B", s2.wire_bytes());
         assert_eq!(fs::read(dst.join("transcript.jsonl")).unwrap(), data);
-
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
-        let _ = fs::remove_dir_all(&caches);
     }
 
     #[test]
     fn one_byte_changed_in_20mb_under_70kib_on_wire() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("edit20-src");
         let dst = scratch_dir("edit20-dst");
         let caches = scratch_dir("edit20-cache");
@@ -4134,14 +4121,11 @@ mod tests {
         assert_eq!(r2.patched, 1);
         assert!(s2.wire_bytes() < 70 * 1024, "expected < 70 KiB on wire for 1-byte edit in 20 MB file, got {} B", s2.wire_bytes());
         assert_eq!(fs::read(dst.join("blob.bin")).unwrap(), data);
-
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
-        let _ = fs::remove_dir_all(&caches);
     }
 
     #[test]
     fn rename_5mb_file_under_1kib_on_wire() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("rename5-src");
         let dst = scratch_dir("rename5-dst");
         let caches = scratch_dir("rename5-cache");
@@ -4161,14 +4145,11 @@ mod tests {
         assert!(!dst.join("old_name.bin").exists());
         assert_eq!(fs::read(dst.join("new_name.bin")).unwrap(), data);
         assert!(s2.wire_bytes() < 1024, "expected < 1 KiB on wire for 5 MB rename, got {} B", s2.wire_bytes());
-
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
-        let _ = fs::remove_dir_all(&caches);
     }
 
     #[test]
     fn keep_newer_leaves_newer_receiver_file_untouched() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("newer-src");
         let dst = scratch_dir("newer-dst");
 
@@ -4186,13 +4167,11 @@ mod tests {
         assert_eq!(s.left_newer, 1);
         assert_eq!(r.left_newer, 1);
         assert_eq!(fs::read(dst.join("session.jsonl")).unwrap(), b"newer on receiver\n");
-
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
     }
 
     #[test]
     fn list_source_transforms_and_syncs_files() {
+        let scratch_dir = crate::scratch_dirs();
         let dst = scratch_dir("list-src-dst");
         let (a, b) = UnixStream::pair().unwrap();
 
@@ -4207,8 +4186,6 @@ mod tests {
         assert_eq!(s.new, 2);
         assert_eq!(fs::read_to_string(dst.join("notes/a.txt")).unwrap(), "transformed:notes/a.txt");
         assert_eq!(fs::read_to_string(dst.join("notes/b.txt")).unwrap(), "transformed:notes/b.txt");
-
-        let _ = fs::remove_dir_all(&dst);
     }
 
     struct RawMaliciousSource {
@@ -4235,6 +4212,7 @@ mod tests {
 
     #[test]
     fn dotdot_and_symlink_escape_paths_refused_and_reported() {
+        let scratch_dir = crate::scratch_dirs();
         let base = scratch_dir("escape-parent");
         let dst = base.join("root");
         fs::create_dir_all(&dst).unwrap();
@@ -4267,12 +4245,11 @@ mod tests {
         assert!(!outside.join("pwn.txt").exists());
         assert_eq!(r2.errors.len(), 1);
         assert_eq!(r2.errors[0].path, "symdir/pwn.txt");
-
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
     fn damaged_and_oversized_frames_return_error() {
+        let scratch_dir = crate::scratch_dirs();
         let dst = scratch_dir("damaged-frame");
 
         // Oversized frame length (> MAX_FRAME_LEN) rejected immediately without allocating.
@@ -4328,12 +4305,11 @@ mod tests {
         let err = receive(b, &dst, Options::default()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
         t.join().unwrap();
-
-        let _ = fs::remove_dir_all(&dst);
     }
 
     #[test]
     fn grown_file_with_modified_prefix_falls_back_to_patch_and_absolute_path_refused() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("grow-mod-src");
         let dst = scratch_dir("grow-mod-dst");
         let caches = scratch_dir("grow-mod-cache");
@@ -4371,10 +4347,6 @@ mod tests {
         let _ = t.join().unwrap();
         assert_eq!(r4.errors.len(), 1);
         assert!(!Path::new("/var/tmp/olo-rex-sync-should-not-exist").exists());
-
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
-        let _ = fs::remove_dir_all(&caches);
     }
 
     /// A sender's file where the receiver has a folder: the folder is
@@ -4382,6 +4354,7 @@ mod tests {
     /// a file is replaced by one, as an update is.
     #[test]
     fn a_folder_is_taken_away_only_by_a_mirror() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("kind-src"), scratch_dir("kind-dst"));
         fs::write(src.join("was-a-folder"), b"now a file").unwrap();
         fs::create_dir_all(dst.join("was-a-folder/inside")).unwrap();
@@ -4392,9 +4365,6 @@ mod tests {
         let (_, mirrored) = sync_folders(&src, &dst, None, None, Options { delete_extra: true, ..Options::default() });
         assert!(mirrored.errors.is_empty(), "{:?}", mirrored.errors);
         assert_eq!(fs::read(dst.join("was-a-folder")).unwrap(), b"now a file");
-        for d in [src, dst] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// A folder read only where it comes from (Go's module cache keeps its
@@ -4402,6 +4372,7 @@ mod tests {
     /// 0555 mode; and the two are in step after, in one round trip.
     #[test]
     fn a_read_only_folder_takes_what_is_sent_into_it() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("ro-src"), scratch_dir("ro-dst"), scratch_dir("ro-cache"));
         fs::create_dir_all(src.join("module")).unwrap();
         fs::write(src.join("module/go.mod"), b"module example.com/m\n").unwrap();
@@ -4414,15 +4385,13 @@ mod tests {
         assert!(again.wire_bytes() < 128, "{} bytes", again.wire_bytes());
         fs::set_permissions(src.join("module"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(dst.join("module"), fs::Permissions::from_mode(0o755)).unwrap();
-        for d in [src, dst, caches] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// A file the sender can't read isn't sent, and a mirror doesn't take
     /// the receiver's copy of it away: what it holds isn't known.
     #[test]
     fn what_the_sender_cant_read_is_left_alone() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("unread-src"), scratch_dir("unread-dst"));
         fs::write(src.join("secret"), b"not for this user").unwrap();
         fs::write(src.join("plain"), b"plain").unwrap();
@@ -4436,9 +4405,6 @@ mod tests {
         }
         assert_eq!(fs::read(dst.join("plain")).unwrap(), b"plain");
         fs::set_permissions(src.join("secret"), fs::Permissions::from_mode(0o600)).unwrap();
-        for d in [src, dst] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// A link left at a file's part name (a crash, or anyone) isn't written
@@ -4446,6 +4412,7 @@ mod tests {
     /// named is untouched.
     #[test]
     fn a_link_at_a_part_name_isnt_written_through() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, elsewhere) = (scratch_dir("part-src"), scratch_dir("part-dst"), scratch_dir("part-elsewhere"));
         fs::write(src.join("file.txt"), b"what was sent").unwrap();
         fs::write(elsewhere.join("victim"), b"untouched").unwrap();
@@ -4454,15 +4421,13 @@ mod tests {
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(fs::read(dst.join("file.txt")).unwrap(), b"what was sent");
         assert_eq!(fs::read(elsewhere.join("victim")).unwrap(), b"untouched");
-        for d in [src, dst, elsewhere] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// A tree read as it changes: a file gone between its folder's listing
     /// and its reading is left out, not the whole scan failed.
     #[test]
     fn a_file_gone_while_the_tree_is_read_is_left_out() {
+        let scratch_dir = crate::scratch_dirs();
         let src = scratch_dir("gone-src");
         fs::write(src.join("a"), b"a").unwrap();
         fs::write(src.join("b"), b"b").unwrap();
@@ -4483,7 +4448,6 @@ mod tests {
         .unwrap();
         assert!(unreadable.unread.contains_key("a") && unreadable.entries.contains_key("b"));
         assert!(Index::scan(&src.join("not-there"), &Filter::all(), None).is_err());
-        fs::remove_dir_all(src).unwrap();
     }
 
     /// A file that only grew is appended to where it is: the same file
@@ -4494,6 +4458,7 @@ mod tests {
     #[test]
     fn an_append_is_written_in_place() {
         use std::os::unix::fs::MetadataExt;
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("inplace-src"), scratch_dir("inplace-dst"), scratch_dir("inplace-cache"));
         let (mut log, next) = jsonl_data(3 << 20, 0);
         fs::write(src.join("session.jsonl"), &log).unwrap();
@@ -4524,15 +4489,13 @@ mod tests {
         assert!(got.errors.is_empty(), "{:?}", got.errors);
         assert_eq!(fs::read(dst.join("session.jsonl")).unwrap(), log);
         let _ = moved;
-        for d in [src, dst, caches] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// A tail that isn't what the sender said of it is cut off again: the
     /// file is as it was, and the error said.
     #[test]
     fn an_append_not_the_senders_is_cut_back() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("inplace-bad");
         let (old, _) = jsonl_data(200 << 10, 0);
         fs::write(root.join("log"), &old).unwrap();
@@ -4557,7 +4520,6 @@ mod tests {
         finish_file(&root, af, &[], &mut index, &mut report);
         assert!(report.errors.iter().any(|e| e.reason.contains("aren't the sender's")), "{:?}", report.errors);
         assert_eq!(fs::read(root.join("log")).unwrap(), old);
-        fs::remove_dir_all(root).unwrap();
     }
 
     /// A scoped session: the receiver looks only at what the sender names
@@ -4567,6 +4529,7 @@ mod tests {
     #[test]
     fn a_scoped_receiver_looks_at_what_it_is_named_alone() {
         use std::os::unix::fs::MetadataExt;
+        let scratch_dir = crate::scratch_dirs();
         let (src, home, caches) = (scratch_dir("scoped-src"), scratch_dir("scoped-home"), scratch_dir("scoped-cache"));
         fs::create_dir_all(src.join(".claude/projects/p")).unwrap();
         let (mut log, next) = jsonl_data(1 << 20, 0);
@@ -4593,15 +4556,13 @@ mod tests {
         assert_eq!(fs::read(home.join(".claude/projects/p/s.jsonl")).unwrap(), log);
         assert_eq!(fs::metadata(home.join(".claude/projects/p/s.jsonl")).unwrap().ino(), ino);
         assert!(sent.wire_bytes() < 4096, "{} bytes", sent.wire_bytes());
-        for d in [src, home, caches] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// What a scoped receiver indexes: the named files alone, not what is
     /// missing, nor what is reached through a link.
     #[test]
     fn a_scoped_index_is_of_the_named_files() {
+        let scratch_dir = crate::scratch_dirs();
         let root = scratch_dir("scoped-index");
         let elsewhere = scratch_dir("scoped-elsewhere");
         fs::create_dir_all(root.join("a")).unwrap();
@@ -4618,9 +4579,6 @@ mod tests {
         assert_eq!(index_all.entries["a"].kind, EntryKind::Dir);
         assert_eq!(index_all.entries["a/one"].kind, EntryKind::File);
         assert!(matches!(index_all.entries["link"].kind, EntryKind::Symlink(_)));
-        for d in [root, elsewhere] {
-            fs::remove_dir_all(d).unwrap();
-        }
     }
 
     /// Item 1: a scoped second pass over an unchanged tree with nested folders
@@ -4679,6 +4637,7 @@ mod tests {
             }
         }
 
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("scoped-ds-src"), scratch_dir("scoped-ds-dst"), scratch_dir("scoped-ds-cache"));
         fs::create_dir_all(src.join("alpha/beta")).unwrap();
         fs::create_dir_all(src.join("empty_dir")).unwrap();
@@ -4759,10 +4718,6 @@ mod tests {
         // Unchanged dir and symlink still untouched.
         assert_eq!(dir_snap("alpha/beta"), before_beta);
         assert_eq!(sym_ino("sym_file"), before_sym_file);
-
-        for d in [src, dst, caches] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 2: progress observer receives phases in order (`Indexing -> Planned
@@ -4770,6 +4725,7 @@ mod tests {
     /// a second pass with one changed file plans only that one file.
     #[test]
     fn progress_reports_phases_in_order_and_plan_totals() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("prog-src"), scratch_dir("prog-dst"), scratch_dir("prog-cache"));
         fs::create_dir_all(src.join("sub")).unwrap();
         let files = [("a.txt", b"alpha payload".as_slice()), ("b.txt", b"beta payload 1234".as_slice()), ("sub/c.txt", b"gamma".as_slice()), ("sub/d.bin", &[9u8; 4096])];
@@ -4848,10 +4804,6 @@ mod tests {
         check_order(&ev3);
         let planned3 = ev3.iter().find(|e| e.phase == Phase::Planned).unwrap();
         assert_eq!((planned3.files_total, planned3.bytes_total), (0, 0));
-
-        for d in [src, dst, caches] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 5: a receive session cut midway checkpoints its index cache (both
@@ -4948,6 +4900,7 @@ mod tests {
         }
 
         for scoped in [false, true] {
+            let scratch_dir = crate::scratch_dirs();
             let (src, dst, caches) = (
                 scratch_dir(if scoped { "ckpt-sc-src" } else { "ckpt-src" }),
                 scratch_dir(if scoped { "ckpt-sc-dst" } else { "ckpt-dst" }),
@@ -5007,10 +4960,6 @@ mod tests {
             assert_eq!(s2.same, 12, "expected 12 unchanged files from session 1 (scoped={scoped})");
             assert_eq!(r2.new, 18, "expected remaining 18 files transferred (scoped={scoped})");
             assert_eq!(Index::scan(&src, &Filter::all(), None).unwrap().tree_hash(), Index::scan(&dst, &Filter::all(), None).unwrap().tree_hash());
-
-            for d in [src, dst, caches] {
-                let _ = fs::remove_dir_all(d);
-            }
         }
     }
 
@@ -5065,6 +5014,7 @@ mod tests {
             }
         }
 
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("once-src"), scratch_dir("once-dst"), scratch_dir("once-cache"));
         let small = b"small single-pass file".to_vec();
         let medium = structured_records(128 << 10);
@@ -5182,10 +5132,6 @@ mod tests {
         assert_eq!(r_bad.errors.len(), 3);
         assert!(r_bad.errors.iter().all(|e| e.reason.contains("BLAKE3")), "{:?}", r_bad.errors);
         assert!(!dst_bad.join("small.txt").exists());
-
-        for d in [src, dst, dst_bad, caches] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 1: protected files and folders on the receiver are refused on every
@@ -5197,6 +5143,7 @@ mod tests {
     #[test]
     fn a_link_to_a_protected_file_is_refused() {
         use std::os::unix::fs::MetadataExt as _;
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("prot-link-src"), scratch_dir("prot-link-dst"));
         fs::create_dir_all(src.join(".ssh")).unwrap();
         fs::write(src.join(".ssh/authorized_keys"), b"sender key\n").unwrap();
@@ -5211,12 +5158,11 @@ mod tests {
         assert_eq!(fs::read(dst.join(".ssh/authorized_keys")).unwrap(), b"receiver own key\n");
         assert_eq!(fs::metadata(dst.join(".ssh/authorized_keys")).unwrap().nlink(), 1, "no second name for the receiver's keys");
         assert!(recv.errors.iter().any(|e| e.path == "twin" && e.reason == REASON_PROTECTED), "{:?}", recv.errors);
-        let _ = fs::remove_dir_all(&src);
-        let _ = fs::remove_dir_all(&dst);
     }
 
     #[test]
     fn protected_paths_are_kept_as_the_receivers_own() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("prot-src"), scratch_dir("prot-dst"));
 
         // Sender files: tries to overwrite .ssh/authorized_keys, create inside
@@ -5272,16 +5218,13 @@ mod tests {
         let _ = t.join().unwrap();
         assert_eq!(fs::read(dst.join(".ssh/authorized_keys")).unwrap(), b"receiver own key\n");
         assert!(r2.errors.iter().any(|e| e.path == ".ssh" && e.reason == REASON_PROTECTED), "{:?}", r2.errors);
-
-        for d in [src, src2, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 2 (end-to-end): root-anchored exclude `/.cache` leaves out `.cache`
     /// at the root while still syncing `proj/.cache`.
     #[test]
     fn root_anchored_exclude_syncs_nested_cache_only() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("anchor-src"), scratch_dir("anchor-dst"));
         fs::create_dir_all(src.join(".cache")).unwrap();
         fs::create_dir_all(src.join("proj/.cache")).unwrap();
@@ -5297,10 +5240,6 @@ mod tests {
         assert!(!dst.join("top.log").exists());
         assert_eq!(fs::read(dst.join("proj/.cache/nested.bin")).unwrap(), b"nested cache");
         assert_eq!(fs::read(dst.join("proj/nested.log")).unwrap(), b"nested log");
-
-        for d in [src, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 3: a file that vanishes, shrinks, grows or changes in place between
@@ -5310,6 +5249,7 @@ mod tests {
     #[test]
     fn file_gone_shrunk_grown_or_changed_mid_send_is_passed_over() {
         use std::sync::atomic::AtomicBool;
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("chg-src"), scratch_dir("chg-dst"));
 
         let big = vec![b'A'; 3 << 20]; // > MAX_DATA_PIECE_LEN (2 MiB) -> 2 pieces
@@ -5393,16 +5333,13 @@ mod tests {
         // Receiver must not leave any `.olo-sync-part-*` files behind.
         let leftover_parts: Vec<_> = fs::read_dir(&dst).unwrap().filter_map(|e| e.ok()).filter(|e| crate::index::is_part_name(&e.file_name().to_string_lossy())).collect();
         assert!(leftover_parts.is_empty(), "leftover part files: {leftover_parts:?}");
-
-        for d in [src, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 4a: `append_in_place` never appends into a file with more than one
     /// hard link (it would mutate its twin); instead the file is written anew.
     #[test]
     fn append_does_not_mutate_hardlinked_twin() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("hl-app-src"), scratch_dir("hl-app-dst"), scratch_dir("hl-app-cache"));
         let (mut log, next) = jsonl_data(1 << 20, 0);
         fs::write(src.join("log.jsonl"), &log).unwrap();
@@ -5425,10 +5362,6 @@ mod tests {
         assert_eq!(fs::read(dst.join("log.jsonl")).unwrap(), log);
         assert_ne!(fs::metadata(dst.join("log.jsonl")).unwrap().ino(), old_ino, "must write anew rather than in-place");
         assert_eq!(fs::read(dst.join("twin.jsonl")).unwrap(), old_content, "twin must stay untouched");
-
-        for d in [src, dst, caches] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 4b: hard links are carried among included entries, re-linked when
@@ -5436,6 +5369,7 @@ mod tests {
     /// first twin is excluded by a filter.
     #[test]
     fn hardlinks_are_carried_relinked_on_replace_and_respect_filters() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("hl-src"), scratch_dir("hl-dst"), scratch_dir("hl-cache"));
         fs::create_dir_all(src.join("sub")).unwrap();
         fs::write(src.join("a.txt"), b"version one content").unwrap();
@@ -5493,16 +5427,13 @@ mod tests {
         assert!(!dst_filt.join("a.txt").exists());
         assert_eq!(fs::read(dst_filt.join("b.txt")).unwrap(), b"version three scoped");
         assert_eq!(fs::metadata(dst_filt.join("b.txt")).unwrap().ino(), fs::metadata(dst_filt.join("sub/c.txt")).unwrap().ino());
-
-        for d in [src, dst, dst_scoped, dst_filt, caches] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 5: filenames up to `NAME_MAX` (255 bytes) sync cleanly because the
     /// part file uses a fixed-length hashed name instead of `<name>.olo-sync-part`.
     #[test]
     fn long_filenames_up_to_name_max_sync_cleanly() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("long-src"), scratch_dir("long-dst"));
         let name_255 = "x".repeat(255);
         let link_250 = format!("l{}", "y".repeat(249));
@@ -5516,10 +5447,6 @@ mod tests {
         assert_eq!(fs::read(dst.join(&name_255)).unwrap(), b"255-byte filename works");
         assert_eq!(fs::read_link(dst.join(&link_250)).unwrap().to_str().unwrap(), name_255);
         assert_eq!(fs::metadata(dst.join(&name_255)).unwrap().ino(), fs::metadata(dst.join(&hard_250)).unwrap().ino());
-
-        for d in [src, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 6: large manifests with many long symlinks, a huge file's
@@ -5528,6 +5455,7 @@ mod tests {
     #[test]
     fn frames_over_max_frame_len_split_cleanly() {
         // 6a: Many long symlinks (> 8 MiB uncompressed manifest on receiver).
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("bigsym-src"), scratch_dir("bigsym-dst"));
         let long_target = "t/".repeat(1800); // 3,600 bytes each
         for i in 0..2600 {
@@ -5598,10 +5526,6 @@ mod tests {
         let got_rep = read_report(&mut w_recv).unwrap();
         t.join().unwrap();
         assert_eq!(got_rep.errors, expected_errors);
-
-        for d in [src, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 7: sparse files stay sparse on the receiver (aligned 4 KiB zero
@@ -5609,6 +5533,7 @@ mod tests {
     /// with `SEEK_DATA`/`SEEK_HOLE` so almost nothing crosses the wire.
     #[test]
     fn sparse_files_stay_sparse_and_skip_holes_on_wire() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("sparse-src"), scratch_dir("sparse-dst"));
         let sparse_path = src.join("disk.img");
         {
@@ -5652,10 +5577,6 @@ mod tests {
         assert_eq!(m2.len(), 4 << 20);
         assert!(m2.blocks() * 512 < 512 << 10, "expected sparse dst2 from zero runs, allocated {} bytes", m2.blocks() * 512);
         assert_eq!(fs::read(dst2.join("zeroed.bin")).unwrap(), expected);
-
-        for d in [src, dst, dst2] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 8: folders stay writable while syncing and are finalized deepest
@@ -5664,6 +5585,7 @@ mod tests {
     /// existing 0555 folders still succeeds.
     #[test]
     fn folder_modes_times_and_second_pass_into_readonly_dirs() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst, caches) = (scratch_dir("dmode-src"), scratch_dir("dmode-dst"), scratch_dir("dmode-cache"));
         fs::create_dir_all(src.join("ro/inner")).unwrap();
         fs::write(src.join("ro/inner/go.mod"), b"v1").unwrap();
@@ -5720,9 +5642,7 @@ mod tests {
         for d in [src, dst] {
             let _ = fs::set_permissions(d.join("ro"), fs::Permissions::from_mode(0o755));
             let _ = fs::set_permissions(d.join("ro/inner"), fs::Permissions::from_mode(0o755));
-            let _ = fs::remove_dir_all(d);
         }
-        let _ = fs::remove_dir_all(caches);
     }
 
     /// Item 9: the index does not descend into folders on another filesystem
@@ -5730,6 +5650,7 @@ mod tests {
     /// `Report.skipped.mounts`, and a mirror does not delete them on receiver.
     #[test]
     fn one_filesystem_skips_and_records_mounts() {
+        let scratch_dir = crate::scratch_dirs();
         let (src, dst) = (scratch_dir("mnt-src"), scratch_dir("mnt-dst"));
         fs::create_dir_all(src.join("other_fs")).unwrap();
         fs::write(src.join("other_fs/outside.txt"), b"different fs").unwrap();
@@ -5777,10 +5698,6 @@ mod tests {
         assert_eq!(fs::read(dst.join("other_fs/kept.txt")).unwrap(), b"receiver mount");
         assert_eq!(send_rep.skipped.mounts.count, 2);
         assert_eq!(send_rep.skipped.mounts.paths, vec!["other_fs", "sub/nested_fs"]);
-
-        for d in [src, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
     /// Item 10: everything not sent (unreadable files, non-UTF-8 names,
@@ -5792,7 +5709,10 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::net::UnixListener;
 
-        let (src, dst) = (scratch_dir("skip-src"), scratch_dir("skip-dst"));
+        let scratch = crate::test_dir::with_limit("skip-", 107 - "/src/agent.sock".len());
+        let (src, dst) = (scratch.path().join("src"), scratch.path().join("dst"));
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dst).unwrap();
         fs::write(src.join("normal.txt"), b"ok").unwrap();
 
         // Non-UTF-8 filename.
@@ -5862,21 +5782,16 @@ mod tests {
         assert_eq!(fs::read(dst.join("normal.txt")).unwrap(), b"ok");
 
         drop(_listener);
-        for d in [src, dst] {
-            let _ = fs::remove_dir_all(d);
-        }
     }
 
-    /// What a home-like copy costs (a measurement, run by hand, release;
-    /// as yourself: under `sudo perf stat` give it `sudo -u $USER`, or its
-    /// tree in /var/tmp is root's): 20 000 small files, 50 of a few MiB, a
-    /// sparse image; a first pass into nothing, then an unchanged second.
+    /// Run by hand in release mode. Copy 20,000 small files, 50 of a few MiB
+    /// and a sparse image into an empty folder, then repeat with no changes.
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn engine_bench_home() {
-        let src = PathBuf::from("/var/tmp/olo-engine-bench-src");
-        if !src.join("done").exists() {
-            let _ = fs::remove_dir_all(&src);
+        let scratch_dir = crate::scratch_dirs();
+        let src = scratch_dir("src");
+        {
             let mut x: u64 = 0x9E3779B97F4A7C15;
             let mut next = || {
                 x ^= x << 13;
@@ -5904,11 +5819,8 @@ mod tests {
             use std::os::unix::fs::FileExt as _;
             let data: Vec<u8> = (0..(4 << 20)).map(|_| (next() & 0xff) as u8).collect();
             f.write_at(&data, 16 << 20).unwrap();
-            fs::write(src.join("done"), b"").unwrap();
         }
-        let dst = PathBuf::from("/var/tmp/olo-engine-bench-dst");
-        let _ = fs::remove_dir_all(&dst);
-        fs::create_dir_all(&dst).unwrap();
+        let dst = scratch_dir("dst");
         for pass in 1..=2 {
             let began = std::time::Instant::now();
             let (a, b) = UnixStream::pair().unwrap();
@@ -5918,15 +5830,14 @@ mod tests {
             let sr = t.join().unwrap();
             println!("pass {pass}: {:.2} s, wire {} bytes, received {} new {} copied, errors {}", began.elapsed().as_secs_f64(), sr.wire_bytes(), r.new, r.copied, r.errors.len());
         }
-        let _ = fs::remove_dir_all(&dst);
     }
 
     #[test]
     fn sender_summary_reports_non_utf8_and_confirms_clean_copies() {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
-        let dir = PathBuf::from(format!("/var/tmp/olo-sync-summary-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("summary-");
+        let dir = scratch.path();
         let (src, dst, empty_src, empty_dst) = (dir.join("src"), dir.join("dst"), dir.join("empty-src"), dir.join("empty-dst"));
         fs::create_dir_all(&src).unwrap();
         fs::create_dir_all(&dst).unwrap();
@@ -5994,16 +5905,14 @@ mod tests {
         let r_legacy = receive(b, &legacy_dst, Options { request_sender_summary: true, ..Options::default() }).unwrap();
         t.join().unwrap();
         assert!(!r_legacy.sender_confirmed, "legacy sender without TAG_SENDER_SUMMARY must leave sender_confirmed = false");
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn sender_summary_hardening_scoped_siblings_limits_duplicates_and_in_sync_compat() {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
-        let dir = PathBuf::from(format!("/var/tmp/olo-sync-summary-hard-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("summary-");
+        let dir = scratch.path();
         let (src, dst) = (dir.join("src"), dir.join("dst"));
         fs::create_dir_all(&src).unwrap();
         fs::create_dir_all(&dst).unwrap();
@@ -6192,7 +6101,5 @@ mod tests {
         let _ = t.join().unwrap();
         assert!(r_lazy.sender_confirmed);
         assert_eq!(fs::read(lazy_dst.join("big.bin")).unwrap().len(), 64 * 1024);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

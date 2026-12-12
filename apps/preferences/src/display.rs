@@ -175,8 +175,6 @@ pub(crate) fn logical(o: &OutputInfo) -> (f64, f64) {
     (w as f64 / o.scale.max(0.1), h as f64 / o.scale.max(0.1))
 }
 
-const ROTATION_NAMES: [&str; 4] = ["Standard", "90°", "180°", "270°"];
-
 /// The name shown for `o`, with its connector when another screen would
 /// have the same name.
 /// A display's name, with the number it goes by among several ("D1
@@ -461,7 +459,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     rates.dedup();
     let rate_texts: Vec<String> = rates.iter().map(|&r| hz_text(r)).collect();
     let scale_texts: Vec<String> = SCALES.iter().map(|&s| scale_text(s)).collect();
-    let rotation_texts: Vec<String> = ROTATION_NAMES.iter().map(|s| s.to_string()).collect();
+    let rotation_texts = vec![olo_kit::tr!("Standard").to_owned(), "90°".into(), "180°".into(), "270°".into()];
     // With other displays: extend the desktop, or show another display's
     // picture.
     let sources: Vec<OutputInfo> = outputs.iter().filter(|x| x.name != o.name && x.mirror_of.is_none()).cloned().collect();
@@ -472,7 +470,15 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // as wide as the widest of their choices, a mirror's too: two widths
     // side by side, 112 beside 240, read as a mistake, and a mirror's name
     // was cut short: both looks and Opus's review, 2026-11-29.)
-    let field = field_width(names.iter().chain(&rate_texts).chain(&scale_texts).chain(&rotation_texts).chain(&uses)).max(panel_field);
+    // Line up Identify with the right edge of Use as. Leave room for the
+    // main display note or checkbox beside the button.
+    let mut field = field_width(names.iter().chain(&rate_texts).chain(&scale_texts).chain(&rotation_texts).chain(&uses)).max(panel_field);
+    if !uses.is_empty() && o.mirror_of.is_none() {
+        let note = style::text_width(olo_kit::tr!("Main display: the desktop is here."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+        let left = olo_kit::widgets::check_box_width("Make this the main display").max(m::TEXT_INSET + f32::from(note).ceil());
+        let row = left + m::SPACING + olo_kit::widgets::button_width("Identify", false);
+        field = field.max((row / 2.0).ceil() * 2.0);
+    }
     // A new mode, to be kept or reverted (to what worked before, even
     // after several changes).
     let change = {
@@ -544,7 +550,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
         let mirrored = outputs.iter().any(|x| x.mirror_of.as_ref() == Some(&o.name));
         let (name, server) = (o.name.clone(), server.clone());
         ui.enabled_if(!mirrored, |ui| {
-            menu(ui, format!("use-{}", o.name), uses, now, "Use as:", label_w, Some(field), move |i| {
+            menu(ui, format!("use-{}", o.name), uses, now, olo_kit::en!("Use as:"), label_w, Some(field), move |i| {
                 let mirror = match i.checked_sub(1).and_then(|i| sources.get(i)) {
                     None => String::new(),
                     Some(x) if x.key.is_empty() => x.name.clone(),
@@ -580,6 +586,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
                 .flex_row()
                 .items_center()
                 .gap(px(m::SPACING))
+                .max_w(px(label_w + field))
                 .pl(px(label_w))
                 .child(div().flex_1().min_w_0().child(left))
                 .child(Button::new("Identify").on_click(move |_, _| server.identify_outputs())),

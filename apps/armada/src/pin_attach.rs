@@ -146,9 +146,10 @@ impl ArmadaApp {
         }
         // (In the words the tab has for a host older: a fed pin's menu, Full Width.)
         if !self.status.as_ref().is_some_and(|s| s.pin_attach >= 1) {
-            return Some(match self.host_label() {
-                Some(host) => olo_kit::tr!("Update Olo on {} to attach files to a pin.", host),
-                None => olo_kit::words::tr("Update Olo on the host to attach files to a pin.").to_owned(),
+            return Some(match self.connection_name() {
+                crate::HostName::Here => olo_kit::tr!("Update Olo on this computer to attach files to a pin.").to_owned(),
+                crate::HostName::Named(host) => olo_kit::tr!("Update Olo on {} to attach files to a pin.", host),
+                crate::HostName::Unknown => olo_kit::tr!("Update Olo on the host to attach files to a pin.").to_owned(),
             });
         }
         match self.agents.iter().find(|a| self.active_tree.as_deref() == Some(a.tree_id.as_str()) && a.handle == pin.owner) {

@@ -553,27 +553,11 @@ fn assign(item: &mut Item, a: &Assignment, new: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use crate::test_dir::TestDir;
 
-    /// A scratch folder, gone when dropped.
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// A fresh store (on disk in /var/tmp: /tmp is memory) with a second
-    /// vault, a login, an SSH key and a note.
-    fn fixture() -> (Vault, Scratch) {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-op-write-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A fresh store with a second vault, a login, an SSH key and a note.
+    fn fixture() -> (Vault, TestDir) {
+        let dir = TestDir::new("op-write-");
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         let home = v.data.vaults[0].id.clone();
         v.create_vault("Shared", "").unwrap();
@@ -589,7 +573,7 @@ mod tests {
         let mut n = ItemCreateParams::new(ItemCategory::SecureNote, home, "Plans");
         n.notes = Some("go".into());
         v.create(&n).unwrap();
-        (v, Scratch(dir))
+        (v, dir)
     }
 
     fn query_change(assignments: &[&str]) -> ItemChange {

@@ -820,18 +820,12 @@ mod tests {
     use super::*;
     use crate::LocalStore;
 
-    pub fn temp(name: &str) -> PathBuf {
-        let d = PathBuf::from(format!("/var/tmp/olo-diskbackup-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     /// Blobs kept once, read back as they were, across opening again; a
     /// wrong key, or no repository, said so.
     #[test]
     fn blobs_round_trip() {
-        let dir = temp("repo");
+        let scratch = crate::test_dir::new("repo-");
+        let dir = scratch.path();
         let store: Arc<dyn Store> = Arc::new(LocalStore::new(dir.join("store")));
         let key = Key::generate();
         let mut r = Repo::init(store.clone(), key.clone(), Some(dir.join("cache"))).unwrap();
@@ -848,6 +842,5 @@ mod tests {
         assert!(matches!(Repo::init(store, key, None), Err(Error::Exists)));
         let empty: Arc<dyn Store> = Arc::new(LocalStore::new(dir.join("nothing")));
         assert!(matches!(Repo::open(empty, Key::generate(), None), Err(Error::NoRepository)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

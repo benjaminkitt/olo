@@ -292,6 +292,7 @@ dependencies = [
  "olo-crash",
  "olo-hvif",
  "olo-images",
+ "olo-interface",
  "olo-kit-base",
  "olo-palm",
  "olo-protocol",
@@ -7334,6 +7335,7 @@ dependencies = [
  "liblzma",
  "sevenz-rust2",
  "tar",
+ "tempfile",
  "unrar",
  "zip",
  "zstd 0.14.3",
@@ -7356,6 +7358,7 @@ dependencies = [
  "olo-keychain",
  "olo-kit",
  "olo-kit-base",
+ "olo-net",
  "olo-pool",
  "olo-pqc",
  "olo-protocol",
@@ -7376,6 +7379,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tokio",
  "tracing",
  "unicode-bidi",
@@ -7406,6 +7410,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
  "tracing",
@@ -7435,6 +7440,7 @@ dependencies = [
  "olo-screen-fill-wire",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
  "uuid",
@@ -7452,6 +7458,7 @@ dependencies = [
  "olo-sync",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -7465,6 +7472,7 @@ dependencies = [
  "image",
  "libc",
  "olo-armada-core",
+ "olo-armada-elevation-wire",
  "olo-armada-proto",
  "olo-armada-pty",
  "olo-crash",
@@ -7472,11 +7480,13 @@ dependencies = [
  "olo-pty",
  "olo-screen-fill-wire",
  "olo-sync",
+ "olo-watch",
  "quinn",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tokio",
  "toml",
  "tracing",
@@ -7744,6 +7754,7 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -7768,6 +7779,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "ureq",
@@ -7795,6 +7807,7 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
@@ -7935,6 +7948,7 @@ dependencies = [
  "olo-system",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "tract-onnx",
@@ -8007,6 +8021,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "olo-sync",
+ "tempfile",
 ]
 
 [[package]]
@@ -8034,6 +8049,7 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -8252,6 +8268,7 @@ dependencies = [
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "toml_edit",
  "zstd 0.14.3",
 ]
@@ -8292,6 +8309,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "unicode-normalization",
@@ -8550,6 +8568,8 @@ dependencies = [
 name = "olo-pam-face"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "tempfile",
  "zbus",
 ]
 
@@ -8560,6 +8580,7 @@ dependencies = [
  "libc",
  "olo-greet",
  "olo-login-key",
+ "tempfile",
  "zeroize",
 ]
 
@@ -8597,6 +8618,7 @@ dependencies = [
  "sha2 0.11.1",
  "signature",
  "ssh-key",
+ "tempfile",
  "tracing",
  "url",
  "zeroize",
@@ -8659,6 +8681,7 @@ dependencies = [
  "olo-token-pool",
  "olo-xdg",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -8801,6 +8824,7 @@ dependencies = [
  "smallvec",
  "symphonia",
  "tar",
+ "tempfile",
  "tracing",
  "ttf-parser",
  "zip",
@@ -8845,6 +8869,7 @@ dependencies = [
 name = "olo-release"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-net",
  "olo-pqc",
@@ -8854,6 +8879,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tar",
+ "tempfile",
  "ureq",
  "zstd 0.14.3",
 ]
@@ -9026,6 +9052,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "libc",
+ "tempfile",
  "zstd 0.14.3",
 ]
 
@@ -9203,6 +9230,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
  "zbus",
@@ -9616,6 +9644,7 @@ dependencies = [
  "png 0.18.1",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "zbus",
 ]

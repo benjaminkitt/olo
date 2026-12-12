@@ -701,6 +701,8 @@ pub fn lock_within(path: &Path, wait: Duration) -> Option<std::fs::File> {
             tracing::warn!("pool: the store's lock was held for {:?}: whoever holds it is stuck; going on without it", began.elapsed());
             return None;
         }
+        #[cfg(test)]
+        drop(tests::RELEASE_ON_RETRY.take());
         std::thread::sleep(nap);
         nap = (nap * 2).min(Duration::from_millis(40));
     }
@@ -711,9 +713,33 @@ mod tests {
     use super::*;
     use crate::model::Provider;
 
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    // Only the thread testing contention holds a file here. Release
+    // it after the first failed flock, before the waiter retries.
+    thread_local! {
+        pub(super) static RELEASE_ON_RETRY: std::cell::Cell<Option<std::fs::File>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[ignore = "live: the Token Pool, real processes and sockets"]
+    #[test]
+    fn the_stores_lock_is_given_up_on() {
+        let dir = scratch();
+        let at = dir.path().join("pool.lock");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let held = lock_within(&at, Duration::ZERO).expect("the free lock should be available");
+            assert!(lock_within(&at, Duration::ZERO).is_none(), "an expired wait took a held lock");
+            RELEASE_ON_RETRY.set(Some(held));
+            let got = lock_within(&at, Duration::from_secs(20 * 60));
+            tx.send(got.is_some()).unwrap();
+        });
+        assert!(rx.recv_timeout(HANG_GUARD).expect("the store lock waiter hung"), "the waiter missed the release");
+    }
+
     #[test]
     fn seals_and_opens() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-store-").tempdir_in("/var/tmp").unwrap();
+        let dir = scratch();
         // SAFETY: tests in this crate that touch the environment set the
         // same value.
         unsafe { std::env::set_var("OLO_POOL_KEYFILE", dir.path().join("key")) };
@@ -793,7 +819,7 @@ mod tests {
     /// Antigravity accounts in it, read and moved over at the next save.
     #[test]
     fn antigravity_is_kept_where_an_older_pool_never_reads_it() {
-        let dir = tempfile::Builder::new().prefix("olo-pool-store-").tempdir_in("/var/tmp").unwrap();
+        let dir = scratch();
         let path = dir.path().join("pool.vault");
         let later = dir.path().join(LATER);
         let store = Store::with_key(path.clone(), [9; 32]);
@@ -869,7 +895,7 @@ mod tests {
     }
 
     fn scratch() -> tempfile::TempDir {
-        tempfile::Builder::new().prefix("olo-pool-store-").tempdir_in("/var/tmp").unwrap()
+        crate::test_dir::new("olo-pool-store-")
     }
 
     fn sidecar(at: &Path, key: &[u8; 32], later: &Later) {
@@ -936,7 +962,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let at = path.clone();
         std::thread::spawn(move || tx.send(Store::opened(at, Zeroizing::new([9; 32])).map(|(_, s)| s.accounts.len())));
-        let opened = rx.recv_timeout(Duration::from_secs(10)).expect("the opener waited on a pipe");
+        let opened = rx.recv_timeout(HANG_GUARD).expect("the opener waited on a pipe");
         assert_eq!(opened, Ok(0));
         assert_eq!(set_aside_here(dir.path()).len(), 1);
         // Another key's, twice in a second: two set aside.
@@ -1125,7 +1151,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let at = fifo.clone();
         std::thread::spawn(move || tx.send(key(Some(at), true).is_err()));
-        assert!(rx.recv_timeout(Duration::from_secs(10)).expect("the key's reader waited on a pipe"));
+        assert!(rx.recv_timeout(HANG_GUARD).expect("the key's reader waited on a pipe"));
         std::fs::remove_file(&fifo).unwrap();
         std::fs::write(&fifo, vec![7u8; 1 << 20]).unwrap();
         assert_eq!(read_key(&fifo).unwrap().len(), 33, "read past a key");

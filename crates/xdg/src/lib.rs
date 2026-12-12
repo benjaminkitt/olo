@@ -4,6 +4,10 @@
 //! drawing, `svg/NAME.svg`, rendered for the size asked ([`svg`]), else
 //! its pre-scaled pictures; then freedesktop icon themes) and decoding.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -24,6 +28,7 @@ pub mod mime;
 pub mod open;
 pub mod quirks;
 pub mod realtime;
+pub mod reference;
 pub mod scope;
 pub mod session;
 pub mod settings;
@@ -510,28 +515,33 @@ pub fn reap_child(mut child: std::process::Child) -> u32 {
 }
 
 fn spawn_detached_pid(cmd: &str, env: &[(&str, &str)]) -> std::io::Result<u32> {
-    use std::os::unix::process::CommandExt;
     let mut c = std::process::Command::new("/bin/sh");
-    c.arg("-c").arg(cmd);
-    // (A copy of its own only when asked: never inherited.)
-    c.env_remove(NEW_INSTANCE);
-    // (Its language, where we were started with none: `locale`.)
-    locale::give(&mut c);
-    c.envs(env.iter().copied());
-    if let Some(program) = cmd.split_whitespace().next() {
-        electron::on_screen(&mut c, program.as_ref());
-        quirks::apply(&mut c, program.as_ref());
-    }
+    detach(&mut c, cmd.split_whitespace().next().map(AsRef::as_ref));
+    // Only shell commands look beside the launcher first. Desktop
+    // entries keep the caller's PATH, including for a sign-in's browser.
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_owned())) {
         let path = std::env::var_os("PATH").unwrap_or_default();
         if let Ok(path) = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))) {
             c.env("PATH", path);
         }
     }
+    c.arg("-c").arg(cmd).envs(env.iter().copied()).spawn().map(reap_child)
+}
+
+/// Give shell commands and expanded desktop entries the same session
+/// and log destination. Only an explicit request starts a copy.
+fn detach(c: &mut std::process::Command, program: Option<&std::ffi::OsStr>) {
+    use std::os::unix::process::CommandExt;
+    c.env_remove(NEW_INSTANCE);
+    locale::give(c);
+    if let Some(program) = program {
+        electron::on_screen(c, program);
+        quirks::apply(c, program);
+    }
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
     // Olo's own programs log where we do (the session's journal); others'
     // chatter is theirs.
-    if !cmd.split_whitespace().next().is_some_and(|p| scope::ours(p.as_ref())) {
+    if !program.is_some_and(scope::ours) {
         c.stderr(std::process::Stdio::null());
     }
     // SAFETY: setsid is async-signal-safe.
@@ -541,7 +551,6 @@ fn spawn_detached_pid(cmd: &str, env: &[(&str, &str)]) -> std::io::Result<u32> {
             Ok(())
         });
     }
-    c.spawn().map(reap_child)
 }
 
 /// Olo's settings directory (`$XDG_CONFIG_HOME/olo`); apps keep their
@@ -702,27 +711,26 @@ pub fn link_op_here(on: bool) {
 mod op_link_tests {
     #[test]
     fn links_only_ours() {
-        let dir = std::env::temp_dir().join(format!("op-link-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("op-link-");
+        let dir = scratch.path();
         std::fs::write(dir.join("olo-op"), "").unwrap();
-        super::link_op(&dir, true).unwrap();
+        super::link_op(dir, true).unwrap();
         assert_eq!(std::fs::read_link(dir.join("op")).unwrap(), std::path::Path::new("olo-op"));
-        super::link_op(&dir, false).unwrap();
+        super::link_op(dir, false).unwrap();
         assert!(std::fs::symlink_metadata(dir.join("op")).is_err());
         // One from before the rename is ours: made new, or taken away.
         std::os::unix::fs::symlink("tabula-op", dir.join("op")).unwrap();
-        super::link_op(&dir, true).unwrap();
+        super::link_op(dir, true).unwrap();
         assert_eq!(std::fs::read_link(dir.join("op")).unwrap(), std::path::Path::new("olo-op"));
         let _ = std::fs::remove_file(dir.join("op"));
         std::os::unix::fs::symlink("tabula-op", dir.join("op")).unwrap();
-        super::link_op(&dir, false).unwrap();
+        super::link_op(dir, false).unwrap();
         assert!(std::fs::symlink_metadata(dir.join("op")).is_err());
         // Someone else's op stays, on or off.
         std::fs::write(dir.join("op"), "theirs").unwrap();
-        super::link_op(&dir, true).unwrap();
-        super::link_op(&dir, false).unwrap();
+        super::link_op(dir, true).unwrap();
+        super::link_op(dir, false).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("op")).unwrap(), "theirs");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

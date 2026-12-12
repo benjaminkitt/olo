@@ -2,6 +2,9 @@
 //! was there; the second backup reads only what changed and keeps only
 //! what's new; what's left out stays out; nothing in the store is readable.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -13,13 +16,6 @@ use olo_diskbackup::{
     exclude::{Excludes, default_groups},
     restore::{find, restore},
 };
-
-fn temp(name: &str) -> PathBuf {
-    let d = PathBuf::from(format!("/var/tmp/olo-diskbackup-rt-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 fn noise(n: usize, seed: u64) -> Vec<u8> {
     let mut x = seed;
@@ -60,7 +56,8 @@ fn listing(dir: &Path) -> Vec<(String, String)> {
 
 #[test]
 fn back_up_change_back_up_restore_both() {
-    let base = temp("main");
+    let scratch = test_dir::new("main-");
+    let base = scratch.path();
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs/empty")).unwrap();
     std::fs::create_dir_all(src.join("proj/node_modules/pkg")).unwrap();
@@ -136,7 +133,6 @@ fn back_up_change_back_up_restore_both() {
     // Stopped: said so.
     let stop = AtomicBool::new(true);
     assert!(matches!(backup(&mut repo, &opts, None, &stop, &progress), Err(olo_diskbackup::Error::Cancelled)));
-    let _ = std::fs::remove_dir_all(base);
 }
 
 /// How fast, on a real folder (`OLO_DB_SRC`, default this repository's
@@ -146,7 +142,8 @@ fn back_up_change_back_up_restore_both() {
 #[ignore]
 fn throughput() {
     let src = std::env::var("OLO_DB_SRC").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).canonicalize().unwrap());
-    let base = temp("speed");
+    let scratch = test_dir::new("speed-");
+    let base = scratch.path();
     let store: Arc<dyn Store> = Arc::new(LocalStore::new(base.join("store")));
     let mut repo = Repo::init(store, Key::generate(), Some(base.join("cache"))).unwrap();
     let home = std::env::var("HOME").map(PathBuf::from).unwrap();
@@ -172,5 +169,4 @@ fn throughput() {
         s2.summary.unchanged_files,
         mb(s2.summary.stored_bytes)
     );
-    let _ = std::fs::remove_dir_all(base);
 }

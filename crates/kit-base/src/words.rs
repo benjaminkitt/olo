@@ -471,10 +471,11 @@ pub fn audit(text: &str) -> Option<Audit> {
     let catalog = NOW.read().unwrap_or_else(|e| e.into_inner()).clone()?;
     // Adjacent facts use a middle dot. Look at each clause as well as the
     // whole so an untranslated forecast can still be found in a line of facts.
+    let starts_with_path = |line: &str| line.starts_with('/') || line.starts_with("~/");
     let check = |line: &str| {
         // A template such as "{}% CPU" can take a leading path as part of
         // its argument and match a status line that is already translated.
-        if line.starts_with('/') || line.starts_with("~/") || remembered(&RESOLVED, line) {
+        if starts_with_path(line) || remembered(&RESOLVED, line) {
             None
         } else if remembered(&MISSING, line) {
             Some(Audit::English)
@@ -488,10 +489,8 @@ pub fn audit(text: &str) -> Option<Audit> {
             Some(Audit::Unchecked)
         }
     };
-    match check(text) {
-        Some(Audit::Unchecked) => text.split(" · ").filter_map(check).max_by_key(|audit| *audit == Audit::English),
-        finding => finding,
-    }
+    let whole = check(text);
+    if whole == Some(Audit::Unchecked) || starts_with_path(text) { text.split(" · ").filter_map(check).max_by_key(|audit| *audit == Audit::English) } else { whole }
 }
 
 fn audit_data(text: &str) -> bool {
@@ -824,6 +823,9 @@ mod tests {
         assert_eq!(cpu, "0 % CPU");
         let line = format!("{path} · {cpu}");
         assert_eq!(audit(&line), None, "{line:?} was read as {:?}", of_said(&line));
+        for path in [path, "~/Studio/Website"] {
+            assert_eq!(audit(&format!("{path} · {cpu} · Stopped")), Some(Audit::English));
+        }
         assert_eq!(audit("0% CPU"), Some(Audit::English));
     }
 
@@ -950,6 +952,9 @@ mod tests {
             };
             for (english, entry) in &words {
                 let wanted = parts(english);
+                if english.contains("{n}") {
+                    assert!(!entry.forms.is_empty(), "{}: “{english}” needs a named plural form", language.code);
+                }
                 // (By place, a translation may name its parts: {0} for the first {}.)
                 let own = |text: &str| {
                     let mut p = parts(text);

@@ -1142,19 +1142,27 @@ fn needed_packages(roots: &Roots, r: &mut Report) {
 /// Only on Fedora, where they'd be.
 fn package_services(roots: &Roots, r: &mut Report) {
     let fedora = read(&roots.fs.join("etc/os-release")).is_some_and(|t| t.lines().any(|l| l.trim() == "ID=fedora"));
-    let missing = (roots.package_services)();
-    if !fedora || missing.is_empty() {
+    if !fedora {
         return;
     }
-    let names = missing.join(" and ");
-    let (is, them, they_are) = if missing.len() == 1 { ("isn't", "it", "it is") } else { ("aren't", "them", "they are") };
+    let missing = (roots.package_services)();
+    let Some((last, others)) = missing.split_last() else { return };
+    // Keep the list in the English report. The window translates the whole
+    // sentence, including the word between the package names.
+    let detail = if others.is_empty() {
+        olo_kit::en!("Olo Doctor and OS Updates need {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.", last)
+    } else {
+        olo_kit::en!(
+            "Olo Doctor and OS Updates need {} and {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.",
+            others.join(", "),
+            last
+        )
+    };
     r.findings.push(Finding {
         id: "packages:services".into(),
         severity: Severity::Problem,
         title: "Software can't be installed here".into(),
-        detail: format!(
-            "{names} {is} installed (a minimal Fedora comes without {them}): Olo installs software and updates through {them}, so its fixes that install something, and OS Updates, can't until {they_are}. Installing {them} uses Fedora's own dnf, this once."
-        ),
+        detail,
         fix: Some(Fix { label: if missing.len() == 1 { "Install It" } else { "Install Them" }.into(), root: true, steps: vec![Step::InstallPackageServices] }),
     });
 }
@@ -1753,12 +1761,12 @@ fn input_rule(roots: &Roots, r: &mut Report) -> bool {
             steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
         }
     }
-    let (title, verb) = if installed.is_some() || old { ("Olo's input rule is out of date", "updates") } else { ("Olo's input rule isn't installed", "installs") };
+    let title = if installed.is_some() || old { "Olo's input rule is out of date" } else { "Olo's input rule isn't installed" };
     r.findings.push(Finding {
         id: "rule:input".into(),
         severity: Severity::Problem,
         title: title.into(),
-        detail: format!("Without it, a USB mouse, keyboard or wireless receiver may be put to sleep after a pause and lose the first reports when the hand moves again (the pointer sits still for a moment). A security key that is a smart card too is put to sleep by the smart-card readers' own rule unless Olo's comes after it. The fix {verb} /etc/udev/rules.d/95-olo-input.rules and applies it to what is plugged in now."),
+        detail: "USB input devices can miss events as they wake up. The smart-card rule can also put some security keys to sleep. Install the Rule writes /etc/udev/rules.d/95-olo-input.rules and applies it to devices already connected.".into(),
         fix: Some(Fix { label: "Install the Rule".into(), root: true, steps }),
     });
     false
@@ -2947,9 +2955,7 @@ fn realtime(roots: &Roots, r: &mut Report) -> bool {
         id: "realtime".into(),
         severity: Severity::Problem,
         title: "Olo's threads can't be realtime without being ended at 200 ms".into(),
-        detail: format!(
-            "Under load, app_server's loop and input, the window with the keyboard and sound need to run before other programs' work. This account may not make threads realtime itself (its limit is {rtprio}), so the only way is rtkit, which ends a whole program whose realtime thread runs 200 ms without a pause, even when it's only busy (app_server was ended so, inside a graphics driver's wait). So Olo's threads stay at a raised priority, not realtime. The fix lets the account make them realtime itself, up to {most}, with no limit on how long they run: Olo ends a thread only if it's stuck for 30 s, with a report. It applies at your next login."
-        ),
+        detail: olo_kit::en!("This account’s realtime priority limit is {}. With rtkit, a program ends when its realtime thread runs for 200 ms without a pause. Allow Realtime raises the limit to {} at your next login so display, input and sound can run in realtime. Olo ends threads that stall for 30 s and reports them.", rtprio, most),
         fix: Some(Fix {
             label: "Allow Realtime".into(),
             root: true,
@@ -7130,11 +7136,13 @@ mod tests {
         roots.package_services = Box::new(|| vec!["PackageKit", "dnf5daemon-server"]);
         let r = scan(&roots);
         let f = r.find("packages:services").expect("said");
-        assert!(f.detail.starts_with("PackageKit and dnf5daemon-server aren't installed"), "{}", f.detail);
+        assert!(f.detail.contains("PackageKit and dnf5daemon-server"), "{}", f.detail);
+        let shown = crate::app::curled(&f.detail);
+        assert!(shown.contains(&olo_kit::tr!("{} and {}", "PackageKit", "dnf5daemon-server")), "{shown}");
         assert_eq!(f.fix.as_ref().map(|x| (x.root, x.steps.clone())), Some((true, vec![Step::InstallPackageServices])));
         roots.package_services = Box::new(|| vec!["dnf5daemon-server"]);
         let f = scan(&roots).find("packages:services").cloned().expect("said");
-        assert!(f.detail.starts_with("dnf5daemon-server isn't installed"), "{}", f.detail);
+        assert!(f.detail.contains("dnf5daemon-server") && !f.detail.contains("PackageKit"), "{}", f.detail);
         std::fs::write(fs.join("etc/os-release"), "ID=debian\n").unwrap();
         assert!(scan(&roots).find("packages:services").is_none(), "Fedora only");
     }

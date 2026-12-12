@@ -802,9 +802,7 @@ mod tests {
     /// A folder of the test's own on disk (never the account's `~/tmp`).
     /// Removed as the test ends, a failing one's too.
     fn scratch(what: &str) -> crate::engine::tests::TestDir {
-        let dir = crate::engine::tests::TestDir(PathBuf::from("/var/tmp").join(format!("olo-armada-temp-{what}-{}", olo_armada_proto::new_id())));
-        std::fs::create_dir_all(&*dir).unwrap();
-        dir
+        crate::engine::tests::TestDir::make(&format!("olo-temp-{what}-"), "", usize::MAX, None)
     }
 
     /// A job's log that is there and can't be looked at (its folder can be read, not
@@ -864,7 +862,8 @@ mod tests {
     /// a link out of the folder is removed, never followed; the folder itself stays.
     #[test]
     fn what_is_unused_goes_by_its_days_and_what_is_in_use_stays() {
-        let home = scratch("home");
+        let room = SOCKET_PATH_MAX - "/tmp/olo-armada/".len() - RUN_NAME_LEN - "/sock".len();
+        let home = crate::engine::tests::TestDir::make("", "olo-temp-home-", room, None);
         let outside = scratch("outside");
         let temp = AccountTemp::find(&home, &home.join("state"), None);
         assert_eq!(temp.root(), std::fs::canonicalize(home.join("tmp")).unwrap(), "~/tmp made, and used");

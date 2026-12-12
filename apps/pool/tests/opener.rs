@@ -11,6 +11,9 @@
 //! nothing else could be chosen, and nothing here reaches the session
 //! (no display, a runtime directory and ports of its own).
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     collections::HashMap,
     os::unix::fs::PermissionsExt as _,
@@ -18,14 +21,6 @@ use std::{
     process::{Command, ExitStatus},
     time::{Duration, Instant},
 };
-
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// What the stand-in browser was given: its environment (`env -0`).
 fn env_in(file: &Path) -> HashMap<String, String> {
@@ -35,7 +30,7 @@ fn env_in(file: &Path) -> HashMap<String, String> {
 /// The person, a sign-in's directory with Token Pool as its `xdg-open`,
 /// and a browser of the person's that writes down what it opened.
 struct Fixture {
-    _scratch: Scratch,
+    _scratch: tempfile::TempDir,
     root: PathBuf,
     person: PathBuf,
     signin: PathBuf,
@@ -43,26 +38,9 @@ struct Fixture {
     carrier: String,
 }
 
-/// A directory of the test's own under /var/tmp: made new (never one
-/// that was there, so never another's removed with it), named afresh
-/// until one is.
-fn scratch(name: &str) -> Scratch {
-    use std::os::unix::fs::DirBuilderExt as _;
-    for n in 0u32.. {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
-        let root = PathBuf::from(format!("/var/tmp/olo-pool-opener-{name}-{}-{nanos}-{n}", std::process::id()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&root) {
-            Ok(()) => return Scratch(root),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("{}: {e}", root.display()),
-        }
-    }
-    unreachable!()
-}
-
 fn fixture(name: &str) -> Fixture {
-    let scratch = scratch(name);
-    let root = scratch.0.clone();
+    let scratch = test_dir::new(name);
+    let root = scratch.path().to_owned();
     let person = root.join("person");
     let apps = person.join(".local/share/applications");
     for d in [apps.as_path(), &person.join(".config/olo"), &person.join("bin"), &root.join("none"), &root.join("run")] {

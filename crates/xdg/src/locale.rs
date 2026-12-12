@@ -147,9 +147,8 @@ mod tests {
     /// moved away by another (they wrote through one sibling's name).
     #[test]
     fn writers_at_once_dont_take_each_others_file() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-locale-race-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let file = dir.join("locale.conf");
+        let dir = crate::test_dir::new("locale-race-");
+        let file = dir.path().join("locale.conf");
         set_language_in(&file, Some("en_US:en")).unwrap();
         let writers: Vec<_> = (0..16)
             .map(|i| {
@@ -166,7 +165,6 @@ mod tests {
         assert!(kept == "LANGUAGE=\"de_DE:de\"\n" || kept == "LANGUAGE=\"fr_FR:fr\"\n", "{kept}");
         // Nothing left beside it.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The language for programs' words kept in the person's file, the
@@ -174,9 +172,8 @@ mod tests {
     /// file as it was before; nothing that isn't a value written.
     #[test]
     fn the_language_kept_for_programs() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-locale-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let file = dir.join("locale.conf");
+        let dir = crate::test_dir::new("locale-");
+        let file = dir.path().join(".config/locale.conf");
         set_language_in(&file, Some("de_DE:de")).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "LANGUAGE=\"de_DE:de\"\n");
         std::fs::write(&file, "# mine\nLC_TIME=nl_NL.UTF-8\nLANGUAGE=fr\n").unwrap();
@@ -187,7 +184,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# mine\nLC_TIME=nl_NL.UTF-8\n");
         set_language_in(&file, Some("evil\nPATH=/x")).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# mine\nLC_TIME=nl_NL.UTF-8\n");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

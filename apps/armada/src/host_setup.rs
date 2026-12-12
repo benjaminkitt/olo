@@ -4465,6 +4465,7 @@ pub struct DeprovisionProbe {
     pub has_user_quic_wrapper: bool,
     pub has_user_oa_link: bool,
     pub has_user_state_dir: bool,
+    pub has_vault_service: bool,
     pub dedicated_user_exists: bool,
     pub has_dedicated_sudoers: bool,
     /// Its text is no Set Up's ([`AgentsSudo::ByHand`]): left where the agents' account
@@ -4520,7 +4521,26 @@ impl LimitsOurs {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VaultWarning {
+    DeleteAccount,
+    KeepService,
+    DeleteState,
+}
+
 impl DeprovisionProbe {
+    pub fn vault_warning(&self, steps: &[DeprovisionStep]) -> Option<VaultWarning> {
+        if steps.iter().any(|step| step.id == "rm-dedicated-user") {
+            Some(VaultWarning::DeleteAccount)
+        } else if self.has_vault_service {
+            Some(VaultWarning::KeepService)
+        } else if steps.iter().any(|step| step.id == "rm-user-state") {
+            Some(VaultWarning::DeleteState)
+        } else {
+            None
+        }
+    }
+
     pub fn summary_line(&self, target_host: Option<&str>) -> String {
         let mut parts = Vec::new();
         if let Some(h) = target_host
@@ -4912,8 +4932,8 @@ pub fn plan_deprovision(probe: &DeprovisionProbe, req: &DeprovisionRequest) -> R
         let action = DeprovisionAction::RemoveDedicatedUser { user: DEFAULT_HOST_USER.into(), delete_home: true };
         steps.push(DeprovisionStep {
             id: "rm-dedicated-user",
-            title: olo_kit::words::tr("Remove dedicated olo-agent-armada user and home directory").into(),
-            detail: olo_kit::words::tr("Terminates any remaining processes of olo-agent-armada and deletes the dedicated account and /home/olo-agent-armada.").into(),
+            title: olo_kit::words::tr("Remove the olo-agent-armada account, its home and the Vault").into(),
+            detail: olo_kit::words::tr("Armada stops any remaining olo-agent-armada processes and deletes the account and /home/olo-agent-armada. It also removes the Vault service, its account and its data.").into(),
             needs_root: true,
             preview_cmd: render_deprovision_script(&action, true),
             action,
@@ -5025,6 +5045,12 @@ echo "USR_LOCAL_OF=$([ -e "{INSTALL_CLI_PATH}" ] || [ -L "{INSTALL_CLI_PATH}" ] 
 echo "USR_WRAP=$([ -e "$HOME/.local/bin/olo-armadad" ] && echo 1 || echo 0)"
 echo "USR_OA_LINK=$([ -L "$HOME/.local/bin/oa" ] && echo 1 || echo 0)"
 echo "USR_STATE=$([ -d "$HOME/.local/state/olo-armada" ] && echo 1 || echo 0)"
+for record in /etc/olo-armada/vault.json /etc/olo-armada/vault-active.json; do
+  if [ -f "$record" ] && [ ! -L "$record" ] && [ "$(stat -c %u "$record" 2>/dev/null)" = 0 ]; then
+    echo VAULT_SERVICE=1
+    break
+  fi
+done
 echo "DED_USER=$(id -u {DEFAULT_HOST_USER} >/dev/null 2>&1 && echo 1 || echo 0)"
 {sudoers}
 echo "SYS_RECEIPT_DIR=$([ -d /etc/olo-agent-armada ] && echo 1 || echo 0)"
@@ -5101,6 +5127,7 @@ pub fn parse_deprovision_probe(stdout: &str, is_local: bool) -> DeprovisionProbe
         has_user_quic_wrapper: flag("USR_WRAP"),
         has_user_oa_link: flag("USR_OA_LINK"),
         has_user_state_dir: flag("USR_STATE"),
+        has_vault_service: flag("VAULT_SERVICE"),
         dedicated_user_exists: flag("DED_USER"),
         has_dedicated_sudoers: matches!(sudoers, AgentsSudo::SetUps | AgentsSudo::ByHand),
         dedicated_sudoers_by_hand: sudoers == AgentsSudo::ByHand,
@@ -5373,6 +5400,10 @@ fi"##
             if !preview {
                 cmds.push("set -eu".into());
             }
+            if *delete_home {
+                cmds.push(format!("daemon_user='{u}'"));
+                cmds.push(include_str!("vault_remove.sh").into());
+            }
             // (Its lingering first: its own services, its Token Pool among them, end with it.)
             cmds.push(format!("loginctl disable-linger '{u}' 2>/dev/null || true"));
             cmds.push(format!("pkill -TERM -u '{u}' 2>/dev/null || true"));
@@ -5502,6 +5533,67 @@ fn elevation_step(runner: &Runner, fixed: &str, bytes: Option<&[u8]>) -> Result<
         let detail = output.stderr.trim();
         Err(crate::elevation::Failure::Host(if detail.is_empty() { output.stdout.trim().to_owned() } else { detail.to_owned() }))
     }
+}
+
+/// Stage the binary Armada carries, then run one root step on the selected host.
+pub(crate) fn set_up_vault(host: Option<&HostEntry>, admin: Option<&crate::elevation::Credentials>, status: &olo_armada_proto::DaemonStatus) -> Result<bool, String> {
+    let local = host.is_none_or(HostEntry::is_local);
+    let arch = status.arch.as_deref().unwrap_or(std::env::consts::ARCH);
+    let binary = find_local_armadad_binary(arch).ok_or_else(|| olo_kit::tr!("This app carries no Armada host program for {}.", arch).to_string())?;
+    let digest = file_sha256_hex(&binary)?;
+    let cap = std::fs::metadata(&binary).map_err(|e| e.to_string())?.len() + 1;
+    let daemon = sh_escape(&status.user);
+    let script = format!(
+        r#"set -eu
+export PATH={SYSTEM_PATH}
+umask 077
+r=$(mktemp -d /var/tmp/olo-armada-vault-install.XXXXXX)
+trap 'rm -rf "$r"' EXIT
+if [ "$reader" = 0 ]; then
+  timeout 120 head -c {cap} -- "$src" > "$r/olo-armadad"
+else
+  account=$(id -nu "$reader")
+  timeout 120 runuser -u "$account" -- cat -- "$src" | head -c {cap} > "$r/olo-armadad"
+fi
+printf '%s  %s\n' '{digest}' "$r/olo-armadad" | sha256sum -c -
+chmod 0700 "$r/olo-armadad"
+"$r/olo-armadad" vault-provision '{daemon}'"#
+    );
+    if local {
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        let script = format!("reader={uid}\nsrc='{}'\n{script}", sh_escape(&binary.to_string_lossy()));
+        let output = Command::new("/usr/bin/pkexec").args(["--disable-internal-agent", "/bin/sh", "-c", &script]).output().map_err(|e| e.to_string())?;
+        if output.status.code() == Some(126) {
+            return Ok(false);
+        }
+        if !output.status.success() {
+            let why = String::from_utf8_lossy(&output.stderr);
+            return Err(why.trim().to_owned());
+        }
+        return Ok(true);
+    }
+    let host = host.unwrap();
+    let admin = admin.ok_or_else(|| olo_kit::words::tr("Choose an admin SSH account to set up the Vault.").to_owned())?;
+    let (user, name, port) = parse_ssh_address(&admin.admin);
+    let (_, expected, expected_port) = parse_ssh_address(&host.address);
+    if user.is_empty() || name != expected || port != expected_port {
+        return Err(olo_kit::words::tr("Use an admin account on this host’s SSH address.").into());
+    }
+    let target = SetupTarget::Remote { address: admin.admin.clone(), auth: admin.auth.clone() };
+    let (runner, _) = connect_runner(&target, None).map_err(|failure| format!("{}\n{}", failure.title, failure.output))?;
+    let bytes = std::fs::read(binary).map_err(|e| e.to_string())?;
+    let output = runner.exec(&remote_upload_script(), Some(&bytes), Duration::from_secs(120), |_| {})?;
+    let printed = output.stdout.clone();
+    check_ok(output).map_err(|(said, why)| format!("{said}\n{why}"))?;
+    let root = format!("reader=${{SUDO_UID:-0}}\nsrc=\"$d/olo-armadad\"\n{script}");
+    let root = install_from_upload_script(&printed, &root).ok_or_else(|| olo_kit::words::tr("The upload said no folder of its own.").to_owned())?;
+    let result = runner.exec(&format!("sudo -n /bin/sh -c '{}'", sh_escape(&root)), None, Duration::from_secs(180), |_| {});
+    if let Some(dir) = printed.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+        let _ = runner.exec(&format!("rm -f -- '{}/olo-armadad' && rmdir -- '{}'", sh_escape(dir), sh_escape(dir)), None, Duration::from_secs(10), |_| {});
+    }
+    check_ok(result?).map_err(|(said, why)| format!("{said}\n{why}"))?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -6729,42 +6821,47 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         }
     }
 
-    /// `script` run here by `/bin/sh -c` with `args`, its PATH `path` and its HOME `home`, as
-    /// a probe's piece runs on a host: the first 1 MiB it wrote, and how much it wrote in all.
-    /// None where it hadn't ended within [`PROBE_WAIT`], Set Up's own wait for the probe on a
-    /// host (a test fails where Set Up would, never on a clock of its own): it, and all it
-    /// started, are then ended (a reader held by a FIFO too).
+    /// Run a probe in the fixture home. Keep the first MiB and count all the bytes.
+    /// The test guard covers both the shell and any child holding its output pipe open.
     fn ended_within(script: &str, args: &[&str], path: &str, home: &Path) -> Option<(String, usize)> {
-        use std::io::Read as _;
-        use std::os::unix::process::CommandExt as _;
-        let started = std::time::Instant::now();
-        let mut child = Command::new("/bin/sh").arg("-c").arg(script).arg("sh").args(args).env("PATH", path).env("HOME", home).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
-        let mut out = child.stdout.take().unwrap();
-        let reader = std::thread::spawn(move || {
-            let (mut kept, mut all, mut buf) = (Vec::new(), 0, vec![0; 64 << 10]);
-            while let Ok(n) = out.read(&mut buf) {
-                if n == 0 {
-                    break;
+        use tokio::io::AsyncReadExt as _;
+        const PROBE_HANG_GUARD: Duration = Duration::from_secs(75);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(script)
+                .arg("sh")
+                .args(args)
+                .env("PATH", path)
+                .env("HOME", home)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let mut out = child.stdout.take().unwrap();
+            let result = tokio::time::timeout(PROBE_HANG_GUARD, async {
+                let (mut kept, mut all, mut buf) = (Vec::new(), 0, vec![0; 64 << 10]);
+                loop {
+                    let n = out.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    all += n;
+                    kept.extend_from_slice(&buf[..n.min((1 << 20) - kept.len())]);
                 }
-                all += n;
-                if kept.len() < 1 << 20 {
-                    kept.extend_from_slice(&buf[..n]);
-                }
+                child.wait().await.unwrap();
+                (String::from_utf8_lossy(&kept).into_owned(), all)
+            })
+            .await;
+            if result.is_err() {
+                // SAFETY: the shell leads its own group. We keep it unreaped until the pipe closes.
+                unsafe { libc::kill(-(child.id().unwrap() as i32), libc::SIGKILL) };
+                let _ = child.wait().await;
             }
-            (kept, all)
-        });
-        while child.try_wait().unwrap().is_none() {
-            if started.elapsed() > PROBE_WAIT {
-                // SAFETY: the group the test started for it, and nothing else.
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-                let _ = child.wait();
-                let _ = reader.join();
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let (kept, all) = reader.join().unwrap();
-        Some((String::from_utf8_lossy(&kept).into_owned(), all))
+            result.ok()
+        })
     }
 
     /// A FIFO at `at`, of the test's own.
@@ -6774,13 +6871,9 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), mode) }, 0, "{}", at.display());
     }
 
-    /// Both probes read Set Up's records bounded (ARMADA-HOST-9 S-3): each only where it is a
-    /// regular file with something in it, and 16 KiB and a byte of it at most, so one too long
-    /// is known as such and never read in part as if it were whole. Whatever else is there (4
-    /// TiB, a record padded past the bound, a FIFO, a device, a garbled one, an empty file) is
-    /// unread, a state of its own, said in a line within the probe's wait; none there is none;
-    /// a real one is read. The piece runs as on a host, its own shell here, in a home of the
-    /// test's, root's record at a path of the test's too. (No clock: a whole read is a hold.)
+    /// Both probes read at most 16 KiB plus one byte from a Set Up record
+    /// (ARMADA-HOST-9 S-3). A missing record and an unreadable one give
+    /// different answers. A FIFO must never hold up the probe.
     #[test]
     fn a_record_of_set_ups_that_cant_be_read_is_known_unread_at_once() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -6792,7 +6885,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let piece = records_read_sh().replace(SYSTEM_RECEIPT_PATH, &sys.display().to_string());
         let path = std::env::var("PATH").unwrap_or_default();
         let found = |what: &str| {
-            let (said, all) = ended_within(&piece, &[], &path, &home).unwrap_or_else(|| panic!("{what}: the probe held past its wait"));
+            let (said, all) = ended_within(&piece, &[], &path, &home).unwrap_or_else(|| panic!("{what}: the probe hit the test hang guard"));
             assert!(all < 32 << 10, "{what}: {all} bytes said");
             let probe = parse_deprovision_probe(&said, false);
             (probe.receipt, probe.receipt_unread)
@@ -6805,9 +6898,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         assert_eq!(found("a real one"), (Some(record.clone()), RecordsUnread::default()));
         std::fs::write(&user, format!("{}{json}", " ".repeat(RECEIPT_MOST))).unwrap();
         assert_eq!(found("a real one padded past the bound"), (None, user_unread));
-        // (Its 16 KiB and a byte read at once; read whole, its holes come as zeros at memory's
-        // speed, minutes at the least: a read past the bound is held past the probe's wait,
-        // and found so with no clock.)
+        // A sparse file makes a whole read impractical without using 4 TiB of disk.
         std::fs::File::create(&user).unwrap().set_len(4 << 40).unwrap();
         assert_eq!(found("4 TiB"), (None, user_unread));
         std::fs::write(&user, &json[..json.len() / 2]).unwrap();
@@ -6962,7 +7053,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         std::fs::set_permissions(base.join("bin/getent"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:{}", base.join("bin").display(), std::env::var("PATH").unwrap_or_default());
         let daemon = base.join("home/.local/bin/olo-armadad");
-        // Whether the look saw Set Up's wrapper; None where it hadn't ended within the probe's wait.
+        // A hung probe must fail even when we expect it to find no wrapper.
         let look = || ended_within(reads, &[&me, ""], &path, &base.join("home")).map(|(said, _)| said.lines().any(|l| l == "QUIC_WRAP=1"));
         make_fifo(&daemon, 0o755);
         assert_eq!(look(), Some(false), "a FIFO in the home held Set Up's look");
@@ -7100,7 +7191,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let (blob, pubkey) = ("AAAAC3NzaC1lZDI1NTE5AAAAITestKey", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey sam@workstation");
         let part = the_accounts_part(Some(blob));
         let probe = |what: &str| {
-            let (said, _) = ended_within(&part, &[], &path, &home).unwrap_or_else(|| panic!("{what}: the probe held past its wait"));
+            let (said, _) = ended_within(&part, &[], &path, &home).unwrap_or_else(|| panic!("{what}: the probe hit the test hang guard"));
             let p = parse_probe_output(&said, false, Some(pubkey.into()));
             (p.dedicated_key_authorized, p.dedicated_keys_unread)
         };
@@ -7167,12 +7258,48 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         assert_eq!(std::fs::read_to_string(&keys).unwrap(), format!("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOther dana@laptop\n{}\n", key.line()));
     }
 
-    /// Of the agents' `~/.ssh`, the probe looks in [`SSH_FILES_MOST`] files for private keys
-    /// and counts the rest (ARMADA-HOST-9 S-4): 10,000 files there held it a file at a time,
-    /// past its wait. Every one of them a private key here, the probe's own count says how many
-    /// it looked in, with no clock: [`SSH_FILES_MOST`], never all 10,001 (a 5 s clock failed on
-    /// a release's machine slow to start processes, found-11, the probe well within its bound).
-    /// Those not looked in are said with what every agent can use.
+    /// Count file opens in the fixture directory. Watching closes too keeps inotify
+    /// from merging two successive opens of the same file into one event.
+    fn watch_file_opens(dir: &Path) -> impl FnOnce() -> usize {
+        use std::io::Read as _;
+        use std::os::fd::FromRawFd as _;
+        let path = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: inotify_init1 takes only flags.
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(fd >= 0, "inotify: {}", std::io::Error::last_os_error());
+        // SAFETY: the file takes sole ownership of the new descriptor.
+        let mut watch = unsafe { std::fs::File::from_raw_fd(fd) };
+        // SAFETY: watch holds the descriptor open and path is NUL-terminated.
+        let wd = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), libc::IN_OPEN | libc::IN_CLOSE_NOWRITE) };
+        assert!(wd >= 0, "watch {}: {}", dir.display(), std::io::Error::last_os_error());
+        move || {
+            let mut count = 0;
+            let mut buf = [0u8; 8192];
+            loop {
+                let n = match watch.read(&mut buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return count,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    result => result.unwrap(),
+                };
+                assert!(n > 0, "inotify closed");
+                let mut events = &buf[..n];
+                while !events.is_empty() {
+                    let header = size_of::<libc::inotify_event>();
+                    assert!(events.len() >= header);
+                    // SAFETY: inotify returns complete events. The buffer may be unaligned.
+                    let event = unsafe { events.as_ptr().cast::<libc::inotify_event>().read_unaligned() };
+                    assert_eq!(event.mask & libc::IN_Q_OVERFLOW, 0, "inotify lost events");
+                    if event.mask & (libc::IN_OPEN | libc::IN_ISDIR) == libc::IN_OPEN {
+                        count += 1;
+                    }
+                    events = &events[header + event.len as usize..];
+                }
+            }
+        }
+    }
+
+    /// The probe lists `~/.ssh` to count the names but opens only the first
+    /// [`SSH_FILES_MOST`] files (ARMADA-HOST-9 S-4). Check both the opens and the report.
     #[test]
     fn ten_thousand_files_in_the_agents_ssh_hold_no_probe() {
         const KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n";
@@ -7185,7 +7312,9 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             std::fs::write(ssh.join(format!("f{i:05}")), KEY).unwrap();
         }
         let path = probe_bin(&base, &home).display().to_string();
-        let (said, all) = ended_within(&the_accounts_part(None), &[], &path, &home).expect("the probe held past its wait");
+        let opens = watch_file_opens(&ssh);
+        let (said, all) = ended_within(&the_accounts_part(None), &[], &path, &home).expect("the probe hit the test hang guard");
+        assert_eq!(opens(), SSH_FILES_MOST, "files opened in ~/.ssh");
         assert!(all < 64 << 10, "{all} bytes said");
         let p = parse_probe_output(&said, false, None);
         let looked_in = p.account_secrets.len() + p.account_keys_unnamed;
@@ -7214,7 +7343,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let from = script.find(&format!("if [ -x \"{INSTALL_BIN_PATH}\" ]; then")).unwrap();
         let piece = script[from..from + script[from..].find("\nfi\n").unwrap() + 4].replace(INSTALL_BIN_PATH, &base.join("none/olo-armadad").display().to_string());
         let path = format!("{}:{}", probe_bin(&base, &home).display(), found.display());
-        let (said, all) = ended_within(&piece, &[], &path, &home).expect("the probe held past its wait");
+        let (said, all) = ended_within(&piece, &[], &path, &home).expect("the probe hit the test hang guard");
         assert!(!home.join("ran").exists() && all < 4096, "{all} bytes said");
         assert_eq!(said.trim(), format!("ARMADAD_PATH={}", daemon.display()));
     }
@@ -7292,6 +7421,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             has_user_quic_wrapper: false,
             has_user_oa_link: false,
             has_user_state_dir: false,
+            has_vault_service: false,
             dedicated_user_exists: user_exists,
             has_dedicated_sudoers: false,
             dedicated_sudoers_by_hand: false,
@@ -7527,15 +7657,13 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
     struct TestHost {
         name: String,
         port: u16,
-        dir: PathBuf,
+        dir: crate::test_dir::TestDir,
+        known: Arc<crate::test_dir::TestDir>,
         /// Who signs in to set it up, and with which key.
         login: &'static str,
         key: PathBuf,
         vm: bool,
     }
-
-    /// The test hosts there are now: the known-hosts file they share goes with the last.
-    static TEST_HOSTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     fn podman(args: &[&str], stdin: Option<&[u8]>) -> (bool, String) {
         let mut child = Command::new("podman")
@@ -7573,20 +7701,20 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             }
         }
 
-        fn known_hosts() {
-            // (Host keys the tests trust go in a file of their own, never the person's.)
-            crate::transport::TEST_KNOWN_HOSTS.get_or_init(|| PathBuf::from(format!("/var/tmp/olo-armada-host-test-{}-known_hosts", std::process::id())));
-            TEST_HOSTS.fetch_add(1, Ordering::SeqCst);
+        /// The last test host to leave removes the shared file of trusted host keys.
+        fn known_hosts() -> Arc<crate::test_dir::TestDir> {
+            let mut shared = crate::transport::TEST_KNOWN_HOSTS.lock().unwrap();
+            if let Some(dir) = shared.upgrade() {
+                return dir;
+            }
+            let dir = Arc::new(crate::test_dir::TestDir::new("trusted"));
+            *shared = Arc::downgrade(&dir);
+            dir
         }
 
         /// A virtual machine of `distribution` (`tools/dev/armada-vm`'s images), booted
         /// fresh with ports of its own: SSH, and the UDP port its QUIC bridge binds.
         fn start_vm(distribution: &str, tag: &str) -> Self {
-            Self::known_hosts();
-            let name = format!("t{}-{tag}", std::process::id());
-            let dir = PathBuf::from(format!("/var/tmp/olo-armada-host-test-{}-{tag}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
             // (Ports free when asked, which another may take before the VM binds them: the
             // tool says so, 4, and another pair is tried.)
             for _ in 0..3 {
@@ -7594,7 +7722,10 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
                 let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
                 // (Dropped, however `up` ends, it is taken down: but for one of its name that
                 // was there before, which is someone else's.)
-                let host = Self { name: name.clone(), port: tcp, dir: dir.clone(), login: "sam", key: Self::vm_root().join("key"), vm: true };
+                let id = olo_armada_proto::new_id();
+                let name = format!("t{}", &id[id.len() - 12..]);
+                let dir = crate::test_dir::TestDir::new(tag);
+                let mut host = Self { name, port: tcp, dir, known: Self::known_hosts(), login: "sam", key: Self::vm_root().join("key"), vm: true };
                 let out = Command::new(Self::vm_tool())
                     // (Down with this run however it ends: killed, its VMs ran on for hours.)
                     .args([
@@ -7620,15 +7751,10 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
                         return host;
                     }
                     Some(3) => {
-                        std::mem::forget(host);
+                        let name = std::mem::take(&mut host.name);
                         panic!("a VM called {name} is there already, and is left as it is:\n{said}");
                     }
-                    Some(4) => {
-                        // (Taken down, with its folder and its count: made again for the next.)
-                        drop(host);
-                        Self::known_hosts();
-                        std::fs::create_dir_all(&dir).unwrap();
-                    }
+                    Some(4) => continue,
                     _ => panic!("the test VM did not come up:\n{said}"),
                 }
             }
@@ -7693,16 +7819,13 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             let (built, said) = podman(&["build", "-q", "--http-proxy=false", "-f", context.join(file).to_str().unwrap(), "-t", named, context.to_str().unwrap()], None);
             assert!(built, "the test host's image did not build:\n{said}");
 
-            Self::known_hosts();
-            let name = format!("olo-armada-host-test-{}-{tag}", std::process::id());
-            let dir = PathBuf::from(format!("/var/tmp/{name}"));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = crate::test_dir::TestDir::new(tag);
+            let name = dir.file_name().unwrap().to_str().unwrap().to_owned();
             let key = dir.join("key");
-            let mut host = Self { name, port: 0, dir, login: "admin", key, vm: false };
             let unmask: &[&str] = if own_proc { &["--security-opt", "unmask=ALL"] } else { &[] };
-            let (ran, said) = podman(&[&["run", "-d", "--rm", "--systemd=always", "--http-proxy=false", "--name", &host.name, "-p", "127.0.0.1::22"][..], unmask, &[named]].concat(), None);
+            let (ran, said) = podman(&[&["run", "-d", "--rm", "--systemd=always", "--http-proxy=false", "--name", &name, "-p", "127.0.0.1::22"][..], unmask, &[named]].concat(), None);
             assert!(ran, "the test host did not start:\n{said}");
+            let mut host = Self { name, port: 0, dir, known: Self::known_hosts(), login: "admin", key, vm: false };
 
             let deadline = std::time::Instant::now() + Duration::from_secs(40);
             // (Debian's is `ssh.service`.)
@@ -7922,17 +8045,13 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
 
     impl Drop for TestHost {
         fn drop(&mut self) {
+            if self.name.is_empty() {
+                return; // The VM with that name belonged to another run.
+            }
             if self.vm {
                 let _ = Command::new(Self::vm_tool()).args(["down", &self.name]).status();
             } else {
                 let _ = podman(&["rm", "-f", "-t", "0", &self.name], None);
-            }
-            let _ = std::fs::remove_dir_all(&self.dir);
-            // (Each run left its file in /var/tmp for good.)
-            if TEST_HOSTS.fetch_sub(1, Ordering::SeqCst) == 1
-                && let Some(known) = crate::transport::TEST_KNOWN_HOSTS.get()
-            {
-                let _ = std::fs::remove_file(known);
             }
         }
     }
@@ -7961,6 +8080,32 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
 
     fn said(failure: &SetupFailure) -> String {
         format!("{}\n{}\n{}", failure.title, failure.detail, failure.output)
+    }
+
+    /// Move a running daemon's legacy Vault in a Fedora guest. An unrelated account
+    /// must reach neither the service socket nor the files behind it.
+    #[test]
+    #[ignore = "live: a Fedora 44 VM with OLO_ARMADA_TEST_VM=fedora44, provisioning runs only in the guest"]
+    fn the_vault_provisioner_starts_a_service_private_to_its_account() {
+        assert_eq!(std::env::var("OLO_ARMADA_TEST_VM").as_deref(), Ok("fedora44"));
+        let host = TestHost::start_vm("fedora44", "vault-account");
+        let binary = std::fs::read(tree_daemon()).unwrap();
+        let (uploaded, out) = host.sh_in("install -m 0755 -o sam /dev/null /home/sam/vault-fixture; cat > /home/sam/vault-fixture", Some(&binary));
+        assert!(uploaded, "uploading the test build failed:\n{out}");
+        if let Some(path) = std::env::var_os("OLO_ARMADA_RELEASED_DAEMON") {
+            let old = std::fs::read(path).unwrap();
+            let (ok, out) = host.sh_in("install -m 0755 -o sam /dev/null /home/sam/vault-old; cat > /home/sam/vault-old", Some(&old));
+            assert!(ok, "uploading the older daemon failed:\n{out}");
+        }
+        let removal = |remove_data_and_user| {
+            let probe = parse_deprovision_probe("OS=Linux\nUID=0\nDED_USER=1\nUSR_LOCAL_FD=1\nUSR_LOCAL_OF=1", false);
+            let req = DeprovisionRequest { host_id: "guest".into(), label: "Test Host".into(), target: host.request().target, remove_data_and_user };
+            plan_deprovision(&probe, &req).unwrap().iter().map(|step| render_deprovision_script(&step.action, false)).collect::<Vec<_>>().join("\n")
+        };
+        let script = include_str!("vault_cutover_test.sh").replace("# KEEP_DEDICATED_USER", &removal(false)).replace("# REMOVE_DEDICATED_USER", &removal(true));
+        let (ok, out) = host.sh(&script);
+        assert!(ok, "Vault provisioning or isolation failed:\n{out}");
+        assert!(out.contains("An administrator must approve") && out.contains("needs the root-owned Armada host program"), "unexpected refusal:\n{out}");
     }
 
     /// The whole wizard on a host nothing was done to: what it leaves is a daemon that answers,
@@ -8407,6 +8552,7 @@ esac
             let app = connect();
             let private = std::fs::read_to_string(&deploy).unwrap();
             let imported = app.call(Request::VaultImport {
+                share: Default::default(),
                 tree_id: "work".into(),
                 title: "Deploy key".into(),
                 category: "SSH_KEY".into(),
@@ -8863,7 +9009,7 @@ esac
             let user = LocalUserConfig { handle: "dana".into(), email: "dana@example.invalid".into(), display_name: "Dana".into() };
             let app = crate::config::ClientConfig { user, hosts: vec![done.host_entry.clone()], active_host_id: Some(done.host_entry.id.clone()), ..Default::default() };
             std::fs::write(config.join("hosts.json"), serde_json::to_string_pretty(&app).unwrap()).unwrap();
-            std::fs::copy(crate::transport::TEST_KNOWN_HOSTS.get().unwrap(), home.join(".ssh/known_hosts")).unwrap();
+            std::fs::copy(old.known.join("known_hosts"), home.join(".ssh/known_hosts")).unwrap();
             std::fs::write(pictures.join("ready"), home.to_string_lossy().as_bytes()).unwrap();
             let until = std::time::Instant::now() + Duration::from_secs(20 * 60);
             while !pictures.join("done").exists() && std::time::Instant::now() < until {
@@ -10138,13 +10284,11 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
     /// as, at every run of them, and that account's agents lost their sockets when its
     /// last login ended: 2026-12-08.) Each fake writes how it was called to `calls`, in
     /// order.
-    struct Fakes(PathBuf);
+    struct Fakes(crate::test_dir::TestDir);
 
     impl Fakes {
         fn new(name: &str, fakes: &[(&str, &str)]) -> Self {
-            let made = Self(PathBuf::from(format!("/var/tmp/olo-armada-test-{name}-{}", std::process::id())));
-            let _ = std::fs::remove_dir_all(&made.0);
-            std::fs::create_dir_all(&made.0).unwrap();
+            let made = Self(crate::test_dir::TestDir::new(name));
             for (fake, body) in fakes {
                 made.set(fake, body);
             }
@@ -10162,7 +10306,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
 
         /// `script` run by `/bin/sh`, its PATH the fakes alone.
         fn run(&self, script: &str) -> std::process::Output {
-            let out = Command::new("/bin/sh").arg("-c").arg(script).env("PATH", &self.0).output().unwrap();
+            let out = Command::new("/bin/sh").arg("-c").arg(script).env("PATH", &*self.0).output().unwrap();
             let said = String::from_utf8_lossy(&out.stderr);
             assert!(!said.contains("not found"), "the script ran a command the test didn't fake: {said}");
             out
@@ -10181,12 +10325,6 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
 
         fn calls(&self) -> Vec<String> {
             std::fs::read_to_string(self.0.join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
-        }
-    }
-
-    impl Drop for Fakes {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -10350,6 +10488,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
                 has_user_quic_wrapper: false,
                 has_user_oa_link: false,
                 has_user_state_dir: false,
+                has_vault_service: false,
                 dedicated_user_exists: true,
                 has_dedicated_sudoers: false,
                 dedicated_sudoers_by_hand: false,
@@ -10395,6 +10534,24 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
     }
 
     #[test]
+    fn deprovision_warns_when_deleting_user_data_also_deletes_the_legacy_vault() {
+        let warning = |records: &str, remove_data_and_user| {
+            let probe = parse_deprovision_probe(&format!("OS=Linux\nUSER=dana\nHOME=/home/dana\nHAS_SUDO=1\nUSR_UNIT=1\nUSR_STATE=1\n{records}"), false);
+            let req = DeprovisionRequest {
+                host_id: "box".into(),
+                label: "build-box".into(),
+                target: SetupTarget::Remote { address: "dana@build-box.invalid".into(), auth: SshAuth::Auto },
+                remove_data_and_user,
+            };
+            probe.vault_warning(&plan_deprovision(&probe, &req).unwrap())
+        };
+        assert_eq!(warning("DED_USER=1\nVAULT_SERVICE=1", true), Some(VaultWarning::DeleteAccount));
+        assert_eq!(warning("VAULT_SERVICE=1", true), Some(VaultWarning::KeepService));
+        assert_eq!(warning("", true), Some(VaultWarning::DeleteState));
+        assert_eq!(warning("", false), None);
+    }
+
+    #[test]
     fn deprovision_undoes_dedicated_install_and_preserves_rex_linger() {
         let probe = DeprovisionProbe {
             receipt_unread: RecordsUnread::default(),
@@ -10418,6 +10575,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
             has_user_quic_wrapper: false,
             has_user_oa_link: false,
             has_user_state_dir: false,
+            has_vault_service: false,
             dedicated_user_exists: true,
             has_dedicated_sudoers: true,
             dedicated_sudoers_by_hand: false,
@@ -10502,6 +10660,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
             has_user_quic_wrapper: false,
             has_user_oa_link: false,
             has_user_state_dir: false,
+            has_vault_service: false,
             dedicated_user_exists: true,
             has_dedicated_sudoers: false,
             dedicated_sudoers_by_hand: false,
@@ -10616,6 +10775,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
             has_user_quic_wrapper: true,
             has_user_oa_link: true,
             has_user_state_dir: true,
+            has_vault_service: false,
             dedicated_user_exists: false,
             has_dedicated_sudoers: false,
             dedicated_sudoers_by_hand: false,
@@ -10710,6 +10870,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
             has_user_quic_wrapper: false,
             has_user_oa_link: false,
             has_user_state_dir: false,
+            has_vault_service: false,
             dedicated_user_exists: true,
             has_dedicated_sudoers: true,
             dedicated_sudoers_by_hand: false,

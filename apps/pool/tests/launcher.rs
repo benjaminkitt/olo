@@ -8,6 +8,9 @@
 //! is a stand-in shell; nothing here reaches the session (no display, no
 //! bus), and nothing is slept on: what's waited for is waited on.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     collections::HashMap,
     os::unix::{fs::DirBuilderExt as _, process::ExitStatusExt as _},
@@ -16,26 +19,16 @@ use std::{
     time::Duration,
 };
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// A sign-in's directory, prepared as the pool prepares one for `spec`:
 /// private, its launcher a link to the built program.
-fn prepared(name: &str, spec: serde_json::Value) -> (Scratch, PathBuf) {
-    let root = PathBuf::from(format!("/var/tmp/olo-pool-launcher-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let dir = root.join(format!("olo-pool-signin-{name}"));
+fn prepared(name: &str, spec: serde_json::Value) -> (tempfile::TempDir, PathBuf) {
+    let root = test_dir::new("launch-");
+    let dir = root.path().join(format!("olo-pool-signin-{name}"));
     std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     std::fs::DirBuilder::new().mode(0o700).create(dir.join("bin")).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_olo-pool"), dir.join("bin/olo-pool-sign-in")).unwrap();
     std::fs::write(dir.join("launch.json"), spec.to_string()).unwrap();
-    (Scratch(root), dir)
+    (root, dir)
 }
 
 /// The launcher as Terminal starts it: by that name, given the directory,

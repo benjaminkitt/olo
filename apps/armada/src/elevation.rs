@@ -97,7 +97,7 @@ pub(crate) fn banner(until: i64, now_ms: i64) -> String {
 }
 
 pub(crate) fn select_admin(host: HostEntry, chosen: impl Fn(Credentials) + Send + Sync + 'static) {
-    let title = olo_kit::tr!("Admin SSH Key for {}", host.shown_label());
+    let title = if host.is_this_computer() { olo_kit::tr!("Admin SSH Key for This Computer").to_owned() } else { olo_kit::tr!("Admin SSH Key for {}", host.shown_label()) };
     let existing = Credentials::from_host(&host);
     let admin = existing.as_ref().map(|auth| auth.admin.clone()).unwrap_or_default();
     let reference = existing.as_ref().and_then(|auth| match &auth.auth {

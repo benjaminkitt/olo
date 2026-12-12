@@ -1685,16 +1685,6 @@ impl Demux for Mkv {
 mod tests {
     use super::*;
 
-    /// A test's scratch folder, removed however the test ends (a failing
-    /// one too).
-    struct Gone(std::path::PathBuf);
-
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// What a seek costs at 4K (H.264, OpenH264's key frames two seconds
     /// apart): to just before the second key frame, so every picture
     /// before it is decoded (and, held in case it's the one showing,
@@ -1704,10 +1694,8 @@ mod tests {
     #[ignore]
     fn seek_cost() {
         use olo_video::{H264, Mp4, Order};
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-preview-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let _gone = Gone(dir.clone());
-        let path = dir.join("4k.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("4k.mp4");
         let (w, h) = (3840u32, 2160u32);
         let mut enc = H264::new(w, h, 30).unwrap();
         let mut mp4 = Mp4::create(&path, w, h, 1000).unwrap();
@@ -1731,7 +1719,7 @@ mod tests {
 
     /// A small video hours long, to try the player with (its times'
     /// room, seeking far in): 120 pictures, each shown for a 120th of
-    /// the length. `OLO_LONG_VIDEO=/var/tmp/me/long.mp4 cargo test
+    /// the length. `OLO_LONG_VIDEO="$TMPDIR/long.mp4" jato test
     /// --release -p olo-preview makes_a_long_video -- --ignored`
     /// (`OLO_LONG_VIDEO_SECONDS`: how long; 2:45:18 if not said).
     #[test]
@@ -1759,10 +1747,8 @@ mod tests {
     #[test]
     fn seeks_into_a_long_picture() {
         use olo_video::{H264, Mp4, Order};
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-preview-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let _gone = Gone(dir.clone());
-        let path = dir.join("still.mp4");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.mp4");
         let (w, h) = (64u32, 48u32);
         let mut enc = H264::new(w, h, 30).unwrap();
         let mut mp4 = Mp4::create(&path, w, h, 1000).unwrap();

@@ -566,11 +566,9 @@ mod tests {
 
     #[test]
     fn sparse_hash_and_chunk_matches_full_read_and_reads_only_data() {
-        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-        static SEQ: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-sync-chunk-sparse-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let scratch = crate::test_dir::new("sparse-");
+        let dir = scratch.path();
 
         // Case 1: data at start, middle (unaligned), near end, plus trailing hole (16 MiB).
         let p1 = dir.join("disk1.img");
@@ -624,7 +622,5 @@ mod tests {
                 path.display()
             );
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -14,6 +14,9 @@
 //! 4. Nothing runs unless a window is being moved, verified strictly by counts
 //!    (`pictures_made`, `elements_placed`) with zero clock assertions.
 
+#[path = "drag_guide/own_drop.rs"]
+mod own_drop;
+
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},

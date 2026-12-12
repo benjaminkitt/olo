@@ -4,6 +4,9 @@
 //! one used twice; and a pool shown and managed over its control socket,
 //! as Olo Rex Client does a host's. Never a real account or service.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::io::{BufRead as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
@@ -321,7 +324,7 @@ fn ask(path: &std::path::Path, ask: &Ask) -> Value {
 /// desktop's pool isn't stopped over it: its session starts and stops it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pool_is_shown_and_managed_over_its_socket() {
-    let dir = tempfile::Builder::new().prefix("olo-pool-socket-").tempdir_in("/var/tmp").unwrap();
+    let dir = test_dir::new("olo-pool-socket-");
     let path = dir.path().join("pool-host.sock");
     let mut saved = Saved::default();
     account(&mut saved, "a", "work@example.com", "secret-refresh", 1);
@@ -374,7 +377,7 @@ async fn a_pool_is_shown_and_managed_over_its_socket() {
 /// rotated refresh tokens and queued bookkeeping are never lost on stop.
 #[tokio::test(flavor = "multi_thread")]
 async fn ask_stop_flushes_pending_writes_before_retiring() {
-    let dir = tempfile::Builder::new().prefix("olo-pool-stop-").tempdir_in("/var/tmp").unwrap();
+    let dir = test_dir::new("olo-pool-stop-");
     let vault = dir.path().join("pool.vault");
     let key = [7u8; 32];
     let store = Store::with_key(vault.clone(), key);

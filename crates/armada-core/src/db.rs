@@ -16,6 +16,10 @@ use olo_armada_proto::{
 };
 use olo_sync::Mutex;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use zeroize::Zeroizing;
+
+use crate::vault::{KEY_FILE, VaultCrypto};
+use crate::vault_store::{MoveReceipt, VaultError, snapshot_of};
 
 /// How long a write waits for another connection's write to end (SQLite's busy timeout)
 /// before it is refused, [`DbError::Busy`]: a bound the daemon keeps.
@@ -40,6 +44,8 @@ pub enum DbError {
     Exists(String),
     #[error("The project changed. Export the manifest again before editing it.")]
     ProjectChanged,
+    #[error("Change the harness of {tree}/{handle} with `oa agent harness {tree} {handle} --cli {cli}` or Change Harness or Model… in the app")]
+    HarnessChange { tree: String, handle: String, cli: &'static str },
 }
 
 impl From<rusqlite::Error> for DbError {
@@ -58,8 +64,20 @@ impl DbError {
     /// from any other code: each says the words, `oa` ending 1. An older one says `busy`
     /// as it says `db_error`.)
     pub fn refusal(&self) -> (String, String) {
-        (if matches!(self, DbError::Busy) { "busy" } else { "db_error" }.to_owned(), self.to_string())
+        let code = match self {
+            Self::Busy => "busy",
+            Self::HarnessChange { .. } => "use_harness_change",
+            _ => "db_error",
+        };
+        (code.to_owned(), self.to_string())
     }
+}
+
+pub(super) fn check_harness_change(previous: &AgentManifest, new: &AgentManifest) -> Result<(), DbError> {
+    if previous.cli == new.cli {
+        return Ok(());
+    }
+    Err(DbError::HarnessChange { tree: new.tree_id.clone(), handle: new.handle.clone(), cli: new.cli.as_str() })
 }
 
 /// A job archived, and one not, as the jobs' indexes and their queries say it (the same
@@ -76,7 +94,7 @@ const JOB_NOT_ARCHIVED: &str = "json_extract(record_json, '$.archived_at') IS NU
 /// the busy timeout doesn't apply. (The old tree of terminals stayed "terminals" so.)
 /// Nothing but the database's own work is done inside one: no file, no process, no event
 /// told.
-fn write_tx(c: &Connection) -> rusqlite::Result<Transaction<'_>> {
+pub(crate) fn write_tx(c: &Connection) -> rusqlite::Result<Transaction<'_>> {
     Transaction::new_unchecked(c, TransactionBehavior::Immediate)
 }
 
@@ -252,7 +270,7 @@ pub struct FillState {
 }
 
 /// Persisted encrypted Passwords Vault item row (metadata + XChaCha20-Poly1305 ciphertext).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StoredVaultItem {
     pub summary: VaultItemSummary,
     pub sealed_fields: Vec<u8>,
@@ -413,7 +431,8 @@ impl Db {
         // terminals, whose events are kept) would have its history shown as its own.)
         // (Read once, every id named anywhere: an error is said, never taken as every id
         // used, which would look for a free one for good.)
-        let named = ["trees", "agents", "events", "notifications", "inbox", "pins", "deliveries", "board", "jobs", "vault_items", "vault_grants", "vault_became_shared", "cursors", "activity_marks"].map(|table| format!("SELECT tree_id FROM {table}")).join(" UNION ");
+        let mut named = ["trees", "agents", "events", "notifications", "inbox", "pins", "deliveries", "board", "jobs", "vault_items", "vault_grants", "vault_became_shared", "cursors", "activity_marks"].map(|table| format!("SELECT tree_id FROM {table}")).join(" UNION ");
+        named.push_str(" UNION SELECT value FROM daemon_meta WHERE key GLOB 'vault_project:*'");
         let used: std::collections::HashSet<String> = c.prepare(&named)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let tree_id = olo_armada_proto::project::project_id(name, |id| used.contains(id));
         let manifest: TreeManifest = serde_json::from_value(serde_json::json!({ "tree_id": tree_id, "name": name, "root_cwd": root_cwd }))?;
@@ -468,7 +487,7 @@ impl Db {
     /// and queued notices stay in their tables, for retention to take); named "Terminals"
     /// where it holds terminals. Any other tree, or one that holds something, is left as it
     /// is, whoever asks. Under one lock, looked at and changed together.
-    pub fn settle_old_terminals(&self) -> Result<OldTerminals, DbError> {
+    pub fn settle_old_terminals(&self, has_service_vault: bool) -> Result<OldTerminals, DbError> {
         use olo_armada_proto::project::{OLD_TERMINALS, OLD_TERMINALS_NAME};
         enum Settle {
             Name,
@@ -482,7 +501,7 @@ impl Db {
             let name: Option<String> = c.query_row("SELECT name FROM trees WHERE tree_id = ?1", params![OLD_TERMINALS], |r| r.get(0)).optional()?;
             let Some(name) = name.filter(|n| n == OLD_TERMINALS || n == OLD_TERMINALS_NAME) else { return Ok(None) };
             let held = count(c, "agents")? + count(c, "vault_items")? + count(c, "pins")? + count(c, "board")? + count(c, "jobs")? + count(c, "deliveries")?;
-            Ok(match (held > 0, name == OLD_TERMINALS_NAME) {
+            Ok(match (held > 0 || has_service_vault, name == OLD_TERMINALS_NAME) {
                 (true, true) => None,
                 (true, false) => Some(Settle::Name),
                 (false, _) => Some(Settle::Sweep),
@@ -566,6 +585,11 @@ impl Db {
         Ok(())
     }
 
+    pub(crate) fn has_tree(&self, tree: &str) -> Result<bool, DbError> {
+        let db = self.conn.lock().unwrap();
+        Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM trees WHERE tree_id = ?1)", [tree], |row| row.get(0))?)
+    }
+
     pub fn list_trees(&self) -> Result<Vec<TreeSummary>, DbError> {
         let c = self.conn.lock().unwrap();
         let mut stmt = c.prepare("SELECT tree_id, name, root_cwd, manifest_json FROM trees ORDER BY name")?;
@@ -632,21 +656,24 @@ impl Db {
 
     fn put_agent_on(&self, c: &Connection, manifest: &AgentManifest, made: SessionLineage, only_new: bool) -> Result<StoredAgent, DbError> {
         let now = self.save_time();
-        type ExistingAgentRow = (String, String, String, Option<String>, String, String, String, Option<String>, Option<String>, u64, u64);
+        type ExistingAgentRow = (String, String, String, Option<String>, String, String, String, Option<String>, Option<String>, String, u64, u64);
         let existing: Option<ExistingAgentRow> = c
             .query_row(
-                "SELECT agent_id, state_json, wait_state_json, status_note, lineage_json, usage_json, resources_json, last_message, refused_json, codex_wait_menu_dismissals, codex_rate_limit_keeps
+                "SELECT agent_id, state_json, wait_state_json, status_note, lineage_json, usage_json, resources_json, last_message, refused_json, manifest_json, codex_wait_menu_dismissals, codex_rate_limit_keeps
                  FROM agents WHERE tree_id = ?1 AND handle = ?2",
                 params![manifest.tree_id, manifest.handle],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get::<_, i64>(9)?.max(0) as u64, r.get::<_, i64>(10)?.max(0) as u64)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get::<_, i64>(10)?.max(0) as u64, r.get::<_, i64>(11)?.max(0) as u64)),
             )
             .optional()?;
         if only_new && existing.is_some() {
             return Err(DbError::Exists(format!("agent `{}/{}`", manifest.tree_id, manifest.handle)));
         }
+        if let Some(row) = &existing {
+            check_harness_change(&serde_json::from_str(&row.9)?, manifest)?;
+        }
 
         let (agent_id, state, wait_state, status_note, mut lineage, usage, resources, last_message, refused, codex_wait_menu_dismissals, codex_rate_limit_keeps) = match existing {
-            Some((id, st, ws, note, lin, usg, res, lm, refused, count, keeps)) => (
+            Some((id, st, ws, note, lin, usg, res, lm, refused, _, count, keeps)) => (
                 id,
                 serde_json::from_str(&st).unwrap_or_default(),
                 serde_json::from_str(&ws).unwrap_or_default(),
@@ -795,13 +822,21 @@ impl Db {
     /// this daemon reads or writes the database in between. (A `get_agent`, work, then a
     /// `save_agent` puts back whatever another thread saved of the agent meanwhile.)
     pub fn update_agent(&self, tree_id: &str, handle: &str, change: impl FnOnce(&mut StoredAgent)) -> Result<StoredAgent, DbError> {
+        self.update_agent_if(tree_id, handle, |agent| {
+            change(agent);
+            true
+        }).map(|(agent, _)| agent)
+    }
+
+    /// A late reply can leave the agent alone, including its last save time.
+    pub(super) fn update_agent_if(&self, tree_id: &str, handle: &str, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
         let c = self.conn.lock().unwrap();
         let mut agent = read_agent(&c, tree_id, handle)?;
-        change(&mut agent);
-        // (As saved, its time too: told with the time it had, a list read before the change
-        // looked as new as it, and an app took that for the latest.)
-        agent.updated_at = write_agent(&c, &agent, self.save_time())?;
-        Ok(agent)
+        let changed = change(&mut agent);
+        if changed {
+            agent.updated_at = write_agent(&c, &agent, self.save_time())?;
+        }
+        Ok((agent, changed))
     }
 
     pub fn get_agent(&self, tree_id: &str, handle: &str) -> Result<StoredAgent, DbError> {
@@ -1512,6 +1547,11 @@ impl Db {
     /// [`Db::add_inbox_entry`], with what an entry that isn't a plain message is ([`EntryOf`]).
     #[allow(clippy::too_many_arguments)]
     pub fn add_entry_of(&self, tree_id: &str, handle: &str, body: &str, envelope: &MessageEnvelope, pinned: bool, kind: InboxKind, given: Option<DeliveryRoad>, of: &EntryOf) -> Result<InboxItem, DbError> {
+        Self::add_entry_in(&self.conn.lock().unwrap(), tree_id, handle, body, envelope, pinned, kind, given, of)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_entry_in(c: &Connection, tree_id: &str, handle: &str, body: &str, envelope: &MessageEnvelope, pinned: bool, kind: InboxKind, given: Option<DeliveryRoad>, of: &EntryOf) -> Result<InboxItem, DbError> {
         let created_at = now_ms();
         let item = InboxItem {
             id: new_id(),
@@ -1534,12 +1574,11 @@ impl Db {
             files: of.files.clone(),
             about: of.about.clone(),
         };
-        let c = self.conn.lock().unwrap();
         // (Its place in the queue is its row's: entries made in one millisecond keep the
         // order they were made in, `ORDER BY created_at, rowid`.)
         c.execute(
-            "INSERT INTO inbox(id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, kind, via, reminder_of, after_compaction, words_by, files, about, from_bar)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            "INSERT INTO inbox(id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, kind, via, reminder_of, after_compaction, words_by, files, about, from_bar, drain_notice)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 item.id,
                 item.tree_id,
@@ -1556,10 +1595,66 @@ impl Db {
                 item.words_by.as_ref().map(serde_json::to_string).transpose()?,
                 (!item.files.is_empty()).then(|| serde_json::to_string(&item.files)).transpose()?,
                 item.about,
-                of.from_bar
+                of.from_bar,
+                of.drain_notice
             ],
         )?;
         Ok(item)
+    }
+
+    /// Keep the daemon's request in history with no delivery road, as for
+    /// a reminder kept without Give Now. A typed line still awaiting
+    /// confirmation must not put the request back after the run ends.
+    pub(super) fn retire_drain_notice(&self, tree: &str, handle: &str) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap();
+        c.execute(
+            "UPDATE inbox SET delivered_at = ?3, via = NULL, handing = 0
+             WHERE tree_id = ?1 AND agent_handle = ?2 AND drain_notice = 1 AND (delivered_at IS NULL OR handing = 1)",
+            params![tree, handle, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Save the replacement and its first message together. Standing reminders the
+    /// message includes stay pinned. Their old queue entries are kept for reference
+    /// and stop waiting to be given separately.
+    pub(super) fn commit_handover(
+        &self, agent: &StoredAgent, envelope: &MessageEnvelope, body: impl FnOnce(&[&InboxItem]) -> String,
+        replace: impl FnOnce(&mut StoredAgent),
+    ) -> Result<(StoredAgent, InboxItem), DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
+        let (tree, handle) = (agent.manifest.tree_id.as_str(), agent.manifest.handle.as_str());
+        let mut now = read_agent(&tx, tree, handle)?;
+        if now.agent_id != agent.agent_id || now.manifest != agent.manifest || now.lineage.conversation_id != agent.lineage.conversation_id || now.lineage.unsure != agent.lineage.unsure {
+            return Err(DbError::Exists("the agent’s entry or conversation changed while it stopped. Review it and try again".into()));
+        }
+        let reminders = read_inbox(&tx, tree, handle, true)?;
+        let reminders: Vec<_> = reminders.iter().filter(|item| item.kind == InboxKind::Reminder).collect();
+        let body = body(&reminders);
+        let item = Self::add_entry_in(&tx, tree, handle, &body, envelope, false, InboxKind::HarnessHandover, None, &EntryOf::default())?;
+        for reminder in reminders {
+            tx.execute(
+                "UPDATE inbox SET delivered_at = ?1 WHERE tree_id = ?2 AND agent_handle = ?3 AND kind = 'reminder' AND delivered_at IS NULL AND (id = ?4 OR reminder_of = ?4)",
+                params![item.created_at, tree, handle, reminder.id],
+            )?;
+        }
+        // Older project imports duplicated the agents table in the manifest.
+        // Drop that stale copy in the same transaction as the replacement.
+        tx.execute(
+            "UPDATE trees SET manifest_json = json_remove(manifest_json, '$.agents')
+             WHERE tree_id = ?1 AND json_array_length(manifest_json, '$.agents') > 0",
+            [tree],
+        )?;
+        replace(&mut now);
+        now.updated_at = write_agent(&tx, &now, self.save_time())?;
+        tx.commit()?;
+        Ok((now, item))
+    }
+
+    pub(super) fn handover_pending(&self, tree: &str, handle: &str) -> Result<bool, DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(c.prepare_cached("SELECT 1 FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND kind = 'harness_handover' AND (delivered_at IS NULL OR handing = 1)")?.exists(params![tree, handle])?)
     }
 
     /// Record a road that passed over the queue without marking any message as given.
@@ -1587,8 +1682,15 @@ impl Db {
         // wait mostly nothing is. `may` is asked under the lock alone: it counts what it
         // allows.)
         let look = |c: &Connection| -> Result<Option<Vec<InboxItem>>, DbError> {
-            let mut stmt = c.prepare_cached(&format!("SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND delivered_at IS NULL ORDER BY created_at ASC, rowid ASC"))?;
-            let kept = stmt.query_map(params![tree_id, handle], |r| inbox_row(r, unknown_sender))?.collect::<Result<Vec<_>, _>>()?;
+            let mut kept = queued_inbox(c, tree_id, handle)?;
+            if let Some(first) = kept.first().filter(|first| first.kind == InboxKind::HarnessHandover) {
+                // Its own turn. Another road must wait until the first has
+                // handed it over, or has put it back for another try.
+                if first.delivered_at.is_some() {
+                    return Ok(None);
+                }
+                kept.truncate(1);
+            }
             Ok(kept.iter().any(&of).then_some(kept))
         };
         let Some((tx, kept)) = look_lock_look(&c, look)? else { return Ok(Vec::new()) };
@@ -1615,7 +1717,7 @@ impl Db {
     pub fn put_back(&self, ids: &[String]) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         for id in ids {
-            c.execute("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE id = ?1", params![id])?;
+            c.execute("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE id = ?1 AND (drain_notice = 0 OR handing = 1)", params![id])?;
         }
         Ok(())
     }
@@ -1714,8 +1816,12 @@ impl Db {
 
     pub fn list_undelivered_inbox(&self, tree_id: &str, handle: &str) -> Result<Vec<InboxItem>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut stmt = c.prepare(&format!("SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND delivered_at IS NULL ORDER BY created_at ASC, rowid ASC"))?;
-        let rows = stmt.query_map(params![tree_id, handle], |r| inbox_row(r, unknown_sender))?.collect::<Result<Vec<_>, _>>()?;
+        // Keep the other rows visible for the inbox and the receipt. A road
+        // taking items still waits at a handover that is being given.
+        let mut rows = queued_inbox(&c, tree_id, handle)?;
+        if rows.first().is_some_and(|item| item.delivered_at.is_some()) {
+            rows.remove(0);
+        }
         Ok(rows)
     }
 
@@ -1726,15 +1832,7 @@ impl Db {
     }
 
     pub fn list_inbox(&self, tree_id: &str, handle: &str, pinned_only: bool) -> Result<Vec<InboxItem>, DbError> {
-        let c = self.conn.lock().unwrap();
-        let sql = if pinned_only {
-            format!("SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND pinned = 1 ORDER BY created_at ASC, rowid ASC")
-        } else {
-            format!("SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 ORDER BY pinned DESC, created_at DESC, rowid DESC LIMIT 200")
-        };
-        let mut stmt = c.prepare(&sql)?;
-        let rows = stmt.query_map(params![tree_id, handle], |r| inbox_row(r, unknown_sender))?.collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        read_inbox(&self.conn.lock().unwrap(), tree_id, handle, pinned_only)
     }
 
     /// Past messages sent by `sender` from `place` in `tree_id` (for
@@ -1831,30 +1929,6 @@ impl Db {
         }
         out.reverse();
         Ok(out)
-    }
-
-    /// How many messages agents `a` and `b` (each a project and a handle) were sent by each
-    /// other since a person's message last came to either, counted whole: what holds two
-    /// projects' leads (`ArmadaEngine::leads_talk_left`). (Not from
-    /// [`Self::list_inbox`]: it keeps an inbox's newest 200, and a lead's builders fill that,
-    /// so the leads' messages and the person's fell out of it.) What retention has removed
-    /// is not counted.
-    pub fn messages_between_since_a_person(&self, a: (&str, &str), b: (&str, &str)) -> Result<usize, DbError> {
-        let c = self.conn.lock().unwrap();
-        let person: i64 = c.query_row(
-            "SELECT COALESCE(MAX(created_at), -1) FROM inbox WHERE kind = 'message' AND json_extract(envelope_json, '$.envelope') = 'human' \
-             AND ((tree_id = ?1 AND agent_handle = ?2) OR (tree_id = ?3 AND agent_handle = ?4))",
-            params![a.0, a.1, b.0, b.1],
-            |r| r.get(0),
-        )?;
-        let sent: i64 = c.query_row(
-            "SELECT COUNT(*) FROM inbox WHERE created_at > ?5 AND json_extract(envelope_json, '$.envelope') = 'peer' AND ( \
-             (tree_id = ?1 AND agent_handle = ?2 AND json_extract(envelope_json, '$.sender_tree') = ?3 AND json_extract(envelope_json, '$.sender_agent') = ?4) \
-             OR (tree_id = ?3 AND agent_handle = ?4 AND json_extract(envelope_json, '$.sender_tree') = ?1 AND json_extract(envelope_json, '$.sender_agent') = ?2))",
-            params![a.0, a.1, b.0, b.1, person],
-            |r| r.get(0),
-        )?;
-        Ok(usize::try_from(sent).unwrap_or(0))
     }
 
     /// A reminder no longer one; and a copy of it waiting in the queue, given again and not
@@ -2489,10 +2563,88 @@ impl Db {
         Ok(rows)
     }
 
-    pub fn remove_vault_item(&self, tree_id: &str, item_id: &str) -> Result<bool, DbError> {
-        let c = self.conn.lock().unwrap();
-        let _ = c.execute("DELETE FROM vault_grants WHERE tree_id = ?1 AND item_id = ?2", params![tree_id, item_id])?;
-        Ok(c.execute("DELETE FROM vault_items WHERE tree_id = ?1 AND item_id = ?2", params![tree_id, item_id])? > 0)
+    /// Move the old store over the service connection supplied by the caller. The daemon must
+    /// stop serving the old Vault before calling this and must keep it stopped during cleanup.
+    /// The legacy key and rows stay in place until the service verifies and commits the move.
+    pub fn move_legacy_vault(&self, submit: impl FnOnce(Zeroizing<[u8; 32]>, &[StoredVaultItem]) -> Result<MoveReceipt, VaultError>) -> Result<(), VaultError> {
+        const CLEANUP: &str = "vault_service_cutover";
+        let dir = self.path.parent().ok_or(VaultError::Invalid("The old Vault has no state directory."))?;
+        let (rows, cleanup_pending) = {
+            let db = self.conn.lock().unwrap();
+            let pending: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM daemon_meta WHERE key = ?1)", [CLEANUP], |row| row.get(0))?;
+            (legacy_vault_rows(&db)?, pending)
+        };
+        let key = match VaultCrypto::load_key(dir) {
+            Ok(key) => Some(key),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && rows.is_empty() => None,
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(key) = key {
+            if !cleanup_pending || !rows.is_empty() {
+                let expected = snapshot_of(&key, &rows)?;
+                let receipt = submit(key, &rows)?;
+                if receipt != expected {
+                    return Err(VaultError::Invalid("The Vault service did not confirm the old items. The old Vault is intact."));
+                }
+                // Keep the move's durability settings local to this connection.
+                let db = Connection::open(&self.path)?;
+                db.busy_timeout(BUSY_WAIT)?;
+                db.pragma_update(None, "secure_delete", "ON")?;
+                db.pragma_update(None, "synchronous", "FULL")?;
+                let tx = write_tx(&db)?;
+                let current_key = VaultCrypto::load_key(dir)?;
+                let current = snapshot_of(&current_key, &legacy_vault_rows(&tx)?)?;
+                if current != receipt {
+                    return Err(VaultError::Invalid("The old Vault changed during the move. The old Vault is intact."));
+                }
+                // Keep those project IDs reserved even after their Vault rows are removed.
+                tx.execute("INSERT OR IGNORE INTO daemon_meta (key, value) SELECT 'vault_project:' || tree_id, tree_id FROM vault_items", [])?;
+                tx.execute("DELETE FROM vault_grants", [])?;
+                tx.execute("DELETE FROM vault_items", [])?;
+                tx.execute("INSERT OR REPLACE INTO daemon_meta (key, value) VALUES (?1, '1')", [CLEANUP])?;
+                tx.commit()?;
+            }
+            let db = Connection::open(&self.path)?;
+            db.busy_timeout(BUSY_WAIT)?;
+            db.pragma_update(None, "secure_delete", "ON")?;
+            db.pragma_update(None, "synchronous", "FULL")?;
+            if !legacy_vault_rows(&db)?.is_empty() {
+                return Err(VaultError::Invalid("The old Vault changed during cleanup. The old key was kept."));
+            }
+            // secure_delete overwrote the deleted records. Truncate the WAL without
+            // holding up other writers to repack the entire event history.
+            checkpoint_vault_move(&db)?;
+            if let Err(e) = std::fs::remove_file(dir.join(KEY_FILE))
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e.into());
+            }
+        } else if !cleanup_pending {
+            self.set_meta(CLEANUP, Some("1"))?;
+        }
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    }
+
+    pub(crate) fn vault_was_moved(&self) -> Result<bool, DbError> {
+        Ok(self.get_meta("vault_service_cutover")?.is_some())
+    }
+
+    pub(crate) fn remove_vault_items(&self, tree: &str, items: &[String], creator: Option<(&str, &str)>) -> Result<(), (String, String)> {
+        let db = self.conn.lock().unwrap();
+        let dbe = |e: rusqlite::Error| DbError::from(e).refusal();
+        let tx = write_tx(&db).map_err(dbe)?;
+        for item in items {
+            let (title, by, by_agent): (String, String, Option<String>) = tx
+                .query_row("SELECT title, created_by, created_by_agent FROM vault_items WHERE tree_id = ?1 AND item_id = ?2", [tree, item], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .optional().map_err(dbe)?.ok_or_else(|| ("not_found".into(), format!("This project’s Vault has no item `{item}`.")))?;
+            if let Some((id, handle)) = creator && by_agent.as_deref() != Some(id) {
+                return Err(("vault_forbidden".into(), format!("`{handle}` may remove only what it added. {by} added “{title}”.")));
+            }
+            tx.execute("DELETE FROM vault_grants WHERE tree_id = ?1 AND item_id = ?2", [tree, item]).map_err(dbe)?;
+            tx.execute("DELETE FROM vault_items WHERE tree_id = ?1 AND item_id = ?2", [tree, item]).map_err(dbe)?;
+        }
+        tx.commit().map_err(dbe)
     }
 
     /// Whether the update that made every project's Vault its agents' has been made here
@@ -2585,6 +2737,18 @@ const VAULT_SHARED_AT: &str = "vault_shared_with_project_at";
 /// An item as listed, from a row whose first eleven columns are
 /// `item_id, tree_id, title, category, url, username, source_op_ref, field_keys_json,
 /// created_by, created_at, updated_at`, and which has `created_by_agent`.
+fn legacy_vault_rows(db: &Connection) -> Result<Vec<StoredVaultItem>, rusqlite::Error> {
+    let mut query = db.prepare(
+        "SELECT item_id, tree_id, title, category, url, username, source_op_ref, field_keys_json, created_by, created_at, updated_at, enc_fields, created_by_agent FROM vault_items ORDER BY tree_id, item_id",
+    )?;
+    query.query_map([], |row| Ok(StoredVaultItem { summary: vault_item_of(row)?, sealed_fields: row.get(11)?, created_by_agent: row.get(12)? }))?.collect()
+}
+
+fn checkpoint_vault_move(db: &Connection) -> Result<(), VaultError> {
+    let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if busy == 0 { Ok(()) } else { Err(VaultError::Invalid("Another program held the old Vault database open. Cleanup will resume when the daemon starts again.")) }
+}
+
 fn vault_item_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultItemSummary> {
     let keys_s: String = r.get(7)?;
     Ok(VaultItemSummary {
@@ -2600,6 +2764,7 @@ fn vault_item_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultItemSummary> {
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
         added_by_agent: r.get::<_, Option<String>>("created_by_agent")?.is_some(),
+        share: Default::default(),
     })
 }
 
@@ -2740,6 +2905,8 @@ pub struct EntryOf {
     pub words_by: Option<olo_armada_proto::SetBy>,
     /// Kept and never handed over of itself: a reminder set without Give Now.
     pub kept_only: bool,
+    /// The daemon asked for a safe point. A caller's own --message stays an ordinary message.
+    pub drain_notice: bool,
     /// A person's files sent with it.
     pub files: Vec<olo_armada_proto::EntryFile>,
     /// A person's message: the daemon's line of what was selected where they sent it from
@@ -2772,9 +2939,34 @@ fn board_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<BoardEntry> {
 /// The inbox's columns as [`inbox_row`] reads them.
 const INBOX_COLUMNS: &str = "id, tree_id, agent_handle, pinned, body, envelope_json, created_at, delivered_at, consumed_at, last_given_at, edited_at, kind, via, reminder_of, after_compaction, words_by, files, about, kept_because";
 
+fn read_inbox(c: &Connection, tree: &str, handle: &str, pinned_only: bool) -> Result<Vec<InboxItem>, DbError> {
+    let sql = if pinned_only {
+        format!("SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND pinned = 1 ORDER BY created_at ASC, rowid ASC")
+    } else {
+        format!("SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 ORDER BY pinned DESC, created_at DESC, rowid DESC LIMIT 200")
+    };
+    let mut stmt = c.prepare(&sql)?;
+    Ok(stmt.query_map(params![tree, handle], |r| inbox_row(r, unknown_sender))?.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn queued_inbox(c: &Connection, tree: &str, handle: &str) -> Result<Vec<InboxItem>, DbError> {
+    let sql = format!(
+        "SELECT {INBOX_COLUMNS} FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2
+           AND (delivered_at IS NULL OR (kind = 'harness_handover' AND handing = 1))
+           ORDER BY created_at ASC, rowid ASC"
+    );
+    let mut stmt = c.prepare_cached(&sql)?;
+    let mut items = stmt.query_map(params![tree, handle], |r| inbox_row(r, unknown_sender))?.collect::<Result<Vec<_>, _>>()?;
+    if let Some(at) = items.iter().position(|item| item.kind == InboxKind::HarnessHandover) {
+        items[..=at].rotate_right(1);
+    }
+    Ok(items)
+}
+
 fn inbox_kind_str(kind: InboxKind) -> &'static str {
     match kind {
         InboxKind::Message | InboxKind::Unknown => "message",
+        InboxKind::HarnessHandover => "harness_handover",
         InboxKind::Reminder => "reminder",
         InboxKind::KeepGoing => "keep_going",
         InboxKind::JobEnded => "job_ended",
@@ -2831,6 +3023,10 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     if !has("from_bar")? {
         c.execute_batch("ALTER TABLE inbox ADD COLUMN from_bar TEXT")?;
     }
+    if !has("drain_notice")? {
+        c.execute_batch("ALTER TABLE inbox ADD COLUMN drain_notice INTEGER NOT NULL DEFAULT 0")?;
+    }
+    c.execute_batch("CREATE INDEX IF NOT EXISTS idx_drain_notice ON inbox(tree_id, agent_handle) WHERE drain_notice = 1 AND (delivered_at IS NULL OR handing = 1)")?;
     if !has("kept_because")? {
         c.execute_batch("ALTER TABLE inbox ADD COLUMN kept_because TEXT")?;
     }
@@ -3547,7 +3743,7 @@ mod tests {
         db.upsert_tree(&serde_json::from_value(serde_json::json!({ "tree_id": old, "name": old, "root_cwd": "/var/tmp" })).unwrap()).unwrap();
         db.upsert_agent(&AgentManifest::minimal(old, "term-1", olo_armada_proto::CliKind::Command, "/var/tmp")).unwrap();
         let meanwhile = written_meanwhile(&path, &format!("DELETE FROM agents WHERE tree_id = '{old}'"));
-        let settled = db.settle_old_terminals();
+        let settled = db.settle_old_terminals(false);
         meanwhile.join().unwrap();
         assert!(matches!(settled, Ok(OldTerminals::Gone { .. })), "{settled:?}");
 
@@ -3635,7 +3831,7 @@ mod tests {
     /// given ones were never taken away: they piled up for good.)
     #[test]
     fn retention_takes_the_messages_given_before_it_and_keeps_the_rest() {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-db-test-{}", new_id()));
+        let dir = crate::engine::tests::TestDir::make("olo-db-", "", usize::MAX, None);
         let db = Db::open(dir.join("armada.db")).unwrap();
         let person = MessageEnvelope::Human { user: olo_armada_proto::UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 1 } }, place: None };
         let entry = |body: &str, pinned: bool, given: bool| {
@@ -3653,6 +3849,5 @@ mod tests {
         for (kept, what) in [(&old_waiting, "a message not yet given"), (&old_reminder, "a reminder"), (&new_given, "a message given since")] {
             assert!(left.contains(kept), "{what} was taken away");
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -20,7 +20,7 @@
 
 use std::collections::VecDeque;
 use std::io::Write as _;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use olo_sync::Mutex;
@@ -164,19 +164,22 @@ fn size(bytes: u64) -> String {
     }
 }
 
+/// Open the program's end of this PTY for one query. Keeping it open
+/// would hide the hangup when the program closes its last descriptor.
+pub(crate) fn open_peer(master: RawFd) -> Option<OwnedFd> {
+    // SAFETY: TIOCGPTPEER takes flags and returns a new descriptor on success.
+    let fd = unsafe { libc::ioctl(master, libc::TIOCGPTPEER, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC | libc::O_NONBLOCK) };
+    // SAFETY: a nonnegative descriptor belongs to us.
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 /// The device number of the terminal whose master is `master` (its other end's).
 pub fn slave_rdev(master: RawFd) -> Option<u64> {
-    // SAFETY: TIOCGPTPEER on a master we hold opens its other end, owned here and closed.
-    let fd = unsafe { libc::ioctl(master, libc::TIOCGPTPEER, libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-    if fd < 0 {
-        return None;
-    }
-    // SAFETY: a stat of a descriptor of ours into a struct of ours, then closed.
+    let peer = open_peer(master)?;
+    // SAFETY: a stat of a descriptor of ours into a struct of ours.
     unsafe {
         let mut st: libc::stat = std::mem::zeroed();
-        let got = libc::fstat(fd, &mut st) == 0;
-        libc::close(fd);
-        got.then_some(st.st_rdev)
+        (libc::fstat(peer.as_raw_fd(), &mut st) == 0).then_some(st.st_rdev)
     }
 }
 

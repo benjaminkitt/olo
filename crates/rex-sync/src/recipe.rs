@@ -653,16 +653,6 @@ fn zstd_err(code: usize) -> io::Error {
 mod tests {
     use super::*;
     use crate::index::Filter;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn scratch_dir(name: &str) -> PathBuf {
-        static SEQ: AtomicUsize = AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-sync-recipe-{name}-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn jsonl_lines(start: usize, count: usize) -> Vec<u8> {
         let mut out = Vec::new();
@@ -699,6 +689,7 @@ mod tests {
 
     #[test]
     fn selects_same_and_copy_file() {
+        let scratch_dir = crate::scratch_dirs();
         let recv_dir = scratch_dir("same-copy");
         fs::write(recv_dir.join("a.txt"), b"hello world content").unwrap();
         let recv_idx = Index::scan(&recv_dir, &Filter::all(), None).unwrap();
@@ -709,12 +700,11 @@ mod tests {
         let mut our_moved = our_same;
         our_moved.path = "renamed.txt".into();
         assert_eq!(plan_file(&our_moved, &recv_idx, |_, _| unreachable!()).unwrap(), Plan::CopyFile { from: "a.txt".into() });
-
-        let _ = fs::remove_dir_all(&recv_dir);
     }
 
     #[test]
     fn selects_append_uses_ref_prefix_and_rebuilds_exact() {
+        let scratch_dir = crate::scratch_dirs();
         let recv_dir = scratch_dir("append");
         let send_dir = scratch_dir("append-send");
         let base = jsonl_lines(0, 1000);
@@ -763,13 +753,11 @@ mod tests {
         let hash = apply_recipe(&recipe, &recv_dir, &mut rebuilt).unwrap();
         assert_eq!(rebuilt, grown);
         assert_eq!(hash, ours.hash);
-
-        let _ = fs::remove_dir_all(&recv_dir);
-        let _ = fs::remove_dir_all(&send_dir);
     }
 
     #[test]
     fn selects_patch_for_mid_file_edit_and_rebuilds_exact() {
+        let scratch_dir = crate::scratch_dirs();
         let recv_dir = scratch_dir("patch");
         let send_dir = scratch_dir("patch-send");
         let old = jsonl_lines(0, 1500);
@@ -797,9 +785,6 @@ mod tests {
         let hash = apply_recipe(&recipe, &recv_dir, &mut rebuilt).unwrap();
         assert_eq!(rebuilt, edited);
         assert_eq!(hash, ours.hash);
-
-        let _ = fs::remove_dir_all(&recv_dir);
-        let _ = fs::remove_dir_all(&send_dir);
     }
 
     #[test]
@@ -818,6 +803,7 @@ mod tests {
 
     #[test]
     fn new_file_splits_into_bounded_pieces() {
+        let scratch_dir = crate::scratch_dirs();
         let recv_dir = scratch_dir("new-file");
         let send_dir = scratch_dir("new-file-send");
         let big = vec![b'A'; MAX_DATA_PIECE_LEN + 50_000];
@@ -839,9 +825,6 @@ mod tests {
         let hash = apply_recipe(&recipe, &recv_dir, &mut rebuilt).unwrap();
         assert_eq!(rebuilt, big);
         assert_eq!(hash, ours.hash);
-
-        let _ = fs::remove_dir_all(&recv_dir);
-        let _ = fs::remove_dir_all(&send_dir);
     }
 
     #[test]

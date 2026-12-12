@@ -30,6 +30,9 @@
 //! column sorts nothing; a column as wide as its title shows it whole
 //! when its list is sorted by it.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use olo_kit::{
     Child, Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div,
     lint::{Found, Lint, assert_clean},
@@ -1886,6 +1889,66 @@ fn ui_lint_a_multiline_fields_long_hint_wraps_in_it() {
 }
 
 #[test]
+fn a_short_scroll_bar_gives_the_knob_the_whole_track() {
+    use olo_kit::{MouseButton, ScrollHandle, point, widgets::ScrollView};
+
+    struct Well {
+        vertical: bool,
+        length: f32,
+        scroll: ScrollHandle,
+    }
+    impl View for Well {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let (w, h) = if self.vertical { (80.0, self.length) } else { (self.length, 80.0) };
+            let content = div().flex_shrink_0().w(px(if self.vertical { 40.0 } else { 400.0 })).h(px(if self.vertical { 400.0 } else { 40.0 }));
+            let view = ScrollView::new(&self.scroll).border(false).vertical(self.vertical).horizontal(!self.vertical).child(content);
+            div().size_full().child(div().w(px(w)).h(px(h)).child(view))
+        }
+    }
+
+    let _lint = Lint::new();
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+    let queued = |rx: std::sync::mpsc::Receiver<()>| rx.recv_timeout(HANG_GUARD).expect("the display thread takes the input");
+    for vertical in [true, false] {
+        for length in [21.0, 46.0, 8.0, 80.0] {
+            let window = olo_kit::open_window(WindowOptions::new("Scroll", 128.0, 128.0), move |_| Well { vertical, length, scroll: ScrollHandle::new() });
+            ask(&window, |_, _| ());
+            let nodes = olo_kit::lint::nodes(&window);
+            let arrows = nodes.iter().filter(|n| n.role == "Button").count();
+            assert_eq!(arrows, if length > 46.0 { 2 } else { 0 }, "{length} pt bar: {nodes:?}");
+            let track = nodes.iter().find(|n| n.role == "ScrollBar").expect("the scroll bar");
+            let (from, to) = if length > 46.0 {
+                (length - 7.0, length - 7.0)
+            } else {
+                assert_eq!(if vertical { track.height } else { track.width }, length);
+                (3.0, length - 2.0)
+            };
+            let along = |at| if vertical { point(px(track.x + 7.0), px(at)) } else { point(px(at), px(track.y + 7.0)) };
+            let (start, end) = (along(from), along(to));
+            queued(ask(&window, move |_, cx| cx.headless_move(start, None, Default::default())));
+            queued(ask(&window, move |_, cx| cx.headless_button(start, MouseButton::Left, true)));
+            queued(ask(&window, move |_, cx| cx.headless_move(end, Some(MouseButton::Left), Default::default())));
+            queued(ask(&window, move |_, cx| cx.headless_button(end, MouseButton::Left, false)));
+            let offset = || ask(&window, |v, _| if v.vertical { -v.scroll.offset().y } else { -v.scroll.offset().x });
+            match length {
+                8.0 => assert_eq!(offset(), px(0.0), "the gutter took a click"),
+                80.0 => assert!(offset() > px(0.0), "the forward arrow did nothing"),
+                _ => {
+                    let last = px(400.0 - length);
+                    assert_eq!(offset(), last, "the knob did not reach the end");
+                    queued(ask(&window, move |_, cx| cx.headless_button(start, MouseButton::Left, true)));
+                    queued(ask(&window, move |_, cx| cx.headless_button(start, MouseButton::Left, false)));
+                    assert!(offset() < last, "the track did not page back");
+                }
+            }
+            window.close();
+        }
+    }
+}
+
+#[test]
 fn clicking_and_dragging_in_scrolled_text_uses_the_visible_lines() {
     use olo_kit::{MouseButton, point, style};
 
@@ -2345,18 +2408,15 @@ fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
     if let Some(home) = std::env::var_os(CHILD_HOME) {
         return Some(home.into());
     }
-    let scratch = std::env::var_os("TMPDIR").map(std::path::PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| "/var/tmp".into());
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let home = scratch.join(format!("olo-kit-test-{}-{since}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
+    let scratch = test_dir::new("kit-");
+    let home = scratch.path();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([name, "--exact", "--nocapture", "--test-threads", "1"])
-        .env(CHILD_HOME, &home)
-        .env("HOME", &home)
+        .env(CHILD_HOME, home)
+        .env("HOME", home)
         .env("XDG_CACHE_HOME", home.join("cache"))
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&home);
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("1 passed"), "{name}, in a home of its own:\n{said}");
     None

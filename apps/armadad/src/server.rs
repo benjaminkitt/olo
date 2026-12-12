@@ -413,6 +413,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // a folder every agent's sandbox hid, while there were sandboxes.)
 
     if !taken.terminals.is_empty() {
+        engine.take_up_turns(&taken.terminals, taken.codex_turns, taken.agy_turns);
         // SAFETY: entries came from our previous process right before exec.
         let adopted = unsafe { engine.adopt_handoff(&taken.terminals) };
         tracing::info!(adopted, "adopted inherited PTYs after SIGURG hot-upgrade");
@@ -424,6 +425,14 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
         let adopted = unsafe { engine.jobs.adopt_terminals(taken.jobs) };
         tracing::info!(adopted, "took up the jobs' terminals handed over");
     }
+    // This thread, the daemon's first, forks every agent's process and is the one that
+    // re-executes for an update (`PtyManager::fork_on_this_thread` has why: forked by the
+    // thread serving a client, an agent was killed as that client left). It sleeps until
+    // there is one to start or a reload is asked for: nothing here polls.
+    engine.ptys.fork_on_this_thread();
+
+    // A job can ask on its agent's socket as soon as we adopt the listener.
+    engine.jobs.adopt_agent_children(taken.agent_children);
     let mut adopted = Vec::new();
     for h in &taken.endpoints {
         // SAFETY: the descriptors were this process's before its exec, named by the plan
@@ -492,12 +501,6 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     };
     // (Which file the path is now: this listener's, bound or taken just now.)
     let people = People::new(listener, crate::handoff::file_id(&sock_path)).map_err(|e| format!("the people's socket {}: {e}", sock_path.display()))?;
-
-    // This thread, the daemon's first, forks every agent's process and is the one that
-    // re-executes for an update (`PtyManager::fork_on_this_thread` has why: forked by the
-    // thread serving a client, an agent was killed as that client left). It sleeps until
-    // there is one to start or a reload is asked for: nothing here polls.
-    engine.ptys.fork_on_this_thread();
 
     // Arm SIGURG for zero-drop hot-upgrade FD handoff: its handler writes to a pipe, and
     // the thread reading it wakes this one.

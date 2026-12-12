@@ -128,13 +128,95 @@ fn run_olo_screen(bin: &Path, home: &Path, rt: &Path, screens_state: Option<&Pat
 #[test]
 #[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
 fn headless_chrome_can_prove_the_focused_field_to_guarded_fill() {
+    chrome_fill("aria", r#"<input id="email" type="email" aria-label="Your work email">"#, None);
+}
+
+#[test]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+fn chrome_fill_finds_the_placeholder_inside_an_icon_label() {
+    chrome_fill(
+        "icon",
+        r#"<label><svg width="16" height="16"><rect width="16" height="16"/></svg>
+        <input id="email" type="email" placeholder="Your work email" autocomplete="email" value=""></label>"#,
+        None,
+    );
+}
+
+#[test]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+fn chrome_fill_uses_the_placeholder_over_the_icon_title() {
+    chrome_fill(
+        "svg",
+        r#"<label><svg width="16" height="16"><title>Envelope</title><rect width="16" height="16"/></svg>
+        <input id="email" type="email" placeholder="Your work email"></label>"#,
+        None,
+    );
+}
+
+#[test]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+fn chrome_fill_uses_the_placeholder_over_the_tooltip() {
+    chrome_fill("title", r#"<input id="email" type="email" title="Enter an address" placeholder="Your work email">"#, None);
+}
+
+#[test]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+fn chrome_fill_recognizes_an_editable_datalist_input() {
+    chrome_fill(
+        "list",
+        r#"<input id="email" type="email" list="addresses" placeholder="Your work email">
+        <datalist id="addresses"><option>dana@example.invalid</option></datalist>"#,
+        None,
+    );
+}
+
+#[test]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+fn chrome_fill_refuses_two_fields_with_the_same_displayed_name() {
+    chrome_fill(
+        "two",
+        r#"<label><input id="email" type="email" placeholder="Your work email"></label>
+        <input type="email" aria-label="Your work email">"#,
+        Some(serde_json::json!({"confirmed": 0, "reason": "ambiguous"})),
+    );
+}
+
+#[test]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+fn chrome_fill_reports_the_focused_label_and_keeps_the_value_private() {
+    chrome_fill(
+        "label",
+        r#"<label><svg width="16" height="16"><title>Envelope</title></svg>Account address<input id="email" type="email" placeholder="Your work email" value="private@example.invalid"></label>"#,
+        Some(serde_json::json!({"confirmed": 0, "reason": "no_match", "focused_name": "Account address"})),
+    );
+}
+
+fn check_chrome_tmpdir(tmpdir: &Path) -> Result<(), usize> {
+    // Chrome adds six random bytes to the directory name. Linux needs
+    // one of the 108 bytes in sun_path for the terminating NUL.
+    let bytes = tmpdir.join("com.google.Chrome.XXXXXX/SingletonSocket").as_os_str().len();
+    if bytes > 107 { Err(bytes) } else { Ok(()) }
+}
+
+#[test]
+fn chrome_socket_limit_counts_bytes_in_the_full_path() {
+    let dir = format!("/a{}", "é".repeat(32));
+    assert_eq!(check_chrome_tmpdir(Path::new(&dir)), Ok(()));
+    assert_eq!(check_chrome_tmpdir(Path::new(&format!("{dir}x"))), Err(108));
+}
+
+fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
     use olo_screen_fill_wire::{Report, Target};
     use std::io::Write as _;
     use std::os::fd::AsRawFd as _;
 
     let bundled = std::env::var("OLO_TEST_SCREEN_BUNDLE").expect("set to the bundle's bin directory");
     let chrome = std::env::var("OLO_TEST_CHROME").expect("set to the Google Chrome executable");
-    let dir = ScratchDir::new("fill");
+    let tmpdir = std::env::temp_dir();
+    if let Err(bytes) = check_chrome_tmpdir(&tmpdir) {
+        panic!("TMPDIR is too long for Chrome's socket ({bytes} bytes, 107 at most). Use a shorter TMPDIR.");
+    }
+    let dir = ScratchDir::new(tag);
     let home = dir.0.join("home");
     let rt = dir.0.join("r");
     for folder in [&home, &rt] {
@@ -150,18 +232,20 @@ fn headless_chrome_can_prove_the_focused_field_to_guarded_fill() {
         std::fs::copy(built, &bin).unwrap();
     }
     let page = dir.0.join("index.html");
-    std::fs::write(
-        &page,
-        r#"<!doctype html>
-<title>Garden sign-in</title>
-<input aria-label="Your work email" type="email" style="position:fixed;inset:0;width:100%;height:100%">
+    let html = r#"<!doctype html>
+<title>Garden</title>
+<style>#email { position:fixed; left:25%; top:25%; width:50%; height:50% }</style>
+<form>FIELD<button type="button">Email me a link</button></form>
+<input type="password" aria-label="Password">
 <script>
-  document.querySelector('input').addEventListener('input', (event) => {
+  const email = document.querySelector('#email');
+  email.addEventListener('focus', () => { document.title = 'Garden focused'; });
+  email.addEventListener('input', (event) => {
     if (event.target.value === 'dana@example.invalid') document.title = 'Garden received';
   });
-</script>"#,
-    )
-    .unwrap();
+  window.addEventListener('load', () => { document.title = 'Garden sign-in'; });
+</script>"#;
+    std::fs::write(&page, html.replace("FIELD", field)).unwrap();
     let command = || {
         let mut cmd = Command::new(&bin);
         cmd.env_clear()
@@ -169,7 +253,7 @@ fn headless_chrome_can_prove_the_focused_field_to_guarded_fill() {
             .env("HOME", &home)
             .env("USER", "dana")
             .env("LOGNAME", "dana")
-            .env("TMPDIR", std::env::temp_dir())
+            .env("TMPDIR", &tmpdir)
             .env("XDG_RUNTIME_DIR", &rt)
             .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-session-bus", rt.display()))
             .stdin(Stdio::null());
@@ -218,28 +302,61 @@ fn headless_chrome_can_prove_the_focused_field_to_guarded_fill() {
         let deadline = Instant::now() + HANG_GUARD;
         loop {
             let windows: Vec<olo_protocol::WindowInfo> = serde_json::from_str(&run(&["windows", "form"])).unwrap();
-            if let Some(window) = windows.into_iter().find(|window| window.title == title && window.focused && window.content.is_some()) {
-                return window;
+            // Chrome can publish the page title before its first full
+            // frame. A click in that tiny window misses the page.
+            if let Some(window) = windows.iter().find(|window| window.title == title && window.focused && window.content.is_some_and(|r| r.width >= 640 && r.height >= 400)) {
+                return window.clone();
             }
-            assert!(Instant::now() < deadline, "Chrome did not show {title:?}");
+            if Instant::now() >= deadline {
+                let mut details = format!("Chrome did not show {title:?}. Found {} windows.", windows.len());
+                for window in windows {
+                    let size = window.content.map_or_else(|| "none".to_owned(), |r| format!("{}x{}", r.width, r.height));
+                    details.push_str(&format!("\nWindow {} {:?} focused={} content={size}", window.id, window.title, window.focused));
+                }
+                let program = Path::new(&chrome).file_name().unwrap().to_string_lossy();
+                for file in ["form.log".to_owned(), format!("form-{program}.log")] {
+                    let path = rt.join("olo-screens/logs").join(&file);
+                    let log = std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_else(|e| e.to_string());
+                    let mut tail: Vec<_> = log.lines().rev().take(20).collect();
+                    tail.reverse();
+                    details.push_str(&format!("\n{file}\n{}", tail.join("\n")));
+                }
+                panic!("{details}");
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
     };
     let window = wait_for_window("Garden sign-in - Google Chrome");
     let content = window.content.unwrap();
     run(&["click", "form", &(content.x + content.width / 2).to_string(), &(content.y + content.height / 2).to_string()]);
-    let request = serde_json::json!({
+    wait_for_window("Garden focused - Google Chrome");
+    let mut request = serde_json::json!({
         "find": { "window": window.id, "name": "Your work email", "role": "TextInput" },
         "actor": "@dana"
     });
-    let target: Target = serde_json::from_str(&run(&["fill-target", "form", &request.to_string()])).unwrap();
+    let args = request.to_string();
+    let probe = ["fill-target", "form", &args];
+    if let Some(expected) = refusal {
+        let result = command().args(probe).output().unwrap();
+        assert_eq!(result.status.code(), Some(olo_screen_fill_wire::REFUSED_EXIT));
+        let report = serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap();
+        assert_eq!(report, expected);
+        if let Some(name) = report["focused_name"].as_str() {
+            request["find"]["name"] = name.into();
+            let target: Target = serde_json::from_str(&run(&["fill-target", "form", &request.to_string()])).unwrap();
+            assert_eq!(target.name, name);
+            run(&["fill-end", "form", &target.guard]);
+        }
+        return;
+    }
+    let target: Target = serde_json::from_str(&run(&probe)).unwrap();
     assert_eq!((target.window, target.role.as_str(), target.name.as_str()), (window.id, "TextInput", "Your work email"));
     let pin = serde_json::json!({ "guard": target.guard, "actor": "@dana" }).to_string();
     let mut fill = command().args(["fill-guarded", "form", &pin]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let value = "dana@example.invalid";
     fill.stdin.take().unwrap().write_all(value.as_bytes()).unwrap();
     let report: Report = serde_json::from_slice(&fill.wait_with_output().unwrap().stdout).unwrap();
-    assert_eq!(report, Report { confirmed: value.len(), reason: None });
+    assert_eq!(report, Report { confirmed: value.len(), ..Report::default() });
     wait_for_window("Garden received - Google Chrome");
 }
 

@@ -24,6 +24,7 @@ pub mod diskbackup;
 pub mod doctor;
 pub mod glance;
 pub mod keyboards;
+pub mod launch;
 pub mod mice;
 pub mod notifications;
 pub mod panels;
@@ -104,6 +105,16 @@ pub enum Request {
     /// Chrome), comes forward, from whatever workspace. For launchers run
     /// without a click to take a token from (a link opened from a shell).
     ActivationToken,
+    /// An explicit desktop launch. Its running instance may ask with
+    /// its own token instead of the one the launcher passes to it.
+    DesktopActivationToken {
+        app: launch::DesktopApp,
+    },
+    /// The direct child of the desktop launch on this connection.
+    DesktopChild { pid: u32 },
+    /// The launcher still held the unreaped child when app_server
+    /// acknowledged opening the child's pidfd.
+    ConfirmDesktopChild,
     /// An activation token for a new toplevel of the running program.
     /// Its output and workspace are the launcher's when this is asked.
     LaunchActivationToken {
@@ -2835,6 +2846,23 @@ impl Default for ScreenRecordingSettings {
     }
 }
 
+/// Older Terminal settings chose a weight instead of a named style.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+#[repr(u16)]
+pub enum TermFontWeight {
+    Thin = 100,
+    ExtraLight = 200,
+    Light = 300,
+    #[default]
+    Normal = 400,
+    Medium = 500,
+    Semibold = 600,
+    Bold = 700,
+    ExtraBold = 800,
+    Black = 900,
+}
+
 /// Terminal's settings (Preferences ▸ Terminal).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -2862,6 +2890,12 @@ pub struct TerminalSettings {
     /// How its windows look: the text and its colours, where a window's
     /// tabs are (Preferences ▸ Terminal ▸ Appearance).
     pub look: TermLook,
+    /// An empty family selects Olo's default monospaced font.
+    pub font_family: String,
+    pub font_weight: TermFontWeight,
+    /// The upright style's name in the font file. An empty name uses
+    /// `font_weight`, which defaults to regular weight.
+    pub font_style: String,
     /// sudo typed at a shell asks for its password in a window too (a
     /// command with no terminal, as an agent's, always does).
     pub sudo_window: bool,
@@ -2888,6 +2922,9 @@ impl Default for TerminalSettings {
             agent_screens: false,
             keep_going_says: Self::KEEP_GOING_SAYS.into(),
             look: TermLook::default(),
+            font_family: String::new(),
+            font_weight: TermFontWeight::Normal,
+            font_style: String::new(),
             sudo_window: true,
         }
     }
@@ -4489,5 +4526,22 @@ mod tests {
         assert_eq!(s.workspace_count, 8);
         assert!(s.touchpad.tap_to_click);
         assert_eq!(s.display.scale_for("eDP-1", "eDP-1"), 2.0);
+    }
+
+    #[test]
+    fn terminal_font_survives_settings_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"terminal":{"look":{"text_size":14}}}"#).unwrap();
+        assert!(old.terminal.font_family.is_empty());
+        assert_eq!(old.terminal.font_weight, TermFontWeight::Normal);
+        assert!(old.terminal.font_style.is_empty());
+        let mut chosen = old;
+        chosen.terminal.font_family = "Nouveau IBM".into();
+        chosen.terminal.font_weight = TermFontWeight::Medium;
+        chosen.terminal.font_style = "Medium".into();
+        let restored: Settings = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+        assert_eq!(restored.terminal.font_family, "Nouveau IBM");
+        assert_eq!(restored.terminal.font_weight, TermFontWeight::Medium);
+        assert_eq!(restored.terminal.font_style, "Medium");
+        assert_eq!(restored.terminal.look.text_size, 14.0);
     }
 }

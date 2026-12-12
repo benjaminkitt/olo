@@ -10,7 +10,7 @@ use std::{
 
 use olo_kit::{palette::Hue, widgets::Light};
 use olo_token_pool::{
-    activity::{Activity, Minute},
+    activity::{Activity, Direct, DirectUse, Minute},
     gateway::{Open, Pool, Served},
     model::{Account, Outcome, Provider, RECENT, Request, ResetCredit, Usage, Window as QuotaWindow, now, today},
     running::{Connections, Daemon, Process, Running},
@@ -233,7 +233,7 @@ pub fn merged_activity(local: &Activity) -> Activity {
         entry.input_tokens = entry.input_tokens.saturating_add(m.input_tokens);
         entry.output_tokens = entry.output_tokens.saturating_add(m.output_tokens);
     }
-    Activity { minutes: buckets.into_values().collect(), dirty: false }
+    Activity { minutes: buckets.into_values().collect(), direct: local.direct.clone(), dirty: false }
 }
 
 /// One account's day and its recent requests (newest first).
@@ -640,6 +640,15 @@ pub fn demo_data() -> DemoData {
             input_tokens: x_reqs as u64 * 9_500,
             output_tokens: x_reqs as u64 * 520,
         });
+    }
+
+    if mode == "direct" || mode == "1" {
+        activity.direct = vec![
+            DirectUse { at: t - 340, provider: Provider::Codex, reason: Direct::Elsewhere, keepers: vec!["build".into()] },
+            DirectUse { at: t - 146, provider: Provider::Claude, reason: Direct::Empty, keepers: vec![] },
+            DirectUse { at: t - 45, provider: Provider::Claude, reason: Direct::Paused, keepers: vec![] },
+            DirectUse { at: t - 12, provider: Provider::Codex, reason: Direct::Off, keepers: vec![] },
+        ];
     }
 
     // One Claude Code session running, as Activity's one request under way.

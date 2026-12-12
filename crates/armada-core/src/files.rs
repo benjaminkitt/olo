@@ -711,21 +711,38 @@ pub(crate) fn write_message(engine: &ArmadaEngine, agent_id: &str, id: &str, tex
     if stat_at(&folder, &name).is_some() {
         return Ok(path);
     }
+    match publish_text(&folder, &name, |file| file.write_all(text.as_bytes())) {
+        Ok(()) => Ok(path),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(path),
+        Err(e) => Err(e),
+    }
+}
+
+/// Write the handover's readable transcript beside the other files for this
+/// agent. A failed read or write never leaves a partial copy under its name.
+pub(super) fn write_handover_copy(engine: &ArmadaEngine, agent_id: &str, cli: olo_armada_proto::CliKind, source: &Path) -> std::io::Result<(PathBuf, u64)> {
+    let dir = engine.agent_dir(agent_id, AGENT_FILES).map_err(std::io::Error::other)?;
+    let folder = HeldDir::open(&dir)?;
+    let name = format!("handover-{}.txt", new_id());
+    let bytes = publish_text(&folder, &name, |file| {
+        let mut out = std::io::BufWriter::new(file);
+        let bytes = super::handover_copy::write(cli, source, &mut out)?;
+        out.flush()?;
+        Ok(bytes)
+    })?;
+    Ok((dir.join(&name), bytes))
+}
+
+fn publish_text<T>(folder: &HeldDir, name: &str, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<T>) -> std::io::Result<T> {
     let part = format!("{PART}{}", new_id());
     let mut file = folder.at(&part, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600).map(std::fs::File::from)?;
-    if let Err(e) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
-        drop(file);
-        unlink(&folder, &part);
-        return Err(e);
-    }
+    let written = write(&mut file).and_then(|value| file.sync_all().map(|()| value));
     drop(file);
-    match rename_at(&folder, &part, &name, true) {
-        Ok(()) => Ok(path),
-        Err(e) => {
-            unlink(&folder, &part);
-            if e.kind() == std::io::ErrorKind::AlreadyExists { Ok(path) } else { Err(e) }
-        }
+    let result = written.and_then(|value| rename_at(folder, &part, name, true).map(|()| value));
+    if result.is_err() {
+        unlink(folder, &part);
     }
+    result
 }
 
 fn pasted_list(engine: &ArmadaEngine, tree_id: &str, folder: Option<&HeldDir>) -> ResponseData {

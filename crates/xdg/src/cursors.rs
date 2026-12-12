@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn installed_themes_cannot_resolve_to_olos_generated_files() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::test_dir::new("cursors-");
         let dir = scratch.path();
         let own = dir.join(OWN).join("cursors");
         let theirs = dir.join("Pretty/cursors");
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_large_cursor_table_looks_up_each_slot_once() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::test_dir::new("cursors-");
         let path = scratch.path().join("many-sizes");
         let sizes: Vec<_> = (1..=768).map(|nominal| (nominal, 1, (0, 0))).collect();
         std::fs::write(&path, file(&sizes)).unwrap();
@@ -367,7 +367,7 @@ mod tests {
     /// for, its first frame, in RGBA.
     #[test]
     fn a_theme_its_cursors_and_their_pictures() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::test_dir::new("cursors-");
         let root = scratch.path();
         let (mine, system) = (root.join("home/icons"), root.join("usr/icons"));
         for (dir, theme, index, names) in [

@@ -207,7 +207,7 @@ impl ArchiveWin {
                     // Opened with what opens its kind, off the UI thread.
                     if let Some(p) = made.into_iter().next() {
                         std::thread::spawn(move || {
-                            if let Err(e) = olo_xdg::open::open(&olo_xdg::open::Target::Path(p.clone())) {
+                            if let Err(e) = olo_protocol::launch::open(&olo_xdg::open::Target::Path(p.clone())) {
                                 tracing::warn!("open {}: {e}", p.display());
                             }
                         });
@@ -232,7 +232,7 @@ impl ArchiveWin {
         let there = cache.join(&n.name);
         if there.exists() {
             std::thread::spawn(move || {
-                let _ = olo_xdg::open::open(&olo_xdg::open::Target::Path(there));
+                let _ = olo_protocol::launch::open(&olo_xdg::open::Target::Path(there));
             });
             return;
         }

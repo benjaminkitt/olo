@@ -1,0 +1,102 @@
+#!/usr/bin/python3
+"""Run the four build scripts against a stand-in for the nested Cargo.
+Each must reject a stale executable after failure and a missing or empty
+one after success, before it tells rustc to embed the file.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+repo = Path(__file__).resolve().parents[2]
+scripts = [
+    ("apps/pool", "olo-token-pool", "OLO_POOL_HOST"),
+    ("crates/armadad-carried", "olo-armadad", "OLO_ARMADAD"),
+    ("crates/diskbackup-host", "olo-diskbackup", "OLO_DISKBACKUP_HOST"),
+    ("crates/rex-link-carried", "olo-rex-link", "OLO_REX_LINK"),
+]
+
+with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/var/tmp")) as scratch:
+    # Each build script runs the nested command two levels up.
+    work = Path(scratch) / "check/scripts"
+    work.mkdir(parents=True)
+    manifest = '[package]\nname="carried-check"\nversion="0.0.0"\nedition="2024"\nbuild=false\n'
+    for folder, package, _ in scripts:
+        manifest += f'[[bin]]\nname="{package}"\npath={json.dumps(str(repo / folder / "build.rs"))}\n'
+    (work / "Cargo.toml").write_text(manifest)
+    subprocess.run(["jato", "build", "--manifest-path", work / "Cargo.toml", "--target-dir", work / "target"],
+                   cwd=repo, env=dict(os.environ, JATO_CACHE_DIR=str(work / "scripts-cache")), check=True)
+
+    (work / "zig").write_text("#!/bin/sh\nexit 0\n")
+    nested = work / "nested"
+    nested.write_text(r'''#!/usr/bin/python3
+import os
+from pathlib import Path
+import sys
+
+def flag(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+output = Path(flag("--target-dir")) / flag("--target") / "release" / flag("--bin")
+output.parent.mkdir(parents=True, exist_ok=True)
+print("diagnostic from the nested build", file=sys.stderr)
+if os.environ["CASE"] == "failed":
+    output.write_bytes(b"old executable")
+    sys.exit(1)
+if os.environ["CASE"] == "empty":
+    output.touch()
+''')
+    (work / "zig").chmod(0o700)
+    nested.chmod(0o700)
+    for _, package, prefix in scripts:
+        for case in ("failed", "empty", "missing"):
+            out = work / package / case / "debug/build/check/out"
+            out.mkdir(parents=True)
+            env = dict(os.environ, PATH=str(work), CARGO=str(nested), OUT_DIR=str(out), CASE=case)
+            env.pop(prefix + "_SKIP", None)
+            result = subprocess.run([work / "target/debug" / package], env=env, cwd=work, capture_output=True, text=True)
+            details = (package, "x86_64-unknown-linux-musl", "diagnostic from the nested build")
+            if result.returncode == 0 or f"cargo:rustc-env={prefix}_" in result.stdout or not all(s in result.stderr for s in details):
+                raise SystemExit(f"{package} mishandled a {case} build\n{result.stdout}{result.stderr}")
+        print(f"{package} rejected all three builds")
+
+    # Run the DiskBackup script under Cargo, with the real include_bytes!
+    # calls and the empty files used for a local check. Keep the target
+    # across runs. Give each run a fresh cache so Cargo sees any loss.
+    package = work / "check/diskbackup-host"
+    package.mkdir(parents=True)
+    (work / "crates").symlink_to(repo / "crates")
+    (work / "rust-toolchain.toml").symlink_to(repo / "rust-toolchain.toml")
+    source = repo / "crates/diskbackup-host"
+    (package / "Cargo.toml").write_text(
+        '[workspace]\n[package]\nname="check-diskbackup"\nversion="0.0.0"\nedition="2024"\n'
+        f'build={json.dumps(str(source / "build.rs"))}\n[lib]\npath={json.dumps(str(source / "src/lib.rs"))}\n'
+    )
+
+    def build(stage):
+        env = dict(os.environ, OLO_DISKBACKUP_HOST_SKIP="1", JATO_CACHE_DIR=str(work / stage))
+        cmd = ["jato", "build", "--manifest-path", package / "Cargo.toml", "--target-dir", work / "check-target", "--message-format=json"]
+        run = subprocess.run(cmd, cwd=repo, env=env, text=True, stdout=subprocess.PIPE)
+        messages = [json.loads(line) for line in run.stdout.splitlines()]
+        if run.returncode:
+            for message in messages:
+                if message["reason"] == "compiler-message":
+                    print(message["message"]["rendered"])
+            raise SystemExit(f"Cargo failed during {stage}")
+        return messages
+
+    first = build("first")
+    outputs = next(Path(m["out_dir"]) for m in first if m["reason"] == "build-script-executed")
+    if not outputs.resolve().is_relative_to((work / "check-target").resolve()):
+        raise SystemExit("Cargo reported an output outside the test target")
+    fresh = [m["fresh"] for m in build("repeat") if m["reason"] == "compiler-artifact"]
+    if not fresh or not all(fresh):
+        raise SystemExit("An unchanged host program triggered a rebuild")
+    files = [outputs / f"olo-diskbackup-host-{arch}" for arch in ("x86_64", "aarch64")]
+    for file in files:
+        file.unlink()
+    build("repair")
+    if not all(file.is_file() for file in files):
+        raise SystemExit("Cargo reused a path to a missing host program")
+    print("Cargo kept an unchanged build and replaced both lost files")

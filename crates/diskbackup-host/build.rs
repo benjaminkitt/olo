@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../../tools/carried.rs"]
+mod carried;
+
 const HOSTS: [(&str, &str, &str); 2] = [("x86_64-unknown-linux-musl", "x86_64-linux-musl", "x86_64"), ("aarch64-unknown-linux-musl", "aarch64-linux-musl", "aarch64")];
 
 fn main() {
@@ -36,36 +39,30 @@ fn main() {
     }
     let mut id = 0xcbf29ce484222325u64;
     for (triple, zig_target, name) in HOSTS {
-        let built = target.join(triple).join("release/olo-diskbackup-host");
         let carried = out.join(format!("olo-diskbackup-host-{name}"));
-        let ok = zig && build(&root, &target, &out, triple, zig_target);
-        let bytes = if ok { std::fs::read(&built).unwrap_or_default() } else { Vec::new() };
-        if zig && bytes.is_empty() {
-            println!("cargo:warning=DiskBackup's program for {name} hosts wasn't built ({triple}); Olo Rex Client is built without it");
-        }
+        let bytes = if zig { build(&root, &target, &out, triple, zig_target) } else { Vec::new() };
         for byte in &bytes {
             id = (id ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
-        std::fs::write(&carried, &bytes).unwrap();
-        println!("cargo:rustc-env=OLO_DISKBACKUP_HOST_{}={}", name.to_uppercase(), carried.display());
+        carried::publish(&carried, "OLO_DISKBACKUP_HOST", name, &bytes);
     }
     println!("cargo:rustc-env=OLO_DISKBACKUP_HOST_ID={id:016x}");
 }
 
-fn wrappers(out: &Path, zig_target: &str) -> Option<(PathBuf, PathBuf)> {
+fn wrappers(out: &Path, zig_target: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::os::unix::fs::PermissionsExt;
     let (cc, ar) = (out.join(format!("zcc-{zig_target}")), out.join(format!("zar-{zig_target}")));
     let script = format!("#!/bin/sh\nfor a in \"$@\"; do shift; case \"$a\" in --target=*) ;; *) set -- \"$@\" \"$a\";; esac; done\nexec zig cc -target {zig_target} -fno-sanitize=undefined \"$@\"\n");
-    std::fs::write(&cc, script).ok()?;
-    std::fs::write(&ar, "#!/bin/sh\nexec zig ar \"$@\"\n").ok()?;
+    std::fs::write(&cc, script)?;
+    std::fs::write(&ar, "#!/bin/sh\nexec zig ar \"$@\"\n")?;
     for file in [&cc, &ar] {
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).ok()?;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
     }
-    Some((cc, ar))
+    Ok((cc, ar))
 }
 
-fn build(root: &Path, target: &Path, out: &Path, triple: &str, zig_target: &str) -> bool {
-    let Some((cc, ar)) = wrappers(out, zig_target) else { return false };
+fn build(root: &Path, target: &Path, out: &Path, triple: &str, zig_target: &str) -> Vec<u8> {
+    let (cc, ar) = wrappers(out, zig_target).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-diskbackup on {triple}: {e}"));
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo
         .current_dir(root)
@@ -100,17 +97,5 @@ fn build(root: &Path, target: &Path, out: &Path, triple: &str, zig_target: &str)
         .env(format!("CFLAGS_{under}"), format!("-ffile-prefix-map={}=/olo", root.display()))
         .env("CARGO_PROFILE_RELEASE_DEBUG", "0")
         .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
-    match cargo.output() {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            for line in String::from_utf8_lossy(&out.stderr).lines().filter(|l| l.starts_with("error")).take(6) {
-                println!("cargo:warning={line}");
-            }
-            false
-        }
-        Err(e) => {
-            println!("cargo:warning=cargo couldn't be run for DiskBackup's host program: {e}");
-            false
-        }
-    }
+    carried::build(&mut cargo, "olo-diskbackup", triple, &target.join(triple).join("release/olo-diskbackup-host"))
 }

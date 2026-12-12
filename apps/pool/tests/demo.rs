@@ -14,6 +14,9 @@
 //! demo run in a person's own home turned their pool off, on or restarted
 //! it, and restarted their Codex daemon.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     collections::BTreeMap,
     io::{BufRead as _, Write as _},
@@ -25,30 +28,6 @@ use std::{
     },
     time::Duration,
 };
-
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A directory of the test's own under /var/tmp: made new (never one
-/// that was there, so never another's removed with it).
-fn scratch() -> Scratch {
-    use std::os::unix::fs::DirBuilderExt as _;
-    for n in 0u32.. {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
-        let root = PathBuf::from(format!("/var/tmp/olo-pool-demo-{}-{nanos}-{n}", std::process::id()));
-        match std::fs::DirBuilder::new().mode(0o700).create(&root) {
-            Ok(()) => return Scratch(root),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("{}: {e}", root.display()),
-        }
-    }
-    unreachable!()
-}
 
 /// Everything under `root`: each folder (None) and each file with what
 /// it holds.
@@ -71,17 +50,17 @@ fn everything(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 
 /// A person's folders, made in `s`: their home (with Claude Code's and
 /// Codex's folders) and each XDG folder.
-fn home(s: &Scratch) {
+fn home(s: &tempfile::TempDir) {
     for d in ["home/.claude", "home/.codex", "config/olo", "state/olo", "cache", "data", "run"] {
-        std::fs::create_dir_all(s.0.join(d)).unwrap();
+        std::fs::create_dir_all(s.path().join(d)).unwrap();
     }
-    std::fs::set_permissions(s.0.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(s.path().join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
 }
 
 /// `olo-pool ARGS` run in the demo, as a person runs it in `s`'s home:
 /// HOME and every XDG folder there, nothing else of this account's.
-fn demo(s: &Scratch, args: &[&str]) -> Output {
-    let at = |p: &str| s.0.join(p);
+fn demo(s: &tempfile::TempDir, args: &[&str]) -> Output {
+    let at = |p: &str| s.path().join(p);
     Command::new(env!("CARGO_BIN_EXE_olo-pool"))
         .args(args)
         .env_clear()
@@ -99,19 +78,19 @@ fn demo(s: &Scratch, args: &[&str]) -> Output {
 
 #[test]
 fn the_demo_puts_no_client_back() {
-    let s = scratch();
-    let at = |p: &str| s.0.join(p);
+    let s = test_dir::new("demo-");
+    let at = |p: &str| s.path().join(p);
     home(&s);
     // (Sam's clients pointed at the pool, as a pool here left them, and
     // its record of the proxy they had before.)
     std::fs::write(at("home/.claude/settings.json"), "{\n  \"env\": {\n    \"HTTPS_PROXY\": \"http://127.0.0.1:17892\",\n    \"NO_PROXY\": \"localhost,127.0.0.1,::1\"\n  }\n}\n").unwrap();
     std::fs::write(at("home/.codex/.env"), "HTTPS_PROXY=http://127.0.0.1:17892\nNO_PROXY=localhost,127.0.0.1,::1\n").unwrap();
     std::fs::write(at("config/olo/pool-clients.json"), "{\n  \"claude\": {\n    \"HTTPS_PROXY\": \"http://proxy.example:3128\",\n    \"NO_PROXY\": null\n  },\n  \"codex\": {\n    \"HTTPS_PROXY\": \"http://proxy.example:3128\",\n    \"NO_PROXY\": null\n  }\n}\n").unwrap();
-    let before = everything(&s.0);
+    let before = everything(s.path());
     for client in ["claude", "codex"] {
         let out = demo(&s, &["--put-back", client]);
         assert!(!out.status.success(), "{client}: refused in the demo: {}", String::from_utf8_lossy(&out.stdout));
-        assert!(everything(&s.0) == before, "{client}: every file as it was, and none made");
+        assert!(everything(s.path()) == before, "{client}: every file as it was, and none made");
     }
 }
 
@@ -119,9 +98,9 @@ fn the_demo_puts_no_client_back() {
 /// pool of that home listens (`state/olo/pool.sock`), answering each asking
 /// as the pool does: refused, and the stand-in asked nothing.
 fn asks_no_pool(flag: &str) {
-    let s = scratch();
+    let s = test_dir::new("demo-");
     home(&s);
-    let listener = std::os::unix::net::UnixListener::bind(s.0.join("state/olo/pool.sock")).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(s.path().join("state/olo/pool.sock")).unwrap();
     listener.set_nonblocking(true).unwrap();
     let (asked, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
     let pool = {
@@ -179,8 +158,8 @@ impl Drop for StandIn {
 /// that it ran: refused, the program never run, the stand-in still running.
 #[test]
 fn the_demo_restarts_no_codex_service() {
-    let s = scratch();
-    let at = |p: &str| s.0.join(p);
+    let s = test_dir::new("demo-");
+    let at = |p: &str| s.path().join(p);
     home(&s);
     // (A stand-in for Codex's daemon: a program called with `app-server`, as
     // Codex's daemon is, run in the scratch home, its pid file where Codex

@@ -1,5 +1,5 @@
 //! The daemon's guarded fill helper. Only the final command reads stdin.
-//! The helper commands answer with typed metadata or a fixed refusal.
+//! An unsuccessful name search can report the focused editor's name.
 
 use std::{
     io::Read,
@@ -20,6 +20,10 @@ use crate::{
 };
 
 const IPC_WAIT: Duration = Duration::from_secs(2);
+
+fn label(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(240).collect()
+}
 
 #[derive(Deserialize)]
 struct Probe {
@@ -62,11 +66,11 @@ fn target_command(args: &[String]) -> i32 {
             println!("{}", serde_json::json!(target));
             0
         }
-        Err(reason) => {
+        Err(report) => {
             if let Some(actor) = probe.actor.as_deref() {
-                history::record_fill(name, at, actor, Some(reason));
+                history::record_fill(name, at, actor, report.reason);
             }
-            send_report(Report::refused(reason))
+            send_report(report)
         }
     }
 }
@@ -104,34 +108,47 @@ fn end_command(args: &[String]) -> i32 {
     send_report(Report::default())
 }
 
-fn target(screen: &Screen, find: Option<&Find>) -> Result<Target, Refusal> {
+fn target(screen: &Screen, find: Option<&Find>) -> Result<Target, Report> {
     if let Some(find) = find {
-        find.validate()?;
+        find.validate().map_err(Report::refused)?;
     }
     let windows = match screen.request_timeout(&Request::ListWindows, IPC_WAIT) {
         Ok(Reply::Windows { windows }) => windows,
-        _ => return Err(Refusal::Unsupported),
+        _ => return Err(Report::refused(Refusal::Unsupported)),
     };
     let mut chosen = windows.iter().filter(|w| match find {
         Some(find) => w.id == find.window,
         None => w.focused,
     });
-    let window = chosen.next().ok_or(Refusal::WindowNotFocused)?;
+    let window = chosen.next().ok_or_else(|| Report::refused(Refusal::WindowNotFocused))?;
     if chosen.next().is_some() {
-        return Err(Refusal::Ambiguous);
+        return Err(Report::refused(Refusal::Ambiguous));
     }
     // Pin before reading the field, so leaving and returning while the
     // provider answers invalidates the pin as well.
     let guard = match screen.request_timeout(&Request::ScreenFillBegin { window: window.id }, IPC_WAIT) {
         Ok(Reply::ScreenFillStarted { guard }) => guard,
-        Ok(Reply::ScreenFillRefused { reason }) => return Err(reason),
-        _ => return Err(Refusal::Unsupported),
+        Ok(Reply::ScreenFillRefused { reason }) => return Err(Report::refused(reason)),
+        _ => return Err(Report::refused(Refusal::Unsupported)),
     };
     let result = (|| {
-        let labels = labels_of(screen, window, &windows)?;
-        let field = matching_field(&labels, find)?;
-        ready(screen, &guard)?;
-        let label = |s: &str| s.chars().filter(|c| !c.is_control()).take(240).collect();
+        let labels = labels_of(screen, window, &windows).map_err(Report::refused)?;
+        let field = matching_field(&labels, find).map_err(|reason| {
+            let mut report = Report::refused(reason);
+            if reason == Refusal::NoMatch && let Some(want) = find.and_then(|f| f.name.as_deref()) {
+                let mut focused = labels.iter().filter(|field| field.focused);
+                let want = plain(want);
+                if let Some(name) = focused.next().and_then(|field| field.name.as_deref())
+                    && focused.next().is_none()
+                    && !name.trim().is_empty()
+                    && !labels.iter().any(|field| field.name.as_ref().is_some_and(|text| plain(text).contains(&want)))
+                {
+                    report.focused_name = Some(label(name));
+                }
+            }
+            report
+        })?;
+        ready(screen, &guard).map_err(Report::refused)?;
         Ok(Target { window: window.id, title: label(&window.title), role: field.role.clone(), name: label(field.name.as_deref().unwrap_or("")), guard: guard.clone() })
     })();
     if result.is_err() {
@@ -272,7 +289,7 @@ mod tests {
         let chunks = received.recv_timeout(HANG_GUARD).expect("fixture answered each expected socket request");
         fake.join().unwrap();
         std::fs::remove_file(path).unwrap();
-        assert_eq!(report, Report { confirmed: 1, reason: Some(Refusal::FocusChanged) });
+        assert_eq!(report, Report { confirmed: 1, reason: Some(Refusal::FocusChanged), focused_name: None });
         assert_eq!(chunks, ['Ω', 'Ж']);
     }
 }

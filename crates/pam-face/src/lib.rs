@@ -11,10 +11,9 @@
 //!
 //! Module arguments: `bus=ADDRESS` (tests: a private bus).
 
-use std::{
-    ffi::{CStr, CString, c_char, c_int, c_void},
-    time::Duration,
-};
+mod worker;
+
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
 const PAM_SUCCESS: c_int = 0;
 const PAM_AUTH_ERR: c_int = 7;
@@ -23,7 +22,6 @@ const PAM_IGNORE: c_int = 25;
 const PAM_CONV: c_int = 5;
 const PAM_RHOST: c_int = 4;
 const PAM_TEXT_INFO: c_int = 4;
-const LOOK_MS: u32 = 3000;
 
 #[repr(C)]
 struct PamMessage {
@@ -82,27 +80,6 @@ unsafe extern "C" {
     fn libc_free(p: *mut c_void);
 }
 
-/// Ask olo-faced, on a thread (a call that never answers doesn't hold
-/// the login): its answer, or None.
-fn ask(bus: Option<String>, method: &'static str, user: String, timeout: Duration) -> Option<String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let conn = match &bus {
-            Some(a) => zbus::blocking::connection::Builder::address(a.as_str()).and_then(|b| b.build()),
-            None => zbus::blocking::Connection::system(),
-        };
-        let r = conn.ok().and_then(|c| {
-            let reply = match method {
-                "Status" => c.call_method(Some("org.olo.Face1"), "/org/olo/Face1", Some("org.olo.Face1"), "Status", &(user.as_str(),)),
-                _ => c.call_method(Some("org.olo.Face1"), "/org/olo/Face1", Some("org.olo.Face1"), "Verify", &(user.as_str(), LOOK_MS)),
-            };
-            reply.ok().and_then(|m| m.body().deserialize::<String>().ok())
-        });
-        let _ = tx.send(r);
-    });
-    rx.recv_timeout(timeout).ok().flatten()
-}
-
 /// # Safety
 /// PAM calls it with its handle and the module's arguments.
 #[unsafe(no_mangle)]
@@ -131,13 +108,8 @@ pub unsafe extern "C" fn pam_sm_authenticate(pamh: *mut c_void, _flags: c_int, a
         return PAM_AUTHINFO_UNAVAIL;
     }
     let Ok(user) = unsafe { CStr::from_ptr(user) }.to_str().map(str::to_owned) else { return PAM_AUTHINFO_UNAVAIL };
-    // Enrolled, with a camera: else on to the password at once.
-    let Some(status) = ask(bus.clone(), "Status", user.clone(), Duration::from_secs(2)) else { return PAM_AUTHINFO_UNAVAIL };
-    if !status.contains("\"camera\":true") || status.contains("\"enrolled\":0") {
-        return PAM_AUTHINFO_UNAVAIL;
-    }
-    unsafe { say(pamh, "Looking for your face…") };
-    match ask(bus, "Verify", user, Duration::from_millis(LOOK_MS as u64 + 3000)).as_deref() {
+    let Ok(request) = worker::start(bus, user) else { return PAM_AUTHINFO_UNAVAIL };
+    match request.wait(|| unsafe { say(pamh, "Looking for your face…") }).as_deref() {
         Some("match") => PAM_SUCCESS,
         Some("no-match" | "flat") => PAM_AUTH_ERR,
         _ => PAM_AUTHINFO_UNAVAIL,

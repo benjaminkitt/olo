@@ -8,7 +8,7 @@ use crate::{
     events::{
         AgyAuthStatus, AgyLoginSession, ArmadaEvent, BoardEntry, BoardSection, EventKind, InboxItem, JobRecord, MessageEnvelope, PinInfo, PoolAccountInfo, PoolStatus, PresenceEntry,
         ProviderConfigInfo, QueuedNotification, RemoteScreenInfo, SendReceipt, SlotInfo, LockInfo, UserIdentity, UserProfile, VaultFieldPayload, VaultItemDetail, VaultItemSummary,
-        VaultSecretValue, VaultSnapshot,
+        VaultSecretValue, VaultShare, VaultSnapshot,
     },
     state::{AgentView, UsageStats, WaitState},
     types::{AgentManifest, CliKind, Effort, TreeManifest},
@@ -138,6 +138,9 @@ pub struct DaemonStatus {
     /// the time the agent was read at: a client keeps what it was told last.)
     #[serde(default)]
     pub ordered_views: bool,
+    /// The host can preview and apply a harness or model change.
+    #[serde(default)]
+    pub change_harness: bool,
     /// It takes files both ways ([`crate::files`]): a person's put in an agent's folder,
     /// and an agent's to the people of its tree. (None from a daemon older:
     /// the app asks it for neither.)
@@ -852,6 +855,32 @@ pub const PTY_COPY_MOST: usize = 8 << 20;
 /// How long a program's copy is kept for a person's app to take: a minute.
 pub const PTY_COPY_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// An unshared import has its own request method so an older daemon refuses it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VaultPrivateImport {
+    pub tree_id: String,
+    pub title: String,
+    pub category: String,
+    pub url: Option<String>,
+    pub username: Option<String>,
+    pub source_op_ref: Option<String>,
+    pub fields: Vec<VaultFieldPayload>,
+}
+
+impl VaultPrivateImport {
+    pub fn request(self, shared: bool) -> Request {
+        if !shared {
+            return Request::VaultImportPrivate(self);
+        }
+        self.with_share(VaultShare::On)
+    }
+
+    pub fn with_share(self, share: VaultShare) -> Request {
+        let Self { tree_id, title, category, url, username, source_op_ref, fields } = self;
+        Request::VaultImport { tree_id, title, category, url, username, source_op_ref, fields, share }
+    }
+}
+
 /// RPC request frame (`olo-armada` / `oa` → `olo-armadad`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1097,6 +1126,22 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account_mcp: Option<bool>,
     },
+    /// The settings and consequences to review before confirming the change.
+    AgentHarnessPreview {
+        tree_id: String,
+        handle: String,
+        choice: crate::harness_change::HarnessChoice,
+    },
+    /// Apply the preview if it still describes the change. Cross-harness changes start a
+    /// fresh conversation, with the handover as its first message.
+    AgentHarnessChange {
+        tree_id: String,
+        handle: String,
+        choice: crate::harness_change::HarnessChoice,
+        confirmed: crate::harness_change::HarnessPreview,
+        #[serde(default)]
+        restart_now: bool,
+    },
     /// Import an existing harness session into an agent manifest and prepare verified resume.
     SessionImport {
         tree_id: String,
@@ -1116,6 +1161,9 @@ pub enum Request {
         handle: String,
         #[serde(default)]
         conversation_id: Option<String>,
+        /// The selected history row's harness. Older clients send just the ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conversation_cli: Option<CliKind>,
     },
     /// `handle`'s conversations ([`crate::ConversationInfo`]): the one it resumes, those it
     /// left, and those its harness's record says were begun from either. A person's to ask.
@@ -1947,11 +1995,10 @@ pub enum Request {
         login_id: String,
     },
 
-    // --- A project's Vault: what every agent of the project can read and use ---
+    // --- A project's Vault and the items its agents can use ---
     VaultList {
         tree_id: String,
-        /// (An older sender's: the Vault had a lead's view and each agent's. Read, and
-        /// passed over: every agent of the project has the whole of it.)
+        /// Kept for older clients. The daemon identifies the agent by its socket.
         #[serde(default)]
         agent_handle: Option<String>,
         /// Asked by `oa vault list` in a person's shell: what the update that shared the
@@ -1972,11 +2019,24 @@ pub enum Request {
         #[serde(default)]
         source_op_ref: Option<String>,
         fields: Vec<VaultFieldPayload>,
+        #[serde(default)]
+        share: VaultShare,
     },
+    VaultImportPrivate(VaultPrivateImport),
     VaultRemove {
         tree_id: String,
         item_id: String,
     },
+    VaultRemoveMany {
+        tree_id: String,
+        item_ids: Vec<String>,
+    },
+    VaultShare {
+        tree_id: String,
+        item_ids: Vec<String>,
+        share: VaultShare,
+    },
+    VaultActivate,
     /// (An older sender's, from when an item was shared with one agent at a time: answered
     /// in words, `vault_shares_gone`, every new daemon's Vault being every agent's. Its
     /// fields stay, so that it is read, and answered, rather than refused unread.)
@@ -2081,6 +2141,7 @@ impl Request {
     pub fn held_before_answer(&self) -> std::time::Duration {
         match self {
             Request::PinSource { ask: crate::pin_source::SourceAsk::Run, .. } => std::time::Duration::from_secs(crate::pin_source::SOURCE_RUN_HELD_MOST_SECS),
+            Request::AgentHarnessChange { confirmed, .. } if confirmed.changes_harness() => std::time::Duration::from_secs(180),
             _ => std::time::Duration::ZERO,
         }
     }
@@ -2156,6 +2217,7 @@ pub fn wire_of(line: &str) -> u32 {
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ResponseData {
     Ok,
+    HarnessPreview(crate::harness_change::HarnessPreview),
     /// An agent's conversations (`SessionList`).
     Conversations(Vec<crate::ConversationInfo>),
     /// What the hook that reported is to print for its harness (Auto Approve's allowance

@@ -3805,6 +3805,7 @@ mod tests {
     /// Stand-in opener returning paired Unix sockets for live, history, and
     /// export channels, plus scripted one-shot command outputs.
     struct MockOpener {
+        socket_timeout: Duration,
         opens: AtomicUsize,
         history_opens: AtomicUsize,
         export_opens: AtomicUsize,
@@ -3819,6 +3820,7 @@ mod tests {
     impl MockOpener {
         fn empty() -> MockOpener {
             MockOpener {
+                socket_timeout: Duration::from_secs(5),
                 opens: AtomicUsize::new(0),
                 history_opens: AtomicUsize::new(0),
                 export_opens: AtomicUsize::new(0),
@@ -3832,12 +3834,16 @@ mod tests {
         }
 
         fn with_hosts(count: usize) -> (Arc<MockOpener>, Vec<UnixStream>) {
-            let m = Self::empty();
+            Self::with_host_timeout(count, Duration::from_secs(5))
+        }
+
+        fn with_host_timeout(count: usize, socket_timeout: Duration) -> (Arc<MockOpener>, Vec<UnixStream>) {
+            let m = Self { socket_timeout, ..Self::empty() };
             let mut hosts = Vec::new();
             for _ in 0..count {
                 let (c, h) = UnixStream::pair().expect("socketpair");
-                let _ = h.set_read_timeout(Some(Duration::from_secs(5)));
-                let _ = h.set_write_timeout(Some(Duration::from_secs(5)));
+                let _ = h.set_read_timeout(Some(socket_timeout));
+                let _ = h.set_write_timeout(Some(socket_timeout));
                 m.plan.lock().unwrap().push_back(Ok(c));
                 hosts.push(h);
             }
@@ -3893,9 +3899,9 @@ mod tests {
             self.history_opens.load(Ordering::Acquire)
         }
 
-        fn open_sock(sock: UnixStream) -> Result<LiveStream, String> {
-            let _ = sock.set_read_timeout(Some(Duration::from_secs(5)));
-            let _ = sock.set_write_timeout(Some(Duration::from_secs(5)));
+        fn open_sock(&self, sock: UnixStream) -> Result<LiveStream, String> {
+            let _ = sock.set_read_timeout(Some(self.socket_timeout));
+            let _ = sock.set_write_timeout(Some(self.socket_timeout));
             let reader = sock.try_clone().map_err(|e| e.to_string())?;
             let closer = sock.try_clone().map_err(|e| e.to_string())?;
             Ok(LiveStream::with_cancel(reader, sock, move || {
@@ -3916,7 +3922,7 @@ mod tests {
             }
             self.opens.fetch_add(1, Ordering::AcqRel);
             let sock = self.plan.lock().unwrap().pop_front().unwrap_or_else(|| Err("no more mock live streams".into()))?;
-            Self::open_sock(sock)
+            self.open_sock(sock)
         }
 
         fn open_history(&self, _name: &str, cancelled: Arc<AtomicBool>) -> Result<LiveStream, String> {
@@ -3925,7 +3931,7 @@ mod tests {
             }
             self.history_opens.fetch_add(1, Ordering::AcqRel);
             let sock = self.history_plan.lock().unwrap().pop_front().unwrap_or_else(|| Err("no more mock history streams".into()))?;
-            Self::open_sock(sock)
+            self.open_sock(sock)
         }
 
         fn open_export(&self, name: &str, args: &[String], cancelled: Arc<AtomicBool>) -> Result<LiveStream, String> {
@@ -3935,7 +3941,7 @@ mod tests {
             self.export_opens.fetch_add(1, Ordering::AcqRel);
             self.export_args.lock().unwrap().push((name.to_owned(), args.to_vec()));
             let sock = self.export_plan.lock().unwrap().pop_front().unwrap_or_else(|| Err("no more mock export streams".into()))?;
-            Self::open_sock(sock)
+            self.open_sock(sock)
         }
 
         fn run_command(&self, args: &[String], cancelled: Arc<AtomicBool>) -> Result<CommandOutput, String> {
@@ -4280,7 +4286,8 @@ mod tests {
 
     #[test]
     fn drop_closes_both_halves_and_joins_all_threads() {
-        let (opener, mut hosts) = MockOpener::with_hosts(1);
+        const STREAM_HANG_GUARD: Duration = Duration::from_secs(75);
+        let (opener, mut hosts) = MockOpener::with_host_timeout(1, STREAM_HANG_GUARD);
         let mut host = hosts.remove(0);
         let src = StreamScreenSource::new(remote_info("qa"), opener);
         let (ev_tx, ev_rx) = channel();
@@ -4294,29 +4301,36 @@ mod tests {
         let f1 = solid_frame(64, 64, [9, 9, 9, 255]);
         write_server_msg(&mut host, &ServerMsg::Frame { seq: 1, delta: encode_delta(&f1, None, TileEncoding::PackedStream, 1).unwrap().encode_bytes() }).unwrap();
         assert_eq!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Ack { seq: 1 }));
-        let _ = recv_within(&ev_rx, "frame 1");
+        ev_rx.recv_timeout(STREAM_HANG_GUARD).expect("frame 1");
 
         let ctrl = src.active.lock().unwrap().clone().expect("active stream");
         let sid = ctrl.stream_id;
         let os_threads = |id: usize| -> usize {
             let want = [format!("stream-s{id}"), format!("stream-w{id}"), format!("stream-d{id}")];
             std::fs::read_dir("/proc/self/task")
-                .into_iter()
-                .flatten()
+                .expect("list the process's threads")
                 .flatten()
                 .filter(|e| std::fs::read_to_string(e.path().join("comm")).ok().is_some_and(|c| want.iter().any(|w| w == c.trim())))
                 .count()
         };
-        assert_eq!(ctrl.live_threads.load(Ordering::Acquire), 3);
-        assert_eq!(os_threads(sid), 3);
+        // The first scan of /proc can find only two names even with all three
+        // workers live. Check both counts before and after dropping the handle.
+        let wait_for_threads = |expected| {
+            let deadline = Instant::now() + STREAM_HANG_GUARD;
+            loop {
+                let live = ctrl.live_threads.load(Ordering::Acquire);
+                let named = os_threads(sid);
+                if live == expected && named == expected {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "stream {sid} expected {expected} threads, found {live} live and {named} in /proc");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for_threads(3);
 
         drop(handle);
-        wait_threads_zero(&ctrl.live_threads, Duration::from_secs(2));
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while os_threads(sid) != 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(os_threads(sid), 0, "no OS threads may remain after dropping LiveHandle");
+        wait_for_threads(0);
         assert!(src.active.lock().unwrap().is_none());
         assert_eq!(read_client_msg(&mut host).unwrap(), None, "write half must be closed on drop");
         let mut wrote_after = Ok(());
