@@ -109,6 +109,31 @@ Each `if` is written over three lines, as rustfmt lays it out.
 
 Newest first.
 
+### 2026-12-12: the next login after a switch starts the new Olo
+
+The owner switched a laptop to a build with the workspace swipe, logged
+out and back in, and found "the swipe doesn't work" (2026-12-12). GDM
+had started Olo from the booted system. NixOS never restarts the display
+manager on a switch, and GDM reads its session entries once, when it
+starts. The Olo entry named the launcher by its store path, so every
+login started the booted system's Olo until GDM was restarted or the
+computer rebooted.
+
+Now the entry runs `/run/current-system/sw/bin/olo-session-launch`. That
+path always leads to the launcher of the system now current, so the
+next login after a switch starts that system's Olo. A session already
+running keeps its build until it ends. A display manager that started
+before this change still holds the old entry, so it needs one more
+restart (or a reboot) before this takes effect.
+
+- Code: `nix/module.nix` (the launcher is installed in the system's
+  `bin`; the entry's `Exec` and `TryExec` name it there).
+- Tests: `nix/tests/session.nix`, "after a switch, the next login starts
+  the new system's Olo". It switches to a specialisation whose
+  `olo-session` only records that it ran, with GDM still running, and
+  runs the Olo entry GDM holds as alice. It failed before the change.
+- Conflicts: none with upstream, since only fork files changed.
+
 ### 2026-12-12: three fingers swiped sideways change workspaces
 
 The owner asked for a Mac's workspace swipe, with three fingers

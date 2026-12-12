@@ -10,7 +10,7 @@ pkgs.testers.runNixOSTest {
   name = "olo-session";
 
   nodes.machine =
-    { pkgs, ... }:
+    { pkgs, options, ... }:
     {
       imports = [ module ];
 
@@ -51,6 +51,22 @@ pkgs.testers.runNixOSTest {
       # session that can). A test seat lifts that, so the VM's llvmpipe
       # draws the desktop; real hardware never needs it.
       environment.sessionVariables.OLO_TEST_SEAT = "seat0";
+
+      # The system after an update, switched to while GDM keeps running:
+      # the same Olo, but its olo-session only notes that it was started
+      # (and with what OLO_UPGRADE_RELEASES).
+      specialisation.next.configuration.services.olo.package = pkgs.symlinkJoin {
+        name = "olo-next";
+        paths = [ options.services.olo.package.default ];
+        postBuild = ''
+          rm $out/bin/olo-session
+          cat > $out/bin/olo-session <<'EOF'
+          #!${pkgs.runtimeShell}
+          echo "$OLO_UPGRADE_RELEASES" > /tmp/olo-next-started
+          EOF
+          chmod +x $out/bin/olo-session
+        '';
+      };
     };
 
   testScript = ''
@@ -149,6 +165,26 @@ pkgs.testers.runNixOSTest {
         machine.fail("journalctl -b --no-pager | grep -F 'start-up sound: server error'")
 
     machine.screenshot("olo-session")
+
+    with subtest("after a switch, the next login starts the new system's Olo"):
+        # NixOS never restarts the display manager on a switch, and GDM
+        # reads its sessions once, from the directories it started with:
+        # the Olo entry it holds is the booted system's. That entry must
+        # still start the Olo of the system switched to, not the one
+        # booted ("the swipe doesn't work", 2026-12-12: a logout kept
+        # starting the old build until GDM was restarted).
+        gdm = machine.succeed("systemctl show -P MainPID display-manager.service").strip()
+        machine.succeed("/run/current-system/specialisation/next/bin/switch-to-configuration test")
+        assert machine.succeed("systemctl show -P MainPID display-manager.service").strip() == gdm, "the switch restarted GDM"
+        entry = machine.succeed(
+            f"tr '\\0' '\\n' < /proc/{gdm}/environ | sed -n 's/^XDG_DATA_DIRS=//p' | tr : '\\n'"
+            " | while read -r d; do f=$d/wayland-sessions/olo.desktop; [ -f $f ] && echo $f && break; done"
+        ).strip()
+        command = machine.succeed(f"sed -n 's/^Exec=//p' {entry}").strip()
+        print("GDM's Olo entry:", entry, "Exec:", command)
+        # As GDM would: alice's session command, here without a seat.
+        machine.execute(f"timeout 60 su -l alice -c '{command}'")
+        assert machine.succeed("cat /tmp/olo-next-started").strip() == "0"
     machine.succeed("journalctl -b --no-pager | grep -E 'olo-session:|olo-app-server' | tail -80 >&2 || true")
   '';
 }

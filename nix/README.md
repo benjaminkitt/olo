@@ -87,6 +87,14 @@ It sets up what a system install would:
   (`--login-environment`, as `olo-launch` does) and sets
   `OLO_UPGRADE_RELEASES=0`. Upgrades come from the flake, not from
   GitHub, and Olo can't replace programs in the Nix store.
+- The session entry (`olo.desktop`) runs
+  `/run/current-system/sw/bin/olo-session-launch`, not the launcher's
+  store path. A switch never restarts the display manager, and GDM reads
+  its session entries once, when it starts: an entry naming the store
+  kept starting the booted system's Olo after a switch and a logout,
+  until GDM was restarted. Now the next login starts the Olo of the
+  system switched to. A session already running keeps its build until
+  that logout.
 - The portals: NixOS's xdg-desktop-portal reads only
   `NIX_XDG_DESKTOP_PORTAL_DIR`, so the package ships `olo.portal` and
   `olo-secrets.portal` for `xdg.portal.extraPortals`. Each has
@@ -118,9 +126,12 @@ the session's programs, its environment, the polkit socket, the portals,
 the limits, the sound server and the data directories. Then it checks
 that the session is still the seat's active one 20 seconds later: a test
 that only waited for olo-session once passed while GDM had fallen back
-to its greeter. QEMU's VGA has no render node, so the test sets
-`OLO_TEST_SEAT=seat0`, which lets app_server draw in software
-(`crates/app_server/src/udev.rs`).
+to its greeter. Last, it switches to a second system (the
+`specialisation` `next`, whose `olo-session` only notes that it ran)
+with GDM still running, and runs the Olo entry GDM holds as `alice`: it
+must start the second system's Olo. QEMU's VGA has no render node, so
+the test sets `OLO_TEST_SEAT=seat0`, which lets app_server draw in
+software (`crates/app_server/src/udev.rs`).
 
 ## Keeping up with upstream
 

@@ -11,7 +11,10 @@
 #   PATH and variables), as a terminal would, not the display manager's
 #   bare one.
 # - Olo's self-upgrades are off (OLO_UPGRADE_RELEASES=0): this module's
-#   package is what runs; a new Olo comes with the system.
+#   package is what runs; a new Olo comes with the system, and the next
+#   login after a switch starts it (the session entry names the current
+#   system's launcher, so a display manager still running from boot
+#   finds it).
 # - Polkit is on: Olo's agent reaches its helper through polkit's own
 #   socket (/run/polkit/agent-helper.socket), which NixOS's polkit starts.
 # - The portals Olo implements are offered to xdg-desktop-portal through
@@ -35,7 +38,7 @@
 let
   cfg = config.services.olo;
 
-  launcher = pkgs.writeShellScript "olo-session-launch" ''
+  launcher = pkgs.writeShellScriptBin "olo-session-launch" ''
     # Into the person's login environment first, as their terminal would be.
     if [ "$1" != --login-environment ] && [ -x "$SHELL" ]; then
       exec -l "$SHELL" -c "exec $0 --login-environment"
@@ -44,13 +47,20 @@ let
     exec ${cfg.package}/bin/olo-session
   '';
 
+  # The session entry names the launcher in the system that is current,
+  # not in the store: NixOS doesn't restart the display manager on a
+  # switch, and GDM keeps the entries it read when it started. An entry
+  # naming the store would start the booted system's Olo until the
+  # display manager restarted.
+  currentLauncher = "/run/current-system/sw/bin/olo-session-launch";
+
   sessionEntry =
     (pkgs.writeTextDir "share/wayland-sessions/olo.desktop" ''
       [Desktop Entry]
       Name=Olo Desktop
       Comment=A BeOS-inspired Wayland desktop
-      Exec=${launcher}
-      TryExec=${cfg.package}/bin/olo-session
+      Exec=${currentLauncher}
+      TryExec=${currentLauncher}
       Type=Application
       DesktopNames=Olo;GNOME;
     '')
@@ -132,6 +142,7 @@ in
 
         environment.systemPackages = [
           cfg.package
+          launcher
           pkgs.sound-theme-freedesktop
           # Device names (pci.ids), read from share/hwdata.
           pkgs.hwdata
