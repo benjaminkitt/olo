@@ -20068,6 +20068,106 @@ GDM logs the tester in and GNOME's first-run tour is skipped), `boot
 `http://10.0.2.2:8642/`, and `shot`, `type`, `key` and `click` look and
 act. Everything is kept in /var/tmp/olo-installer-check.
 
+## NixOS (flake.nix, nix/)
+
+NixOS has no /usr to install into, so the Installer can't put Olo on it.
+Olo comes as a flake there: `nix/package.nix` builds it from this source
+and `nix/module.nix` is the NixOS module that installs it (benjaminkitt,
+2026-12-11: "make the necessary changes for support, migrate the NixOS
+module to the fork such that it's first class for any NixOS user"). It
+was made for a Framework Desktop (Radeon 8060S) and a Framework Laptop
+(Intel Tiger Lake), each keeping GNOME beside Olo. The flake is for
+x86_64-linux only: `vendor/ghostty-vt` has its library for that and the
+musl targets alone.
+
+```nix
+inputs.olo.url = "github:benjaminkitt/olo";
+# in the system's modules:
+olo.nixosModules.default
+{ services.olo.enable = true; }
+```
+
+That adds "Olo Desktop" to GDM's session list next to GNOME.
+`services.olo.defaultSession = true` makes it the session GDM starts.
+The flake's other outputs are `packages.x86_64-linux.olo`,
+`overlays.default` (`pkgs.olo`), `lib.mkOlo pkgs` and
+`checks.x86_64-linux.{olo,session}`.
+
+**The package.** `cargo build --release --workspace` with the toolchain
+in rust-toolchain.toml, which the flake reads through rust-overlay. The
+files go where `tools/release.sh` puts them: programs in `bin/`, the PAM
+modules in `lib/security/`, drawings, themes, fonts and models in
+`share/olo/`, the system files in `share/olo/system/`. Three things differ
+from a release:
+
+- The helpers Olo copies to other computers are not built: the Token
+  Pool host, olo-armadad, the disk backup host and olo-rex-link
+  (`OLO_*_SKIP=1`). Each is a static musl build that zig makes inside a
+  build script, and a Nix build can't download zig's packages. The
+  features that copy them say they are missing.
+- `OLO_RELEASE_TAG` stays unset. A build of the source is not a release,
+  so Olo never tries to bring other hosts up to it.
+- GitHub's tarballs hold only Git LFS pointers. `nix/lfs.json` lists each
+  LFS file the build reads: its path, the commit that last changed it,
+  and its hash. The package fetches each from `media.githubusercontent.com`
+  at that commit. `tools/nix/lfs-manifest.sh` writes the list, and
+  `--check` says whether it still matches the tree.
+
+The programs find the libraries they open with dlopen (EGL, GL, Vulkan,
+VA-API, Wayland) through their RUNPATH. Mesa's drivers come from the
+system, through /run/opengl-driver. The module builds the package with
+the system's own nixpkgs, so Olo's libraries match the system's drivers.
+`nix/source.nix` names what of the repository the build reads; a new
+`include_str!` of a file outside it fails the build with "couldn't read".
+Today the code embeds `docs/HACKING.md`, `docs/skills/olo-hardware/SKILL.md`
+and the skills in `.claude/skills`.
+
+**The module** (`services.olo`) sets up what a system install would:
+
+- The session's launcher reads the person's login environment
+  (`--login-environment`, as `olo-launch` does) and sets
+  `OLO_UPGRADE_RELEASES=0`. Upgrades come from the flake, not from
+  GitHub, and Olo can't replace programs in the Nix store.
+- The portals: NixOS's xdg-desktop-portal reads only
+  `NIX_XDG_DESKTOP_PORTAL_DIR`, so the package ships `olo.portal` and
+  `olo-secrets.portal` for `xdg.portal.extraPortals`. Each has
+  `UseIn=Olo`, so GNOME never picks them.
+- Polkit: NixOS's helper isn't setuid, but its socket,
+  `polkit-agent-helper.socket`, is on, and `olo_system::polkit` already
+  falls back to it.
+- The udev rules, the `olo-lock` PAM service, and the realtime limits
+  Doctor checks for (`rtprio` 70, `rttime` and `memlock` unlimited, for
+  `@users` by default).
+- Device names (hwdata's pci.ids) and the hunspell dictionaries
+  (`services.olo.dictionaries`) go in the system profile, where Olo finds
+  them through `XDG_DATA_DIRS`. Before this, `gpus::pci_name` and the
+  spelling checker looked only in /usr/share.
+- `/usr/bin/bash` and `/usr/bin/python3` are linked (`fhsPaths`). Terminal
+  falls back to the first, and the scripts Agent Armada and Rex run use
+  the second.
+
+Not offered: Olo's own login screen. `olo-login` starts sessions with
+`PATH=/usr/local/bin:/usr/bin:/bin` (`apps/login/src/worker.rs`), where
+NixOS has no programs.
+
+**Testing.** `nix flake check` builds the package and runs
+`nix/tests/session.nix`, a NixOS VM test. GDM logs a user into the Olo
+session, and the test checks the session's programs, its environment,
+the polkit socket, the portals, the limits and the data directories.
+Then it checks that the session is still the seat's active one 20
+seconds later: a test that only waited for olo-session once passed while
+GDM had fallen back to its greeter. QEMU's VGA has no render node, so the
+test sets `OLO_TEST_SEAT=seat0`, which lets app_server draw in software
+(`crates/app_server/src/udev.rs`). `tools/dev/tsession` works on NixOS
+as well: it looks for Mesa's EGL vendor file in `/run/opengl-driver` too.
+
+**Keeping up with upstream.** `.github/workflows/nix-sync-upstream.yml`
+runs daily in a fork. It merges benmyles/olo's main, writes
+`nix/lfs.json` again, updates rust-overlay so that a new nightly in
+rust-toolchain.toml resolves, evaluates the flake and pushes. On a
+conflict it opens an issue and leaves main as it was. In benmyles/olo it
+does nothing.
+
 ## The Wi-Fi and Bluetooth healer (apps/wifi-heal)
 
 **Bluetooth** (`bluetooth.rs`): a controller that stops answering is

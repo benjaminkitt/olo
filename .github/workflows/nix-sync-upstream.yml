@@ -1,0 +1,96 @@
+name: Merge upstream (benmyles/olo)
+
+# The fork (benjaminkitt/olo) is upstream plus its NixOS support. Every
+# day this merges upstream's main into the fork's, brings the Nix build's
+# list of LFS files (nix/lfs.json) and its Rust toolchain up to date with
+# it, checks that the flake still evaluates, and pushes. A merge that
+# conflicts is not forced: it opens an issue, and the fork stays as it
+# was until someone resolves it.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: nix-sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    # Only in the fork: upstream has nothing to merge from.
+    if: github.repository != 'benmyles/olo'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          # Pointers only: the manifest reads them, and the build fetches
+          # the files it needs itself.
+          lfs: false
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+
+      - name: Merge upstream's main
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/benmyles/olo.git
+          git -c lfs.fetchexclude='*' fetch --no-tags upstream main
+          before=$(git rev-parse HEAD)
+          if ! GIT_LFS_SKIP_SMUDGE=1 git merge --no-edit upstream/main; then
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$(git rev-parse HEAD)" = "$before" ]; then
+            echo "Already up to date with upstream."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bring the LFS manifest and the toolchain up to date
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          tools/nix/lfs-manifest.sh
+          # rust-toolchain.toml may name a newer nightly than the locked
+          # rust-overlay knows.
+          nix flake update rust-overlay
+          git add nix/lfs.json flake.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "nix: follow upstream (LFS manifest, toolchain)"
+          fi
+
+      - name: Check the flake still evaluates
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          nix flake check --no-build --all-systems
+          nix eval .#packages.x86_64-linux.olo.drvPath
+
+      - name: Push
+        if: steps.merge.outputs.changed == 'true'
+        run: git push origin HEAD:main
+
+      - name: Open an issue for a conflict
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Merging upstream conflicts"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            gh issue create --title "$title" --body "Merging benmyles/olo's main into this fork's main conflicts ($(git rev-parse --short upstream/main)). Resolve it locally:
+
+          \`\`\`
+          git fetch upstream && git merge upstream/main
+          tools/nix/lfs-manifest.sh && nix flake update rust-overlay
+          \`\`\`
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
