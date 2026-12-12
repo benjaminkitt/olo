@@ -141,6 +141,13 @@ pkgs.testers.runNixOSTest {
             dump_journal()
             raise
 
+    with subtest("the sound server lets Olo in on a new account"):
+        # alice has no ~/.config/pulse/cookie: nothing that writes one has
+        # run. PipeWire turns away an empty cookie, and the start-up sound
+        # goes with it ("the start-up sound: server error: Invalid").
+        machine.fail("journalctl -b --no-pager | grep -F '(AUTH)'")
+        machine.fail("journalctl -b --no-pager | grep -F 'start-up sound: server error'")
+
     machine.screenshot("olo-session")
     machine.succeed("journalctl -b --no-pager | grep -E 'olo-session:|olo-app-server' | tail -80 >&2 || true")
   '';
