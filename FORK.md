@@ -99,6 +99,8 @@ and the fork's own files).
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | three-finger workspace swipe |
+| `crates/app_server/src/input_handler.rs` | `follow_to_display`, first lines | `// Fork: a program that stops answering is asked about (fork/frozen.rs).` and `crate::fork::frozen::touched(self, surface);` | the force-quit question |
+| `crates/app_server/src/shell/xdg.rs` | `impl XdgShellHandler`, after `xdg_shell_state` | `// Fork: a program answered a ping (fork/frozen.rs).` and `fn client_pong(&mut self, client: …ShellClient) { crate::fork::frozen::pong(&client); }` (upstream's trait default does nothing) | the force-quit question goes away on an answer |
 | `Cargo.toml` | `[workspace.dependencies]`, after `olo-sync = …` | `olo-fork-settings = { path = "crates/fork-settings" }` | the fork's settings |
 | `crates/app_server/Cargo.toml`, `apps/preferences/Cargo.toml` | `[dependencies]`, after `olo-xdg.workspace = true` | `olo-fork-settings.workspace = true` | the fork's settings |
 | `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
@@ -107,7 +109,7 @@ and the fork's own files).
 | `apps/preferences/src/touchpad.rs` | test `every_choice_fits_its_popup` | `10 + crate::fork::touchpad_menus().len()` for upstream's `10` | the test counts the fork's pop-up too |
 | `apps/preferences/src/keyboard.rs` | `ui`, the `match st.tab`, before `_ => power_button(ui),` | `4 => crate::fork::app_shortcuts(ui, server),` | Keyboard ▸ Apps |
 | `apps/preferences/src/keyboard.rs` | `ui`, the `tabs` array | `crate::fork::APPS_TAB` after `"Power Button"` | Keyboard ▸ Apps |
-| `Cargo.lock` | the `olo-fork-launch` package | its `[[package]]` (9 lines) | the launcher; regenerate with `cargo metadata` after taking upstream's |
+| `Cargo.lock` | the `olo-fork-launch` and `olo-fork-frozen` packages | their `[[package]]`s (9 lines each) | the launcher; regenerate with `cargo metadata` after taking upstream's |
 | `apps/palette/src/main.rs` | the `mod` list, after `mod window_menu;` | `// The fork's own (FORK.md).` and `mod fork;` | the All scope |
 | `apps/palette/src/main.rs` | `enum Scope`, after `Apps,` | `/// Everything at once, at first (the fork's: \`fork.rs\`).` and `All,` | the All scope |
 | `apps/palette/src/main.rs` | `impl Scope`: `next`, `hint`, `name`, `has` | an `All` arm in each (`next`: `Apps => All`, `All => Olo`; `hint`/`name`: `fork::HINT`/`fork::NAME`; `has`: `true`) | Ctrl goes round four |
@@ -130,11 +132,13 @@ Each `if` is written over three lines, as rustfmt lays it out.
 - `crates/app_server/src/fork/` (`mod.rs`, `settings.rs`,
   `workspace_swipe.rs`, `shortcuts_inhibit.rs`,
   `shortcuts_inhibit_tests.rs`, `app_shortcuts.rs`,
-  `app_shortcuts_tests.rs`, `test_client.rs`: a Wayland client for the
-  fork's tests)
+  `app_shortcuts_tests.rs`, `frozen.rs`, `frozen_tests.rs`,
+  `test_client.rs`: a Wayland client for the fork's tests)
 - `apps/fork-launch/` (`olo-fork-launch APP`: starts an app by its
   desktop entry for app_server, which can't wait on the activation
   token itself; a workspace member through upstream's `apps/*` glob)
+- `apps/fork-frozen/` (`olo-fork-frozen PID NAME`: the Not Responding
+  question; a workspace member through upstream's `apps/*` glob)
 - `crates/fork-settings/` (the fork's settings file,
   `~/.config/olo/fork.json`; a workspace member through upstream's
   `crates/*` glob, a dependency through the lines in the table above)
@@ -144,6 +148,34 @@ Each `if` is written over three lines, as rustfmt lays it out.
 ## Change log
 
 Newest first.
+
+### 2026-12-12: an app that stops answering can be forced to quit
+
+The owner (2026-12-12): "a force-quit dialog for frozen apps".
+
+A key or click handed to an app pings it (xdg_wm_base.ping). If it
+hasn't answered in 5 s, `olo-fork-frozen` puts up a Not Responding alert
+naming it, with Force Quit and Wait. Force Quit sends SIGTERM, then
+SIGKILL after 3 s. Wait leaves it; the next key or click starts the 5 s
+again. An answer, however late, takes the alert away. Only input pings,
+so nothing runs at rest; while an alert is up, a 1 s timer reaps it once
+answered and forgets apps whose windows are gone.
+
+- Code: `crates/app_server/src/fork/frozen.rs` (`touched`, `pong`,
+  `sweep_askers`), its hooks in `follow_to_display` and `client_pong`
+  (table above), `apps/fork-frozen/`; `test_client.rs` gained a deaf
+  client that holds its pings.
+- Tests: `fork::frozen::tests::a_frozen_window_typed_into_is_asked_about`
+  (fails with the hook taken out),
+  `a_window_that_answers_is_never_asked_about`,
+  `a_late_answer_takes_the_question_away`. Headless (tsession):
+  DeskCalc stopped (SIGSTOP) and clicked was asked about after 5 s;
+  Force Quit ended it and the alert's process was reaped; Wait left it
+  stopped, and the next click asked again; resumed (SIGCONT), the alert
+  went away.
+- Conflicts: if upstream starts answering `client_pong` itself, call
+  `fork::frozen::pong` from its body. If upstream adds its own
+  not-responding handling, drop this.
 
 ### 2026-12-12: the Nix build keeps its dependencies between commits
 

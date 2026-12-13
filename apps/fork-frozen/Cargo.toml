@@ -1,0 +1,15 @@
+[package]
+name = "olo-fork-frozen"
+description = "The fork's (FORK.md): asks whether to wait for an app that stopped answering or force it to quit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "olo-fork-frozen"
+path = "src/main.rs"
+
+[dependencies]
+olo-crash.workspace = true
+olo-kit.workspace = true
+libc = "0.2"

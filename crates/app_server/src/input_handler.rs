@@ -856,6 +856,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// A key or a button press handed to `surface`'s program is followed
     /// to the display (`felt`): `time` is the device's stamp on it.
     fn follow_to_display(&mut self, what: crate::felt::What, surface: &crate::focus::WlSurface, time: InputTime) {
+        // Fork: a program that stops answering is asked about (fork/frozen.rs).
+        crate::fork::frozen::touched(self, surface);
         let now = std::time::Instant::now();
         if !self.felt.would_follow(now) {
             return;

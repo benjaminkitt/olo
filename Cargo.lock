@@ -8055,6 +8055,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-fork-frozen"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "olo-crash",
+ "olo-kit",
+]
+
+[[package]]
 name = "olo-fork-launch"
 version = "0.1.0"
 dependencies = [

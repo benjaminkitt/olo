@@ -40,6 +40,11 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         &mut self.xdg_shell_state
     }
 
+    // Fork: a program answered a ping (fork/frozen.rs).
+    fn client_pong(&mut self, client: smithay::wayland::shell::xdg::ShellClient) {
+        crate::fork::frozen::pong(&client);
+    }
+
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let t = std::time::Instant::now();
         // Do not send a configure here, the initial configure

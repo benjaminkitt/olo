@@ -35,6 +35,10 @@ pub struct Client {
     /// (evdev code, pressed) as the window received them.
     pub keys: Vec<(u32, bool)>,
     pub synced: usize,
+    /// A frozen program: pings are held, not answered (`answer`).
+    pub deaf: bool,
+    /// Pings held while deaf.
+    pub pings: Vec<u32>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -88,9 +92,25 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
 }
 
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
-    fn event(_: &mut Self, shell: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(c: &mut Self, shell: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let xdg_wm_base::Event::Ping { serial } = event {
-            shell.pong(serial);
+            if c.deaf {
+                c.pings.push(serial);
+            } else {
+                shell.pong(serial);
+            }
+        }
+    }
+}
+
+impl Client {
+    /// A deaf program comes back: it answers the pings it held.
+    pub fn answer(&mut self) {
+        self.deaf = false;
+        if let Some(shell) = &self.shell {
+            for serial in self.pings.drain(..) {
+                shell.pong(serial);
+            }
         }
     }
 }
