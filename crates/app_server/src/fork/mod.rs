@@ -4,6 +4,7 @@
 //! code, is in FORK.md at the repository's root.
 
 pub mod app_shortcuts;
+pub mod dismiss;
 pub mod frozen;
 pub mod lock_display;
 pub mod settings;

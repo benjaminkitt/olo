@@ -102,6 +102,7 @@ and the fork's own files).
 | `crates/app_server/src/input_handler.rs` | `follow_to_display`, first lines | `// Fork: a program that stops answering is asked about (fork/frozen.rs).` and `crate::fork::frozen::touched(self, surface);` | the force-quit question |
 | `crates/app_server/src/shell/xdg.rs` | `impl XdgShellHandler`, after `xdg_shell_state` | `// Fork: a program answered a ping (fork/frozen.rs).` and `fn client_pong(&mut self, client: …ShellClient) { crate::fork::frozen::pong(&client); }` (upstream's trait default does nothing) | the force-quit question goes away on an answer |
 | `crates/app_server/src/power.rs` | `power_tick`, after `let display_off = if self.lock.locked() { 1 } else { display_off };` | `// Fork: Never keeps the displays on while locked (fork/lock_display.rs).` and `let display_off = crate::fork::lock_display::display_off(settings.idle_minutes(p.policy.on_battery).0, display_off);` | Moonlight finds a display while the session is locked |
+| `crates/app_server/src/desktop.rs` | `switch_workspace_on`, after `self.overview_interrupted();` | `// Fork: the palette closes for a workspace change (fork/dismiss.rs).` and `crate::fork::dismiss::workspace_changing(output);` | the palette lets go of the keyboard when its workspace goes |
 | `Cargo.toml` | `[workspace.dependencies]`, after `olo-sync = …` | `olo-fork-settings = { path = "crates/fork-settings" }` | the fork's settings |
 | `crates/app_server/Cargo.toml`, `apps/preferences/Cargo.toml` | `[dependencies]`, after `olo-xdg.workspace = true` | `olo-fork-settings.workspace = true` | the fork's settings |
 | `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
@@ -135,7 +136,8 @@ Each `if` is written over three lines, as rustfmt lays it out.
   `workspace_swipe.rs`, `shortcuts_inhibit.rs`,
   `shortcuts_inhibit_tests.rs`, `app_shortcuts.rs`,
   `app_shortcuts_tests.rs`, `frozen.rs`, `frozen_tests.rs`,
-  `lock_display.rs`, `lock_display_tests.rs`, `test_client.rs`: a Wayland client for the fork's tests)
+  `lock_display.rs`, `lock_display_tests.rs`, `dismiss.rs`,
+  `dismiss_tests.rs`, `test_client.rs`: a Wayland client for the fork's tests)
 - `apps/fork-launch/` (`olo-fork-launch APP`: starts an app by its
   desktop entry for app_server, which can't wait on the activation
   token itself; a workspace member through upstream's `apps/*` glob)
@@ -150,6 +152,27 @@ Each `if` is written over three lines, as rustfmt lays it out.
 ## Change log
 
 Newest first.
+
+### 2026-12-13: a workspace change closes the palette
+
+The owner (2026-12-12): "If the palette is in focus, then I swipe to
+switch to a workspace that has Artemis fullscreen, the keyboard is still
+completely captured by the palette. I can hit Esc and it resolves, but it
+would be ideal if the palette automatically is dismissed if it is no
+longer visible."
+
+The palette, its Keyboard Shortcuts sheet and a window's menu sit on an
+overlay that takes every key. When the display they're on changes
+workspace (a swipe, a shortcut, the Workspaces menu), app_server now asks
+them to close, as Esc would.
+
+- Code: `crates/app_server/src/fork/dismiss.rs` (`closes`,
+  `workspace_changing`), its hook in `switch_workspace_on` (table above).
+- Tests: `fork::dismiss::tests::only_the_palettes_overlays_close`; by
+  hand in a headless session: palette open, `switch_workspace` over IPC,
+  `layer_clients` empty after, and Super+Space opens it again.
+- Conflicts: if upstream closes its overlays on a workspace change
+  itself, drop this.
 
 ### 2026-12-13: All lists Olo's apps and panels, then other apps, then files
 

@@ -1761,6 +1761,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         }
         self.overview_interrupted();
+        // Fork: the palette closes for a workspace change (fork/dismiss.rs).
+        crate::fork::dismiss::workspace_changing(output);
         // Park everything on it, bottom-most first to keep stacking order
         // (not picture in picture: it is on each workspace).
         // (Nor a window on all workspaces: it stays, on the one coming.)
