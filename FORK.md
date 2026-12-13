@@ -101,6 +101,7 @@ and the fork's own files).
 | `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `follow_to_display`, first lines | `// Fork: a program that stops answering is asked about (fork/frozen.rs).` and `crate::fork::frozen::touched(self, surface);` | the force-quit question |
 | `crates/app_server/src/shell/xdg.rs` | `impl XdgShellHandler`, after `xdg_shell_state` | `// Fork: a program answered a ping (fork/frozen.rs).` and `fn client_pong(&mut self, client: …ShellClient) { crate::fork::frozen::pong(&client); }` (upstream's trait default does nothing) | the force-quit question goes away on an answer |
+| `crates/app_server/src/power.rs` | `power_tick`, after `let display_off = if self.lock.locked() { 1 } else { display_off };` | `// Fork: Never keeps the displays on while locked (fork/lock_display.rs).` and `let display_off = crate::fork::lock_display::display_off(settings.idle_minutes(p.policy.on_battery).0, display_off);` | Moonlight finds a display while the session is locked |
 | `Cargo.toml` | `[workspace.dependencies]`, after `olo-sync = …` | `olo-fork-settings = { path = "crates/fork-settings" }` | the fork's settings |
 | `crates/app_server/Cargo.toml`, `apps/preferences/Cargo.toml` | `[dependencies]`, after `olo-xdg.workspace = true` | `olo-fork-settings.workspace = true` | the fork's settings |
 | `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
@@ -133,7 +134,7 @@ Each `if` is written over three lines, as rustfmt lays it out.
   `workspace_swipe.rs`, `shortcuts_inhibit.rs`,
   `shortcuts_inhibit_tests.rs`, `app_shortcuts.rs`,
   `app_shortcuts_tests.rs`, `frozen.rs`, `frozen_tests.rs`,
-  `test_client.rs`: a Wayland client for the fork's tests)
+  `lock_display.rs`, `lock_display_tests.rs`, `test_client.rs`: a Wayland client for the fork's tests)
 - `apps/fork-launch/` (`olo-fork-launch APP`: starts an app by its
   desktop entry for app_server, which can't wait on the activation
   token itself; a workspace member through upstream's `apps/*` glob)
@@ -148,6 +149,25 @@ Each `if` is written over three lines, as rustfmt lays it out.
 ## Change log
 
 Newest first.
+
+### 2026-12-12: Display off set to Never keeps the displays on while locked
+
+The owner (2026-12-12): "Make Olo keep the display on while locked".
+
+Upstream turns the displays off a minute into the lock screen, whatever
+Display off says. Apollo, the host Moonlight streams from, captures the
+display itself, so a locked computer with its displays off can't be
+streamed ("failed to initialize video capture/encoding"). With Display
+off at Never for the power source in use, the lock screen now leaves the
+displays on too. Any other setting keeps upstream's minute.
+
+- Code: `crates/app_server/src/fork/lock_display.rs` (`display_off`),
+  its hook in `power_tick` (table above).
+- Tests: `fork::lock_display::tests::never_keeps_the_displays_on_while_locked`,
+  `any_other_setting_keeps_the_lock_screens_minute` (the rule only; the
+  idle clock is private to power.rs, so no test drives `power_tick`).
+- Conflicts: if upstream changes its lock-screen minute or honours Never
+  there itself, drop this.
 
 ### 2026-12-12: an app that stops answering can be forced to quit
 

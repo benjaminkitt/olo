@@ -891,6 +891,8 @@ impl<B: Backend> AnvilState<B> {
         // On the lock screen nobody is working: displays go off after a minute.
         let (display_off, sleep) = settings.idle_minutes(p.policy.on_battery);
         let display_off = if self.lock.locked() { 1 } else { display_off };
+        // Fork: Never keeps the displays on while locked (fork/lock_display.rs).
+        let display_off = crate::fork::lock_display::display_off(settings.idle_minutes(p.policy.on_battery).0, display_off);
         let saver_dim = dims_at_rest && !awake && !p.dimmed && !p.display_asleep && !p.panel_off && idle >= Duration::from_secs(30);
         if saver_dim {
             p.dimmed_at_rest = true;
