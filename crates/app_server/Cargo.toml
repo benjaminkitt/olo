@@ -47,6 +47,7 @@ serde_json.workspace = true
 olo-protocol.workspace = true
 olo-theme.workspace = true
 olo-xdg.workspace = true
+olo-fork-settings.workspace = true
 tiny-skia = "0.12"
 cosmic-text = "0.19"
 olo-images.workspace = true

@@ -290,6 +290,7 @@ dependencies = [
  "olo-boot-gpu",
  "olo-color",
  "olo-crash",
+ "olo-fork-settings",
  "olo-hvif",
  "olo-images",
  "olo-interface",
@@ -8054,6 +8055,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-fork-settings"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "olo-fuzz"
 version = "0.1.0"
 dependencies = [
@@ -8752,6 +8762,7 @@ dependencies = [
  "olo-diskbackup-ui",
  "olo-fastmail",
  "olo-fido",
+ "olo-fork-settings",
  "olo-google",
  "olo-keychain",
  "olo-kit",

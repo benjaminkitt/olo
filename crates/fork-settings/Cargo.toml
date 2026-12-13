@@ -1,0 +1,13 @@
+[package]
+name = "olo-fork-settings"
+description = "The fork's own settings (FORK.md): kept apart from app_server.json so upstream's Settings never change shape"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

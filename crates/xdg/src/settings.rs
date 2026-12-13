@@ -335,6 +335,7 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "touchpad", tab: "Gestures", group: "Scrolling", name: "Pinch to zoom", role: "CheckBox" },
     Setting { panel: "touchpad", tab: "Gestures", group: "Clicking and Dragging", name: "Two fingers", role: "ComboBox" },
     Setting { panel: "touchpad", tab: "Gestures", group: "Clicking and Dragging", name: "Drag with", role: "ComboBox" },
+    Setting { panel: "touchpad", tab: "Gestures", group: "Clicking and Dragging", name: "Workspace swipe", role: "ComboBox" },
     Setting { panel: "touchpad", tab: "Gestures", group: "Clicking and Dragging", name: "After tap and drag", role: "ComboBox" },
     Setting { panel: "touchpad", tab: "Gestures", group: "Clicking and Dragging", name: "Acceleration", role: "ComboBox" },
     Setting { panel: "touchpad", tab: "Mouse", group: "This Mouse", name: "Settings", role: "ComboBox" },

@@ -98,6 +98,12 @@ and the fork's own files).
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | three-finger workspace swipe |
+| `Cargo.toml` | `[workspace.dependencies]`, after `olo-sync = …` | `olo-fork-settings = { path = "crates/fork-settings" }` | the fork's settings |
+| `crates/app_server/Cargo.toml`, `apps/preferences/Cargo.toml` | `[dependencies]`, after `olo-xdg.workspace = true` | `olo-fork-settings.workspace = true` | the fork's settings |
+| `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
+| `apps/preferences/src/touchpad.rs` | `gestures`, after the `ui.choose("three-finger-drag", …)` line | `// Fork: the workspace swipe's fingers (fork.rs).` and `crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);` | Workspace swipe: pop-up |
+| `apps/preferences/src/touchpad.rs` | `menus`, after the `vec![ … ]` | `.into_iter().chain(crate::fork::touchpad_menus()).collect()` | the window's width allows for it |
+| `crates/xdg/src/settings.rs` | generated: the `touchpad` `Gestures` rows | `Setting { … name: "Workspace swipe", role: "ComboBox" }` | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
 
 Each `if` is written over three lines, as rustfmt lays it out.
 
@@ -108,14 +114,47 @@ Each `if` is written over three lines, as rustfmt lays it out.
   the LFS manifest, and nix/README.md, which says how they work)
 - `tools/nix/lfs-manifest.sh`
 - `.github/workflows/nix-sync-upstream.yml`
-- `crates/app_server/src/fork/` (`mod.rs`, `workspace_swipe.rs`,
-  `shortcuts_inhibit.rs`, `shortcuts_inhibit_tests.rs`)
-- `crates/fork-settings/` (the fork's settings file; a workspace member
-  through upstream's `crates/*` glob, so no upstream manifest changes)
+- `crates/app_server/src/fork/` (`mod.rs`, `settings.rs`,
+  `workspace_swipe.rs`, `shortcuts_inhibit.rs`,
+  `shortcuts_inhibit_tests.rs`)
+- `crates/fork-settings/` (the fork's settings file,
+  `~/.config/olo/fork.json`; a workspace member through upstream's
+  `crates/*` glob, a dependency through the lines in the table above)
+- `apps/preferences/src/fork.rs` (the fork's settings in Preferences)
 
 ## Change log
 
 Newest first.
+
+### 2026-12-12: choose the workspace swipe's fingers in Preferences
+
+The owner (2026-12-12): settings added to Olo "should be accessible in
+the UI, not nix config. That should include the workspace change
+gesture, allowing you to pick which gesture you want to trigger it."
+
+Preferences ▸ Touchpad & Mouse ▸ Gestures ▸ Clicking and Dragging has
+a Workspace swipe: pop-up: Off, Three fingers (the default), Four
+fingers. It writes `workspace_swipe` in `~/.config/olo/fork.json`
+(`crates/fork-settings`), which app_server reads again when the file
+changes, at the next swipe: no message between them, nothing added to
+upstream's `Settings` or protocol. When Drag with: uses the same
+fingers a note says those swipes drag instead (libinput takes them).
+Not in upstream's undo, Reset or Defaults, which only know `Settings`.
+
+- Code: `crates/fork-settings/`, `crates/app_server/src/fork/settings.rs`,
+  `crates/app_server/src/fork/workspace_swipe.rs` (`fingers()`),
+  `apps/preferences/src/fork.rs`; hooks in the table above.
+- Tests: `cargo test -p olo-fork-settings` (load, save, odd values);
+  `fork::workspace_swipe::tests::four_fingers_when_chosen_and_three_go_to_the_window`,
+  `off_leaves_every_swipe_to_the_window`; Preferences
+  `fork::tests::only_the_same_fingers_clash`; `cargo ui-lint` passes
+  with the regenerated settings index. Looked at headless (tsession) in
+  light and dark at 1×, 1.5× and 2×: lined up with the box's other
+  pop-ups; choosing Four fingers wrote `"workspace_swipe": 4`; the
+  note showed with Drag with: Four fingers.
+- Conflicts: if upstream changes Gestures' box, keep the pop-up after
+  Drag with:. If upstream adds its own workspace swipe, drop this and
+  the swipe module.
 
 ### 2026-12-12: a window that asks for every key gets ⌘Space
 

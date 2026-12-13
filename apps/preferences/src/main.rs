@@ -30,6 +30,8 @@ mod deskbar;
 mod display;
 mod face_unlock;
 mod fastmail;
+// The fork's own (FORK.md).
+mod fork;
 mod form;
 mod google;
 mod integrations;

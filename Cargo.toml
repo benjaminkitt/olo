@@ -26,6 +26,7 @@ olo-agent-screen = { path = "crates/agent-screen" }
 olo-agent-context = { path = "crates/agent-context" }
 olo-color = { path = "crates/color" }
 olo-sync = { path = "crates/sync" }
+olo-fork-settings = { path = "crates/fork-settings" }
 olo-watch = { path = "crates/watch" }
 olo-files = { path = "crates/files" }
 olo-find = { path = "crates/find" }
