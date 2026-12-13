@@ -103,6 +103,14 @@ and the fork's own files).
 | `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
 | `apps/preferences/src/touchpad.rs` | `gestures`, after the `ui.choose("three-finger-drag", …)` line | `// Fork: the workspace swipe's fingers (fork.rs).` and `crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);` | Workspace swipe: pop-up |
 | `apps/preferences/src/touchpad.rs` | `menus`, after the `vec![ … ]` | `.into_iter().chain(crate::fork::touchpad_menus()).collect()` | the window's width allows for it |
+| `apps/palette/src/main.rs` | the `mod` list, after `mod window_menu;` | `// The fork's own (FORK.md).` and `mod fork;` | the All scope |
+| `apps/palette/src/main.rs` | `enum Scope`, after `Apps,` | `/// Everything at once, at first (the fork's: \`fork.rs\`).` and `All,` | the All scope |
+| `apps/palette/src/main.rs` | `impl Scope`: `next`, `hint`, `name`, `has` | an `All` arm in each (`next`: `Apps => All`, `All => Olo`; `hint`/`name`: `fork::HINT`/`fork::NAME`; `has`: `true`) | Ctrl goes round four |
+| `apps/palette/src/main.rs` | `Palette::new` (the query's `.hint(…)` and `scope:`), `show_question` (`set_hint`) | `Scope::All` for upstream's `Scope::Olo` | it opens on All |
+| `apps/palette/src/main.rs` | `refresh`: the slash-command `if`, the empty query's `Scope::Olo =>` arm, the web row's `if` | `matches!(self.scope, Scope::Olo \| Scope::All)` / `Scope::Olo \| Scope::All =>` for upstream's Olo-only tests | All acts as Olo's with nothing typed |
+| `apps/palette/src/main.rs` | `refresh`, the typed query's `match self.scope`, after the `Scope::Apps =>` arm | `Scope::All => sources::ranked_with(&words, fork::everything(…), by_model),` | All ranks Olo's, other apps and files together |
+| `apps/palette/src/main.rs` | `query_changed` and `next_scope`, the files worker's `if` | `fork::searches_files(…)` for upstream's `== Scope::Files` | files looked for in All too |
+| `apps/palette/src/main.rs` | test `ctrl_goes_round_olo_files_and_other_apps` | `Scope::All`/`"All"` where upstream's round came back to Olo | the round has four |
 | `crates/xdg/src/settings.rs` | generated: the `touchpad` `Gestures` rows | `Setting { … name: "Workspace swipe", role: "ComboBox" }` | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
 
 Each `if` is written over three lines, as rustfmt lays it out.
@@ -121,10 +129,40 @@ Each `if` is written over three lines, as rustfmt lays it out.
   `~/.config/olo/fork.json`; a workspace member through upstream's
   `crates/*` glob, a dependency through the lines in the table above)
 - `apps/preferences/src/fork.rs` (the fork's settings in Preferences)
+- `apps/palette/src/fork.rs` (the palette's All scope)
 
 ## Change log
 
 Newest first.
+
+### 2026-12-12: the palette opens on "All"
+
+The owner (2026-12-12): "Keep scopes, but add an additional "All" scope
+that is the default, and Ctrl then cycles through the existing 3 plus
+All. All should search Olo, other apps and files."
+
+⌘Space now opens on All ("Search Olo, apps and files"); a tap of Ctrl
+goes All, Olo, Files, Other Apps, All. Typed, All ranks Olo's apps,
+commands, windows and settings, other programs' apps, the front app's
+menus, Passwords' items, events and files under home in one list, by
+the same ranking model, with the sum, a typed path and the web row as
+in Olo's. With nothing typed it shows what Olo's does (lately chosen).
+Slash commands work in All as in Olo's.
+
+- Code: `apps/palette/src/fork.rs` (`HINT`, `NAME`, `searches_files`,
+  `everything`); the `All` variant and its arms in `main.rs` (table
+  above).
+- Tests: `fork::tests::all_comes_first_and_ctrl_goes_round_the_four`,
+  `fork::tests::all_finds_olos_other_apps_and_files`; upstream's
+  `ctrl_goes_round_olo_files_and_other_apps` updated for the fourth.
+  `cargo test -p olo-palette`: 32 pass. Looked at headless (tsession):
+  "terminal" lists Terminal, Xfce Terminal, XTerm, kitty, Ghostty and
+  Preferences' Terminal panel together; "terminal notes" finds
+  ~/Documents/terminal-notes.txt with Preferences' rows and the web.
+- Conflicts: upstream's scope code is spread through `refresh`; when it
+  changes, keep each listed line's `All` beside upstream's new code.
+  If upstream adds a scope, put it in the round before `All`. If
+  upstream adds its own everything-scope, drop this.
 
 ### 2026-12-12: choose the workspace swipe's fingers in Preferences
 

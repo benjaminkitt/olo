@@ -31,6 +31,8 @@ mod rank;
 mod sheet;
 mod sources;
 mod window_menu;
+// The fork's own (FORK.md).
+mod fork;
 
 use std::{
     cell::RefCell,
@@ -460,7 +462,7 @@ fn snapped_centred(scale: f32, center: Point<Pixels>, w: f32, h: f32) -> Bounds<
 
 impl Palette {
     fn new(shared: Shared, front: Option<WindowInfo>, context: Vec<Item>, cx: &mut Cx<Self>) -> Palette {
-        let query = text_field(cx, |f| f.name("Search").font_size(QUERY_SIZE).hint(Scope::Olo.hint()));
+        let query = text_field(cx, |f| f.name("Search").font_size(QUERY_SIZE).hint(Scope::All.hint()));
         query.focus(cx);
         cx.subscribe(&query, |p: &mut Palette, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Entered => {
@@ -490,7 +492,7 @@ impl Palette {
             selected: 0,
             top: 0,
             command: false,
-            scope: Scope::Olo,
+            scope: Scope::All,
             ctrl_tap: false,
             ctrl_free: false,
             context,
@@ -538,7 +540,7 @@ impl Palette {
     fn refresh(&mut self) {
         let query = self.query_text.clone();
         // A slash command: its own results alone (Olo's).
-        if self.scope == Scope::Olo
+        if matches!(self.scope, Scope::Olo | Scope::All)
             && let Some(items) = slash(&query)
         {
             self.features = vec![None; items.len()];
@@ -558,7 +560,7 @@ impl Palette {
             scored = match scope {
                 // Nothing typed: what was chosen lately, the path in the
                 // clipboard first (likeliest wanted).
-                Scope::Olo => {
+                Scope::Olo | Scope::All => {
                     let mut recent: Vec<(i32, Item)> = boosted.into_iter().filter(|(b, _)| *b > 0).collect();
                     recent.sort_by_key(|r| std::cmp::Reverse(r.0));
                     self.copied.iter().map(|i| (0, i.clone())).chain(recent).take(ROWS).collect()
@@ -613,12 +615,13 @@ impl Palette {
                     sources::ranked_with(&words, all, by_model)
                 }
                 Scope::Apps => sources::ranked_with(&words, self.fixed.iter().filter(|i| Scope::Apps.has(i)), by_model),
+                Scope::All => sources::ranked_with(&words, fork::everything(&self.fixed, &self.context, [&self.menus, &self.passwords, &self.events, &self.files], &self.copied), by_model),
             };
             for (s, item, n) in found {
                 scored.push((s, item));
                 features.push(rows.get(n).copied());
             }
-            if self.scope == Scope::Olo {
+            if matches!(self.scope, Scope::Olo | Scope::All) {
                 let q = query.trim().to_owned();
                 scored.push((i32::MIN, Item::new(Kind::Web, format!("Search the web for “{q}”"), Action::Search(q)).icon("browser").subtitle("Web browser")));
                 features.push(None);
@@ -644,7 +647,7 @@ impl Palette {
         self.top = 0;
         // Files are searched only while they're what's shown (a tap of
         // Ctrl); the rest is found here, as typed.
-        if self.scope == Scope::Files {
+        if fork::searches_files(self.scope) {
             let _ = self.shared.workers.files.send((self.asked, rank::words(&self.query_text)));
         }
         let _ = self.shared.workers.passwords.send((self.asked, self.query_text.clone()));
@@ -665,7 +668,7 @@ impl Palette {
         let scope = self.scope;
         // To files: what's typed, looked for now (not while the others
         // were shown); their answer keeps to this query's number.
-        if scope == Scope::Files {
+        if fork::searches_files(scope) {
             self.files.clear();
             let _ = self.shared.workers.files.send((self.asked, rank::words(&self.query_text)));
         }
@@ -862,7 +865,7 @@ impl Palette {
         let shown = text.clone();
         self.query.update(cx, |f, cx| {
             f.set_text(shown, cx);
-            f.set_hint(Scope::Olo.hint(), cx);
+            f.set_hint(Scope::All.hint(), cx);
         });
         self.query_text = text;
     }
@@ -1275,6 +1278,8 @@ enum Scope {
     /// Other programs' apps, by their desktop entries (GNOME's, Chrome's
     /// web apps, a game).
     Apps,
+    /// Everything at once, at first (the fork's: `fork.rs`).
+    All,
 }
 
 impl Scope {
@@ -1282,7 +1287,8 @@ impl Scope {
         match self {
             Scope::Olo => Scope::Files,
             Scope::Files => Scope::Apps,
-            Scope::Apps => Scope::Olo,
+            Scope::Apps => Scope::All,
+            Scope::All => Scope::Olo,
         }
     }
 
@@ -1293,6 +1299,7 @@ impl Scope {
             Scope::Olo => "Search Olo’s apps, commands and shortcuts",
             Scope::Files => "Search files and folders",
             Scope::Apps => "Search other apps",
+            Scope::All => fork::HINT,
         }
     }
 
@@ -1302,6 +1309,7 @@ impl Scope {
             Scope::Olo => "Olo",
             Scope::Files => "Files",
             Scope::Apps => "Other Apps",
+            Scope::All => fork::NAME,
         }
     }
 
@@ -1312,6 +1320,7 @@ impl Scope {
             Scope::Olo => !sources::other_app(item),
             Scope::Files => item.kind == Kind::File,
             Scope::Apps => sources::other_app(item),
+            Scope::All => true,
         }
     }
 }
@@ -1387,7 +1396,7 @@ mod tests {
     /// programs' apps (by their desktop entries).
     #[test]
     fn ctrl_goes_round_olo_files_and_other_apps() {
-        assert_eq!([Scope::Olo.next(), Scope::Olo.next().next(), Scope::Olo.next().next().next()], [Scope::Files, Scope::Apps, Scope::Olo]);
+        assert_eq!([Scope::Olo.next(), Scope::Olo.next().next(), Scope::Olo.next().next().next()], [Scope::Files, Scope::Apps, Scope::All]);
         let terminal = Item::new(Kind::Application, "Terminal", Action::Spawn(vec!["olo-terminal".into()]));
         let gimp = Item::new(Kind::Application, "GNU Image Manipulation Program", Action::Launch("gimp-3.0 %U".into(), Default::default()));
         let setting = Item::new(Kind::Setting, "Pinch to zoom", Action::Spawn(vec!["olo-preferences".into()]));
@@ -1397,6 +1406,6 @@ mod tests {
         }
         assert!(Scope::Apps.has(&gimp) && !Scope::Olo.has(&gimp));
         // The key hint says what the next tap finds.
-        assert_eq!([Scope::Olo, Scope::Files, Scope::Apps].map(|s| s.next().name()), ["Files", "Other Apps", "Olo"]);
+        assert_eq!([Scope::Olo, Scope::Files, Scope::Apps].map(|s| s.next().name()), ["Files", "Other Apps", "All"]);
     }
 }
