@@ -94,6 +94,7 @@ and the fork's own files).
 | `CLAUDE.md` (`AGENTS.md` links to it) | the very top, before `# Olo: rules for agents` | the block between `<!-- benjaminkitt/olo fork: begin -->` and `<!-- benjaminkitt/olo fork: end -->`, and a blank line | agents read this file first |
 | `crates/app_server/src/lib.rs` | after `pub use state::{AnvilState, ClientState};` | `// The fork's own (FORK.md).` and `pub mod fork;` | the fork's modules |
 | `crates/app_server/src/input_handler.rs` | `physical_key`, after the Rescue chord's `match self.rescue_chord.feed(key, pressed) { … }` | `// Fork: a window that asked for every key gets it (fork/shortcuts_inhibit.rs).` and `if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) { return self.client_key((key + 8).into(), state, time); }` | ⌘Space and other chords reach a remote desktop |
+| `crates/app_server/src/input_handler.rs` | `physical_key`, after the shortcuts_inhibit hook above | `// Fork: the person's own shortcuts to apps (fork/app_shortcuts.rs).` and `if crate::fork::app_shortcuts::take(self, key, pressed) { return KeyAction::None; }` | Ctrl+` and other keys of the person's open or bring forward an app |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_begin`, after `self.stop_glide();` | `if crate::fork::workspace_swipe::begin(evt.fingers()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | three-finger workspace swipe |
 | `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | three-finger workspace swipe |
@@ -103,6 +104,10 @@ and the fork's own files).
 | `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
 | `apps/preferences/src/touchpad.rs` | `gestures`, after the `ui.choose("three-finger-drag", …)` line | `// Fork: the workspace swipe's fingers (fork.rs).` and `crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);` | Workspace swipe: pop-up |
 | `apps/preferences/src/touchpad.rs` | `menus`, after the `vec![ … ]` | `.into_iter().chain(crate::fork::touchpad_menus()).collect()` | the window's width allows for it |
+| `apps/preferences/src/touchpad.rs` | test `every_choice_fits_its_popup` | `10 + crate::fork::touchpad_menus().len()` for upstream's `10` | the test counts the fork's pop-up too |
+| `apps/preferences/src/keyboard.rs` | `ui`, the `match st.tab`, before `_ => power_button(ui),` | `4 => crate::fork::app_shortcuts(ui, server),` | Keyboard ▸ Apps |
+| `apps/preferences/src/keyboard.rs` | `ui`, the `tabs` array | `crate::fork::APPS_TAB` after `"Power Button"` | Keyboard ▸ Apps |
+| `Cargo.lock` | the `olo-fork-launch` package | its `[[package]]` (9 lines) | the launcher; regenerate with `cargo metadata` after taking upstream's |
 | `apps/palette/src/main.rs` | the `mod` list, after `mod window_menu;` | `// The fork's own (FORK.md).` and `mod fork;` | the All scope |
 | `apps/palette/src/main.rs` | `enum Scope`, after `Apps,` | `/// Everything at once, at first (the fork's: \`fork.rs\`).` and `All,` | the All scope |
 | `apps/palette/src/main.rs` | `impl Scope`: `next`, `hint`, `name`, `has` | an `All` arm in each (`next`: `Apps => All`, `All => Olo`; `hint`/`name`: `fork::HINT`/`fork::NAME`; `has`: `true`) | Ctrl goes round four |
@@ -111,7 +116,7 @@ and the fork's own files).
 | `apps/palette/src/main.rs` | `refresh`, the typed query's `match self.scope`, after the `Scope::Apps =>` arm | `Scope::All => sources::ranked_with(&words, fork::everything(…), by_model),` | All ranks Olo's, other apps and files together |
 | `apps/palette/src/main.rs` | `query_changed` and `next_scope`, the files worker's `if` | `fork::searches_files(…)` for upstream's `== Scope::Files` | files looked for in All too |
 | `apps/palette/src/main.rs` | test `ctrl_goes_round_olo_files_and_other_apps` | `Scope::All`/`"All"` where upstream's round came back to Olo | the round has four |
-| `crates/xdg/src/settings.rs` | generated: the `touchpad` `Gestures` rows | `Setting { … name: "Workspace swipe", role: "ComboBox" }` | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
+| `crates/xdg/src/settings.rs` | generated: the `touchpad` `Gestures` rows; the `keyboard` `Apps` rows | `Setting { … name: "Workspace swipe", role: "ComboBox" }`; `Setting { panel: "keyboard", tab: "Apps", … }` (App, Record Keys) | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
 
 Each `if` is written over three lines, as rustfmt lays it out.
 
@@ -124,7 +129,12 @@ Each `if` is written over three lines, as rustfmt lays it out.
 - `.github/workflows/nix-sync-upstream.yml`
 - `crates/app_server/src/fork/` (`mod.rs`, `settings.rs`,
   `workspace_swipe.rs`, `shortcuts_inhibit.rs`,
-  `shortcuts_inhibit_tests.rs`)
+  `shortcuts_inhibit_tests.rs`, `app_shortcuts.rs`,
+  `app_shortcuts_tests.rs`, `test_client.rs`: a Wayland client for the
+  fork's tests)
+- `apps/fork-launch/` (`olo-fork-launch APP`: starts an app by its
+  desktop entry for app_server, which can't wait on the activation
+  token itself; a workspace member through upstream's `apps/*` glob)
 - `crates/fork-settings/` (the fork's settings file,
   `~/.config/olo/fork.json`; a workspace member through upstream's
   `crates/*` glob, a dependency through the lines in the table above)
@@ -154,6 +164,36 @@ v4l crates every time; `preBuild` strips the seed (nix/README.md).
 - Conflicts: none with upstream's files. If a vendored crate starts
   using another of Olo's crates, copy it into `dummySrc` too ("cannot
   find function … in crate olo_…" in `deps`).
+
+### 2026-12-12: keys of your own bring an app forward (Ctrl+`)
+
+The owner (2026-12-12): "Ctrl+` user shortcut (open/focus Kitty)", in
+Olo's UI, not Nix.
+
+Preferences ▸ Keyboard has an Apps tab: choose an app, Record Keys, press
+the keys; the shortcut is listed with a Remove button. Kept in fork.json
+(`app_shortcuts`, keys as Olo writes a chord, "Ctrl+Grave"). Pressed, the
+app's windows come forward (`activate_app`, minimized ones restored);
+with none, it is started by `olo-fork-launch` (its desktop entry, or Olo's
+own app beside it). The keys come before Olo's own: Ctrl+` is Switch
+Windows in one profile, and the person's choice wins. Not on the lock
+screen, in Rescue, or while Preferences records a shortcut.
+
+- Code: `crates/app_server/src/fork/app_shortcuts.rs` (`take`,
+  `belongs`), its hook in `physical_key` (table above),
+  `apps/fork-launch/`, `apps/preferences/src/fork.rs`
+  (`app_shortcuts`, `APPS_TAB`, `given`).
+- Tests: `fork::app_shortcuts::tests::ctrl_grave_brings_kitty_back`
+  (a real Wayland client, minimized, comes back on Ctrl+`; fails with
+  the hook taken out), `without_the_shortcut_ctrl_grave_is_olos`,
+  `an_apps_windows_are_found_by_its_entry_or_its_id`; Preferences
+  `fork::tests::a_chord_brings_forward_one_app`. Headless (tsession):
+  recorded ^` in the Apps tab, fork.json written; Ctrl+` started
+  DeskCalc, and pressed again from Preferences brought the same window
+  forward (one process); kitty started the same way.
+- Conflicts: if upstream adds its own app shortcuts, move these into
+  them and drop this. Upstream's `touchpad` width test counts menus;
+  keep the `+ crate::fork::touchpad_menus().len()`.
 
 ### 2026-12-12: the palette opens on "All"
 

@@ -248,6 +248,7 @@ pub fn ui(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut St
         0 => keyboard(ui, power, server, st),
         1 => crate::shortcuts::ui(ui, server, &mut st.shortcuts),
         2 => keyboards(ui, st),
+        4 => crate::fork::app_shortcuts(ui, server),
         _ => power_button(ui),
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
@@ -259,7 +260,7 @@ pub fn ui(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut St
     // (Typing, not a second "Keyboard" beside Keyboards: the layout and
     // the keys' repeat here, each keyboard's own there; the reviews'
     // leftovers, 2026-11-20.)
-    let tabs: Vec<SharedString> = ["Typing", "Shortcuts", "Keyboards", "Power Button"].into_iter().map(SharedString::from).collect();
+    let tabs: Vec<SharedString> = ["Typing", "Shortcuts", "Keyboards", "Power Button", crate::fork::APPS_TAB].into_iter().map(SharedString::from).collect();
     ui.add(div().flex_1().flex().flex_col().child(TabView::new("keyboard-tabs", tabs, st.tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
 }
 

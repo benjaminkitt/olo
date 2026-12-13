@@ -274,6 +274,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) {
             return self.client_key((key + 8).into(), state, time);
         }
+        // Fork: the person's own shortcuts to apps (fork/app_shortcuts.rs).
+        if crate::fork::app_shortcuts::take(self, key, pressed) {
+            return KeyAction::None;
+        }
         if self.media_key(key, pressed) {
             return KeyAction::None;
         }

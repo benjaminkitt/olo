@@ -756,7 +756,7 @@ mod width_tests {
         assert!(width >= 784.0 && width % 2.0 == 0.0, "{width}");
         let room = ((width - 4.0 * m::WINDOW_INSET - crate::form::COLUMN_GAP) / 2.0 - 2.0 * m::BOX_INSET).floor();
         let menus = menus();
-        assert_eq!(menus.len(), 10);
+        assert_eq!(menus.len(), 10 + crate::fork::touchpad_menus().len());
         let font = style::ui_font(olo_kit::FontWeight::NORMAL);
         for (label, choices) in &menus {
             for choice in choices {

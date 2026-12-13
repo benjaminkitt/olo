@@ -173,6 +173,8 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "keyboard", tab: "Power Button", group: "", name: "When pressed", role: "ComboBox" },
     Setting { panel: "keyboard", tab: "Power Button", group: "", name: "When held for", role: "ComboBox" },
     Setting { panel: "keyboard", tab: "Power Button", group: "", name: "Install the Helper…", role: "Button" },
+    Setting { panel: "keyboard", tab: "Apps", group: "New Shortcut", name: "App", role: "ComboBox" },
+    Setting { panel: "keyboard", tab: "Apps", group: "New Shortcut", name: "Record Keys", role: "Button" },
     Setting { panel: "language", tab: "", group: "Language", name: "Olo’s language", role: "ComboBox" },
     Setting { panel: "network", tab: "Wi-Fi", group: "", name: "Wi-Fi", role: "CheckBox" },
     Setting { panel: "network", tab: "Wi-Fi", group: "Hotspot", name: "Start", role: "Button" },

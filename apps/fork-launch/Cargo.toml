@@ -1,0 +1,15 @@
+[package]
+name = "olo-fork-launch"
+description = "The fork's (FORK.md): starts an app by its desktop entry for app_server, which can't wait for the activation token itself"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "olo-fork-launch"
+path = "src/main.rs"
+
+[dependencies]
+olo-crash.workspace = true
+olo-protocol.workspace = true
+olo-xdg.workspace = true
