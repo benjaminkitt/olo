@@ -95,10 +95,10 @@ and the fork's own files).
 | `crates/app_server/src/lib.rs` | after `pub use state::{AnvilState, ClientState};` | `// The fork's own (FORK.md).` and `pub mod fork;` | the fork's modules |
 | `crates/app_server/src/input_handler.rs` | `physical_key`, after the Rescue chord's `match self.rescue_chord.feed(key, pressed) { … }` | `// Fork: a window that asked for every key gets it (fork/shortcuts_inhibit.rs).` and `if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) { return self.client_key((key + 8).into(), state, time); }` | ⌘Space and other chords reach a remote desktop |
 | `crates/app_server/src/input_handler.rs` | `physical_key`, after the shortcuts_inhibit hook above | `// Fork: the person's own shortcuts to apps (fork/app_shortcuts.rs).` and `if crate::fork::app_shortcuts::take(self, key, pressed) { return KeyAction::None; }` | Ctrl+` and other keys of the person's open or bring forward an app |
-| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_begin`, after `self.stop_glide();` | `if crate::fork::workspace_swipe::begin(evt.fingers()) { return; }` | three-finger workspace swipe |
-| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | three-finger workspace swipe |
-| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | three-finger workspace swipe |
-| `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | three-finger workspace swipe |
+| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_begin`, after `self.stop_glide();` | `if crate::fork::workspace_swipe::begin(evt.fingers()) { return; }` | workspace swipe; four-finger overview swipe |
+| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | workspace swipe; four-finger overview swipe |
+| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | workspace swipe; four-finger overview swipe |
+| `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | workspace swipe; four-finger overview swipe |
 | `crates/app_server/src/input_handler.rs` | `follow_to_display`, first lines | `// Fork: a program that stops answering is asked about (fork/frozen.rs).` and `crate::fork::frozen::touched(self, surface);` | the force-quit question |
 | `crates/app_server/src/shell/xdg.rs` | `impl XdgShellHandler`, after `xdg_shell_state` | `// Fork: a program answered a ping (fork/frozen.rs).` and `fn client_pong(&mut self, client: …ShellClient) { crate::fork::frozen::pong(&client); }` (upstream's trait default does nothing) | the force-quit question goes away on an answer |
 | `crates/app_server/src/power.rs` | `power_tick`, after `let display_off = if self.lock.locked() { 1 } else { display_off };` | `// Fork: Never keeps the displays on while locked (fork/lock_display.rs).` and `let display_off = crate::fork::lock_display::display_off(settings.idle_minutes(p.policy.on_battery).0, display_off);` | Moonlight finds a display while the session is locked |
@@ -152,6 +152,32 @@ Each `if` is written over three lines, as rustfmt lays it out.
 ## Change log
 
 Newest first.
+
+### 2026-12-13: four fingers up show the overview
+
+The owner (2026-12-13) asked for Exposé on a four-finger swipe up and
+down: "Let's start with the gesture option for the overview, no
+additional animation required."
+
+Four fingers swiped up (at least the workspace swipe's 80 points, and
+twice as far up as across) open the overview, as ⌃↑ does; swiped down
+they put it away. It works whatever the workspace swipe is set to; when
+that is four fingers, sideways still changes workspace. The compositor
+keeps every four-finger swipe until the fingers lift: one that turns out
+to be neither is handed to the window then, begun and moved its whole
+way at once, so the kit's Back and Forward still work. An app that
+follows a swipe as it goes would see a four-finger one only at the end.
+
+- Code: `crates/app_server/src/fork/workspace_swipe.rs` (`outcome`,
+  `kept`, `hand_over`); the hooks are the workspace swipe's (table
+  above), unchanged.
+- Tests: `fork::workspace_swipe::tests::four_fingers_up_show_the_overview_and_down_hide_it`,
+  `short_slanted_or_cancelled_four_finger_swipes_leave_the_overview`,
+  `four_finger_swipes_are_kept_until_they_end`. Headless (tsession,
+  synthetic swipes over IPC): four up showed the overview, four down hid
+  it, a short one and a slanted one did nothing, three up did nothing.
+- Conflicts: if upstream gives four-finger swipes a meaning of its own,
+  drop the overview half of `outcome`.
 
 ### 2026-12-13: a workspace change closes the palette
 
