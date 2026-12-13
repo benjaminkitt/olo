@@ -601,7 +601,7 @@ impl Palette {
             let ranker = self.ranker.lock().unwrap_or_else(|e| e.into_inner());
             let ranker = &*ranker;
             let mut rows: Vec<[f32; model::F]> = Vec::new();
-            let by_model = |found: &[(&Item, i32)]| -> Vec<i32> {
+            let mut by_model = |found: &[(&Item, i32)]| -> Vec<i32> {
                 rows = found
                     .iter()
                     .map(|(item, s)| ranker.features(item, *s, words.len(), item.kind == Kind::Window || (item.kind == Kind::Application && open.contains(item.title.as_str())), &now))
@@ -615,7 +615,9 @@ impl Palette {
                     sources::ranked_with(&words, all, by_model)
                 }
                 Scope::Apps => sources::ranked_with(&words, self.fixed.iter().filter(|i| Scope::Apps.has(i)), by_model),
-                Scope::All => sources::ranked_with(&words, fork::everything(&self.fixed, &self.context, [&self.menus, &self.passwords, &self.events, &self.files], &self.copied), by_model),
+                Scope::All => sources::ranked_with(&words, fork::everything(&self.fixed, &self.context, [&self.menus, &self.passwords, &self.events, &self.files], &self.copied), |found| {
+                    fork::with_standing(found, words.len(), by_model(found))
+                }),
             };
             for (s, item, n) in found {
                 scored.push((s, item));

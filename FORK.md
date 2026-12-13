@@ -116,7 +116,8 @@ and the fork's own files).
 | `apps/palette/src/main.rs` | `impl Scope`: `next`, `hint`, `name`, `has` | an `All` arm in each (`next`: `Apps => All`, `All => Olo`; `hint`/`name`: `fork::HINT`/`fork::NAME`; `has`: `true`) | Ctrl goes round four |
 | `apps/palette/src/main.rs` | `Palette::new` (the query's `.hint(…)` and `scope:`), `show_question` (`set_hint`) | `Scope::All` for upstream's `Scope::Olo` | it opens on All |
 | `apps/palette/src/main.rs` | `refresh`: the slash-command `if`, the empty query's `Scope::Olo =>` arm, the web row's `if` | `matches!(self.scope, Scope::Olo \| Scope::All)` / `Scope::Olo \| Scope::All =>` for upstream's Olo-only tests | All acts as Olo's with nothing typed |
-| `apps/palette/src/main.rs` | `refresh`, the typed query's `match self.scope`, after the `Scope::Apps =>` arm | `Scope::All => sources::ranked_with(&words, fork::everything(…), by_model),` | All ranks Olo's, other apps and files together |
+| `apps/palette/src/main.rs` | `refresh`, the typed query's `match self.scope`, after the `Scope::Apps =>` arm | `Scope::All => sources::ranked_with(&words, fork::everything(…), \|found\| fork::with_standing(found, words.len(), by_model(found))),` | All ranks Olo's, other apps and files together, in that order |
+| `apps/palette/src/main.rs` | `refresh`, `let by_model = …` | `let mut by_model` (All's arm calls it from its own closure) | All's order |
 | `apps/palette/src/main.rs` | `query_changed` and `next_scope`, the files worker's `if` | `fork::searches_files(…)` for upstream's `== Scope::Files` | files looked for in All too |
 | `apps/palette/src/main.rs` | test `ctrl_goes_round_olo_files_and_other_apps` | `Scope::All`/`"All"` where upstream's round came back to Olo | the round has four |
 | `crates/xdg/src/settings.rs` | generated: the `touchpad` `Gestures` rows; the `keyboard` `Apps` rows | `Setting { … name: "Workspace swipe", role: "ComboBox" }`; `Setting { panel: "keyboard", tab: "Apps", … }` (App, Record Keys) | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
@@ -144,11 +145,31 @@ Each `if` is written over three lines, as rustfmt lays it out.
   `~/.config/olo/fork.json`; a workspace member through upstream's
   `crates/*` glob, a dependency through the lines in the table above)
 - `apps/preferences/src/fork.rs` (the fork's settings in Preferences)
-- `apps/palette/src/fork.rs` (the palette's All scope)
+- `apps/palette/src/fork.rs` (the palette's All scope and its order)
 
 ## Change log
 
 Newest first.
+
+### 2026-12-13: All lists Olo's apps and panels, then other apps, then files
+
+The owner (2026-12-12): "tweak the All scope in the palette to
+prioritize Olo apps/preferences > Other apps > Files. Right now, apps are
+often way down the list below files/folders."
+
+All adds a standing to the model's score: 300 for Olo's apps, preference
+panels and settings, 150 for other programs' apps and everything else, 0
+for files. That outweighs the model's difference between two good
+matches, so the order holds; within a tier the model orders as before.
+Only a match on a word (30 a word or more) gets it, so an app found just
+by letters in order doesn't jump over a file whose name was typed. The
+other scopes are unchanged.
+
+- Code: `apps/palette/src/fork.rs` (`standing`, `with_standing`), All's
+  arm in `refresh` (table above).
+- Tests: `fork::tests::all_puts_olo_then_other_apps_then_files`.
+- Conflicts: if upstream changes `ranked_with`'s ranking closure, keep
+  All's wrapper around whatever it passes.
 
 ### 2026-12-12: Display off set to Never keeps the displays on while locked
 

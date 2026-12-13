@@ -5,7 +5,7 @@
 //! files."). See FORK.md.
 
 use crate::Scope;
-use crate::sources::Item;
+use crate::sources::{Item, Kind, other_app};
 
 /// All's placeholder in the query field.
 pub const HINT: &str = "Search Olo, apps and files";
@@ -23,6 +23,32 @@ pub fn searches_files(scope: Scope) -> bool {
 /// and files, then the path in the clipboard.
 pub fn everything<'a>(fixed: &'a [Item], context: &'a [Item], found: [&'a Vec<Item>; 4], copied: &'a Option<Item>) -> impl Iterator<Item = &'a Item> {
     fixed.iter().chain(context).chain(found.into_iter().flatten()).chain(copied)
+}
+
+/// How far up All puts what a thing is (the owner, 2026-12-12: "tweak
+/// the All scope in the palette to prioritize Olo apps/preferences >
+/// Other apps > Files. Right now, apps are often way down the list below
+/// files/folders."): Olo's apps, panels and settings first, then other
+/// programs' apps and the rest, files last. A tier is worth more than
+/// the model's whole difference between two good matches, so the order
+/// holds; the model still orders things within one.
+fn standing(item: &Item) -> i32 {
+    match item.kind {
+        Kind::File => 0,
+        Kind::Application if other_app(item) => 150,
+        Kind::Application | Kind::Preference | Kind::Setting => 300,
+        _ => 150,
+    }
+}
+
+/// All's `scores` (the model's, for `found` as matched against `words`
+/// typed) with each one's [`standing`] added: only for a match on a word
+/// (the start of the title or of a word in it, the title, its keywords),
+/// so letters merely in order ("nts") don't lift an app over a file whose
+/// name was typed.
+pub fn with_standing(found: &[(&Item, i32)], words: usize, scores: Vec<i32>) -> Vec<i32> {
+    let worded = 30 * words.max(1) as i32;
+    found.iter().zip(scores).map(|((item, matched), s)| if *matched >= worded { s + standing(item) } else { s }).collect()
 }
 
 #[cfg(test)]
@@ -53,5 +79,23 @@ mod tests {
         let (fixed, files, none) = (vec![terminal, gimp], vec![file], Vec::new());
         let titles: Vec<&str> = everything(&fixed, &[], [&none, &none, &none, &files], &None).map(|i| i.title.as_str()).collect();
         assert_eq!(titles, ["Terminal", "GNU Image Manipulation Program", "notes.txt"]);
+    }
+
+    /// Scored by how well they match, All puts an Olo app or panel first,
+    /// another program's app next, a file last, even one whose whole name
+    /// was typed; a file still beats an app found only by letters in
+    /// order.
+    #[test]
+    fn all_puts_olo_then_other_apps_then_files() {
+        let words = crate::rank::words("notes");
+        let file = Item::new(Kind::File, "notes", Action::Spawn(vec!["olo-open".into()]));
+        let other = Item::new(Kind::Application, "Notes Plus", Action::Launch("notes-plus".into(), Default::default()));
+        let ours = Item::new(Kind::Application, "Olo Notes", Action::Spawn(vec!["olo-notes".into()]));
+        let panel = Item::new(Kind::Preference, "Notes Sync", Action::Spawn(vec!["olo-preferences".into(), "notes".into()])).subtitle("Preferences");
+        let fuzzy = Item::new(Kind::Application, "New Other Thing Editor Suite", Action::Spawn(vec!["olo-nothing".into()]));
+        let items = [file, other, ours, panel, fuzzy];
+        let found = crate::sources::ranked_with(&words, items.iter(), |found| with_standing(found, words.len(), found.iter().map(|(_, m)| *m).collect()));
+        let titles: Vec<&str> = found.iter().map(|(_, i, _)| i.title.as_str()).collect();
+        assert_eq!(titles, ["Notes Sync", "Olo Notes", "Notes Plus", "notes", "New Other Thing Editor Suite"]);
     }
 }
