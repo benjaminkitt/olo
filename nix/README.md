@@ -74,6 +74,23 @@ VA-API, Wayland) through their RUNPATH. Mesa's drivers come from the
 system, through /run/opengl-driver. The module builds the package with
 the system's own nixpkgs, so Olo's libraries match the system's drivers.
 
+The build is two derivations, through crane. `deps` (`passthru.deps`)
+compiles every crate the workspace depends on: crates.io's, `vendor/`
+and `smithay/`, against a copy of the source where Olo's own crates are
+stubs (`boot-gpu`, `sync` and `color` stay real, because vendored crates
+use them). Its version is fixed at "0", so it is rebuilt only when
+Cargo.lock or the vendored code changes. The package takes its `target/`
+and compiles only Olo's crates. Measured 2026-12-12 on benjamin-desktop:
+`deps` 2m27s, the package's cargo 2m37s plus 1m installing (before,
+every commit rebuilt everything, about 4m50s of cargo).
+
+The package's `preBuild` takes `-frandom-seed=…` out of
+`BINDGEN_EXTRA_CLANG_ARGS`. nixpkgs' bindgen hook copies
+`NIX_CFLAGS_COMPILE` there, and that holds a seed named after the
+derivation, so `deps` and the package differed, and bindgen's build
+script (which watches the variable) rebuilt bindgen, pipewire, libspa,
+v4l and their -sys crates in the package every time.
+
 `nix/source.nix` names what of the repository the build reads. A new
 `include_str!` of a file outside it fails the build with "couldn't
 read". Today the code embeds `docs/HACKING.md`,

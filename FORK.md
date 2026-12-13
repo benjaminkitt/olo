@@ -135,6 +135,26 @@ Each `if` is written over three lines, as rustfmt lays it out.
 
 Newest first.
 
+### 2026-12-12: the Nix build keeps its dependencies between commits
+
+The owner (2026-12-12) chose "crane build caching" among the next
+things to do: a build of each commit took about five minutes of cargo.
+
+`nix/package.nix` builds through crane: `deps` compiles everything Olo
+depends on once per Cargo.lock, and the package compiles only Olo's own
+crates on top. bindgen's build script saw a different
+`-frandom-seed` in each, and rebuilt itself and the pipewire, libspa and
+v4l crates every time; `preBuild` strips the seed (nix/README.md).
+
+- Code: `flake.nix` (crane input, `craneLib`, `vendoredSrc`),
+  `nix/package.nix`, `nix/vendored-source.nix`.
+- Tests: `nix build .#packages.x86_64-linux.olo -L`: no crate outside
+  the workspace compiles in the package (crane-full2 log), `deps`
+  2m27s, the package's cargo 2m37s.
+- Conflicts: none with upstream's files. If a vendored crate starts
+  using another of Olo's crates, copy it into `dummySrc` too ("cannot
+  find function … in crate olo_…" in `deps`).
+
 ### 2026-12-12: the palette opens on "All"
 
 The owner (2026-12-12): "Keep scopes, but add an additional "All" scope

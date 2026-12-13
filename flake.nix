@@ -13,6 +13,9 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Builds the dependencies apart from Olo's own crates, so a change to
+    # Olo recompiles only Olo (nix/package.nix).
+    crane.url = "github:ipetkov/crane";
   };
 
   outputs =
@@ -20,6 +23,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      crane,
     }:
     let
       inherit (nixpkgs) lib;
@@ -43,12 +47,19 @@
       # own nixpkgs, so its graphics libraries are the drivers' own.
       mkOlo =
         pkgs:
-        pkgs.callPackage ./nix/package.nix {
+        let
           rustToolchain = (rust-overlay.lib.mkRustBin { } pkgs).fromRustupToolchain {
             inherit (toolchain) channel;
             profile = "minimal";
           };
-          inherit version src;
+        in
+        pkgs.callPackage ./nix/package.nix {
+          craneLib = (crane.mkLib pkgs).overrideToolchain (_: rustToolchain);
+          inherit rustToolchain version src;
+          vendoredSrc = import ./nix/vendored-source.nix {
+            inherit lib;
+            root = ./.;
+          };
         };
     in
     {
