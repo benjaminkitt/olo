@@ -14,6 +14,18 @@
 //!   `direct-streamlocal@openssh.com` + `rex __internal dial-stdio` fallback).
 //! - Bidirectional `-L` (`dial`) and `-R` (`listen`) port-forwarding tunnels.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+// The fixtures put this path into shell scripts, ssh_config and ExecStart
+// as a literal word. Leave room for the longest socket under it too.
+#[cfg(test)]
+fn script_dir() -> tempfile::TempDir {
+    let dir = test_dir::with_limit("rx-", 107 - "/.local/state/olo-rex/agent.sock".len());
+    if dir.path().as_os_str().as_encoded_bytes().iter().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(b)) { dir } else { test_dir::create(std::path::Path::new("/var/tmp"), "rx-", 6) }
+}
+
 pub mod accounts;
 pub mod activity;
 pub mod carry;

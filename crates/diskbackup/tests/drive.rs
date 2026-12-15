@@ -7,6 +7,7 @@
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+mod sources;
 
 use std::{
     io::{Read, Write},
@@ -44,6 +45,7 @@ fn noise(n: usize, seed: u64) -> Vec<u8> {
 
 #[test]
 fn sign_in_then_back_up_restore_and_tidy() {
+    olo_net::testing::seed_online();
     let google = Arc::new(Mutex::new(Google { slow_down: 1, expire: 1, cut: 1, ..Google::default() }));
     let api = serve(google.clone());
     let endpoints = Endpoints { auth: format!("{api}/auth"), token: format!("{api}/token"), api: api.clone() };
@@ -56,7 +58,6 @@ fn sign_in_then_back_up_restore_and_tidy() {
     let state = url.split("state=").nth(1).unwrap().split('&').next().unwrap().to_owned();
     let redirect = unescape(url.split("redirect_uri=").nth(1).unwrap().split('&').next().unwrap());
     let browser = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(200));
         let mut s = TcpStream::connect(redirect.trim_start_matches("http://")).unwrap();
         s.write_all(format!("GET /?state={state}&code=the-code&scope=x HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
         let mut page = String::new();
@@ -105,7 +106,7 @@ fn sign_in_then_back_up_restore_and_tidy() {
     let key = Key::generate();
     let mut repo = Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap();
     let excludes = Excludes::none();
-    let opts = Options { paths: vec![src.clone()], excludes: &excludes, host: "test".into(), one_file_system: true };
+    let opts = Options { sources: sources::home(base, &src), excludes: &excludes, host: "test".into(), one_file_system: true };
     let (cancel, progress) = (AtomicBool::new(false), Progress::default());
     let lock = repo.lock(false).unwrap();
     let (_, s1) = backup(&mut repo, &opts, None, &cancel, &progress).unwrap();

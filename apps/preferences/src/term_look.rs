@@ -27,11 +27,11 @@ fn said(size: f32) -> String {
 /// what its pop-up offers (the one set among them, where it is none of
 /// those); `of` finds the app's look in the settings.
 pub fn ui(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings) -> &mut TermLook) {
-    ui_with_text(ui, comes, sizes, of, None);
+    ui_with_text(ui, comes, sizes, of, None, None);
 }
 
 /// Terminal adds Font and Style above Size. Rex keeps its existing controls.
-pub fn ui_with_text(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings) -> &mut TermLook, extra: Option<fn(&mut Ui, f32)>) {
+pub fn ui_with_text(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings) -> &mut TermLook, extra: Option<fn(&mut Ui, f32)>, tabs: Option<fn(&mut Ui)>) {
     let look = {
         let mut s = ui.s.clone();
         of(&mut s).clone()
@@ -97,5 +97,8 @@ pub fn ui_with_text(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings
     ui.bbox("Tabs", |ui| {
         ui.radio("Along the top of the window", !look.side_tabs, move |s| of(s).side_tabs = false);
         ui.radio("Down its side", look.side_tabs, move |s| of(s).side_tabs = true);
+        if let Some(more) = tabs {
+            more(ui);
+        }
     });
 }

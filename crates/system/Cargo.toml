@@ -10,6 +10,7 @@ olo-crash.workspace = true
 olo-boot-gpu.workspace = true
 olo-pqc = { workspace = true, features = ["kem"] }
 olo-kmod.workspace = true
+olo-pacman.workspace = true
 olo-sync.workspace = true
 olo-protocol.workspace = true
 olo-color.workspace = true
@@ -39,11 +40,13 @@ quick-xml = "0.42"
 async-io = "2"
 # nm-fake's --dump; the GPUs' tuning.
 serde_json.workspace = true
+tempfile = "3"
 # NVIDIA's library (NVML), loaded at run time: gpu_tuning.
 nvml-wrapper = "0.13"
 
 [dev-dependencies]
-tempfile = "3"
+olo-bus = { path = "../bus" }
+olo-pacman = { workspace = true, features = ["fixtures"] }
 # (The secrets tests' private bus: `Builder::p2p`/`server`, as olo-xdg's.)
 zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io", "p2p"] }
 

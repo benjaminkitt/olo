@@ -470,11 +470,11 @@ mod tests {
     #[test]
     fn a_script_let_go_of_ends_with_what_it_started() {
         use std::io::Write;
-        let mark = format!("/var/tmp/olo-ready-mark-{}", std::process::id());
-        let _ = std::fs::remove_file(&mark);
+        let scratch = crate::test_dir::new("ready-");
+        let mark = scratch.path().join("late");
         // (It would write its mark after two seconds, were it left to.)
-        let script = format!("sh -c 'sleep 2; echo late > {mark}' & wait");
-        let mut child = std::process::Command::new("sh").arg("-c").arg(cancellable(&script)).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let script = r#"sh -c 'sleep 2; echo late > "$MARK"' & wait"#;
+        let mut child = std::process::Command::new("sh").arg("-c").arg(cancellable(script)).env("MARK", &mark).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
         let began = std::time::Instant::now();
         drop(child.stdin.take());
@@ -482,7 +482,7 @@ mod tests {
         assert!(began.elapsed() < std::time::Duration::from_millis(1500), "it ended when let go of, not at its own end: {:?}", began.elapsed());
         assert!(!status.success());
         std::thread::sleep(std::time::Duration::from_millis(2200));
-        assert!(!std::path::Path::new(&mark).exists(), "what it started went on to its end");
+        assert!(!mark.exists(), "what it started went on to its end");
         // (And one left to itself answers as the script does.)
         let mut kept = std::process::Command::new("sh").arg("-c").arg(cancellable("echo said; exit 3")).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
         let held = kept.stdin.take().unwrap();
@@ -500,10 +500,8 @@ mod tests {
     /// says to fetch them (hundreds of MB, from their makers').
     #[test]
     fn the_scripts_do_what_they_say_on_a_real_machine() {
-        // (On disk: /tmp is memory here.)
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-ready-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        let scratch = crate::test_dir::new("ready-");
+        let home = scratch.path().to_owned();
         let exec = std::env::var("OLO_READY_EXEC").ok();
         let run = |script: &str| -> (bool, String) {
             let mut command = match &exec {
@@ -551,6 +549,5 @@ mod tests {
             }
             eprintln!("the agents there: {:?}", look());
         }
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

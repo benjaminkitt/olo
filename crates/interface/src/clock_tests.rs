@@ -107,7 +107,7 @@ fn on<R: Send + 'static>(window: &WindowHandle<Marked>, f: impl FnOnce(&mut Mark
     });
     let (flushed, done) = mpsc::channel();
     window.with(move |cx| {
-        cx.flush_now();
+        assert!(cx.flush_now());
         let _ = flushed.send(());
     });
     done.recv_timeout(Duration::from_secs(20)).expect("the window's looper flushed");

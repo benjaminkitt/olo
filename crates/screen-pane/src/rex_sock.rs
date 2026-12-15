@@ -1652,9 +1652,8 @@ mod tests {
 
     #[test]
     fn round3_f1_f8_f9_f12_secure_dir_state_and_verified_connect() {
-        let base = std::path::PathBuf::from(format!("/var/tmp/olo-rex-sock-r3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-sock-r3-", 107 - "/priv/rex-test.sock".len());
+        let base = folder.path();
 
         // Finding 8: symlinked parent directory is rejected by write_state_atomic without altering target mode.
         let real_target = base.join("victim-dir");
@@ -1711,15 +1710,12 @@ mod tests {
         if my_euid() != 0 {
             assert!(!pid_is_alive(1), "another account's PID must not be treated as a live Rex instance");
         }
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn final_pass_b4_f8_validate_existing_private_dir_never_chmods_or_creates() {
-        let base = std::path::PathBuf::from(format!("/var/tmp/olo-rex-sock-b4-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-sock-b4-", 107 - "/shared-project/rex-test.sock".len());
+        let base = folder.path();
 
         // Missing directory must fail with NotFound and MUST NOT be created.
         let missing = base.join("never-created");
@@ -1748,16 +1744,12 @@ mod tests {
         // 0700 private directory succeeds.
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o700)).unwrap();
         validate_existing_private_dir(&shared).unwrap();
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn final_pass_b7_f11_f12_connect_verified_retries_af_unix_eagain() {
-        let base = std::path::PathBuf::from(format!("/var/tmp/olo-rex-sock-b7-eagain-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-sock-b7-eagain-", 107 - "/backlog.sock".len());
+        let base = folder.path();
         let sock = base.join("backlog.sock");
 
         // Bind a Unix listener with backlog=1 so filling the accept queue triggers Linux AF_UNIX EAGAIN.
@@ -1809,6 +1801,5 @@ mod tests {
         drop(stream);
         drop(fillers);
         drainer.join().unwrap();
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

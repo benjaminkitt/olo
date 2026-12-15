@@ -1,5 +1,5 @@
 //! Screen Saver: R5's two tabs. Fade: when the saver starts, when the
-//! screen turns off and locks, and the corners that start it at once or
+//! screen turns off, and the corners that start it at once or
 //! hold it off. Modules: the R5 modules with a live preview in a little
 //! monitor, their settings, and Test.
 
@@ -44,22 +44,29 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 /// The minutes the sliders step through.
 const MINUTES: &[u32] = &[1, 2, 3, 4, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180];
 
-fn minutes_text(m: u32) -> String {
-    match m {
-        1 => "1 minute".into(),
-        60 => "1 hour".into(),
-        m if m >= 60 && m % 60 == 0 => format!("{} hours", m / 60),
-        m if m > 60 => olo_kit::tr!("{} h {} min", m / 60, m % 60),
-        m => format!("{m} minutes"),
-    }
+/// A slider over [`MINUTES`] (the nearest step to `value`).
+pub fn minutes_slider(ui: &mut Ui, id: &str, label: &str, value: u32, set: impl Fn(&mut Settings, u32) + 'static) {
+    steps_slider(ui, id, label, MINUTES.to_vec(), (value, value), set);
 }
 
-/// A slider over [`MINUTES`] (the nearest step to `value`).
-fn minutes_slider(ui: &mut Ui, id: &str, label: &str, value: u32, set: impl Fn(&mut Settings, u32) + 'static) {
-    let i = MINUTES.iter().position(|&m| m >= value).unwrap_or(MINUTES.len() - 1);
-    let text = minutes_text(MINUTES[i]);
+/// A slider over [`MINUTES`] that starts at `least`. A value below
+/// `least` acts as `least` (the screen saver's lock can't come before the
+/// saver starts), so the slider shows `least` for it.
+pub fn minutes_slider_from(ui: &mut Ui, id: &str, label: &str, least: u32, value: u32, set: impl Fn(&mut Settings, u32) + 'static) {
+    let steps = std::iter::once(least).chain(MINUTES.iter().copied().filter(|&m| m > least)).collect();
+    steps_slider(ui, id, label, steps, (value.max(least), value), set);
+}
+
+/// A slider at the first step from `shown` on. Its Reset compares
+/// `saved`, the minutes in the settings, with the default.
+fn steps_slider(ui: &mut Ui, id: &str, label: &str, steps: Vec<u32>, (shown, saved): (u32, u32), set: impl Fn(&mut Settings, u32) + 'static) {
+    let last = steps.len() - 1;
+    let i = steps.iter().position(|&m| m >= shown).unwrap_or(last);
+    let text = crate::power::minutes_text(shown);
     let label = olo_kit::words::of_text(label);
-    ui.slider(id, i as f32, 0.0..=(MINUTES.len() - 1) as f32, |s| s.step(1.0).label(label).value_text(text), move |s, v| set(s, MINUTES[(v.round() as usize).min(MINUTES.len() - 1)]));
+    let set = std::rc::Rc::new(set);
+    let probe = set.clone();
+    ui.slider_with_probe(id, i as f32, 0.0..=last as f32, |s| s.step(1.0).label(label).value_text(text), move |s| probe(s, saved), move |s, v| set(s, steps[(v.round() as usize).min(last)]));
 }
 
 pub fn ui(ui: &mut Ui, server: &Server, st: &mut State, battery: bool) {
@@ -106,10 +113,7 @@ fn fade(ui: &mut Ui, battery: bool) {
     });
     ui.add_mark(CheckBox::new("Turn off screen", off).on_toggle(toggle));
     ui.enabled_if(off, |ui| minutes_slider(ui, "off-minutes", "Turn off after", minutes.max(1), move |s, v| s.power.set_idle_minutes(battery, false, v)));
-    ui.enabled_if(ss.enabled, |ui| {
-        ui.check("Password lock", ss.lock, |s, v| s.screen_saver.lock = v);
-        ui.enabled_if(ss.lock, |ui| minutes_slider(ui, "lock-minutes", "Lock after", ss.lock_minutes, |s, v| s.screen_saver.lock_minutes = v));
-    });
+    crate::security::open_lock_settings(ui);
     ui.add(separator());
     let desktop = s.workspace_color(0);
     ui.enabled_if(ss.enabled, |ui| {

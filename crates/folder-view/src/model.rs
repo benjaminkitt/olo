@@ -85,14 +85,20 @@ pub type Order = Option<(SortKey, bool)>;
 /// it will be (its column says "Downloading, 31%": it sorts with the
 /// finished ones of its kind, not by those words).
 fn shown_kind(e: &Entry) -> &'static str {
-    if e.broken { olo_kit::tr!("Broken Link") } else { e.kind.name() }
+    match &e.launcher {
+        _ if e.broken => olo_kit::tr!("Broken Link"),
+        Some(l) if l.missing.is_some() => olo_kit::tr!("Broken Launcher"),
+        Some(_) => olo_kit::tr!("Launcher"),
+        None => e.kind.name(),
+    }
 }
 
 pub fn sort_entries(entries: &mut [Entry], order: Order) {
     entries.sort_by(|a, b| {
-        // Folders first, then the chosen key; names break ties.
+        // Folders first, then the chosen key; names break ties, compared
+        // as shown (a launcher by its application's name).
         let folders = b.is_dir.cmp(&a.is_dir);
-        let name = || olo_kit_base::files::natural_cmp(&a.name, &b.name);
+        let name = || olo_kit_base::files::natural_cmp(a.label(), b.label());
         let Some((key, asc)) = order else {
             let newest = || b.modified.cmp(&a.modified).then_with(name);
             return folders.then_with(|| if a.is_dir { name() } else { newest() });
@@ -448,8 +454,10 @@ impl FolderWin {
         if !self.may_change() {
             return;
         }
-        let link = self.current().0.iter().any(|e| e.path == p && e.is_link);
-        let rename = crate::items::Rename::new(p.to_owned(), link, cx);
+        let e = self.current().0.iter().find(|e| e.path == p);
+        let link = e.is_some_and(|e| e.is_link);
+        let shown = e.and_then(|e| e.launcher.as_ref()).and_then(|l| l.application_name());
+        let rename = crate::items::Rename::new(p.to_owned(), link, shown, cx);
         // Return takes the name; typing grows the field.
         cx.subscribe(&rename.field, |f: &mut FolderWin, e: &TextFieldEvent, cx| {
             if matches!(e, TextFieldEvent::Entered) {
@@ -648,6 +656,7 @@ mod tests {
             app_icon: None,
             downloading: None,
             leads_out: None,
+            launcher: None,
             shown: Default::default(),
         }
     }

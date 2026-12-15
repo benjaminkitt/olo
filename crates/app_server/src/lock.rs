@@ -96,6 +96,12 @@ impl Lock {
         self.locked
     }
 
+    #[cfg(all(test, feature = "udev"))]
+    pub(crate) fn use_test_locker(&mut self, id: ClientId) {
+        *self.allowed.lock().unwrap() = Some(id.clone());
+        self.locker = Some((id, Arc::new(AtomicBool::new(false))));
+    }
+
     /// The lock surface for `output`, if the lock screen has made one.
     pub fn surface_for(&self, output: &Output) -> Option<&WlSurface> {
         self.surfaces.iter().find(|(s, o)| o == output && s.alive()).map(|(s, _)| s.wl_surface())
@@ -119,9 +125,9 @@ where
         let map = smithay::desktop::layer_map_for_output(output);
         for layer in map.layers() {
             if smithay::reexports::wayland_server::Resource::client(layer.wl_surface()).is_some_and(|c| c.id() == *saver)
-                && let Some(geo) = map.layer_geometry(layer)
+                && let Some(geo) = crate::shell::layer_frame(output, &map, layer)
             {
-                let at = geo.loc.to_physical_precise_round(scale);
+                let at = geo.rect.loc.to_physical(scale).to_i32_round();
                 out.extend(render_elements_from_surface_tree(renderer, layer.wl_surface(), at, scale, 1.0, Kind::Unspecified));
             }
         }
@@ -133,18 +139,39 @@ where
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
+    /// The screen locked, by Olo's lock screen or a lock client
+    /// (`ext_session_lock_v1`): the swipe going on is called off first, so
+    /// nothing switches or opens behind the cover as its fingers lift.
+    pub(crate) fn cover_screen(&mut self) {
+        self.lock.locked = true;
+        self.saver_locking();
+        self.swipe_interrupted();
+        // A group of shortcuts waiting for its second key: let go of, so
+        // the first key typed into the password box starts nothing.
+        self.chord_let_go();
+        // Cancel the drag immediately. During the normal Overview fade,
+        // releasing the button could still move the window.
+        if self.overview.take().is_some() {
+            self.sight_changed = true;
+        }
+        self.hints.close_for_lock();
+        // (Windows programs watch are lost as it locks, `sight_tick`.)
+        self.sight_tick();
+        self.end_auto_approve("the screen locked");
+        self.passwords_changed();
+    }
+
     /// Lock now (Ctrl+⌘Q, idle, before sleep, logind's Lock). The screen is
     /// covered at once; the lock screen is started to offer unlocking.
     pub fn lock_screen(&mut self) {
         self.backend_data.wake(None);
         if !self.lock.locked {
             info!("locking");
-            self.lock.locked = true;
+            self.cover_screen();
             self.screen_fill_cancel();
             self.twitch = None;
             self.twitcher.forget();
             crate::spotlight::end(false);
-            self.end_auto_approve("the screen locked");
             let keyboard = self.seat.get_keyboard().unwrap();
             self.lock.focus_before = keyboard.current_focus();
             keyboard.set_focus(self, None::<KeyboardFocusTarget>, SERIAL_COUNTER.next_serial());
@@ -154,6 +181,20 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.power_changed();
         }
         self.ensure_locker();
+    }
+
+    /// An unlocked session can let sleep proceed immediately under Never.
+    /// A lock already in progress must still cover every output first.
+    pub(crate) fn prepare_sleep<G>(&mut self, guard: Option<G>) -> Option<G> {
+        if self.lock.locked() || !self.settings.security.automatic_locking() {
+            self.end_auto_approve("going to sleep");
+            if !self.lock.locked() {
+                return None;
+            }
+        } else {
+            self.lock_screen();
+        }
+        guard
     }
 
     /// Lock again at startup if the previous app_server was locked.
@@ -167,8 +208,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// Lock before the machine sleeps (logind waits for us) and when logind
-    /// asks (`loginctl lock-session`).
+    /// Respond to sleep and explicit lock requests from logind.
     pub fn watch_login(&mut self) {
         use olo_system::power::LoginEvent;
         use smithay::reexports::calloop::{
@@ -187,8 +227,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             match event {
                 LoginEvent::Sleeping(guard) => {
                     info!("going to sleep");
-                    state.lock_screen();
-                    if let Some(guard) = guard {
+                    if let Some(guard) = state.prepare_sleep(guard) {
                         state.lock.sleep_guard = Some((guard, Instant::now()));
                         // Let the sleep go once every screen is covered.
                         let _ = state.handle.insert_source(Timer::from_duration(SLEEP_POLL), |_, _, state| {
@@ -217,7 +256,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Keep a lock screen running while locked (start it, or again after a
     /// crash, at most every two seconds).
     pub fn ensure_locker(&mut self) {
-        if !self.lock.locked {
+        // (Never in this crate's own tests, whose app_server is in the test
+        // binary: `find_program` looks beside it before PATH.)
+        if cfg!(test) || !self.lock.locked {
             return;
         }
         if let Some((_, gone)) = &self.lock.locker {
@@ -271,7 +312,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Ok(())
             });
         }
-        let mut child = cmd.spawn()?;
+        let mut child = if name == "olo-lock" {
+            let (child, link) = olo_protocol::passwords_link::Link::spawn(cmd)?;
+            self.locker_started(link);
+            child
+        } else {
+            cmd.spawn()?
+        };
         drop(theirs);
         // Reap it whenever it exits.
         std::thread::spawn(move || {
@@ -280,14 +327,16 @@ impl<B: Backend + 'static> AnvilState<B> {
         Ok((client.id(), gone))
     }
 
-    /// While locked, keyboard input may only reach a lock surface.
+    /// While locked, keyboard input may only reach a lock surface: the
+    /// one the lock screen asks for the password on (`lock_target`).
     pub fn lock_guard_focus(&mut self) {
         if !self.lock.locked {
             return;
         }
         let keyboard: KeyboardHandle<Self> = self.seat.get_keyboard().unwrap();
+        let wanted = self.lock_target(self.pointer.current_location());
         let ok = keyboard.current_focus().is_some_and(|f| match &f {
-            KeyboardFocusTarget::Surface(s) => self.lock.surfaces().any(|l| l == s),
+            KeyboardFocusTarget::Surface(s) => self.lock.surfaces().any(|l| l == s) && wanted.as_ref().is_none_or(|w| w == s),
             _ => false,
         });
         if !ok {
@@ -296,10 +345,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// The lock surface on the output under `pos` (or any).
+    /// The lock surface that takes the keyboard: the one on the first
+    /// display that can be seen, where the lock screen puts its password
+    /// box (olo-lock takes the first of `output_infos` in the desktop and
+    /// not `dark`). A built-in panel turned down to dark had the keyboard
+    /// while the box was on the monitor (found on a laptop with a
+    /// monitor, 2026-12-14). With none to be seen: the one on the output
+    /// under `pos`, or any.
     pub fn lock_target(&self, pos: Point<f64, Logical>) -> Option<WlSurface> {
+        let seen = self.space.outputs().filter(|o| !self.dark_anyway(o)).find_map(|o| self.lock.surface_for(o));
         let output = self.space.output_under(pos).next().cloned();
-        output.as_ref().and_then(|o| self.lock.surface_for(o)).or_else(|| self.lock.surfaces().next()).cloned()
+        seen.or_else(|| output.as_ref().and_then(|o| self.lock.surface_for(o))).or_else(|| self.space.outputs().find_map(|o| self.lock.surface_for(o))).cloned()
     }
 
     /// The lock surface under `pos`, for the pointer.
@@ -327,7 +383,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Outputs changed size or scale: tell the lock surfaces.
     pub fn lock_outputs_changed(&mut self) {
         for (surface, output) in self.lock.surfaces.clone() {
-            self.lock_configure(&surface, &output);
+            if self.space.output_geometry(&output).is_some() && surface.alive() {
+                self.lock_configure(&surface, &output);
+            }
         }
     }
 }
@@ -342,7 +400,7 @@ impl<B: Backend + 'static> SessionLockHandler for AnvilState<B> {
         // Our own lock screen asking (it is the only client that can): the
         // screen is already covered (see `lock_screen`), so confirm now.
         if !self.lock.locked {
-            self.lock.locked = true;
+            self.cover_screen();
             let keyboard = self.seat.get_keyboard().unwrap();
             self.lock.focus_before = keyboard.current_focus();
             keyboard.set_focus(self, None::<KeyboardFocusTarget>, SERIAL_COUNTER.next_serial());
@@ -354,6 +412,7 @@ impl<B: Backend + 'static> SessionLockHandler for AnvilState<B> {
     fn unlock(&mut self) {
         info!("unlocked");
         self.lock.locked = false;
+        self.screen_opened();
         self.lock.surfaces.clear();
         // (Its lock screen leaves now: the next lock starts another,
         // without taking this one's leaving for a crash.)
@@ -379,4 +438,80 @@ impl<B: Backend + 'static> SessionLockHandler for AnvilState<B> {
         self.lock.surfaces.push((surface, output));
         self.lock_guard_focus();
     }
+}
+
+#[cfg(all(test, feature = "udev"))]
+#[test]
+fn never_keeps_manual_locks_and_their_sleep_guard_across_reload() {
+    use crate::test_panels::{Rig, isolated_with_env};
+    use olo_protocol::{Reply, Request};
+
+    isolated_with_env("lock::never_keeps_manual_locks_and_their_sleep_guard_across_reload", &[("WAYLAND_DISPLAY", "sample"), ("OLO_SESSION_PID", "sample")], || {
+        let mut rig = Rig::start();
+        let _locker = rig.locker();
+        let (conn, _peer) = crate::ipc::Conn::test_pair();
+        rig.state.settings.security.never_lock_by_itself = Some(true);
+        assert!(matches!(rig.state.handle_ipc(Request::Lock, &conn), Some(Reply::Ok)));
+        assert!(rig.state.lock.locked());
+        assert!(!rig.state.lock_covers_outputs());
+        assert!(rig.state.prepare_sleep(Some(())).is_some(), "sleep cut ahead of the manual lock");
+        drop(rig);
+        let mut next = Rig::start();
+        let _locker = next.locker();
+        next.state.settings.security.never_lock_by_itself = Some(true);
+        next.state.relock();
+        assert!(next.state.lock.locked(), "Never opened a locked desktop on reload");
+    });
+}
+
+#[cfg(all(test, feature = "udev"))]
+#[test]
+fn only_the_locker_that_opened_the_screen_can_deliver_one_key() {
+    use crate::test_panels::{Rig, isolated};
+    use olo_protocol::passwords_link::{Link, Message, Method};
+    use zeroize::Zeroizing;
+
+    use crate::passwords::next;
+
+    isolated("lock::only_the_locker_that_opened_the_screen_can_deliver_one_key", || {
+        let mut rig = Rig::start();
+        let (server, peer) = Link::local_pair().unwrap();
+        rig.state.attach_passwords(server);
+        peer.send(Message::Ready).unwrap();
+        assert!(matches!(next(&mut rig, &peer), Message::State(_, p) if !p.locked));
+        let begin = |rig: &mut Rig| {
+            rig.state.cover_screen();
+            let Message::State(cycle, p) = next(rig, &peer) else { panic!("no lock") };
+            assert!(p.locked);
+            let (end, locker) = Link::local_pair().unwrap();
+            rig.state.locker_started(end);
+            assert!(matches!(locker.receive(), Ok(Message::State(id, _)) if id == cycle));
+            (locker, cycle)
+        };
+        let open = |rig: &mut Rig| {
+            rig.state.unlock();
+            assert!(matches!(next(rig, &peer), Message::State(_, p) if !p.locked));
+        };
+        let key = |id| Message::Screen(id, Method::Password(Zeroizing::new([1; 49])));
+        let (replaced, _) = begin(&mut rig);
+        let (end, locker) = Link::local_pair().unwrap();
+        rig.state.locker_started(end);
+        let Ok(Message::State(cycle, _)) = locker.receive() else { panic!("no replacement") };
+        assert!(replaced.send(key(cycle)).is_err());
+        open(&mut rig);
+        locker.send(key(cycle)).unwrap();
+        locker.send(key(cycle)).unwrap();
+        assert!(matches!(next(&mut rig, &peer), Message::Screen(id, Method::Password(k)) if id == cycle && *k == [1; 49]));
+        let (slow, id) = begin(&mut rig);
+        open(&mut rig);
+        let (disabled, later) = begin(&mut rig);
+        assert!(slow.send(key(id)).is_err(), "a relock kept the first locker");
+        open(&mut rig);
+        rig.state.settings.security.passwords.unlock_with_screen = false;
+        rig.state.passwords_changed();
+        assert!(matches!(next(&mut rig, &peer), Message::State(_, p) if !p.unlock_with_screen));
+        assert!(disabled.send(key(later)).is_err(), "switching off kept an unfinished derivation");
+        peer.send(Message::Check(7)).unwrap();
+        assert!(matches!(next(&mut rig, &peer), Message::Decision { request: 7, until: 0, .. }));
+    });
 }

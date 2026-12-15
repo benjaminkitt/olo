@@ -17,6 +17,9 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
+#[path = "../../../tools/dev/test_dir.rs"]
+pub mod test_dir;
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Events = tokio::sync::mpsc::UnboundedReceiver<ControlEventEnvelope>;
 
@@ -31,6 +34,9 @@ fn outer(case: &str) -> bool {
         return false;
     }
     let mut cmd = Command::new("/usr/bin/python3");
+    if std::env::var_os("OLO_REX_TEST_DIR").is_none() {
+        cmd.env("OLO_REX_TEST_DIR", test_dir::root());
+    }
     cmd.args(["-I", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/remote/fixture.py")]).arg(&exe).arg(case).env_remove("REX_SESSION").env_remove("REX_BLOCK").env_remove("SSH_AUTH_SOCK");
     if case.starts_with("ssh_screen") {
         if let Some(helper) = find_screen_helper(&exe) {
@@ -643,8 +649,14 @@ fn children(pid: i32) -> Result<Vec<i32>> {
     Ok(fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))?.split_whitespace().map(str::parse).collect::<std::result::Result<_, _>>()?)
 }
 
+fn sshd_pid() -> Result<i32> {
+    let path = "/fixture/sshd.pid";
+    let text = fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?;
+    Ok(text.trim().parse().map_err(|e| format!("invalid PID in {path}: {e}"))?)
+}
+
 fn ssh_children() -> Result<Vec<i32>> {
-    let parent: i32 = fs::read_to_string("/fixture/sshd.pid")?.trim().parse()?;
+    let parent: i32 = sshd_pid()?;
     let mut sessions = children(parent)?;
     for pid in sessions.clone() {
         sessions.extend(children(pid).unwrap_or_default());
@@ -1018,7 +1030,6 @@ async fn wait_pidfd(pidfd: PidFd, deadline: Instant) -> Option<Instant> {
 
 /// Stand-in `olo-session` compositor inside the fixture namespace so
 /// `olo-rex-link screen stream qa` can run end-to-end over real `sshd` and QUIC.
-#[ignore = "live: ssh, a real server on a host"]
 #[test]
 #[ignore]
 fn fake_screen_session() {
@@ -1266,7 +1277,7 @@ case!(ssh_screen_fallback_protocol_follow_and_drop, {
     use olo_rex_link::screen_wire::{self, FollowEvent, HistoryMsg, PROTO, ServerMsg};
     use tokio::io::BufReader;
 
-    let sshd_pid: i32 = fs::read_to_string("/fixture/sshd.pid")?.trim().parse()?;
+    let sshd_pid: i32 = sshd_pid()?;
     let pool = Arc::new(SshSessionPool::default());
     pool.set_helper(Some("test"));
     let target = SshTarget::parse("fixture")?;
@@ -1361,7 +1372,7 @@ case!(ssh_screen_over_quic_link, {
     use olo_rex_link::screen_wire::{self, FollowEvent, PROTO, ServerMsg};
     use tokio::io::BufReader;
 
-    let sshd_pid: i32 = fs::read_to_string("/fixture/sshd.pid")?.trim().parse()?;
+    let sshd_pid: i32 = sshd_pid()?;
     let pool = Arc::new(SshSessionPool::default());
     pool.set_helper(Some("test"));
     let target = SshTarget::parse("fixture")?;
@@ -1533,7 +1544,6 @@ case!(ssh_r3_drop_after_opener_runtime_shutdown, {
     Ok(())
 });
 
-#[ignore = "live: ssh, a real server on a host"]
 #[tokio::test]
 #[ignore = "benchmark: run with --release -- --ignored --nocapture"]
 async fn ssh_bench_throughput() -> Result {
@@ -1568,7 +1578,6 @@ async fn ssh_bench_throughput() -> Result {
     Ok(())
 }
 
-#[ignore = "live: ssh, a real server on a host"]
 #[tokio::test]
 #[ignore = "benchmark: run with --release -- --ignored --nocapture"]
 async fn ssh_bench_rtt() -> Result {
@@ -1694,7 +1703,7 @@ case!(ssh_r3_finished_stream_kept, {
 case!(ssh_screen_unread_isolation, {
     use olo_rex_link::screen_wire::ServerMsg;
 
-    let sshd_pid: i32 = fs::read_to_string("/fixture/sshd.pid")?.trim().parse()?;
+    let sshd_pid: i32 = sshd_pid()?;
     let pool = Arc::new(SshSessionPool::default());
     pool.set_helper(Some("test"));
     let target = SshTarget::parse("fixture")?;

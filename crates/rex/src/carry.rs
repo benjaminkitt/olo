@@ -1684,14 +1684,6 @@ done
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        // (On disk: /tmp is memory here.)
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-carry-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn write(home: &Path, path: &str, text: &str) {
         let full = home.join(path);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -1717,48 +1709,47 @@ mod tests {
 
     /// A made-up home with a little of everything: what is carried,
     /// and what never is.
-    fn a_home(name: &str) -> std::path::PathBuf {
-        let home = scratch(name);
+    fn populate(home: &Path) {
         let here = home.to_string_lossy().into_owned();
         write(
-            &home,
+            home,
             ".claude/settings.json",
             &format!(
                 r#"{{"model":"opus","env":{{"HTTPS_PROXY":"http://127.0.0.1:17892","NODE_EXTRA_CA_CERTS":"{here}/.config/olo/pool-ca.pem","NO_PROXY":"localhost","EDITOR":"vi","GITHUB_TOKEN":"made-up"}},"statusLine":{{"command":"{here}/bin/status"}},"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"type":"command","command":"{here}/.local/bin/olo-terminal --agent-context"}}]}}]}}}}"#
             ),
         );
-        write(&home, ".claude/CLAUDE.md", "Be brief.\n");
-        write(&home, ".claude/.credentials.json", "{\"made\":\"up\"}");
-        write(&home, ".claude/history.jsonl", "{}\n");
-        write(&home, ".claude/skills/mine/SKILL.md", "---\nname: mine\n---\n");
-        write(&home, ".claude/skills/mine/run.sh", "#!/bin/sh\n");
-        write(&home, ".claude/skills/mine/.git/config", "[core]\n");
-        write(&home, ".claude/skills/olo-rex-bridge/SKILL.md", "Olo's own\n");
-        write(&home, ".claude/commands/ship.md", "Ship it.\n");
+        write(home, ".claude/CLAUDE.md", "Be brief.\n");
+        write(home, ".claude/.credentials.json", "{\"made\":\"up\"}");
+        write(home, ".claude/history.jsonl", "{}\n");
+        write(home, ".claude/skills/mine/SKILL.md", "---\nname: mine\n---\n");
+        write(home, ".claude/skills/mine/run.sh", "#!/bin/sh\n");
+        write(home, ".claude/skills/mine/.git/config", "[core]\n");
+        write(home, ".claude/skills/olo-rex-bridge/SKILL.md", "Olo's own\n");
+        write(home, ".claude/commands/ship.md", "Ship it.\n");
         write(
-            &home,
+            home,
             ".codex/config.toml",
             &format!(
                 "model = \"gpt\"\nmodel_provider = \"olo_pool\"\n\n[model_providers.olo_pool]\nbase_url = \"http://127.0.0.1:17891\"\n\n[projects.\"{here}/src\"]\ntrust_level = \"trusted\"\n\n[mcp_servers.olo-terminal]\nurl = \"http://127.0.0.1:41234/mcp\"\n\n[mcp_servers.docs]\nurl = \"https://docs.example/mcp\"\n"
             ),
         );
-        write(&home, ".codex/auth.json", "{\"made\":\"up\"}");
-        write(&home, ".codex/AGENTS.md", "Tests first.\n");
-        write(&home, ".gemini/antigravity-cli/settings.json", "{\"theme\":\"dark\"}");
+        write(home, ".codex/auth.json", "{\"made\":\"up\"}");
+        write(home, ".codex/AGENTS.md", "Tests first.\n");
+        write(home, ".gemini/antigravity-cli/settings.json", "{\"theme\":\"dark\"}");
         // (Antigravity's global folder: the person's rules and skills; Olo's
         // own rule, which each host is given by itself; its hooks, which
         // run programs of this computer's.)
-        write(&home, ".gemini/config/rules/house-style.md", "Short sentences.\n");
-        write(&home, ".gemini/config/rules/olo-rex.md", "Olo's own\n");
-        write(&home, ".gemini/config/skills/review/SKILL.md", "---\nname: review\n---\n");
-        write(&home, ".gemini/config/skills/olo-rex-bridge/SKILL.md", "Olo's own\n");
-        write(&home, ".gemini/config/hooks.json", "{\"hooks\":{}}");
+        write(home, ".gemini/config/rules/house-style.md", "Short sentences.\n");
+        write(home, ".gemini/config/rules/olo-rex.md", "Olo's own\n");
+        write(home, ".gemini/config/skills/review/SKILL.md", "---\nname: review\n---\n");
+        write(home, ".gemini/config/skills/olo-rex-bridge/SKILL.md", "Olo's own\n");
+        write(home, ".gemini/config/hooks.json", "{\"hooks\":{}}");
         // (Links in the carried folders: to the hooks and the settings
         // beside them, to a folder of keys, to Olo's own rule, a link of a
         // linked folder's; and one to a rule beside it, which is carried.
         // Round 2.)
-        write(&home, ".gemini/config/config.json", "{\"key\":\"made-up\"}");
-        write(&home, ".ssh/id_made_up", "made-up\n");
+        write(home, ".gemini/config/config.json", "{\"key\":\"made-up\"}");
+        write(home, ".ssh/id_made_up", "made-up\n");
         let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, home.join(at)).unwrap();
         link("../hooks.json", ".gemini/config/rules/hooks.md");
         link("../config.json", ".gemini/config/rules/settings.md");
@@ -1772,12 +1763,13 @@ mod tests {
         link("../rules", ".gemini/config/skills/alias");
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(home.join(".claude/skills/mine/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        home
     }
 
     #[test]
     fn what_is_the_persons_is_gathered_and_no_sign_in_nor_secret() {
-        let home = a_home("gather");
+        let scratch = crate::test_dir::new("gather-");
+        let home = scratch.path().to_owned();
+        populate(&home);
         let (files, short) = gather(&home);
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
@@ -1813,7 +1805,6 @@ mod tests {
         assert_eq!(back["UserPromptSubmit"][0]["hooks"][0]["command"], "/home/far/.local/bin/olo-terminal --agent-context");
         let codex = String::from_utf8(there.iter().find(|f| f.path == ".codex/config.toml").unwrap().bytes.clone()).unwrap();
         assert_eq!(codex.trim(), "model = \"gpt\"\n\n[mcp_servers.docs]\nurl = \"https://docs.example/mcp\"");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -1840,7 +1831,11 @@ mod tests {
 
     #[test]
     fn a_host_is_asked_what_it_has_and_given_what_it_lacks() {
-        let (home, far) = (a_home("here"), scratch("far"));
+        let scratch = crate::test_dir::new("here-");
+        let home = scratch.path().to_owned();
+        populate(&home);
+        let scratch = crate::test_dir::new("far-");
+        let far = scratch.path().to_owned();
         let (files, short) = gather(&home);
         write(&far, ".claude/settings.json", r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:27892"}}"#);
         write(&far, ".claude/CLAUDE.md", "The host's own.\n");
@@ -1866,9 +1861,6 @@ mod tests {
         assert_eq!(again.to_copy.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [".claude/CLAUDE.md"]);
         run_sh(&far, PUT, &archive(&again.to_copy));
         assert_eq!(std::fs::read_to_string(far.join(".claude/CLAUDE.md.before-olo")).unwrap(), "The host's own.\n");
-        for dir in [home, far] {
-            let _ = std::fs::remove_dir_all(dir);
-        }
     }
 
     /// Item-level diff, selective choices (keep host, take desktop, merge),
@@ -1876,7 +1868,10 @@ mod tests {
     /// instruction sections, and whole files.
     #[test]
     fn conflicts_by_item_with_batch_choices_merge_and_remembered() {
-        let (home, far) = (scratch("plan-here"), scratch("plan-far"));
+        let scratch = crate::test_dir::new("plan-here-");
+        let home = scratch.path().to_owned();
+        let scratch = crate::test_dir::new("plan-far-");
+        let far = scratch.path().to_owned();
 
         // Local desktop settings.
         write(
@@ -2027,9 +2022,5 @@ mod tests {
         let claude3: Value = serde_json::from_slice(&std::fs::read(far.join(".claude/settings.json")).unwrap()).unwrap();
         assert_eq!(claude3["env"]["EDITOR"], "helix");
         assert_eq!(claude3["model"], "sonnet", "remembered KeepHost still honored");
-
-        for dir in [home, far] {
-            let _ = std::fs::remove_dir_all(dir);
-        }
     }
 }

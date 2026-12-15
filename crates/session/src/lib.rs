@@ -32,7 +32,9 @@
 mod autostart;
 mod graphical;
 mod keyd;
+mod os_updates;
 mod own_bus;
+mod passwords;
 mod services;
 mod skills;
 mod upgrade;
@@ -42,7 +44,7 @@ use std::{
     collections::VecDeque,
     ffi::OsString,
     os::{
-        fd::{AsRawFd, FromRawFd, RawFd},
+        fd::{AsFd, AsRawFd, FromRawFd, RawFd},
         unix::{net::UnixListener, process::CommandExt},
     },
     path::{Path, PathBuf},
@@ -105,8 +107,7 @@ const REAL_SHELL: &[&[&str]] = &[
     // mail told of: asleep on its accounts' IDLE until something comes
     // (with no account, until one is added).
     &["olo-mail", "--service"],
-    // The SSH agent (Passwords without a window; it exits, not wanted,
-    // with the agent turned off).
+    // Passwords waits for a launch when the SSH agent is off.
     &["olo-passwords", "--agent"],
     &["olo-secrets"],
     // The coding agents' tab title tool, over loopback HTTP (they
@@ -159,6 +160,16 @@ fn run_file(name: String) -> PathBuf {
 static FOR_THE_COMPOSITOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn run() {
+    // Claim the private reader before a thread or child can start.
+    let links = std::env::var_os("OLO_UPGRADE_FD")
+        .map(|number| {
+            // SAFETY: the old session left its one reader to this process.
+            unsafe {
+                std::env::remove_var("OLO_UPGRADE_FD");
+                olo_protocol::passwords_link::Link::resume(number).ok_or(())
+            }
+        })
+        .transpose();
     // What the login handed on is for the person's compositor alone:
     // noted, and from here nothing this starts has it but that
     // (`spawn`), and this program itself when it starts again
@@ -191,24 +202,35 @@ pub fn run() {
         Some("services" | "restart" | "stop" | "start") => std::process::exit(services::command(&args)),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => {
+            // The priority lookup can start D-Bus threads. They must
+            // inherit the mask or a services request can deliver SIGIO
+            // to one of them and end the session during a reload.
+            block_signals();
             take_tmpdir();
             // The session runs the shell: above apps and background work
             // (olo_protocol::performance::tier; -5, the shell's).
             let _ = olo_system::priority::raise_self(-5);
-            Session::start(args).run()
+            Session::start(args, links).run()
         }
     }
 }
 
-/// Passwords is the SSH agent (`security.passwords.ssh_agent` in the
-/// settings app_server keeps; on unless turned off).
-fn ssh_agent_on() -> bool {
+/// Choose the socket once at sign-in. Older files use Olo Passwords
+/// unless the user turned off its SSH agent.
+fn selected_ssh_agent() -> Option<PathBuf> {
     let path = std::env::var_os("OLO_APP_SERVER_SETTINGS").map(PathBuf::from).unwrap_or_else(|| {
         let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
         config.join("olo/app_server.json")
     });
-    let Ok(text) = std::fs::read_to_string(path) else { return true };
-    serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.pointer("/security/passwords/ssh_agent")?.as_bool()).unwrap_or(true)
+    let settings = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+    let passwords = settings.as_ref().and_then(|s| s.pointer("/security/passwords"));
+    if passwords.and_then(|p| p.get("ssh_agent")?.as_bool()) == Some(false) {
+        return None;
+    }
+    match passwords.and_then(|p| p.get("manager")?.as_str()) {
+        Some("1password") => olo_xdg::onepassword_agent_socket(),
+        _ => Some(olo_xdg::ssh_agent_socket()),
+    }
 }
 
 /// Where programs keep temporary files, from Olo Doctor's file for it
@@ -319,12 +341,20 @@ struct Resume {
     wayland_fd: RawFd,
     ipc_fd: RawFd,
     lock_fd: RawFd,
+    #[serde(default)]
+    services_fd: Option<RawFd>,
+    #[serde(default)]
+    services_clients: Option<services::Inherited>,
     backend: Vec<String>,
     server: Child,
     shell: Vec<Child>,
     /// Re-executed in the middle of a reload, which the new self finishes.
     #[serde(default)]
     reloading: bool,
+    /// Only a session that predates recovery can offer it, even if
+    /// nobody collected the control on the first attempt.
+    #[serde(default)]
+    private_launch: bool,
     #[serde(default)]
     proxy: Option<Proxy>,
     /// Then nudge the programs whose files were replaced (see `bridge`).
@@ -363,7 +393,15 @@ struct Proxy {
     retired: Vec<i32>,
 }
 
+/// Whether a conditional restart may start this service again: not one
+/// Stopped as the person asked (even while its process is still being
+/// reaped); NotWanted (Mail quit), GaveUp and Running may.
+fn restart_if_wanted_allowed(c: &Child) -> bool {
+    c.held != Some(Held::Stopped)
+}
+
 struct Session {
+    links: passwords::Links,
     display: String,
     wayland: UnixListener,
     ipc: UnixListener,
@@ -394,6 +432,8 @@ struct Session {
     /// On the machine's own screens (not nested or headless).
     real: bool,
     upgrades: Option<upgrade::Watcher>,
+    /// OS Updates' look in the background (the person's own session).
+    os_checks: os_updates::Checks,
     /// When keyd was last asked to leave our keys alone.
     keyd_at: Instant,
     /// Our socket and lock files as made (device, inode): removed at the
@@ -425,14 +465,13 @@ struct Session {
 const RESUME_ENV: &str = "OLO_SESSION_RESUME";
 
 impl Session {
-    fn start(args: Vec<String>) -> Session {
-        block_signals();
+    fn start(args: Vec<String>, links: passwords::Reader) -> Session {
         if let Some(state) = std::env::var_os(RESUME_ENV) {
             // SAFETY: single-threaded.
             unsafe { std::env::remove_var(RESUME_ENV) };
             if let Ok(r) = serde_json::from_str::<Resume>(&state.to_string_lossy()) {
                 log(format!("upgraded in place; resuming session on {}", r.display));
-                return Session::resume(r);
+                return Session::resume(r, links);
             }
         }
         let no_shell = args.iter().any(|a| a == "--no-shell");
@@ -457,7 +496,7 @@ impl Session {
         let ipc_path = runtime_dir().join(format!("olo-{display}.sock"));
         let _ = std::fs::remove_file(&ipc_path);
         // Window places carry over a reload, never into a new session.
-        let _ = std::fs::remove_file(layout_path(&display));
+        clear_layout(&layout_path(&display));
         let ipc = UnixListener::bind(&ipc_path).unwrap_or_else(|e| {
             log(format!("could not create the IPC socket: {e}"));
             std::process::exit(1);
@@ -471,6 +510,7 @@ impl Session {
         log(format!("session on {display}, pid {}", std::process::id()));
 
         let mut s = Session {
+            links: passwords::Links::default(),
             watchdog: watchdog::Watchdog::start(ipc_path.clone()),
             shell_check_at: None,
             display,
@@ -491,6 +531,7 @@ impl Session {
             real: false,
             upgrades: None,
             keyd_at: Instant::now(),
+            os_checks: os_updates::Checks::new(),
             files: Vec::new(),
             proxy: None,
             proxy_binary: None,
@@ -562,7 +603,7 @@ impl Session {
                 argvs.extend(own_bus::services(&b.address));
             }
             for argv in argvs {
-                let pid = spawn(&argv, &[]).unwrap_or(0);
+                let pid = spawn_child(&argv, &[], false, real.then_some(&mut s.links)).unwrap_or(0);
                 s.shell.push(Child::started(argv, pid));
             }
         }
@@ -588,7 +629,7 @@ impl Session {
         }
     }
 
-    fn resume(mut r: Resume) -> Session {
+    fn resume(mut r: Resume, links: passwords::Reader) -> Session {
         // Children a Tabula session started go by their new names.
         for c in std::iter::once(&mut r.server).chain(r.shell.iter_mut()).chain(r.proxy.iter_mut().map(|p| &mut p.child)) {
             if let Some(name) = c.argv.first_mut() {
@@ -600,6 +641,19 @@ impl Session {
         for fd in [r.wayland_fd, r.ipc_fd, r.lock_fd] {
             set_cloexec(fd, true);
         }
+        let path = olo_protocol::services::socket_path(&runtime_dir(), &r.display);
+        let control = match r.services_fd {
+            Some(fd) => {
+                set_cloexec(fd, true);
+                // SAFETY: our own listener, handed over with the display sockets.
+                let mut control = services::Control::new(path, unsafe { UnixListener::from_raw_fd(fd) });
+                if let Some(clients) = r.services_clients {
+                    control.restore(clients);
+                }
+                Some(control)
+            }
+            None => services::Control::bind(&path),
+        };
         let (proxy_binary, retired) = r.proxy.as_ref().map_or((None, Vec::new()), |p| (p.binary, p.retired.clone()));
         // SAFETY: as above.
         let proxy = r.proxy.map(|p| unsafe {
@@ -610,7 +664,12 @@ impl Session {
         let ipc_path = run_file(format!("olo-{}.sock", r.display));
         let real = r.backend.iter().any(|b| b == "--tty-udev") && !r.greeter;
         let greeter = r.greeter;
+        let mut agents = r.shell.iter().filter(|c| c.argv.first().is_some_and(|name| name == "olo-passwords"));
+        let agent = agents.next();
+        let legacy = r.reloading && !r.private_launch && agents.next().is_none() && agent.is_some_and(|c| c.argv == ["olo-passwords", "--agent"] && c.held.is_none() && !c.restart_asked);
+        let (links, retained) = if real { passwords::Links::resume(links, r.server.pid, agent.map_or(0, |c| c.pid), legacy) } else { (passwords::Links::default(), None) };
         let mut s = Session {
+            links,
             watchdog: watchdog::Watchdog::start(ipc_path.clone()),
             shell_check_at: None,
             display: r.display,
@@ -631,6 +690,7 @@ impl Session {
             real,
             upgrades: None,
             keyd_at: Instant::now(),
+            os_checks: os_updates::Checks::new(),
             files: Vec::new(),
             proxy,
             proxy_binary,
@@ -638,10 +698,9 @@ impl Session {
             no_proxy: std::env::var_os("OLO_NO_WAYLAND_PROXY").is_some(),
             starting: false,
             greeter,
-            control: None,
+            control,
         };
         s.own_files();
-        s.control = services::Control::bind(&olo_protocol::services::socket_path(&runtime_dir(), &s.display));
         // (A session from before the mark says so from this upgrade on:
         // programs it started without the variable are at the computer
         // from now.)
@@ -670,6 +729,7 @@ impl Session {
         // A service left stopped after crashing again and again may be
         // fixed by this upgrade: started again.
         s.restart_stopped();
+        #[cfg(not(test))]
         if real {
             // This version's skills, for agents run from now on.
             skills::start();
@@ -696,7 +756,7 @@ impl Session {
                 let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
                 if !s.shell.iter().any(|c| c.argv == argv) {
                     log(format!("starting {} (new in this version)", argv[0]));
-                    let pid = spawn(&argv, &[]).unwrap_or(0);
+                    let pid = spawn_child(&argv, &[], false, real.then_some(&mut s.links)).unwrap_or(0);
                     s.shell.push(Child::started(argv, pid));
                 }
             }
@@ -704,14 +764,27 @@ impl Session {
         if exe().file_name().is_some_and(|n| n == "tabula-session") {
             s.bridge();
         }
+        // The outgoing session may have nudged the apps before this
+        // exec, without changing app_server. Reconcile the controls even
+        // when that session already used its legacy offer.
         if r.reloading {
-            s.reload();
+            s.reload_retaining(retained);
+        } else {
+            s.passwords_requests();
+            if s.links.needs_server() && s.passwords_agent().is_some() {
+                s.reload();
+            }
         }
         if r.nudge
             && let Some(w) = &s.upgrades
         {
             w.nudge(&[std::process::id() as i32, s.server.pid]);
         }
+        // Answer the restart that brought us here and finish its batch
+        // before taking new requests. Refresh the watches here too.
+        s.answer_services();
+        // A request could already be waiting, with no new signal to come.
+        s.serve_services();
         s
     }
 
@@ -749,6 +822,10 @@ impl Session {
             fds.push(proxied.as_raw_fd());
         }
         let mut env = vec![("OLO_WAYLAND_FD", fds[0].to_string()), ("OLO_IPC_FD", fds[1].to_string())];
+        if self.greeter {
+            // (The login screen: app_server reads and starts no command shortcuts.)
+            env.push(("OLO_GREETER", "1".into()));
+        }
         if std::mem::take(&mut self.rescue_next) {
             // (olo_protocol::rescue::START_ENV.)
             env.push(("OLO_RESCUE", "1".into()));
@@ -766,7 +843,7 @@ impl Session {
             set_cloexec(fd, false);
         }
         self.server.argv = argv.clone();
-        self.server.pid = spawn_child(&argv, &env, self.real && FOR_THE_COMPOSITOR.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(0);
+        self.server.pid = spawn_child(&argv, &env, self.real && FOR_THE_COMPOSITOR.load(std::sync::atomic::Ordering::Relaxed), self.real.then_some(&mut self.links)).unwrap_or(0);
         self.server.since = now_secs();
         for &fd in &fds {
             set_cloexec(fd, true);
@@ -905,10 +982,15 @@ impl Session {
             match wait_signal(Duration::from_secs(2)) {
                 Some(libc::SIGHUP | libc::SIGUSR1) => self.reload(),
                 Some(libc::SIGUSR2) => self.upgrade(),
+                Some(libc::SIGIO) => self.passwords_requests(),
                 Some(libc::SIGTERM | libc::SIGINT) => self.shutdown(0),
                 _ => {}
             }
             self.reap();
+            if !self.stopping && self.links.lost_server() && self.passwords_agent().is_some() {
+                self.reload();
+            }
+            self.links.collect(Instant::now);
             if !self.stopping {
                 self.watchdog.check(self.server.pid);
                 self.check_shell();
@@ -928,6 +1010,13 @@ impl Session {
             // A release's install, done: switched to as a build's is.
             if let Some(done) = self.upgrades.as_mut().and_then(|w| w.release_installed()) {
                 self.upgraded(done);
+            }
+            if self.real
+                && !self.greeter
+                && !self.stopping
+                && let Some(dir) = exe().parent()
+            {
+                self.os_checks.when_due(dir);
             }
             // `keyd reload` forgets what we asked.
             if self.real && self.keyd_at.elapsed() > Duration::from_secs(60) {
@@ -949,13 +1038,28 @@ impl Session {
     /// What's been asked about the services, answered; and the list, to
     /// those watching it, if it changed.
     fn serve_services(&mut self) {
+        let Some(control) = &mut self.control else { return };
+        control.receive();
+        self.answer_services();
+    }
+
+    fn answer_services(&mut self) {
         use olo_protocol::services::{Ask, Said};
-        let Some(mut control) = self.control.take() else { return };
-        for (i, asked) in control.take() {
+        while let Some(control) = &mut self.control {
+            let Some((i, asked)) = control.pending.pop_front() else { break };
             let done = match &asked {
                 Err(message) => Err(message.clone()),
                 Ok(Ask::List | Ask::Watch) => Ok(()),
+                Ok(Ask::Restart { program }) | Ok(Ask::RestartIfWanted { program }) if program == "olo-app-server" => {
+                    // Reload may exec. Either we or our replacement
+                    // owe the caller the new list, never another restart.
+                    control.pending.push_front((i, Ok(Ask::List)));
+                    log("restarting app_server, as asked (a reload)");
+                    self.reload();
+                    continue;
+                }
                 Ok(Ask::Restart { program }) => self.restart_service(program),
+                Ok(Ask::RestartIfWanted { program }) => self.restart_if_wanted(program),
                 Ok(Ask::Stop { program }) => self.stop_service(program),
                 Ok(Ask::Start { program }) => self.start_service(program),
             };
@@ -963,12 +1067,15 @@ impl Session {
                 Ok(()) => Said::Services { services: self.services() },
                 Err(message) => Said::Error { message },
             };
-            control.answer(i, &said, matches!(asked, Ok(Ask::Watch)));
+            if let Some(control) = &mut self.control {
+                control.answer(i, &said, matches!(asked, Ok(Ask::Watch)));
+            }
         }
-        control.done_with_askers();
-        let now = control.watched().then(|| self.services());
-        control.changed(now.as_deref());
-        self.control = Some(control);
+        let now = self.control.as_ref().is_some_and(services::Control::watched).then(|| self.services());
+        if let Some(control) = &mut self.control {
+            control.done_with_askers();
+            control.changed(now.as_deref());
+        }
     }
 
     /// The shell service run by `program`.
@@ -977,14 +1084,22 @@ impl Session {
         self.shell.iter().position(|c| c.argv.first().is_some_and(|p| name(p) == program)).ok_or_else(|| format!("the session runs no service {program}"))
     }
 
-    /// End it and start it again as soon as it has ended (one not
-    /// running is started); the window server's is the session's reload.
-    fn restart_service(&mut self, program: &str) -> Result<(), String> {
-        if program == "olo-app-server" {
-            log("restarting app_server, as asked (a reload)");
-            self.reload();
+    /// Restart one unless the person Stopped it in Preferences ▸ Services
+    /// (`Held::Stopped`, even while its process is still being reaped):
+    /// checked here under this single owner, atomically with Stop/Start.
+    /// A service that ended NotWanted (Mail quit) or is running is
+    /// restarted; one Stopped is left alone.
+    fn restart_if_wanted(&mut self, program: &str) -> Result<(), String> {
+        let i = self.service_index(program)?;
+        if !restart_if_wanted_allowed(&self.shell[i]) {
             return Ok(());
         }
+        self.restart_service(program)
+    }
+
+    /// End it and start it again as soon as it has ended (one not
+    /// running is started).
+    fn restart_service(&mut self, program: &str) -> Result<(), String> {
         let i = self.service_index(program)?;
         let c = &mut self.shell[i];
         if c.pid <= 0 {
@@ -1027,7 +1142,7 @@ impl Session {
         log(format!("starting {}, as asked", c.argv[0]));
         c.crashes.clear();
         c.held = None;
-        c.pid = spawn(&c.argv, &[]).unwrap_or(0);
+        c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
         c.since = now_secs();
         if c.pid <= 0 {
             c.held = Some(Held::GaveUp);
@@ -1060,6 +1175,10 @@ impl Session {
         }
         let Some(w) = &self.upgrades else { return };
         let restarts = done.iter().any(|p| p == "olo-app-server");
+        if done.iter().any(|p| p == "olo-passwords") {
+            // An outstanding repair pins the previous installed binary.
+            self.links.retire_offer();
+        }
         if restarts {
             // Our apps re-execute as it restarts (the kit does, as it
             // reconnects), into their new versions: what is still on an
@@ -1084,6 +1203,7 @@ impl Session {
         }
         // (A new session does this as it resumes.)
         self.renew_proxy_if_upgraded();
+        self.repair_passwords();
     }
 
     /// A screen (a headless session of the installed programs) installs
@@ -1319,25 +1439,78 @@ impl Session {
         }
     }
 
+    fn passwords_agent(&self) -> Option<i32> {
+        if !self.real || self.stopping {
+            return None;
+        }
+        let mut agents = self.shell.iter().filter(|c| c.argv.first().is_some_and(|name| name == "olo-passwords"));
+        let child = agents.next()?;
+        (agents.next().is_none() && child.argv == ["olo-passwords", "--agent"] && child.pid > 1 && child.held.is_none() && !child.restart_asked).then_some(child.pid)
+    }
+
+    fn passwords_requests(&mut self) {
+        if self.links.requests()
+            && let Some(transfer) = self.links.prepare(olo_protocol::passwords_link::Role::Passwords, self.server.pid)
+        {
+            self.links.finish(transfer);
+        }
+        self.repair_passwords();
+    }
+
+    fn repair_passwords(&mut self) {
+        if let Some(child) = self.passwords_agent() {
+            self.links.repair(child);
+        }
+    }
+
     /// Restart app_server in place (clients reconnect on their own).
     fn reload(&mut self) {
+        self.reload_retaining(None);
+    }
+
+    fn reload_retaining(&mut self, retained: Option<i32>) {
+        self.links.retire_offer();
         log("reloading");
         self.mend_sockets();
         if own_binary().is_some() && own_binary() != self.binary {
             self.exec_self(true, false);
         }
+        // The reload signal can arrive with SIGIO. Include any child
+        // that has already announced itself on the current pair.
+        self.links.requests();
         let old = self.server.pid;
+        let mut prepared = (old > 0 && self.real).then(|| self.links.prepare(olo_protocol::passwords_link::Role::Server, old)).flatten();
+        // Arm immediately before the disconnect that can make Passwords
+        // exec. The old server has five seconds to exit. A later nudge
+        // (NUDGE_AFTER_RELOAD) also fits within the offer.
+        let mut offer = retained.and_then(passwords::offer);
         if old > 0 {
             // SAFETY: signalling our own child.
             unsafe { libc::kill(old, libc::SIGTERM) };
-            if !wait_for(old, Duration::from_secs(5)) {
+            let status = wait_status(old, Duration::from_secs(5));
+            if status.is_none() {
                 log("app_server did not stop; killing it");
                 // SAFETY: as above.
                 unsafe { libc::kill(old, libc::SIGKILL) };
-                wait_for(old, Duration::from_secs(2));
+                wait_status(old, Duration::from_secs(2));
+            }
+            if status != Some(0) {
+                offer = None;
+            }
+            if prepared.is_some()
+                && (status != Some(0) || !self.links.server_finished())
+                && let Some(transfer) = prepared.take()
+            {
+                self.links.abort(&transfer);
             }
         }
         self.start_server();
+        if let Some(transfer) = prepared {
+            self.links.finish(transfer);
+        } else if let Some(offer) = offer {
+            self.links.after_reload(offer);
+        }
+        self.repair_passwords();
     }
 
     /// Become the upgraded olo-session, keeping children and sockets
@@ -1360,6 +1533,7 @@ impl Session {
     }
 
     fn exec_self(&mut self, reloading: bool, nudge: bool) {
+        self.links.retire_offer();
         let mut fds = vec![self.wayland.as_raw_fd(), self.ipc.as_raw_fd(), self.lock.as_raw_fd()];
         let proxy = self.proxy.as_ref().map(|(direct, proxied, child)| Proxy {
             direct_fd: direct.as_raw_fd(),
@@ -1371,17 +1545,29 @@ impl Session {
         if let Some(p) = &proxy {
             fds.extend([p.direct_fd, p.proxied_fd]);
         }
+        let services_fd = self.control.as_ref().filter(|_| services::supports(exe(), services::LISTENER)).map(services::Control::fd);
+        fds.extend(services_fd);
+        let saved = services_fd.and_then(|_| self.control.as_ref()?.save(exe()));
+        // The record file must stay open until exec, including on error.
+        let (services_clients, _record) = saved.unzip();
+        if let Some(clients) = &services_clients {
+            fds.extend(clients.descriptors());
+        }
+        let reader = (self.real && services::supports(exe(), passwords::READER)).then(|| self.links.save().ok()).flatten();
         let resume = Resume {
             display: self.display.clone(),
             wayland_fd: fds[0],
             ipc_fd: fds[1],
             lock_fd: fds[2],
+            services_fd,
+            services_clients,
             backend: self.backend.clone(),
             server: self.server.clone(),
             shell: self.shell.clone(),
             stale: self.stale_check.map(|(at, stage)| (now_secs().saturating_sub(at.elapsed().as_secs()), stage)),
             nudge_in_ms: self.nudge_at.map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
             reloading,
+            private_launch: true,
             proxy,
             nudge,
             greeter: self.greeter,
@@ -1409,7 +1595,10 @@ impl Session {
         let cap = FOR_THE_COMPOSITOR.load(std::sync::atomic::Ordering::Relaxed).then_some(olo_system::caps::SYS_NICE);
         cmd.env(RESUME_ENV, state);
         let e = match cap.map(olo_system::caps::for_exec).transpose() {
-            Ok(_) => cmd.exec(),
+            Ok(_) => match reader {
+                Some(reader) => olo_xdg::exec_private(&mut cmd, reader.as_fd()),
+                None => olo_xdg::exec_self(&cmd),
+            },
             Err(e) => e,
         };
         if cap.is_some()
@@ -1444,7 +1633,7 @@ impl Session {
                     self.shutdown(0);
                 }
                 log(format!("app_server died ({}); restarting it", describe(status)));
-                if !note_crash(&mut self.server) {
+                if !note_crash(&mut self.server, Instant::now()) {
                     log("app_server keeps crashing; giving up");
                     self.shutdown(1);
                 }
@@ -1454,6 +1643,7 @@ impl Session {
                 }
                 self.server.restarts += 1;
                 self.start_server();
+                self.repair_passwords();
             } else if let Some(i) = self.retired.iter().position(|&p| p == pid) {
                 self.retired.remove(i);
                 log(format!("the old olo-wlproxy (pid {pid}) is done: its programs have all closed"));
@@ -1463,7 +1653,7 @@ impl Session {
                     continue;
                 }
                 log(format!("olo-wlproxy exited ({}); other programs lost their windows", describe(status)));
-                if note_crash(c) {
+                if note_crash(c, Instant::now()) {
                     self.start_proxy();
                 } else {
                     log("olo-wlproxy keeps exiting; app_server takes the socket itself from now on");
@@ -1481,6 +1671,9 @@ impl Session {
                     self.shutdown(0);
                 }
                 let c = &mut self.shell[i];
+                if c.argv == ["olo-passwords", "--agent"] {
+                    self.links.retire_offer();
+                }
                 let bus = Path::new(&c.argv[0]).file_name().is_some_and(|n| n == "olo-bus");
                 if c.held == Some(Held::Stopped) {
                     log(format!("{} stopped, as asked", c.argv[0]));
@@ -1489,7 +1682,7 @@ impl Session {
                 }
                 if std::mem::take(&mut c.restart_asked) {
                     log(format!("{} ended; starting it again, as asked", c.argv[0]));
-                    c.pid = spawn(&c.argv, &[]).unwrap_or(0);
+                    c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
                     c.since = now_secs();
                 } else if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == olo_xdg::SERVICE_NOT_WANTED {
                     log(format!("{} isn't wanted (turned off); not started again", c.argv[0]));
@@ -1498,8 +1691,8 @@ impl Session {
                     continue;
                 } else {
                     log(format!("{} exited ({}); restarting it", c.argv[0], describe(status)));
-                    if note_crash(c) {
-                        c.pid = spawn(&c.argv, &[]).unwrap_or(0);
+                    if restart_service(c, self.real, status, Instant::now()) {
+                        c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
                         c.since = now_secs();
                         c.restarts += 1;
                     } else {
@@ -1537,7 +1730,7 @@ impl Session {
         for c in self.shell.iter_mut().filter(|c| c.pid == 0) {
             log(format!("starting {} again", c.argv[0]));
             c.crashes.clear();
-            c.pid = spawn(&c.argv, &[]).unwrap_or(0);
+            c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
         }
     }
 
@@ -1555,7 +1748,7 @@ impl Session {
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         for &p in &pids {
-            wait_for(p, deadline.saturating_duration_since(Instant::now()));
+            wait_status(p, deadline.saturating_duration_since(Instant::now()));
         }
         if let Some(w) = &self.upgrades {
             w.forget();
@@ -1570,7 +1763,7 @@ impl Session {
                 let _ = std::fs::remove_file(path);
             }
         }
-        let _ = std::fs::remove_file(layout_path(&self.display));
+        clear_layout(&layout_path(&self.display));
         let pid_file = run_file(format!("olo-session-{}.pid", self.display));
         if std::fs::read_to_string(&pid_file).is_ok_and(|p| p.trim() == std::process::id().to_string()) {
             let _ = std::fs::remove_file(pid_file);
@@ -1579,9 +1772,30 @@ impl Session {
     }
 }
 
-/// Record a crash; false once it has crashed too often recently.
-fn note_crash(c: &mut Child) -> bool {
+fn restart_service(c: &mut Child, real: bool, status: i32, now: Instant) -> bool {
+    // A normal return from the kit can mean the display went away.
+    // Only an explicit close returns the supervised copy to dormancy.
+    let closed = real && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == olo_xdg::PASSWORDS_DORMANT && Path::new(&c.argv[0]).file_name().is_some_and(|n| n == "olo-passwords");
+    closed || note_crash(c, now)
+}
+
+#[test]
+fn closing_passwords_repeatedly_keeps_the_private_receiver_available() {
+    let mut service = Child::started(vec!["/bin/olo-passwords".into(), "--agent".into()], 0);
     let now = Instant::now();
+    // waitpid reports the exit code in the high byte.
+    let closed = olo_xdg::PASSWORDS_DORMANT << 8;
+    for _ in 0..=CRASH_LIMIT {
+        assert!(restart_service(&mut service, true, closed, now), "closing Passwords stopped its receiver");
+    }
+    for _ in 0..CRASH_LIMIT {
+        assert!(restart_service(&mut service, true, 0, now), "ordinary closes spent the crash budget");
+    }
+    assert!(!restart_service(&mut service, true, 0, now), "repeated exits with status zero kept restarting Passwords");
+}
+
+/// Record a crash; false once it has crashed too often recently.
+fn note_crash(c: &mut Child, now: Instant) -> bool {
     c.crashes.push_back(Some(now));
     c.crashes.retain(|t| t.is_some_and(|t| now.duration_since(t) < CRASH_WINDOW));
     c.crashes.len() <= CRASH_LIMIT
@@ -1602,10 +1816,10 @@ fn describe(status: i32) -> String {
 /// Start `argv[0]` (preferring the binary next to ours, so a development
 /// build runs its own components).
 fn spawn(argv: &[String], env: &[(&str, String)]) -> Option<i32> {
-    spawn_child(argv, env, false)
+    spawn_child(argv, env, false, None)
 }
 
-fn spawn_child(argv: &[String], env: &[(&str, String)], compositor: bool) -> Option<i32> {
+fn spawn_child(argv: &[String], env: &[(&str, String)], compositor: bool, links: Option<&mut passwords::Links>) -> Option<i32> {
     // xdg-desktop-portal on an agent screen's bus (own_bus::services).
     let portal_env = argv[0].ends_with("/xdg-desktop-portal").then(|| (own_bus::PORTAL_FRONTEND_ENV.0, own_bus::PORTAL_FRONTEND_ENV.1.to_owned()));
     let env: Vec<(&str, String)> = env.iter().cloned().chain(portal_env).collect();
@@ -1640,7 +1854,11 @@ fn spawn_child(argv: &[String], env: &[(&str, String)], compositor: bool) -> Opt
             Ok(())
         });
     }
-    match cmd.spawn() {
+    let child = match links {
+        Some(links) => links.start(&argv[0], cmd),
+        None => cmd.spawn(),
+    };
+    match child {
         Ok(child) => {
             let pid = child.id() as i32;
             // Reaped by waitpid in `reap`, not through `Child`.
@@ -1655,17 +1873,17 @@ fn spawn_child(argv: &[String], env: &[(&str, String)], compositor: bool) -> Opt
 }
 
 /// Wait up to `timeout` for `pid` to exit (reaping it).
-fn wait_for(pid: i32, timeout: Duration) -> bool {
+fn wait_status(pid: i32, timeout: Duration) -> Option<i32> {
     let deadline = Instant::now() + timeout;
     loop {
         let mut status = 0;
         // SAFETY: plain waitpid.
         let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if r == pid || r < 0 {
-            return true;
+            return Some(if r == pid { status } else { -1 });
         }
         if Instant::now() >= deadline {
-            return false;
+            return None;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -1754,6 +1972,11 @@ fn layout_path(display: &str) -> PathBuf {
     run_file(format!("olo-layout-{display}.json"))
 }
 
+fn clear_layout(layout: &Path) {
+    let _ = std::fs::remove_file(layout);
+    let _ = std::fs::remove_file(layout.with_extension("bundles.json"));
+}
+
 /// How many `wayland-N` names are tried (libwayland's own clients stop at
 /// 32): a fuzzer's sweep runs 50 sessions in one runtime directory, and
 /// the 33rd found none.
@@ -1805,11 +2028,12 @@ fn set_session_env(display: &str, ipc: &Path) {
         // SAFETY: single-threaded start-up.
         unsafe { std::env::set_var(k, v) };
     }
-    // Passwords as the SSH agent (Preferences ▸ Security, on by default),
-    // unless the login gave one.
-    if std::env::var_os("SSH_AUTH_SOCK").is_none() && ssh_agent_on() {
+    // Keep any value inherited from the login, including an empty one.
+    if std::env::var_os("SSH_AUTH_SOCK").is_none()
+        && let Some(socket) = selected_ssh_agent()
+    {
         // SAFETY: single-threaded start-up.
-        unsafe { std::env::set_var("SSH_AUTH_SOCK", olo_xdg::ssh_agent_socket()) };
+        unsafe { std::env::set_var("SSH_AUTH_SOCK", socket) };
     }
     // The login screen's PATH needn't include where we're installed
     // (~/.local/bin): put our directory first, for everything we start.
@@ -1852,7 +2076,67 @@ fn now_secs() -> u64 {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tmpdir_tests {
+    #[test]
+    fn the_selected_ssh_agent_applies_at_sign_in_unless_the_login_supplied_one() {
+        const CHILD: &str = "OLO_CHECK_SSH_AGENT";
+        if let Some(expected) = std::env::var_os(CHILD) {
+            super::set_session_env("wayland-sam", std::path::Path::new("test.sock"));
+            let actual = std::env::var_os("SSH_AUTH_SOCK");
+            let expected = match expected.to_str().unwrap() {
+                "olo" => Some(olo_xdg::ssh_agent_socket().into_os_string()),
+                "1password" => Some(std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".1password/agent.sock").into_os_string()),
+                "off" => None,
+                _ => Some(expected),
+            };
+            assert_eq!(actual, expected);
+            return;
+        }
+        let root = super::test_dir::new("olo-sign-in-");
+        let file = root.path().join("settings.json");
+        for (manager, on, inherited, expected) in [
+            ("olo", true, None, "olo"),
+            ("olo", false, None, "off"),
+            ("1password", true, Some("ana.sock"), "ana.sock"),
+            ("1password", true, Some(""), ""),
+            ("1password", false, None, "off"),
+            ("1password", true, None, "1password"),
+        ] {
+            let settings = serde_json::json!({"security": {"passwords": {"manager": manager, "ssh_agent": on}}});
+            std::fs::write(&file, settings.to_string()).unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["--exact", "tmpdir_tests::the_selected_ssh_agent_applies_at_sign_in_unless_the_login_supplied_one"])
+                .env(CHILD, expected)
+                .env("HOME", root.path())
+                .env("XDG_RUNTIME_DIR", root.path())
+                .env("OLO_APP_SERVER_SETTINGS", &file)
+                .env_remove("SSH_AUTH_SOCK");
+            if let Some(value) = inherited {
+                child.env("SSH_AUTH_SOCK", value);
+            }
+            let out = child.output().unwrap();
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn logout_removes_only_this_displays_layout_and_bundle_names() {
+        let dir = super::test_dir::new("olo-session-layout-");
+        let layout = dir.path().join("olo-layout-wayland-1.json");
+        let names = dir.path().join("olo-layout-wayland-1.bundles.json");
+        let other = dir.path().join("olo-layout-wayland-2.bundles.json");
+        for path in [&layout, &names, &other] {
+            std::fs::write(path, "Amber").unwrap();
+        }
+        super::clear_layout(&layout);
+        assert_eq!([layout.exists(), names.exists(), other.exists()], [false, false, true]);
+    }
+
     #[test]
     fn reads_doctors_file() {
         let text = "# Olo Doctor: ...\n# Remove this file to undo.\nTMPDIR=/var/tmp\nTMP = /var/tmp\nTEMP=\"/var/tmp\"\nPATH=/nope\n";
@@ -1879,5 +2163,90 @@ mod retire_tests {
         for p in ["/usr/libexec/xdg-desktop-portal-gtk", "xdg-desktop-portal-gnome", "tabula-deskbar"] {
             assert!(!super::runs(p), "{p}");
         }
+    }
+}
+
+#[cfg(test)]
+mod service_restart_tests {
+    use super::*;
+
+    /// A service stopped in Preferences stays stopped when Mail opens.
+    /// An explicit Restart still starts the same program.
+    #[test]
+    fn restart_requests_dispatch_conditionally_and_unconditionally() {
+        use olo_protocol::services::State;
+        let dir = test_dir::with_limit("services-", 85);
+        let path = |name: &str| dir.path().join(name);
+        let socket = |name: &str| UnixListener::bind(path(name)).unwrap();
+        // Use the test executable in list mode so the stand-in exits on its own.
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), path("olo-mail")).unwrap();
+        let mut mail = Child::started(vec![path("olo-mail").to_string_lossy().into_owned(), "--list".into(), "--exact".into(), "unused".into()], 0);
+        mail.held = Some(Held::Stopped);
+        let mut session = Session {
+            links: passwords::Links::default(),
+            display: String::new(),
+            wayland: socket("wayland"),
+            ipc: socket("ipc"),
+            ipc_path: path("ipc"),
+            lock: std::fs::File::create(path("lock")).unwrap(),
+            backend: Vec::new(),
+            server: Child::started(Vec::new(), 0),
+            rescue_next: false,
+            shell: vec![mail],
+            stale_check: None,
+            leftovers: Vec::new(),
+            nudge_at: None,
+            binary: None,
+            replaced_since: None,
+            stopping: false,
+            real: false,
+            upgrades: None,
+            os_checks: os_updates::Checks::new(),
+            keyd_at: Instant::now(),
+            files: Vec::new(),
+            watchdog: watchdog::Watchdog::idle(),
+            shell_check_at: None,
+            proxy: None,
+            proxy_binary: None,
+            retired: Vec::new(),
+            no_proxy: true,
+            starting: false,
+            greeter: false,
+            control: Some(services::Control::new(path("services"), socket("services"))),
+        };
+        for (request, expected) in [
+            (r#"{"do":"restart_if_wanted","program":"olo-mail"}"#, State::Stopped),
+            (r#"{"do":"restart","program":"olo-mail"}"#, State::Running),
+        ] {
+            session.control.as_mut().unwrap().pending.push_back((0, Ok(serde_json::from_str(request).unwrap())));
+            session.answer_services();
+            let mail = &session.services()[1];
+            if mail.pid > 0 {
+                assert_eq!(wait_status(mail.pid, Duration::from_secs(30)), Some(0));
+            }
+            assert_eq!(mail.state, expected, "{request}");
+        }
+    }
+
+    #[test]
+    fn conditional_restart_respects_a_stop_as_the_person_asked() {
+        let mut child = Child::started(vec!["olo-mail".into()], 123);
+        child.held = Some(Held::Stopped);
+        assert!(!restart_if_wanted_allowed(&child), "a stopped service still being reaped was restarted");
+        // Stop between requests: a List could have said NotWanted, then
+        // Stop arrives before the conditional restart is checked.
+        child.pid = 0;
+        child.held = Some(Held::NotWanted);
+        assert!(restart_if_wanted_allowed(&child), "a NotWanted service was not recovered");
+        child.held = Some(Held::Stopped);
+        assert!(!restart_if_wanted_allowed(&child), "Stop between List and Restart was lost");
+        // Running (a service still on its way out after Quit) may restart.
+        child.pid = 123;
+        child.held = None;
+        assert!(restart_if_wanted_allowed(&child), "a running service was not restarted");
+        // GaveUp may be started again by Mail after Quit.
+        child.pid = 0;
+        child.held = Some(Held::GaveUp);
+        assert!(restart_if_wanted_allowed(&child));
     }
 }

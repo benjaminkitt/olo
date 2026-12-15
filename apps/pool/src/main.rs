@@ -264,7 +264,6 @@ fn clients_now(as_json: bool) -> std::process::ExitCode {
 /// olo-session never sees an old program). Nothing else: about 8 MB
 /// resident, asleep in poll.
 fn keeper() -> std::process::ExitCode {
-    use std::os::unix::process::CommandExt as _;
     // (Its pid waited for the copy before it handed over: not any more.)
     olo_kit::restore::mark_waiting(false);
     let port = gateway::port();
@@ -324,11 +323,8 @@ fn keeper() -> std::process::ExitCode {
                     libc::SIGURG => {
                         // A new version installed: its keeper, in place (the
                         // mask, and what's pending, carry across).
-                        if let Ok(exe) = std::env::current_exe() {
-                            let exe = std::path::PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
-                            let e = std::process::Command::new(exe).env(ui::KEEPER_ENV, "1").exec();
-                            eprintln!("olo-pool: the keeper couldn’t become the new version: {e}");
-                        }
+                        let e = become_keeper();
+                        eprintln!("olo-pool: the keeper couldn’t become the new version: {e}");
                     }
                     s @ (libc::SIGTERM | libc::SIGINT | libc::SIGHUP) => {
                         for &p in &follow {
@@ -352,12 +348,15 @@ fn keeper() -> std::process::ExitCode {
 /// Become the keeper (`keeper`), as a program of its own (its environment
 /// says so, for Olo Doctor to know it by); returns only if it couldn't.
 fn become_keeper() -> std::io::Error {
-    use std::os::unix::process::CommandExt as _;
     let exe = match std::env::current_exe() {
         Ok(e) => std::path::PathBuf::from(e.to_string_lossy().trim_end_matches(" (deleted)")),
         Err(e) => return e,
     };
-    std::process::Command::new(exe).env(ui::KEEPER_ENV, "1").env_remove(ui::KEPT_ENV).env_remove(olo_kit::restore::ENV).exec()
+    let (next, _account_lock) = match Program::open(&exe, ACCOUNT_DESKTOP) {
+        Ok(next) => next,
+        Err(e) => return e,
+    };
+    olo_xdg::exec_self(std::process::Command::new(next.path()).env(ui::KEEPER_ENV, "1").env_remove(ui::KEPT_ENV).env_remove(olo_kit::restore::ENV))
 }
 
 /// Whether the version before this one (re-executing in place) had its
@@ -463,8 +462,15 @@ fn opener() -> std::process::ExitCode {
     std::process::ExitCode::from(status)
 }
 
+use olo_token_pool::replacement::{ACCOUNT_DESKTOP, Program};
+
+#[used]
+#[unsafe(link_section = ".olo.accounts")]
+static ACCOUNTS: [u8; ACCOUNT_DESKTOP.len()] = *ACCOUNT_DESKTOP;
+
 fn main() -> std::process::ExitCode {
     olo_crash::install();
+    std::hint::black_box(&ACCOUNTS);
     // Started as a separate Antigravity sign-in's `xdg-open`: that alone,
     // before anything of the pool's or a window's.
     if std::env::args_os().next().is_some_and(|a| std::path::Path::new(&a).file_name().is_some_and(|n| n == "xdg-open")) {
@@ -548,6 +554,7 @@ fn main() -> std::process::ExitCode {
             eprintln!("olo-pool: --put-back takes claude or codex");
             return std::process::ExitCode::FAILURE;
         };
+        olo_token_pool::ownership::start();
         return match clients::put_back(p) {
             Ok(()) => {
                 println!("{} is off the pool’s proxy (from its next start).", p.client());
@@ -560,6 +567,7 @@ fn main() -> std::process::ExitCode {
         };
     }
     if has("--restart-codex-service") {
+        olo_token_pool::ownership::start();
         return match codex_daemon::restart_now() {
             Ok(pid) => {
                 println!("Codex’s service restarted (pid {pid}).");
@@ -622,6 +630,7 @@ fn main() -> std::process::ExitCode {
     // Never the demo, which touches nothing of the person's, nor a
     // command that only asks the pool something.)
     if !demo {
+        olo_token_pool::ownership::start();
         let retired = match clients::retire_agy() {
             Ok(r) => r,
             Err(e) => {
@@ -638,7 +647,7 @@ fn main() -> std::process::ExitCode {
         let _ = std::fs::remove_file(olo_xdg::state_dir().join("pool").join("agy-notice.json"));
     }
     olo_kit::run(APP_ID, move |app| {
-        olo_kit::stay_resident();
+        olo_kit::background_app();
         let proxy = olo_kit::proxy();
         if !demo {
             instance::listen(APP_ID, proxy.clone());

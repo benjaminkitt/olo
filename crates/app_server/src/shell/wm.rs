@@ -5,6 +5,7 @@
 //! or bottom edge zooms it vertically, its left or right edge
 //! horizontally (`toggle_zoom_along`); the corners only resize.
 
+use super::bundles::panel::Input;
 use std::{cell::RefCell, time::Instant};
 
 use smithay::{
@@ -91,13 +92,34 @@ fn cursor_for(part: Part) -> CursorIcon {
 
 impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn deco_motion(&mut self, window: &WindowElement, location: Point<f64, Logical>) {
-        let (title, content) = (window.title(), window.content_size());
+        let (title, content) = (window.window_label(), window.content_size());
         let mut deco = window.decoration();
         let part = deco.hit(&title, content, location);
+        let bundled = deco.bundle.is_some();
+        let left_panel = deco.hover == Part::Panel && part != Part::Panel;
         deco.hover = part;
         deco.pointer = location;
-        let cut = if part == Part::Tab { deco.cut_title(&title, content) } else { None };
+        let cut = if part != Part::Tab {
+            None
+        } else if window.meta().window_name.borrow().as_ref().is_some_and(|label| label.name.is_some()) {
+            let tab = deco.tab_layout(&title, content);
+            Some(smithay::utils::Rectangle::new((tab.x + tab.title_x(), 0).into(), (tab.title_space().max(1), olo_theme::deco::TAB_HEIGHT).into()))
+        } else {
+            deco.cut_title(&title, content)
+        };
         drop(deco);
+        let pressed = window.decoration().pressed;
+        if matches!(pressed, Part::Tab | Part::Panel) && self.move_bundle_drag(window, location) {
+            return;
+        }
+        if pressed == Part::Panel {
+            self.panel_pointer(window, Input::Motion);
+        } else if left_panel {
+            self.leave_panel(window);
+        }
+        if bundled {
+            self.point_bundle(window);
+        }
         self.cursor_status = CursorImageStatus::Named(cursor_for(part));
         // On a title the tab cuts short: its tip. (Where it is on screen
         // is worked out when it shows: this is inside the pointer's
@@ -108,9 +130,24 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn deco_leave(&mut self, window: &WindowElement) {
         self.tab_tip_hover(window, String::new(), None);
         let mut deco = window.decoration();
+        let bundled = deco.bundle.is_some();
+        let left_panel = deco.hover == Part::Panel;
+        let cancel = deco.pressed == Part::Panel;
+        let tab = deco.pressed == Part::Tab;
         deco.hover = Part::None;
         deco.pressed = Part::None;
         drop(deco);
+        if tab {
+            self.cancel_bundle_drag();
+        } else if cancel && !self.cancel_bundle_drag() {
+            self.bundle_input(window, Input::Cancel);
+        }
+        if left_panel || cancel {
+            self.leave_panel(window);
+        }
+        if bundled {
+            self.point_bundle(window);
+        }
         self.cursor_status = CursorImageStatus::default_named();
     }
 
@@ -121,6 +158,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         if !pressed {
             let was = std::mem::take(&mut window.decoration().pressed);
+            if was == Part::Tab {
+                self.release_bundle_drag(window, button == BTN_LEFT);
+            } else if was == Part::Panel {
+                if !self.release_bundle_drag(window, button == BTN_LEFT) {
+                    self.panel_pointer(window, Input::Up);
+                }
+                if hover != Part::Panel {
+                    self.leave_panel(window);
+                }
+            }
             if was == hover {
                 match was {
                     Part::Close => {
@@ -135,9 +182,24 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
 
         match (button, hover) {
+            (BTN_LEFT, Part::Panel) => {
+                window.decoration().pressed = hover;
+                let shift = seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
+                self.panel_pointer(window, if shift { Input::RangeDown } else { Input::Down });
+            }
             (BTN_LEFT, Part::Close | Part::Zoom) => window.decoration().pressed = hover,
+            (BTN_RIGHT, Part::Bundle | Part::Panel) => self.bundle_context(window, false),
             (BTN_RIGHT, Part::Tab) => self.window_menu(window),
             (BTN_LEFT, Part::Tab) => {
+                if self.dragging_outer_tab(window) {
+                    window.decoration().pressed = Part::Tab;
+                    return;
+                }
+                // A refused bundle drag must not start a regular tab
+                // drag, which would detach the window on motion.
+                if self.command_held() && self.has_bundle_strip() {
+                    return;
+                }
                 if double_click(window, hover) {
                     self.toggle_rolled(window);
                     return;
@@ -173,15 +235,40 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Use the press's actual client target after repointing. The grab
     /// clears pointer focus before dispatch so the app receives no click.
-    pub(crate) fn begin_content_drag(&mut self, button: u32, serial: Serial) {
-        if !matches!(button, BTN_LEFT | BTN_RIGHT) || !self.keymap.drag_key_held(self.settings.keyboard.drag_key()) || self.lock.locked() {
+    pub(crate) fn begin_press_drag(&mut self, button: u32, serial: Serial) {
+        let content = self.keymap.drag_key_held(self.settings.keyboard.drag_key());
+        let bundle = button == BTN_LEFT && self.bundles.active();
+        if !(bundle || content && matches!(button, BTN_LEFT | BTN_RIGHT)) || self.lock.locked() {
             return;
         }
         let pointer = self.pointer.clone();
         if pointer.is_grabbed() {
             return;
         }
-        let Some((PointerFocusTarget::WlSurface(surface), origin)) = pointer.current_focus_at() else { return };
+        let Some((target, origin)) = pointer.current_focus_at() else { return };
+        if let PointerFocusTarget::SSD(ssd) = &target {
+            let w = &ssd.0;
+            let part = w.decoration().hover;
+            if bundle && part == Part::Tab && self.command_held() {
+                self.press_outer_tab(w);
+            } else if bundle && part == Part::Panel {
+                self.press_row(w);
+            } else if bundle
+                && part == Part::Bundle
+                && let Some(b) = self.bundles.of(w.id())
+            {
+                let id = b.id();
+                let window = w.clone();
+                let start = PointerGrabStartData { focus: Some((target, origin)), button, location: pointer.current_location() };
+                self.tab_tip_pressed();
+                self.begin_pointer_move(&pointer, window, start, serial, Some(id));
+            }
+            return;
+        }
+        let PointerFocusTarget::WlSurface(surface) = target else { return };
+        if !content {
+            return;
+        }
         let mut root = surface.clone();
         while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
             root = parent;
@@ -193,7 +280,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let location = pointer.current_location();
         let start_data = PointerGrabStartData { focus: Some((PointerFocusTarget::WlSurface(surface), origin)), button, location };
         if button == BTN_LEFT {
-            self.begin_pointer_move(&pointer, window, start_data, serial);
+            self.begin_pointer_move(&pointer, window, start_data, serial, None);
         } else {
             let edges = nearest_edges(geometry, location);
             self.glide_finish(&window);
@@ -277,7 +364,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         // (Who brought it forward: a window over its group's front
         // mid-drag is found by this.)
-        tracing::debug!(window = window.id(), app_id = window.app_id(), title = window.title(), by = %std::panic::Location::caller(), "focused, to the front");
+        tracing::debug!(window = window.id(), app_id = window.app_id(), by = %std::panic::Location::caller(), "focused, to the front");
         self.space.raise_element(window, true);
         self.finish_launch(window);
         // What's under the pointer may have changed.
@@ -455,7 +542,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn usable_area(&self, output: &smithay::output::Output) -> Option<Rectangle<i32, Logical>> {
         let geo = self.space.output_geometry(output)?;
         let map = layer_map_for_output(output);
-        let zone = map.non_exclusive_zone();
+        let zone = display_zone(geo, map.non_exclusive_zone());
         let deskbars = map.layers().filter(|l| l.namespace() == "deskbar").filter_map(|l| Some((map.layer_geometry(l)?, l.cached_state().exclusive_zone)));
         Some(usable_area_with_deskbar(geo, zone, deskbars))
     }
@@ -481,63 +568,70 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.usable_maybe_changed(&[output]);
     }
 
-    /// The room for windows on `outputs` may be another (a layer surface
-    /// drew, changed its zone or went): windows arranged in it take their
-    /// places again, floating windows newly covered by Deskbar move clear
-    /// once, and those who asked are told (`tell_usable_areas`).
-    /// A few rectangles compared at a layer's commit.
+    /// A layer changed its reservation. Refit tiled windows and move
+    /// floating windows clear of the space the panel just took.
     pub fn usable_maybe_changed(&mut self, outputs: &[smithay::output::Output]) {
+        use olo_protocol::deskbar::Spot;
         let mut moved = false;
         let mut new = false;
-        let mut deskbar_moved = Vec::new();
+        let mut clear = Vec::new();
         for output in outputs {
             let Some(geo) = self.space.output_geometry(output) else { continue };
             let Some(area) = self.usable_area(output) else { continue };
-            let was = self.usable_was.insert(output.name(), area);
-            moved |= was.map_or(area != geo, |w| w != area);
-            new |= was != Some(area);
-            if let Some((spot, bar)) = self.update_deskbar_spot(output, geo) {
-                deskbar_moved.push((output.clone(), spot, bar, area));
+            let map = layer_map_for_output(output);
+            let zone = display_zone(geo, map.non_exclusive_zone());
+            let free = Rectangle::new(geo.loc + zone.loc, zone.size);
+            let was = self.layer_areas.entry(output.clone()).or_default();
+            moved |= was.usable.unwrap_or(geo) != area;
+            new |= was.usable.replace(area) != Some(area);
+            let free_changed = was.free.replace(free) != Some(free);
+            new |= free_changed;
+
+            let bars = map.layers().filter(|l| l.namespace() == "deskbar").map(|l| {
+                let st = l.cached_state();
+                (map.layer_geometry(l), st.anchor, st.exclusive_zone)
+            });
+            if let DeskbarPresence::At(spot, bar) = deskbar_presence(geo, zone, bars)
+                && was.deskbar.replace(spot) != Some(spot)
+            {
+                clear.push((output.clone(), spot, bar, area));
+            }
+
+            // The inside edge of the reservation bounds the new strip,
+            // including when a Deskbar row shares that edge.
+            if !free_changed {
+                continue;
+            }
+            let limits = [geo.size.h, geo.size.w, geo.size.h, geo.size.w];
+            let kept = panel_insets(&map, limits);
+            for (edge, n) in newly_kept(kept, was, limits).into_iter().enumerate() {
+                if n == 0 {
+                    continue;
+                }
+                let (strip, spot) = match edge {
+                    TOP => (Rectangle::new((geo.loc.x, free.loc.y - n).into(), (geo.size.w, n).into()), Spot::Top),
+                    RIGHT => (Rectangle::new((free.loc.x + free.size.w, geo.loc.y).into(), (n, geo.size.h).into()), Spot::TopRight),
+                    BOTTOM => (Rectangle::new((geo.loc.x, free.loc.y + free.size.h).into(), (geo.size.w, n).into()), Spot::Bottom),
+                    _ => (Rectangle::new((free.loc.x - n, geo.loc.y).into(), (n, geo.size.h).into()), Spot::TopLeft),
+                };
+                // A window placed under Deskbar's column stays in it.
+                clear.push((output.clone(), spot, strip, free));
             }
         }
         if moved {
             self.tiling_space_changed();
         }
-        for (output, spot, bar, area) in deskbar_moved {
+        for (output, spot, bar, area) in clear {
             self.clear_floating_of_deskbar(&output, spot, bar, area);
         }
-        // (Windows sized to what they show fit the room as it is now,
-        // Deskbar folded or not.)
         if new {
             self.tell_usable_areas();
         }
     }
 
-    /// Updates `deskbar_spot_was` for `output` and returns `Some((spot, bar))`
-    /// only when Deskbar arrives at a spot different from the last one known on
-    /// `output` (or appears on `output` for the first time). Folds and restarts
-    /// (`Absent`) keep the last known spot so unfolding or restarting at the
-    /// same spot never moves windows the person left there.
-    fn update_deskbar_spot(&mut self, output: &smithay::output::Output, geo: Rectangle<i32, Logical>) -> Option<(olo_protocol::deskbar::Spot, Rectangle<i32, Logical>)> {
-        let map = layer_map_for_output(output);
-        let zone = map.non_exclusive_zone();
-        let layers = map.layers().filter(|l| l.namespace() == "deskbar").map(|l| {
-            let st = l.cached_state();
-            (map.layer_geometry(l), st.anchor, st.exclusive_zone)
-        });
-        match deskbar_presence(geo, zone, layers) {
-            DeskbarPresence::Absent | DeskbarPresence::Transition => None,
-            DeskbarPresence::At(spot, bar) => {
-                let prev = self.deskbar_spot_was.insert(output.name(), spot);
-                (prev != Some(spot)).then_some((spot, bar))
-            }
-        }
-    }
-
-    /// Moves floating windows on `output` whose frame Deskbar now covers clear
-    /// of `bar` inside `usable`, shrinking only when `usable` lacks room.
-    /// Untouched windows stay where they are; tiled and zoomed windows are
-    /// handled by `tiling_space_changed`.
+    /// Move covered floating windows clear of this edge. Shrink a
+    /// window only if it no longer fits. Tiled and zoomed windows
+    /// follow the usable area in `tiling_space_changed`.
     fn clear_floating_of_deskbar(&mut self, output: &smithay::output::Output, spot: olo_protocol::deskbar::Spot, bar: Rectangle<i32, Logical>, usable: Rectangle<i32, Logical>) {
         let all: Vec<WindowElement> = self.space.elements().filter(|w| !self.behind_in_group(w)).cloned().collect();
         for w in all {
@@ -568,14 +662,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// Where windows go on each display ([`Self::usable_area`]), as
-    /// `Request::UsableAreas` answers.
+    /// Windows leave a gap beside a Deskbar column. Tracker needs the
+    /// whole area between panels so it can use the corner below the bar.
     pub fn usable_areas(&self) -> Vec<olo_protocol::UsableArea> {
+        let frame = |a: Rectangle<i32, Logical>| olo_protocol::Frame { x: a.loc.x, y: a.loc.y, width: a.size.w, height: a.size.h };
         self.space
             .outputs()
             .filter_map(|o| {
-                let a = self.usable_area(o)?;
-                Some(olo_protocol::UsableArea { output: o.name(), area: olo_protocol::Frame { x: a.loc.x, y: a.loc.y, width: a.size.w, height: a.size.h } })
+                let geo = self.space.output_geometry(o)?;
+                let zone = display_zone(geo, layer_map_for_output(o).non_exclusive_zone());
+                let free = frame(Rectangle::new(geo.loc + zone.loc, zone.size));
+                Some(olo_protocol::UsableArea { output: o.name(), area: frame(self.usable_area(o)?), free: Some(free) })
             })
             .collect()
     }
@@ -589,6 +686,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let areas = self.usable_areas();
         if areas != self.usable_told {
             self.usable_told = areas.clone();
+            self.overview_resized();
             self.ipc.broadcast(olo_protocol::Event::UsableAreasChanged { areas });
         }
     }
@@ -632,6 +730,30 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.space.relocate_element(window, area.loc);
         } else {
             self.space.map_element(window.clone(), area.loc, true);
+        }
+    }
+
+    /// The frame unzooming `window` goes back to, if it is kept.
+    pub fn pre_zoom(window: &WindowElement) -> Option<Rectangle<i32, Logical>> {
+        window.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow())
+    }
+
+    /// A window back from a reload, zoomed as it was, `pre` the frame
+    /// Restore goes back to. Marked zoomed first, so `zoom_window` keeps
+    /// no frame of its own for Restore (it would take the frame the window
+    /// has now, a smaller screen's). One put away (on a workspace not
+    /// showing) is zoomed as it shows again (`refit_on_map`).
+    pub fn zoom_restored(&mut self, window: &WindowElement, pre: Option<Rectangle<i32, Logical>>) {
+        window.user_data().insert_if_missing(PreZoom::default);
+        window.user_data().insert_if_missing(ZoomedFrom::default);
+        *window.user_data().get::<PreZoom>().unwrap().0.borrow_mut() = pre;
+        *window.user_data().get::<ZoomedFrom>().unwrap().0.borrow_mut() = None;
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        t.with_pending_state(|state| state.states.set(xdg_toplevel::State::Maximized));
+        if self.space.element_location(window).is_some() {
+            self.zoom_window(window);
+        } else {
+            window.meta().refit_on_map.set(true);
         }
     }
 
@@ -743,7 +865,7 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for TabSlideGrab
     ) {
         handle.motion(data, None, event);
         let dx = (event.location.x - self.start_data.location.x).round() as i32;
-        let title = self.window.title();
+        let title = self.window.window_label();
         let content = self.window.content_size();
         let mut deco = self.window.decoration();
         let frame_w = content.w + 2 * olo_theme::deco::BORDER;
@@ -920,6 +1042,94 @@ fn frame_clear_of_deskbar(frame: Rectangle<i32, Logical>, bar: Rectangle<i32, Lo
     (next != frame).then_some(next)
 }
 
+/// The edges of a display, as `panel_insets` and `newly_kept` count them.
+const TOP: usize = 0;
+const RIGHT: usize = 1;
+const BOTTOM: usize = 2;
+const LEFT: usize = 3;
+
+/// Add the reservations on each edge, including signed margins.
+/// Deskbar already handles its own moves and folds.
+fn panel_insets(map: &smithay::desktop::LayerMap, limits: [i32; 4]) -> [Vec<(String, i32)>; 4] {
+    use smithay::wayland::shell::wlr_layer::{Anchor, ExclusiveZone};
+    let mut panels: [Vec<_>; 4] = Default::default();
+    for layer in map.layers().filter(|l| l.namespace() != "deskbar") {
+        let st = layer.cached_state();
+        let ExclusiveZone::Exclusive(n) = st.exclusive_zone else { continue };
+        // Match Smithay's effective_exclusive_edge. An explicit edge
+        // wins, then a single anchor or the middle of three anchors.
+        let edge = st.exclusive_edge.or_else(|| match st.anchor.bits().count_ones() {
+            1 => Some(st.anchor),
+            3 => match st.anchor.complement() {
+                Anchor::TOP => Some(Anchor::BOTTOM),
+                Anchor::BOTTOM => Some(Anchor::TOP),
+                Anchor::LEFT => Some(Anchor::RIGHT),
+                Anchor::RIGHT => Some(Anchor::LEFT),
+                _ => None,
+            },
+            _ => None,
+        });
+        let (i, margin) = match edge {
+            Some(Anchor::TOP) => (TOP, st.margin.top),
+            Some(Anchor::RIGHT) => (RIGHT, st.margin.right),
+            Some(Anchor::BOTTOM) => (BOTTOM, st.margin.bottom),
+            Some(Anchor::LEFT) => (LEFT, st.margin.left),
+            _ => continue,
+        };
+        let depth = (i64::from(n) + i64::from(margin)).clamp(0, i64::from(limits[i])) as i32;
+        if depth > 0 {
+            panels[i].push((layer.namespace().to_owned(), depth));
+        }
+    }
+    panels
+}
+
+/// The namespace identifies a panel across a restart. Remember the
+/// last panel that left each edge until a panel takes its place or it
+/// moves elsewhere. Another client may still be using the same edge.
+fn newly_kept(now: [Vec<(String, i32)>; 4], was: &mut crate::state::LayerAreas, limits: [i32; 4]) -> [i32; 4] {
+    let mut growth = [0; 4];
+    for (edge, panels) in now.iter().enumerate() {
+        let old = &was.panels[edge];
+        let depth = |list: &[(String, i32)]| list.iter().fold(0i32, |sum, (_, n)| sum.saturating_add(*n)).min(limits[edge]);
+        let delta = depth(panels) - depth(old);
+        let gone = &mut was.gone[edge];
+        // The layer map preserves order when a client leaves. Comparing
+        // the first difference also handles two copies of the same panel.
+        let same = old.iter().zip(panels).take_while(|(a, b)| a == b).count();
+        if panels.len() < old.len() {
+            *gone = old.get(same).cloned();
+        }
+        if delta > 0 {
+            let restart = gone.take().is_some_and(|panel| panels.len() > old.len() && panel.1 == delta && panels.get(same) == Some(&panel));
+            if !restart {
+                growth[edge] = delta;
+            }
+        }
+        if let Some((name, _)) = gone
+            && now.iter().enumerate().any(|(i, others)| i != edge && others.iter().any(|(other, _)| other == name))
+        {
+            *gone = None;
+        }
+    }
+    was.panels = now;
+    growth
+}
+
+/// A negative margin can extend Smithay's zone past the monitor, and
+/// an oversized reservation can put its origin beyond the far edge.
+/// Clip both ends before translating to desktop coordinates.
+fn display_zone(geo: Rectangle<i32, Logical>, zone: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
+    let clip = |start: i32, length: i32, limit| {
+        let end = start.saturating_add(length).clamp(0, limit);
+        let start = start.clamp(0, limit);
+        (start, (end - start).max(0))
+    };
+    let (x, w) = clip(zone.loc.x, zone.size.w, geo.size.w);
+    let (y, h) = clip(zone.loc.y, zone.size.h, geo.size.h);
+    Rectangle::new((x, y).into(), (w, h).into())
+}
+
 /// Computes the usable window area on an output from its geometry, its
 /// non-exclusive layer zone, and any Deskbar layer surfaces.
 ///
@@ -974,6 +1184,16 @@ mod tests {
 
     fn r(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    #[test]
+    fn a_zone_with_reversed_edges_is_empty() {
+        let display = r(0, 0, 1280, 800);
+        // Smithay floors both lengths today. Check our own boundary too.
+        let mut zone = r(800, 500, 0, 0);
+        zone.size.w = -320;
+        zone.size.h = -200;
+        assert_eq!(super::display_zone(display, zone), r(800, 500, 0, 0));
     }
 
     #[test]

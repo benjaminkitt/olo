@@ -12,6 +12,8 @@
 //! window has (its text fields, lists, scrolls) is its view's, and what
 //! the logic wants of those it leaves in [`Ui`] for the view to take.
 
+#[cfg(test)]
+mod access_test;
 mod agent;
 mod allow;
 mod allowed;
@@ -24,6 +26,10 @@ mod merge;
 mod merge_dialog;
 mod passkey;
 mod qr;
+mod questions;
+mod receiver;
+mod recovery;
+mod reload;
 mod sshkey;
 mod store;
 mod sync;
@@ -34,12 +40,16 @@ mod vault;
 mod vaults;
 mod view;
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
 use std::{
     collections::{HashMap, HashSet},
-    os::unix::fs::MetadataExt as _,
+    os::unix::{fs::MetadataExt as _, net::UnixStream},
     path::PathBuf,
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -64,8 +74,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     edit::Editor,
     generator::{Generator, GeneratorMsg, GeneratorView},
-    lock::{Lock, LockMsg},
-    store::{FieldText, FromStore, Job, Reply, Searchable, Store, SyncState},
+    lock::{Checked, Lock},
+    questions::{Deferred, Question, Questions},
+    store::{FieldText, FromStore, Job, Open, OpenSource, Reply, Searchable, Store, SyncState},
     view::{MainMsg, MainView, ProblemsView, ReviewView},
 };
 
@@ -153,6 +164,10 @@ pub enum Source {
     Archive,
 }
 
+fn item_archive() -> &'static str {
+    olo_kit::words::tr_keyed("Item Archive", "Archive")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Conn {
     /// Asking which account.
@@ -171,7 +186,6 @@ enum Then {
     Go(isize),
     New(ItemCategory),
     Close,
-    Lock,
 }
 
 /// Saved for an in-place upgrade.
@@ -180,17 +194,12 @@ struct Saved {
     source: Source,
     selected: Option<String>,
     search: String,
-    /// Unlocked when the old version handed over, and how long since it
-    /// was last used: the new version starts unlocked too, unless the
-    /// lock-after time has passed meanwhile (Ben, 2026-11-01: an upgrade
-    /// shouldn't lock the keychain).
-    #[serde(default)]
-    unlocked: bool,
-    #[serde(default)]
-    idle_secs: u64,
     /// Its window was open (not running for the SSH agent alone).
     #[serde(default = "yes")]
     window: bool,
+    // A hint for the lock panel. Only the private reader can reopen a vault.
+    #[serde(default, alias = "unlocked")]
+    expected_open: bool,
 }
 
 fn yes() -> bool {
@@ -247,19 +256,17 @@ struct SaveTo {
     to: std::path::PathBuf,
 }
 
-/// Whether app_server approves requests without asking (Deskbar's key),
-/// for `ask_approval`, and what else could allow a session's `op`.
+/// Which sensors can answer a terminal session's Allow question.
 struct Approval {
-    about: Option<cli::Session>,
-    on: bool,
+    question: Question,
+    session: cli::Session,
     ways: allow::Ways,
 }
 
-/// A terminal session's Allow alert, open: its window (once it's
-/// opened), the touch, finger or look also waited for, and what's said
-/// when one of them allows it.
+/// A terminal session’s Allow alert and its sensor checks.
 struct Allowing {
-    window: Option<WindowHandle<Alert>>,
+    question: Question,
+    window: WindowHandle<Alert>,
     _waits: allow::Waits,
     command: String,
     ssh: bool,
@@ -272,11 +279,8 @@ fn quietly(n: &Notifier, title: &str, body: String) {
     n.show(None, note);
 }
 
-/// Asked of app_server, off the UI thread.
-fn approving_without_asking() -> bool {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let status = olo_protocol::Client::connect().ok().and_then(|mut c| c.request(&olo_protocol::Request::PowerStatus).ok());
-    matches!(status, Some(olo_protocol::Reply::Power { status }) if status.auto_approve_until.is_some_and(|t| t > now))
+fn auto_approved(n: &Notifier, detail: String) {
+    quietly(n, olo_kit::words::tr("Auto approved"), detail);
 }
 
 /// The question for letting `op` use the passwords, with what else
@@ -369,19 +373,6 @@ impl AskedChange {
             _ => String::new(),
         }
     }
-
-    /// What was done, as the status line and a quiet notification say it.
-    fn done(&self) -> String {
-        let title = self.title.clone().unwrap_or_default();
-        match self.kind {
-            ChangeKind::Add => olo_kit::tr!("op added “{}” to {}.", title, self.vault),
-            ChangeKind::Change => olo_kit::tr!("op changed “{}”.", title),
-            ChangeKind::Delete => olo_kit::tr!("op deleted “{}”.", title),
-            ChangeKind::Archive => olo_kit::tr!("op moved “{}” to the Archive.", title),
-            ChangeKind::Unarchive => olo_kit::tr!("op restored “{}” from the Archive.", title),
-            ChangeKind::Move => olo_kit::tr!("op moved “{}” to {}.", title, self.to),
-        }
-    }
 }
 
 /// A command line's name as a person reads it: `op` and its
@@ -425,7 +416,9 @@ fn allow_host_message(origin: &olo_keychain::SshOrigin, carrier: &str, ways: Opt
     }
     m.push(' ');
     m.push_str(match origin.terminal {
-        _ if carrier == ARMADA => olo_kit::tr!("Programs on that host, its agents included, can then use your keys until Passwords locks, or for 10 minutes after their last use. The keys themselves stay on this computer."),
+        _ if carrier == ARMADA => {
+            olo_kit::tr!("Programs on that host, its agents included, can then use your keys until Passwords locks, or for 10 minutes after their last use. The keys themselves stay on this computer.")
+        }
         // (Not "they … with them": two pronouns, the terminals' and the keys'.)
         Some(_) => olo_kit::tr!("Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer."),
         None => olo_kit::tr!("Programs on that host can then use them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."),
@@ -558,7 +551,7 @@ pub struct Problems {
 }
 
 /// The screen locked.
-struct ScreenLocked;
+struct ScreenLocked(bool);
 
 /// What's shared with this agent screen changed: opened again.
 struct SharedChanged;
@@ -614,6 +607,11 @@ pub struct Passwords {
     /// Preferences ▸ Security's choices for Passwords (followed live).
     security: PasswordsSecurity,
     store: Store,
+    opening: Option<OpenSource>,
+    recovery: recovery::Panel,
+    cleanup: recovery::Cleanup,
+    sync_lost: bool,
+    reload_failed: bool,
     pub conn: Conn,
     /// The setup's choices: listed accounts ticked, and one named by hand.
     pub chosen: Vec<String>,
@@ -652,6 +650,11 @@ pub struct Passwords {
     /// The editor's field to focus when next drawn (one just added).
     pub focus_field: Option<usize>,
     pub lock: Lock,
+    questions: Questions,
+    clients: Clients,
+    screen_locked: bool,
+    private_screen: bool,
+    receiver: receiver::Receiver,
     /// The main window, while it's open.
     main: Option<WindowHandle<MainView>>,
     generator: Option<WindowHandle<GeneratorView>>,
@@ -673,7 +676,7 @@ pub struct Passwords {
     /// `op`'s changes waiting for the person (one asked about at a time
     /// for each session: `writing_shown`).
     cli_writing: Vec<(cli::Session, Incoming)>,
-    writing_shown: HashSet<cli::Session>,
+    writing_shown: HashMap<cli::Session, Question>,
     /// The terminal sessions allowed to use `op`.
     grants: cli::Grants,
     /// The programs allowed an item for good (Approve Always), as the
@@ -683,9 +686,7 @@ pub struct Passwords {
     pub allowed_window: Option<WindowHandle<allowed::AllowedView>>,
     /// Their requests waiting for the person's answer, by the same.
     reference_waiting: Vec<((String, String), Incoming)>,
-    /// Asking app_server whether it approves without asking, for the
-    /// unlock (None) or for a session's `op`.
-    asking: HashSet<Option<cli::Session>>,
+    asking: HashMap<cli::Session, Question>,
     notifier: Notifier,
     /// Weak SSH keys already warned about in this session (dedup so we warn once per key).
     warned_weak_ssh_keys: HashSet<String>,
@@ -708,9 +709,12 @@ pub struct Passwords {
     /// Closed with a secret still on the clipboard: running on without
     /// its windows until that has left (`quit`).
     leaving: bool,
+    return_to_dormancy: bool,
     /// The sockets this Passwords serves (the keychain, the SSH agent),
     /// let go of as it quits (`Served`).
     served: Vec<Served>,
+    /// It serves the SSH agent: closing its window doesn't end it.
+    agent: bool,
     proxy: Proxy,
     /// On an agent screen: what's shared with it, followed (the person's
     /// Passwords writes it again as they share more or less).
@@ -739,6 +743,8 @@ static SCHEDULING: AtomicBool = AtomicBool::new(false);
 enum Tell {
     /// Look at what's next due, and set a timer for it.
     Schedule,
+    /// Quit from a dialog goes through the main window's discard check.
+    Quit,
     /// A timer came due.
     Tick,
 }
@@ -1038,7 +1044,7 @@ impl Passwords {
         if let Some(h) = item.websites.first().and_then(|w| host(&w.url)) {
             return h;
         }
-        item.category.label().to_string()
+        olo_kit::words::tr(item.category.label()).to_string()
     }
 
     /// Item `item`'s SSH key's fingerprint, when it has one that reads.
@@ -1208,8 +1214,14 @@ impl Passwords {
             return;
         }
         self.conn = Conn::Connecting;
-        self.loading = true;
-        self.store.connect();
+        if on_screen() || std::env::var_os("OLO_PASSWORDS_KEYFILE").is_some() && !self.lock.locked {
+            self.loading = true;
+            self.store.connect();
+        } else {
+            // Coming back from account setup may still leave a store
+            // open, even if the last account had no vaults.
+            return self.close_store(false);
+        }
         self.changed();
     }
 
@@ -1270,22 +1282,36 @@ impl Passwords {
 
     /// Ask, then erase everything kept here (nothing in 1Password).
     fn confirm_reset(&mut self) {
-        self.alert("Reset Passwords", "warning", RESET.to_owned(), &["Cancel", "Erase and Start Again"], |choice| {
+        self.alert("Reset Passwords", "warning", RESET.to_owned(), &["Cancel", "Erase and Start Again"], |a, choice| {
             if choice == Some(1) {
-                app().store.send(Job::Reset);
+                a.retire_questions();
+                a.end_review();
+                a.sync = None;
+                a.show_review = false;
+                a.store.reset();
             }
         });
     }
 
-    /// Opens an alert (the app's: over whichever of its windows has the
-    /// keyboard). Its answer comes on the alert's looper, with the app
-    /// not held.
-    fn alert(&self, title: &'static str, icon: &'static str, message: String, buttons: &'static [&'static str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) {
-        let _ = open_app_alert(title, icon, &message, buttons, on_choose);
+    /// Handle the answer with the app locked so a lock or reset cannot
+    /// intervene between checking the question and acting on it.
+    fn alert(&mut self, title: &'static str, icon: &'static str, message: String, buttons: &'static [&'static str], on_choose: impl Fn(&mut Passwords, Option<usize>) + Send + Sync + 'static) {
+        let question = self.questions.begin();
+        let window = open_app_alert(title, icon, &message, buttons, move |choice| {
+            let mut a = app();
+            if a.questions.finish(question) {
+                on_choose(&mut a, choice);
+            }
+        });
+        self.questions.watch(question, window);
     }
 
     /// The store was erased: back to the start.
     fn after_reset(&mut self) {
+        self.retire_questions();
+        self.history.clear();
+        self.allowed.clear();
+        self.index.clear();
         self.end_review();
         self.close_editor();
         self.vaults.clear();
@@ -1309,7 +1335,11 @@ impl Passwords {
         self.chosen.clear();
         self.accounts = Accounts::Unknown;
         self.conn = Conn::Setup;
+        self.lock.cached = false;
+        self.cleanup = recovery::Cleanup::Done;
+        self.sync_lost = false;
         self.invalidate();
+        self.reload_failed = false;
         self.flash("Passwords was reset");
     }
 
@@ -1357,11 +1387,11 @@ impl Passwords {
         }
         let message = remove_message(&removed);
         let what = Mutex::new(Some((removed, keep)));
-        self.alert("Remove Account", "warning", message, &["Cancel", "Remove"], move |choice| {
+        self.alert("Remove Account", "warning", message, &["Cancel", "Remove"], move |a, choice| {
             if choice == Some(1)
                 && let Some((removed, keep)) = what.lock().unwrap_or_else(|e| e.into_inner()).take()
             {
-                app().link_accounts(removed, keep);
+                a.link_accounts(removed, keep);
             }
         });
     }
@@ -1390,7 +1420,7 @@ impl Passwords {
     /// Read the 1Password app's accounts off the UI thread.
     pub fn find_accounts(&mut self) {
         self.accounts = Accounts::Finding;
-        let proxy = self.proxy.clone();
+        let proxy = self.questions.replies(&self.proxy);
         std::thread::spawn(move || proxy.send(Accounts::Found(onepassword::accounts::local())));
     }
 
@@ -1422,6 +1452,16 @@ impl Passwords {
     /// Another app asks (Chrome's extension for a page's logins, the
     /// palette, op).
     fn keychain(&mut self, incoming: Incoming) {
+        self.checked_request(incoming, None);
+    }
+
+    fn checked_request(&mut self, incoming: Incoming, decision: Option<bool>) {
+        if incoming.gone() {
+            return;
+        }
+        if self.screen_locked && !on_screen() {
+            return incoming.reply(Response::Locked);
+        }
         // What's shared with agent screens is the person's to choose, from
         // their own display: never an agent's on a screen (which could
         // share itself more), nor a screen's Passwords' to say.
@@ -1465,28 +1505,27 @@ impl Passwords {
         if !self.set_up() {
             return incoming.reply(Response::NotSetUp);
         }
-        // Locked, a page's passkeys are none if the index (kept while
-        // locked) has none it may use: Chrome uses its own without asking
-        // for an unlock. Else locked (it asks to unlock for one).
-        if self.lock.locked
-            && let Request::Passkeys { url, rp_id, allow } = &incoming.request
-            && !self.index.is_empty()
-            && (!olo_keychain::rp_id_fits(rp_id, url) || self.passkeys_for(rp_id, allow).is_empty())
-        {
-            return incoming.reply(Response::Passkeys { passkeys: Vec::new() });
-        }
         let waits = !matches!(
             incoming.request,
-            Request::OtpScan { .. } | Request::Logins { .. } | Request::Code { .. } | Request::Cards { .. } | Request::Check { .. } | Request::Search { .. } | Request::Passkeys { .. }
+            Request::BackgroundSecrets { .. }
+                | Request::BackgroundReference { .. }
+                | Request::OtpScan { .. }
+                | Request::Logins { .. }
+                | Request::Code { .. }
+                | Request::Cards { .. }
+                | Request::Check { .. }
+                | Request::Search { .. }
+                | Request::Passkeys { .. }
         );
         if self.lock.locked {
             if !waits {
                 return incoming.reply(Response::Locked);
             }
-            // Unlocked for it while approving without asking (Deskbar's
-            // key); else come forward to be unlocked. The answer follows.
+            // The caller waits until the worker has opened the vault.
             self.waiting.push(incoming);
-            self.ask_approval(None);
+            if !self.lock.opening {
+                self.open_main();
+            }
             self.changed();
             return;
         }
@@ -1497,11 +1536,19 @@ impl Passwords {
             self.waiting.push(incoming);
             return;
         }
+        let checked = matches!(incoming.request, Request::SshSign { .. } | Request::SshSignFor { .. } | Request::Cli { .. } | Request::Reference { .. } | Request::BackgroundReference { .. });
+        let incoming = if checked && decision.is_none() && !on_screen() {
+            let Some(caller) = self.ask_server(incoming) else { return };
+            caller
+        } else {
+            incoming
+        };
+        let automatic = decision == Some(true);
         // The items the request may concern, by their websites.
         let fits: Box<dyn Fn(&onepassword::Website) -> bool> = match &incoming.request {
             Request::Unlock => return incoming.reply(Response::Unlocked),
             // An Olo program's own secrets: the items with that title.
-            Request::KeepSecret { title, .. } | Request::Secrets { title } => {
+            Request::KeepSecret { title, .. } | Request::Secrets { title } | Request::BackgroundSecrets { title } => {
                 let title = title.clone();
                 let candidates = self.items.iter().filter(|i| i.state == ItemState::Active && i.title == title).map(|i| (i.vault_id.clone(), i.id.clone())).collect();
                 let Some(vault) = self.new_item_vault() else {
@@ -1511,27 +1558,32 @@ impl Passwords {
             }
             // A secret by its reference, for the Olo program asking
             // (Weather's key): once the person allows that program it.
-            Request::Reference { reference, purpose } => {
+            Request::Reference { reference, .. } | Request::BackgroundReference { reference } => {
                 let Some(program) = std::fs::read_link(format!("/proc/{}/exe", incoming.pid)).ok().map(|p| p.to_string_lossy().into_owned()) else {
                     return incoming.reply(Response::Error { message: "the program went away".into() });
                 };
                 let asked = (program, reference.clone());
                 // (On a screen: what it was given is the agents' there.)
-                if on_screen() || self.allowed.iter().any(|a| (&a.program, &a.reference) == (&asked.0, &asked.1)) {
+                if automatic {
+                    let caller = olos_own(incoming.pid).unwrap_or(&incoming.from);
+                    auto_approved(&self.notifier, olo_kit::tr!("“{}” can use the requested item.", caller));
+                }
+                if automatic || on_screen() || self.allowed.iter().any(|a| (&a.program, &a.reference) == (&asked.0, &asked.1)) {
                     return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
                 }
+                let Request::Reference { purpose, .. } = &incoming.request else { return incoming.reply(Response::Declined) };
                 let shown = self.reference_waiting.iter().any(|(a, _)| *a == asked);
                 let message = reference_message(&asked.0, &self.reference_named(&asked.1), purpose);
                 self.reference_waiting.push((asked.clone(), incoming));
                 if !shown {
                     // (Return: Approve Always; Escape: Deny.)
-                    open_app_alert("Passwords", "warning", &message, &["Deny", "Approve Once", "Approve Always"], move |choice| {
+                    self.alert("Passwords", "warning", message, &["Deny", "Approve Once", "Approve Always"], move |a, choice| {
                         let answer = match choice {
                             Some(2) => Grant::Always,
                             Some(1) => Grant::Once,
                             _ => Grant::No,
                         };
-                        app().answer_reference(&asked, answer)
+                        a.answer_reference(&asked, answer)
                     });
                 }
                 return;
@@ -1547,9 +1599,12 @@ impl Passwords {
             // while the tray says so).
             Request::SshSignFor { origin, .. } => {
                 let session = cli::Session::of_host(&origin.address);
-                if !self.grants.check(session) {
+                if automatic {
+                    let Some(app) = host_carrier(incoming.exe.as_deref()) else { return incoming.reply(Response::Declined) };
+                    auto_approved(&self.notifier, olo_kit::tr!("“{}” can sign in with your SSH keys.", app));
+                } else if !self.grants.check(session) {
                     self.cli_waiting.push((session, incoming));
-                    self.ask_approval(Some(session));
+                    self.ask_approval(session);
                     return;
                 }
                 return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
@@ -1562,10 +1617,13 @@ impl Passwords {
                 };
                 // (One of Olo's own apps, signing in to a host by
                 // itself: one leave for them all, asked by its name.)
-                let session = if olos_own(incoming.pid).is_some() { cli::Session::of_olo() } else { session };
-                if !on_screen() && !self.grants.check(session) {
+                let own = olos_own(incoming.pid);
+                let session = if own.is_some() { cli::Session::of_olo() } else { session };
+                if automatic {
+                    auto_approved(&self.notifier, olo_kit::tr!("“{}” can sign in with your SSH keys.", own.unwrap_or(&incoming.from)));
+                } else if !on_screen() && !self.grants.check(session) {
                     self.cli_waiting.push((session, incoming));
-                    self.ask_approval(Some(session));
+                    self.ask_approval(session);
                     return;
                 }
                 return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
@@ -1582,13 +1640,12 @@ impl Passwords {
                         return incoming.reply(Response::Error { message: "op can’t change Passwords on an agent screen: its items are a copy of the person’s.".into() });
                     }
                     let removes = matches!(query, olo_keychain::CliQuery::Delete { .. });
-                    if !removes && self.grants.check_writes(session) {
+                    if !automatic && !removes && self.grants.check_writes(session) {
                         return self.store.send(Job::Cli { incoming: Box::new(incoming) });
                     }
-                    if approving_without_asking() {
-                        let what = self.asked_change(query).done();
-                        tracing::info!(%what, "op's change allowed without asking");
-                        quietly(&self.notifier, olo_kit::words::tr("op changed Passwords without asking"), what);
+                    if automatic {
+                        tracing::info!("op's change allowed without asking");
+                        auto_approved(&self.notifier, olo_kit::words::tr("op can change your passwords.").into());
                         return self.store.send(Job::Cli { incoming: Box::new(incoming) });
                     }
                     self.cli_writing.push((session, incoming));
@@ -1596,11 +1653,11 @@ impl Passwords {
                     return;
                 }
                 // (On a screen: what it was given is the agents' there.)
-                if !on_screen() && !self.grants.check(session) {
-                    // Ask once per session, however many are waiting.
-                    // Allowed while approving without asking; else asked.
+                if automatic {
+                    auto_approved(&self.notifier, olo_kit::words::tr("op can use your passwords.").into());
+                } else if !on_screen() && !self.grants.check(session) {
                     self.cli_waiting.push((session, incoming));
-                    self.ask_approval(Some(session));
+                    self.ask_approval(session);
                     return;
                 }
                 if matches!(query, olo_keychain::CliQuery::Signin) {
@@ -1788,7 +1845,9 @@ impl Passwords {
             (Some(i), _) => (olo_kit::tr!("Add the one-time code this page shows to your login {}?", named(&logins[i])), "Add", vec![logins[i].clone()]),
             (None, _) => (olo_kit::tr!("This page shows a one-time code for {}. Add it to which login?", host), "Add", logins.clone()),
         };
-        OtpAsk::open(incoming, message, done, choices, uri);
+        let question = self.questions.begin();
+        let window = OtpAsk::open(question, incoming, message, done, choices, uri);
+        self.questions.watch(question, window);
     }
 
     /// The person answered the one-time code's alert: `chosen` of
@@ -1809,7 +1868,9 @@ impl Passwords {
     /// Ask the person about a page's passkey, in an alert in front: to
     /// sign in with one of `choices`, or (with none) to save a new one.
     fn ask_passkey(&mut self, incoming: Incoming, message: String, choices: Vec<((String, String), String)>, candidates: Vec<(String, String)>) {
-        PasskeyAsk::open(incoming, message, choices, candidates);
+        let question = self.questions.begin();
+        let window = PasskeyAsk::open(question, incoming, message, choices, candidates);
+        self.questions.watch(question, window);
     }
 
     /// The person answered a passkey alert with button `choice` (None:
@@ -1826,22 +1887,30 @@ impl Passwords {
         }
     }
 
-    /// A touch, a finger or a look allowed a terminal session: its alert
-    /// goes, and a quiet notification says so.
-    fn allowed(&mut self, allow::Allowed { session, how }: allow::Allowed) {
-        let Some(asked) = self.allow_shown.remove(&session) else { return };
-        tracing::info!(command = asked.command, how, "op allowed");
-        let what = if asked.ssh { "sign in with your SSH keys" } else { "use your passwords" };
-        quietly(&self.notifier, &olo_kit::tr!("Allowed with {}", how), format!("“{}” can {what}.", asked.command));
-        if let Some(w) = asked.window {
-            w.close();
+    /// A button and a sensor can both answer. Only the first reply to
+    /// the open question counts, and only while the caller still waits.
+    fn answer_cli(&mut self, session: cli::Session, question: Question, allow: bool, how: Option<&str>) {
+        if self.allow_shown.get(&session).is_none_or(|a| a.question != question) {
+            return;
         }
-        self.answer_cli(session, true);
+        let asked = self.allow_shown.remove(&session).unwrap();
+        asked.window.close();
+        if self.cli_waiting.iter().find(|(s, _)| *s == session).is_none_or(|(_, i)| i.gone()) {
+            self.cli_waiting.retain(|(s, i)| *s != session || !i.gone());
+            if self.cli_waiting.iter().any(|(s, _)| *s == session) {
+                self.ask_approval(session);
+            }
+            return;
+        }
+        if let Some(how) = how {
+            tracing::info!(command = asked.command, how, "op allowed");
+            let what = if asked.ssh { "sign in with your SSH keys" } else { "use your passwords" };
+            quietly(&self.notifier, &olo_kit::tr!("Allowed with {}", how), format!("“{}” can {what}.", asked.command));
+        }
+        self.finish_cli(session, allow);
     }
 
-    /// The person allowed (or denied) a terminal session's `op`.
-    fn answer_cli(&mut self, session: cli::Session, allow: bool) {
-        self.allow_shown.remove(&session);
+    fn finish_cli(&mut self, session: cli::Session, allow: bool) {
         if allow {
             self.grants.allow(session);
         }
@@ -1866,9 +1935,10 @@ impl Passwords {
     /// never covered by Allow This Terminal. (Opus's and Astra's looks,
     /// 2026-11-24: the default deleted; the question named the command.)
     fn ask_write(&mut self, session: cli::Session) {
-        if self.writing_shown.contains(&session) {
+        if self.writing_shown.contains_key(&session) {
             return;
         }
+        self.cli_writing.retain(|(s, i)| *s != session || !i.gone());
         let Some((_, incoming)) = self.cli_writing.iter().find(|(s, _)| *s == session) else { return };
         let Request::Cli { query } = &incoming.request else { return };
         let asked = self.asked_change(query);
@@ -1893,17 +1963,19 @@ impl Passwords {
                 }
             }
         });
-        self.writing_shown.insert(session);
-        if asked.removes() {
+        let question = self.questions.begin();
+        self.writing_shown.insert(session, question);
+        let window = if asked.removes() {
             let button = if asked.kind == ChangeKind::Archive { "Archive" } else { "Delete" };
             olo_kit::widgets::open_app_alert_escaping("Passwords", "stop", &message, &[button, "Deny"], 1, move |choice| {
-                app().answer_write(session, if choice == Some(0) { WriteAnswer::Once } else { WriteAnswer::Deny })
-            });
+                app().answer_write(question, session, if choice == Some(0) { WriteAnswer::Once } else { WriteAnswer::Deny })
+            })
         } else {
             message.push_str("\n\n");
             message.push_str(olo_kit::words::tr("Allow This Terminal lets it add and change items without asking until Passwords locks."));
             open_app_alert("Passwords", "warning", &message, &["Deny", "Allow This Terminal", "Allow Once"], move |choice| {
                 app().answer_write(
+                    question,
                     session,
                     match choice {
                         Some(1) => WriteAnswer::Terminal,
@@ -1911,8 +1983,9 @@ impl Passwords {
                         _ => WriteAnswer::Deny,
                     },
                 )
-            });
-        }
+            })
+        };
+        self.questions.watch(question, window);
     }
 
     /// What a change `op` asks for is, as the person is told it: its kind,
@@ -1984,8 +2057,15 @@ impl Passwords {
     /// the session has waiting), Allow This Terminal (all of it but
     /// deletions, and what it asks after, until Passwords locks), Allow
     /// Once (this one; the next asked about in turn).
-    fn answer_write(&mut self, session: cli::Session, answer: WriteAnswer) {
+    fn answer_write(&mut self, question: Question, session: cli::Session, answer: WriteAnswer) {
+        if self.writing_shown.get(&session) != Some(&question) || !self.questions.finish(question) {
+            return;
+        }
         self.writing_shown.remove(&session);
+        if self.cli_writing.iter().find(|(s, _)| *s == session).is_none_or(|(_, i)| i.gone()) {
+            self.ask_write(session);
+            return;
+        }
         let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cli_writing).into_iter().partition(|(s, _)| *s == session);
         self.cli_writing = rest;
         let mut theirs = theirs.into_iter();
@@ -2019,8 +2099,16 @@ impl Passwords {
     }
 
     /// The person's answer to a program asking for a secret by its
-    /// reference: allowed until Passwords quits, or refused.
+    /// reference, while the original caller is still waiting.
     fn answer_reference(&mut self, asked: &(String, String), answer: Grant) {
+        let (theirs, rest) = std::mem::take(&mut self.reference_waiting).into_iter().partition::<Vec<_>, _>(|(a, _)| a == asked);
+        self.reference_waiting = rest;
+        if theirs.first().is_none_or(|(_, i)| i.gone()) {
+            for (_, incoming) in theirs {
+                self.keychain(incoming);
+            }
+            return;
+        }
         let allow = answer != Grant::No;
         // Always: kept in the vault (across restarts and upgrades), and
         // here at once so the next ask isn't asked.
@@ -2029,8 +2117,6 @@ impl Passwords {
             self.store.send(Job::Allow { program: asked.0.clone(), reference: asked.1.clone() });
             self.changed();
         }
-        let (theirs, rest) = std::mem::take(&mut self.reference_waiting).into_iter().partition::<Vec<_>, _>(|(a, _)| a == asked);
-        self.reference_waiting = rest;
         for (_, incoming) in theirs {
             if allow {
                 self.keychain(incoming);
@@ -2040,90 +2126,64 @@ impl Passwords {
         }
     }
 
-    /// Ask app_server (on a thread) whether it approves requests without
-    /// asking now, for the unlock (None) or `op` in `session`; `approval`
-    /// goes on from the answer.
-    fn ask_approval(&mut self, about: Option<cli::Session>) {
-        let shown = about.is_some_and(|s| self.allow_shown.contains_key(&s));
-        if shown || !self.asking.insert(about) {
+    fn ask_approval(&mut self, session: cli::Session) {
+        if self.allow_shown.contains_key(&session) || self.asking.contains_key(&session) {
             return;
         }
+        let question = self.questions.begin();
+        self.asking.insert(session, question);
         let (proxy, user) = (self.proxy.clone(), self.lock.user().to_owned());
-        std::thread::spawn(move || {
-            let on = approving_without_asking();
-            let ways = if about.is_some() && !on { allow::Ways::find(&user) } else { allow::Ways::default() };
-            proxy.send(Approval { about, on, ways })
-        });
+        std::thread::spawn(move || proxy.send(Approval { question, session, ways: allow::Ways::find(&user) }));
     }
 
-    /// Unlocked or allowed without asking, said in a quiet notification;
-    /// else asked as usual.
-    fn approval(&mut self, Approval { about, on, ways }: Approval) {
-        self.asking.remove(&about);
-        match about {
-            None if !self.lock.locked => self.serve_waiting(),
-            None if self.waiting.is_empty() => {}
-            None if on => {
-                let mut from: Vec<&str> = self.waiting.iter().map(|i| i.from.as_str()).collect();
-                from.dedup();
-                let from = from.join(", ");
-                tracing::info!(%from, "unlocked without asking");
-                quietly(&self.notifier, olo_kit::words::tr("Passwords unlocked without asking"), olo_kit::tr!("For {}.", from));
-                if self.lock.approved() {
-                    self.now_unlocked();
-                }
-            }
-            None => self.open_main(),
-            Some(session) => {
-                let Some(pid) = self.cli_waiting.iter().find(|(s, _)| *s == session).map(|(_, i)| i.pid) else { return };
-                let ssh = self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. } | Request::SshSignFor { .. }));
-                // (A host's terminals, through Rex or Armada: asked by the
-                // host's name and address, not by the carrier's command line.)
-                let host = self.cli_waiting.iter().find_map(|(s, i)| match &i.request {
-                    Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
-                    _ => None,
-                });
-                let own = if session == cli::Session::of_olo() { olos_own(pid) } else { None };
-                let asker = match (&host, own) {
-                    (Some((origin, _)), _) => cli::Asker { command: host_named(origin), parent: None, cwd: None },
-                    (None, Some(app)) => cli::Asker { command: app.to_owned(), parent: None, cwd: None },
-                    (None, None) => cli::asker(pid),
-                };
-                if on {
-                    let said = if host.is_some() || own.is_some() { "SSH keys used without asking" } else { "op allowed without asking" };
-                    tracing::info!(command = asker.command, "{said}");
-                    quietly(&self.notifier, olo_kit::words::tr(said), asker.command.clone());
-                    self.answer_cli(session, true);
-                } else {
-                    // Allowed by its button, or by what unlocks Passwords.
-                    let message = match (&host, own) {
-                        (Some((origin, carrier)), _) => allow_host_message(origin, carrier, ways.sentence()),
-                        (None, Some(app)) => allow_own_message(app, ways.sentence()),
-                        (None, None) => allow_message(&asker, ssh, ways.sentence()),
-                    };
-                    let waits = allow::Waits::start(ways, self.lock.user(), session, &self.proxy);
-                    let window = open_app_alert("Passwords", "warning", &message, &["Deny", "Allow"], move |choice| app().answer_cli(session, choice == Some(1)));
-                    self.allow_shown.insert(session, Allowing { window: Some(window), _waits: waits, command: asker.command, ssh });
-                }
-            }
+    fn approval(&mut self, Approval { question, session, ways }: Approval) {
+        if self.asking.get(&session) != Some(&question) {
+            return;
         }
+        self.asking.remove(&session);
+        self.cli_waiting.retain(|(s, i)| *s != session || !i.gone());
+        let Some(pid) = self.cli_waiting.iter().find(|(s, _)| *s == session).map(|(_, i)| i.pid) else { return };
+        let ssh = self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. } | Request::SshSignFor { .. }));
+        // (A host's terminals, through Rex or Armada: asked by the
+        // host's name and address, not by the carrier's command line.)
+        let host = self.cli_waiting.iter().find_map(|(s, i)| match &i.request {
+            Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
+            _ => None,
+        });
+        let own = if session == cli::Session::of_olo() { olos_own(pid) } else { None };
+        let asker = match (&host, own) {
+            (Some((origin, _)), _) => cli::Asker { command: host_named(origin), parent: None, cwd: None },
+            (None, Some(app)) => cli::Asker { command: app.to_owned(), parent: None, cwd: None },
+            (None, None) => cli::asker(pid),
+        };
+        // Allowed by its button, or by what unlocks Passwords.
+        let message = match (&host, own) {
+            (Some((origin, carrier)), _) => allow_host_message(origin, carrier, ways.sentence()),
+            (None, Some(app)) => allow_own_message(app, ways.sentence()),
+            (None, None) => allow_message(&asker, ssh, ways.sentence()),
+        };
+        let waits = allow::Waits::start(ways, self.lock.user(), session, question, &self.proxy);
+        let window = open_app_alert("Passwords", "warning", &message, &["Deny", "Allow"], move |choice| app().answer_cli(session, question, choice == Some(1), None));
+        self.allow_shown.insert(session, Allowing { question, window, _waits: waits, command: asker.command, ssh });
     }
 
-    /// Just unlocked (Touch ID, the password, or approved): the store
-    /// opens and what waited is answered.
+    /// The worker has opened the store. The item list follows in the
+    /// same generation. Only Loaded can release the waiting callers.
     fn now_unlocked(&mut self) {
+        self.reload_failed = false;
+        self.opening = None;
+        self.recovery = recovery::Panel::Login;
+        self.lock.opening = false;
+        self.lock.locked = false;
+        self.lock.cancel();
         self.last_use = Instant::now();
         self.unlocked = true;
+        self.store.send(Job::AnnounceUnlock);
         self.ui.clear_lock = true;
-        // The store opens (again) now its secrets are wanted.
-        self.connect();
-        if self.selected.is_none() {
-            let first = self.visible().first().map(|i| i.id.clone());
-            self.selected = first.clone();
-            self.selected_ids = first.into_iter().collect();
+        self.conn = Conn::Ready;
+        if self.security.auto_sync && self.sync_asked.is_none_or(|t| t.elapsed() > SYNC_EVERY) {
+            self.sync_due = Some(Instant::now());
         }
-        self.fetch_selected();
-        self.serve_waiting();
     }
 
     /// Answer what waited for an unlock or for the items.
@@ -2135,22 +2195,79 @@ impl Passwords {
 
     /// The password typed in the lock panel, checked.
     pub fn submit_password(&mut self) {
-        self.lock.submit();
+        if self.recovery == recovery::Panel::Previous {
+            if !self.lock.password.is_empty() && !self.loading {
+                let password = std::mem::take(&mut self.lock.password);
+                self.resume_open(Open::Previous(password));
+            }
+        } else if self.recovery == recovery::Panel::Login {
+            self.lock.submit();
+        }
         // (The lock took the password; the field lets go of it too.)
         self.ui.clear_lock = true;
         self.changed();
+    }
+
+    fn retire_questions(&mut self) {
+        self.clients.cancel();
+        self.grants.clear();
+        self.close_questions();
+    }
+
+    /// Retire the questions before closing their windows. A callback
+    /// may already be queued on another looper.
+    fn close_questions(&mut self) {
+        self.questions.retire();
+        self.lock.cancel();
+        self.ui.clear_lock = true;
+        self.asking.clear();
+        self.receiver.cancel_checks();
+        for (_, asked) in self.allow_shown.drain() {
+            asked.window.close();
+        }
+        self.writing_shown.clear();
+        self.cli_waiting.clear();
+        self.cli_writing.clear();
+        self.reference_waiting.clear();
+        self.waiting.clear();
+        if matches!(self.accounts, Accounts::Finding) {
+            self.accounts = Accounts::Unknown;
+        }
     }
 
     fn do_lock(&mut self) {
         if on_screen() {
             return;
         }
-        if self.editor.as_ref().is_some_and(|e| e.changed()) {
-            self.ask_discard(Then::Lock);
-            return;
-        }
+        self.receiver.file_lock();
+        self.close_store(true);
+    }
+
+    fn close_store(&mut self, forget: bool) {
+        self.retire_questions();
+        let draft = self.editor.take().filter(|e| e.changed()).map(Box::new);
+        self.ui.form_value = None;
         self.close_editor();
-        // Secrets go; overviews stay (hidden) so unlocking is instant.
+        if let Some(w) = self.problems.take().and_then(|p| p.window) {
+            w.close();
+        }
+        if let Some(w) = self.vault_info.take() {
+            w.close();
+        }
+        if let Some(w) = self.allowed_window.take() {
+            w.close();
+        }
+        self.clear_open();
+        if forget {
+            self.lock.cached = false;
+        }
+        self.items.clear();
+        self.index.clear();
+        self.allowed.clear();
+        self.vaults.clear();
+        self.vault_accounts.clear();
+        self.missing.clear();
+        *self.listed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.details.clear();
         self.revealed.clear();
         self.invalidate();
@@ -2162,13 +2279,15 @@ impl Passwords {
         }
         // A waiting plan holds secrets too; it is worked out again later.
         self.end_review();
-        // The store lets go of its secrets (after a running sync), and
-        // `op` must be allowed again; Undo's steps hold them too.
-        self.store.send(Job::Close);
+        // Undo and the worker's copy both hold secrets.
+        self.store.close_with_draft(forget, draft);
         self.history.clear();
-        self.grants.clear();
-        self.lock.lock();
-        self.ui.clear_lock = true;
+        self.sync = None;
+        self.show_review = false;
+        self.loading = false;
+        self.unlocked = false;
+        self.lock.locked = self.set_up() && !on_screen();
+        self.conn = if self.lock.locked { Conn::Connecting } else { Conn::Setup };
         self.changed();
     }
 
@@ -2459,7 +2578,7 @@ impl Passwords {
         let item = e.item_id().unwrap_or("").to_owned();
         e.key_busy = Some(field.clone());
         e.key_import = None;
-        let proxy = self.proxy.clone();
+        let proxy = self.questions.replies(&self.proxy);
         let spawned = std::thread::Builder::new().name("make-key".into()).spawn(move || proxy.send(KeyWork::Made { item, field, kind, got: sshkey::generate(kind) }));
         if spawned.is_err()
             && let Some(e) = self.editor.as_mut()
@@ -2478,7 +2597,7 @@ impl Passwords {
         let home = std::env::var_os("HOME").map_or_else(|| std::path::PathBuf::from("/"), std::path::PathBuf::from);
         let ssh = home.join(".ssh");
         let dir = if ssh.is_dir() { ssh } else { home };
-        let proxy = self.proxy.clone();
+        let proxy = self.questions.replies(&self.proxy);
         olo_kit::file_panel::show(olo_kit::words::tr("Import Key File"), olo_kit::file_panel::FilePanel::open(dir), move |answer| {
             if let olo_kit::file_panel::PanelResult::Chosen(path) = answer.result {
                 proxy.send(KeyWork::Chosen { item, field, path });
@@ -2490,7 +2609,7 @@ impl Passwords {
     /// the person chooses, from what's kept here (the store writes it).
     pub fn save_file(&mut self, file: String, name: String) {
         let home = std::env::var_os("HOME").map_or_else(|| std::path::PathBuf::from("/"), std::path::PathBuf::from);
-        let proxy = self.proxy.clone();
+        let proxy = self.questions.replies(&self.proxy);
         olo_kit::file_panel::show(olo_kit::words::tr("Save File"), olo_kit::file_panel::FilePanel::save(home, name.clone()), move |answer| {
             if let olo_kit::file_panel::PanelResult::Chosen(to) = answer.result {
                 proxy.send(SaveTo { file, name, to });
@@ -2509,7 +2628,7 @@ impl Passwords {
         let (item, field, text, name) = (e.item_id().unwrap_or("").to_owned(), import.field.clone(), import.text.clone(), import.name.clone());
         e.key_busy = Some(field.clone());
         self.ui.clear_passphrase = true;
-        let proxy = self.proxy.clone();
+        let proxy = self.questions.replies(&self.proxy);
         let spawned = std::thread::Builder::new().name("open-key".into()).spawn(move || {
             let got = sshkey::import(&text, Some(&passphrase));
             proxy.send(KeyWork::Opened { item, field, text, name, got })
@@ -2543,7 +2662,7 @@ impl Passwords {
             KeyWork::Chosen { path, .. } => {
                 e.key_busy = Some(field.clone());
                 e.key_import = None;
-                let proxy = self.proxy.clone();
+                let proxy = self.questions.replies(&self.proxy);
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let _ = std::thread::Builder::new().name("open-key".into()).spawn(move || {
                     let text = match std::fs::File::open(&path).and_then(|f| {
@@ -2618,17 +2737,17 @@ impl Passwords {
 
     fn ask_discard(&mut self, then: Then) {
         let then = Mutex::new(Some(then));
-        self.alert("Passwords", "warning", olo_kit::words::tr("Discard the changes to this item?").into(), &["Keep Editing", "Discard"], move |choice| {
+        self.alert("Passwords", "warning", olo_kit::words::tr("Discard the changes to this item?").into(), &["Keep Editing", "Discard"], move |a, choice| {
             if choice == Some(1)
                 && let Some(then) = then.lock().unwrap_or_else(|e| e.into_inner()).take()
             {
-                app().after_discard(then);
+                a.after_discard(then);
             }
         });
     }
 
     fn show_error(&mut self, message: String) {
-        self.alert("Passwords", "stop", message, &["OK"], |_| {});
+        self.alert("Passwords", "stop", message, &["OK"], |_, _| {});
     }
 
     /// The whole of a sync problem, from the status line.
@@ -2776,9 +2895,9 @@ impl Passwords {
                 olo_kit::tr!("Delete “{}” for good? Its attached files can’t come back.", o.title)
             };
             let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: format!("Delete “{}”", o.title), before: None });
-            self.alert("Delete Item", "warning", message, &["Cancel", "Delete"], move |choice| {
+            self.alert("Delete Item", "warning", message, &["Cancel", "Delete"], move |a, choice| {
                 if choice == Some(1) {
-                    app().store.send(Job::DeleteItems { ids: vec![o.id.clone()], tag: tag.clone() });
+                    a.store.send(Job::DeleteItems { ids: vec![o.id.clone()], tag: tag.clone() });
                 }
             });
             return;
@@ -2792,9 +2911,9 @@ impl Passwords {
         };
         let ids: Vec<String> = targets.iter().map(|o| o.id.clone()).collect();
         let tag = back.then(|| store::Tag { purpose: olo_kit::undo::Purpose::Do, name: olo_kit::words::count(n as u64, "Delete 1 Item", "Delete {n} Items"), before: None });
-        self.alert("Delete Items", "warning", message, &["Cancel", "Delete"], move |choice| {
+        self.alert("Delete Items", "warning", message, &["Cancel", "Delete"], move |a, choice| {
             if choice == Some(1) {
-                app().store.send(Job::DeleteItems { ids: ids.clone(), tag: tag.clone() });
+                a.store.send(Job::DeleteItems { ids: ids.clone(), tag: tag.clone() });
             }
         });
     }
@@ -2850,9 +2969,9 @@ impl Passwords {
         let there = if self.vault_accounts.contains_key(&v.id) { format!(", {}", olo_kit::words::tr("here now and in 1Password at the next sync (after you review it)")) } else { String::new() };
         let message = olo_kit::tr!("Delete the vault “{}”{}{}? This can’t be undone.", v.title, items, there);
         let id = v.id.clone();
-        self.alert("Delete Vault", "warning", message, &["Cancel", "Delete Vault"], move |choice| {
+        self.alert("Delete Vault", "warning", message, &["Cancel", "Delete Vault"], move |a, choice| {
             if choice == Some(1) {
-                app().store.send(Job::DeleteVault { id: id.clone() });
+                a.store.send(Job::DeleteVault { id: id.clone() });
             }
         });
     }
@@ -2882,40 +3001,47 @@ impl Passwords {
             Then::Go(by) => self.go(by),
             Then::New(c) => self.new_item(c),
             Then::Close => self.quit(),
-            Then::Lock => self.do_lock(),
         }
         self.changed();
     }
 
-    /// Passwords ends (its main window closed, or Quit): the generator's
-    /// recipe kept. With a secret it copied still on the clipboard it
-    /// runs on without its windows until that has left (so it can still
-    /// be pasted), and ends then; opened meanwhile, it carries on.
+    /// Close the windows. Keep serving SSH if we own the socket, or
+    /// stay until a copied secret expires. A launch can reopen the window.
     fn quit(&mut self) {
         self.save_settings();
-        if self.secret_until.is_some_and(|t| t > Instant::now()) {
-            // (Its windows go; nothing else of it does.)
-            olo_kit::stay_resident();
-            self.leaving = true;
-            if let Some(w) = self.main.take() {
-                w.close();
+        let agent = self.agent && self.security.ssh_agent;
+        if !agent {
+            if self.secret_until.is_none_or(|t| t <= Instant::now()) {
+                return self.end();
             }
-            if let Some(w) = self.generator.take() {
-                w.messenger().send(GeneratorMsg::Close);
-            }
-            if let Some(w) = self.problems.take().and_then(|p| p.window) {
-                w.close();
-            }
-            if let Some(w) = self.review.as_mut().and_then(|r| r.window.take()) {
-                w.close();
-            }
-            if let Some(w) = self.merge_window.take() {
-                w.close();
-            }
-            self.changed();
-            return;
+            self.close_store(true);
         }
-        self.end();
+        olo_kit::background_app();
+        self.leaving = !agent;
+        // Closing the windows retires their questions. The SSH
+        // agent keeps its open store, connections and existing grants.
+        self.close_questions();
+        if self.lock.locked {
+            self.cancel_open();
+        }
+        self.revealed.clear();
+        self.close_editor();
+        // Keep the sync plan. Only closing Review Sync itself declines it.
+        if let Some(review) = &mut self.review {
+            review.window = None;
+        }
+
+        // The main window has already asked about edits. Give dialogs
+        // their usual close request so a prompt answers with no choice.
+        let main = self.main.take().map(|w| w.id());
+        olo_kit::all_windows(move |cx| {
+            if Some(cx.window_id()) == main {
+                cx.close_window();
+            } else {
+                cx.request_close();
+            }
+        });
+        self.changed();
     }
 
     /// Quit: let go of the sockets it serves first, then end. (The kit
@@ -2925,10 +3051,12 @@ impl Passwords {
     /// this had gone: Chrome's passkeys and logins answered "Passwords
     /// isn't running", 2026-11-18.)
     fn end(&mut self) {
+        self.close_store(true);
         for s in self.served.drain(..) {
             s.release();
         }
         self.main = None;
+        self.return_to_dormancy = !self.security.ssh_agent;
         olo_kit::quit();
     }
 
@@ -2944,7 +3072,6 @@ impl Passwords {
 
     fn open_main(&mut self) {
         self.leaving = false;
-        // (Gone if it was closed while we hold the clipboard.)
         if let Some(w) = self.main.as_ref().filter(|w| w.is_open()) {
             olo_kit::raise(Some(w));
             return;
@@ -2953,8 +3080,7 @@ impl Passwords {
         self.main = Some(olo_kit::open_window(WindowOptions::new("Passwords", w as f32, h as f32).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("main"), MainView::new));
     }
 
-    /// The main window's close: asks about an edit first; else Passwords
-    /// ends (and so do its other windows).
+    /// Ask about unsaved changes before closing the windows.
     pub fn close_requested(&mut self) -> bool {
         if self.editor.as_ref().is_some_and(|e| e.changed()) {
             self.ask_discard(Then::Close);
@@ -2991,12 +3117,16 @@ impl Passwords {
                     self.notifier.show(None, note);
                 }
             }
-            Reply::Connected => {
-                self.conn = Conn::Ready;
-                if self.security.auto_sync && self.sync_asked.is_none_or(|t| t.elapsed() > SYNC_EVERY) {
-                    self.sync_due = Some(Instant::now());
+            Reply::Connected => self.now_unlocked(),
+            Reply::Opened(opened) => self.opened(opened),
+            Reply::Draft(editor) => {
+                if !self.lock.locked && self.editor.is_none() {
+                    self.open_editor(*editor);
+                    self.store.send(Job::DraftTaken);
                 }
             }
+            Reply::Locked(source, need) => self.needs(source, need),
+            Reply::Cleanup(pending) => self.cleanup = recovery::Cleanup::from(pending),
             Reply::Renamed { old, new } => {
                 if self.selected.as_deref() == Some(old.as_str()) {
                     self.selected = Some(new.clone());
@@ -3019,6 +3149,7 @@ impl Passwords {
             }
             Reply::Sync(state) => {
                 if let SyncState::Done { problems, .. } = &state {
+                    self.sync_lost = false;
                     for e in problems.iter().filter(|e| !e.note) {
                         tracing::warn!("sync: {}: {}: {}", e.vault, e.item.as_deref().unwrap_or("(vault)"), e.reason);
                     }
@@ -3081,8 +3212,8 @@ impl Passwords {
                     self.selected = first.clone();
                     self.selected_ids = first.into_iter().collect();
                     self.reveal_selection = true;
-                    self.fetch_selected();
                 }
+                self.fetch_selected();
                 self.serve_waiting();
             }
             Reply::Item(item) => {
@@ -3274,14 +3405,14 @@ impl Passwords {
     fn next_due(&self) -> Option<Instant> {
         let mut due: Vec<Instant> = Vec::new();
         // (Only what the tick would do something about: a sync not while
-        // one runs or its review is open, the lock not over an edit.
+        // one runs or its review is open.
         // Each is looked at again when those change.)
         let reviewing = self.review.as_ref().is_some_and(|r| r.window.is_some());
         if self.security.auto_sync && !self.lock.locked && self.conn == Conn::Ready && !self.settings.accounts.is_empty() && self.sync != Some(SyncState::Running) && !reviewing {
             due.extend(self.sync_due);
             due.extend(self.sync_asked.map(|t| t + SYNC_EVERY));
         }
-        if !self.lock.locked && self.security.lock_minutes > 0 && !on_screen() && self.editor.as_ref().is_none_or(|e| !e.changed()) {
+        if self.receiver.idle_due(self.last_use) && self.set_up() && !self.lock.locked && self.security.lock_minutes > 0 && !on_screen() {
             due.push(self.last_use + Duration::from_secs(self.security.lock_minutes as u64 * 60));
         }
         due.extend(self.status.until());
@@ -3293,7 +3424,10 @@ impl Passwords {
 
     /// What's next due has come (the app's looper's timer).
     fn tick(&mut self) {
-        let now = Instant::now();
+        self.tick_at(Instant::now());
+    }
+
+    fn tick_at(&mut self, now: Instant) {
         // Closed with a secret copied: that has left the clipboard now.
         if self.leaving && self.secret_until.is_none_or(|t| now >= t) {
             return self.end();
@@ -3305,8 +3439,14 @@ impl Passwords {
             self.sync_now();
         }
         let idle = now.saturating_duration_since(self.last_use);
-        if !self.lock.locked && self.security.lock_minutes > 0 && idle >= Duration::from_secs(self.security.lock_minutes as u64 * 60) && self.editor.as_ref().is_none_or(|e| !e.changed()) {
-            self.do_lock();
+        if self.set_up()
+            && !on_screen()
+            && !self.lock.locked
+            && self.security.lock_minutes > 0
+            && idle >= Duration::from_secs(self.security.lock_minutes as u64 * 60)
+            && !self.receiver.defer_idle(self.last_use)
+        {
+            self.close_store(false);
         }
         self.changed();
     }
@@ -3326,7 +3466,7 @@ impl Passwords {
             if !self.vaults.is_empty() {
                 sub = sub.separator();
             }
-            sub = sub.item("Archive", "archive").enabled(!shared);
+            sub = sub.item(SharedString::new(item_archive()), "archive").english("Archive").enabled(!shared);
         }
         sub
     }
@@ -3436,7 +3576,7 @@ impl Passwords {
             // (By place, as app_keys has them: ⌘1 the first vault.)
             view = view.item(v.title.clone(), format!("vault:{i}")).key(&(i + 1).to_string()).checked(self.source == Source::Vault(v.id.clone()));
         }
-        view = view.separator().item("Archive", "source:archive").checked(self.source == Source::Archive);
+        view = view.separator().item(SharedString::new(item_archive()), "source:archive").english("Archive").checked(self.source == Source::Archive);
         let mut lock_after = Menu::new("Lock After");
         for (minutes, label) in [(1, "1 Minute"), (5, "5 Minutes"), (10, "10 Minutes"), (30, "30 Minutes"), (60, "1 Hour"), (0, "Never")] {
             lock_after = lock_after.item(label, format!("lockafter:{minutes}")).checked(self.security.lock_minutes == minutes);
@@ -3517,6 +3657,7 @@ impl Passwords {
                     self.quit();
                 }
             }
+            _ if self.lock.locked => {}
             "sync" | "account" | "reset" | "lock" if on_screen() => {}
             "lock" => self.do_lock(),
             "account" => self.change_account(),
@@ -3565,6 +3706,7 @@ impl Passwords {
             c if c.starts_with("lockafter:") => {
                 // The same choice as Preferences ▸ Security's.
                 let minutes = c[10..].parse().unwrap_or(10);
+                self.receiver.cancel_idle();
                 self.security.lock_minutes = minutes;
                 olo_kit::settings::update(move |s| s.security.passwords.lock_minutes = minutes);
             }
@@ -3574,6 +3716,13 @@ impl Passwords {
     }
 
     fn message(&mut self, msg: Box<dyn std::any::Any + Send>) {
+        let msg = match msg.downcast::<Deferred>() {
+            Ok(reply) => {
+                let Some(message) = self.questions.receive(*reply) else { return };
+                message
+            }
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<FromStore>() {
             Ok(m) => {
                 if m.generation == self.store.generation {
@@ -3583,10 +3732,22 @@ impl Passwords {
             }
             Err(m) => m,
         };
-        let msg = match msg.downcast::<LockMsg>() {
+        let msg = match msg.downcast::<Checked>() {
             Ok(m) => {
-                if self.lock.message(*m) {
-                    self.now_unlocked();
+                if !self.screen_locked
+                    && let Some(proof) = self.lock.message(*m)
+                {
+                    if std::env::var_os("OLO_PASSWORDS_KEYFILE").is_some() {
+                        self.begin_open(Open::Copy, OpenSource::Prompt);
+                    } else {
+                        match proof {
+                            lock::Proof::Unreadable(kind) => self.unreadable(kind == std::io::ErrorKind::Unsupported),
+                            lock::Proof::Password(key) => self.open_verified(key, OpenSource::Prompt),
+                            lock::Proof::Biometric => {
+                                self.open_cached();
+                            }
+                        }
+                    }
                 }
                 self.changed();
                 return;
@@ -3630,7 +3791,25 @@ impl Passwords {
                 if !security.auto_sync {
                     self.sync_due = None;
                 }
+                let changed_agent = self.agent && self.security.ssh_agent != security.ssh_agent;
+                if self.security.manager != security.manager || self.security.unlock_with_screen != security.unlock_with_screen {
+                    self.receiver.settings_changed();
+                    self.retire_questions();
+                    if matches!(self.opening, Some(OpenSource::Screen | OpenSource::Deskbar)) {
+                        self.close_store(true);
+                    }
+                }
+                if self.security.lock_minutes != security.lock_minutes {
+                    self.receiver.cancel_idle();
+                }
                 self.security = *security;
+                if changed_agent && self.main.is_none() {
+                    if !self.security.ssh_agent {
+                        return self.quit();
+                    }
+                    // Turned back on before the clipboard cleared.
+                    self.leaving = false;
+                }
                 self.changed();
                 return;
             }
@@ -3638,21 +3817,21 @@ impl Passwords {
         };
         let msg = match msg.downcast::<SharedChanged>() {
             Ok(_) => {
-                self.store.send(Job::Close);
+                self.retire_questions();
+                self.store.close(true);
                 self.history.clear();
                 self.connect();
                 return;
             }
             Err(m) => m,
         };
+        let msg = match msg.downcast::<receiver::Event>() {
+            Ok(event) => return self.private_event(*event),
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<ScreenLocked>() {
-            Ok(_) => {
-                // Not with changes still unsaved: they'd be lost.
-                if self.security.lock_with_screen && !self.lock.locked && self.editor.as_ref().is_none_or(|e| !e.changed()) {
-                    self.do_lock();
-                }
-                return;
-            }
+            Ok(_) if self.private_screen => return,
+            Ok(status) => return self.screen_changed(status.0),
             Err(m) => m,
         };
         let msg = match msg.downcast::<Incoming>() {
@@ -3660,7 +3839,7 @@ impl Passwords {
             Err(m) => m,
         };
         let msg = match msg.downcast::<allow::Allowed>() {
-            Ok(a) => return self.allowed(*a),
+            Ok(a) => return self.answer_cli(a.session, a.question, true, Some(a.how)),
             Err(m) => m,
         };
         let msg = match msg.downcast::<Approval>() {
@@ -3704,6 +3883,7 @@ impl Passwords {
 /// than one), save a new one, or use another device; its answer goes to
 /// the page. The page giving up (gone, or its time out) closes it.
 struct PasskeyAsk {
+    question: Question,
     incoming: Option<Box<Incoming>>,
     message: SharedString,
     choices: Vec<((String, String), String)>,
@@ -3713,7 +3893,7 @@ struct PasskeyAsk {
 }
 
 impl PasskeyAsk {
-    fn open(incoming: Incoming, message: String, choices: Vec<((String, String), String)>, candidates: Vec<(String, String)>) {
+    fn open(question: Question, incoming: Incoming, message: String, choices: Vec<((String, String), String)>, candidates: Vec<(String, String)>) -> WindowHandle<Self> {
         let buttons = ["Use Another Device…", "Cancel", if choices.is_empty() { "Save Passkey" } else { "Sign In" }];
         let width = alert::alert_width(&buttons);
         let radios = if choices.is_empty() { 0.0 } else { m::SPACING + choices.len() as f32 * (m::CONTROL_HEIGHT + m::TIGHT) };
@@ -3725,8 +3905,8 @@ impl PasskeyAsk {
             // The page may give up (gone, or its time out): looked for
             // twice a second while asking, and the question goes with it.
             cx.every(Duration::from_millis(500), || ());
-            PasskeyAsk { incoming: Some(Box::new(incoming)), message: message.into(), choices, chosen: 0, candidates, focus }
-        });
+            PasskeyAsk { question, incoming: Some(Box::new(incoming)), message: message.into(), choices, chosen: 0, candidates, focus }
+        })
     }
 
     /// Answered with button `choice` (None: closed, or the page gave
@@ -3734,7 +3914,10 @@ impl PasskeyAsk {
     fn answer(&mut self, choice: Option<usize>) {
         let Some(incoming) = self.incoming.take() else { return };
         let (choices, candidates, chosen) = (std::mem::take(&mut self.choices), std::mem::take(&mut self.candidates), self.chosen);
-        app().answer_passkey(incoming, choices, chosen, candidates, choice);
+        let mut a = app();
+        if a.questions.finish(self.question) && !incoming.gone() {
+            a.answer_passkey(incoming, choices, chosen, candidates, choice);
+        }
     }
 }
 
@@ -3794,6 +3977,7 @@ impl View for PasskeyAsk {
 /// which login, if the code doesn't say), or not. The page going closes
 /// it.
 struct OtpAsk {
+    question: Question,
     incoming: Option<Box<Incoming>>,
     message: SharedString,
     done: &'static str,
@@ -3805,7 +3989,7 @@ struct OtpAsk {
 }
 
 impl OtpAsk {
-    fn open(incoming: Box<Incoming>, message: String, done: &'static str, choices: Vec<store::OtpLogin>, uri: String) {
+    fn open(question: Question, incoming: Box<Incoming>, message: String, done: &'static str, choices: Vec<store::OtpLogin>, uri: String) -> WindowHandle<Self> {
         let buttons = ["Cancel", done];
         let width = alert::alert_width(&buttons);
         let several = choices.len() > 1;
@@ -3817,13 +4001,16 @@ impl OtpAsk {
             focus.focus(cx);
             // (The page may go: looked for twice a second while asking.)
             cx.every(Duration::from_millis(500), || ());
-            OtpAsk { incoming: Some(incoming), message: message.into(), done, choices, chosen: 0, uri, focus }
-        });
+            OtpAsk { question, incoming: Some(incoming), message: message.into(), done, choices, chosen: 0, uri, focus }
+        })
     }
 
     fn answer(&mut self, add: bool) {
         let Some(incoming) = self.incoming.take() else { return };
-        app().answer_otp(incoming, std::mem::take(&mut self.choices), self.chosen, std::mem::take(&mut self.uri), add);
+        let mut a = app();
+        if a.questions.finish(self.question) && !incoming.gone() {
+            a.answer_otp(incoming, std::mem::take(&mut self.choices), self.chosen, std::mem::take(&mut self.uri), add);
+        }
     }
 }
 
@@ -3908,26 +4095,94 @@ pub fn category_menu(menu: Menu, prefix: &str) -> Menu {
     menu
 }
 
+/// Keep a way to cancel even a reply already on its way through the
+/// worker or the SSH agent. No socket write holds this lock.
+#[derive(Clone, Default)]
+struct Clients(Arc<Mutex<Vec<Weak<UnixStream>>>>);
+
+impl Clients {
+    fn deliver(&self, proxy: Proxy) -> impl Fn(Incoming) + Send + Sync + 'static {
+        let clients = self.clone();
+        move |incoming| {
+            let caller = incoming.caller();
+            let mut active = clients.0.lock().unwrap();
+            active.retain(|c| c.strong_count() > 0 && !c.ptr_eq(&caller));
+            active.push(caller);
+            drop(active);
+            proxy.send(incoming);
+        }
+    }
+
+    fn cancel(&self) {
+        let active = std::mem::take(&mut *self.0.lock().unwrap());
+        for caller in active.into_iter().filter_map(|c| c.upgrade()) {
+            let _ = caller.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 /// How olo-session starts Passwords at login: the SSH agent (and the
 /// keychain), no window until it's opened.
 const AGENT_FLAG: &str = "--agent";
 
 fn main() {
     olo_crash::install();
+    let inherited = std::env::var_os("OLO_UPGRADE_FD").is_some() || std::env::var_os("OLO_PASSWORDS_FD").is_some();
+    // SAFETY: take the launcher's socket immediately, before threads can
+    // read the environment or a child can inherit the descriptor.
+    let session = unsafe { reload::Launch::take() }.filter(|_| !on_screen());
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if instance::forward(APP_ID, &args) {
+        if session.is_some() {
+            std::process::exit(olo_xdg::SERVICE_NOT_WANTED);
+        }
         return;
     }
     let agent_only = args.first().map(String::as_str) == Some(AGENT_FLAG);
+    // An invalid launch or handover must never fall back to recovery.
+    // Only the original agent can be missing both descriptors at exec.
+    let retained = !inherited && agent_only && !on_screen() && std::env::var_os("OLO_RESTORE").is_some();
+    let session = session.or_else(|| {
+        use olo_protocol::passwords_link::retained;
+        if !retained {
+            return None;
+        }
+        let parent = retained::connect().ok()?;
+        retained::introduced(&parent).then_some(reload::Launch { parent, record: None })
+    });
+    // An older supervisor may have already spent its offer, or nudged
+    // this agent before exec. Only the original child can rejoin. Neither
+    // a window file nor a failed inherited record proves anything.
+    let repairing = !inherited && session.is_none() && args == [AGENT_FLAG] && !on_screen() && olo_xdg::session::real() && olo_protocol::passwords_link::retained::repair_path().is_ok();
+    let supervised = session.is_some() || repairing;
+    let sleeping = agent_only && supervised && std::env::var_os("OLO_RESTORE").is_none() && receiver::dormant();
+    let (listener, agent_only) = if sleeping {
+        let Some((listener, agent)) = receiver::listen_for_launch(|| {}) else {
+            std::process::exit(olo_xdg::SERVICE_NOT_WANTED);
+        };
+        (Some(listener), agent)
+    } else {
+        (None, agent_only)
+    };
     olo_kit::run(APP_ID, move |cx| {
         let proxy = olo_kit::proxy();
-        instance::listen(APP_ID, proxy.clone());
+        if let Some(listener) = listener {
+            listener.listen(proxy.clone());
+        } else {
+            instance::listen(APP_ID, proxy.clone());
+        }
+        olo_kit::menu::on_quit_shortcut(|| olo_kit::proxy().send(Tell::Quit));
+        // A disabled agent exits without leaving a keychain socket behind.
+        let mut security = olo_kit::settings::current().map(|s| s.security.passwords).unwrap_or_default();
+        if agent_only && !security.ssh_agent && !supervised {
+            std::process::exit(olo_xdg::SERVICE_NOT_WANTED);
+        }
         // Logins for Chrome's pages, the palette's search and op.
-        let keychain = proxy.clone();
+        let clients = Clients::default();
         let mut served = Vec::new();
-        match olo_keychain::serve(move |incoming| keychain.send(incoming)) {
+        match olo_keychain::serve(clients.deliver(proxy.clone())) {
             Ok(()) => served.extend(Served::now(olo_keychain::socket_path())),
             Err(e) => tracing::warn!("keychain: {e}"),
         }
@@ -3939,21 +4194,16 @@ fn main() {
             let label = settings.account_label.take().unwrap_or_else(|| id.clone());
             settings.accounts.push(Linked { id, label });
         }
-        // Preferences ▸ Security, carrying over what was chosen here
-        // before it moved there.
-        let mut security = olo_kit::settings::current().map(|s| s.security.passwords).unwrap_or_default();
         // The SSH agent (on by default): its socket served while Passwords
         // runs, and Passwords kept running without a window for it.
-        if agent_only && !security.ssh_agent {
-            std::process::exit(olo_xdg::SERVICE_NOT_WANTED);
-        }
+        let mut agent = false;
         if security.ssh_agent {
-            let to = proxy.clone();
             let path = olo_xdg::ssh_agent_socket();
-            match agent::serve(&path, move |incoming| to.send(incoming)) {
+            match agent::serve(&path, clients.deliver(proxy.clone())) {
                 Ok(()) => {
                     served.extend(Served::now(path));
-                    olo_kit::stay_resident();
+                    agent = true;
+                    olo_kit::background_app();
                 }
                 Err(e) => tracing::warn!("ssh agent: {e}"),
             }
@@ -3965,19 +4215,23 @@ fn main() {
             let carried = security.clone();
             olo_kit::settings::update(move |s| s.security.passwords = carried);
         }
+        let resuming = session.as_ref().is_some_and(|s| s.record.is_some());
+        let watch_lock = session.is_none() && !on_screen();
+        let private = supervised.then(|| receiver::start(session, proxy.clone()));
         {
-            let proxy_lock = proxy.clone();
-            let proxy = proxy.clone();
-            olo_kit::settings::watch(move |s| proxy.send(s.security.passwords));
-            let was = AtomicBool::new(false);
-            olo_kit::settings::watch_power(move |status| {
-                // Only as it locks, not every time something else changes.
-                if status.locked && !was.swap(true, Ordering::Relaxed) {
-                    proxy_lock.send(ScreenLocked);
-                } else if !status.locked {
-                    was.store(false, Ordering::Relaxed);
-                }
-            });
+            let settings = proxy.clone();
+            olo_kit::settings::watch(move |s| settings.send(s.security.passwords));
+            if watch_lock {
+                // Keep the standalone lock check while waiting for Session.
+                // The first private policy supersedes these reports for good.
+                let proxy = proxy.clone();
+                let was = AtomicBool::new(false);
+                olo_kit::settings::watch_power(move |status| {
+                    if was.swap(status.locked, Ordering::Relaxed) != status.locked {
+                        proxy.send(ScreenLocked(status.locked));
+                    }
+                });
+            }
         }
         let saved: Option<Saved> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
         // On an agent screen: what's shared with it, no account of its own.
@@ -4001,6 +4255,11 @@ fn main() {
             accounts: Accounts::Unknown,
             other_account: false,
             store: Store::new(proxy.clone()),
+            opening: None,
+            recovery: recovery::Panel::Login,
+            cleanup: recovery::Cleanup::Done,
+            sync_lost: false,
+            reload_failed: locked && !resuming && saved.as_ref().is_some_and(|s| s.expected_open),
             lock: Lock::new(proxy.clone(), locked),
             conn: if locked { Conn::Connecting } else { Conn::Setup },
             settings,
@@ -4031,7 +4290,7 @@ fn main() {
             merge_window: None,
             allow_shown: HashMap::new(),
             cli_writing: Vec::new(),
-            writing_shown: HashSet::new(),
+            writing_shown: HashMap::new(),
             status: Notice::default(),
             last_use: Instant::now(),
             unlocked: false,
@@ -4041,7 +4300,12 @@ fn main() {
             allowed_window: None,
             reference_waiting: Vec::new(),
             grants: cli::Grants::default(),
-            asking: HashSet::new(),
+            asking: HashMap::new(),
+            questions: Questions::default(),
+            clients,
+            screen_locked: false,
+            private_screen: false,
+            receiver: receiver::Receiver::default(),
             notifier,
             warned_weak_ssh_keys: HashSet::new(),
             sync: None,
@@ -4053,7 +4317,9 @@ fn main() {
             ui: Ui::default(),
             secret_until: None,
             leaving: false,
+            return_to_dormancy: false,
             served,
+            agent,
             proxy: proxy.clone(),
             _shared: olo_keychain::shared::this_screen().and_then(|screen| {
                 let proxy = proxy.clone();
@@ -4061,7 +4327,11 @@ fn main() {
                 olo_kit::watch::watch(copies, move |_| proxy.send(SharedChanged))
             }),
         };
-        let mut unlocked_before = false;
+        // There is no authenticated record of File ▸ Lock in a legacy
+        // upgrade. Keep the vault locked until the person unlocks it.
+        if (retained || repairing) && supervised && locked {
+            app.receiver.file_lock();
+        }
         // Started for the SSH agent, no window: unless it's coming back
         // from an upgrade with its window open.
         let show = saved.as_ref().map_or(!agent_only, |s| s.window);
@@ -4070,13 +4340,6 @@ fn main() {
             app.selected = saved.selected.clone();
             app.selected_ids = saved.selected.into_iter().collect();
             app.search = saved.search;
-            // Still within its lock-after time: as unlocked as it was.
-            let within = app.security.lock_minutes == 0 || saved.idle_secs < app.security.lock_minutes as u64 * 60;
-            if saved.unlocked && within && app.lock.approved() {
-                app.last_use = Instant::now() - Duration::from_secs(saved.idle_secs);
-                unlocked_before = true;
-                tracing::info!("unlocked as before the upgrade");
-            }
         }
         if APP.set(Mutex::new(app)).is_err() {
             return;
@@ -4085,9 +4348,6 @@ fn main() {
             let mut app = crate::app();
             if show {
                 app.open_main();
-            }
-            if unlocked_before {
-                app.now_unlocked();
             }
             // Locked, the store opens at the unlock.
             if !locked {
@@ -4104,6 +4364,9 @@ fn main() {
             let message = match message.downcast::<Tell>() {
                 Ok(tell) => {
                     match *tell {
+                        Tell::Quit => {
+                            crate::app().close_requested();
+                        }
                         Tell::Tick => {
                             timer = None;
                             crate::app().tick();
@@ -4136,21 +4399,26 @@ fn main() {
             };
             crate::app().message(message);
         });
-        olo_kit::on_upgrade(|_| {
-            let a = crate::app();
+        let captured = private.map(reload::install);
+        olo_kit::on_upgrade(move |_| {
+            let mut a = crate::app();
             a.save_settings();
             let window = a.main.as_ref().is_some_and(|w| w.is_open());
-            serde_json::to_string(&Saved {
-                source: a.source.clone(),
-                selected: a.selected.clone(),
-                search: a.search.clone(),
-                unlocked: !a.lock.locked,
-                idle_secs: a.last_use.elapsed().as_secs(),
-                window,
-            })
-            .ok()
+            let expected_open = a.conn == Conn::Ready && !a.lock.locked;
+            let saved = serde_json::to_string(&Saved { expected_open, source: a.source.clone(), selected: a.selected.clone(), search: a.search.clone(), window }).ok();
+            // If exec returns, this copy will show the locked window.
+            a.reload_failed |= expected_open;
+            if let Some(slot) = &captured {
+                *slot.lock().unwrap() = Some(a.capture());
+            } else {
+                a.close_store(true);
+            }
+            saved
         });
     });
+    if supervised && APP.get().is_some_and(|app| app.lock().is_ok_and(|a| a.return_to_dormancy)) {
+        std::process::exit(olo_xdg::PASSWORDS_DORMANT);
+    }
 }
 
 /// A socket this Passwords serves, as it bound it (its file's device and

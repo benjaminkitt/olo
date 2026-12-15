@@ -13,7 +13,10 @@
 //! protocol, `protocol`) one of a screen's workspaces, live though the
 //! screen shows another.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use smithay::{
     backend::{
@@ -251,6 +254,9 @@ where
             Some(Picture { elements, clear, size: size(output)?, scale: output.current_scale().fractional_scale() })
         }
         Target::Output | Target::Workspace(_) => {
+            // (A share of the workspace showing: that workspace, at rest,
+            // while the display slides to the one beside under a swipe.)
+            let _at_rest = matches!(what, Target::Workspace(_)).then(crate::swipe::at_rest);
             let (overlays, overview, color, pointer) = screen();
             let (elements, clear) = crate::render::capture_elements(renderer, output, space, overlays, overview, color, locked, pointer, true);
             Some(Picture { elements, clear, size: size(output)?, scale: output.current_scale().fractional_scale() })
@@ -585,17 +591,28 @@ impl Captures {
         !self.casts.is_empty()
     }
 
-    /// What the sessions open show that `output`'s frames must keep
-    /// live: its workspaces shown (as asked), and the windows shown (by
-    /// id; any display's).
-    pub fn followed(&self, output: &Output) -> (Vec<u32>, Vec<u64>) {
-        let (mut workspaces, mut windows) = (Vec::new(), Vec::new());
-        for c in &self.casts {
-            match target(&c.session.as_ref()) {
-                Some((Target::Workspace(i), Some(o))) if o == *output => workspaces.push(i),
-                Some((Target::Window(id), _)) => windows.push(id),
-                _ => {}
-            }
+    /// Shared workspaces on this display and directly shared windows on any display.
+    fn followed_targets<'a>(&'a self, output: &'a Output, last: u32) -> impl Iterator<Item = Target> + 'a {
+        self.casts.iter().filter_map(move |c| match target(&c.session.as_ref()) {
+            Some((Target::Workspace(i), Some(o))) if o == *output => Some(Target::Workspace(i.min(last))),
+            Some((Target::Window(id), _)) => Some(Target::Window(id)),
+            _ => None,
+        })
+    }
+
+    /// Check a single commit without collecting all the parked windows.
+    pub(crate) fn follows(&self, output: &Output, last: u32, id: u64, workspace: Option<u32>) -> bool {
+        self.followed_targets(output, last).any(|t| t == Target::Window(id) || Some(t) == workspace.map(Target::Workspace))
+    }
+
+    pub fn followed(&self, output: &Output, last: u32) -> (HashSet<u32>, HashSet<u64>) {
+        let (mut workspaces, mut windows) = (HashSet::new(), HashSet::new());
+        for target in self.followed_targets(output, last) {
+            match target {
+                Target::Workspace(i) => workspaces.insert(i),
+                Target::Window(id) => windows.insert(id),
+                Target::Output => continue,
+            };
         }
         (workspaces, windows)
     }

@@ -3,7 +3,8 @@
 //! host's real daemon, pool, screens, or home):
 //! 1. Release daemon refreshes Olo-marked skills (keeping person-authored skills untouched),
 //!    picks ONLY the helper whose `screen --protocol` matches `X` (never by mtime), installs
-//!    Agent Screens with `--tag X --no-chrome` (never `--under-screens`), and emits ONE quiet
+//!    Agent Screens with `--tag X --repo R --no-chrome` (never `--under-screens`; `R` the
+//!    repository of the daemon's own release, not of the account's Olo), and emits ONE quiet
 //!    `updated` Activity item naming every moved piece.
 //! 2. Dev build daemon (`is_release == false`) follows nothing, invokes no installer, and
 //!    marks nothing pending for a release mismatch.
@@ -15,10 +16,18 @@
 //!    events, retrying only when an operator calls `Request::HostSyncRetry`.
 //! 6. Installed Token Pool behind `X` reports `from → to` in `DaemonStatus.host_pieces` and
 //!    `pending_updates` (with `needs_app: true`).
+//! 7. Agent Screens of the daemon's tag from another repository (or from a record naming
+//!    none) are updated from the daemon's repository, and only by a helper whose protocol
+//!    says `install-repo`, whichever helper of that tag sorts first.
+//! 8. A fork's screens at the official daemon's tag and version are replaced the same way,
+//!    and a helper that ends well is believed only once the screens it left are that release:
+//!    unchanged, without `bin/olo-screen` or without their record, the install has failed.
 
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -27,7 +36,8 @@ use std::time::{Duration, Instant};
 
 use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityTarget};
 use olo_armada_proto::{
-    AuthLevel, CallerContext, DaemonStatus, PieceSyncState, Request, ResponseData, RpcEnvelope, RpcReply, UserIdentity,
+    AuthLevel, CallerContext, DaemonStatus, PieceSyncState, Request, ResponseData, RpcEnvelope, RpcReply, ServerPush, UserIdentity, WIRE_LEVEL,
+    presence::{PRESENT_HEADER, Presenting},
 };
 
 /// Upper bound guarding test wait loops against an actual hang (never a timing assertion).
@@ -79,6 +89,9 @@ struct ScratchHost {
     runtime: PathBuf,
     sock: PathBuf,
     child: Option<Child>,
+    deadline: Instant,
+    /// The repository the daemon's release says it is published by.
+    release_repo: Option<&'static str>,
 }
 
 impl Drop for ScratchHost {
@@ -97,7 +110,7 @@ impl ScratchHost {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).unwrap();
         }
         let sock = state.join("armadad.sock");
-        Self { dir, home, state, runtime, sock, child: None }
+        Self { dir, home, state, runtime, sock, child: None, deadline: Instant::now() + HANG_GUARD, release_repo: None }
     }
 
     fn stop_daemon(&mut self) {
@@ -131,8 +144,11 @@ impl ScratchHost {
         if let Some(v) = release_version {
             cmd.env("OLO_ARMADA_TEST_RELEASE_VERSION", v);
         }
+        if let Some(r) = self.release_repo {
+            cmd.env("OLO_ARMADA_TEST_RELEASE_REPO", r);
+        }
         self.child = Some(cmd.spawn().expect("spawn scratch olo-armadad"));
-        let by = Instant::now() + HANG_GUARD;
+        let by = self.deadline;
         while self.ask(Request::DaemonStatus).is_none_or(|r| !r.ok) {
             assert!(Instant::now() < by, "scratch daemon never answered");
             std::thread::sleep(Duration::from_millis(30));
@@ -150,15 +166,42 @@ impl ScratchHost {
         self.stop_daemon();
     }
 
-    fn ask(&self, request: Request) -> Option<RpcReply> {
-        let user = UserIdentity {
-            handle: "dana".into(),
+    fn remaining(&self) -> Duration {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "host sync did not finish");
+        left
+    }
+
+    fn user(handle: &str) -> UserIdentity {
+        UserIdentity {
+            handle: handle.into(),
             email: String::new(),
-            display_name: "dana".into(),
+            display_name: handle.into(),
             // SAFETY: `getuid()` has no preconditions.
             auth_level: AuthLevel::LocalPeer { uid: unsafe { libc::getuid() } },
-        };
-        olo_armadad::server::unix_rpc(&self.sock, &RpcEnvelope { id: 1, caller: CallerContext { user: Some(user), ..Default::default() }, request }).ok()
+        }
+    }
+
+    fn ask(&self, request: Request) -> Option<RpcReply> {
+        let caller = CallerContext { user: Some(Self::user("dana")), ..Default::default() };
+        olo_armadad::server::unix_rpc_within(&self.sock, &RpcEnvelope { id: 1, caller, request }, WIRE_LEVEL, self.remaining()).ok()
+    }
+
+    fn subscribe(&self, handle: &str) -> BufReader<UnixStream> {
+        let mut stream = UnixStream::connect(&self.sock).unwrap();
+        stream.set_write_timeout(Some(self.remaining())).unwrap();
+        let app = Presenting { user: Some(Self::user(handle)), wire: WIRE_LEVEL, ..Default::default() };
+        writeln!(stream, "{PRESENT_HEADER} {}", serde_json::to_string(&app).unwrap()).unwrap();
+        let mut pushes = BufReader::new(stream);
+        assert!(matches!(self.next_push(&mut pushes), ServerPush::Present { .. }));
+        pushes
+    }
+
+    fn next_push(&self, pushes: &mut BufReader<UnixStream>) -> ServerPush {
+        pushes.get_ref().set_read_timeout(Some(self.remaining())).unwrap();
+        let mut line = String::new();
+        pushes.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
     }
 
     fn status(&self) -> DaemonStatus {
@@ -171,7 +214,7 @@ impl ScratchHost {
     }
 
     fn wait_status(&self, label: &str, pred: impl Fn(&DaemonStatus) -> bool) -> DaemonStatus {
-        let by = Instant::now() + HANG_GUARD;
+        let by = self.deadline;
         loop {
             let st = self.status();
             if pred(&st) {
@@ -183,7 +226,7 @@ impl ScratchHost {
     }
 
     fn wait_screens(&self, label: &str, pred: impl Fn(&[olo_armada_proto::RemoteScreenInfo]) -> bool) -> Vec<olo_armada_proto::RemoteScreenInfo> {
-        let by = Instant::now() + HANG_GUARD;
+        let by = self.deadline;
         loop {
             let screens = match self.ask(Request::ScreenList).and_then(|r| r.data) {
                 Some(ResponseData::Screens(screens)) => screens,
@@ -214,6 +257,19 @@ impl ScratchHost {
         match reply.data {
             Some(ResponseData::Activity(page)) => page,
             other => panic!("unexpected ActivityList payload: {other:?}"),
+        }
+    }
+
+    /// The project's Activity once `pred` holds, as items come after the status they go with.
+    fn wait_activity(&self, label: &str, pred: impl Fn(&ActivityPage) -> bool) -> ActivityPage {
+        let by = self.deadline;
+        loop {
+            let page = self.activity_items();
+            if pred(&page) {
+                return page;
+            }
+            assert!(Instant::now() < by, "timed out waiting for {label}; last items: {:?}", page.items);
+            std::thread::sleep(Duration::from_millis(40));
         }
     }
 
@@ -281,7 +337,7 @@ fn release_daemon_syncs_skills_picks_helper_by_protocol_and_updates_screens_to_e
         r#"#!/bin/sh
 set -eu
 if [ "$1" = "screen" ] && [ "${{2:-}}" = "--protocol" ]; then
-  printf '{{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}}\n'
+  printf '{{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state","install-repo"]}}\n'
   exit 0
 fi
 printf '%s\n' "$*" >> '{}'
@@ -293,7 +349,7 @@ if [ "$1" = "screen" ] && [ "${{2:-}}" = "install" ]; then
   printf '#!/bin/sh\n# OLO_SCREENS_STATE\nexit 0\n' > "$desktop/bin/olo-screen"
   chmod 755 "$desktop/bin/olo-screen"
   printf '2026.12.10-bbbbbbbb\n' > "$desktop/share/olo/version"
-  printf '{{"version":"2026.12.10-bbbbbbbb","tag":"v2026.12.10.3"}}\n' > "$desktop/share/olo/release.json"
+  printf '{{"version":"2026.12.10-bbbbbbbb","tag":"v2026.12.10.3","repo":"dana/olo"}}\n' > "$desktop/share/olo/release.json"
   printf '{{"installed":"2026.12.10-bbbbbbbb","changed":1}}\n'
   exit 0
 fi
@@ -319,6 +375,11 @@ exit 1
     );
     let _old_path = host.install_helper("zzzzold", &old_script);
 
+    // The daemon's release is a fork's, and the account's own Olo came from the official
+    // repository: the install asks the fork, where the daemon's tag is.
+    let olo = host.home.join(".local/share/olo");
+    std::fs::write(olo.join("release.json"), r#"{"version":"2026.12.09-cccccccc","tag":"v2026.12.09","repo":"benmyles/olo"}"#).unwrap();
+    host.release_repo = Some("dana/olo");
     host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
 
     let st = host.wait_status("screens synced to v2026.12.10.3", |s| {
@@ -326,13 +387,14 @@ exit 1
     });
     assert!(st.is_release);
     assert_eq!(st.release_tag.as_deref(), Some("v2026.12.10.3"));
+    assert_eq!(st.release_repo.as_deref(), Some("dana/olo"));
     let hp = st.host_pieces.as_ref().unwrap();
     assert_eq!(hp.screens.release.as_deref(), Some("v2026.12.10.3"));
     assert!(hp.pending_updates.is_empty(), "expected no pending updates: {:?}", hp.pending_updates);
 
     assert!(!wrong_flag.exists(), "older helper with newer mtime must never be invoked");
     let calls = std::fs::read_to_string(&calls_log).expect("matching helper logged its call");
-    assert_eq!(calls.lines().collect::<Vec<_>>(), vec!["screen install --tag v2026.12.10.3 --no-chrome"]);
+    assert_eq!(calls.lines().collect::<Vec<_>>(), vec!["screen install --tag v2026.12.10.3 --repo dana/olo --no-chrome --wait-for-network"]);
 
     // Skills refreshed (Olo-marked updated; custom skill untouched).
     let refreshed = std::fs::read_to_string(claude_skills.join("olo-agent-armada/SKILL.md")).unwrap();
@@ -340,7 +402,7 @@ exit 1
     assert_eq!(std::fs::read_to_string(claude_skills.join("my-custom/SKILL.md")).unwrap(), "# Hand-written by Dana\n");
 
     // ONE quiet `updated` Activity item naming every piece that moved, excluded from unseen/news.
-    let page = host.activity_items();
+    let page = host.wait_activity("host update", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate));
     let updated_items: Vec<_> = page.items.iter().filter(|i| i.target == ActivityTarget::HostUpdate).collect();
     assert_eq!(updated_items.len(), 1, "expected one quiet updated item, got: {updated_items:?}");
     assert_eq!(updated_items[0].kind, ActivityKind::Agent);
@@ -367,8 +429,238 @@ exit 1
     let ds = &v["data"]["data"];
     assert_eq!(ds["is_release"], true, "unexpected status --json: {v}");
     assert_eq!(ds["release_tag"], "v2026.12.10.3");
+    assert_eq!(ds["release_repo"], "dana/olo");
     assert_eq!(ds["host_pieces"]["screens"]["release"], "v2026.12.10.3");
     assert_eq!(ds["host_pieces"]["pending_updates"].as_array().unwrap().len(), 0);
+}
+
+/// The host's screens run the official release of the tag a fork's daemon was built for
+/// (or the same release with a record from before Olo recorded the repository): the daemon
+/// installs its own repository's release over it. It runs only a helper that says it takes
+/// `--repo` (`install-repo`), whichever of two helpers of that tag sorts first: an older
+/// helper ignores `--repo` and would put the official release back. With no such helper,
+/// it asks for Armada to connect once.
+#[test]
+fn a_forks_daemon_replaces_the_official_screens_of_its_tag_using_a_helper_that_takes_repo() {
+    for (case, (record_repo, helpers)) in
+        [(Some("benmyles/olo"), &["0000decoy", "zzzzfork"][..]), (None, &["0000fork", "zzzzdecoy"][..]), (Some("benmyles/olo"), &["0000decoy"][..])].into_iter().enumerate()
+    {
+        let mut host = ScratchHost::new(&format!("same-tag-{case}"));
+        host.seed_project();
+        host.seed_desktop("2026.12.10-aaaaaaaa", Some("v2026.12.10.3"), true);
+        let record = host.home.join(".local/share/olo/desktop/share/olo/release.json");
+        if let Some(repo) = record_repo {
+            std::fs::write(&record, serde_json::json!({ "version": "2026.12.10-aaaaaaaa", "tag": "v2026.12.10.3", "repo": repo }).to_string()).unwrap();
+        }
+        let calls_log = host.dir.join("calls.log");
+        let decoy_flag = host.dir.join("decoy.flag");
+        // (The official helper of the tag, from before `--repo`.)
+        let decoy = format!(
+            r#"#!/bin/sh
+if [ "$1" = "screen" ] && [ "${{2:-}}" = "--protocol" ]; then
+  printf '{{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-aaaaaaaa","capabilities":["screens-state"]}}\n'
+  exit 0
+fi
+printf '%s\n' "$*" > '{}'
+exit 1
+"#,
+            decoy_flag.display()
+        );
+        let fork = format!(
+            r#"#!/bin/sh
+set -eu
+if [ "$1" = "screen" ] && [ "${{2:-}}" = "--protocol" ]; then
+  printf '{{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state","install-repo"]}}\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> '{}'
+desktop="$HOME/.local/share/olo/desktop"
+printf '2026.12.10-bbbbbbbb\n' > "$desktop/share/olo/version"
+printf '{{"version":"2026.12.10-bbbbbbbb","tag":"v2026.12.10.3","repo":"dana/olo"}}\n' > "$desktop/share/olo/release.json"
+printf '{{"installed":"2026.12.10-bbbbbbbb","changed":1}}\n'
+"#,
+            calls_log.display()
+        );
+        for id in helpers {
+            host.install_helper(id, if id.ends_with("decoy") { &decoy } else { &fork });
+        }
+        host.release_repo = Some("dana/olo");
+        host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+
+        // (`installed`: what the daemon found, not the status it starts with.)
+        let st = host.wait_status("Agent Screens updated, failed or waiting for a helper", |s| {
+            s.host_pieces.as_ref().is_some_and(|hp| hp.screens.installed && matches!(hp.screens.sync, PieceSyncState::Current | PieceSyncState::Failed { .. } | PieceSyncState::NeedsHelper))
+        });
+        let hp = st.host_pieces.as_ref().unwrap();
+        assert!(!decoy_flag.exists(), "case {case}: the helper from before --repo ran: {:?}", std::fs::read_to_string(&decoy_flag));
+        if helpers.len() == 1 {
+            assert_eq!(hp.screens.sync, PieceSyncState::NeedsHelper, "case {case}");
+            assert!(!calls_log.exists());
+            continue;
+        }
+        assert_eq!(hp.screens.sync, PieceSyncState::Current, "case {case}: {:?}", hp.screens);
+        let calls = std::fs::read_to_string(&calls_log).unwrap_or_else(|_| panic!("case {case}: the official screens of the daemon's tag were taken for the fork's"));
+        assert_eq!(calls.lines().collect::<Vec<_>>(), vec!["screen install --tag v2026.12.10.3 --repo dana/olo --no-chrome --wait-for-network"], "case {case}");
+        let installed: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        assert_eq!((installed["repo"].as_str(), installed["version"].as_str()), (Some("dana/olo"), Some("2026.12.10-bbbbbbbb")), "case {case}");
+        assert!(hp.pending_updates.is_empty(), "case {case}: {:?}", hp.pending_updates);
+    }
+}
+
+/// The other way round: the host's screens are a fork's release of the very tag and version
+/// an official daemon was built for. A helper from before `--repo` would skip the install
+/// as done, so the daemon runs only one that says `install-repo`, sorted first or not. And a
+/// helper that ends well is believed only once the screens it left are the official release
+/// of that tag and version: one that changes nothing, takes `bin/olo-screen` away, or leaves
+/// the version without its record is a failure, said once, with no "updated" notice.
+#[test]
+fn an_official_daemon_replaces_a_forks_screens_of_its_tag_and_version_and_checks_it_did() {
+    // (The helpers here say `install-repo` and end well, as one that installs does; each
+    // leaves the prefix its own way.)
+    let installs = r#"printf '{"version":"2026.12.10-bbbbbbbb","tag":"v2026.12.10.3","repo":"benmyles/olo"}\n' > "$HOME/.local/share/olo/desktop/share/olo/release.json""#;
+    let takes_the_program = r#"rm -f "$HOME/.local/share/olo/desktop/bin/olo-screen""#;
+    let takes_the_record = r#"rm -f "$HOME/.local/share/olo/desktop/share/olo/release.json""#;
+    let newer = format!("{installs}\ncd \"$HOME/.local/share/olo/desktop/share/olo\" && sed -i s/2026.12.10/2026.12.11/g version release.json");
+    let shared = format!("{installs}\nprintf '#!/bin/sh\\nexit 0\\n' > \"$HOME/.local/share/olo/desktop/bin/olo-screen\"");
+    let conflict = installs.replace("bbbbbbbb", "dddddddd");
+    let oversized = format!("{installs}\nprintf '%65536s' ' ' >> \"$HOME/.local/share/olo/desktop/share/olo/release.json\"");
+    let cases = [
+        (&[("0000decoy", ""), ("zzzzofficial", installs)][..], None),
+        (&[("0000idle", "")][..], Some("Agent Screens here are v2026.12.10.3 from dana/olo")),
+        (&[("0000newer", newer.as_str())][..], Some("v2026.12.11.3")),
+        (&[("0000shared", shared.as_str())][..], Some("account's folder")),
+        (&[("0000noprogram", takes_the_program)][..], Some("no bin/olo-screen")),
+        (&[("0000norecord", takes_the_record)][..], Some("Agent Screens here are v2026.12.10, with no release record")),
+        (&[("0000conflict", conflict.as_str())][..], Some("versions disagree")),
+        (&[("0000large", oversized.as_str())][..], Some("release.json")),
+    ];
+    for (case, (helpers, fails)) in cases.into_iter().enumerate() {
+        let mut host = ScratchHost::new(&format!("fork-to-official-{case}"));
+        host.seed_project();
+        host.seed_desktop("2026.12.10-bbbbbbbb", Some("v2026.12.10.3"), true);
+        let record = host.home.join(".local/share/olo/desktop/share/olo/release.json");
+        std::fs::write(&record, serde_json::json!({ "version": "2026.12.10-bbbbbbbb", "tag": "v2026.12.10.3", "repo": "dana/olo" }).to_string()).unwrap();
+        let calls_log = host.dir.join("calls.log");
+        let decoy_flag = host.dir.join("decoy.flag");
+        // Hold the helper until the daemon acknowledges our subscription.
+        let path = host.home.join("go");
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name points to a live, NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let mut go = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+        let protocol = |caps: &str| format!(r#"printf '{{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":[{caps}]}}\n'"#);
+        for (id, does) in helpers {
+            // (The decoy is a helper from before `--repo`: it takes the install for done, as
+            // one did.)
+            let (caps, log, changed) = if id.ends_with("decoy") {
+                (r#""screens-state""#, format!("printf '%s\\n' \"$*\" > '{}'", decoy_flag.display()), 0)
+            } else {
+                (r#""screens-state","install-repo""#, format!("printf '%s\\n' \"$*\" >> '{}'", calls_log.display()), i32::from(!does.is_empty()))
+            };
+            let body = format!(
+                "#!/bin/sh\nif [ \"$1\" = screen ] && [ \"${{2:-}}\" = --protocol ]; then\n  {}\n  exit 0\nfi\n{log}\nread go < \"$HOME/go\" || exit 1\n{does}\nprintf '{{\"installed\":\"2026.12.10-bbbbbbbb\",\"changed\":{changed}}}\\n'\n",
+                protocol(caps)
+            );
+            host.install_helper(id, &body);
+        }
+        host.release_repo = Some("benmyles/olo");
+        host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+
+        let mut pushes = host.subscribe("dana");
+        writeln!(go, "go").unwrap();
+        host.wait_status("a helper to run", |_| calls_log.exists() || decoy_flag.exists());
+        let st = host.wait_status("the install's outcome", |s| s.host_pieces.as_ref().is_some_and(|hp| hp.screens.sync != PieceSyncState::Updating));
+        let hp = st.host_pieces.as_ref().unwrap();
+        assert!(!decoy_flag.exists(), "case {case}: the helper from before --repo ran: {:?}", std::fs::read_to_string(&decoy_flag));
+        let calls = std::fs::read_to_string(&calls_log).unwrap();
+        assert_eq!(calls.lines().collect::<Vec<_>>(), vec!["screen install --tag v2026.12.10.3 --repo benmyles/olo --no-chrome --wait-for-network"], "case {case}");
+        // (The notice comes after the status it goes with.)
+        let page = host.wait_activity("the install's notice", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate));
+        let notices: Vec<_> = page.items.iter().filter(|i| i.target == ActivityTarget::HostUpdate).collect();
+        assert_eq!(notices.len(), 1, "case {case}: {notices:?}");
+        // Success ends with the provider refresh. On failure, a second app
+        // joining after the notice puts a marker on the same push queue.
+        let _second = fails.map(|_| host.subscribe("kim"));
+        let mut updates = 0;
+        loop {
+            match host.next_push(&mut pushes) {
+                ServerPush::ScreensUpdated(_) => updates += 1,
+                ServerPush::ProvidersUpdated(_) if fails.is_none() => break,
+                ServerPush::PresenceUpdated(people) if people.iter().any(|p| p.handle == "kim") => break,
+                _ => {}
+            }
+        }
+        assert_eq!(updates, usize::from(fails.is_none()), "case {case}: unexpected screen refresh");
+        match fails {
+            None => {
+                assert_eq!(hp.screens.sync, PieceSyncState::Current, "case {case}: {:?}", hp.screens);
+                let installed: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+                assert_eq!(installed["repo"], "benmyles/olo", "case {case}");
+                assert!(hp.pending_updates.is_empty(), "case {case}: {:?}", hp.pending_updates);
+                assert!(notices[0].line.starts_with("Updated host to v2026.12.10.3"), "case {case}: {}", notices[0].line);
+            }
+            Some(why) => {
+                let PieceSyncState::Failed { reason } = &hp.screens.sync else { panic!("case {case}: an install that left {why:?} was taken for done: {:?}", hp.screens) };
+                assert!(reason.contains(why), "case {case}: {reason}");
+                if !hp.screens.installed {
+                    assert!(notices[0].line.contains("Set Up Agent Screens"), "{}", notices[0].line);
+                    assert!(!notices[0].line.contains("Press Update"));
+                }
+                assert_eq!(notices[0].kind, ActivityKind::WantsYou, "case {case}: {notices:?}");
+                assert!(notices[0].line.contains("failed") && notices[0].line.contains(why), "case {case}: {}", notices[0].line);
+            }
+        }
+    }
+}
+
+#[test]
+fn stopping_armada_ends_the_screen_installs_network_wait() {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixListener;
+
+    let mut host = ScratchHost::new("wait");
+    host.seed_desktop("2026.12.07-9951366e", None, false);
+    let ready = UnixListener::bind(host.home.join("waiting")).unwrap();
+    host.install_helper(
+        "waiting",
+        r#"#!/usr/bin/python3 -I
+import os, socket, sys
+if sys.argv[1:] == ["screen", "--protocol"]:
+    print('{"protocol":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["screens-state"]}')
+else:
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(os.path.join(os.environ["HOME"], "waiting"))
+        sock.sendall(b"W" if "--wait-for-network" in sys.argv else b"N")
+        if sock.recv(1) == b"G":
+            print('{"installed":"2026.12.10-bbbbbbbb","changed":1}')
+"#,
+    );
+    let install = |host: &mut ScratchHost| {
+        host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+        let mut fd = libc::pollfd { fd: ready.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: fd describes the live listener for this call.
+        assert_eq!(unsafe { libc::poll(&mut fd, 1, host.remaining().as_millis() as i32) }, 1, "the helper never started");
+        let (mut helper, _) = ready.accept().unwrap();
+        helper.set_read_timeout(Some(host.remaining())).unwrap();
+        let mut flag = [0];
+        helper.read_exact(&mut flag).unwrap();
+        assert_eq!(flag, *b"W", "the automatic install did not ask to wait for a route");
+        helper
+    };
+    let mut helper = install(&mut host);
+    let mut flag = [0];
+    host.status();
+    host.stop_daemon();
+    assert_eq!(helper.read(&mut flag).expect("the helper outlived its daemon"), 0);
+
+    // Even if the program was replaced, the old version still calls
+    // for an install until the helper finishes copying the release.
+    host.seed_desktop("2026.12.07-9951366e", None, true);
+    let mut retry = install(&mut host);
+    host.seed_desktop("2026.12.10-bbbbbbbb", Some("v2026.12.10.3"), true);
+    retry.write_all(b"G").unwrap();
+    host.wait_status("new daemon finished the install", |s| s.host_pieces.as_ref().is_some_and(|hp| hp.screens.sync == PieceSyncState::Current && hp.screens_isolate));
 }
 
 #[test]
@@ -433,7 +725,7 @@ exit 1
     assert!(hp.pending_updates.iter().any(|p| p.piece == "screens" && p.needs_app), "{:?}", hp.pending_updates);
     assert!(!invoked.exists(), "older helper must not be used for release v2026.12.10.3");
 
-    let page = host.activity_items();
+    let page = host.wait_activity("host update", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate));
     let notices: Vec<_> = page.items.iter().filter(|i| i.target == ActivityTarget::HostUpdate).collect();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].kind, ActivityKind::WantsYou);
@@ -490,7 +782,7 @@ exit 1
     });
     let hp_held = st_held.host_pieces.as_ref().unwrap();
     assert!(hp_held.pending_updates.iter().any(|p| p.piece == "screens" && p.held_by == vec!["qa".to_owned()]));
-    let page_held = host.activity_items();
+    let page_held = host.wait_activity("held", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate));
     assert!(page_held.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::WantsYou && i.line.contains("qa")));
 
     // Stop the holding screen (inotify watches `$XDG_RUNTIME_DIR/olo-screens` -> wakes condvar with zero timers).
@@ -501,7 +793,7 @@ exit 1
     });
     assert_eq!(st_done.host_pieces.as_ref().unwrap().screens.release.as_deref(), Some("v2026.12.10.3"));
     assert_eq!(std::fs::read_to_string(&count_file).unwrap().trim(), "2");
-    let page_done = host.activity_items();
+    let page_done = host.wait_activity("updated", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::Agent));
     assert!(page_done.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::Agent && i.line.contains("Updated host to v2026.12.10.3")));
 }
 

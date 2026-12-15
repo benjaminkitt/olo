@@ -46,14 +46,19 @@ pub enum Part {
     #[default]
     None,
     Tab,
+    Bundle,
+    Panel,
     Close,
     Zoom,
     Frame(ResizeEdge),
 }
 
 pub struct Decoration {
+    pub(crate) mark: crate::window_name::Mark,
+    pub(crate) requested_mark: Option<Arc<crate::window_name::Request>>,
     /// Server-side decorations negotiated (and not fullscreen).
     pub enabled: bool,
+    pub(crate) bundle: Option<super::bundles::Slot>,
     pub focused: bool,
     /// Shift-drag slides the tab along the top edge.
     pub tab_offset: i32,
@@ -169,6 +174,8 @@ struct TabWorker {
     done: Arc<Mutex<Vec<(u64, TabKey, Pixmap)>>>,
 }
 
+type TabImage<R> = Exact<MemoryRenderBufferRenderElement<R>>;
+
 type TabJob = (u64, TabKey, TabLayout, f64, Arc<Palette>);
 
 fn tab_worker() -> &'static TabWorker {
@@ -201,6 +208,7 @@ fn tab_worker() -> &'static TabWorker {
 
 #[derive(Debug, Clone, PartialEq)]
 struct TabKey {
+    mark: crate::window_name::Mark,
     title: String,
     focused: bool,
     hover: Part,
@@ -376,6 +384,7 @@ impl Default for Decoration {
     fn default() -> Self {
         Decoration {
             enabled: false,
+            bundle: None,
             focused: false,
             tab_offset: 0,
             hover: Part::None,
@@ -394,6 +403,8 @@ impl Default for Decoration {
             fronting: None,
             target: false,
             title_width: None,
+            mark: Default::default(),
+            requested_mark: None,
             tabs: Vec::new(),
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             asked: Vec::new(),
@@ -485,6 +496,11 @@ fn cut_to(title: &str, max: usize) -> std::borrow::Cow<'_, str> {
 }
 
 impl Decoration {
+    pub(crate) fn clear_mark(&mut self) {
+        self.requested_mark = None;
+        self.mark = Default::default();
+    }
+
     fn title_width(&mut self, title: &str) -> i32 {
         let title = &*cut(title);
         match &self.title_width {
@@ -503,9 +519,10 @@ impl Decoration {
         !self.zoomless && !self.fixed
     }
 
-    /// How wide a tab wants to be for `title`, with room for it all.
+    /// How wide a tab wants to be for `title`: room for it all, up to
+    /// `MAX_TAB_WIDTH`.
     pub fn wanted_tab_width(&mut self, title: &str) -> i32 {
-        (beside_title(self.zoomable(), self.dot, self.locked) + self.title_width(title)).max(MIN_TAB_WIDTH)
+        (beside_title(self.zoomable(), self.dot, self.locked) + self.title_width(title) + self.mark.width()).clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
     }
 
     pub fn tab_layout(&mut self, title: &str, content: Size<i32, Logical>) -> TabLayout {
@@ -529,7 +546,7 @@ impl Decoration {
     pub fn cut_title(&mut self, title: &str, content: Size<i32, Logical>) -> Option<Rectangle<i32, Logical>> {
         let tab = self.tab_layout(title, content);
         let space = tab.title_space();
-        let cut_short = cut(title).len() != title.len() || self.title_width(title) > space;
+        let cut_short = cut(title).len() != title.len() || self.title_width(title) + self.mark.width() > space;
         (cut_short && space > 4).then(|| Rectangle::new((tab.x + tab.title_x(), 0).into(), (space, TAB_HEIGHT).into()))
     }
 
@@ -542,6 +559,14 @@ impl Decoration {
             return Part::None;
         }
         if p.y < TAB_HEIGHT as f64 {
+            if let Some(slot) = &self.bundle {
+                if !self.behind && !self.docked && p.y >= 0. && p.x >= 0. && p.x < slot.face.width as f64 {
+                    return Part::Bundle;
+                }
+                if slot.hidden {
+                    return Part::None;
+                }
+            }
             if !contains(tab.rect()) {
                 return Part::None;
             }
@@ -565,6 +590,9 @@ impl Decoration {
         let (left, right) = (x < b, x >= fw - b);
         let (top, bottom) = (y < b, y >= fh - b);
         if !(left || right || top || bottom) {
+            if self.bundle.as_ref().is_some_and(|slot| slot.panel) {
+                return Part::Panel;
+            }
             return Part::None;
         }
         let mut edges = ResizeEdge::NONE;
@@ -659,7 +687,7 @@ impl Decoration {
         location: Point<i32, Physical>,
         scale: Scale<f64>,
         alpha: f32,
-    ) -> (Vec<Exact<MemoryRenderBufferRenderElement<R>>>, Vec<SolidColorRenderElement>)
+    ) -> (Vec<TabImage<R>>, Vec<SolidColorRenderElement>, Option<TabImage<R>>)
     where
         R: Renderer + ImportMem,
         R::TextureId: Send + Clone + 'static,
@@ -685,80 +713,84 @@ impl Decoration {
         // is drawn, so a tab ending there ends on it.
         let tx = |l: i32| if l >= frame_w { frame_right + px(l) - px(frame_w) } else { px(l) };
 
-        // Tab: rendered to a pixmap at the exact device size it covers.
-        let phys = (tx(tab.x + tab.width) - tx(tab.x), frame_top);
-        let key = TabKey {
-            title: cut(title).into_owned(),
-            focused: self.focused,
-            hover: self.hover,
-            pressed: self.pressed,
-            width: tab.width,
-            phys,
-            generation,
-            target: self.target,
-            closed: self.rolled,
-            zoom: tab.zoom,
-            dot: tab.dot,
-            locked: tab.locked,
-        };
-        warm_tabs(renderer, phys.1);
-        // A look drawn before, or done by the worker, is shown at once; a
-        // new one is asked of the worker, and the latest look of the same
-        // scale shows meanwhile. Where there's none of this scale (the
-        // window's first frame, or its first on a display of another
-        // scale), it's drawn here: there is nothing to show meanwhile.
-        //
-        // What the worker finished is kept whichever display this frame is
-        // for: a frame is drawn for one display at a time, and a look done
-        // for the other was dropped here, never asked for again (it was
-        // still "the one asked for"), and the other display kept the
-        // stand-in.
-        let done: Vec<(TabKey, Pixmap)> = {
-            let mut done = tab_worker().done.lock().unwrap();
-            let mut mine = Vec::new();
-            let mut i = 0;
-            while i < done.len() {
-                if done[i].0 == self.id {
-                    let (_, look, pixmap) = done.remove(i);
-                    mine.push((look, pixmap));
-                } else {
-                    i += 1;
-                }
-            }
-            mine
-        };
-        for (look, pixmap) in done {
-            // (One no longer asked for was overtaken: let go.)
-            if let Some(i) = self.asked.iter().position(|k| *k == look) {
-                self.asked.remove(i);
-                self.keep_look(look, &pixmap);
-            }
-        }
-        if let Some(i) = self.tabs.iter().position(|(k, ..)| *k == key) {
-            let looked = self.tabs.remove(i);
-            self.tabs.insert(0, looked);
-        } else if phys.0 > 0 && phys.1 > 0 {
-            if self.tabs.iter().any(|(k, ..)| k.same_scale(&key)) {
-                if !self.asked.contains(&key) {
-                    self.asked.retain(|k| !k.same_scale(&key));
-                    self.asked.push(key.clone());
-                    let _ = tab_worker().jobs.lock().unwrap().send((self.id, key.clone(), tab, s, palette.clone()));
-                }
-            } else {
-                self.asked.retain(|k| !k.same_scale(&key));
-                let pixmap = draw_tab(&palette, &key, &tab, s);
-                self.keep_look(key.clone(), &pixmap);
-            }
-        }
         let mut tabs = Vec::new();
-        if let Some((shown, buffer, _)) = look_for(self.tabs.iter().map(|(k, ..)| k), &key).and_then(|i| self.tabs.get(i)) {
-            let at = location + Point::<i32, Physical>::from((tx(tab.x), 0));
-            let rect = Rectangle::new(at, shown.phys.into());
-            let (t, used) = (std::time::Instant::now(), crate::render::ThreadUse::now());
-            tabs.extend(crate::render::exact(renderer, rect, buffer, shown.phys, Some(alpha), Kind::Unspecified));
-            if t.elapsed() > Duration::from_millis(2) {
-                let used = crate::render::ThreadUse::now().since(&used);
-                tracing::info!("slow tab: {:.1} ms putting its {}×{} look on the GPU; {used}", t.elapsed().as_secs_f64() * 1e3, shown.phys.0, shown.phys.1);
+        let mut tip = None;
+        if !self.bundle.as_ref().is_some_and(|slot| slot.hidden) {
+            // Tab: rendered to a pixmap at the exact device size it covers.
+            let phys = (tx(tab.x + tab.width) - tx(tab.x), frame_top);
+            let key = TabKey {
+                mark: self.mark.clone(),
+                title: cut(title).into_owned(),
+                focused: self.focused && !self.bundle.as_ref().is_some_and(|s| s.panel),
+                hover: self.hover,
+                pressed: self.pressed,
+                width: tab.width,
+                phys,
+                generation,
+                target: self.target,
+                closed: self.rolled,
+                zoom: tab.zoom,
+                dot: tab.dot,
+                locked: tab.locked,
+            };
+            warm_tabs(renderer, phys.1);
+            // A look drawn before, or done by the worker, is shown at once; a
+            // new one is asked of the worker, and the latest look of the same
+            // scale shows meanwhile. Where there's none of this scale (the
+            // window's first frame, or its first on a display of another
+            // scale), it's drawn here: there is nothing to show meanwhile.
+            //
+            // What the worker finished is kept whichever display this frame is
+            // for: a frame is drawn for one display at a time, and a look done
+            // for the other was dropped here, never asked for again (it was
+            // still "the one asked for"), and the other display kept the
+            // stand-in.
+            let done: Vec<(TabKey, Pixmap)> = {
+                let mut done = tab_worker().done.lock().unwrap();
+                let mut mine = Vec::new();
+                let mut i = 0;
+                while i < done.len() {
+                    if done[i].0 == self.id {
+                        let (_, look, pixmap) = done.remove(i);
+                        mine.push((look, pixmap));
+                    } else {
+                        i += 1;
+                    }
+                }
+                mine
+            };
+            for (look, pixmap) in done {
+                // (One no longer asked for was overtaken: let go.)
+                if let Some(i) = self.asked.iter().position(|k| *k == look) {
+                    self.asked.remove(i);
+                    self.keep_look(look, &pixmap);
+                }
+            }
+            if let Some(i) = self.tabs.iter().position(|(k, ..)| *k == key) {
+                let looked = self.tabs.remove(i);
+                self.tabs.insert(0, looked);
+            } else if phys.0 > 0 && phys.1 > 0 {
+                if self.tabs.iter().any(|(k, ..)| k.same_scale(&key)) {
+                    if !self.asked.contains(&key) {
+                        self.asked.retain(|k| !k.same_scale(&key));
+                        self.asked.push(key.clone());
+                        let _ = tab_worker().jobs.lock().unwrap().send((self.id, key.clone(), tab, s, palette.clone()));
+                    }
+                } else {
+                    self.asked.retain(|k| !k.same_scale(&key));
+                    let pixmap = draw_tab(&palette, &key, &tab, s);
+                    self.keep_look(key.clone(), &pixmap);
+                }
+            }
+            if let Some((shown, buffer, _)) = look_for(self.tabs.iter().map(|(k, ..)| k), &key).and_then(|i| self.tabs.get(i)) {
+                let at = location + Point::<i32, Physical>::from((tx(tab.x), 0));
+                let rect = Rectangle::new(at, shown.phys.into());
+                let (t, used) = (std::time::Instant::now(), crate::render::ThreadUse::now());
+                tabs.extend(crate::render::exact(renderer, rect, buffer, shown.phys, Some(alpha), Kind::Unspecified));
+                if t.elapsed() > Duration::from_millis(2) {
+                    let used = crate::render::ThreadUse::now().since(&used);
+                    tracing::info!("slow tab: {:.1} ms putting its {}×{} look on the GPU; {used}", t.elapsed().as_secs_f64() * 1e3, shown.phys.0, shown.phys.1);
+                }
             }
         }
 
@@ -800,7 +832,34 @@ impl Decoration {
             }
             (l, t, r, b) = (l + n, t + n, r - n, b - n);
         }
-        (tabs, frame)
+        if let Some(slot) = &self.bundle
+            && !self.behind
+            && !self.docked
+        {
+            if !self.rolled
+                && self.pressed == Part::None
+                && let Some((at, (buffer, size))) = slot.face.tip(location, self.focused && slot.panel)
+            {
+                tip = crate::render::exact(renderer, Rectangle::new(at, size), &buffer, (size.w, size.h), Some(alpha), Kind::Unspecified);
+            }
+            if let Some((buffer, size)) = slot.face.tab(self.focused && slot.panel)
+                && size.h == frame_top
+                && size.w == tx(slot.face.width)
+            {
+                tabs.extend(crate::render::exact(renderer, Rectangle::new(location, size), &buffer, (size.w, size.h), Some(alpha), Kind::Unspecified));
+            }
+            if slot.panel && !self.rolled {
+                let rect = Rectangle::new(location + content_at, content_px);
+                if let Some((buffer, size)) = slot.face.body().filter(|(_, size)| *size == content_px) {
+                    tabs.extend(crate::render::exact(renderer, rect, &buffer, (size.w, size.h), Some(alpha), Kind::Unspecified));
+                } else {
+                    // Cover the client even on the first frame, before the painter answers.
+                    let colour = theme::to_f32(palette.panel_background).map(|v| v * alpha);
+                    frame.push(SolidColorRenderElement::new(slot.face.backdrop.clone(), rect, self.frame_commit, colour, Kind::Unspecified));
+                }
+            }
+        }
+        (tabs, frame, tip)
     }
 }
 
@@ -994,31 +1053,28 @@ pub fn lines(s: f64) -> (i32, i32) {
     ((s.floor() as i32).max(1), (s.round() as i32).max(1))
 }
 
-fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap {
-    let (w, h) = key.phys;
+/// A bundle tab has the same outline and bevel as a window tab.
+pub(super) fn tab_face(palette: &Palette, (w, h): (i32, i32), s: f64, focused: bool, target: bool, closed: bool) -> (Pixmap, Rgba, Rgba, Rgba, Rgba) {
     let mut pixmap = Pixmap::new(w as u32, h as u32).expect("tab pixmap");
-    // Sizes and insets in device pixels, from the tab's own edges, so
-    // every tab looks the same wherever it is.
-    let px = |l: i32| (l as f64 * s).round() as i32;
     let (hair, bevel) = lines(s);
 
-    let (base, light, shadow, text_color) = if key.focused {
+    let (base, light, shadow, text_color) = if focused {
         (palette.tab_focused, palette.tab_focused_light, palette.tab_focused_shadow, palette.tab_text_focused)
     } else {
         (palette.tab_unfocused, palette.tab_unfocused_light, palette.tab_unfocused_shadow, palette.tab_text_unfocused)
     };
-    let outline = if key.focused { palette.frame_focused[0] } else { palette.frame_unfocused[0] };
+    let outline = if focused { palette.frame_focused[0] } else { palette.frame_unfocused[0] };
     // Where a dragged tab would go: tinted, and outlined twice as thick
     // in the focus blue (`Decoration::target`).
     // As thick as the frame's lit outline and light under it.
     let nav = palette.keyboard_navigation;
-    let (base, outline, line) = if key.target { (mix(base, nav, 0.18), nav, hair + bevel) } else { (base, outline, hair) };
+    let (base, outline, line) = if target { (mix(base, nav, 0.18), nav, hair + bevel) } else { (base, outline, hair) };
 
     fill(&mut pixmap, 0, 0, w, h, base);
     // Outline on three sides; the frame's top line closes the bottom, or
     // rolled up, with no frame under it, the tab's own (Ben, 2026-11-13:
     // "just the tab itself but it just needs a bottom border").
-    let foot = if key.closed { line } else { 0 };
+    let foot = if closed { line } else { 0 };
     fill(&mut pixmap, 0, 0, w, line, outline);
     fill(&mut pixmap, 0, 0, line, h, outline);
     fill(&mut pixmap, w - line, 0, line, h, outline);
@@ -1028,9 +1084,18 @@ fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap 
     fill(&mut pixmap, line, line, w - 2 * line, bevel, light);
     fill(&mut pixmap, line, line, bevel, h - line - foot, light);
     fill(&mut pixmap, w - line - bevel, line, bevel, h - line - foot, shadow);
-    if key.closed {
+    if closed {
         fill(&mut pixmap, line + bevel, h - foot - bevel, w - 2 * line - bevel, bevel, shadow);
     }
+
+    (pixmap, base, light, shadow, text_color)
+}
+
+fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap {
+    let w = key.phys.0;
+    let (mut pixmap, base, light, shadow, text_color) = tab_face(palette, key.phys, s, key.focused, key.target, key.closed);
+    let px = |l: i32| (l as f64 * s).round() as i32;
+    let (hair, _) = lines(s);
 
     // The boxes: the close box from the left edge, the zoom box from the
     // right, the same size and as far in.
@@ -1069,11 +1134,13 @@ fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap 
     let space = tab.title_space();
     let mut rendered_title_end: Option<i32> = None;
     if space > 4 {
-        let title = text::ellipsize(&key.title, fonts::TAB_SIZE, true, space as f32);
+        let centre = top as f32 + px(BOX_SIZE) as f32 / 2.0;
+        let advance = if space >= 13 { key.mark.draw(&mut pixmap, px(tab.title_x()), centre, s, text_color) } else { 0 };
+        let title = text::ellipsize(&key.title, fonts::TAB_SIZE, true, (space as f32 - advance as f32 / s as f32).max(0.));
         let font_px = fonts::TAB_SIZE * s as f32;
-        let tx = px(tab.title_x()) as f32;
+        let tx = (px(tab.title_x()) + advance) as f32;
         // Level with the boxes.
-        let ty = text::top_for_centre(top as f32 + px(BOX_SIZE) as f32 / 2.0, font_px, true);
+        let ty = text::top_for_centre(centre, font_px, true);
         text::draw(&mut pixmap, &title, tx, ty, font_px, true, text_color);
         rendered_title_end = Some(tx as i32 + text::measure(&title, font_px, true).ceil() as i32);
     }
@@ -1143,6 +1210,18 @@ mod title_tests {
         assert_eq!(d.hit("Network", content, (f64::from(set.close_rect().loc.x + 2), 4.0).into()), Part::Close);
     }
 
+    /// A long title (a web page's) doesn't stretch its tab across the
+    /// frame: the tab stops at its cap, the title cut short with a tip.
+    #[test]
+    fn a_long_title_stops_at_the_tabs_cap() {
+        let mut d = Decoration::default();
+        d.enabled = true;
+        let content: Size<i32, Logical> = (1600, 900).into();
+        let title = "Amber and Blue, a guide to the walking paths along the river at example.org";
+        assert_eq!(d.tab_layout(title, content).width, MAX_TAB_WIDTH);
+        assert!(d.cut_title(title, content).is_some(), "its tip shows the whole title");
+    }
+
     /// A window of one size both ways (an alert) has no zoom box on its
     /// tab, whatever Focus says; its close box stays.
     #[test]
@@ -1188,6 +1267,7 @@ mod title_tests {
             let tab = d.tab_layout("Network", (800, 600).into());
             let phys = ((tab.width as f64 * s).round() as i32, (TAB_HEIGHT as f64 * s).round() as i32);
             let key = |closed| TabKey {
+                mark: Default::default(),
                 title: "Network".into(),
                 focused: true,
                 hover: Part::None,
@@ -1237,6 +1317,7 @@ mod title_tests {
                 let tab = d.tab_layout(title, (800, 600).into());
                 let laid = t.elapsed();
                 let key = TabKey {
+                    mark: Default::default(),
                     title: title.to_string(),
                     focused: i % 2 == 0,
                     hover: Part::None,
@@ -1288,7 +1369,7 @@ mod look_tests {
     use super::*;
 
     fn key(title: &str, focused: bool, phys: (i32, i32)) -> TabKey {
-        TabKey { title: title.into(), focused, hover: Part::None, pressed: Part::None, width: phys.0, phys, generation: 1, target: false, closed: false, zoom: true, dot: false, locked: false }
+        TabKey { mark: Default::default(), title: title.into(), focused, hover: Part::None, pressed: Part::None, width: phys.0, phys, generation: 1, target: false, closed: false, zoom: true, dot: false, locked: false }
     }
 
     #[test]

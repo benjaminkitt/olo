@@ -1,11 +1,17 @@
 [package]
 name = "olo-camera"
-description = "Cameras, in process: V4L2 streams (MJPEG or YUYV) as BGRA frames, for the recording's camera bubble and face sign-in; a stand-in for tests"
+description = "Cameras, in process: V4L2 streams (MJPEG, YUYV or NV12) as BGRA frames, for the recording's camera bubble and face sign-in; a stand-in for tests"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 v4l = "0.14"
 zune-jpeg = "0.4"
 zune-core = "0.4"
+
+[dev-dependencies]
+# (tools/dev/test_dir.rs: the sysfs fixture's private folder.)
+tempfile = "3"

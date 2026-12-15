@@ -28,7 +28,14 @@ pub struct Release {
 fn agent() -> ureq::Agent {
     olo_pqc::tls::install_default();
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder().tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build().into()
+    let builder = ureq::Agent::config_builder();
+    #[cfg(test)]
+    let builder = {
+        static SEED: std::sync::Once = std::sync::Once::new();
+        SEED.call_once(olo_net::testing::seed_offline);
+        builder.proxy(None)
+    };
+    builder.tls_config(tls).max_redirects(10).user_agent("Olo").timeout_connect(Some(Duration::from_secs(30))).timeout_per_read(Some(Duration::from_secs(60))).build().into()
 }
 
 /// `url`'s body, at most `limit` bytes: across a network change (a cable
@@ -184,7 +191,8 @@ mod tests {
     #[ignore]
     fn installs_from_github() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = std::path::PathBuf::from("/var/tmp").join(format!("olo-release-{}", std::process::id()));
+        let scratch = crate::test_dir::new("release-");
+        let dir = scratch.path().to_owned();
         let wt = Release { repo: "max-sixty/worktrunk".into(), asset: "worktrunk-x86_64-unknown-linux-musl.tar.xz".into(), sums: "{asset}.sha256".into(), member: Some("wt".into()) };
         let mise = Release { repo: "jdx/mise".into(), asset: "mise-{tag}-linux-x64".into(), sums: "SHASUMS256.txt".into(), member: None };
         for (r, name) in [(wt, "wt"), (mise, "mise")] {
@@ -198,6 +206,5 @@ mod tests {
             assert!(last.0 > 0 && (last.1 == 0 || last.0 == last.1), "{name}: {last:?}");
             assert!(!to.with_extension("partial").exists());
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

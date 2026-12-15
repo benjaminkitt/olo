@@ -43,10 +43,10 @@
 # nothing mount, and its one id leaves podman none to map), the suite
 # (2, 2b) and the container steps (2 to 5) run in a Fedora 44 machine of the
 # release's own, on a QEMU of this computer (tools/dev/armada-vm, which
-# says what to install where there is none): the work folder (the
-# checkout, Jato), the Git store, the cargo registry and this computer's
-# Rust toolchain shared with it at their own paths, what tools/needs.txt
-# lists installed in it. Everything is built, tested and packed from a
+# says what to install where there is none). The machine shares the work
+# folder (the checkout, Jato), Git store and cargo registry at their own
+# paths. It gets a copy of the pinned toolchain and the packages listed
+# in tools/needs.txt. Everything is built, tested and packed from a
 # copy of the commit on its own disk (cloned from the store, Git LFS's
 # files whole; its HEAD the commit and its git status clean, checked
 # before anything is built), the builds' targets and Jato's caches on its
@@ -170,6 +170,7 @@ else
         exit 1
     fi
     /usr/bin/python3 -I "$(dirname "$0")/release-notes-check" "$NOTES"
+    /usr/bin/python3 -I "$(dirname "$0")/readme-changelog.py" check --readme "$(dirname "$0")/../README.md"
 fi
 # The limits the release's machine is given (request 84): Olo's own, as
 # olo-crash sets them everywhere (crates/crash/src/lib.rs), which a shell
@@ -380,7 +381,6 @@ guest() { "$VM" ssh "$MACHINE" "$(printf '%q ' "$@")"; }
 # step 4, 2026-12-08), Jato a copy in the work folder.)
 TARGET_AT="$WORK/target"
 REGISTRY_AT="$CARGO_AT/registry"
-RUSTUP_AT=${RUSTUP_HOME:-$HOME/.rustup}
 JATO_AT=$(command -v jato)
 JATO_CACHE_AT="$WORK/jato"
 CONTAINER_OPTS=()
@@ -479,7 +479,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/dev/armada-vm tools/dev/test-budget)
+TOOLS=(tools/publish-release.sh tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-rust)
 if ! git -C "$REPO" diff --quiet "$SHA" -- "${TOOLS[@]}"; then
     changed=$(git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" | tr '\n' ' ')
     [ "$DRY" = 1 ] || fail "the release's tools here aren't the commit's (${changed% }): commit them first, or try them with --dry-run"
@@ -496,6 +496,16 @@ while gh release view "$TAG" > /dev/null 2>&1 || git ls-remote --exit-code --tag
     n=$((n + 1)); TAG="v$DAY.$n"; TITLE="Olo $DAY (update $n)"
 done
 say "release name: $TAG, \"$TITLE\" ($VERSION)"
+# The repository the release goes to (gh's own choice: `gh release create`
+# below names none), stamped beside the tag as `OLO_RELEASE_REPO`. Armada and
+# the host's daemon install Agent Screens by a build's tag from this
+# repository, since a fork's tags exist only in the fork.
+if ! PUBLISH_REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>> "$LOG" < /dev/null) || [ -z "$PUBLISH_REPO" ]; then
+    [ "$DRY" = 1 ] || fail "gh couldn't say which repository the release goes to (see $LOG)"
+    PUBLISH_REPO=benmyles/olo
+    say "dry run: gh couldn't say which repository the release goes to (see $LOG): built as $PUBLISH_REPO's"
+fi
+PREV_TAG=$(git -C "$REPO" describe --tags --abbrev=0 --match 'v20[0-9][0-9].*' "$SHA^" 2>/dev/null || true)
 lap "commit"
 
 # The release's machine, started before the builds where there is to be
@@ -759,7 +769,7 @@ machine_up() {
             say "the machine's prepared image: $PREPARED, made $(date -u -d "@$made" '+%Y-%m-%d %H:%M') UTC"
         fi
         start_machine "olo-release-$$" "$PREPARED" --attach "release:$KEPT_GB" \
-            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" --share "$RUSTUP_AT:ro" \
+            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" \
             || fail "the release's machine didn't start, or its names were taken or no ports were free, six tries (see $LOG)"
         MACHINE=$STARTED
         MACHINE_UP=1
@@ -878,9 +888,8 @@ step "2. the builds, side by side: the suite's test programs, and the release in
 # (Where there is a machine, the suite runs in it as its sam, on a
 # computer as people have it (an agent's session is not one, and 38 of
 # its tests can't run in one): in the commit's copy on the machine's own
-# disk, its target and Jato's cache on the kept disk, this computer's
-# toolchain (the one rust-toolchain.toml pins, shared read-only at its own
-# path: its programs on PATH, no rustup to write in it), Jato the work
+# disk, its target and Jato's cache on the kept disk, a read-only copy of
+# the toolchain rust-toolchain.toml pins on the machine's own disk, Jato the work
 # folder's copy, a cargo home of the kept disk's with the registry's copy.)
 # (Nothing is fetched there, in either of test-budget's halves
 # (CARGO_NET_OFFLINE): a build that fetched is one Jato doesn't keep, and
@@ -890,12 +899,9 @@ step "2. the builds, side by side: the suite's test programs, and the release in
 # own results before the timed phase could take them back, the same day.)
 SUITE_ENV=
 if [ -n "$MACHINE" ]; then
-    toolchain=$(dirname "$(rustup which rustc 2>> "$LOG")")
-    case $toolchain in
-        "$RUSTUP_AT"/*) ;;
-        *) fail "the toolchain the tree pins ($toolchain) isn't in $RUSTUP_AT, which the machine is given" ;;
-    esac
-    SUITE_ENV="PATH=$(printf '%q' "$toolchain"):$OWN/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin CARGO_HOME=$OWN/cargo RUSTUP_HOME=$(printf '%q' "$RUSTUP_AT") CARGO_NET_OFFLINE=true JATO_CACHE_DIR=$OWN/suite-jato JATO_MAX_SIZE=${SUITE_JATO_GB}GiB"
+    rust=$("$REPO/tools/dev/release-rust" "$VM" "$MACHINE" 2>> "$LOG") || fail "couldn't copy and check the pinned Rust toolchain on the machine (see $LOG)"
+    SUITE_ENV="PATH=$(printf '%q' "$rust/toolchains/pinned/bin"):$OWN/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin CARGO_HOME=$OWN/cargo RUSTUP_HOME=$(printf '%q' "$rust") CARGO_NET_OFFLINE=true JATO_CACHE_DIR=$OWN/suite-jato JATO_MAX_SIZE=${SUITE_JATO_GB}GiB"
+    say "the suite's Rust toolchain copied to the machine's own disk at $rust"
 fi
 # (test-budget, this tree's (step 1), with one of its halves or both,
 # where the suite runs; the same words and the same environment each
@@ -996,7 +1002,7 @@ suite_pid=$!
 (
     t=$(date +%s) rc=0
     IN='jato build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" jato build --release --workspace' \
-        in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" > "$WORK/release-build.out" 2>&1 || rc=$?
+        in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" > "$WORK/release-build.out" 2>&1 || rc=$?
     echo "$rc $(($(date +%s) - t))" > "$WORK/release-build.rc"
 ) &
 release_pid=$!
@@ -1069,7 +1075,7 @@ lap "suite"
 
 step "3. the files"
 rm -rf "$WORK/target/dist"
-IN="tools/release.sh target/dist" in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" >> "$LOG" 2>&1 || fail "tools/release.sh failed (see $LOG)"
+IN="tools/release.sh target/dist" in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" >> "$LOG" 2>&1 || fail "tools/release.sh failed (see $LOG)"
 if [ -n "$MACHINE" ]; then
     guest cp -a "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the files couldn't be copied out of the machine (see $LOG)"
 fi
@@ -1178,6 +1184,23 @@ say "$TAG, \"$TITLE\""
 lap "name"
 
 if [ "$DRY" = 1 ]; then
+    if [ "${OLO_NO_README_UPDATE:-}" != 1 ]; then
+        rm -rf "$WORK/readme-dryrun"
+        mkdir -p "$WORK/readme-dryrun/assets"
+        readme_args=(
+            add --readme "$REPO/README.md" --repo-root "$REPO"
+            --tag "$TAG" --date "${DAY//./-}"
+            --from-notes "$WORK/notes.md"
+            --dry-run-out "$WORK/readme-dryrun/README.md"
+            --dry-run-assets "$WORK/readme-dryrun/assets"
+        )
+        [ -n "$PREV_TAG" ] && readme_args+=(--from-journal "$PREV_TAG..$SHA")
+        out=$(/usr/bin/python3 -I "$REPO/tools/readme-changelog.py" "${readme_args[@]}" 2>&1) || fail "README visual changelog dry run failed: $out"
+        echo "$out" >> "$LOG"
+        say "dry run: $out"
+        out=$(/usr/bin/python3 -I "$REPO/tools/readme-changelog.py" check --readme "$WORK/readme-dryrun/README.md" --repo-root "$REPO" --extra-root "$WORK/readme-dryrun/assets" --require-tag "$TAG" 2>&1) || fail "README visual changelog check failed: $out"
+        echo "$out" >> "$LOG"
+    fi
     times_said
     say "dry run: $TAG made and checked in $DIST, nothing published"
     exit 0
@@ -1227,6 +1250,37 @@ else
 fi
 echo "$out" >> "$LOG"
 lap "older releases"
+step "9b. README visual changelog"
+if [ "${OLO_NO_README_UPDATE:-}" = 1 ]; then
+    say "left as it is (OLO_NO_README_UPDATE)"
+elif grep -qF "\"tag\": \"$TAG\"" "$REPO/README.md"; then
+    if out=$(/usr/bin/python3 -I "$REPO/tools/readme-changelog.py" check --readme "$REPO/README.md" --repo-root "$REPO" --require-tag "$TAG" 2>&1); then
+        echo "$out" >> "$LOG"
+        say "README.md already lists $TAG ($out)"
+    else
+        echo "$out" >> "$LOG"
+        say "README.md lists $TAG, but check failed: $(echo "$out" | tail -1)"
+    fi
+elif git -C "$REPO" diff --quiet -- README.md docs/readme; then
+    readme_args=(
+        add --readme "$REPO/README.md" --repo-root "$REPO"
+        --tag "$TAG" --date "${DAY//./-}"
+        --from-notes "$WORK/notes.md"
+        --prune-images
+    )
+    [ -n "$PREV_TAG" ] && readme_args+=(--from-journal "$PREV_TAG..$SHA")
+    if out=$(/usr/bin/python3 -I "$REPO/tools/readme-changelog.py" "${readme_args[@]}" 2>&1) &&
+       chk=$(/usr/bin/python3 -I "$REPO/tools/readme-changelog.py" check --readme "$REPO/README.md" --repo-root "$REPO" --require-tag "$TAG" 2>&1); then
+        printf '%s\n%s\n' "$out" "$chk" >> "$LOG"
+        say "$out (review README.md and docs/readme/changelog/, then commit and push)"
+    else
+        printf '%s\n%s\n' "${out:-}" "${chk:-}" >> "$LOG"
+        say "README.md was not updated: $(printf '%s\n' "${out:-}" "${chk:-}" | tail -1)"
+    fi
+else
+    say "README.md or docs/readme/ has uncommitted edits; run tools/readme-changelog.py add --tag $TAG --from-notes $WORK/notes.md --prune-images when clean"
+fi
+lap "readme changelog"
 step "10. this host"
 if [ "${OLO_NO_HOST_UPGRADE:-}" = 1 ]; then
     say "left as it is (OLO_NO_HOST_UPGRADE)"

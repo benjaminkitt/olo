@@ -5,7 +5,7 @@ use smithay::wayland::drm_syncobj::DrmSyncobjCachedState;
 
 use smithay::{
     backend::renderer::utils::{RendererSurfaceStateUserData, on_commit_buffer_handler},
-    desktop::{LayerSurface, PopupKind, PopupManager, Space, WindowSurfaceType, layer_map_for_output, space::SpaceElement},
+    desktop::{LayerMap, LayerSurface, PopupKind, PopupManager, Space, WindowSurfaceType, layer_map_for_output, space::SpaceElement},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::{
@@ -25,7 +25,7 @@ use smithay::{
         },
         dmabuf::get_dmabuf,
         shell::{
-            wlr_layer::{KeyboardInteractivity, LAYER_SURFACE_ROLE, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState},
+            wlr_layer::{Anchor, KeyboardInteractivity, LAYER_SURFACE_ROLE, Layer, LayerSurface as WlrLayerSurface, LayerSurfaceCachedState, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState},
             xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
         },
     },
@@ -38,6 +38,7 @@ use crate::{
 
 mod autofit;
 pub mod autotile;
+pub mod bundles;
 pub mod deco;
 pub mod directional;
 mod element;
@@ -63,6 +64,59 @@ pub(crate) use self::deco::fill;
 pub use self::element::*;
 pub use self::grabs::*;
 
+/// A layer's position on one output. Smithay arranges layers in whole
+/// points. Rounding a scaled height or width can put the last pixel past
+/// the screen, or a pixel short. Count back from the physical edge,
+/// keeping the gap for any margin or exclusive zone.
+pub(crate) struct LayerFrame {
+    /// The origin where the layer is drawn and the span it takes for input.
+    pub rect: Rectangle<f64, Logical>,
+    /// The surface's own coordinate space.
+    pub size: Size<i32, Logical>,
+}
+
+pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface) -> Option<LayerFrame> {
+    let g = map.layer_geometry(layer)?;
+    let mut rect = g.to_f64();
+    let scale = output.current_scale().fractional_scale();
+    if scale != 1.0 {
+        let anchor = layer.cached_state().anchor;
+        let right = anchor.contains(Anchor::RIGHT) && !anchor.contains(Anchor::LEFT);
+        let bottom = anchor.contains(Anchor::BOTTOM) && !anchor.contains(Anchor::TOP);
+        if (right || bottom) && let Some(screen) = crate::capture::size(output) {
+            let place = |pixels: i32, start: i32, length: i32| {
+                let edge = pixels as f64 / scale;
+                let gap = edge.round() - start as f64 - length as f64;
+                let end = pixels as f64 - (gap * scale).round();
+                let at = (end - (length as f64 * scale).round()) / scale;
+                // Pointer motion spans the output rounded up to whole points.
+                let limit = if gap == 0.0 { edge.ceil() } else { end / scale };
+                (at, limit - at)
+            };
+            if right {
+                (rect.loc.x, rect.size.w) = place(screen.w, g.loc.x, g.size.w);
+            }
+            if bottom {
+                (rect.loc.y, rect.size.h) = place(screen.h, g.loc.y, g.size.h);
+            }
+        }
+    }
+    Some(LayerFrame { rect, size: g.size })
+}
+
+impl LayerFrame {
+    /// Keep the last pixel inside the surface even when its rounded
+    /// edge runs past the client's last point. Wayland sends 24.8 coordinates.
+    pub fn local(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
+        let axis = |p: f64, span: f64, length: i32| {
+            let end = length as f64;
+            if span == end { p } else if p < span { p.min(end - 1.0 / 256.0) } else { p.max(end) }
+        };
+        let p = at - self.rect.loc;
+        Point::from((axis(p.x, self.rect.size.w, self.size.w), axis(p.y, self.rect.size.h, self.size.h)))
+    }
+}
+
 /// The menus of the layer surfaces on `on` (in that order, each layer's
 /// front first), each with where it is on `output`. Like any menu they go
 /// over the windows and every layer surface but the Overlay layer's, not
@@ -70,13 +124,16 @@ pub use self::grabs::*;
 /// (Background, Bottom) would go under the windows, and Deskbar's under a
 /// notification banner, a Top layer surface that came after it. render.rs
 /// draws them there, and `surface_under` finds them there.
-pub fn layer_menus(output: &Output, on: &[Layer]) -> Vec<(WlSurface, Point<i32, Logical>)> {
+pub fn layer_menus(output: &Output, on: &[Layer]) -> Vec<(WlSurface, Point<f64, Logical>)> {
     let map = layer_map_for_output(output);
     on.iter()
         .flat_map(|&layer| map.layers_on(layer).rev())
         .filter(|l| crate::rescue::shows_layer(l))
-        .filter_map(|l| map.layer_geometry(l).map(|g| (l, g.loc)))
-        .flat_map(|(l, at)| PopupManager::popups_for_surface(l.wl_surface()).map(move |(p, offset)| (p.wl_surface().clone(), at + offset - p.geometry().loc)))
+        .flat_map(|l| PopupManager::popups_for_surface(l.wl_surface()).map(move |(p, offset)| (l, p, offset)))
+        .filter_map(|(l, p, offset)| {
+            let at = layer_frame(output, &map, l)?.rect.loc;
+            Some((p.wl_surface().clone(), at + (offset - p.geometry().loc).to_f64()))
+        })
         .collect()
 }
 
@@ -156,6 +213,9 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         add_pre_commit_hook::<Self, _>(surface, move |state, _dh, surface| {
+            // (A watched surface's new buffer: its ticket goes with the
+            // commit, `surface_sight`.)
+            state.sight_ticket(surface);
             // A tile drawing a drag's step waits for the rest (`rounds`),
             // and for its fence, which may come after the rest: the round
             // shows once all are drawn on the GPU.
@@ -254,14 +314,25 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         on_commit_buffer_handler::<Self>(surface);
         self.backend_data.early_import(surface);
-        self.wake_for(surface);
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let mapped = self.window_for_surface(&root);
+        let parked = if mapped.is_none() && smithay::wayland::compositor::get_role(&root) == Some(smithay::wayland::shell::xdg::XDG_TOPLEVEL_ROLE) {
+            self.parked.0.borrow().iter().find(|w| w.wl_surface().as_deref() == Some(&root)).cloned()
+        } else {
+            None
+        };
+        if let Some(window) = mapped.as_ref().or(parked.as_ref()) {
+            self.wake_for(window, parked.is_some());
+        } else {
+            // A popup, layer or pointer can appear on any display.
+            self.backend_data.wake(None);
+        }
 
         if !is_sync_subsurface(surface) {
-            let mut root = surface.clone();
-            while let Some(parent) = get_parent(&root) {
-                root = parent;
-            }
-            if let Some(window) = self.window_for_surface(&root) {
+            if let Some(window) = mapped {
                 window.0.on_commit();
 
                 if &root == surface {
@@ -322,16 +393,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                         tracing::debug!(target: "olo::rounds", window = window.id(), geometry = ?self.space.element_geometry(&window), "drag window committed");
                     }
                 }
-            } else if &root == surface && smithay::wayland::compositor::get_role(surface) == Some(smithay::wayland::shell::xdg::XDG_TOPLEVEL_ROLE) {
-                let parked = self.parked.0.borrow().iter().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned();
-                if let Some(window) = parked {
-                    let (_, unmapped) = shown_transition(surface);
-                    if unmapped && window.meta().fullscreen.replace(false) {
-                        if let Some(before) = window.meta().before_fullscreen.take() {
-                            window.meta().saved_location.set(before.loc);
-                        }
-                        self.clear_fullscreen_surface(surface, None);
+            } else if &root == surface && let Some(window) = parked {
+                let (_, unmapped) = shown_transition(surface);
+                if unmapped && window.meta().fullscreen.replace(false) {
+                    if let Some(before) = window.meta().before_fullscreen.take() {
+                        window.meta().saved_location.set(before.loc);
                     }
+                    self.clear_fullscreen_surface(surface, None);
                 }
             }
         }
@@ -361,7 +429,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
 
         let rounds = self.drag_in_rounds();
-        ensure_initial_configure(surface, &self.space, &self.parked, &mut self.popups, rounds);
+        ensure_initial_configure(surface, self, rounds);
         self.deskbar_drew(surface);
         self.focus_shown_layer(surface);
     }
@@ -482,23 +550,28 @@ impl<BackendData: Backend> WlrLayerShellHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend> AnvilState<BackendData> {
-    /// `surface` changed: the displays its window is on look again if
-    /// resting (`Backend::wake`); every display, for what isn't a
-    /// window's (a popup, a layer, the pointer). A window showing nowhere
-    /// (another workspace, hidden) wakes none.
-    pub fn wake_for(&mut self, surface: &WlSurface) {
-        let mut root = surface.clone();
-        while let Some(parent) = get_parent(&root) {
-            root = parent;
-        }
-        match self.window_for_surface(&root) {
-            Some(w) => {
-                let on = self.space.outputs_for_element(&w);
-                if !on.is_empty() {
-                    self.backend_data.wake(Some(&on));
-                }
+    /// A commit can request a frame even without damage. A parked window
+    /// gets its callbacks on the display showing its preview or share.
+    fn wake_for(&mut self, window: &WindowElement, parked: bool) {
+        if self.overview.as_ref().and_then(|o| o.dragged()).is_some_and(|id| id == window.id()) {
+            // The picture can cross displays while callbacks stay on the original.
+            self.backend_data.wake(None);
+        } else if !parked {
+            let on = self.space.outputs_for_element(window);
+            if !on.is_empty() {
+                self.backend_data.wake(Some(&on));
             }
-            None => self.backend_data.wake(None),
+        } else if let Some(cell) = self.overview.as_ref().and_then(|o| o.cells.iter().find(|c| c.window == *window))
+            && let Some(output) = self.space.outputs().find(|o| o.name() == cell.output)
+        {
+            self.backend_data.wake(Some(std::slice::from_ref(output)));
+        } else if self.captures.live()
+            && let Some(output) = self.display_of(window)
+        {
+            let workspace = window.meta().workspace.get().filter(|_| !window.meta().minimized.get());
+            if self.captures.follows(&output, self.settings.workspace_count.saturating_sub(1), window.id(), workspace) {
+                self.backend_data.wake(Some(std::slice::from_ref(&output)));
+            }
         }
     }
 
@@ -712,7 +785,8 @@ fn shown_transition(surface: &WlSurface) -> (bool, bool) {
     })
 }
 
-fn ensure_initial_configure(surface: &WlSurface, space: &Space<WindowElement>, parked: &crate::desktop::Parked, popups: &mut PopupManager, rounds: bool) {
+fn ensure_initial_configure<B: Backend + 'static>(surface: &WlSurface, state: &mut AnvilState<B>, rounds: bool) {
+    let space = &state.space;
     with_surface_tree_upward(
         surface,
         (),
@@ -749,22 +823,21 @@ fn ensure_initial_configure(surface: &WlSurface, space: &Space<WindowElement>, p
         return;
     }
 
-    // A parked toplevel that unmapped via a null buffer and sent an empty
-    // remap commit while on another workspace needs its initial configure
-    // sent so it does not deadlock waiting before attaching a new buffer.
+    // A window can be parked before its first commit or remap. A tick
+    // before this commit could not send it a configure yet.
     if smithay::wayland::compositor::get_role(surface) == Some(smithay::wayland::shell::xdg::XDG_TOPLEVEL_ROLE)
-        && let Some(window) = parked.0.borrow().iter().find(|window| window.wl_surface().as_deref() == Some(surface)).cloned()
+        && let Some(window) = state.parked.0.borrow().iter().find(|window| window.wl_surface().as_deref() == Some(surface))
     {
-        if let Some(toplevel) = window.0.toplevel() {
-            let initial_configure_sent = with_states(surface, |states| states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap().initial_configure_sent);
-            if !initial_configure_sent {
-                toplevel.send_configure();
-            }
+        if let Some(toplevel) = window.0.toplevel()
+            && !toplevel.is_initial_configure_sent()
+        {
+            AnvilState::<B>::set_suspended(toplevel, !state.followed_ids().contains(&window.id()));
+            toplevel.send_configure();
         }
         return;
     }
 
-    if let Some(popup) = popups.find_popup(surface) {
+    if let Some(popup) = state.popups.find_popup(surface) {
         let popup = match popup {
             PopupKind::Xdg(ref popup) => popup,
             // Doesn't require configure
@@ -956,6 +1029,16 @@ pub struct AutoOutput;
 #[derive(Default)]
 struct Arranged(std::cell::Cell<Option<Rectangle<i32, Logical>>>);
 
+/// Temporarily map a returning output clear of all the others. Windows
+/// can move onto it before fixup_positions assigns its final coordinates.
+pub(crate) fn map_beside_desktop(space: &mut Space<WindowElement>, output: &Output) {
+    let x = space.outputs().filter_map(|o| space.output_geometry(o)).map(|g| g.loc.x + g.size.w).max().unwrap_or(0);
+    if let Some(old) = output.user_data().get::<Arranged>() {
+        old.0.set(None);
+    }
+    space.map_output(output, (x, 0));
+}
+
 pub fn fixup_positions(space: &mut Space<WindowElement>, display: &olo_protocol::DisplaySettings, pointer_location: Point<f64, Logical>) {
     // fixup outputs
     let outputs: Vec<Output> = space.outputs().cloned().collect();
@@ -980,6 +1063,10 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, display: &olo_protocol:
         .collect();
     for (output, at) in outputs.iter().zip(positions) {
         space.map_output(output, at);
+        // `map_output` doesn't tell clients (wl_output, xdg-output).
+        if output.current_location() != at {
+            output.change_current_state(None, None, None, Some(at));
+        }
         layer_map_for_output(output).arrange();
     }
     for o in &outputs {

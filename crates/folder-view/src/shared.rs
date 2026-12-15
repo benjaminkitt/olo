@@ -248,10 +248,13 @@ pub fn say_leftovers_alone(left: Leftovers) {
 
 /// An item's new state on disk (Some(None): gone) by its folder's
 /// changes; None if they don't touch it.
-pub fn now_on_disk(changes: &[watch::Change], path: &Path) -> Option<Option<Entry>> {
+pub fn now_on_disk(changes: &[watch::Change], path: &Path, reread: &mut Vec<PathBuf>) -> Option<Option<Entry>> {
     changes.iter().find_map(|c| match c {
         watch::Change::Item { path: p, entry, .. } if p == path => Some(entry.clone()),
-        watch::Change::Rescan(d) if path.parent() == Some(d.as_path()) => Some(fs::entry(path)),
+        watch::Change::Rescan(d) if path.parent() == Some(d.as_path()) => {
+            reread.push(path.to_owned());
+            None
+        }
         _ => None,
     })
 }
@@ -589,4 +592,3 @@ impl SavedFolder {
 pub fn hidden() -> bool {
     shared().hidden.load(Ordering::Relaxed)
 }
-

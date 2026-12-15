@@ -78,6 +78,8 @@ pub enum FolderAsk {
     /// Show Hidden Files, on or off (every window).
     Hidden,
     ReloadAll,
+    /// Refresh these paths on the worker even if their files did not change.
+    Reread(Vec<PathBuf>),
     /// Something every window shows changed (the places): shown again.
     Refresh,
     /// Space / ⌘Y in a window: its selection in Quick Look, or Quick

@@ -159,7 +159,7 @@ fn remove(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) {
     let others: Vec<String> = app.repos.iter().filter(|o| o.repofile == r.repofile && o.id != r.id).map(|o| o.id.clone()).collect();
     if let Some(Some(pkg)) = app.r.owners.get(&r.repofile).cloned() {
         let title = format!("Remove {pkg}");
-        review::open(Plan { title: title.clone(), ops: vec![(Op::Remove, vec![pkg])], release: None, offline_only: false, comment: title }, cx.messenger());
+        review::open(Plan { title: title.clone(), ops: vec![(Op::Remove, vec![pkg])], release: None, offline_only: false, comment: title, arch: None }, cx.messenger());
         return;
     }
     let mut message = olo_kit::tr!("Its file, {}, is removed", r.repofile);
@@ -243,8 +243,14 @@ fn cell_text(r: &Repo, c: usize) -> String {
 }
 
 fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
-    let columns: Rc<[Column]> =
-        Rc::from(vec![Column::new("On", 30.0), Column::new("Name", 230.0), Column::new("Id", 170.0), Column::new("Packages", 72.0).right(), Column::new("Updated", 96.0), Column::new("File", 200.0)]);
+    let columns: Rc<[Column]> = Rc::from(vec![
+        Column::new("On", 30.0).fits_title(),
+        Column::new("Name", 230.0),
+        Column::new("Id", 140.0),
+        Column::new("Packages", 72.0).right(),
+        Column::new("Updated", 126.0),
+        Column::new("File", 200.0),
+    ]);
     let rows = app.r.rows.clone();
     let checks = app.r.checks.clone();
     let press = checks.clone();
@@ -347,8 +353,9 @@ fn details_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
                 col = col.child(field("Fetched", text(words::ago(r.cache_updated))));
             }
             if r.metadata_expire > 0 {
-                let h = r.metadata_expire / 3600;
-                col = col.child(field("Checked every", text(if h >= 48 && h % 24 == 0 { format!("{} days", h / 24) } else { format!("{h} hours") })));
+                let h = r.metadata_expire as u64 / 3600;
+                let interval = if h >= 48 && h % 24 == 0 { olo_kit::words::count(h / 24, "1 day", "{n} days") } else { olo_kit::words::count(h, "1 hour", "{n} hours") };
+                col = col.child(field("Checked every", text(interval)));
             }
             col = col.child(heading("Trust"));
             col = col.child(field("Signatures", text(if r.gpgcheck { "Each package’s is checked" } else { "Not checked: its packages could be anyone’s" })));
@@ -371,7 +378,7 @@ fn details_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
             if !r.proxy.is_empty() {
                 col = col.child(field("Proxy", text(r.proxy.clone())));
             }
-            col = col.child(field("File", text(r.repofile.clone())));
+            col = col.child(field("Settings file", text(r.repofile.clone())));
             if let Some(Some(pkg)) = app.r.owners.get(&r.repofile) {
                 col = col.child(field("Came with", text(olo_kit::tr!("the package {}", pkg))));
             }
@@ -476,7 +483,17 @@ pub fn fetch(url: &str) -> Result<String, String> {
     let mut reply = agent().get(url).call().map_err(|e| olo_kit::tr!("It couldn’t be fetched: {}", e))?;
     let status = reply.status().as_u16();
     if status != 200 {
-        return Err(olo_kit::tr!("The server answered {}{}.", status, if status == 404 { ": nothing’s there (for this Fedora release?)" } else { "" }));
+        return Err(olo_kit::tr!(
+            "The server answered {}{}.",
+            status,
+            if status == 404 && !crate::arch::active() {
+                ": nothing’s there (for this Fedora release?)"
+            } else if status == 404 {
+                ": nothing’s there"
+            } else {
+                ""
+            }
+        ));
     }
     reply.body_mut().with_config().limit(64 * 1024).read_to_string().map_err(|e| olo_kit::tr!("It couldn’t be read: {}", e))
 }
@@ -635,7 +652,7 @@ impl View for AddRepo {
                             return;
                         }
                         let title = olo_kit::words::tr("Add RPM Fusion").to_owned();
-                        review::open(Plan { title: title.clone(), ops: vec![(Op::Install, urls)], release: None, offline_only: false, comment: title }, self.to_main.clone());
+                        review::open(Plan { title: title.clone(), ops: vec![(Op::Install, urls)], release: None, offline_only: false, comment: title, arch: None }, self.to_main.clone());
                     }
                     _ => {
                         let Some((name, text, _)) = self.found.clone() else { return };

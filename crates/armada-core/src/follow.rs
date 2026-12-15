@@ -59,7 +59,7 @@ use serde_json::{Value, json};
 use super::{ArmadaEngine, RunWork, process_below};
 use crate::conversations::{Owner, Store, claude_derived_from, claude_forked_from, head_objects};
 use crate::db::StoredAgent;
-use crate::harness::{claude_project_key, claude_transcript};
+use crate::harness::claude_project_key;
 
 /// The programs a hook may be run by between it and its harness, by their names.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "busybox", "brush", "fish"];
@@ -397,7 +397,7 @@ impl ArmadaEngine {
             self.unsure(me, Some(said), &format!("it is {other}'s conversation now"));
             return;
         }
-        let project = self.home_dir.join(".claude/projects").join(claude_project_key(&me.manifest.cwd));
+        let project = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd));
         let transcript = project.join(format!("{said}.jsonl"));
         match (began, source) {
             // (Claude Code's `/clear`: its new record is written at its first turn.)
@@ -470,7 +470,7 @@ impl ArmadaEngine {
         }
         let (Some(from), Some(harness)) = (from, self.harness_now(me)) else { return self.unsure(me, Some(to), FORK_UNSAID) };
         // (Its record's word: a copy of the one recorded.)
-        let project = self.home_dir.join(".claude/projects").join(claude_project_key(&me.manifest.cwd));
+        let project = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd));
         let transcript = project.join(format!("{to}.jsonl"));
         match claude_forked_from(&transcript) {
             Some(copied) if copied == from => {}
@@ -520,7 +520,7 @@ impl ArmadaEngine {
             && *h == harness
             && now.duration_since(*at) <= BRANCH_WITHIN
         {
-            let transcript = self.home_dir.join(".claude/projects").join(claude_project_key(&me.manifest.cwd)).join(format!("{to}.jsonl"));
+            let transcript = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd)).join(format!("{to}.jsonl"));
             return self.follow_to(me, Some(from.as_str()), std::slice::from_ref(to), ConversationChange::Fork, Some(transcript), false);
         }
         if let Some(Branch::Forked { to, .. }) = held {
@@ -648,7 +648,7 @@ impl ArmadaEngine {
     /// A resume under a new id (`said`), its record written now: proven the one asked for
     /// where it was begun from it, else a mismatch.
     fn prove_resume(&self, me: &StoredAgent, asked: &str, said: &str) {
-        let project = self.home_dir.join(".claude/projects").join(claude_project_key(&me.manifest.cwd));
+        let project = self.store_of(&me.manifest).claude_projects().join(claude_project_key(&me.manifest.cwd));
         if chain_back(&project, Some(asked), said, None).is_some() {
             self.resume_proven(me, said);
         } else {
@@ -720,7 +720,7 @@ impl ArmadaEngine {
             && stored.manifest.cli == CliKind::Claude
             && let Some(recorded) = stored.lineage.conversation_id.clone()
         {
-            let project = self.home_dir.join(".claude/projects").join(claude_project_key(&stored.manifest.cwd));
+            let project = self.store_of(&stored.manifest).claude_projects().join(claude_project_key(&stored.manifest.cwd));
             let since = stored.lineage.conversation_since_ms.or_else(|| {
                 crate::temp::made_at(&project.join(format!("{recorded}.jsonl"))).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64)
             });
@@ -819,6 +819,7 @@ impl ArmadaEngine {
             })
             .map_err(dbe)?;
         let _ = self.db.record_audit(caller.user.as_ref(), "session_use", &format!("{tree_id}/{handle}"), json!({ "from": from, "to": chosen }));
+        self.clear_codex_filter_episode(tree_id, handle);
         let said = match &chosen {
             Some(id) if from.as_deref() == Some(id) => format!("{handle} resumes {id} at its next start, as recorded: a person chose it"),
             Some(id) => format!(
@@ -855,7 +856,7 @@ impl ArmadaEngine {
         let cwd = &stored.manifest.cwd;
         match stored.manifest.cli {
             CliKind::Claude => {
-                let record = claude_transcript(&store.home, cwd, id);
+                let record = store.claude_transcript(cwd, id);
                 if !record.is_file() {
                     return refused(format!("Claude Code has no conversation {id} of {cwd}: its record would be {}", record.display()));
                 }
@@ -965,7 +966,8 @@ impl ArmadaEngine {
             return Err(("import_failed".into(), format!("`{handle}` is a {} agent: a {} conversation isn't its", ag.manifest.cli.as_str(), cli.as_str())));
         }
         let env = existing.as_ref().map(|a| a.manifest.env.clone()).unwrap_or_default();
-        let target = Store::of(&self.home_dir, &target_cwd, &env, &self.reads_dir());
+        let mut target = Store::of(&self.home_dir, &target_cwd, &env, &self.reads_dir());
+        self.scope_store(&mut target, cli);
         let imported = crate::harness::import_session(cli, Path::new(source_home), &target, conversation_id, source_cwd, &target_cwd).map_err(|e| ("import_failed".into(), e))?;
         if existing.is_none() {
             self.db.upsert_agent(&AgentManifest::minimal(tree_id, handle, cli, &target_cwd)).map_err(dbe)?;
@@ -994,6 +996,7 @@ impl ArmadaEngine {
             &format!("{tree_id}/{handle}"),
             json!({ "conversation_id": conversation_id, "same_file": imported.same_file, "record": imported.transcript_path }),
         );
+        self.clear_codex_filter_episode(tree_id, handle);
         let how = if imported.same_file { "imported where it already was: its record is pointed at it, the file left as it is" } else { "imported" };
         let before = from.as_deref().filter(|f| *f != conversation_id).map(|f| format!(" The one before, {f}, is kept in its history.")).unwrap_or_default();
         let _ = self.emit(

@@ -1,7 +1,7 @@
 //! What a fix is made of: small steps the app runs as this user, or the
 //! privileged helper (helper.rs) runs as root, each doing one thing in
 //! process (a file written, a sysfs knob set, a systemd unit stopped
-//! over D-Bus): nothing is shelled out to.
+//! over D-Bus). OpenSSH checks its own configuration.
 
 use std::path::{Path, PathBuf};
 
@@ -127,11 +127,11 @@ pub enum Step {
         shell: PathBuf,
     },
     /// Install packages by name, from the system's trusted repositories
-    /// (through PackageKit: `olo_system::packages`), with what they need.
+    /// (through `olo_system::packages`), with what they need.
     InstallPackages {
         names: Vec<String>,
     },
-    /// Remove installed packages by name (through PackageKit), with what
+    /// Remove installed packages by name, with what
     /// was installed only for them.
     RemovePackages {
         names: Vec<String>,
@@ -300,6 +300,12 @@ pub enum Step {
     SetCryptoPolicy {
         policy: String,
     },
+    /// Recheck the file seen at scan time and apply one validated SSH change.
+    OpenSsh {
+        server: bool,
+        before: Option<String>,
+        after: Option<String>,
+    },
     /// Validate `/etc/ssh/sshd_config` (`sshd -t`) before restarting `sshd`
     /// so a bad drop-in can never lock the person out.
     ValidateSshdConfig,
@@ -348,7 +354,9 @@ impl Step {
             Step::SetLoginShell { user, shell } => format!("Making {} {user}'s login shell", shell.display()),
             Step::InstallPackages { names } => format!("Installing {}", short_list(names)),
             Step::RemovePackages { names } => format!("Removing {}", short_list(names)),
-            Step::InstallPackageServices => "Installing PackageKit and dnf's service".into(),
+            Step::InstallPackageServices => {
+                if olo_system::packages::dnf_installed() { "Installing PackageKit and dnf's service" } else { "Installing PackageKit" }.into()
+            }
             Step::UpdatePackages { names } => format!("Updating {}", short_list(names)),
             Step::InstallRelease { name, release, .. } => format!("Installing {name} from github.com/{}", release.repo),
             Step::InstallRepository { name, .. } => format!("Adding the {name} repository"),
@@ -370,22 +378,43 @@ impl Step {
                 if *on { format!("Moving the programs running on processor {list} to the others") } else { format!("Letting every program run on processor {list} again") }
             }
             Step::SetCryptoPolicy { policy } => format!("Setting the system crypto policy to {policy}"),
+            Step::OpenSsh { server, .. } => if *server { "OpenSSH server" } else { "OpenSSH client" }.into(),
             Step::ValidateSshdConfig => "Checking OpenSSH server configuration (sshd -t)".into(),
             Step::OpenPqcWizard => "Opening the Post-Quantum Transition Wizard".into(),
         }
     }
 
-    /// Do it, telling how it goes (a package download's progress) as it
-    /// goes.
+    /// An Arch transaction tells us which targets changed while it holds
+    /// the lock. A separate check before the lock could undo a package
+    /// another program installed in between.
+    pub(crate) fn run_recorded(&self, progress: &mut dyn FnMut(String), stopped: &dyn Fn() -> bool) -> Result<Inverse, String> {
+        use olo_system::packages::arch::{self, Operation};
+        if let Step::InstallPackages { names } | Step::RemovePackages { names } = self
+            && arch::here()
+        {
+            let op = if matches!(self, Step::InstallPackages { .. }) { Operation::Install } else { Operation::Remove };
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            let names = arch::change(op, &names, &mut |p| progress(package_progress(p)), stopped).map_err(|e| format!("{}: {e}", self.describe()))?;
+            return Ok(if names.is_empty() {
+                Inverse::default()
+            } else {
+                Inverse::restore(vec![match op {
+                    Operation::Install => Step::RemovePackages { names },
+                    Operation::Remove => Step::InstallPackages { names },
+                }])
+            });
+        }
+        let inverse = self.inverse();
+        self.run_with(progress)?;
+        Ok(inverse)
+    }
+
+    /// Run the step and report progress.
     pub fn run_with(&self, progress: &mut dyn FnMut(String)) -> Result<(), String> {
-        let mut said = |p: olo_system::packages::Progress| {
-            use olo_system::packages::Progress as P;
-            match p {
-                P::Percent(n) => progress(format!("{n}%")),
-                P::Status(s) => progress(s.to_owned()),
-                P::Package(name) => progress(name),
-            }
-        };
+        let mut said = |p| progress(package_progress(p));
+        if matches!(self, Step::InstallRepository { .. } | Step::UpdatePackages { .. }) && olo_system::packages::arch::here() {
+            return Err("On Arch, update the whole system in OS Updates.".into());
+        }
         // (A system with no PackageKit yet, a minimal Fedora: put in place
         // first, so a package step works there too.)
         if matches!(self, Step::InstallPackages { .. } | Step::RemovePackages { .. } | Step::UpdatePackages { .. } | Step::InstallRepository { .. } | Step::InstallPackageServices)
@@ -539,7 +568,8 @@ impl Step {
             }
             Step::RebuildInitramfs => rebuild_initramfs(&mut |_| {}).map_err(|e| format!("{}: {e}", self.describe())),
             Step::SetCryptoPolicy { policy } => set_crypto_policy(policy).map_err(|e| format!("{}: {e}", self.describe())),
-            Step::ValidateSshdConfig => validate_sshd_config().map_err(|e| format!("{}: {e}", self.describe())),
+            Step::OpenSsh { server, before, after } => crate::pqc::ssh::apply(*server, before.as_deref(), after.as_deref()),
+            Step::ValidateSshdConfig => crate::pqc::ssh::validate_server(Path::new("/")),
             Step::OpenPqcWizard => {
                 // SAFETY: geteuid has no preconditions.
                 if unsafe { libc::geteuid() } == 0 {
@@ -649,14 +679,18 @@ fn put_back(path: &Path) -> Option<Vec<Step>> {
 
 /// The kernel's argument for `key` as it's kept under `root` now
 /// ("preempt=full"; a bare "quiet"): from /etc/kernel/cmdline, else the
-/// first boot entry's options.
+/// first boot entry's options, else GRUB's defaults (both its lines),
+/// else Limine's (CachyOS's /etc/default/limine).
 fn kernel_argument(root: &Path, key: &str) -> Option<String> {
-    let cmdline = std::fs::read_to_string(root.join("etc/kernel/cmdline")).ok().or_else(|| {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(root.join("boot/loader/entries")).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "conf")).collect();
-        entries.sort();
-        let text = std::fs::read_to_string(entries.first()?).ok()?;
-        text.lines().find_map(|l| l.strip_prefix("options ").map(str::to_owned))
-    })?;
+    let cmdline = std::fs::read_to_string(root.join("etc/kernel/cmdline"))
+        .ok()
+        .or_else(|| {
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(root.join("boot/loader/entries")).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "conf")).collect();
+            entries.sort();
+            let text = std::fs::read_to_string(entries.first()?).ok()?;
+            text.lines().find_map(|l| l.strip_prefix("options ").map(str::to_owned))
+        })
+        .or_else(|| olo_system::kernel_tuning::kept_in_boot_files(root))?;
     cmdline.split_whitespace().find(|a| a.split('=').next() == Some(key)).map(str::to_owned)
 }
 
@@ -680,6 +714,9 @@ impl Step {
                 let was = olo_system::caps::chosen(Path::new("/"), 0, *uid);
                 if was == *enabled { Inverse::default() } else { Inverse::restore(vec![Step::SetCompositorGrant { uid: *uid, enabled: was }]) }
             }
+            // Undo a new preference. Never offer to reinstall a file that broke SSH.
+            Step::OpenSsh { server, before: None, after } => Inverse::restore(vec![Step::OpenSsh { server: *server, before: after.clone(), after: None }]),
+            Step::OpenSsh { .. } => Inverse::default(),
             Step::WriteFile { path, content, .. } => match put_back(path) {
                 // (As it is already: nothing changes, nothing to undo.)
                 Some(back) if matches!(back.as_slice(), [Step::WriteFile { content: now, .. }] if now == content) => Inverse::default(),
@@ -828,7 +865,7 @@ impl Step {
             Step::FstabSwapOff => put_back(Path::new("/etc/fstab")).map(Inverse::restore).unwrap_or_default(),
             // What can't be put back, said.
             Step::UpdatePackages { .. } => cant("The packages stay updated: an update can't be taken back."),
-            Step::InstallPackageServices => cant("PackageKit and dnf's service stay installed."),
+            Step::InstallPackageServices => cant(if olo_system::packages::dnf_installed() { "PackageKit and dnf's service stay installed." } else { "PackageKit stays installed." }),
             Step::InstallRepository { name, .. } => cant(&format!("The {name} repository stays added (its release package can be removed in OS Updates).")),
             Step::AllowThunderbolt { .. } => cant("The Thunderbolt device stays let in (boltctl forget takes it out)."),
             Step::SelinuxLabels { .. } => cant("The SELinux labels stay recorded."),
@@ -930,44 +967,97 @@ fn make_dir(path: &Path, mode: u32, owner: Option<&str>) -> std::io::Result<()> 
     Ok(())
 }
 
-/// Every file of `from` copied into `to`, each over its old self.
-/// Every installed kernel's start-up image made again (dracut, the one
-/// program this shells out to: the image is the distribution's to make),
-/// telling how it goes from what dracut says as it goes (`--verbose`:
-/// Fedora's dracut says only warnings without it): each kernel's image
-/// as it begins and each module it takes in ("6.17.7: plymouth"), each
-/// image done. Its last words say why, when it fails.
+/// Every installed kernel's start-up image made again by the program the
+/// system makes them with (the image is the distribution's to make):
+/// dracut (Fedora's, and some Arch systems'), else Arch's mkinitcpio
+/// (`limine-mkinitcpio` where Limine starts the computer, which makes
+/// them and brings Limine's entries up to date), telling how it goes
+/// from what the program says as it goes (dracut's `--verbose`: Fedora's
+/// dracut says only warnings without it): each kernel's image as it
+/// begins and each module or hook it takes in ("6.17.7: plymouth"),
+/// each image done. Its last words say why, when it fails.
 fn rebuild_initramfs(progress: &mut dyn FnMut(String)) -> Result<(), String> {
     use std::io::BufRead as _;
-    let mut child = std::process::Command::new("dracut")
-        .args(["--force", "--regenerate-all", "--verbose"])
+    let found = |p: &'static str| Path::new(p).exists().then_some(p);
+    let (program, args, name): (&str, &[&str], &str) = match (found("/usr/bin/dracut"), found("/usr/bin/limine-mkinitcpio"), found("/usr/bin/mkinitcpio")) {
+        (Some(dracut), ..) => (dracut, &["--force", "--regenerate-all", "--verbose"], "dracut"),
+        (None, Some(limine), _) => (limine, &[], "limine-mkinitcpio"),
+        (None, None, Some(mkinitcpio)) => (mkinitcpio, &["-P"], "mkinitcpio"),
+        _ => return Err("neither dracut nor mkinitcpio is installed: nothing here makes start-up images".into()),
+    };
+    // (dracut says what it does on its errors' stream, mkinitcpio on its
+    // output: both read, together.)
+    let mut child = std::process::Command::new(program)
+        .args(args)
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("dracut: {e}"))?;
+        .map_err(|e| format!("{name}: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let readers: Vec<_> = [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|e| Box::new(e) as Box<dyn std::io::Read + Send>)]
+        .into_iter()
+        .flatten()
+        .map(|from| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for line in std::io::BufReader::new(from).lines().map_while(Result::ok) {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            })
+        })
+        .collect();
+    drop(tx);
     let mut last = String::new();
     let mut kernel = String::new();
-    if let Some(err) = child.stderr.take() {
-        for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-            if let Some(said) = initramfs_progress(&line, &mut kernel) {
-                progress(said);
-            }
-            if !line.trim().is_empty() {
-                last = line;
-            }
+    for line in rx {
+        if let Some(said) = initramfs_progress(&line, &mut kernel) {
+            progress(said);
         }
+        if !line.trim().is_empty() {
+            last = line;
+        }
+    }
+    for r in readers {
+        let _ = r.join();
     }
     match child.wait() {
         Ok(s) if s.success() => Ok(()),
-        Ok(_) => Err(format!("dracut: {}", last.trim().trim_start_matches("dracut").trim_start_matches(['[', 'F', 'E', ']', ':', ' ']))),
-        Err(e) => Err(format!("dracut: {e}")),
+        Ok(_) => Err(format!("{name}: {}", initramfs_error(&last))),
+        Err(e) => Err(format!("{name}: {e}")),
     }
+}
+
+fn initramfs_error(last: &str) -> &str {
+    let line = last.trim();
+    for prefix in ["==> ERROR:", "dracut[F]:", "dracut[E]:", "dracut:"] {
+        if let Some(message) = line.strip_prefix(prefix) {
+            return message.trim_start();
+        }
+    }
+    line
 }
 
 /// What a line of dracut's says of how it goes (`kernel`: the image
 /// being made now, from its file's name).
 fn initramfs_progress(line: &str, kernel: &mut String) -> Option<String> {
+    // (mkinitcpio's: "==> Building image from preset:
+    // /etc/mkinitcpio.d/linux-zen.preset: 'default'", then "  -> Running
+    // build hook: [plymouth]" for each, then "==> Image generation
+    // successful".)
+    if let Some(preset) = line.strip_prefix("==> Building image from preset: ") {
+        let file = preset.split(':').next().unwrap_or(preset);
+        *kernel = Path::new(file.trim()).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Some(format!("{kernel}: starting"));
+    }
+    if let Some(hook) = line.trim_start().strip_prefix("-> Running build hook: [").and_then(|h| h.strip_suffix(']')) {
+        return Some(if kernel.is_empty() { format!("including {hook}") } else { format!("{kernel}: including {hook}") });
+    }
+    if line.starts_with("==> Image generation successful") {
+        return Some(if kernel.is_empty() { "made".to_owned() } else { format!("{kernel}: made") });
+    }
     // (Each kernel's run begins "Executing: /usr/bin/dracut --kver=…".)
     if line.contains("Executing:")
         && let Some(k) = line.split_whitespace().find_map(|w| w.strip_prefix("--kver="))
@@ -989,6 +1079,7 @@ fn initramfs_progress(line: &str, kernel: &mut String) -> Option<String> {
     None
 }
 
+/// Every file of `from` copied into `to`, each over its old self.
 fn copy_tree(from: &Path, to: &Path, mode: u32) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
@@ -1091,6 +1182,50 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
     steps.iter().any(|s| matches!(s, Step::RestartGpu { .. })).then_some(GPU_RESTART_GONE)
+}
+
+fn package_progress(p: olo_system::packages::Progress) -> String {
+    use olo_system::packages::Progress as P;
+    match p {
+        P::Percent(n) => format!("{n}%"),
+        P::Status(s) => s.to_owned(),
+        P::Package(name) => name,
+    }
+}
+
+/// The reply stays in English for logs and the command line. Doctor and
+/// the Installer show the step and the reason in the window's language.
+/// Leave libalpm's own errors and unrelated steps alone.
+pub fn package_refusal(reply: &str) -> Option<String> {
+    use olo_kit::{tr, words};
+    let (step, reason) = if reply.starts_with("Installing ") || reply.starts_with("Removing ") { reply.split_once(": ")? } else { ("", reply) };
+    let detail = match reason {
+        "On Arch, update the whole system in OS Updates."
+        | "On Arch, manage repositories in pacman.conf and update the system in OS Updates."
+        | "These packages need a system update. Update the system in OS Updates first." => words::of_said(reason),
+        _ => {
+            if let Some(name) = reason.strip_prefix("Invalid package name \"").and_then(|s| s.strip_suffix("\".")) {
+                tr!("“{}” isn’t a valid package name.", name)
+            } else if let Some(name) = reason.strip_prefix("pacman.conf excludes ").and_then(|s| s.strip_suffix('.')) {
+                tr!("pacman.conf excludes {}.", name)
+            } else if let Some(name) = reason.strip_prefix("The configured repositories have no package named ").and_then(|s| s.strip_suffix('.')) {
+                tr!("The configured repositories have no package named {}.", name)
+            } else {
+                let error = reason.strip_suffix(" If the lists are stale, update the whole system in OS Updates.")?;
+                tr!("{} If the lists are stale, update the whole system in OS Updates.", words::of_said(error))
+            }
+        }
+    };
+    // A list longer than three ends in “and N more”. A single
+    // package name can also be an English word. Keep it as written.
+    let names = |list: &str| if list.ends_with(" more") { words::of_said(list) } else { list.to_owned() };
+    if step.is_empty() {
+        Some(detail)
+    } else if let Some(list) = step.strip_prefix("Installing ") {
+        Some(tr!("Couldn’t install {}. {}", names(list), detail))
+    } else {
+        step.strip_prefix("Removing ").map(|list| tr!("Couldn’t remove {}. {}", names(list), detail))
+    }
 }
 
 fn short_list(names: &[String]) -> String {
@@ -1302,18 +1437,26 @@ fn add_shell(path: &Path) -> std::io::Result<()> {
 /// `arg` ("key=value") in every place the kernel's command line is kept
 /// under `root` (see `Step::AddKernelArgument`).
 fn add_kernel_argument(root: &Path, arg: &str) -> std::io::Result<()> {
-    edit_kernel_arguments(root, &|line| with_argument(line, arg))
+    let key = arg.split('=').next().unwrap_or(arg);
+    edit_kernel_arguments(root, Some(key), &|line| with_argument(line, arg))
 }
 
 /// `key`'s argument out of every place the kernel's command line is kept
 /// under `root` (see `Step::RemoveKernelArgument`).
 fn remove_kernel_argument(root: &Path, key: &str) -> std::io::Result<()> {
-    edit_kernel_arguments(root, &|line| without_argument(line, key))
+    edit_kernel_arguments(root, None, &|line| without_argument(line, key))
 }
 
 /// Every place the kernel's command line is kept under `root`, each as
-/// `edit` makes it.
-fn edit_kernel_arguments(root: &Path, edit: &dyn Fn(&str) -> String) -> std::io::Result<()> {
+/// `edit` makes it. `adding` is the key of an argument being added (None:
+/// one taken out): where a file keeps the line in two parts (GRUB's
+/// GRUB_CMDLINE_LINUX and _DEFAULT, Arch's own arguments being in the
+/// second; Limine's KERNEL_CMDLINE lines), it's put in the one that has
+/// it already, else in one only. Where the boot loader is set up from
+/// those files rather than read from them (Arch's GRUB, CachyOS's
+/// Limine), its own program then writes it again, on the computer's own
+/// root.
+fn edit_kernel_arguments(root: &Path, adding: Option<&str>, edit: &dyn Fn(&str) -> String) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     let mode = |p: &Path| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o7777).unwrap_or(0o644);
     let entries = root.join("boot/loader/entries");
@@ -1346,23 +1489,74 @@ fn edit_kernel_arguments(root: &Path, edit: &dyn Fn(&str) -> String) -> std::io:
     let written = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let older = |a: &Path, b: &Path| matches!((written(a), written(b)), (Some(a), Some(b)) if a < b);
     let was_older = older(&cmdline, &grub);
+    let has = |v: &str, key: &str| v.split_whitespace().any(|t| t.split('=').next() == Some(key));
+    let mut grub_changed = false;
     if let Ok(text) = std::fs::read_to_string(&grub) {
+        // (An argument added goes where it is already, else in
+        // GRUB_CMDLINE_LINUX, which every entry gets.)
+        use olo_system::kernel_tuning::grub_assignment;
+        let assignments = text.lines().filter_map(grub_assignment);
+        let general = assignments.clone().any(|(name, _)| name == "GRUB_CMDLINE_LINUX");
+        let in_default = adding.is_some_and(|key| assignments.clone().any(|(name, v)| name == "GRUB_CMDLINE_LINUX_DEFAULT" && has(v, key)));
         let new: Vec<String> = text
             .lines()
-            .map(|l| match l.strip_prefix("GRUB_CMDLINE_LINUX=\"").and_then(|v| v.strip_suffix('"')) {
-                Some(v) => format!("GRUB_CMDLINE_LINUX=\"{}\"", edit(v)),
-                None => l.to_owned(),
+            .map(|line| {
+                let Some((name, value)) = grub_assignment(line) else { return line.to_owned() };
+                let here = match adding {
+                    None => true,
+                    Some(key) if name == "GRUB_CMDLINE_LINUX_DEFAULT" => !general || has(value, key),
+                    Some(key) => !in_default || has(value, key),
+                };
+                if !here {
+                    return line.to_owned();
+                }
+                let end = line.trim_end().len() - 1;
+                let mut new = line.to_owned();
+                new.replace_range(end - value.len()..end, &edit(value));
+                new
             })
             .collect();
         let new = new.join("\n") + if text.ends_with('\n') { "\n" } else { "" };
         if new != text {
             write_file(&grub, &new, mode(&grub))?;
+            grub_changed = true;
         }
     }
+    // Limine's, as CachyOS sets it up (/etc/default/limine:
+    // `KERNEL_CMDLINE[default]="…"`, or `+=` adding to it): an argument
+    // added goes in the line that has it, else the last; none taken out
+    // of any.
+    let limine = root.join("etc/default/limine");
+    let mut limine_changed = false;
+    if let Ok(text) = std::fs::read_to_string(&limine) {
+        let line_of = |l: &str| -> Option<(String, String)> {
+            let (lhs, rhs) = l.split_once('=')?;
+            let lhs = lhs.trim_end_matches('+');
+            (lhs.trim() == "KERNEL_CMDLINE[default]").then(|| (l[..l.len() - rhs.len()].to_owned(), rhs.trim().trim_matches('"').to_owned()))
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let ours: Vec<usize> = (0..lines.len()).filter(|i| line_of(lines[*i]).is_some()).collect();
+        let target = adding.map(|key| ours.iter().copied().find(|i| line_of(lines[*i]).is_some_and(|(_, v)| has(&v, key))).or(ours.last().copied()));
+        let new: Vec<String> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| match line_of(l) {
+                Some((head, v)) if target.is_none() || target == Some(Some(i)) => format!("{head}\"{}\"", edit(&v)),
+                _ => (*l).to_owned(),
+            })
+            .collect();
+        let new = new.join("\n") + if text.ends_with('\n') { "\n" } else { "" };
+        if new != text {
+            write_file(&limine, &new, mode(&limine))?;
+            limine_changed = true;
+        }
+    }
+    let mut cmdline_changed = false;
     if let Ok(text) = std::fs::read_to_string(&cmdline) {
         let new = format!("{}\n", edit(text.trim()));
         if new != text {
             write_file(&cmdline, &new, mode(&cmdline))?;
+            cmdline_changed = true;
         }
         if !was_older
             && older(&cmdline, &grub)
@@ -1371,7 +1565,63 @@ fn edit_kernel_arguments(root: &Path, edit: &dyn Fn(&str) -> String) -> std::io:
             std::fs::File::options().write(true).open(&cmdline)?.set_modified(at)?;
         }
     }
+    if root == Path::new("/") {
+        for args in boot_tools(root, grub_changed, limine_changed, cmdline_changed) {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            run_boot_tool(&args).map_err(std::io::Error::other)?;
+        }
+    }
     Ok(())
+}
+
+/// The boot loader's own programs that write again what it reads, under
+/// `root`, after the kernel's command line changed in GRUB's defaults,
+/// Limine's settings or /etc/kernel/cmdline: Fedora's GRUB reads its
+/// entries, written already, but Arch's has its own made from the
+/// defaults (grub-mkconfig); CachyOS's Limine has its entries made from
+/// its settings (limine-update); and a unified kernel image (a preset of
+/// mkinitcpio's with `…_uki=`) has the command line inside it, taken from
+/// /etc/kernel/cmdline when it's made (mkinitcpio -P; Limine's own tool
+/// makes them where it ran).
+fn boot_tools(root: &Path, grub: bool, limine: bool, cmdline: bool) -> Vec<Vec<String>> {
+    let at = |p: &str| root.join(p.trim_start_matches('/'));
+    let found = |p: &str| at(p).exists().then(|| at(p).to_string_lossy().into_owned());
+    let mut tools = Vec::new();
+    if grub
+        && let Some(mkconfig) = found("/usr/bin/grub-mkconfig")
+        && at("/boot/grub/grub.cfg").exists()
+    {
+        tools.push(vec![mkconfig, "-o".into(), at("/boot/grub/grub.cfg").to_string_lossy().into_owned()]);
+    }
+    let mut images = false;
+    if limine && let Some(update) = found("/usr/bin/limine-update").or_else(|| found("/usr/bin/limine-mkinitcpio")) {
+        images = update.ends_with("limine-mkinitcpio");
+        tools.push(vec![update]);
+    }
+    let ukis =
+        std::fs::read_dir(at("/etc/mkinitcpio.d")).into_iter().flatten().flatten().any(|e| {
+            e.path().extension().is_some_and(|x| x == "preset") && std::fs::read_to_string(e.path()).is_ok_and(|t| t.lines().any(|l| !l.trim_start().starts_with('#') && l.contains("_uki=")))
+        });
+    if cmdline
+        && ukis
+        && !images
+        && !at("/usr/bin/dracut").exists()
+        && let Some(mkinitcpio) = found("/usr/bin/mkinitcpio")
+    {
+        tools.push(vec![mkinitcpio, "-P".into()]);
+    }
+    tools
+}
+
+/// A boot loader's own program (grub-mkconfig, limine-update), run to
+/// its end: what it said last, when it fails.
+fn run_boot_tool(args: &[&str]) -> Result<(), String> {
+    let out = std::process::Command::new(args[0]).args(&args[1..]).stdin(std::process::Stdio::null()).output().map_err(|e| format!("{}: {e}", args[0]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    Err(format!("{}: {}", args[0], said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("it stopped").trim()))
 }
 
 /// A command line with `arg`: its key's value replaced, else added.
@@ -1456,7 +1706,7 @@ fn write_bytes(path: &Path, content: &[u8], mode: u32) -> std::io::Result<()> {
 const SELINUX: &std::ffi::CStr = c"security.selinux";
 
 /// A file's SELinux label (its xattr), if it has one.
-fn selinux_label(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn selinux_label(path: &Path) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut buf = vec![0u8; 256];
@@ -1468,7 +1718,7 @@ fn selinux_label(path: &Path) -> Option<Vec<u8>> {
     })
 }
 
-fn set_selinux_label(path: &Path, label: &[u8]) {
+pub(crate) fn set_selinux_label(path: &Path, label: &[u8]) {
     use std::os::unix::ffi::OsStrExt as _;
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return };
     // SAFETY: c and label are valid for the call.
@@ -1589,18 +1839,6 @@ fn set_crypto_policy(policy: &str) -> Result<(), String> {
     }
 }
 
-/// Validate `/etc/ssh/sshd_config` before restarting `sshd.service`.
-fn validate_sshd_config() -> Result<(), String> {
-    let out = std::process::Command::new("/usr/sbin/sshd").arg("-t").stdin(std::process::Stdio::null()).output().map_err(|e| format!("sshd -t: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let msg = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("invalid sshd config");
-        Err(format!("sshd -t rejected configuration: {msg}"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -1609,8 +1847,8 @@ mod tests {
     /// changed first, then what makes it take effect, once.
     #[test]
     fn a_fix_is_undone_to_how_things_stood() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-undo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("doctor-undo-");
+        let dir = scratch.path().to_owned();
         std::fs::create_dir_all(dir.join("etc")).unwrap();
         // SAFETY: this test's own variable.
         unsafe { std::env::set_var("OLO_DOCTOR_KEPT", dir.join("kept")) };
@@ -1674,13 +1912,14 @@ mod tests {
         std::fs::write(dir.join("passwd"), "root:x:0:0:root:/root:/bin/bash\nmira:x:1000:1000:Mira:/home/mira:/usr/bin/zsh\n").unwrap();
         assert_eq!(login_shell(&dir.join("passwd"), "mira"), Some(PathBuf::from("/usr/bin/zsh")));
         assert_eq!(login_shell(&dir.join("passwd"), "nobody"), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// dracut's own words (Fedora 45's, `--verbose`) as the progress
-    /// said under the finding.
+    /// dracut's own words (Fedora 45's, `--verbose`) and mkinitcpio's
+    /// (Arch's) as the progress said under the finding.
     #[test]
-    fn dracut_says_how_it_goes() {
+    fn the_image_maker_says_how_it_goes() {
+        assert_eq!(super::initramfs_error("==> ERROR: Failed to write the image"), "Failed to write the image");
+        assert_eq!(super::initramfs_error("dracut[E]: Empty image"), "Empty image");
         let mut kernel = String::new();
         let lines = [
             "dracut[I]: Executing: /usr/bin/dracut --kver=7.2.15-300.fc45.x86_64 --force --verbose",
@@ -1691,12 +1930,94 @@ mod tests {
         ];
         let said: Vec<String> = lines.iter().filter_map(|l| super::initramfs_progress(l, &mut kernel)).collect();
         assert_eq!(said, ["7.2.15-300.fc45.x86_64: starting", "7.2.15-300.fc45.x86_64: including plymouth", "7.2.15-300.fc45.x86_64: writing the image", "7.2.15-300.fc45.x86_64: made",]);
+        let mut kernel = String::new();
+        let lines = [
+            "==> Building image from preset: /etc/mkinitcpio.d/linux-zen.preset: 'default'",
+            "==> Using configuration file: '/etc/mkinitcpio.conf'",
+            "  -> Running build hook: [base]",
+            "  -> Running build hook: [plymouth]",
+            "==> WARNING: Possibly missing firmware for module: 'ast'",
+            "==> Image generation successful",
+        ];
+        let said: Vec<String> = lines.iter().filter_map(|l| super::initramfs_progress(l, &mut kernel)).collect();
+        assert_eq!(said, ["linux-zen: starting", "linux-zen: including base", "linux-zen: including plymouth", "linux-zen: made"]);
+    }
+
+    /// On Arch: an argument goes in GRUB's defaults where it is already
+    /// (GRUB_CMDLINE_LINUX_DEFAULT, Arch's own), else in
+    /// GRUB_CMDLINE_LINUX, never in both; in CachyOS's Limine settings,
+    /// in the line that has it, else the last; taken out of every line
+    /// of both. What the next start gets is read back from them.
+    #[test]
+    fn arch_boot_loaders_keep_the_argument() {
+        let tmp = crate::test_dir::new("olo-doctor-arch-kargs-");
+        let root = tmp.path().to_path_buf();
+        let w = |p: &str, t: &str| {
+            let p = root.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        let r = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        w("etc/default/grub", "  GRUB_CMDLINE_LINUX_DEFAULT='quiet preempt=none'\n");
+        add_kernel_argument(&root, "preempt=full").unwrap();
+        add_kernel_argument(&root, "splash").unwrap();
+        assert_eq!(r("etc/default/grub"), "  GRUB_CMDLINE_LINUX_DEFAULT='quiet preempt=full splash'\n");
+        assert_eq!(kernel_argument(&root, "preempt").as_deref(), Some("preempt=full"));
+        remove_kernel_argument(&root, "preempt").unwrap();
+        assert_eq!(kernel_argument(&root, "splash").as_deref(), Some("splash"));
+        w("etc/default/grub", "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX_DEFAULT=\"loglevel=3 quiet preempt=none\"\nGRUB_CMDLINE_LINUX=\"\"\n");
+        add_kernel_argument(&root, "preempt=full").unwrap();
+        add_kernel_argument(&root, "splash").unwrap();
+        assert_eq!(r("etc/default/grub"), "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX_DEFAULT=\"loglevel=3 quiet preempt=full\"\nGRUB_CMDLINE_LINUX=\"splash\"\n");
+        assert_eq!(kernel_argument(&root, "preempt").as_deref(), Some("preempt=full"));
+        assert_eq!(kernel_argument(&root, "splash").as_deref(), Some("splash"));
+        remove_kernel_argument(&root, "preempt").unwrap();
+        assert_eq!(r("etc/default/grub"), "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX_DEFAULT=\"loglevel=3 quiet\"\nGRUB_CMDLINE_LINUX=\"splash\"\n");
+        std::fs::remove_file(root.join("etc/default/grub")).unwrap();
+        // CachyOS's Limine.
+        w("etc/default/limine", "TIMEOUT=5\nKERNEL_CMDLINE[default]=\"root=UUID=1 rw\"\nKERNEL_CMDLINE[default]+=\"quiet nowatchdog\"\n");
+        add_kernel_argument(&root, "splash").unwrap();
+        add_kernel_argument(&root, "nowatchdog=0").unwrap();
+        assert_eq!(r("etc/default/limine"), "TIMEOUT=5\nKERNEL_CMDLINE[default]=\"root=UUID=1 rw\"\nKERNEL_CMDLINE[default]+=\"quiet nowatchdog=0 splash\"\n");
+        assert_eq!(kernel_argument(&root, "splash").as_deref(), Some("splash"));
+        remove_kernel_argument(&root, "splash").unwrap();
+        assert_eq!(r("etc/default/limine"), "TIMEOUT=5\nKERNEL_CMDLINE[default]=\"root=UUID=1 rw\"\nKERNEL_CMDLINE[default]+=\"quiet nowatchdog=0\"\n");
+    }
+
+    /// What's run on Arch after the command line changes, so the next
+    /// start has it: grub-mkconfig for GRUB's defaults (Arch's GRUB reads
+    /// no entries), limine-update for Limine's settings, and mkinitcpio
+    /// -P where a preset makes unified kernel images, which carry the
+    /// command line inside them (none where the presets make plain images,
+    /// as this computer's, nor on Fedora, whose dracut's are made by
+    /// kernel-install).
+    #[test]
+    fn the_boot_loader_is_told() {
+        let tmp = crate::test_dir::new("olo-doctor-boot-tools-");
+        let root = tmp.path().to_path_buf();
+        let w = |p: &str, t: &str| {
+            let p = root.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        let r = |p: &str| root.join(p).to_string_lossy().into_owned();
+        for p in ["usr/bin/grub-mkconfig", "boot/grub/grub.cfg", "usr/bin/limine-update", "usr/bin/mkinitcpio"] {
+            w(p, "");
+        }
+        w("etc/mkinitcpio.d/linux-zen.preset", "PRESETS=('default')\ndefault_image=\"/boot/initramfs-linux-zen.img\"\n#default_uki=\"/efi/EFI/Linux/arch-linux-zen.efi\"\n");
+        assert_eq!(super::boot_tools(&root, true, false, true), [vec![r("usr/bin/grub-mkconfig"), "-o".into(), r("boot/grub/grub.cfg")]]);
+        assert_eq!(super::boot_tools(&root, false, true, false), [vec![r("usr/bin/limine-update")]]);
+        w("etc/mkinitcpio.d/linux-zen.preset", "PRESETS=('default')\ndefault_uki=\"/efi/EFI/Linux/arch-linux-zen.efi\"\n");
+        assert_eq!(super::boot_tools(&root, false, false, true), [vec![r("usr/bin/mkinitcpio"), "-P".into()]]);
+        assert!(super::boot_tools(&root, false, false, false).is_empty());
+        w("usr/bin/dracut", "");
+        assert!(super::boot_tools(&root, false, false, true).is_empty(), "Fedora's are dracut's, made by kernel-install");
     }
 
     #[test]
     fn a_kernel_argument_everywhere_the_command_line_is_kept() {
-        let root = std::path::Path::new("/var/tmp").join(format!("olo-doctor-kargs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("doctor-kargs-");
+        let root = scratch.path().to_owned();
         let w = |p: &str, t: &str| {
             let p = root.join(p);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1739,7 +2060,6 @@ mod tests {
         assert_eq!(r("boot/loader/entries/x-0-rescue.conf"), "title Rescue\noptions root=UUID=1 ro\n");
         assert_eq!(r("etc/kernel/cmdline"), "root=UUID=1 ro rhgb quiet\n");
         assert_eq!(r("etc/default/grub"), "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX=\"rhgb quiet\"\n");
-        let _ = std::fs::remove_dir_all(&root);
     }
     use super::*;
 
@@ -1766,13 +2086,12 @@ mod tests {
         assert_eq!(fstab_without_swap(&new), None);
         assert_eq!(fstab_without_swap("UUID=aa-bb / btrfs defaults 0 0\n"), None);
         // In a file: written back whole, with the mode it had.
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-fstab-swap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("doctor-fstab-swap-");
+        let dir = scratch.path().to_owned();
         let file = dir.join("fstab");
         std::fs::write(&file, fstab).unwrap();
         fstab_swap_off(&file).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), new);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A zram swap made again: a device already reset is only started
@@ -1780,8 +2099,8 @@ mod tests {
     /// said; and nothing but a zram device is touched.
     #[test]
     fn a_zram_swap_is_made_again() {
-        let root = PathBuf::from(format!("/var/tmp/olo-doctor-remake-zram-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("doctor-remake-zram-");
+        let root = scratch.path().to_owned();
         std::fs::create_dir_all(root.join("sys/block/zram0")).unwrap();
         std::fs::create_dir_all(root.join("proc")).unwrap();
         let heading = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n";
@@ -1811,7 +2130,6 @@ mod tests {
         // Not a zram device: refused.
         assert_eq!(remake_zram_swap(&root, "nvme0n1p3", soon, &turns_on), Err("nvme0n1p3 isn't a zram device".into()));
         assert_eq!(Step::RemakeZramSwap { device: "zram0".into() }.describe(), "Making the swap on /dev/zram0 again at its new size");
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// The account's processes are found by who owns them; and letting
@@ -1843,8 +2161,8 @@ mod tests {
     /// (the kernel's list as a file: no real swap is touched).
     #[test]
     fn no_swap_to_turn_off() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-no-swap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("doctor-no-swap-");
+        let dir = scratch.path().to_owned();
         let swaps = dir.join("swaps");
         std::fs::write(&swaps, "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n").unwrap();
         assert_eq!(swap_off(&swaps), Ok(()));
@@ -1852,14 +2170,14 @@ mod tests {
         // refused by the kernel, and said.
         std::fs::write(&swaps, format!("Filename Type Size Used Priority\n{} file 4 0 -2\n", dir.join("none").display())).unwrap();
         assert!(swap_off(&swaps).is_err_and(|e| e.contains("none")));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A kept build goes with its login entry, and only it: an odd name
     /// or a link is refused, a link's target left as it is.
     #[test]
     fn a_kept_build_and_its_entry_are_removed_and_nothing_else() {
-        let root = PathBuf::from(format!("/var/tmp/olo-doctor-remove-kept-{}", std::process::id()));
+        let scratch = crate::test_dir::new("doctor-remove-kept-");
+        let root = scratch.path().to_owned();
         let (home, sessions) = (root.join("home"), root.join("sessions"));
         let kept = home.join(KEPT_BUILDS);
         std::fs::create_dir_all(kept.join("old/bin")).unwrap();
@@ -1886,7 +2204,6 @@ mod tests {
         assert!(remove_kept_build(&home, "link", &[s]).is_err());
         assert!(elsewhere.join("precious").exists());
         assert!(remove_kept_build(Path::new("relative"), "old", &[s]).is_err());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A release package from the first place that has one: a stale
@@ -1894,15 +2211,20 @@ mod tests {
     /// answer said when nowhere has it (a local server for the places).
     #[test]
     fn a_release_package_comes_from_the_first_place_that_has_it() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Write};
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in server.incoming().flatten() {
                 let mut stream = stream;
-                let mut buf = [0u8; 1024];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("").to_owned();
+                let mut lines = BufReader::new(&stream).lines();
+                let request = lines.next().unwrap().unwrap();
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                for line in lines {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
                 let (status, body): (&str, &[u8]) = match path.as_str() {
                     "/good.rpm" => ("200 OK", &[0xed, 0xab, 0xee, 0xdb, 3, 0]),
                     "/page.rpm" => ("200 OK", b"<html>busy</html>"),
@@ -1934,9 +2256,8 @@ mod tests {
 
     #[test]
     fn dirty_sysctl_inverse_restores_active_sibling() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-dirty-inv-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("doctor-dirty-inv-");
+        let dir = scratch.path().to_owned();
         let bytes = dir.join("dirty_bytes");
         let ratio = dir.join("dirty_ratio");
         std::fs::write(&bytes, "0\n").unwrap();
@@ -1948,12 +2269,12 @@ mod tests {
         std::fs::write(&ratio, "0\n").unwrap();
         let inv = Step::WriteSysfs { path: ratio, value: "20".into() }.inverse();
         assert_eq!(inv.restore, [Step::WriteSysfs { path: bytes, value: "1073741824".into() }]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn files_are_written_whole_and_removed() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-fix-test-{}", std::process::id()));
+        let scratch = crate::test_dir::new("doctor-fix-test-");
+        let dir = scratch.path().to_owned();
         let path = dir.join("rules.d/71.rules");
         Step::WriteFile { path: path.clone(), content: "x\n".into(), mode: 0o644 }.run().unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
@@ -1961,7 +2282,6 @@ mod tests {
         Step::RemoveFile { path: path.clone() }.run().unwrap();
         assert!(!path.exists());
         Step::RemoveFile { path }.run().unwrap();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1976,8 +2296,8 @@ mod tests {
     /// `bind` fails with `ENOMEM`.
     #[test]
     fn restart_bluetooth_recovers_unbound_controller_and_oom_bind() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-bt-fix-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("doctor-bt-fix-");
+        let dir = scratch.path().to_owned();
         let device = dir.join("sys/devices/pci0000:00/0000:00:14.7");
         let driver = dir.join("sys/bus/pci/drivers/btintel_pcie");
         let proc = dir.join("proc");
@@ -2006,7 +2326,6 @@ mod tests {
         assert!(synced);
         assert_eq!(std::fs::read_to_string(proc.join("sys/vm/drop_caches")).unwrap(), "3\n");
         assert_eq!(std::fs::read_to_string(proc.join("sys/vm/compact_memory")).unwrap(), "1\n");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

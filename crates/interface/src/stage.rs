@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -192,6 +192,10 @@ pub(crate) struct Commit {
     /// drawn with one made before the looper got to it (a worker's
     /// layout or colours arriving in between).
     pub(crate) answered: u64,
+    /// Sight watches marked since the commit before
+    /// (`WindowCx::mark_sight`): their `mark` goes out right before the
+    /// first frame drawn from this commit or a later one is committed.
+    pub(crate) marks: Vec<u64>,
 }
 
 /// What the display thread tells a window's looper.
@@ -251,6 +255,10 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// The sides of it that are against a tile's.
     pub tiling: crate::Tiling,
+    /// Out of sight: minimized, on a workspace its display doesn't show,
+    /// or a scratchpad window put away (xdg_toplevel's `suspended`). Not
+    /// a way of holding its size.
+    pub hidden: bool,
 }
 
 impl WindowState {
@@ -259,6 +267,11 @@ impl WindowState {
     pub fn held(&self) -> bool {
         let t = self.tiling;
         self.maximized || self.fullscreen || t.top || t.bottom || t.left || t.right
+    }
+
+    /// How it is held, without whether it shows.
+    pub(crate) fn held_as(&self) -> (bool, bool, crate::Tiling) {
+        (self.maximized, self.fullscreen, self.tiling)
     }
 }
 
@@ -322,6 +335,9 @@ pub(crate) struct FramePace {
     /// (`INPUT_HOLD`): a looper that makes nothing to show of what it
     /// was sent says so, and the frame is drawn.
     pub(crate) holding: AtomicBool,
+    /// Number of the last input that needs the targets in the current
+    /// layout. The stage sets it before posting to the window's looper.
+    pub(crate) targeted: AtomicU64,
 }
 
 /// How long a new size waits for the looper to lay out for it before
@@ -358,8 +374,11 @@ enum Wheel {
 struct Showing {
     commit: Option<Commit>,
     scrollers: FxHashMap<u64, Scroller>,
-    /// Something changed since the last frame drawn.
+    /// Damage since the last attempt to draw.
     dirty: bool,
+    /// A failed attempt still owes a whole repaint. An input answer
+    /// with no new damage must not restart a parked window's retries.
+    missed: bool,
     /// How long the looper worked on what the next frame shows (its
     /// commits since the last frame drawn): the frame's `ui` time.
     work: Duration,
@@ -372,6 +391,25 @@ struct Showing {
     resized_at: Option<Instant>,
     stats: FrameStats,
     scene: Scene,
+    /// Sight watches marked in commits not drawn yet: told right before
+    /// the next frame drawn is committed.
+    marks: Vec<u64>,
+}
+
+impl FrameRegion {
+    /// Only the platform knows whether a submitted buffer reached the
+    /// display. Report a miss even when there was no image to draw into.
+    pub(crate) fn present<T>(self, draw: impl FnOnce(Option<Vec<Bounds<ScaledPixels>>>) -> Option<T>, missed: impl FnOnce()) -> Option<T> {
+        let shown = match self {
+            Self::None => None,
+            Self::All => draw(None),
+            Self::Part(part) => draw(Some(part)),
+        };
+        if shown.is_none() {
+            missed();
+        }
+        shown
+    }
 }
 
 /// A part of the window is to be drawn again.
@@ -388,7 +426,7 @@ pub(crate) struct Stage {
     window: RefCell<Option<Box<dyn PlatformWindow>>>,
     link: WindowLink,
     showing: RefCell<Showing>,
-    waker: RefCell<Option<Rc<dyn Fn()>>>,
+    waker: RefCell<Option<Rc<dyn Fn(bool)>>>,
     /// Pointer motion not yet taken by the looper: the latest stands for
     /// all of it.
     motion: RefCell<Latest<(PlatformInput, u64, bool)>>,
@@ -470,6 +508,7 @@ impl Stage {
                 commit: None,
                 scrollers: FxHashMap::default(),
                 dirty: false,
+                missed: false,
                 work: Duration::ZERO,
                 damage: Vec::new(),
                 size,
@@ -477,6 +516,7 @@ impl Stage {
                 resized_at: Some(Instant::now()),
                 stats: FrameStats::default(),
                 scene: Scene::default(),
+                marks: Vec::new(),
             }),
             waker: RefCell::new(waker),
             motion: RefCell::new(Latest::new()),
@@ -610,10 +650,10 @@ impl Stage {
         drop(window);
     }
 
-    fn wake(&self) {
+    fn wake(&self, fresh_damage: bool) {
         let waker = self.waker.borrow().clone();
         if let Some(waker) = waker {
-            waker();
+            waker(fresh_damage);
         }
     }
 
@@ -645,8 +685,11 @@ impl Stage {
             // (Not the last of it yet: the looper says again when it
             // has taken that.)
             self.pace.holding.store(true, Ordering::SeqCst);
-        } else if self.showing.borrow().dirty {
-            self.wake();
+        } else {
+            let showing = self.showing.borrow();
+            if showing.dirty || showing.missed {
+                self.wake(false);
+            }
         }
     }
 
@@ -760,17 +803,30 @@ impl Stage {
                             window.hold_wheel();
                         }
                     }
-                    self.break_motion();
-                    let number = self.input_sent();
-                    self.link.send(WindowEvent::Input(PlatformInput::ScrollWheel(event), number, command));
+                    self.send_input(PlatformInput::ScrollWheel(event), command);
                 }
             }
-            other => {
-                self.break_motion();
-                let number = self.input_sent();
-                self.link.send(WindowEvent::Input(other, number, command));
-            }
+            other => self.send_input(other, command),
         }
+    }
+
+    fn send_input(&self, input: PlatformInput, command: bool) {
+        use crate::FileDropEvent;
+        self.break_motion();
+        let number = self.input_sent();
+        // Hover and drag previews follow whatever moves under the pointer.
+        // An action belongs to what was there when it arrived.
+        if matches!(
+            input,
+            PlatformInput::MouseDown(_)
+                | PlatformInput::MouseUp(_)
+                | PlatformInput::ScrollWheel(_)
+                | PlatformInput::Pinch(_)
+                | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
+        ) {
+            self.pace.targeted.store(number, Ordering::Release);
+        }
+        self.link.send(WindowEvent::Input(input, number, command));
     }
 
     /// Scrolls what's under the pointer, if something there scrolls;
@@ -842,7 +898,7 @@ impl Stage {
         if let Some(rect) = moved {
             add_damage(&mut showing.dirty, &mut showing.damage, rect);
             self.report(&showing.scrollers);
-            self.wake();
+            self.wake(true);
         }
         whose
     }
@@ -856,12 +912,12 @@ impl Stage {
 
     /// Tells the looper how app_server holds the window, if that
     /// changed. (Before a new size: what's laid out for it knows.)
-    fn tell_state(&self) {
+    pub(crate) fn tell_state(&self) {
         // (Not while something has the window: told with what comes
         // next.)
         let Ok(window) = self.window.try_borrow() else { return };
         let Some(window) = window.as_ref() else { return };
-        let state = WindowState { maximized: window.is_maximized(), fullscreen: window.is_fullscreen(), tiling: window.tiling() };
+        let state = WindowState { maximized: window.is_maximized(), fullscreen: window.is_fullscreen(), tiling: window.tiling(), hidden: window.is_suspended() };
         if self.state.replace(state) != state {
             self.link.send(WindowEvent::State(state));
         }
@@ -894,6 +950,7 @@ impl Stage {
             *self.externals.borrow_mut() = commit.externals.clone();
         }
         self.answered.set(self.answered.get().max(commit.answered));
+        let fresh_damage;
         {
             let mut showing = self.showing.borrow_mut();
             let showing = &mut *showing;
@@ -946,6 +1003,21 @@ impl Stage {
                     showing.damage.clear();
                 }
             }
+            // Sight watches marked: the next frame drawn is theirs (a
+            // commit drawn over before its frame hands its marks on), and
+            // there is one though nothing in it changed: a device pixel
+            // drawn again, the same.
+            if !commit.marks.is_empty() {
+                for watch in &commit.marks {
+                    if !showing.marks.contains(watch) {
+                        showing.marks.push(*watch);
+                    }
+                }
+                let pixel = Bounds { origin: point(ScaledPixels(0.0), ScaledPixels(0.0)), size: size(ScaledPixels(1.0), ScaledPixels(1.0)) };
+                if !showing.dirty {
+                    add_damage(&mut showing.dirty, &mut showing.damage, pixel);
+                }
+            }
             if commit.size == showing.size && commit.scale == showing.scale {
                 showing.resized_at = None;
             }
@@ -954,6 +1026,7 @@ impl Stage {
             if showing.commit.as_ref().is_none_or(|before| !Arc::ptr_eq(&before.motion, &commit.motion) || before.layers.len() != commit.layers.len()) {
                 *self.inside.borrow_mut() = None;
             }
+            fresh_damage = showing.dirty || told;
             showing.work += commit.work;
             showing.commit = Some(commit);
         }
@@ -963,7 +1036,17 @@ impl Stage {
         if !self.answering() {
             self.pace.holding.store(false, Ordering::SeqCst);
         }
-        self.wake();
+        self.wake(fresh_damage);
+    }
+
+    /// Asks whether the window has been seen since sight watch `watch`
+    /// was shown (`WindowCx::check_sight`). `marked`: the looper holds a
+    /// mark for it not yet committed. A mark not yet sent (the looper's,
+    /// or one waiting here for its frame) means nothing was shown since:
+    /// the window answers at once, not seen.
+    pub(crate) fn check_sight(&self, watch: u64, serial: u32, marked: bool) {
+        let marked = marked || self.showing.borrow().marks.contains(&watch);
+        self.with_window(|window| window.check_sight(watch, serial, marked));
     }
 
     /// An offscreen window's frame, drawn now whole from what was last
@@ -978,12 +1061,14 @@ impl Stage {
     }
 
     /// For a screenshot requested by a test, submit any drawing the window still owes.
-    pub(crate) fn picture_ready(&self) -> bool {
+    pub(crate) fn picture_ready(&self, answered: u64) -> bool {
         let showing = self.showing.borrow();
-        if showing.commit.is_none() || showing.resized_at.is_some() || self.answering() {
+        // A move that changed nothing may never have produced a commit.
+        // Use the window's answer to this query. A later input needs a new one.
+        if showing.commit.is_none() || showing.resized_at.is_some() || answered != self.sent.get() {
             return false;
         }
-        let needs_draw = showing.dirty;
+        let needs_draw = showing.dirty || showing.missed;
         drop(showing);
         !needs_draw || self.draw_frame(RequestFrameOptions { force_render: false, started: false })
     }
@@ -1100,7 +1185,7 @@ impl Stage {
         }
         // The looper's answer to input just sent is on its way: what
         // there is to draw is drawn with it ([`INPUT_HOLD`]).
-        if showing.dirty && !options.force_render && showing.resized_at.is_none() && self.answering() {
+        if (showing.dirty || showing.missed) && !options.force_render && showing.resized_at.is_none() && self.answering() {
             let waited = self.input_at.get().elapsed();
             if waited < INPUT_HOLD {
                 // (Drawn when the hold is over whether or not the looper
@@ -1119,7 +1204,7 @@ impl Stage {
             self.answered.set(self.sent.get());
             self.pace.holding.store(false, Ordering::SeqCst);
         }
-        if !showing.dirty {
+        if !showing.dirty && !showing.missed {
             // (Commits that changed nothing to draw made no frame: the
             // next one that does doesn't take their work for its own.)
             showing.work = Duration::ZERO;
@@ -1145,23 +1230,37 @@ impl Stage {
         // image keeps what it last held, so most frames draw a small
         // part of the window, or a few apart (a line typed in and the
         // status line under it), and tell app_server only those.
-        let changed = (!showing.damage.is_empty()).then(|| std::mem::take(&mut showing.damage));
+        // The last attempt may have drawn into an image we never showed.
+        // Keep its whole repaint separate from damage that can wake it.
+        let changed = (!showing.missed && !showing.damage.is_empty()).then(|| std::mem::take(&mut showing.damage));
         let work = std::mem::take(&mut showing.work);
         {
             let window = self.window.borrow();
             let Some(window) = window.as_ref() else { return false };
-            let part = match window.begin_frame(changed.as_deref()) {
-                FrameRegion::None => return false,
-                FrameRegion::All => None,
-                FrameRegion::Part(part) => Some(part),
-            };
-            let begun = started.elapsed();
+            let region = window.begin_frame(changed.as_deref());
             let scene = &mut showing.scene;
-            scene.clear();
-            assemble(commit, &showing.scrollers, scene, part.as_deref());
-            scene.finish();
-            let assembled = started.elapsed();
-            window.draw(scene);
+            let Some((part, begun, assembled)) = region.present(
+                |part| {
+                    let begun = started.elapsed();
+                    scene.clear();
+                    assemble(commit, &showing.scrollers, scene, part.as_deref());
+                    scene.finish();
+                    let assembled = started.elapsed();
+                    // The sight watches marked for what this frame shows: told
+                    // now, as its commit (the present, in `draw`) is the next
+                    // with a buffer that the protocol's mark is for.
+                    for watch in showing.marks.drain(..) {
+                        window.mark_sight(watch);
+                    }
+                    window.draw(scene).then_some((part, begun, assembled))
+                },
+                || window.missed_frame(),
+            ) else {
+                showing.missed = true;
+                showing.dirty = false;
+                showing.damage.clear();
+                return false;
+            };
             let drawn = started.elapsed();
             window.completed_frame();
             if crate::stats::frame_phases() {
@@ -1213,6 +1312,7 @@ impl Stage {
             }
         }
         showing.dirty = false;
+        showing.missed = false;
         showing.damage.clear();
         let whole = work + started.elapsed();
         // Where each scroller showed its content in this frame, and where
@@ -1240,10 +1340,7 @@ impl Stage {
         }
         if springing {
             // (An end springing back: the next frame moves it on.)
-            let waker = self.waker.borrow().clone();
-            if let Some(waker) = waker {
-                waker();
-            }
+            self.wake(true);
         }
         true
     }
@@ -1476,6 +1573,7 @@ mod tests {
             externals: Vec::new(),
             noted: Vec::new(),
             answered: 0,
+            marks: Vec::new(),
         }
     }
 

@@ -93,6 +93,7 @@ struct Saved {
     chosen: Chosen,
 }
 
+#[derive(Default)]
 struct Doctor {
     report: Option<Report>,
     scanning: bool,
@@ -657,7 +658,11 @@ impl Doctor {
         };
         let kinds: Vec<(Severity, usize)> = [Severity::Critical, Severity::Problem, Severity::Advice, Severity::Suggestion].into_iter().map(|s| (s, r.count(s))).filter(|(_, n)| *n > 0).collect();
         let parts: Vec<String> = kinds.iter().map(|&(s, n)| counted(n, s, kinds.len() == 1)).collect();
-        let title = if parts.is_empty() { olo_kit::tr!("Nothing to fix.").to_owned() } else { format!("{}.", and_list(&parts)) };
+        let title = match parts.as_slice() {
+            [] => olo_kit::tr!("Nothing to fix.").to_owned(),
+            [one] => olo_kit::words::fill(olo_kit::words::tr_keyed("Doctor summary: {}.", "{}."), &[one]),
+            [rest @ .., last] => olo_kit::tr!("{} and {}.", rest.join(&checks::Join::Names.separator(true)), last),
+        };
         let detail = if !self.queued.is_empty() && !self.helper_ready {
             olo_kit::tr!("Waiting for the administrator’s password…").to_owned()
         } else if self.busy() {
@@ -716,7 +721,7 @@ impl Doctor {
             // waits behind another; how long it has been at it.)
             Some(Outcome::Fixing) => Some(StringView::new(said).wrap(true).color(going)),
             Some(Outcome::Fixed) => Some(StringView::new(done).color(style::c(p.hue_text(olo_theme::Hue::Green)))),
-            Some(Outcome::Failed(e)) => Some(StringView::new(curled(e)).wrap(true).color(style::c(p.failure))),
+            Some(Outcome::Failed(e)) => Some(StringView::new(failure(e)).wrap(true).color(style::c(p.failure))),
             None => None,
         };
         // Checked to be done with the others (the button under the list),
@@ -773,7 +778,7 @@ impl Doctor {
         }
         if let Some(fix) = &f.fix {
             let id = f.id.clone();
-            let label = if matches!(outcome, Some(Outcome::Failed(_))) { "Try Again".to_owned() } else { curled(&fix.label) };
+            let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
             buttons = buttons.child(
                 Button::new(label)
                     .id(format!("fix-{}", f.id))
@@ -784,7 +789,11 @@ impl Doctor {
         // (Its paragraphs, a blank line between them in the text, set
         // half a line apart: a whole empty line was as much as the room
         // over the buttons, and the card fell into equal blocks.)
-        let detail = div().flex().flex_col().gap(px(m::TIGHT)).children(f.detail.split("\n\n").map(|paragraph| StringView::new(curled(paragraph)).wrap(true).color(ink.text)));
+        let shown = self.report.as_ref().and_then(|r| r.shown_detail(&f.id));
+        let detail = div().flex().flex_col().gap(px(m::TIGHT)).children(shown.as_deref().unwrap_or(&f.detail).split("\n\n").map(|paragraph| {
+            let text = if shown.is_some() { paragraph.to_owned() } else { curled(paragraph) };
+            StringView::new(text).wrap(true).color(ink.text)
+        }));
         if inline {
             // (The title's first line on the buttons' middle, as a row of
             // controls reads.)
@@ -798,8 +807,20 @@ impl Doctor {
     }
 }
 
-/// A card (a finding, or a group of lines), on the list's gutter; named
-/// for agents by `name` (a finding's title).
+fn button_label(f: &Finding, fix: &Fix) -> String {
+    // A single verb before a name is too short for of_said to recognise.
+    if let Some(program) = f.id.strip_prefix("remapper:")
+        && fix.label.strip_prefix("Stop ") == Some(program)
+    {
+        return olo_kit::tr!("Stop {}", program);
+    }
+    curled(&fix.label)
+}
+
+fn failure(text: &str) -> String {
+    crate::fix::package_refusal(text).unwrap_or_else(|| curled(text))
+}
+
 /// Words as the window shows them: an apostrophe between two letters
 /// curled (Olo’s, isn’t), and one closing a plural’s (readers’), as on the
 /// rest of the desktop. Only what the window draws: the checks' words
@@ -808,12 +829,14 @@ impl Doctor {
 /// scripts). (Straight, Doctor's were the only ones left: Opus's review,
 /// 2026-11-28.)
 pub(crate) fn curled(text: &str) -> String {
-    // (Never a word of the catalogs: its translation is found by its
-    // English as it is.)
-    static KEYS: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
-    if !text.contains('\'') || KEYS.get_or_init(|| olo_kit::words::english().iter().copied().collect()).contains(text) {
-        return olo_kit::words::of_said(text);
+    let said = olo_kit::words::of_said(text);
+    if said != text || !text.contains('\'') {
+        return said;
     }
+    olo_kit::words::of_said(&apostrophes(text))
+}
+
+pub(crate) fn apostrophes(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut word_start = 0;
     let mut out = String::with_capacity(text.len() + 8);
@@ -828,9 +851,10 @@ pub(crate) fn curled(text: &str) -> String {
         let plural = before == Some('s') && after.is_none_or(|a| a.is_whitespace() || ",.;:)".contains(a)) && chars[word_start] != '\'';
         out.push(if c == '\'' && (between || plural) { '’' } else { c });
     }
-    olo_kit::words::of_said(&out)
+    out
 }
 
+/// The list gives each card a gutter. Agents read the finding’s title as the card’s name.
 fn card(name: Option<String>) -> Element {
     let paper = canvas(move |g, b| {
         style::card(g, b, &theme::palette(), false, false);
@@ -1006,8 +1030,8 @@ impl View for Doctor {
                         let outcome = self.outcomes.get(&u.id);
                         let id = u.id.clone();
                         let label = match outcome {
-                            Some(Outcome::Fixing) => "Undoing…".to_owned(),
-                            Some(Outcome::Failed(_)) => "Try Again".to_owned(),
+                            Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
+                            Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
                             _ => curled(&u.fix.label),
                         };
                         let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&u.title)).wrap(true).color(ink.text));
@@ -1021,7 +1045,7 @@ impl View for Doctor {
                                 .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx))),
                         );
                         if let Some(Outcome::Failed(e)) = outcome {
-                            side = side.child(StringView::new(curled(e)).color(style::c(p.failure)));
+                            side = side.child(StringView::new(failure(e)).color(style::c(p.failure)));
                         }
                         lines = lines.child(row(mark(fine_ink), text, Some(side)));
                     }
@@ -1042,15 +1066,15 @@ impl View for Doctor {
                         // (Its detail a step under it: a pair, not one block.)
                         let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&f.title)).wrap(true).color(ink.text));
                         if !f.detail.is_empty() {
-                            text = text.child(StringView::new(curled(&f.detail)).wrap(true).color(ink.dim));
+                            text = text.child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.detail))).wrap(true).color(ink.dim));
                         }
                         // What's applied can be undone.
                         let side = r.undo.iter().find(|u| u.title == f.title).map(|u| {
                             let outcome = self.outcomes.get(&u.id);
                             let id = u.id.clone();
                             let label = match outcome {
-                                Some(Outcome::Fixing) => "Undoing…".to_owned(),
-                                Some(Outcome::Failed(_)) => "Try Again".to_owned(),
+                                Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
+                                Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
                                 _ => curled(&u.fix.label),
                             };
                             let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
@@ -1060,7 +1084,7 @@ impl View for Doctor {
                                     .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx))),
                             );
                             if let Some(Outcome::Failed(e)) = outcome {
-                                side = side.child(StringView::new(curled(e)).color(style::c(p.failure)));
+                                side = side.child(StringView::new(failure(e)).color(style::c(p.failure)));
                             }
                             side
                         });
@@ -1085,9 +1109,9 @@ impl View for Doctor {
                         let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&f.title)).wrap(true).color(ink.dim));
                         match outcome {
                             Some(Outcome::Fixing) => {
-                                text = text.child(StringView::new(self.progress.get(&f.id).cloned().unwrap_or_else(|| words(Some(f.severity)).0.to_owned())).wrap(true).color(ink.dim))
+                                text = text.child(StringView::new(self.progress.get(&f.id).cloned().unwrap_or_else(|| olo_kit::words::tr(words(Some(f.severity)).0).to_owned())).wrap(true).color(ink.dim))
                             }
-                            Some(Outcome::Failed(e)) => text = text.child(StringView::new(curled(e)).wrap(true).color(style::c(p.failure))),
+                            Some(Outcome::Failed(e)) => text = text.child(StringView::new(failure(e)).wrap(true).color(style::c(p.failure))),
                             _ => {}
                         }
                         // (Back among the rest with a link, as Ignore set
@@ -1103,7 +1127,7 @@ impl View for Doctor {
                         );
                         let side = f.fix.as_ref().map(|fix| {
                             let id = f.id.clone();
-                            let label = if matches!(outcome, Some(Outcome::Failed(_))) { "Try Again".to_owned() } else { curled(&fix.label) };
+                            let label = if matches!(outcome, Some(Outcome::Failed(_))) { olo_kit::words::tr("Try Again").to_owned() } else { button_label(f, fix) };
                             Button::new(label)
                                 .id(format!("fix-{}", f.id))
                                 .enabled(outcome != Some(&Outcome::Fixing))
@@ -1148,6 +1172,15 @@ fn keep_applied(id: &str, fix: Option<(Option<String>, Fix)>, ran: &helper::Ran,
     Some(crate::applied::add(crate::applied::Applied { id: id.to_owned(), title, label: fix.label, at, root: fix.root, undo: ran.undo.clone(), kept: ran.kept.clone() }))
 }
 
+#[cfg(test)]
+pub(crate) fn shown(report: &Report, language: &str) -> String {
+    let mut lint = olo_kit::lint::Lint::new();
+    olo_kit::words::set(language);
+    let report = report.clone();
+    let (_, nodes) = lint.trees(&WindowOptions::new(TITLE, 850.0, 1400.0), move |_| Doctor { report: Some(report.clone()), ..Doctor::default() }).remove(0);
+    nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>().join("\n")
+}
+
 /// The program.
 pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1186,29 +1219,8 @@ pub fn run() {
         instance::listen(APP_ID, olo_kit::proxy());
         let saved: Saved = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let window = olo_kit::open_window(WindowOptions::new(TITLE, 600.0, 580.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size(TITLE), move |cx| {
-            let mut doctor = Doctor {
-                report: None,
-                scanning: false,
-                rescan: false,
-                following: 0,
-                outcomes: BTreeMap::new(),
-                fixed: saved.fixed,
-                show_fine: saved.show_fine,
-                show_fixed: saved.show_fixed.unwrap_or(true),
-                show_ignored: saved.show_ignored,
-                helper: None,
-                helper_ready: false,
-                queued: Vec::new(),
-                running: BTreeMap::new(),
-                progress: BTreeMap::new(),
-                began: BTreeMap::new(),
-                ticking: false,
-                next_run: 0,
-                scroll: ScrollHandle::new(),
-                chosen: saved.chosen,
-                notes: None,
-                wizard: None,
-            };
+            let mut doctor =
+                Doctor { fixed: saved.fixed, show_fine: saved.show_fine, show_fixed: saved.show_fixed.unwrap_or(true), show_ignored: saved.show_ignored, chosen: saved.chosen, ..Doctor::default() };
             doctor.scan(cx);
             doctor
         });
@@ -1412,12 +1424,8 @@ mod tests {
     /// The summary counts each kind; a critical one alone says what it is.
     #[test]
     fn the_summary_counts_each_kind() {
-        let summary = |findings: Vec<Finding>| {
-            let r = Report { findings, ..Report::default() };
-            let kinds: Vec<(Severity, usize)> = [Severity::Critical, Severity::Problem, Severity::Advice, Severity::Suggestion].into_iter().map(|s| (s, r.count(s))).filter(|(_, n)| *n > 0).collect();
-            and_list(&kinds.iter().map(|&(s, n)| counted(n, s, kinds.len() == 1)).collect::<Vec<_>>())
-        };
-        assert_eq!(summary(vec![finding("a", Severity::Critical)]), "1 critical problem");
+        let summary = |findings: Vec<Finding>| Doctor { report: Some(Report { findings, ..Report::default() }), ..Doctor::default() }.summary().0;
+        assert_eq!(summary(vec![finding("a", Severity::Critical)]), "1 critical problem.");
         assert_eq!(
             summary(vec![
                 finding("a", Severity::Critical),
@@ -1427,10 +1435,10 @@ mod tests {
                 finding("e", Severity::Suggestion),
                 finding("f", Severity::Suggestion)
             ]),
-            "1 critical, 2 problems, 1 recommendation and 2 suggestions"
+            "1 critical, 2 problems, 1 recommendation and 2 suggestions."
         );
-        assert_eq!(summary(vec![finding("e", Severity::Suggestion)]), "1 suggestion");
-        assert_eq!(summary(vec![]), "");
+        assert_eq!(summary(vec![finding("e", Severity::Suggestion)]), "1 suggestion.");
+        assert_eq!(summary(vec![]), "Nothing to fix.");
     }
 
     /// What's fixed (`--fix all`, checked to begin with) leaves the

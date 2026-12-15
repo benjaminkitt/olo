@@ -12,8 +12,11 @@
 //! Safety rules enforced by every test here:
 //! - Never writes to the real `~/.claude`, `~/.codex`, or `~/.gemini`.
 //! - Only symlinks the single auth file read-only into an isolated scratch
-//!   folder under `/var/tmp` (removed on `Drop`).
+//!   folder on disk (removed on `Drop`).
 //! - Never reads, copies, or prints credentials or raw CLI output/banners.
+
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 use std::{
     fs,
@@ -33,31 +36,6 @@ use olo_agent_context::{END_MARKER, Env, Harness, Outcome, Status, install, remo
 /// was up, once in three runs.)
 const QUESTION: &str = "What is the code word? Answer with the word alone. If you were told of no code word, answer NONE.";
 const TIMEOUT: Duration = Duration::from_secs(150);
-
-struct Scratch {
-    dir: PathBuf,
-}
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = PathBuf::from(format!("/var/tmp/olo-agent-context-live-{tag}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self { dir }
-    }
-
-    fn path(&self) -> &Path {
-        &self.dir
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
 
 fn should_run(harness: Harness) -> bool {
     let Ok(val) = std::env::var("OLO_AGENT_CONTEXT_LIVE") else {
@@ -174,7 +152,7 @@ fn live_claude() {
     let real_cred = real_home().join(".claude/.credentials.json");
     assert!(real_cred.is_file(), "Claude Code is not signed in (no .credentials.json)");
 
-    let sb = Scratch::new("claude");
+    let sb = crate::test_dir::new("olo-context-claude-");
     let work = sb.path().join("work");
     let home = sb.path().join("home");
     let cfg = sb.path().join("claude-cfg");
@@ -227,7 +205,7 @@ fn live_codex() {
     let real_auth = real_home().join(".codex/auth.json");
     assert!(real_auth.is_file(), "Codex is not signed in (no auth.json)");
 
-    let sb = Scratch::new("codex");
+    let sb = crate::test_dir::new("olo-context-codex-");
     let work = sb.path().join("work");
     let home = sb.path().join("home");
     let cfg = sb.path().join("codex-home");
@@ -279,7 +257,7 @@ fn live_agy() {
     let real_tok = real_home().join(".gemini/antigravity-cli/antigravity-oauth-token");
     assert!(real_tok.is_file(), "Antigravity is not signed in (no antigravity-oauth-token)");
 
-    let sb = Scratch::new("agy");
+    let sb = crate::test_dir::new("olo-context-agy-");
     let work = sb.path().join("work");
     let home = sb.path().join("home");
     let cli_dir = home.join(".gemini/antigravity-cli");

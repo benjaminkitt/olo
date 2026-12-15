@@ -151,6 +151,10 @@ pub struct Groups {
 }
 
 impl Groups {
+    pub(super) fn stacks(&self) -> impl Iterator<Item = &[WindowElement]> {
+        self.list.iter().map(|(_, group)| group.as_slice())
+    }
+
     /// `w` was put somewhere on purpose (`Request::Place`): it leads its
     /// group from now, drawn at the group's size yet or not, and the
     /// others follow it there.
@@ -197,29 +201,17 @@ pub fn set_tab_order(windows: &[WindowElement]) {
     }
 }
 
-/// Each tab's offset and width along a top `frame_w` wide, for tabs
-/// wanting `wanted` widths: as wanted if they all fit, else all alike,
-/// the last taking what is left over.
+/// Each tab gets the widest requested width if it fits. Otherwise
+/// share the frame evenly, giving spare points to the leftmost tabs.
 pub fn tab_bar(wanted: &[i32], frame_w: i32) -> Vec<(i32, i32)> {
-    let n = wanted.len() as i32;
-    if n == 0 {
+    let Some(&widest) = wanted.iter().max() else {
         return Vec::new();
-    }
-    let widths: Vec<i32> = if wanted.iter().sum::<i32>() <= frame_w {
-        wanted.to_vec()
-    } else {
-        let each = (frame_w / n).max(1);
-        (0..n).map(|i| if i == n - 1 { (frame_w - each * (n - 1)).max(1) } else { each }).collect()
     };
-    let mut x = 0;
-    widths
-        .into_iter()
-        .map(|w| {
-            let at = x;
-            x += w;
-            (at, w)
-        })
-        .collect()
+    let n = wanted.len() as i32;
+    let room = frame_w.max(n);
+    let each = widest.min(room / n);
+    let extra = if each < widest { room % n } else { 0 };
+    (0..n).map(|i| (i * each + i.min(extra), each + i32::from(i < extra))).collect()
 }
 
 /// Where a tab `width` wide (its own wanted width: `wanted[index]` once
@@ -259,6 +251,12 @@ pub fn mark_behind(space: &Space<WindowElement>) -> Vec<WindowElement> {
         let mut d = w.decoration();
         let behind = match d.group {
             _ if d.docked => false,
+            Some(g) if d.bundle.as_ref().is_some_and(|s| s.panel) => {
+                d.fronting = None;
+                fronts.push(g);
+                false
+            }
+            Some(_) if d.bundle.as_ref().is_some_and(|s| s.hidden) => true,
             Some(g) if fronts.contains(&g) => {
                 d.fronting = None;
                 true
@@ -546,9 +544,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// 2026-11-06: "in focus mode an ungrouped window for the same app
     /// should get its own focus without the other window tabs").
     pub fn group_key(&self, w: &WindowElement) -> Option<GroupKey> {
+        self.group_key_in(w, || self.in_focus_mode(w))
+    }
+
+    pub(super) fn group_key_in(&self, w: &WindowElement, focus: impl FnOnce() -> bool) -> Option<GroupKey> {
         let grouping = w.meta().grouping.borrow().clone();
         match grouping {
-            Grouping::Auto if self.in_focus_mode(w) && !w.app_id().is_empty() => Some(GroupKey::App(w.app_id())),
+            Grouping::Auto if focus() && !w.app_id().is_empty() => Some(GroupKey::App(w.app_id())),
             Grouping::Auto => {
                 let app = w.app_id();
                 self.groups_app(&app).then_some(GroupKey::App(app))
@@ -584,7 +586,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// it, its group and the window it was put with (by window id) is on,
     /// the same for all of them, so a group's windows aren't split by
     /// their sizes' few points (Terminal's grid).
-    fn group_display(&self, w: &WindowElement) -> String {
+    pub(super) fn group_display(&self, w: &WindowElement) -> String {
         let under = |o: &WindowElement| self.heading_frame(o).and_then(|f| self.space.output_under((f.loc + f.size.downscale(2).to_point()).to_f64()).next().cloned());
         if let Some(o) = under(w) {
             return o.name();
@@ -834,6 +836,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (Compared in place, nothing made: this is each tick's.)
         let same = list.len() == before.list.len() && list.iter().all(|(k, g)| before.list.iter().any(|(bk, bg)| bk == k && bg.len() == g.len() && g.iter().all(|w| bg.contains(w))));
         if !same {
+            self.bundles.changed();
             self.auto.changed();
         }
         self.groups = Groups { seen, seen_on, list, away, known: all, numbers, joining, settling, leads: None };
@@ -918,9 +921,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// others around the place it would go, it in that place
     /// (`tabdrag`).
     pub(super) fn lay_tabs(&mut self, g: &[WindowElement], frame: Rectangle<i32, Logical>) {
+        // attach_tabs lays out the whole strip, including the bundle.
+        if g.iter().any(WindowElement::has_bundle) {
+            return;
+        }
         let tabs = in_tab_order(g);
         let wanted = |w: &WindowElement| {
-            let title = w.title();
+            let title = w.window_label();
             w.decoration().wanted_tab_width(&title)
         };
         let (slots, held) = self.drag_slots(&tabs, frame);
@@ -1009,6 +1016,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         {
             let mut d = w.decoration();
+            // A detached member takes its own keyboard focus immediately.
+            d.bundle = None;
             d.tab_width = None;
             d.tab_offset = 0;
         }
@@ -1124,20 +1133,23 @@ mod tests {
 
     #[test]
     fn tabs_side_by_side_or_shared_alike() {
-        assert_eq!(tab_bar(&[100, 120, 90], 500), [(0, 100), (100, 120), (220, 90)]);
-        // Too many to fit: the same width each, the last taking the rest.
-        assert_eq!(tab_bar(&[300, 300, 300], 500), [(0, 166), (166, 166), (332, 168)]);
+        // Room for them all: as wide as the widest, each.
+        assert_eq!(tab_bar(&[100, 120, 90], 500), [(0, 120), (120, 120), (240, 120)]);
+        // One point short of three full tabs, none exceeds the cap.
+        assert_eq!(tab_bar(&[240, 90, 120], 719), [(0, 240), (240, 240), (480, 239)]);
+        assert_eq!(tab_bar(&[240, 90, 120], 500), [(0, 167), (167, 167), (334, 166)]);
         assert!(tab_bar(&[], 500).is_empty());
     }
 
     #[test]
     fn a_held_tab_goes_where_its_middle_is() {
         let others = [100, 100, 100];
-        // Over the start, the middle, the end of a top with room.
-        assert_eq!(tab_place(&others, 80, 600, 10.0, None), (0, (0, 80)));
+        // Over the start, the middle, the end of a top with room (each
+        // slot as wide as the widest tab).
+        assert_eq!(tab_place(&others, 80, 600, 10.0, None), (0, (0, 100)));
         assert_eq!(tab_place(&others, 80, 600, 150.0, None).0, 1);
-        assert_eq!(tab_place(&others, 80, 600, 239.0, None), (2, (200, 80)));
-        assert_eq!(tab_place(&others, 80, 600, 1000.0, None), (3, (300, 80)));
+        assert_eq!(tab_place(&others, 80, 600, 249.0, None), (2, (200, 100)));
+        assert_eq!(tab_place(&others, 80, 600, 1000.0, None), (3, (300, 100)));
         // Far to the left of everything: first.
         assert_eq!(tab_place(&others, 80, 600, -500.0, None).0, 0);
         // Into a group that has to share its top: slots alike.

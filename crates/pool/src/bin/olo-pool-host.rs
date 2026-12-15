@@ -27,9 +27,17 @@ use std::io::Read as _;
 
 use olo_token_pool::{clients, codex_daemon, gateway, host, intercept, model::Provider};
 
+use olo_token_pool::replacement::ACCOUNT_HOST;
+
+#[used]
+#[unsafe(link_section = ".olo.accounts")]
+static ACCOUNTS: [u8; ACCOUNT_HOST.len()] = *ACCOUNT_HOST;
+
 fn main() -> std::process::ExitCode {
+    std::hint::black_box(&ACCOUNTS);
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("--account-pool-revision") => olo_token_pool::replacement::report_accounts(ACCOUNT_HOST),
         Some("--version") => {
             println!("olo-pool-host {}", host::VERSION);
             std::process::ExitCode::SUCCESS
@@ -52,7 +60,12 @@ fn main() -> std::process::ExitCode {
             match host::ask_here(&line) {
                 Ok(said) => {
                     print!("{said}");
-                    std::process::ExitCode::SUCCESS
+                    // Status and View can report a problem with the pool
+                    // in an otherwise complete answer.
+                    match serde_json::from_str::<serde_json::Value>(&said) {
+                        Ok(reply) if reply["error"].is_null() || reply["accounts"].is_array() => std::process::ExitCode::SUCCESS,
+                        _ => std::process::ExitCode::FAILURE,
+                    }
                 }
                 Err(why) => {
                     eprintln!("olo-pool-host: {why}");
@@ -86,6 +99,7 @@ fn main() -> std::process::ExitCode {
         }
         Some("service") => service(args.get(1).map(String::as_str).unwrap_or("status")),
         Some("put-back") => {
+            olo_token_pool::ownership::start();
             let mut ok = true;
             for p in Provider::SERVED {
                 if let Err(e) = clients::put_back(p) {
@@ -103,10 +117,17 @@ fn main() -> std::process::ExitCode {
         // (As the pool is removed from the host: what it kept there,
         // its sealed accounts and their key among it.)
         Some("forget") => {
+            olo_token_pool::ownership::start();
+            if let Some(status) = olo_token_pool::ownership::status() {
+                let programs = status.held.keys().map(|p| p.client()).collect::<Vec<_>>().join(", ");
+                eprintln!("{}", status.problem.unwrap_or_else(|| olo_token_pool::ownership::Hold::Managed.message(&programs)));
+                return std::process::ExitCode::FAILURE;
+            }
             let config = olo_xdg::config_dir();
             for name in [
                 "pool.vault",
                 olo_token_pool::store::LATER,
+                olo_token_pool::store::OWNERS,
                 "pool.key",
                 "pool.lock",
                 "pool-ca.pem",
@@ -156,13 +177,30 @@ fn service(what: &str) -> std::process::ExitCode {
     let did = match what {
         "status" => Some((true, String::new())),
         "start" => systemctl(&["start", UNIT]),
-        // (Asked to stop itself first, so what it has to write is written;
-        // then the unit, so systemd doesn't start it again.)
-        "stop" => {
-            let _ = host::ask_here("{\"do\":\"stop\"}");
-            systemctl(&["stop", UNIT])
-        }
-        "restart" => systemctl(&["restart", UNIT]),
+        // A host that answers can refuse Stop if the save failed.
+        // With no answer the unit may still be starting or restarting.
+        "stop" => match host::ask_here(r#"{"do":"stop"}"#) {
+            Err(_) => systemctl(&["stop", UNIT]),
+            Ok(said) => match serde_json::from_str::<serde_json::Value>(&said) {
+                Ok(reply) if reply["stopping"] == true && reply["error"].is_null() => systemctl(&["stop", UNIT]),
+                Ok(reply) => Some((false, reply["error"].as_str().unwrap_or("The Token Pool did not confirm that it stopped.").to_owned())),
+                Err(why) => Some((false, why.to_string())),
+            },
+        },
+        // A first change cannot start between reading the markers and
+        // restarting the unit. With a marker, let the running owner
+        // check its successor before giving up the listeners.
+        "restart" => match olo_token_pool::replacement::lock() {
+            Err(e) => Some((false, e.to_string())),
+            Ok(_lock) if !olo_token_pool::replacement::required() => systemctl(&["restart", UNIT]),
+            Ok(_lock) => {
+                let said = host::ask_here(r#"{"do":"restart"}"#);
+                Some(match said.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).map_err(|e| e.to_string())) {
+                    Ok(reply) => (reply["upgrading"] == true, reply["error"].as_str().unwrap_or_default().to_owned()),
+                    Err(e) => (false, e),
+                })
+            }
+        },
         _ => {
             eprintln!("olo-pool-host service status | start | stop | restart");
             return std::process::ExitCode::from(2);
@@ -317,6 +355,7 @@ fn keep() -> std::process::ExitCode {
 }
 
 fn serve() -> std::process::ExitCode {
+    olo_token_pool::ownership::start();
     // (Ended by a signal, what is kept is written first: the vault is
     // saved a batch at a time. Blocked here, before any thread starts,
     // and waited for on the main one.)
@@ -360,21 +399,8 @@ fn serve() -> std::process::ExitCode {
     // Wait for CA + TLS proxy initialization before pointing clients.
     let ready = shared.wait_proxy_ready(std::time::Duration::from_secs(10));
     let proxy = intercept::port();
-    let point_clients = |ready: &gateway::ProxyReady| {
-        if ready.proxy_ok {
-            for p in Provider::SERVED {
-                if !clients::pointed(p, proxy)
-                    && let Err(e) = clients::set(p, true, proxy)
-                {
-                    eprintln!("olo-pool-host: {e}");
-                }
-            }
-        } else if let Some(why) = &ready.error {
-            eprintln!("olo-pool-host: proxy not ready; skipping client configuration: {why}");
-        }
-    };
     if ready.finished {
-        point_clients(&ready);
+        point_clients(&ready, proxy);
     } else {
         // CA initialization is still running; finish client setup once it
         // completes rather than abandoning configuration on slow startups.
@@ -382,17 +408,7 @@ fn serve() -> std::process::ExitCode {
         let _ = std::thread::Builder::new().name("pool-host-clients".into()).spawn(move || {
             let later = s.wait_proxy_ready(std::time::Duration::from_secs(300));
             if later.finished {
-                if later.proxy_ok {
-                    for p in Provider::SERVED {
-                        if !clients::pointed(p, proxy)
-                            && let Err(e) = clients::set(p, true, proxy)
-                        {
-                            eprintln!("olo-pool-host: {e}");
-                        }
-                    }
-                } else if let Some(why) = &later.error {
-                    eprintln!("olo-pool-host: proxy not ready; skipping client configuration: {why}");
-                }
+                point_clients(&later, proxy);
             }
         });
     }
@@ -400,9 +416,168 @@ fn serve() -> std::process::ExitCode {
     let mut got: libc::c_int = 0;
     // SAFETY: waits for one of the two signals blocked above.
     unsafe { libc::sigwait(&signals, &mut got) };
-    // Flush pending writes BEFORE retiring drain (`save_once` skips writes once retired).
-    shared.flush();
-    shared.drain.retire();
+    // The user unit inherits the manager's stop timeout. Allow one
+    // upstream renewal (30 s) and a little time for the vault write.
+    let saved = shared.stop(std::time::Duration::from_secs(35));
     let _ = std::fs::remove_file(host::socket());
-    std::process::ExitCode::SUCCESS
+    match saved {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("olo-pool-host: stopping on signal {got} with unsaved accounts. {why}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn point_clients(ready: &gateway::ProxyReady, proxy: u16) {
+    if ready.proxy_ok {
+        for p in Provider::SERVED {
+            if let Err(e) = clients::point_on_start(p, proxy) {
+                eprintln!("olo-pool-host: {e}");
+            }
+        }
+    } else if let Some(why) = &ready.error {
+        eprintln!("olo-pool-host: proxy not ready; skipping client configuration: {why}");
+    }
+}
+
+#[cfg(test)]
+#[path = "../test_child.rs"]
+mod test_child;
+
+#[cfg(test)]
+#[path = "../../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[test]
+fn service_stop_reaches_the_unit_when_no_host_answers() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    if std::env::var_os("OLO_TEST_SERVICE_STOP").is_none() {
+        let home = test_dir::new("stop-");
+        let root = home.path();
+        let stub = root.join("systemctl");
+        fs::write(&stub, "#!/bin/sh\necho \"$@\" >> \"$HOME/commands\"\n").unwrap();
+        fs::set_permissions(stub, fs::Permissions::from_mode(0o700)).unwrap();
+        test_child::run(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env_clear()
+                .current_dir(root)
+                .env("OLO_TEST_SERVICE_STOP", "1")
+                .env("PATH", root)
+                .env("HOME", root)
+                .env("XDG_STATE_HOME", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("TMPDIR", root),
+        );
+        return;
+    }
+    let root = std::env::current_dir().unwrap();
+    assert_eq!(std::env::var_os("PATH").unwrap(), root);
+    assert_eq!(host::socket(), root.join("olo/pool-host.sock"));
+    assert_eq!(service("stop"), std::process::ExitCode::SUCCESS);
+    assert!(fs::read_to_string(root.join("commands")).unwrap().lines().any(|line| line == "--user stop olo-pool.service"));
+}
+
+#[test]
+#[ignore = "live: host startup with a loopback pool in a private home"]
+fn restarting_the_host_repairs_the_proxy_without_losing_a_pause() {
+    use olo_token_pool::{authority::Authority, store::Saved, upstream::Upstreams};
+    use std::{fs, sync::Arc};
+
+    // Run the host's startup code with its own client and state directories.
+    if std::env::var_os("OLO_TEST_HOST_START").is_none() {
+        let home = test_dir::new("pool-start-");
+        let root = home.path();
+        test_child::run(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--ignored")
+                .env_clear()
+                .current_dir(root)
+                .env("OLO_TEST_HOST_START", "1")
+                .env("HOME", root)
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("XDG_STATE_HOME", root.join("state"))
+                .env("XDG_RUNTIME_DIR", root.join("run"))
+                .env("CODEX_HOME", root.join("codex"))
+                .env("CLAUDE_CONFIG_DIR", root.join("claude"))
+                .env("TMPDIR", root)
+                .env("OLO_POOL_PORT", "0")
+                .env("OLO_POOL_PROXY_PORT", "0")
+                .env("OLO_POOL_NO_TUNNEL", "1"),
+        );
+        return;
+    }
+
+    let root = std::env::current_dir().unwrap();
+    assert_eq!(std::env::temp_dir(), root);
+    assert_eq!(clients::claude_dir(), root.join("claude"));
+    assert_eq!(clients::codex_dir(), root.join("codex"));
+    assert_eq!(olo_xdg::config_dir(), root.join("config/olo"));
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let start = || {
+        let pool = gateway::Shared::new(Saved::default(), None, Upstreams::fake(&format!("http://{}", upstream.local_addr().unwrap())), || {});
+        runtime.block_on(intercept::serve(pool, Arc::new(Authority::ephemeral()), 0, intercept::Who::Anyone)).unwrap().port()
+    };
+    let ready = gateway::ProxyReady { finished: true, proxy_ok: true, error: None };
+    let port = start();
+    let claude = clients::claude_dir().join("settings.json");
+    let codex = clients::codex_dir().join(".env");
+    fs::create_dir_all(clients::claude_dir()).unwrap();
+    fs::create_dir_all(clients::codex_dir()).unwrap();
+    let settings = serde_json::json!({"theme":"dark","env":{"HTTPS_PROXY":"http://sam.invalid:80"}});
+    let dotenv = "OTHER=keep\nSSL_CERT_FILE=/ana/certs.pem\n";
+    fs::write(&claude, settings.to_string()).unwrap();
+    fs::write(&codex, dotenv).unwrap();
+    point_clients(&ready, port);
+    for p in Provider::SERVED {
+        assert!(clients::enabled(p, port) && clients::pointed(p, port));
+    }
+
+    // A moved home leaves both clients naming the old CA. Only Codex is on.
+    clients::set(Provider::Claude, false, port).unwrap();
+    for path in [&claude, &codex] {
+        let old = fs::read_to_string(path).unwrap().replace("/config/olo/pool-ca", "/previous/olo/pool-ca");
+        fs::write(path, old).unwrap();
+    }
+    point_clients(&ready, port);
+    assert!(clients::paused(Provider::Claude) && !clients::enabled(Provider::Claude, port));
+    assert!(clients::pointed(Provider::Claude, port), "paused Claude still names the previous CA");
+    assert!(clients::pointed(Provider::Codex, port));
+    clients::set(Provider::Claude, true, port).unwrap();
+    assert!(clients::enabled(Provider::Claude, port) && clients::pointed(Provider::Claude, port));
+
+    // Pause Codex while the replacement host waits for readiness.
+    let next = start();
+    point_clients(&gateway::ProxyReady::default(), next);
+    clients::set(Provider::Codex, false, port).unwrap();
+    assert!(clients::pointed(Provider::Codex, port));
+    point_clients(&ready, next);
+    assert!(clients::paused(Provider::Codex) && !clients::enabled(Provider::Codex, next));
+    assert!(clients::pointed(Provider::Codex, next) && clients::pointed(Provider::Claude, next));
+    clients::set(Provider::Claude, false, next).unwrap();
+    for p in Provider::SERVED {
+        clients::put_back(p).unwrap();
+    }
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(&claude).unwrap()).unwrap(), settings);
+    assert_eq!(fs::read_to_string(&codex).unwrap(), dotenv);
+
+    // A pause gives the host no claim on settings someone replaced or removed.
+    point_clients(&ready, port);
+    for p in Provider::SERVED {
+        clients::set(p, false, port).unwrap();
+    }
+    let other = fs::read_to_string(&claude).unwrap().replace(&intercept::url(port), "http://kim.invalid:80");
+    let cert = fs::read_to_string(&codex).unwrap().replace("/olo/pool-ca-bundle.pem", "/ana/certs.pem");
+    fs::write(&claude, &other).unwrap();
+    fs::write(&codex, &cert).unwrap();
+    point_clients(&ready, next);
+    assert_eq!(fs::read_to_string(&claude).unwrap(), other);
+    assert_eq!(fs::read_to_string(&codex).unwrap(), cert);
+    fs::remove_file(&claude).unwrap();
+    fs::remove_file(&codex).unwrap();
+    point_clients(&ready, next);
+    assert!(!claude.exists() && !codex.exists());
+    assert!(Provider::SERVED.into_iter().all(clients::paused));
 }

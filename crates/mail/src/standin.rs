@@ -138,11 +138,16 @@ struct State {
     said: Vec<String>,
     /// It lists with what each mailbox has (LIST-STATUS).
     list_status: bool,
+    ignore_count: bool,
     /// It has MOVE (else a client copies and expunges).
     moves: bool,
     /// It says UIDPLUS (a server without it can't take only some
     /// messages away).
     uidplus: bool,
+    /// How it takes a password.
+    sign_in: SignIn,
+    /// It wants to be told who's asking (ID, RFC 2971).
+    id: bool,
 }
 
 impl State {
@@ -151,6 +156,33 @@ impl State {
             Some(b) => b,
             None => &mut self.any,
         }
+    }
+}
+
+/// How the IMAP stand-in takes a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    /// LOGIN only (it says nothing of AUTH=).
+    Login,
+    /// AUTHENTICATE PLAIN too, in one line (AUTH=PLAIN, SASL-IR).
+    Plain,
+    /// Neither: LOGINDISABLED, as a server says over a connection it
+    /// won't take a password on.
+    Disabled,
+    /// Signed in before a word is said (a PREAUTH greeting, RFC 3501
+    /// 7.1.4), as the person whose mailboxes it has (`any`'s, else).
+    Preauth,
+}
+
+impl State {
+    /// What it says it can do before signing in.
+    fn greeting_caps(&self) -> String {
+        let auth = match self.sign_in {
+            SignIn::Login => "",
+            SignIn::Plain => " AUTH=PLAIN SASL-IR",
+            SignIn::Disabled | SignIn::Preauth => " LOGINDISABLED",
+        };
+        format!("IMAP4rev1 IDLE{auth}{}", if self.id { " ID" } else { "" })
     }
 }
 
@@ -196,7 +228,18 @@ impl Server {
         for (at, raw) in messages {
             any.boxes[0].add(at, &raw, Vec::new());
         }
-        let state = Arc::new(Mutex::new(State { any, accounts: HashMap::new(), logins: Vec::new(), said: Vec::new(), list_status: true, moves: true, uidplus: true }));
+        let state = Arc::new(Mutex::new(State {
+            any,
+            accounts: HashMap::new(),
+            logins: Vec::new(),
+            said: Vec::new(),
+            list_status: true,
+            ignore_count: false,
+            moves: true,
+            uidplus: true,
+            sign_in: SignIn::Login,
+            id: false,
+        }));
         let bell = Arc::new(Bell { rung: Mutex::new(0), cv: std::sync::Condvar::new() });
         let (st, b) = (state.clone(), bell.clone());
         let _ = std::thread::Builder::new().name("standin-imap".into()).spawn(move || {
@@ -280,6 +323,11 @@ impl Server {
         self.lock().list_status = false;
     }
 
+    /// Send the entire section even when a client asks for a prefix.
+    pub fn without_partial_fetch(&self) {
+        self.lock().ignore_count = true;
+    }
+
     /// It has no MOVE: a client copies, flags deleted and expunges.
     pub fn without_move(&self) {
         self.lock().moves = false;
@@ -290,6 +338,16 @@ impl Server {
         let mut st = self.lock();
         st.uidplus = false;
         st.moves = false;
+    }
+
+    /// It takes a password the way given.
+    pub fn signs_in(&self, how: SignIn) {
+        self.lock().sign_in = how;
+    }
+
+    /// It wants to be told who's asking (ID).
+    pub fn wants_id(&self) {
+        self.lock().id = true;
     }
 
     /// Each sign-in: "ADDRESS PASSWORD".
@@ -487,10 +545,15 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
     let mut reader = BufReader::new(read);
     let mut w = stream;
     let say = |w: &mut TcpStream, s: &str| w.write_all(s.as_bytes()).is_ok();
-    if !say(&mut w, "* OK [CAPABILITY IMAP4rev1 IDLE] Stand-in ready\r\n") {
+    let (caps, preauth) = {
+        let st = lock();
+        (st.greeting_caps(), (st.sign_in == SignIn::Preauth).then(|| st.accounts.keys().next().cloned().unwrap_or_default()))
+    };
+    let greeting = if preauth.is_some() { "PREAUTH" } else { "OK" };
+    if !say(&mut w, &format!("* {greeting} [CAPABILITY {caps}] Stand-in ready\r\n")) {
         return;
     }
-    let mut c = Conn { user: None, current: 0, read_only: false, told: 0, changes: 0 };
+    let mut c = Conn { user: preauth, current: 0, read_only: false, told: 0, changes: 0 };
     let mut line = String::new();
     loop {
         line.clear();
@@ -508,11 +571,25 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
             lock().said.push("LOGIN".into());
             let (address, rest) = unquote(args);
             let (password, _) = unquote(rest);
-            if password == "wrong" {
+            if matches!(lock().sign_in, SignIn::Disabled | SignIn::Preauth) {
+                format!("{tag} NO [PRIVACYREQUIRED] LOGIN is disabled\r\n")
+            } else if password == "wrong" {
                 format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n")
             } else {
                 lock().logins.push(format!("{address} {password}"));
                 c.user = Some(address);
+                format!("{tag} OK signed in\r\n")
+            }
+        } else if let Some(said) = cmd.strip_prefix("AUTHENTICATE PLAIN ").filter(|_| lock().sign_in == SignIn::Plain) {
+            lock().said.push("AUTHENTICATE PLAIN".into());
+            let text = base64::engine::general_purpose::STANDARD.decode(said.trim()).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+            let mut parts = text.split('\0');
+            let (_, who, password) = (parts.next(), parts.next().unwrap_or_default().to_owned(), parts.next().unwrap_or_default().to_owned());
+            if password == "wrong" {
+                format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n")
+            } else {
+                lock().logins.push(format!("{who} {password}"));
+                c.user = Some(who);
                 format!("{tag} OK signed in\r\n")
             }
         } else if let Some(said) = cmd.strip_prefix("AUTHENTICATE XOAUTH2 ") {
@@ -566,14 +643,20 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
         } else {
             lock().said.push(cmd.clone());
             let mut st = lock();
-            let (list_status, moves, st_uidplus) = (st.list_status, st.moves, st.uidplus);
+            let ignore_count = st.ignore_count;
+            let (list_status, moves, st_uidplus, id, before) = (st.list_status, st.moves, st.uidplus, st.id, st.greeting_caps());
             let b = st.boxes(&user);
             let current = c.current.min(b.boxes.len() - 1);
             let count = b.boxes[current].messages.len() as u32;
             if upper == "CAPABILITY" {
                 let more = format!("{}{}{}", if list_status { " LIST-STATUS" } else { "" }, if moves { " MOVE" } else { "" }, if b.gmail { " X-GM-EXT-1" } else { "" });
                 let uidplus = if st_uidplus { " UIDPLUS" } else { "" };
-                format!("* CAPABILITY IMAP4rev1 IDLE{uidplus} SPECIAL-USE{more}\r\n{tag} OK\r\n")
+                // (Before signing in, how it takes a password; after, what
+                // it can do with the mail.)
+                let caps = if c.user.is_none() { before } else { format!("IMAP4rev1 IDLE{uidplus} SPECIAL-USE{more}{}", if id { " ID" } else { "" }) };
+                format!("* CAPABILITY {caps}\r\n{tag} OK\r\n")
+            } else if upper.starts_with("ID ") && id {
+                format!("* ID (\"name\" \"standin\")\r\n{tag} OK\r\n")
             } else if let Some((verb, name)) = cmd.split_once(' ').filter(|(v, _)| v.eq_ignore_ascii_case("SELECT") || v.eq_ignore_ascii_case("EXAMINE")) {
                 let (name, _) = unquote(name);
                 match b.find(&name) {
@@ -657,8 +740,9 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 } else {
                     set(s, count).into_iter().map(|n| n as usize - 1).collect()
                 };
-                let mut out = String::new();
-                let marks = !c.read_only && items.contains("BODY[") && !items.contains("BODY.PEEK[");
+                let mut out: Vec<u8> = Vec::new();
+                let specs = parse_body_specs(items);
+                let marks = !c.read_only && specs.iter().any(|b| !b.peek);
                 for p in places {
                     let m = &mut mb.messages[p];
                     if marks && !m.has("\\Seen") {
@@ -678,26 +762,29 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                         let (thread, own) = gmail_ids(&m.raw);
                         parts.push(format!("X-GM-THRID {thread} X-GM-MSGID {own}"));
                     }
-                    let mut body = String::new();
-                    if let Some(at) = items.find("BODY") {
-                        let item = &items[at..];
-                        let section = item.split_once('[').and_then(|(_, r)| r.split_once(']')).map_or("", |(s, _)| s);
-                        let whole = if section.starts_with("HEADER") { m.raw.split("\r\n\r\n").next().map(|h| format!("{h}\r\n\r\n")).unwrap_or_default() } else { m.raw.clone() };
-                        let (from, most) = item
-                            .split_once(']')
-                            .and_then(|(_, r)| r.strip_prefix('<'))
-                            .and_then(|r| r.split_once('>'))
-                            .and_then(|(r, _)| r.split_once('.'))
-                            .and_then(|(a, n)| Some((a.parse::<usize>().ok()?, n.parse::<usize>().ok()?)))
-                            .unwrap_or((0, usize::MAX));
-                        let bytes = whole.as_bytes();
-                        let piece = &bytes[from.min(bytes.len())..from.saturating_add(most).min(bytes.len())];
-                        let origin = if item.split_once(']').is_some_and(|(_, r)| r.starts_with('<')) { format!("<{from}>") } else { String::new() };
-                        body = format!(" BODY[{section}]{origin} {{{}}}\r\n{}", piece.len(), String::from_utf8_lossy(piece));
+                    let _ = write!(out, "* {} FETCH ({}", p + 1, parts.join(" "));
+                    for spec in &specs {
+                        let whole = body_section(m.raw.as_bytes(), spec.section);
+                        let (piece, origin) = match spec.range.filter(|_| !ignore_count) {
+                            Some((from, most)) => {
+                                let start = from.min(whole.len());
+                                let end = from.saturating_add(most).min(whole.len());
+                                (&whole[start..end], format!("<{from}>"))
+                            }
+                            None => (whole.as_slice(), String::new()),
+                        };
+                        let _ = write!(out, " BODY[{}]{origin} {{{}}}\r\n", spec.section, piece.len());
+                        out.extend_from_slice(piece);
                     }
-                    out.push_str(&format!("* {} FETCH ({}{body})\r\n", p + 1, parts.join(" ")));
+                    out.extend_from_slice(b")\r\n");
                 }
-                format!("{out}{tag} OK\r\n")
+                let _ = write!(out, "{tag} OK\r\n");
+                drop(st);
+                bell.ring();
+                if w.write_all(&out).is_err() {
+                    return;
+                }
+                continue;
             } else if let Some(rest) = upper.strip_prefix("UID STORE ") {
                 let mut words = rest.splitn(3, ' ');
                 let (s, how, list) = (words.next().unwrap_or_default(), words.next().unwrap_or_default(), words.next().unwrap_or_default());
@@ -822,6 +909,134 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BodySpec<'a> {
+    peek: bool,
+    section: &'a str,
+    range: Option<(usize, usize)>,
+}
+
+fn parse_body_specs(items: &str) -> Vec<BodySpec<'_>> {
+    let bytes = items.as_bytes();
+    let mut specs = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let boundary = i == 0 || matches!(bytes[i - 1], b' ' | b'(');
+        if boundary {
+            let rest = &items[i..];
+            let (peek, prefix_len) = if rest.starts_with("BODY.PEEK[") {
+                (true, "BODY.PEEK[".len())
+            } else if rest.starts_with("BODY[") {
+                (false, "BODY[".len())
+            } else {
+                i += 1;
+                continue;
+            };
+            let sec_start = i + prefix_len;
+            let Some(rel_end) = items[sec_start..].find(']') else { break };
+            let sec_end = sec_start + rel_end;
+            let section = &items[sec_start..sec_end];
+            i = sec_end + 1;
+            let mut range = None;
+            if items[i..].starts_with('<')
+                && let Some(rel_gt) = items[i + 1..].find('>')
+            {
+                let inside = &items[i + 1..i + 1 + rel_gt];
+                if let Some((a, b)) = inside.split_once('.')
+                    && let (Ok(from), Ok(most)) = (a.parse::<usize>(), b.parse::<usize>())
+                {
+                    range = Some((from, most));
+                }
+                i += 1 + rel_gt + 1;
+            }
+            specs.push(BodySpec { peek, section, range });
+            continue;
+        }
+        i += 1;
+    }
+    specs
+}
+
+struct RawParts<'a> {
+    headers: &'a [u8],
+    header_with_blank_line: Option<&'a [u8]>,
+    body: &'a [u8],
+}
+
+fn split_raw(raw: &[u8]) -> RawParts<'_> {
+    let mut i = 0;
+    while i < raw.len() {
+        let end = raw[i..].iter().position(|&b| b == b'\n').map_or(raw.len(), |p| i + p);
+        let line = &raw[i..end];
+        if line.is_empty() || line == b"\r" {
+            let body_start = (end + 1).min(raw.len());
+            return RawParts { headers: &raw[..i], header_with_blank_line: Some(&raw[..body_start]), body: &raw[body_start..] };
+        }
+        i = end + 1;
+    }
+    RawParts { headers: raw, header_with_blank_line: None, body: &[] }
+}
+
+fn body_section(raw: &[u8], section: &str) -> Vec<u8> {
+    if section.is_empty() {
+        return raw.to_vec();
+    }
+    let upper = section.to_ascii_uppercase();
+    let parts = split_raw(raw);
+    if upper == "TEXT" {
+        return parts.body.to_vec();
+    }
+    if upper == "HEADER" {
+        if let Some(full) = parts.header_with_blank_line {
+            return full.to_vec();
+        }
+        let mut out = parts.headers.to_vec();
+        if out.ends_with(b"\n") {
+            out.extend_from_slice(b"\r\n");
+        } else {
+            out.extend_from_slice(b"\r\n\r\n");
+        }
+        return out;
+    }
+    if let Some(rest) = upper.strip_prefix("HEADER.FIELDS (") {
+        let list = rest.split(')').next().unwrap_or_default();
+        let wanted: Vec<&str> = list.split_whitespace().collect();
+        let mut out = Vec::new();
+        let mut keep = false;
+        let mut i = 0;
+        let head = parts.headers;
+        while i < head.len() {
+            let end = head[i..].iter().position(|&b| b == b'\n').map_or(head.len(), |p| i + p);
+            let next = (end + 1).min(head.len());
+            let line_with_nl = &head[i..next];
+            let line = head[i..end].strip_suffix(b"\r").unwrap_or(&head[i..end]);
+            if line.starts_with(b" ") || line.starts_with(b"\t") {
+                if keep {
+                    out.extend_from_slice(line_with_nl);
+                    if !line_with_nl.ends_with(b"\n") {
+                        out.extend_from_slice(b"\r\n");
+                    }
+                }
+            } else if let Some(colon) = line.iter().position(|&b| b == b':') {
+                let name = std::str::from_utf8(&line[..colon]).unwrap_or_default().trim();
+                keep = wanted.iter().any(|w| w.eq_ignore_ascii_case(name));
+                if keep {
+                    out.extend_from_slice(line_with_nl);
+                    if !line_with_nl.ends_with(b"\n") {
+                        out.extend_from_slice(b"\r\n");
+                    }
+                }
+            } else {
+                keep = false;
+            }
+            i = next;
+        }
+        out.extend_from_slice(b"\r\n");
+        return out;
+    }
+    raw.to_vec()
+}
+
 /// Flags as STORE changes them (`+FLAGS`, `-FLAGS`, `FLAGS`).
 fn apply(flags: &mut Vec<String>, how: &str, given: &[String]) {
     if how.starts_with('+') {
@@ -919,6 +1134,19 @@ pub struct Sent {
 struct SmtpState {
     sent: Vec<Sent>,
     imap: Option<Server>,
+    /// What EHLO says of signing in ("PLAIN XOAUTH2", "LOGIN").
+    auth: String,
+    /// The biggest message it takes (SIZE), if it says.
+    size: Option<usize>,
+    /// It offers STARTTLS; and, `inject`, says more right after its
+    /// go-ahead, as an attacker before TLS would.
+    starttls: bool,
+    inject: bool,
+    /// It files what it sends in the sender's Sent itself (Office 365's
+    /// way), for any account of the IMAP stand-in's.
+    files_sent: bool,
+    /// Each command, a password's words left out.
+    said: Vec<String>,
 }
 
 /// The SMTP stand-in.
@@ -937,7 +1165,7 @@ impl Smtp {
     pub fn start_with(imap: Option<Server>) -> Smtp {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let address = listener.local_addr().expect("its address").to_string();
-        let state = Arc::new(Mutex::new(SmtpState { sent: Vec::new(), imap }));
+        let state = Arc::new(Mutex::new(SmtpState { sent: Vec::new(), imap, auth: "PLAIN XOAUTH2".into(), size: None, starttls: false, inject: false, files_sent: false, said: Vec::new() }));
         let st = state.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
@@ -954,7 +1182,39 @@ impl Smtp {
 
     /// What's been sent, in order.
     pub fn sent(&self) -> Vec<Sent> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).sent.clone()
+        self.lock().sent.clone()
+    }
+
+    /// It offers only these ways of signing in (EHLO's AUTH: "LOGIN").
+    pub fn auth(&self, mechanisms: &str) {
+        self.lock().auth = mechanisms.into();
+    }
+
+    /// It takes messages of at most `bytes` (SIZE).
+    pub fn size(&self, bytes: usize) {
+        self.lock().size = Some(bytes);
+    }
+
+    /// It offers STARTTLS; `inject`: and says more right after its
+    /// go-ahead (what a client must not read as said over TLS).
+    pub fn starttls(&self, inject: bool) {
+        let mut st = self.lock();
+        st.starttls = true;
+        st.inject = inject;
+    }
+
+    /// It files what it sends in the sender's Sent itself.
+    pub fn files_sent(&self) {
+        self.lock().files_sent = true;
+    }
+
+    /// Each command it was given (AUTH's words left out).
+    pub fn said(&self) -> Vec<String> {
+        self.lock().said.clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, SmtpState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -977,9 +1237,46 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
         }
         let l = line.trim_end().to_owned();
         let upper = l.to_ascii_uppercase();
+        let (auth, size, starttls, inject) = {
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            st.said.push(if upper.starts_with("AUTH ") { upper.split(' ').take(2).collect::<Vec<_>>().join(" ") } else { l.clone() });
+            (st.auth.clone(), st.size, st.starttls, st.inject)
+        };
+        let offers = |m: &str| auth.split_whitespace().any(|a| a == m);
         let ok = if upper.starts_with("EHLO") || upper.starts_with("HELO") {
-            say(&mut w, "250-standin\r\n250-AUTH PLAIN XOAUTH2\r\n250 8BITMIME")
-        } else if let Some(said) = l.strip_prefix("AUTH PLAIN ") {
+            let mut lines = vec!["standin".to_owned(), format!("AUTH {auth}")];
+            if let Some(n) = size {
+                lines.push(format!("SIZE {n}"));
+            }
+            if starttls {
+                lines.push("STARTTLS".into());
+            }
+            lines.push("8BITMIME".into());
+            let last = lines.len() - 1;
+            let text: Vec<String> = lines.iter().enumerate().map(|(i, l)| format!("250{}{l}", if i == last { ' ' } else { '-' })).collect();
+            say(&mut w, &text.join("\r\n"))
+        } else if upper == "STARTTLS" && starttls {
+            // (Its go-ahead, then, where it's an attacker's, more words
+            // before TLS: a client must end the connection.)
+            say(&mut w, if inject { "220 2.0.0 Ready to start TLS\r\n250 injected" } else { "220 2.0.0 Ready to start TLS" })
+        } else if upper == "AUTH LOGIN" && offers("LOGIN") {
+            // (The name, then the password, each asked for.)
+            let mut ask = |w: &mut TcpStream, prompt: &str| -> Option<String> {
+                if !say(w, prompt) {
+                    return None;
+                }
+                let mut l = String::new();
+                std::io::Read::by_ref(&mut reader).take(MOST_COMMAND).read_line(&mut l).ok()?;
+                Some(b64(l.trim_end()))
+            };
+            let (Some(who), Some(pass)) = (ask(&mut w, "334 VXNlcm5hbWU6"), ask(&mut w, "334 UGFzc3dvcmQ6")) else { return };
+            if pass == "wrong" {
+                say(&mut w, "535 5.7.8 Authentication failed")
+            } else {
+                user = Some(who);
+                say(&mut w, "235 2.7.0 Accepted")
+            }
+        } else if let Some(said) = l.strip_prefix("AUTH PLAIN ").filter(|_| offers("PLAIN")) {
             let text = b64(said);
             let mut parts = text.split('\0');
             let (_, who, pass) = (parts.next(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
@@ -1003,10 +1300,15 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
                 say(&mut w, "535 5.7.8 Invalid credentials")
             }
         } else if upper.starts_with("MAIL FROM:") {
+            let said_size = upper.split_whitespace().find_map(|w| w.strip_prefix("SIZE=")).and_then(|n| n.parse::<usize>().ok());
             if user.is_none() {
                 say(&mut w, "530 5.7.0 Authentication Required")
+            } else if let (Some(most), Some(n)) = (size, said_size)
+                && n > most
+            {
+                say(&mut w, "552 5.3.4 Message size exceeds fixed maximum message size")
             } else {
-                from = l[10..].trim().trim_matches(['<', '>']).to_owned();
+                from = l[10..].split_whitespace().next().unwrap_or_default().trim_matches(['<', '>']).to_owned();
                 to.clear();
                 say(&mut w, "250 2.1.0 OK")
             }
@@ -1034,7 +1336,7 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
                 }
             }
             let sent = Sent { user: user.clone().unwrap_or_default(), from: from.clone(), to: to.clone(), data: data.clone() };
-            let imap = {
+            let (imap, files_sent) = {
                 let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.sent.push(sent);
                 // (The last hundred kept: every one, for ever, grew the
@@ -1042,7 +1344,7 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
                 if st.sent.len() > 100 {
                     st.sent.remove(0);
                 }
-                st.imap.clone()
+                (st.imap.clone(), st.files_sent)
             };
             // Delivered to the stand-in's own accounts; a Gmail one's own
             // copy in its Sent Mail (as Gmail keeps one).
@@ -1055,7 +1357,7 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
                         }
                     }
                     if let Some(b) = st.accounts.get_mut(&from.to_ascii_lowercase())
-                        && b.gmail
+                        && (b.gmail || files_sent)
                         && let Some(i) = b.of_role("\\Sent")
                     {
                         b.put(i, ago(0), &data, vec!["\\Seen".into()]);
@@ -1078,6 +1380,29 @@ fn serve_smtp(stream: TcpStream, state: &Mutex<SmtpState>) {
     }
 }
 
+/// A peer that greets with `greeting` and answers each line it's sent
+/// with `answer(line)` (its whole reply, line ends included), for one
+/// connection: a test's own server, saying what no real one should.
+pub fn scripted(greeting: &str, answer: impl Fn(&str) -> String + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let at = listener.local_addr().expect("its address").to_string();
+    let greeting = greeting.to_owned();
+    std::thread::spawn(move || {
+        let Ok((socket, _)) = listener.accept() else { return };
+        let Ok(mut out) = socket.try_clone() else { return };
+        if out.write_all(greeting.as_bytes()).is_err() {
+            return;
+        }
+        for line in BufReader::new(socket).lines() {
+            let Ok(line) = line else { break };
+            if out.write_all(answer(&line).as_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    at
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1091,5 +1416,46 @@ mod tests {
         assert_eq!(super::uid_set("4:*", &[2, 5, 9]), [5, 9]);
         assert_eq!(super::uid_set("12:*", &[2, 5, 9]), [9], "past the last: the last");
         assert_eq!(super::uid_set("1,5", &[2, 5, 9]), [5]);
+    }
+
+    #[test]
+    fn fetch_sections_and_header_fields() {
+        let specs = super::parse_body_specs("(UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)] BODY.PEEK[TEXT]<0.12288> X-GM-THRID)");
+        assert_eq!(specs, [super::BodySpec { peek: true, section: "HEADER.FIELDS (FROM SUBJECT)", range: None }, super::BodySpec { peek: true, section: "TEXT", range: Some((0, 12288)) },]);
+        let raw = concat!(
+            "Received: from relay.example\r\n",
+            "\tby mx.example with ESMTPS\r\n",
+            "DKIM-Signature: v=1; a=rsa-sha256;\r\n",
+            " b=abcdef\r\n",
+            "From: \"Ada\" <ada@example.com>\r\n",
+            "Subject: Hello\r\n",
+            " World\r\n",
+            "Reply-To: <reply@example.com>\r\n",
+            "\r\n",
+            "First line.\r\nSecond line.\r\n",
+        );
+        let filtered = super::body_section(raw.as_bytes(), "HEADER.FIELDS (FROM SUBJECT)");
+        assert_eq!(String::from_utf8(filtered).unwrap(), "From: \"Ada\" <ada@example.com>\r\nSubject: Hello\r\n World\r\n\r\n");
+        let text = super::body_section(raw.as_bytes(), "TEXT");
+        assert_eq!(text, b"First line.\r\nSecond line.\r\n");
+        let header = super::body_section(raw.as_bytes(), "HEADER");
+        assert!(header.ends_with(b"\r\n\r\n"));
+        assert!(!header.ends_with(b"First line.\r\nSecond line.\r\n"));
+        assert_eq!(super::body_section(raw.as_bytes(), ""), raw.as_bytes());
+        assert_eq!(super::body_section(b"From: a@b\n\nLF body\n", "TEXT"), b"LF body\n");
+        assert_eq!(super::body_section(b"From: a@b\r\n", "TEXT"), b"");
+    }
+
+    #[test]
+    fn a_partial_character_does_not_swallow_the_next_literal_or_command() {
+        let imap = super::Server::start(vec![(super::ago(60), "Subject: Test\r\n\r\né!\r\n".into())]);
+        let account = crate::Account { provider: crate::Provider::Fastmail, address: "kim@example.org".into() };
+        let mut s = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, crate::Auth::Password(super::PASSWORD.into())).unwrap();
+        s.open_box("INBOX", false).unwrap();
+        let rows = s.command("UID FETCH 1 (UID BODY.PEEK[TEXT]<0.1> BODY.PEEK[HEADER.FIELDS (SUBJECT)])").unwrap();
+        assert_eq!(rows[0].literals, [vec![0xc3], b"Subject: Test\r\n\r\n".to_vec()]);
+        assert!(s.flags_between(1, 1).unwrap()[0].1.is_empty());
+        s.command("UID FETCH 1 (BODY.PEEK[TEXT]<0.1> BODY[HEADER])").unwrap();
+        assert_eq!(s.flags_between(1, 1).unwrap()[0].1, ["\\Seen"]);
     }
 }

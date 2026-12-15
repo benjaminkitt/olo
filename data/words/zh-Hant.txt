@@ -1,4 +1,4 @@
-# Olo 繁體中文. The format: crates/kit-base/src/words.rs.
+# Olo 繁體中文. The format: crates/kit-base/src/words.rs. “Mail Archive” names the mailbox. “Archive” is the command. “Password Items” names the category. “Passwords” names the app.
 # Every word of en.txt; those the same as in English (names, paths) as themselves.
 
 ! needs a whole number
@@ -178,6 +178,9 @@ other: 另有 {n} 項
 10 Minutes Before
 10 分鐘前
 
+10 Seconds
+10 秒
+
 10 minutes
 10 分鐘
 
@@ -283,6 +286,9 @@ other: 另有 {n} 項
 26 weeks
 26 週
 
+3 Seconds
+3 秒
+
 3 days
 3 天
 
@@ -333,6 +339,9 @@ other: 另有 {n} 項
 
 4 weeks
 4 週
+
+465 with TLS, or 587 with STARTTLS.
+TLS 用 465，STARTTLS 用 587。
 
 48 hours
 48 小時
@@ -532,8 +541,8 @@ A look at the infrared camera can stand for your password: sudo in Terminal, adm
 A lot of room
 較多留白
 
-A message won’t let it go on: type the go-ahead in its terminal, below.
-傳訊息不能讓它繼續：請在下方它的終端機裡輸入你的許可。
+A message won’t let it go on. Type the go-ahead in its terminal.
+傳訊息不能讓它繼續：請在它的終端機裡輸入你的許可。
 
 A mirror failed ({}): {}
 鏡像站出錯（{}）：{}
@@ -591,6 +600,9 @@ A newer version was installed after {} started. Restart it to use the new one.
 
 A notch scrolls as far in Chrome and other programs as in Olo’s apps.
 在 Chrome 和其他程式中，滾輪每捲動一格的距離與 Olo 應用程式一致。
+
+A package’s signing key wasn’t trusted, so nothing was changed.
+某個套件的簽章金鑰不受信任，所以沒有做任何變更。
 
 A palm, ignored ({} so far)
 已忽略的手掌（目前 {} 次）
@@ -703,8 +715,8 @@ A vault needs a name.
 A week
 一週
 
-A week before, at 9 AM
-一週前上午 9 點
+A week before, at {}
+一週前{}
 
 A word back or on
 前移或後移一個字詞
@@ -943,6 +955,12 @@ Add a repository: its packages and updates come with Fedora’s. Add only ones y
 Add an App…
 新增應用程式…
 
+Add an IMAP Account
+新增 IMAP 帳號
+
+Add an IMAP Account…
+新增 IMAP 帳號…
+
 Add an account in Preferences
 在偏好設定中新增帳號
 
@@ -1020,6 +1038,9 @@ Adjust Size
 
 Adjust Size…
 調整大小…
+
+Adjust brightness automatically
+自動調整亮度
 
 Admin SSH Key for This Computer
 這台電腦的管理員 SSH 金鑰
@@ -1384,6 +1405,9 @@ Already clean
 Already saved as “{}”.
 已儲存為「{}」。
 
+Also applies to floating windows.
+也適用於浮動視窗。
+
 Also copy your folder in /var/tmp ({})
 同時複製 /var/tmp 中您的資料夾（{}）
 
@@ -1612,11 +1636,44 @@ Another Window
 Another account
 其他帳號
 
+Another program asked Camera for a photo with {}. It will be saved to {}.
+另一個程式要求「相機」用 {} 拍照。照片將儲存到 {}。
+
+Another program asked Camera for a video with {} and {}. It will be saved to {}.
+另一個程式要求「相機」用 {} 和 {} 錄製影片。影片將儲存到 {}。
+
+Another program asked Camera for a video with {} and {}. The microphone is recorded without voice processing. It will be saved to {}.
+另一個程式要求「相機」用 {} 和 {} 錄製影片。麥克風的聲音不經語音處理直接錄製。影片將儲存到 {}。
+
+Another program asked Camera for a video with {}, without sound. It will be saved to {}.
+另一個程式要求「相機」用 {} 錄製無聲影片。影片將儲存到 {}。
+
+Another program asked for a photo. Press Escape to cancel.
+另一個程式要求拍照。按 Escape 取消。
+
+Another program asked for a video. Press Escape to cancel.
+另一個程式要求錄製影片。按 Escape 取消。
+
 Another program has the phone
 手機正由其他程式使用
 
 Another program has the phone’s message profiles (BlueFerry’s or GNOME’s obexd). Olo Doctor removes BlueFerry.
 手機的訊息服務已被其他程式佔用（BlueFerry 或 GNOME 的 obexd）。可用 Olo Doctor 移除 BlueFerry。
+
+Another program is changing packages (pacman, perhaps in a terminal). Try again once it’s done.
+另一個程式正在變更套件（pacman，可能在終端機裡）。等它完成後再試。
+
+Another program is using {}.
+另一個程式正在使用 {}。
+
+Another program set the fans’ curves
+另一個程式設定了風扇曲線
+
+Another program’s photo was cancelled because Camera’s window was out of sight.
+由於「相機」的視窗不可見，另一個程式要求的照片已取消。
+
+Another program’s video was cancelled because Camera’s window was out of sight.
+由於「相機」的視窗不可見，另一個程式要求的影片已取消。
 
 Another skill of this name is there
 那裡已有同名的其他技能
@@ -1747,6 +1804,9 @@ tailnet 上的任何人
 Anyone who is identified
 任何已驗證身分的人
 
+Anyone who picks up this computer can use it while it’s on.
+任何人拿起這部電腦，在它開著時都能使用。
+
 App
 應用程式
 
@@ -1767,6 +1827,9 @@ Apple {} GPU
 
 Applications
 應用程式
+
+Applications with no windows under “Running”
+將沒有視窗的應用程式列在「執行中」下
 
 Applied: kept for this computer, and set again at every start.
 已套用。此設定儲存在這台電腦上，每次啟動時都會重新套用。
@@ -2086,6 +2149,9 @@ Asking the host…
 Asking whether {} can use sudo
 正在確認 {} 能否使用 sudo
 
+Asking {} for its mail settings…
+正在向 {} 詢問郵件設定…
+
 Asking…
 正在詢問…
 
@@ -2157,6 +2223,9 @@ At the time it's due
 
 At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
 在此像素密度下，字型微調會將筆畫和基線對齊到整像素位置。文字清晰，沒有彩邊。
+
+At {}
+{} 時的記錄
 
 At {} pixels per inch, each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across.
 每英吋 {} 像素時，像 ClearType 一樣分別繪製每個像素的紅、綠、藍色條，橫向精度達到三分之一個像素。
@@ -2274,6 +2343,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 自動核准：{} 秒後同意
+
+Auto approved
+已自動核准
 
 Auto mode refused {n} actions: {}
 other: 自動模式拒絕了 {n} 項操作：{}
@@ -2707,6 +2779,9 @@ Bring It Into Olo…
 Bring the olo-agent-armada account up to date
 將 olo-agent-armada 帳號更新到最新
 
+Broken Launcher
+損壞的啟動器
+
 Brown
 棕色
 
@@ -2884,6 +2959,12 @@ Came from:
 Camera
 相機
 
+Camera can’t read the picture {} sends.
+相機無法讀取 {} 傳送的畫面。
+
+Camera couldn’t open {}.
+相機無法開啟 {}。
+
 Can't make {}: {}
 無法建立 {}：{}
 
@@ -2968,11 +3049,26 @@ Can’t move {} to {}
 Can’t reach {}
 無法連接 {}
 
+Can’t sign in
+無法登入
+
 Cap unwritten data in memory
 限制記憶體中未寫入的資料
 
 Caps Lock is another Control key
 將 Caps Lock 用作額外的 Control 鍵
+
+Turn on another display before switching off {}.
+請先開啟另一部顯示器，再關閉 {}。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo 無法關閉 {}。顯示器仍處於開啟狀態。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
+
+{} is switched off.
+{} 已關閉。
 
 Capture Client Requests Again
 重新擷取用戶端要求
@@ -2997,6 +3093,9 @@ Cascade all windows on the display
 
 Cascade the other windows, leaving this one
 層疊其他視窗，保留此視窗
+
+Cascaded from the top left
+從左上角層疊
 
 Case
 大小寫
@@ -3057,6 +3156,9 @@ Change Port…
 
 Change them in Preferences ▸ Keyboard ▸ Shortcuts.
 可在「偏好設定 ▸ 鍵盤 ▸ 快速鍵」中更改。
+
+Change what you need, then save.
+修改需要的內容，然後儲存。
 
 Change {} to {}?
 將 {} 切換至 {}？
@@ -3153,6 +3255,9 @@ Check the account name, and that one of your keys is in ~{}/.ssh/authorized_keys
 
 Check the backups chosen are whole, quickly: everything they need there, the store’s checksums compared with what was sent, and a few samples read back (as after each backup). What’s damaged is repaired as far as it can be.
 快速檢查所選備份是否完整：確認資料齊全、核對儲存中的總和檢查碼與傳送時是否一致，再抽樣讀回檢查，步驟與每次備份完成後的檢查相同。發現損壞時會盡量修復。
+
+Check them, then add the account. Nothing has been sent to them yet.
+請檢查它們，然後新增帳號。尚未傳送任何內容給它們。
 
 Checked
 已檢查
@@ -3595,6 +3700,9 @@ Close Tab
 Close Window
 關閉視窗
 
+Close the camera there, then try again.
+請在那個程式中關閉相機，然後再試一次。
+
 Close the window
 關閉視窗
 
@@ -3639,6 +3747,9 @@ Codes texted to this phone aren’t looked for.
 
 Codex
 Codex
+
+Codex daemon menu
+Codex 背景服務選單
 
 Codex update offer
 Codex 更新提示
@@ -3799,6 +3910,9 @@ Configured Hosts
 Confirm
 確認
 
+Confirm on Screen
+在螢幕上確認
+
 Confirm the Code
 確認配對碼
 
@@ -3829,8 +3943,26 @@ Connect Google Drive…
 Connect Remote Host…
 連線到遠端主機…
 
+Connect a camera, and it shows here.
+連接一台相機後，它會顯示在這裡。
+
 Connect automatically when you put them in near this computer
 在此電腦附近戴上時自動連線
+
+Connect it again, or choose another in the Camera menu.
+請重新連接，或在「相機」選單中選擇另一台。
+
+Connect it again, or use another camera.
+請重新連接，或使用另一台相機。
+
+Connect it again.
+請重新連接。
+
+Connect it to a port on the computer itself, or disconnect another camera on the same hub.
+請把它連接到電腦本身的連接埠，或中斷同一集線器上的另一台相機。
+
+Connect it, or choose another in the Camera menu.
+請連接它，或在「相機」選單中選擇另一台。
 
 Connect to a host before adding to its Vault.
 請先連線到主機，再加入其保險庫。
@@ -3885,6 +4017,9 @@ Connected {}
 
 Connected {}, but its sign-in wasn’t allowed {}: Sign In Again and allow everything it asks.
 已連線 {}，但登入時未授予{}權限。請重新登入並允許所要求的全部權限。
+
+Connected, {n} mailboxes
+other: 已連線，{n} 個信箱
 
 Connected, {}%
 已連線，{}%
@@ -3963,6 +4098,9 @@ Contents
 
 Context switches
 上下文切換
+
+Continue
+繼續
 
 Control
 Control
@@ -4281,6 +4419,9 @@ Couldn’t keep the key: {}
 
 Couldn’t keep the repositories
 無法儲存儲存庫
+
+Couldn’t launch “{}”: {}
+無法啟動「{}」：{}
 
 Couldn’t list its items. {}
 無法列出其中的項目。{}
@@ -5449,6 +5590,9 @@ Each account
 Each agent screen keeps what was done on it and the frames it drew, to replay or export as a video. The oldest goes first.
 每個代理螢幕都會儲存操作記錄和繪製的畫面，以便重播或匯出為影片。最早的記錄會最先清除。
 
+Each battery uses its own charge settings.
+每顆電池都使用自己的充電設定。
+
 Each box {} shows that Auto Approve may answer counts down {} over it, then is answered Yes. Stop, or a key typed in its terminal, leaves that box to you.
 {} 顯示的、自動核准可以回答的每個方塊會倒數 {}，然後回答「是」。按「停止」或在其終端機中按任一鍵，該方塊就交給你。
 
@@ -5544,6 +5688,9 @@ Edit Host Connection
 
 Edit Host…
 編輯主機…
+
+Edit IMAP Account
+編輯 IMAP 帳號
 
 Edit Location
 編輯位置
@@ -5817,6 +5964,9 @@ Errors Only
 
 Esc cancels
 按 Esc 取消
+
+Esc clears the search
+按 Esc 清除搜尋
 
 Esc closes
 按 Esc 關閉
@@ -6148,6 +6298,9 @@ Fan Out
 Fan Out Others
 扇形排列其他視窗
 
+Fan control unknown
+風扇控制狀態不明
+
 Fan level {}
 風扇段位 {}
 
@@ -6159,6 +6312,12 @@ Fan out all windows, tabs side by side
 
 Fan out the other windows, leaving this one
 扇形排列其他視窗，保留此視窗
+
+Fan reset paused to protect other curves ({})
+為保護其他曲線，已暫停重設（{}）
+
+Fan reset pending ({})
+風扇等待重設（{}）
 
 Fans
 風扇
@@ -6298,6 +6457,9 @@ Fill It In
 Fill Password…
 填入密碼…
 
+Fill the chosen tab with its group’s colour
+以所屬群組的顏色填滿選取的分頁
+
 Filter
 篩選
 
@@ -6397,6 +6559,9 @@ Firmer
 Firmware curve
 韌體曲線
 
+Firmware curve · {}
+韌體曲線 · {}
+
 First Page
 第一頁
 
@@ -6469,11 +6634,17 @@ Float out of its group, or tile
 Float over the tiles, or tile
 浮動於平鋪之上，或平鋪
 
+Floating and Main Window
+浮動和主視窗
+
 Flurries
 零星小雪
 
 Focus
 專注
+
+Focus and Swap
+啟用和交換
 
 Focus follows the pointer
 焦點跟隨指標
@@ -6672,6 +6843,18 @@ Forward…
 
 Found as {}. Leave it empty for that name.
 偵測到名稱「{}」。留空即可使用此名稱。
+
+Found by trying the usual server names.
+透過嘗試常用伺服器名稱找到。
+
+Found in Olo’s list of providers.
+在 Olo 的服務供應商列表中找到。
+
+Found in {}’s DNS.
+在 {} 的 DNS 中找到。
+
+Found in {}’s own mail settings.
+在 {} 自己的郵件設定中找到。
 
 Four fingers
 四指
@@ -7108,6 +7291,9 @@ Haiku 5.5
 Halves
 二等分
 
+Halves and Quarters
+二分之一和四分之一區域
+
 Handle
 使用者名稱
 
@@ -7423,6 +7609,12 @@ I/O 壓力
 ID
 ID
 
+IMAP
+IMAP
+
+IMAP over TLS is on port 993.
+透過 TLS 的 IMAP 使用連接埠 993。
+
 INI
 INI
 
@@ -7543,6 +7735,9 @@ Importing {} of {}…
 Import…
 匯入…
 
+In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+使用調暗的色調，讓選取的分頁在深色配色中更醒目。不在任何群組中的分頁保留終端機的顏色。
+
 In Downloads ▸ Rex ▸ {}.
 在「下載 ▸ Rex ▸ {}」中。
 
@@ -7624,6 +7819,9 @@ In the emoji picker ({}), describe what you want to say and press ⌘↩ for fiv
 In the emoji picker, describe what you want to say and press ⌘↩ for five emoji that say it.
 在表情符號選取器中描述想表達的意思，按 ⌘↩ 即可獲得五個合適的表情。
 
+In the middle of the screen
+螢幕中央
+
 In the tray it's an icon's size; its name and value are in its tip.
 在系統匣中僅佔一個圖示的位置，懸停即可查看名稱和值。
 
@@ -7693,8 +7891,20 @@ Includes {}. Installing it restarts the window server. Olo's windows stay open, 
 Includes {}. Your windows stay open.
 包含 {}。開啟的視窗會保留。
 
+Incoming (IMAP)
+收件（IMAP）
+
 Incoming call
 來電
+
+Incoming port
+收件連接埠
+
+Incoming server
+收件伺服器
+
+Incoming user name
+收件使用者名稱
 
 Incomplete expression
 表達式不完整
@@ -7798,6 +8008,9 @@ Install just
 Install olo-armadad and the “oa” command
 安裝 olo-armadad 和「oa」命令
 
+Install the Fan Service
+安裝風扇服務
+
 Install the Helper…
 安裝輔助程式…
 
@@ -7839,6 +8052,9 @@ Installed, but its service isn’t running.
 
 Installing
 正在安裝
+
+Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
+安裝服務後，風扇會提早啟動。預設情況下，「自動調整性能」使用「涼爽」，「低延遲」使用「更涼爽」。「省電模式」和設為「自動」的模式使用韌體設定。
 
 Installing {} ({}, {}%). Click to open Software Update.
 正在安裝 {}（{}，{}%）。點按開啟軟體更新。
@@ -7905,6 +8121,12 @@ Invite:
 
 Is waiting for me
 等候我回應時
+
+Issued by
+簽發者
+
+Issued to
+簽發給
 
 It Matches
 號碼一致
@@ -7978,6 +8200,9 @@ It is deleted from the host for everyone who uses it; what you saved on this com
 It isn't a WireGuard configuration: {}.
 這不是 WireGuard 設定：{}。
 
+It isn’t one of your installed applications, and it runs:
+它不是你已安裝的應用程式，它會執行：
+
 It isn’t there any more.
 它已不在那裡。
 
@@ -7991,7 +8216,10 @@ It leaves:
 保留：
 
 It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine); none is connected now. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
-這項規則讓 Olo 能透過 USB 調整 Apple Studio Display、Pro Display XDR 和 LG UltraFine 等顯示器的亮度。目前未連接對應的顯示器。修正操作會安裝 /etc/udev/rules.d/70-olo-displays.rules。
+在電腦前操作的使用者可以透過 USB 調整 Apple Studio Display、Pro Display XDR 和 LG UltraFine 等顯示器的亮度。目前未連接這類顯示器。修正時會安裝 /etc/udev/rules.d/70-olo-displays.rules。
+
+It looks like name@example.org.
+格式如 name@example.org。
 
 It may be in another conversation than the one recorded, and that couldn’t be proven: {}.
 它可能在記錄之外的另一個對話中，但無法證明：{}。
@@ -8010,6 +8238,9 @@ It runs this computer’s Rex server. Open it to let your other devices reach th
 
 It runs with no terminal: nothing reads what is typed.
 它在沒有終端機的情況下執行：輸入的內容無人讀取。
+
+It sends {}. Camera reads MJPEG, YUYV and NV12.
+它傳送 {}。相機可讀取 MJPEG、YUYV 和 NV12。
 
 It sits across the whole tab now.
 現在橫跨整個分頁。
@@ -8137,17 +8368,62 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的啟動選項 · {}
 
+Mail closes its window once the message being sent has gone.
+正在傳送的郵件送出後，Mail 會關閉其視窗。
+
+Mail didn’t close: a reply wasn’t sent (its card says why).
+Mail 沒有關閉：有一封回覆未送出（卡片上寫明了原因）。
+
+Mail didn’t quit: a reply wasn’t sent (its card says why).
+Mail 沒有結束：有一封回覆未送出（卡片上寫明了原因）。
+
+Mail didn’t quit: the service couldn’t be told ({}).
+Mail 沒有結束：無法通知服務（{}）。
+
+Mirror Preview
+鏡像預覽
+
 Moving the Vault
 正在搬移保險庫
 
 New items are shared with this project’s agents.
 新項目會與專案代理共享。
 
+Next Camera
+下一台相機
+
+No Camera
+沒有相機
+
+Olo can’t verify the fan record
+Olo 無法驗證風扇記錄
+
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo 無法儲存你選擇的 Chrome 版本。請重試，或選擇「下載 Olo 自己的副本」。
 
+Olo found no camera on this computer.
+Olo 在這台電腦上找不到相機。
+
+Olo isn’t allowed to open {}.
+Olo 沒有權限開啟 {}。
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo 已儲存你的選擇，但無法啟動已安裝的 Chrome。
+
+Olo’s fan curve
+Olo 的風扇曲線
+
+Open Pictures Folder
+打開圖片檔案夾
+
+Open Videos Folder
+打開影片檔案夾
+
+Photo
+照片
+
+Recording {}
+正在錄製 {}
 
 Remove Items
 移除項目
@@ -8167,6 +8443,9 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 移除此帳號會永久刪除此主機保險庫中的密碼和金鑰。
 
+Rotate automatically in tablet mode
+在平板模式下自動旋轉
+
 Saving which Chrome to start…
 正在儲存要啟動的 Chrome 版本…
 
@@ -8179,11 +8458,173 @@ Share For
 Share with project’s agents
 與專案代理共享
 
+Start Recording
+開始錄製
+
+Take Photo
+拍照
+
+That camera isn’t connected.
+那台相機沒有連接。
+
 The Vault service and its passwords and keys stay on this host.
 保險庫服務和其中的密碼及金鑰會保留在此主機上。
 
+The camera stopped as the video started.
+影片開始時相機停止了。
+
+The photo couldn’t be saved: {}
+無法儲存照片：{}
+
+The power modes can't set the fans
+電源模式無法設定風扇
+
 The provider account selection will be cleared.
 將取消選取供應商帳號。
+
+Some packages couldn’t be downloaded: the mirrors couldn’t be reached, or are behind. Try again later.
+有些套件無法下載：鏡像無法連線，或者落後了。請稍後再試。
+
+Stopped before anything was changed.
+在做任何變更之前已停止。
+
+Install {}, which is held back?
+要安裝被保留的 {} 嗎？
+
+The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
+更新需要 {}，但 pacman.conf（IgnorePkg 或 IgnoreGroup）或此審查保留了它。沒有它，更新無法完成。
+
+Don’t Install
+不安裝
+
+Replace {} with {}?
+要將 {} 取代為 {} 嗎？
+
+The video couldn’t be saved: {}
+無法儲存影片：{}
+
+The video couldn’t be started: {}
+無法開始錄製影片：{}
+
+There isn’t enough USB bandwidth for {}.
+USB 頻寬不足，無法使用 {}。
+
+Timer
+計時器
+
+Timer:
+計時器：
+
+Video
+影片
+
+Your account can’t read {}.
+你的帳號無法讀取 {}。
+
+can't reach the sound server
+無法連線至聲音伺服器
+
+can't record
+無法錄製
+
+no windows open
+沒有開啟的視窗
+
+the camera gave no picture before the video ended
+影片結束前相機沒有給出畫面
+
+the camera stopped before it gave the picture
+相機在給出畫面之前停止了
+
+the microphone the person agreed to couldn't be opened
+無法開啟已同意的麥克風
+
+the microphone the person agreed to isn't connected any more
+已同意的麥克風已不再連接
+
+the microphone was disconnected
+麥克風已中斷連線
+
+the recorder stopped
+錄製程式停止了
+
+the sound server can't be asked about the microphone
+無法向聲音伺服器詢問麥克風
+
+the sound server moved the recording to another microphone
+聲音伺服器把錄音轉到了另一個麥克風
+
+no sound server
+沒有音效伺服器
+
+the sound server did not answer
+音效伺服器沒有回應
+
+the sound server could not confirm the microphone
+音效伺服器無法確認麥克風
+
+the sound server opened the microphone “{}”, not “{}”
+音效伺服器開啟了麥克風「{}」，而非「{}」
+
+the sound server didn't say which microphone it opened for “{}”
+音效伺服器未說明為「{}」開啟了哪個麥克風
+
+the sound server stopped
+聲音伺服器停止了
+
+there was no microphone
+沒有麥克風
+
+{} from {} replaces {}, which is removed.
+來自 {1} 的 {0} 取代 {2}，被取代的套件將被移除。
+
+Don’t Replace
+不取代
+
+Remove {}?
+要移除 {} 嗎？
+
+{} conflicts with {}, which is installed. If {} stays, the update can’t be done.
+{} 與已安裝的 {} 衝突。如果保留 {}，更新無法完成。
+
+Don’t Remove
+不移除
+
+Delete a damaged download?
+要刪除損壞的下載嗎？
+
+{} is damaged ({}), so the update stopped before changing anything. If it’s deleted, the next update downloads it again.
+{} 已損壞（{}），因此更新在做出任何變更前已停止。刪除後，下次更新會重新下載它。
+
+Update Passwords and try again.
+請更新 Passwords 後再試一次。
+
+Update without these packages?
+不帶這些套件更新嗎？
+
+These packages need something that can’t be found: {}. The rest can be updated without them, which Arch calls a partial upgrade.
+這些套件需要的內容找不到：{}。其餘部分可以不帶它們更新，Arch 稱之為部分升級。
+
+Don’t Update
+不更新
+
+Update the Rest
+更新其餘部分
+
+Which package should provide {}?
+由哪個套件提供 {}？
+
+The update needs {}, and several packages provide it. Choose the one to install.
+更新需要 {}，而有多個套件提供它。請選擇要安裝的那個。
+
+Once begun, an update on Arch can’t be stopped.
+Arch 上的更新一旦開始就無法停止。
+
+Replaced by {}
+被 {} 取代
+
+Conflicts with {}
+與 {} 衝突
 
 The screen’s history and pictures will be deleted. Its Chrome profile and other files will go to Trash on the host.
 螢幕的歷史紀錄和擷取畫面將被刪除。Chrome 設定檔和其他檔案將移至主機的垃圾桶。
@@ -8241,6 +8682,9 @@ Its packager wrote nothing.
 
 Its packages’ signatures aren’t checked.
 不檢查此套件來源的套件簽名。
+
+Its password isn’t in the keyring. Edit the account and type it again.
+它的密碼不在鑰匙圈中。請編輯帳號並重新輸入。
 
 Its password isn’t in the keyring: remove it and add it again.
 鑰匙圈中沒有此帳號的密碼，請移除帳號後重新新增。
@@ -8419,6 +8863,9 @@ Kache
 Kache: Build Cache
 Kache：建置快取
 
+Keep
+保留
+
 Keep Both
 保留兩者
 
@@ -8474,7 +8921,7 @@ Keep Only on This Computer
 僅在本機保留
 
 Keep Them Off
-保持關閉
+排除此核心
 
 Keep a busy program’s turn short
 縮短忙碌程式的每輪執行時間
@@ -8797,20 +9244,35 @@ Latest
 Latest:
 最新操作：
 
+Launch
+啟動
+
 Launch Lead Agent
 啟動主導代理
 
 Launch Lead Agent…
 啟動主導代理…
 
+Launch it only if you know where it came from. After that it opens without asking, until what it runs changes.
+只有在你知道它的來源時才啟動它。之後它會直接開啟而不再詢問，直到它執行的內容改變。
+
 Launch the project’s lead or open a terminal, and its fleet is charted here: who works on what, and what passes between them.
 啟動專案的主導代理或開啟一個終端機，這裡就會繪出它的艦隊：誰在做什麼，以及它們之間傳遞了什麼。
+
+Launch “{}”?
+啟動「{}」？
+
+Launch “{}” from “{}”?
+啟動「{1}」中的「{0}」？
 
 Launched lead agent {} (full permissions).
 已啟動主導代理 {}（完整權限）。
 
 Launched lead agent {}.
 已啟動主導代理 {}。
+
+Launcher
+啟動器
 
 Launches with --approve (trusts project tools without prompts).
 以 --approve 啟動（無需詢問即信任專案工具）。
@@ -8883,6 +9345,9 @@ Left Alt
 
 Left Arrow
 左箭頭
+
+Left empty, the tab shows what runs in it again: its program’s or coding agent’s title.
+留空時，分頁重新顯示其中執行的內容：程式或程式設計代理的標題。
 
 Left Half
 左半部分
@@ -9036,6 +9501,9 @@ Like:
 
 Limit
 限制
+
+Limit charging
+限制充電
 
 Limit charging to {}%
 將充電上限設為 {}%
@@ -9310,8 +9778,14 @@ Looking for the phone…
 Looking for volumes…
 正在尋找磁碟區…
 
+Looking for {}’s mail servers…
+正在尋找 {} 的郵件伺服器…
+
 Looking this computer over…
 正在檢查這台電腦…
+
+Looking up {}’s mail servers…
+正在查詢 {} 的郵件伺服器…
 
 Looking…
 正在尋找…
@@ -9423,6 +9897,12 @@ Mail is read only while a page waits for a code, for up to a minute.
 
 Mail is read only while a page waits for a code, for up to a minute. A phone, set up in Phone, is looked in too.
 僅當頁面等待驗證碼時才讀取郵件，最多一分鐘。也會檢查「電話」中設定的手機。
+
+Mail reads and sends mail for your accounts on other IMAP servers, such as mailbox.org, Posteo, iCloud or a domain of your own.
+Mail 讀取和傳送你在其他 IMAP 伺服器上的帳號郵件，例如 mailbox.org、Posteo、iCloud 或你自己的網域。
+
+Mail stops reading this account. Its mail stays on the server.
+Mail 將不再讀取此帳號。它的郵件會保留在伺服器上。
 
 Mail to {} ({})
 發往 {} 的郵件（{}）
@@ -9537,6 +10017,9 @@ Manage…
 
 Manually
 手動
+
+Many providers need an app password for Olo instead of your account password. Olo keeps the password in your login keyring.
+許多服務供應商要求使用 Olo 專用的應用程式密碼，而不是你的帳號密碼。Olo 將密碼保存在你的登入鑰匙圈中。
 
 Mapped
 已映射
@@ -9783,6 +10266,9 @@ More noise
 
 More space between windows
 增大視窗間距
+
+Most take the whole address.
+大多數使用完整地址。
 
 Mostly clear
 大部晴朗
@@ -10153,6 +10639,9 @@ Names:
 Narrower than sRGB ({}% of it)
 色域小於 sRGB（覆蓋 {}%）
 
+Natural scrolling (content follows the wheel)
+自然捲動（內容隨滾輪移動）
+
 Natural scrolling (content follows your fingers)
 自然捲動（內容隨手指移動）
 
@@ -10218,6 +10707,9 @@ Never Warned About
 
 Never fade
 不淡出
+
+Never lock by itself
+永不自動鎖定
 
 Never since the computer started
 開機以來從未發生
@@ -10338,6 +10830,9 @@ New Window
 
 New Windows Open In
 新視窗開啟位置
+
+New Windows in Standard Mode
+標準模式下的新視窗
 
 New Worktree…
 新增工作樹…
@@ -10500,6 +10995,9 @@ No Groups
 
 No Guesses Found
 無拼字建議
+
+No IMAP accounts yet
+還沒有 IMAP 帳號
 
 No Item Selected
 未選擇項目
@@ -10852,6 +11350,9 @@ No sessions
 No sessions running
 沒有執行中的工作階段
 
+No sound
+無聲音
+
 No space around an auto-tiled window alone
 只有一個自動平鋪視窗時不留邊距
 
@@ -11025,6 +11526,9 @@ Not asked yet
 
 Not at their prompts in time, so the move’s message isn’t typed in: {}.
 未及時回到提示字元，因此未輸入遷移訊息：{}。
+
+Not authorized
+未獲授權
 
 Not backed up yet
 尚未備份
@@ -11317,6 +11821,9 @@ Nothing is saved until then.
 Nothing is saved while Armada can’t read its settings.
 在 Armada 無法讀取其設定期間，不會儲存任何內容。
 
+Nothing is sent to them yet.
+尚未傳送任何內容給它們。
+
 Nothing matches “{}”.
 沒有與「{}」相符的內容。
 
@@ -11427,6 +11934,9 @@ Nothing was removed from {}’s folder: another host is connected now.
 
 Nothing was removed: another host is connected now.
 沒有移除任何內容：現在連線的是另一台主機。
+
+Nothing was sent to it.
+沒有傳送任何內容給它。
 
 Nothing was sent. {}
 未傳送任何內容。{}
@@ -11734,6 +12244,21 @@ Olo Rex Client：代理程式與工作階段
 Olo Rex:
 Olo Rex:
 
+Olo couldn’t find this address’s servers.
+Olo 找不到此地址的伺服器。
+
+Olo couldn’t make a secure connection to {}. Check the port and security.
+Olo 無法與 {} 建立安全連線。請檢查連接埠和安全設定。
+
+Olo couldn’t save the account.
+Olo 無法儲存帳號。
+
+Olo couldn’t sign in to the incoming server.
+Olo 無法登入收件伺服器。
+
+Olo couldn’t sign in to the outgoing server.
+Olo 無法登入寄件伺服器。
+
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 這台電腦上沒有 {} 的專屬應用程式。請填入用戶端 ID 和金鑰（Google Cloud ▸ 對應的 Olo 專案 ▸ 用戶端），或取消並選擇「新增 Google 帳號…」，讓代理程式代為設定。
 
@@ -11811,6 +12336,15 @@ Olo 就在這台電腦上執行：不需要在這台電腦上安裝任何項目�
 
 Olo saying its name
 Olo 讀出自己的名字
+
+Olo signs in to both servers again before it keeps the change.
+儲存變更前，Olo 會重新登入兩台伺服器。
+
+Olo signs in to both servers and signs out again. No mail is sent.
+Olo 登入兩台伺服器後再登出。不會傳送郵件。
+
+Olo signs in with it to check the servers.
+Olo 用它登入以檢查伺服器。
 
 Olo updates its skills for agents at each agent’s start, or now.
 Olo 會在每個代理程式啟動時更新其代理程式技能，也可以現在更新。
@@ -11983,8 +12517,8 @@ On hold
 On it now
 目前使用
 
-On the day, at 9 AM
-當天上午 9 點
+On the day, at {}
+當天{}
 
 On the host
 在主機上
@@ -12087,6 +12621,15 @@ Only github.com repositories are supported.
 
 Only on battery power
 僅在電池供電時
+
+Only some batteries may have changed.
+可能只有部分電池已變更。
+
+Only some batteries may have changed. {}
+可能只有部分電池已變更。{}
+
+Only some of the batteries are limited. Turn on to limit them all.
+只有部分電池設了充電上限。開啟後將全部設定。
 
 Only the active window shows, zoomed, with its dialogs over it.
 只顯示作用中視窗，並放大鋪滿，其對話框顯示在上方。
@@ -12259,6 +12802,9 @@ Open the sign-in page on this computer, or scan the code with your phone. After 
 Open the website
 打開網站
 
+Open the {} Tab
+開啟「{}」標籤頁
+
 Open with {}
 使用 {} 開啟
 
@@ -12352,6 +12898,9 @@ Other Applications
 Other Mice
 其他滑鼠
 
+Other Programs
+其他程式
+
 Other Updates
 其他更新
 
@@ -12403,6 +12952,18 @@ Out of the list and the tab’s count, for you alone: under Archived.
 Outdoor License
 戶外許可證
 
+Outgoing (SMTP)
+寄件（SMTP）
+
+Outgoing port
+寄件連接埠
+
+Outgoing server
+寄件伺服器
+
+Outgoing user name
+寄件使用者名稱
+
 Output
 輸出
 
@@ -12414,6 +12975,9 @@ Overview
 
 Overview of every window
 所有視窗概覽
+
+Overview of the application's windows
+應用程式視窗概覽
 
 Overwrite the old data with zeros (slow)
 用零覆蓋舊資料（較慢）
@@ -12676,6 +13240,9 @@ Passwords 已鎖定
 Passwords is locked.
 Passwords 已鎖定。
 
+Passwords isn’t connected. Reopen Passwords and try again.
+Passwords 尚未連線。請重新開啟 Passwords 後再試一次。
+
 Passwords isn’t running.
 Passwords 未執行。
 
@@ -12696,6 +13263,9 @@ Passwords 會在本機加密儲存項目，也可以與 1Password 帳號雙向�
 
 Passwords keeps your items on this computer, encrypted, and can keep them in step with your 1Password accounts both ways. To sync, turn on Settings ▸ Developer ▸ Integrate with other apps in 1Password, then name the accounts.
 Passwords 會在本機加密儲存項目，也可以與 1Password 帳號雙向同步。要啟用同步，請在 1Password 的「設定 ▸ 開發者」中開啟「與其他應用程式整合」，然後輸入帳號名稱。
+
+Passwords lost its connection. Olo will ask for approval again.
+Passwords 的連線已中斷。Olo 會再次請求你的核准。
 
 Passwords on this screen has no SSH keys shared with it.
 此螢幕上的 Passwords 沒有與其共享的 SSH 金鑰。
@@ -12819,6 +13389,9 @@ Phone Settings…
 
 Phone number:
 電話號碼：
+
+Pi
+Pi
 
 Pi uses the endpoints its own settings name.
 Pi 使用其自身設定中指定的端點。
@@ -12951,6 +13524,9 @@ Pool
 
 Port
 連接埠
+
+Port 143 wants STARTTLS, which Olo doesn’t use for IMAP.
+連接埠 143 需要 STARTTLS，而 Olo 不在 IMAP 中使用它。
 
 Port {} is in use by another app.
 連接埠 {} 正由其他 App 使用。
@@ -13108,6 +13684,9 @@ Previous auto-tiling layout
 Previous day, week or month
 上一天、上一週或上個月
 
+Previous fingerprint: {}
+先前的指紋：{}
+
 Previous tab in the window
 視窗中的上一個分頁
 
@@ -13228,8 +13807,8 @@ Project draining.
 Project paused.
 專案已暫停。
 
-Project restored.
-專案已還原。
+Project resumed.
+已繼續專案。
 
 Project started.
 專案已啟動。
@@ -13356,6 +13935,9 @@ Quit, dropping the touches
 
 Quota Left
 剩餘配額
+
+Quota unavailable
+無法取得配額
 
 Quotas:
 額度：
@@ -13540,6 +14122,9 @@ Real-time priority
 Real-time timeout
 即時執行逾時
 
+Rearranging Tiles
+重新排列平鋪塊
+
 Received
 已接收
 
@@ -13632,6 +14217,9 @@ Recording a voice message, {}
 
 Recording a voice message, {}: Send Voice Message or Cancel Recording
 正在錄製語音訊息，{}。請選擇「傳送語音訊息」或「取消錄製」
+
+Recording without sound: {}
+正在無聲錄製：{}
 
 Recording {} since {}
 從 {1} 開始錄製{0}
@@ -13999,6 +14587,9 @@ Rename Section
 Rename Session…
 重新命名工作階段…
 
+Rename Tab
+重新命名分頁
+
 Rename Tab…
 重新命名分頁…
 
@@ -14212,8 +14803,8 @@ Restore Defaults
 Restore Files…
 還原檔案…
 
-Restore Project
-還原專案
+Resume Project
+繼續專案
 
 Restore To…
 還原到…
@@ -14668,6 +15259,9 @@ Save in:
 Save it first: it is opened from this computer.
 請先儲存：它會從這台電腦開啟。
 
+Save photos and videos as the preview shows them
+依預覽所示儲存照片和影片
+
 Save the {n} files of this list not saved yet.
 other: 儲存此清單中尚未儲存的 {n} 個檔案。
 
@@ -14716,6 +15310,9 @@ Saves Olo's settings and what apps keep between runs in one file, to bring back 
 Save…
 儲存…
 
+Saving
+儲存
+
 Saving Power
 節能
 
@@ -14730,6 +15327,9 @@ Saving stopped: what was saved before is kept.
 
 Saving the log as {}… {}
 正在將記錄檔儲存為 {}… {}
+
+Saving the video…
+正在儲存影片…
 
 Saving {} of {}: {}…
 正在儲存第 {} 個（共 {} 個）：{}…
@@ -14832,6 +15432,9 @@ Screenshots
 
 Scroll
 捲動
+
+Scroll for more · Esc clears the search
+捲動查看更多 · 按 Esc 清除搜尋
 
 Scroll for more · Esc closes
 捲動查看更多 · 按 Esc 關閉
@@ -15772,6 +16375,9 @@ Signing in as {}…
 Signing in to Fastmail…
 正在登入 Fastmail…
 
+Signing in to {}…
+正在登入 {}…
+
 Signs In With
 登入方式
 
@@ -16143,6 +16749,9 @@ Starting Tailscale…
 
 Starting Up
 正在啟動
+
+Starting a video. Press Escape to cancel.
+即將開始錄製影片。按 Escape 取消。
 
 Starting over…
 正在重新開始…
@@ -16615,6 +17224,9 @@ TCP 建連用時
 TCP/IP
 TCP/IP
 
+Tab name
+分頁名稱
+
 TCP’s own, idle
 TCP 自測值（閒置時）
 
@@ -16722,6 +17334,9 @@ Taken
 
 Taking Control…
 正在接管操作…
+
+Taking a photo. Press Escape to cancel.
+即將拍照。按 Escape 取消。
 
 Tap
 輕點
@@ -16927,6 +17542,9 @@ That password isn’t right. Try again:
 That secret is empty in Passwords.
 Passwords 中的機密值為空。
 
+That tab connects the account to Mail and Calendar with its own sign-in.
+該標籤頁會透過其自己的登入方式，將帳號連接到 Mail 和 Calendar。
+
 That's all of them. Press {} to learn your hands.
 觸碰已收集完畢。按 {} 學習您的手部特徵。
 
@@ -16971,6 +17589,9 @@ The Look’s Own
 
 The MTU is a number of bytes.
 MTU 必須是以位元組為單位的數值。
+
+The name the tab “{}” goes by, whatever runs in it:
+無論其中執行什麼，分頁「{}」都顯示的名稱：
 
 The New Build
 新建置版本
@@ -17131,11 +17752,17 @@ The backups take {} there
 The bell's count in:
 鈴鐺上的計數顯示：
 
+The certificate of {} has changed since you trusted it. Trust the new one only if you know why it changed, for example because you renewed it yourself. Otherwise someone may be intercepting the connection.
+自你信任 {} 的憑證以來，它已經改變。只有在你知道它為何改變時（例如你自己更新了它）才信任新憑證。否則可能有人在攔截連線。
+
 The change couldn’t be made: {}.
 未能完成更改：{}。
 
 The change’s result is unknown. Check the agent before trying again.
 無法確認變更結果。請先檢查代理，再試一次。
+
+The charge limit is no longer available.
+充電上限已無法使用。
 
 The clipboard holds no file or picture to attach.
 剪貼簿中沒有可附加的檔案或圖片。
@@ -17170,8 +17797,8 @@ The copy is whole. What stayed is in “{}”.
 The daemon refused.
 常駐程式拒絕了。
 
-The day before, at 9 AM
-前一天上午 9 點
+The day before, at {}
+前一天{}
 
 The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
 當天的命中率、池中已用插槽，以及最近幾小時的建置與命中次數。
@@ -17608,6 +18235,9 @@ CPU（OpenH264）
 The program in this pane is asking for a password.
 此窗格中的程式正在要求輸入密碼。
 
+The program it runs isn’t on this computer: {}.
+它執行的程式不在這台電腦上：{}。
+
 The project’s folder wasn’t changed: {}
 專案資料夾未變更：{}
 
@@ -17685,6 +18315,9 @@ The sign-in wasn’t finished
 
 The sky and temperature now, and what's coming.
 目前天氣和氣溫，以及接下來的預報。
+
+The sound stopped reaching the video: {}
+聲音已不再錄入影片：{}
 
 The store
 儲存區
@@ -17833,6 +18466,9 @@ There is no limit “{}”.
 There is nothing to share.
 沒有可共享的內容。
 
+There isn’t enough free disk space for the update. Clean the package cache (Maintenance), then try again.
+磁碟可用空間不足，無法更新。請清理套件快取（維護），然後再試。
+
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 {} 上沒有足夠空間。請選擇較短的時間範圍，或在該主機上清出空間。
 
@@ -17904,6 +18540,9 @@ Thinking…
 
 Third folder
 第 3 個資料夾
+
+Thirds
+三分之一區域
 
 This Computer
 這台電腦
@@ -18349,6 +18988,9 @@ Tile All
 Tile All Tabs
 平鋪所有分頁
 
+Tile Edges and Splits
+平鋪塊邊緣和分割
+
 Tile With
 與其他視窗平鋪
 
@@ -18721,6 +19363,12 @@ Trust Folder
 Trust Folder and Repository
 信任資料夾和儲存庫
 
+Trust This Certificate
+信任此憑證
+
+Trust This Certificate?
+信任此憑證？
+
 Trust This Host
 信任此主機
 
@@ -18756,6 +19404,9 @@ Try the Vault again after the host’s service is running.
 
 Trying each setting on it: {} of {}…
 正在逐項試用設定：{} / {}…
+
+Trying the usual server names at {}…
+正在嘗試 {} 的常用伺服器名稱…
 
 Tuned for {}
 已針對 {} 調整
@@ -18874,11 +19525,20 @@ Type in All Panes
 Type the PIN for “{}” (often 0000).
 請輸入「{}」的 PIN（通常為 0000）。
 
+Type the account’s password.
+請輸入帳號密碼。
+
 Type the code “{}” shows on its screen.
 輸入「{}」螢幕上顯示的代碼。
 
 Type the go-ahead in its terminal
 請在它的終端機裡輸入你的許可
+
+Type the incoming server.
+請輸入收件伺服器。
+
+Type the incoming server’s port.
+請輸入收件伺服器的連接埠。
 
 Type the key to press after {}. Esc leaves it as it is.
 請按下要在 {} 之後按的鍵。按 Esc 維持不變。
@@ -18889,6 +19549,12 @@ Type the keys. Esc cancels; ⌫ removes them.
 Type the keys…
 請按下按鍵…
 
+Type the outgoing server.
+請輸入寄件伺服器。
+
+Type the outgoing server’s port.
+請輸入寄件伺服器的連接埠。
+
 Type the passkey shown by “{}”.
 輸入「{}」上顯示的配對碼。
 
@@ -18897,6 +19563,15 @@ Type the password it’s to be opened with.
 
 Type the repository’s address.
 請輸入版本庫位址。
+
+Type the user name the incoming server takes.
+請輸入收件伺服器接受的使用者名稱。
+
+Type the whole address.
+請輸入完整地址。
+
+Type them below. Your provider’s help pages list them.
+請在下方輸入。服務供應商的說明頁面會列出它們。
 
 Type this
 輸入以下內容
@@ -19072,6 +19747,9 @@ Unless the app says; kept while the pointer is over it.
 Unlock Olo Passwords, or add a key to it that root on {} accepts.
 請解鎖 Olo Passwords，或在其中加入 {} 的 root 所接受的金鑰。
 
+Unlock Passwords and try again.
+請解鎖 Passwords 後再試一次。
+
 Unlock Terminal
 解鎖終端機
 
@@ -19122,6 +19800,9 @@ Until Tomorrow
 
 Until Turned Off
 直到手動關閉
+
+Until it does, Mail can’t read this account.
+在此之前，Mail 無法讀取此帳號。
 
 Until this finishes, {} stays stopped.
 完成之前，{} 會保持停止。
@@ -19546,6 +20227,9 @@ Use as:
 Use login user in place
 直接使用登入使用者
 
+Use port 993, where servers take IMAP over TLS from the start.
+請使用連接埠 993，伺服器在該連接埠從一開始就透過 TLS 接受 IMAP。
+
 Use the Usual Order
 恢復常用順序
 
@@ -19558,11 +20242,17 @@ Use the pool
 Use this account
 使用此帳號
 
+Use {}
+使用 {}
+
 Use:
 使用：
 
 User
 使用者
+
+User name:
+使用者名稱：
 
 User {}, over SSH
 使用者 {}，透過 SSH
@@ -19602,6 +20292,9 @@ VPN
 
 VT engine:
 VT 引擎：
+
+Valid until
+有效期限至
 
 Validate Fully…
 完整驗證…
@@ -19987,9 +20680,6 @@ What agents and others on the host know you by
 What belongs to another user can’t be removed.
 屬於其他使用者的內容無法移除。
 
-What changes the project, and replies from its agents, still go to {}. Making this fork the lead gives it the project and makes {} read-only.
-變更專案的操作及其代理的回覆仍會傳給 {}。將此分叉設為主導代理會把專案交給它，並使 {} 變為唯讀。
-
 What does my week look like?
 這週有什麼安排？
 
@@ -20170,6 +20860,9 @@ When am I free today?
 When am I free tomorrow?
 我明天什麼時候有空？
 
+When another program asks for a photo or a video, Camera names the camera, the microphone and where the file goes, and waits for your OK before its countdown.
+當另一個程式要求拍照或錄製影片時，「相機」會說明將使用的相機、麥克風以及檔案的儲存位置，並在倒數前等待你按下 OK。
+
 When does the sun rise tomorrow?
 明天幾點日出？
 
@@ -20184,6 +20877,9 @@ When on, programs on this host, its agents included, can sign in with your keys 
 
 When pressed:
 按下時：
+
+When this is off, Camera saves what the camera sees, so text reads the right way round. When it is on, photos and videos are mirrored whenever the preview is.
+關閉時，「相機」依相機所見儲存，文字方向正確。開啟時，只要預覽是鏡像的，照片和影片也會鏡像。
 
 When to Back Up
 備份時機
@@ -20367,6 +21063,9 @@ Windows
 
 Windows stay where you put them.
 視窗停留在您放置的位置。
+
+Windows to Workspaces
+視窗移到工作區
 
 Wireless Router
 無線路由器
@@ -20689,6 +21388,12 @@ Your password store has no items, or isn’t unlocked.
 Your phone’s calls, messages and one-time codes.
 手機的通話、訊息與一次性驗證碼。
 
+Your provider’s help pages name it. It often starts with “imap.”
+服務供應商的說明頁面會寫明。它通常以「imap.」開頭。
+
+Your provider’s help pages name it. It often starts with “smtp.”
+服務供應商的說明頁面會寫明。它通常以「smtp.」開頭。
+
 Your repositories
 您的版本庫
 
@@ -20760,6 +21465,9 @@ Zoom Pane
 
 Zoom Vertically
 垂直縮放
+
+Zoom and Size
+縮放和大小
 
 Zoom horizontally
 水平縮放
@@ -20880,6 +21588,9 @@ other: 以及另外 {n} 個窗格
 
 and {} more
 以及另外 {} 項
+
+another program set the fans’ curves
+另一個程式設定了風扇曲線
 
 answered
 已回覆
@@ -21019,6 +21730,9 @@ changed by {} {}
 changed {}
 {}更改
 
+charging
+正在充電
+
 charging, full in {}
 正在充電，{} 後充滿
 
@@ -21144,6 +21858,12 @@ exit code {}
 
 exited
 已結束
+
+fan {} refused Olo’s curve
+風扇 {} 拒絕了 Olo 的曲線
+
+fans {} refused Olo’s curve
+風扇 {} 拒絕了 Olo 的曲線
 
 fields
 欄位
@@ -21364,6 +22084,9 @@ its turn
 its updates are failing
 更新一直失敗
 
+it’s a link, and its name comes from the launcher it leads to
+它是連結，名稱來自它指向的啟動器
+
 just now
 剛剛
 
@@ -21429,6 +22152,9 @@ last seen recently
 
 left to the firmware for now
 暫由韌體控制
+
+left to the firmware: {}
+由韌體控制：{}
 
 less than a minute
 不到一分鐘
@@ -21658,6 +22384,9 @@ olo-termd 正在執行（行程 {}，已執行 {}）。
 on
 開
 
+on Olo’s fan curve
+使用 Olo 的風扇曲線
+
 on a fast core at a high clock
 在高頻率的高性能核心上
 
@@ -21720,6 +22449,12 @@ op 已將「{}」加入{}。
 
 op allowed without asking
 已未經詢問允許 op
+
+op can change your passwords.
+op 可以更改你的密碼。
+
+op can use your passwords.
+op 可以使用你的密碼。
 
 op changed Passwords without asking
 op 未經詢問更改了 Passwords
@@ -21949,6 +22684,9 @@ the account signed in
 the account’s
 此帳號的
 
+the account’s password or an app password
+帳號密碼或應用程式密碼
+
 the agent didn’t start: {}
 代理程式未能啟動：{}
 
@@ -22144,6 +22882,9 @@ this event
 this host
 此主機
 
+this kernel can’t give the fans back to the firmware
+此核心無法把風扇交還給韌體
+
 this site
 此網站
 
@@ -22218,6 +22959,9 @@ typing in {}’s terminal
 
 unassigned
 未指派
+
+unchanged: the one in the keyring
+不變：使用鑰匙圈中的密碼
 
 under a minute
 不到一分鐘
@@ -22305,6 +23049,9 @@ waiting for lead
 
 waiting for {}
 等待 {}
+
+web app
+網頁應用程式
 
 website
 網站
@@ -22939,6 +23686,9 @@ other: {n} 個工作中
 {} accounts
 {} 個帳號
 
+{} accounts are set up on the {} tab.
+{} 帳號在「{}」標籤頁中設定。
+
 {} added a reminder for {}: {}
 {} 為 {} 新增了提醒：{}
 
@@ -23101,6 +23851,9 @@ other: {n} 個工作中
 {} couldn’t be cloned: {}
 無法複製 {}：{}
 
+{} couldn’t be found. Check the server’s name.
+找不到 {}。請檢查伺服器名稱。
+
 {} couldn’t be put back in the Trash. Look in “{}”.
 無法放回垃圾桶：{}。請查看「{}」。
 
@@ -23155,11 +23908,17 @@ other: {n} 個工作中
 {} didn’t answer
 {} 沒有回應
 
+{} didn’t answer. Check the port, or try again later.
+{} 沒有回應。請檢查連接埠，或稍後再試。
+
 {} didn’t download: {}
 {} 下載失敗：{}
 
 {} didn’t say how its limits stand.
 {} 未回報其上限狀態。
+
+{} didn’t take the user name and password ({}).
+{} 不接受該使用者名稱和密碼（{}）。
 
 {} different commands, of {} run
 共執行 {1} 次，涉及 {0} 條不同的指令
@@ -23169,6 +23928,9 @@ other: {n} 個工作中
 
 {} doesn’t hold a JSON object.
 {} 不包含 JSON 物件。
+
+{} doesn’t offer STARTTLS on this port. Use TLS on port 465 if it has it.
+{} 在此連接埠上不提供 STARTTLS。如果它支援，請在連接埠 465 上使用 TLS。
 
 {} dpi as it comes
 預設 {} dpi
@@ -23551,6 +24313,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} joined the pool; {} still isn’t signed in.
 {} 已加入池；{} 仍未登入。
 
+{} keeps its mail at {}. These are that provider’s servers.
+{} 的郵件託管在 {}。這些是該服務供應商的伺服器。
+
 {} kept in {}{}.
 {} 儲存在 {} 中{}。
 
@@ -23610,6 +24375,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} need you
 {} 個需要你處理
+
+{} needs a {} sign-in, which Olo doesn’t have yet.
+{} 需要 {} 登入，而 Olo 尚未支援。
+
+{} needs an app password for Olo. Make an App Password opens the page where you create one.
+{} 要求使用 Olo 專用的應用程式密碼。「建立應用程式密碼」會開啟建立頁面。
 
 {} needs full access.
 {} 需要完全存取權限。
@@ -23776,6 +24547,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {} profile · not in force: {}
 {} 設定 · 未生效：{}
 
+{} profile · {}
+{} 設定檔 · {}
+
 {} put “{}” under {} on the Status Board
 {} 將「{}」加入狀態看板的「{}」
 
@@ -23787,6 +24561,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 
 {} read back
 已讀回 {}
+
+{} remaining
+剩餘 {}
 
 {} renamed the project “{}” to “{}”
 {} 將專案「{}」重新命名為「{}」
@@ -23841,6 +24618,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 
 {} shared with this screen
 與此螢幕共享的有 {}
+
+{} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
+{} 出示了一個你的系統不信任的憑證。只有在你確定該憑證屬於這台伺服器時（例如伺服器由你自己執行）才信任它。
 
 {} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
 {} 透過 Token Pool 登入，但其中沒有 {} 帳號：請新增一個（「{}」），或選擇「其自己的登入」。
@@ -23995,6 +24775,15 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {} was already removed.
 {} 已被移除。
 
+{} was disconnected.
+{} 已中斷連接。
+
+{} was disconnected. The video was saved up to then.
+{} 已中斷連接。影片已儲存到中斷時為止。
+
+{} was kept as you changed it; the package’s new version is beside it, as {}.pacnew.
+{} 保留了你修改後的樣子；套件的新版本放在旁邊，名為 {}.pacnew。
+
 {} was made again since you were asked.
 詢問你之後，{} 又被重新建立了。
 
@@ -24039,6 +24828,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · the fan service is stopped
+{} · 風扇服務已停止
 
 {}, {} there
 當地時間：{} {}
@@ -24340,8 +25132,8 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {}: {}. {}. {}
 {}：{}。{}。{}
 
-{}:00 {} hits, {} misses, {} built incrementally, {} not cacheable
-{}:00 命中 {} 次，未命中 {} 次，增量建置 {} 次，不可快取 {} 次
+{} · {} hits, {} misses, {} built incrementally, {} not cacheable
+{} · 命中 {} 次，未命中 {} 次，增量建置 {} 次，不可快取 {} 次
 
 {}; not allowed {} (sign in again)
 {}；未獲准使用{}（請重新登入）
@@ -24372,6 +25164,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 
 {}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
 {} 的 Token Pool 來自較舊的 Olo。請更新它，以便在這裡查看和管理：它的帳號會保留，正在回應的要求不會中斷。
+
+{}’s certificate isn’t one your system trusts.
+你的系統不信任 {} 的憑證。
 
 {}’s command is taken off:
 {} 的命令將被移除：
@@ -24511,6 +25306,12 @@ other: 「{}」和另外 {n} 個程式仍在執行，關閉後將停止。
 “{}” and {n} other programs are still running in this window. Close it anyway?
 other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎？
 
+“{}” can sign in with your SSH keys.
+「{}」可以使用你的 SSH 金鑰登入。
+
+“{}” can use the requested item.
+「{}」可以使用要求的項目。
+
 “{}” can't be found.
 找不到「{}」。
 
@@ -24522,6 +25323,9 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 
 “{}” can’t be deleted: 1Password keeps it for every account.
 無法刪除「{}」：1Password 的每個帳號都會保留此項。
+
+“{}” can’t be opened.
+無法開啟「{}」。
 
 “{}” can’t be read: it wasn’t attached.
 無法讀取「{}」：未附加。
@@ -24986,10 +25790,10 @@ Sun
 {0}日 {1} {2}年
 
 {0} – {1} {2}
-{0}日至{1}日 {2}
+{2}{0}日至{1}日
 
 {0} – {1} {2} {3}
-{0}日至{1}日 {2} {3}年
+{3}年{2}{0}日至{1}日
 
 {2} {0} – {1}
 {2}{0}日至{1}日
@@ -25329,3 +26133,4623 @@ Couldn’t load font styles: {}
 
 Style missing; using {}.
 樣式缺失；使用{}。
+
+Mixed {}
+混合 {}
+
+Window {}
+視窗 {}
+
+Unknown app
+未知 App
+
+Show Selected
+顯示所選項目
+
+Show All {}
+全部顯示（{}）
+
+Show Last Tab
+顯示最後一個分頁
+
+Application
+應用程式
+
+Filter tabs
+篩選分頁
+
+No matching tabs
+沒有符合的分頁
+
+Click a row to show its tab.
+按一下某列即可顯示對應的分頁。
+
+Olo approved an unlock request without asking.
+Olo 已自動核准解鎖要求。
+
+The saved password was rejected. Olo will ask for approval again.
+儲存的密碼遭拒。Olo 會再次請求你的核准。
+
+Tab Bundle
+分頁組合
+
+Bundle Tabs
+組合分頁
+
+{} stayed outside the bundle.
+{} 未加入分頁組合。
+
+At least two tabs must be available.
+至少需要兩個可用的分頁。
+
+Answer the prompt first.
+請先回應提示。
+
+Release input first.
+請先釋放輸入控制。
+
+This window must stay visible.
+此視窗必須保持可見。
+
+This window is being shared.
+正在共享此視窗。
+
+Bundle {n} Tabs
+other: 組合 {n} 個分頁
+
+The tabs changed. Open the menu again.
+分頁已變更。請重新開啟選單。
+
+Undo Bundle
+還原組合分頁
+
+Put in Bundle
+加入分頁組合
+
+Put Back in Bundle
+放回分頁組合
+
+Show in Separate Window
+在獨立視窗中顯示
+
+Hide Group
+隱藏群組
+
+In Tab Order
+依分頁順序排列
+
+Sort by Name
+依名稱排序
+
+Group by App
+依 App 分組
+
+Use App Names Only
+只使用 App 名稱
+
+OpenSSH client
+OpenSSH 用戶端
+
+OpenSSH server
+OpenSSH 伺服器
+
+Doctor couldn’t verify ML-KEM support. Check the OpenSSH settings manually.
+Doctor 無法確認是否支援 ML-KEM。請手動檢查 OpenSSH 設定。
+
+Doctor left the file unchanged because it contains local edits.
+檔案包含本機修改，Doctor 保留了原檔。
+
+Prefer ML-KEM for SSH connections.
+SSH 連線優先使用 ML-KEM。
+
+Replace the old settings with algorithms this computer supports.
+以這部電腦支援的演算法取代舊設定。
+
+Remove the old settings so OpenSSH uses the system policy.
+移除舊設定，讓 OpenSSH 使用系統原則。
+
+Check the OpenSSH settings again before applying this change.
+套用變更前，請再次檢查 OpenSSH 設定。
+
+OpenSSH rejected the settings. Doctor restored the previous configuration.
+OpenSSH 拒絕了這些設定。Doctor 已還原先前的設定。
+
+Doctor couldn’t restore the OpenSSH settings. Check the file before restarting SSH.
+Doctor 無法還原 OpenSSH 設定。請在重新啟動 SSH 前檢查檔案。
+
+OpenSSH prefers ML-KEM.
+OpenSSH 優先使用 ML-KEM。
+
+Choose the system upgrades to apply now.
+選取要立即套用的系統改進。
+
+Doctor needs administrator rights to read /etc/ssh/sshd_config.d. It can’t tell whether its file is there. Ask an administrator to check the folder.
+Doctor 需要管理員權限才能讀取 /etc/ssh/sshd_config.d，無法確定自己的檔案是否在其中。請管理員檢查此資料夾。
+
+• {} (not applied)
+• {}（未套用）
+
+Check in step 2
+在第 2 步中檢查
+
+SSH failed to restart. Doctor restored the previous settings and started the server again.
+SSH 重新啟動失敗。Doctor 已還原先前的設定並再次啟動伺服器。
+
+The SSH server is stopped. Doctor restored the previous settings but couldn’t start the server. Ask an administrator to start it.
+SSH 伺服器已停止。Doctor 已還原先前的設定，但無法啟動伺服器。請聯絡管理員啟動伺服器。
+
+Rename Bundle…
+重新命名分頁組合…
+
+Toggle Selection
+切換選取狀態
+
+Selected conversations: {}
+已選取的對話：{}
+
+Choose an action from the Message menu.
+請從「訊息」選單中選擇操作。
+
+Choose a folder in the same account as the selected conversations.
+請選擇與所選對話屬於同一帳號的資料夾。
+
+Star
+加上星號
+
+Unstar
+移除星號
+
+Mark as Unread
+標為未讀
+
+Unsnooze
+取消稍後提醒
+
+Move to Inbox
+移到收件匣
+
+Taken back: {}.
+已還原：{}。
+
+Redone: {}.
+已重做：{}。
+
+{}. ⌘Z takes it back.
+{}。按 ⌘Z 還原。
+
+A security problem
+一個安全問題
+
+Arch news
+Arch 新聞
+
+Architecture
+架構
+
+Arch’s security tracker lists {} as affected and {} as the fix.
+Arch 的安全追蹤器將 {} 列為受影響版本，將 {} 列為修正版本。
+
+Asking for permission…
+正在要求權限…
+
+CachyOS’s updater
+CachyOS 更新程式
+
+CachyOS’s updater’s checks couldn’t be turned off: {}
+無法關閉 CachyOS 更新程式的檢查：{}
+
+Changing the packages…
+正在變更套件…
+
+Checked after each update
+每次更新後檢查
+
+Checks once a day
+每天檢查一次
+
+Clean Package Cache
+清除套件快取
+
+Clean Package Cache…
+清除套件快取…
+
+Cleaning the cache…
+正在清除快取…
+
+Couldn’t be read
+無法讀取
+
+Downloading {}
+正在下載 {}
+
+Downloading: {} of {}
+正在下載：{} / {}
+
+Error: {}
+錯誤：{}
+
+Fetched
+取得時間
+
+Fetching Arch’s security advisories…
+正在取得 Arch 的安全公告…
+
+Fetching the repositories’ lists…
+正在取得套件來源清單…
+
+It now also changes: {}.
+現在也會變更：{}。
+
+It now also removes: {}.
+現在也會移除：{}。
+
+It only installed packages: nothing older to put back.
+它只安裝了套件：沒有可還原的舊版本。
+
+Its checks are off
+它的檢查已關閉
+
+Its packaging’s whole history
+其打包的完整歷史
+
+Its page on archlinux.org
+它在 archlinux.org 上的頁面
+
+Maintenance
+維護
+
+Mirror List
+鏡像清單
+
+Needs
+相依
+
+No longer in it: {}.
+不再包含：{}。
+
+None now.
+目前沒有。
+
+None since the last update
+自上次更新以來沒有
+
+None to merge
+沒有需要合併的
+
+Not needed
+不需要
+
+Nothing read yet.
+尚未讀取任何內容。
+
+Nothing to clean
+沒有可清除的
+
+Nothing to do: everything is up to date.
+無需動作：一切都是最新的。
+
+OS Updates reads what’s installed and what each repository has.
+系統更新會讀取已安裝的內容與每個套件來源提供的內容。
+
+Open OS Updates to review them.
+開啟系統更新以檢閱它們。
+
+Order
+順序
+
+Package cache
+套件快取
+
+Packages nothing needs
+沒有任何相依的套件
+
+Read Arch’s news first: it says when an update needs something done by hand.
+請先閱讀 Arch 新聞：其中會說明更新何時需要手動操作。
+
+Reading Arch’s news…
+正在讀取 Arch 新聞…
+
+Reading its packaging’s history…
+正在讀取其打包歷史…
+
+Remove Packages Nothing Needs…
+移除沒有任何相依的套件…
+
+Remove These Packages…
+移除這些套件…
+
+Remove {n} Packages Nothing Needs
+other: 移除 {n} 個沒有任何相依的套件
+
+Restart Services
+重新啟動服務
+
+Restart These Services
+重新啟動這些服務
+
+Restarting the services…
+正在重新啟動服務…
+
+Select a repository to see where its packages come from.
+選取一個套件來源，查看其套件的來源。
+
+Select a row to see what it is and what can be done.
+選取一列，查看它是什麼以及可以做什麼。
+
+Settings files
+設定檔
+
+Since the review
+自檢閱以來
+
+The cache was cleaned: {} freed.
+快取已清除：釋放了 {}。
+
+The cache wasn’t cleaned: {}
+快取未清除：{}
+
+The installed packages can’t be read: {}
+無法讀取已安裝的套件：{}
+
+The kernel was updated: restart to use it
+核心已更新：重新啟動以使用新核心
+
+The mirrors have newer lists than when you reviewed it.
+鏡像上的清單比你檢閱時更新。
+
+The news couldn’t be read: {}
+無法讀取新聞：{}
+
+The update has changed since you reviewed it
+自你檢閱以來，更新內容已變更
+
+These services still run libraries the update replaced: {}. Restart them from Maintenance, or restart the computer.
+這些服務仍在使用已被更新取代的程式庫：{}。請在「維護」中重新啟動它們，或重新啟動電腦。
+
+Trust this packager’s key?
+信任此打包者的金鑰嗎？
+
+Turn Off Its Checks
+關閉它的檢查
+
+Turning off CachyOS’s updater’s checks…
+正在關閉 CachyOS 更新程式的檢查…
+
+Waiting for your answer
+等待你的回答
+
+Warning: {}
+警告：{}
+
+What Changed
+變更內容
+
+cache
+快取
+
+fetched {}
+取得於 {}
+
+pacman asks this before changing anything.
+pacman 在變更任何內容之前都會詢問這個問題。
+
+pacman couldn’t be asked: {}
+無法詢問 pacman：{}
+
+pacman keeps every package it downloads, to go back to an older version without downloading it. Cleaning keeps the newest {} versions of each installed package.
+pacman 會保留它下載的每個套件，以便無需重新下載即可回到舊版本。清除會保留每個已安裝套件的最新 {} 個版本。
+
+pacman.conf names no repositories.
+pacman.conf 中沒有列出任何套件來源。
+
+pacman’s settings (/etc/pacman.conf) can’t be read: {}
+無法讀取 pacman 的設定（/etc/pacman.conf）：{}
+
+{n} More Advisories
+other: 另外 {n} 則公告
+
+{n} Packages
+other: {n} 個套件
+
+{n} files to merge
+other: {n} 個待合併的檔案
+
+{n} of them fix security problems. Open OS Updates to review them.
+other: 其中 {n} 個修正了安全問題。開啟系統更新以檢閱它們。
+
+{n} run replaced libraries
+other: {n} 個仍在使用被取代的程式庫
+
+{n} services restarted.
+other: 已重新啟動 {n} 個服務。
+
+{n} since the last update
+other: 自上次更新以來 {n} 則
+
+{n} updates are waiting
+other: {n} 個更新等待安裝
+
+{} can go
+可釋放 {}
+
+{} couldn’t be restarted: {}
+無法重新啟動 {}：{}
+
+{} of {} (a package in two repositories comes from the earlier one)
+第 {} 個，共 {} 個（同時出現在兩個套件來源中的套件取自較前面的那個）
+
+{} repositories, searched in this order, as /etc/pacman.conf lists them.
+{} 個套件來源，依 /etc/pacman.conf 列出的順序搜尋。
+
+{} {} isn’t in pacman’s cache any more.
+{} {} 已不在 pacman 的快取中。
+
+{} {} isn’t in pacman’s cache, so it can’t be reinstalled.
+{} {} 不在 pacman 的快取中，因此無法重新安裝。
+
+Replaced by another
+由其他套件取代
+
+Nothing to change.
+沒有需要變更的內容。
+
+Setup kept your login screen because it can only restore GDM or SDDM.
+安裝程式只能還原 GDM 或 SDDM，因此保留了目前的登入畫面。
+
+Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
+Olo 無法加入 plymouth 掛鉤。請在 mkinitcpio 使用中的 HOOKS 清單中將 plymouth 加在 systemd 或 udev 之後，然後再試一次。
+
+It can’t be worked out
+無法確定變更內容
+
+It didn’t finish
+操作未完成
+
+Check for system updates automatically
+自動檢查系統更新
+
+cachy-update checks daily. If OS Updates also checks automatically, you may get two notices. You can still run cachy-update in Terminal if you turn off its checks.
+cachy-update 每天檢查更新。如果「系統更新」也自動檢查，你可能會收到兩則通知。關閉自動檢查後，你仍可在終端機中執行 cachy-update。
+
+Automatic checks are off for cachy-update. You can still run it in Terminal.
+cachy-update 的自動檢查已關閉。你仍可在終端機中執行它。
+
+Couldn’t install {}. {}
+無法安裝 {}。{}
+
+Couldn’t remove {}. {}
+無法移除 {}。{}
+
+“{}” isn’t a valid package name.
+「{}」不是有效的套件名稱。
+
+pacman.conf excludes {}.
+pacman.conf 排除了 {}。
+
+The configured repositories have no package named {}.
+已設定的套件庫中沒有名為 {} 的套件。
+
+On Arch, update the whole system in OS Updates.
+在 Arch 上，請在「系統更新」中更新整個系統。
+
+On Arch, manage repositories in pacman.conf and update the system in OS Updates.
+在 Arch 上，請在 pacman.conf 中管理套件庫，並在「系統更新」中更新系統。
+
+These packages need a system update. Update the system in OS Updates first.
+這些套件需要更新系統。請先在「系統更新」中更新系統。
+
+{} If the lists are stale, update the whole system in OS Updates.
+{}如果清單已過時，請在「系統更新」中更新整個系統。
+
+Screen Lock
+螢幕鎖定
+
+Password Manager
+密碼管理器
+
+Codes & Secrets
+驗證碼與機密
+
+Screen Lock…
+螢幕鎖定…
+
+Screen Saver…
+螢幕保護程式…
+
+Power…
+電源…
+
+The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
+閒置 {} 後啟動螢幕保護程式。它只能在執行期間鎖定螢幕。兩個計時器同時開始計時。
+
+Turn on the screen saver to use its password lock.
+請啟用螢幕保護程式以使用密碼鎖定。
+
+Display timeout on battery: {}. Plugged in: {}.
+顯示器關閉時間：使用電池時為 {}，接上電源時為 {}。
+
+Display timeout: {}.
+顯示器關閉時間：{}。
+
+Checking for a presence sensor…
+正在尋找在席感測器…
+
+Olo found no presence sensor.
+Olo 找不到在席感測器。
+
+Change wake and dim settings in Power.
+在「電源」中更改喚醒和調暗設定。
+
+Olo Passwords
+Olo Passwords
+
+Olo Passwords Settings…
+Olo Passwords 設定…
+
+{} Choose where to look for codes in Security ▸ Codes & Secrets.
+{} 在「安全性 ▸ 驗證碼與機密」中選擇尋找驗證碼的位置。
+
+Auto Approve’s countdown
+自動核准倒數計時
+
+CLI default
+CLI 的預設值
+
+Keep It Going’s most in a row
+連續恢復工作的次數上限
+
+Keep It Going’s wait
+繼續工作前的等候時間
+
+denied tools
+已封鎖的工具
+
+effort
+推理強度
+
+environment
+環境變數
+
+flags
+命令列選項
+
+kept prompt
+已儲存的提示詞
+
+model
+型號
+
+the account’s MCP servers
+帳號的 MCP 伺服器
+
+the section “{}” of “{}”
+「{1}」中的「{0}」
+
+use of the Token Pool
+使用 Token Pool
+
+{n} sections
+other: {n} 個區段
+
+{} answered {}’s approval
+{} 回覆了 {} 的核准要求
+
+{} answered {}’s approval: {}
+{} 回覆了 {} 的核准要求：{}
+
+{} answered {}’s question
+{} 回答了 {} 的問題
+
+{} asked {} to wind down and save its work
+{} 請 {} 完成並儲存工作
+
+{} changed Keep It Going’s words for {}
+{} 變更了 {} 的「繼續工作」文字
+
+{} changed a reminder of {}’s: {}
+{} 編輯了 {} 的提醒：{}
+
+{} changed the project “{}” from a manifest
+{} 依據資訊清單變更了專案「{}」
+
+{} changed {} from {} to {}
+{} 將 {} 從 {} 改為 {}
+
+{} changed {}’s {}
+{} 變更了 {} 的設定：{}
+
+{} chose a new conversation for {}
+{} 為 {} 選擇了新對話
+
+{} collapsed {}
+{} 收合了{}
+
+{} elevated {} for {}, until {}
+{} 授予 {} 為期 {} 的 sudo 權限，到 {} 為止
+
+{} ended {}’s elevation
+{} 撤銷了 {} 的 sudo 權限
+
+{} expanded {}
+{} 展開了{}
+
+{} gave {} its own command: {}
+{} 傳送了指令給 {}：{}
+
+{} gave {} its reminder: {}
+{} 傳送了提醒給 {}：{}
+
+{} let fold as its view suggests {}
+{} 還原了{}的預設檢視
+
+{} made the fork {} the project’s lead
+{} 將分支 {} 設為專案負責人
+
+{} made {} the project’s lead
+{} 將 {} 設為專案負責人
+
+{} of “{}”
+「{1}」中的{0}
+
+{} paused {}
+{} 暫停了 {}
+
+{} pressed “{}” on the pin “{}”
+{0} 按下了釘選項目「{2}」中的「{1}」
+
+{} removed a reminder of {}’s: {}
+{} 移除了 {} 的提醒：{}
+
+{} removed {}
+{} 移除了 {}
+
+{} reset {}’s elevation until {}
+{} 將 {} 的 sudo 權限到期時間改為 {}
+
+{} resumed {}
+{} 讓 {} 繼續工作
+
+{} said Got It to “{}”
+{} 確認了「{}」
+
+{} sent {} a message
+{} 傳送了一則訊息給 {}
+
+{} stopped Auto Approve’s countdown on {}
+{} 停止了 {} 的自動核准倒數計時
+
+{} stopped {}
+{} 停止了 {}
+
+{} took “{}” off the Status Board, from {}
+{0} 從狀態看板的「{2}」中移除了「{1}」
+
+{} turned {} off for {}
+{0} 為 {2} 停用了「{1}」
+
+{} turned {} on for {}
+{0} 為 {2} 啟用了「{1}」
+
+Can’t open your passwords
+無法開啟密碼
+
+Close all other copies of Passwords, then try again.
+請關閉其他所有執行中的 Passwords，然後再試一次。
+
+Enter your password.
+請輸入密碼。
+
+Enter your previous login password to open the vault and use your current password from now on.
+請輸入之前的登入密碼來開啟保險庫。往後請使用目前的密碼。
+
+Files Kept
+保留的檔案
+
+Have you closed all other copies of Passwords? Passwords can now recover the unfinished save.
+你已關閉其他所有執行中的 Passwords 嗎？現在可以復原尚未儲存完畢的檔案。
+
+Keep Saved Vault
+保留已儲存的保險庫
+
+Open the last saved vault? Passwords will keep the other save in a separate file.
+要開啟上次儲存的保險庫嗎？Passwords 會將另一個版本保留在獨立的檔案中。
+
+Opening your passwords…
+正在開啟密碼…
+
+Passwords can’t read the first save. Start a new vault and keep the file, or cancel to restore a backup.
+Passwords 無法讀取首次儲存的檔案。你可以建立保險庫並保留檔案，或取消並從備份回復。
+
+Passwords couldn’t move the unfinished save. Both files are unchanged.
+Passwords 無法移動尚未儲存完畢的檔案。兩個檔案都沒有變更。
+
+Passwords is already open
+Passwords 已開啟
+
+Passwords kept the original file at “{}”.
+Passwords 已將原始檔案保留在「{}」。
+
+Start New Vault
+建立保險庫
+
+The old key is still in your login keyring. Passwords will try to remove it next time.
+舊密鑰仍在登入鑰匙圈中。下次開啟保險庫時，Passwords 會再次嘗試將它移除。
+
+The vault changed. Enter your password again.
+保險庫已變更。請重新輸入密碼。
+
+To open “{}”, quit Passwords, move “passwords.vault” aside and copy this file to “passwords.vault” in the same folder.
+若要開啟「{}」，請結束 Passwords，將「passwords.vault」重新命名，然後將此檔案複製到同一個檔案夾並命名為「passwords.vault」。
+
+Two saves found
+找到兩個版本
+
+Unfinished first save
+首次儲存中斷
+
+Unfinished save
+儲存中斷
+
+Unlock
+解鎖
+
+Unlock your login keyring and try again.
+請解鎖登入鑰匙圈後再試一次。
+
+Yes, Continue
+是，繼續
+
+Your login password changed
+登入密碼已變更
+
+A newer version of Olo saved “{}”. Quit Passwords and update Olo, then open Passwords again.
+「{}」由較新版本的 Olo 儲存。請結束 Passwords，更新 Olo，然後重新開啟 Passwords。
+
+Passwords can’t read “{}”. Quit Passwords and restore “passwords.vault” from a backup. To start a new vault, move the file aside and open Passwords again.
+Passwords 無法讀取「{}」。請結束 Passwords，從備份回復「passwords.vault」。若要建立保險庫，請將檔案移到其他檔案夾，然後重新開啟 Passwords。
+
+Passwords couldn’t record the last sync. Review the changes at the next sync.
+Passwords 無法儲存上次同步的結果。請在下次同步時檢查變更。
+
+Update Olo to open this vault
+更新 Olo 以開啟此保險庫
+
+Site
+網站
+
+Tooltips show after:
+工具提示延遲：
+
+Both are for every program, and for the touchpad too.
+這兩項設定會套用到所有程式，也適用於觸控板。
+
+Arch’s news says when an update needs something done by hand. Read what’s new before updating.
+更新需要手動操作時，Arch 新聞會說明做法。更新前請閱讀最新消息。
+
+An update replaced the running kernel. Until the computer restarts, drivers that aren’t loaded yet (a USB device plugged in) can’t load.
+更新已替換執行中的核心。在重新啟動電腦前，系統無法載入其他驅動程式，例如剛接上的 USB 裝置所需的驅動程式。
+
+The computer runs the newest kernel installed.
+電腦正在執行已安裝的最新核心。
+
+Installed only because another package needed them, and nothing installed needs them now.
+這些套件是為了滿足其他套件的相依需求而安裝的。目前已安裝的套件都不再需要它們。
+
+After an update, a service that was running still uses the libraries it started with until it restarts. OS Updates finds them as each update ends.
+執行中的服務會繼續使用更新前的函式庫，直到服務重新啟動。每次更新完成後，系統更新都會找出這些服務。
+
+Each package’s is checked
+驗證每個套件的簽章
+
+Not checked: its packages could be anyone’s
+不驗證。任何人都可能是套件的提供者。
+
+Its signature is checked
+驗證簽章
+
+Everything waits
+所有操作都會等候
+
+{} (built {})
+{}（建置於 {}）
+
+When a package brings a new version of a settings file that was changed here, the change is kept and the package’s version is put beside it (.pacnew). Compare the two, merge what’s new, then remove the .pacnew file. A .pacsave file is a changed one kept aside when its package was removed, or when the package’s version took its place.
+若你修改過設定檔，系統會保留你的版本，並將套件中的新版本以 .pacnew 為副檔名放在同一個資料夾。請比較兩個檔案，合併新內容，再刪除 .pacnew 檔案。移除套件或以套件版本取代你的檔案時，修改過的檔案會另存為 .pacsave。
+
+Where From
+來源
+
+Metalink
+Metalink
+
+Mirror list
+鏡像站清單
+
+Made
+建立時間
+
+Checked every
+檢查間隔
+
+Signatures
+簽章
+
+Metadata
+中繼資料
+
+Cost
+成本
+
+If it’s down
+無法使用時
+
+Leaves out
+排除
+
+Only
+僅包含
+
+Proxy
+代理伺服器
+
+Came with
+隨附於
+
+Settings file
+設定檔
+
+Disk space
+磁碟空間
+
+Versions
+版本
+
+Installed as
+安裝原因
+
+Licence
+授權條款
+
+Home page
+首頁
+
+Issued
+發布日期
+
+Fixes
+修正
+
+Security Advisory
+安全性公告
+
+Advisory
+公告
+
+Replaces
+取代
+
+Conflicts With
+衝突項目
+
+Since the Last Update
+自上次更新以來
+
+Earlier
+較早
+
+Can go
+可釋放
+
+pacman’s list
+pacman 清單
+
+Said In
+設定位置
+
+Servers, in the order tried
+伺服器（依嘗試順序）
+
+Everything is up to date
+所有軟體都是最新版本
+
+Checked {}. Check again with {}.
+上次檢查時間為{}。選擇「{}」即可再次檢查。
+
+{} more
+增加 {}
+
+{} less
+減少 {}
+
+New Version
+新版本
+
+Other Update
+其他更新
+
+Security Update
+安全性更新
+
+All Inboxes
+所有收件匣
+
+Unread
+未讀
+
+Starred
+已加星號
+
+Snoozed
+已延後
+
+Drafts
+草稿
+
+All caught up
+沒有新郵件
+
+Nothing's in any inbox. New mail shows here as it comes.
+所有收件匣都是空的。新郵件抵達時會顯示在這裡。
+
+Reply All
+全部回覆
+
+Delete for Good…
+永久刪除…
+
+Nothing to read
+沒有可閱讀的郵件
+
+No message selected
+未選取郵件
+
+Mailboxes
+信箱
+
+Mail Archive
+封存郵件
+
+Anywhere
+所有位置
+
+In
+位置
+
+Subject
+主旨
+
+Mail From
+寄件者
+
+Mail To
+收件者
+
+nothing found
+找不到結果
+
+Found on this computer
+此電腦上的搜尋結果
+
+Search on Server
+在伺服器上搜尋
+
+Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+此電腦只保留每個信箱中最新的郵件。若要找較早的郵件，請在伺服器上搜尋。輸入「in:anywhere」即可搜尋此電腦儲存的所有郵件。
+
+{} cannot start because pool.accounts is missing. Restore the file from backup.
+缺少 pool.accounts，無法啟動 {}。請從備份還原此檔案。
+
+{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
+集區無法讀取歸屬記錄，無法啟動 {}。請從備份還原記錄及其金鑰。
+
+{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
+此集區無法辨識歸屬記錄，無法啟動 {}。請安裝相符的 Olo 版本。
+
+{} cannot start because an account change is unfinished. Resume the change in Providers.
+帳號切換尚未完成，無法啟動 {}。請在「供應商」中繼續切換。
+
+Account Pool manages {}. Use Providers to manage sign-ins.
+Account Pool 管理 {}。請在「供應商」中管理登入。
+
+Item Archive
+封存項目
+
+Conversation Archive
+已封存的對話
+
+Archive {n} Conversations
+other: 封存 {n} 個對話
+
+Unarchive {n} Conversations
+other: 取消封存 {n} 個對話
+
+This item is in the Archive.
+此項目已封存。
+
+Modified {}
+修改時間 {}
+
+Created {}
+建立時間 {}
+
+{n} items selected
+other: 已選取 {n} 個項目
+
+in {} and {}
+位於「{}」和「{}」
+
+across {n} locations
+other: 分散在 {n} 個位置
+
+Merge Items…
+合併項目…
+
+Move to
+移至
+
+Merge Items
+合併項目
+
+Merge into “{}”
+合併至「{}」
+
+Merging…
+正在合併…
+
+Merge {n} items into one. Passwords keeps each distinct field, website, tag and note.
+other: 將 {n} 個項目合併為一個。Passwords 會保留所有不重複的欄位、網站、標籤和備註。
+
+Primary item:
+主要項目：
+
+Move to Archive (recommended)
+移至封存（建議）
+
+Delete permanently
+永久刪除
+
+Other items:
+其他項目：
+
+Loading item details…
+正在載入項目詳細資訊…
+
+Added fields:
+新增的欄位：
+
+Added websites:
+新增的網站：
+
+Added tags:
+新增的標籤：
+
+Notes appended from:
+備註來源：
+
+Attachments carried over:
+保留的附件：
+
+Kept differing “{}” from “{}” under {}
+「{}」欄位的值不同，已將「{}」中的值保留在「{}」下
+
+Deleting other items with attached files can’t be undone.
+刪除含有附件的其他項目後，無法還原此動作。
+
+{n} identical fields kept once.
+other: {n} 個重複欄位各保留了一份。
+
+All fields match.
+所有欄位都相同。
+
+Merge {n} Items
+other: 合併 {n} 個項目
+
+Preview
+預覽
+
+“{}” is a {} (merged into {}).
+「{}」的類型為「{}」，會合併到類型為「{}」的項目中。
+
+“{}” has an attached document (“{}”). Keep the other items in the Archive if you still need that file.
+「{}」附有文件「{}」。若仍需使用此檔案，請將其他項目保留在封存中。
+
+API Credentials
+API 憑證
+
+Bank Accounts
+銀行帳戶
+
+Categories
+類別
+
+Credit Cards
+信用卡
+
+Crypto Wallets
+加密貨幣錢包
+
+Databases
+資料庫
+
+Driver Licenses
+駕照
+
+Identities
+身分
+
+Logins
+登入
+
+Medical Records
+醫療記錄
+
+Memberships
+會員資料
+
+Outdoor Licenses
+戶外許可證
+
+Passports
+護照
+
+Password Items
+密碼
+
+Reward Programs
+獎勵計畫
+
+SSH Keys
+SSH 金鑰
+
+Secure Notes
+安全備註
+
+Servers
+伺服器
+
+Social Security Numbers
+社會安全號碼
+
+Software Licenses
+軟體授權
+
+Wireless Routers
+無線路由器
+
+{} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
+此服務無法啟動 Account Pool 代理程式，因此無法啟動 {}。請更新主機上的 Olo Agent Armada。
+
+{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
+集區服務無法確認歸屬，因此無法啟動 {}。請重新啟動集區服務。
+
+{} cannot start because the pool host cannot report ownership. Update the pool host.
+集區服務無法回報歸屬，因此無法啟動 {}。請更新集區服務。
+
+Restore pool.accounts
+還原 pool.accounts
+
+Restore the record and key
+還原記錄和金鑰
+
+Unknown format. Update Olo.
+格式不明。請更新 Olo。
+
+Resume change in Providers
+在「供應商」繼續變更
+
+{} cannot start. Armada’s settings in config.toml changed. Restore the previous tui.status_line list with five-hour-limit and weekly-limit first.
+無法啟動 {}。config.toml 中的 Armada 設定已變更。請還原原本的 tui.status_line 清單，將 five-hour-limit 和 weekly-limit 放在最前面。
+
+{} cannot start. Armada’s settings in settings.json changed. Restore statusLine.type and statusLine.command to the values Armada set.
+無法啟動 {}。settings.json 中的 Armada 設定已變更。請將 statusLine.type 和 statusLine.command 還原為 Armada 設定的值。
+
+{} cannot start. Armada’s settings in .gemini/antigravity-cli/settings.json changed. Restore statusLine.command and usageIndicators to the values Armada set.
+無法啟動 {}。.gemini/antigravity-cli/settings.json 中的 Armada 設定已變更。請將 statusLine.command 和 usageIndicators 還原為 Armada 設定的值。
+
+Restore status line
+還原狀態列
+
+Update Armada for Account Pool
+更新 Armada 以支援 Account Pool
+
+Pool offline. Restart it.
+集區離線。請重新啟動。
+
+Update the pool host
+更新集區服務
+
+Passwords couldn’t reopen the vault after the update.
+更新後，Passwords 無法重新開啟保險庫。
+
+This version cannot run Account Pool. Install the matching Olo version.
+此版本不支援 Account Pool。請安裝相符的 Olo 版本。
+
+Host Port
+主機連接埠
+
+Local Address
+本機位址
+
+Forward Port…
+轉送連接埠…
+
+No Ports Forwarded
+未轉送任何連接埠
+
+Forward a port to use an app on the host from this computer.
+轉送連接埠後，即可在這台電腦上使用主機上的應用程式。
+
+Update Armada on both computers to forward ports.
+若要轉送連接埠，請在兩台電腦上更新 Armada。
+
+Cannot open this port
+無法開啟此連接埠
+
+1024 to 65535
+1024 到 65535
+
+{} forwarded port {} for {}.
+{0} 為 {2} 轉送了連接埠 {1}。
+
+{} changed the forward to port {} for {}.
+{0} 將 {2} 的轉送連接埠改為 {1}。
+
+{} stopped forwarding port {} for {}.
+{0} 停止了為 {2} 轉送連接埠 {1}。
+
+Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
+請在 1024 到 65535 之間選擇 SSH、Armada 和 Token Pool 都未使用的連接埠。
+
+This project already forwards that port to that person.
+此專案已為該使用者轉送此連接埠。
+
+The app has disconnected.
+應用程式已中斷連線。
+
+No such forward in this project.
+此專案中沒有該轉送設定。
+
+Connect to the host first.
+請先連線到主機。
+
+Agent Details
+代理程式詳細資訊
+
+Agent Details…
+代理程式詳細資訊…
+
+Content filtered
+內容已篩選
+
+Context
+上下文
+
+Entry model
+啟動模型
+
+Needs approval
+需要核准
+
+Session
+工作階段
+
+Slow response
+回應緩慢
+
+Startup settings
+啟動設定
+
+Viewing
+檢視者
+
+Changes and replies go to {}
+變更和回覆會傳給 {}
+
+Changes at next start
+下次啟動時套用變更
+
+Full Permissions lets the program skip its own approval prompts. It does not grant sudo or change Auto Approve.
+開啟完整權限後，程式可以略過本身的核准提示。這項設定不會授予 sudo 權限，也不會變更「自動核准」。
+
+Full Permissions updated.
+已更新完整權限。
+
+Full Permissions…
+完整權限…
+
+Keep It Going paused
+已暫停繼續工作
+
+Make {} the lead instead of {}?
+要將 {} 設為主導代理，取代 {} 嗎？
+
+Make {} the lead?
+要將 {} 設為主導代理嗎？
+
+Passwordless sudo
+免密碼 sudo
+
+Read-only fork
+唯讀分支
+
+The agent restarts when idle to apply this change.
+代理程式閒置時會重新啟動以套用這項變更。
+
+This change applies the next time the agent starts.
+這項變更會在下次啟動代理程式時生效。
+
+Turn off Full Permissions for {}?
+要為 {} 關閉完整權限嗎？
+
+Turn on Full Permissions for {}?
+要為 {} 開啟完整權限嗎？
+
+ends {}
+{} 結束
+
+{} min left
+還剩 {} 分鐘
+
+Update Olo to choose a password manager and unlock with the screen.
+更新 Olo 後，即可選擇密碼管理器並在解鎖螢幕時一併解鎖。
+
+Default Manager
+預設管理器
+
+1Password
+1Password
+
+Use this manager for SSH and Git
+讓 SSH 和 Git 使用此管理器
+
+Change how Olo Passwords syncs with 1Password, clears the clipboard and answers the op command.
+設定 Olo Passwords 如何與 1Password 同步、清除剪貼簿並回應 op 指令。
+
+Olo Passwords stays locked when you unlock the screen. It keeps your settings for when you switch back.
+解鎖螢幕時，Olo Passwords 仍會保持鎖定。切換回來時，你的設定會保留。
+
+Locking and Unlocking
+鎖定與解鎖
+
+Locking your screen always locks Olo Passwords.
+鎖定螢幕時，Olo Passwords 也會鎖定。
+
+Unlock with the screen
+隨螢幕一起解鎖
+
+Enter your password once to unlock both. If you chose Lock in the File menu, Passwords stays locked.
+輸入一次密碼即可同時解鎖兩者。若你在「檔案」選單中選擇了「鎖定」，Passwords 將保持鎖定。
+
+Face and Fingerprint
+臉部與指紋
+
+After you use your password once this session, your face or fingerprint can unlock both if Passwords allows it.
+在本次工作階段輸入一次密碼後，若 Passwords 允許，即可透過臉部或指紋同時解鎖兩者。
+
+1Password decides when to lock. Unlocking your screen won’t unlock 1Password.
+1Password 自行決定何時鎖定。解鎖螢幕不會解鎖 1Password。
+
+In 1Password, open Settings, then Security to choose when it locks and how to unlock it.
+在 1Password 的「設定」中開啟「安全性」，選擇鎖定時間和解鎖方式。
+
+Open 1Password
+開啟 1Password
+
+Olo couldn’t open 1Password. Check that it’s installed.
+Olo 無法開啟 1Password。請檢查是否已安裝。
+
+Approve Without Asking
+直接核准
+
+During approval, Olo can say yes when 1Password asks to unlock for you. You’ll see a notice each time. Other requests still ask. Locking your screen ends approval.
+授權期間，Olo 可代你同意 1Password 的解鎖要求，每次都會通知你。其他要求仍需確認。鎖定螢幕即結束授權。
+
+At your next sign-in, Olo will leave your SSH agent alone.
+下次登入時，Olo 不會更改你的 SSH 代理程式。
+
+Your SSH configuration names another agent, {}. Check IdentityAgent in ~/.ssh/config.
+SSH 設定指定了其他代理程式 {}。請檢查 ~/.ssh/config 中的 IdentityAgent。
+
+Sign in again to use this manager for SSH. If your login provides an agent, Olo keeps it.
+請重新登入以讓 SSH 使用此管理器。若登入時已有代理程式，Olo 會保留該代理程式。
+
+SSH uses Olo Passwords in this session.
+本次工作階段中 SSH 使用 Olo Passwords。
+
+SSH uses 1Password in this session.
+本次工作階段中 SSH 使用 1Password。
+
+Focus Request
+將焦點移至要求
+
+Provider busy
+供應商忙碌中
+
+Refusals ({})…
+拒絕（{}）…
+
+Review Request
+檢視要求
+
+Review Request…
+檢視要求…
+
+Unlock Passwords to update the forecast
+解鎖 Passwords 以更新天氣預報
+
+Update Passwords to use the Weather widget
+更新 Passwords 以使用 Weather 小工具
+
+Open Weather to allow access to the key
+開啟 Weather 以允許取用密鑰
+
+Weather is waiting for its API key.
+Weather 正在等待 API 金鑰。
+
+{} is waiting for Passwords.
+{} 正在等待 Passwords。
+
+Apps are waiting for Passwords.
+多個 App 正在等待 Passwords。
+
+Unlock Passwords
+解鎖 Passwords
+
+Date {0} {1}
+{0}{1}日
+
+Date {0} {1} {2}
+{2}年{0}{1}日
+
+Month {0} {1}
+{1}年{0}
+
+Short weekday {0} {1}
+{1} 週{0}
+
+Long weekday {0} {1}
+{1} {0}
+
+Date and time {0} {1}
+{0} {1}
+
+{} AM
+上午{}
+
+{} PM
+下午{}
+
+January in a date
+1月
+
+February in a date
+2月
+
+March in a date
+3月
+
+April in a date
+4月
+
+May in a date
+5月
+
+June in a date
+6月
+
+July in a date
+7月
+
+August in a date
+8月
+
+September in a date
+9月
+
+October in a date
+10月
+
+November in a date
+11月
+
+December in a date
+12月
+
+May as a month
+五月
+
+Connecting to the login service…
+正在連線到登入服務…
+
+Enter your password
+請輸入密碼
+
+Signing in
+正在登入
+
+No account added
+未加入帳號
+
+Account added
+已加入帳號
+
+This account is already active.
+此帳號已啟用。
+
+A running program is using this account.
+執行中的程式正在使用此帳號。
+
+Replace the sign-in for this standby account?
+要取代這個備用帳號的登入資訊嗎？
+
+The sign-in terminal disconnected.
+登入終端機已中斷連線。
+
+Add {} Account
+加入 {} 帳號
+
+Save Account
+儲存帳號
+
+Sign-in ended
+登入已結束
+
+Reconnect before the sign-in expires to continue.
+請在登入逾時前重新連線以繼續。
+
+Account Pool couldn’t save this sign-in.
+Account Pool 無法儲存這次的登入資訊。
+
+Cancel discards the unsaved sign-in.
+取消會捨棄未儲存的登入資訊。
+
+Account Pool will discard the old sign-in. The account will stay on standby.
+Account Pool 將捨棄原本的登入資訊。此帳號仍為備用帳號。
+
+Account Pool kept the existing sign-in.
+Account Pool 保留了現有的登入資訊。
+
+The program keeps its account and continues working.
+程式會繼續使用原本的帳號工作。
+
+Running programs keep their current accounts.
+執行中的程式會繼續使用目前的帳號。
+
+Try Again opens a new sign-in terminal.
+選擇「再試一次」會開啟新的登入終端機。
+
+Incorrect password
+密碼錯誤
+
+Welcome
+歡迎
+
+There's no session to start
+沒有可啟動的工作階段
+
+The login service isn't answering ({})
+登入服務沒有回應（{}）
+
+its connection ended
+連線已中斷
+
+Can’t check passwords ({})
+無法驗證密碼（{}）
+
+Swipe your finger or enter your password
+滑動手指或輸入密碼
+
+Touch ID or enter your password
+使用 Touch ID 或輸入密碼
+
+Fingerprint not recognised
+無法辨識指紋
+
+Your face wasn’t recognised.
+無法辨識你的臉部。
+
+This computer is locked.
+這部電腦已鎖定。
+
+until {}
+至 {}
+
+now, until {}
+進行中，至 {}
+
+Then {} · {}
+接下來 {} · {}
+
+Calendar: {}.
+行事曆：{}。
+
+Calendar: {}. {}{}
+行事曆：{}。{}{}
+
+Weekday {0} day {1}
+{1}日{0}
+
+Later today at {}
+今天 {}
+
+Tomorrow at {}
+明天 {}
+
+Back {}
+返回 {}
+
+Back {} {}
+返回 {} {}
+
+Later Today
+今天稍後
+
+This Weekend
+本週末
+
+Starting at {}
+{} 起
+
+Nothing in the {0} weeks from {1}.
+從{1}起的 {0} 週內沒有行程。
+
+Snoozed until {}
+延後至{}
+
+Whole hour {} AM
+上午{}點
+
+Whole hour {} PM
+下午{}點
+
+The pin “{}” was changed {} times, last by {}
+釘選項目「{}」已變更 {} 次，最後由 {} 變更
+
+{} removed the pin “{}”
+{} 移除了釘選項目「{}」
+
+{} gave the pin “{}” to {} and removed the command set by {}
+{} 將釘選項目「{}」交給 {}，並移除了 {} 設定的指令
+
+{} removed the source of the pin “{}”
+{} 移除了釘選項目「{}」的來源
+
+{} set the pin “{}” to run “{}” every {} s in {}
+{0} 將釘選項目「{1}」設為每 {3} 秒在 {4} 中執行一次「{2}」
+
+{} waits for your answer on the pin “{}”
+{} 正在等待您回覆釘選項目「{}」
+
+{} waits for your approval of the pin “{}”
+{} 正在等待您核准釘選項目「{}」
+
+{} asks you to look at the pin “{}”
+{} 請您查看釘選項目「{}」
+
+{} asks to use a tool
+{} 要求使用工具
+
+The hook sent no request. Armada read this from the screen.
+掛鉤未傳送要求。Armada 從畫面讀取了要求。
+
+{}’s conversation may have changed. Choose which one to resume.
+{} 的對話可能已變更。請選擇要繼續的對話。
+
+Delivery attempts: {}
+嘗試傳送次數：{}
+
+Oldest message from {}
+最早的訊息來自 {}
+
+{} via agent {} (no approval)
+{} 透過代理程式 {} 轉達（不代表核准）
+
+Inspect with {}
+使用 {} 查看
+
+{} sent a file
+{} 傳送了檔案
+
+{} changed a pin
+{} 變更了釘選項目
+
+{} asked for your attention
+{} 請您留意
+
+{} stopped running
+{} 已停止執行
+
+A job ended
+一項工作已結束
+
+{} did something
+{} 執行了操作
+
+Someone
+某人
+
+The prompt is too tall to read here. Answer in the agent’s terminal.
+這裡無法顯示完整的請求。請在代理程式的終端機中回答。
+
+Use --trash with absolute local paths or --empty-trash alone.
+請在 --trash 後指定本機絕對路徑，或單獨使用 --empty-trash。
+
+Tracker is running from before this update. Quit it and try again.
+更新前的 Tracker 仍在執行。請結束後再試一次。
+
+Tracker didn’t confirm the request. Check the Trash before trying again.
+Tracker 未確認要求。請先檢查垃圾桶再試一次。
+
+Tracker needs file names in UTF-8.
+Tracker 需要使用 UTF-8 編碼的檔名。
+
+Choose separate items outside the Trash. Leave your home folder and folders that contain the Trash in place.
+請選擇垃圾桶外互不包含的項目。請勿移動個人專屬檔案夾及包含垃圾桶的檔案夾。
+
+Undoing…
+正在復原…
+
+No items.
+沒有項目。
+
+No item selected
+尚未選取項目
+
+Sync with 1Password?
+要與 1Password 同步嗎？
+
+Checking this computer
+正在檢查這部電腦
+
+Getting what Olo needs
+正在取得必要的套件
+
+Downloading Olo
+正在下載 Olo
+
+Unpacking Olo
+正在解壓縮 Olo
+
+Copying files
+正在拷貝檔案
+
+Adding Olo to the login screen
+正在將 Olo 加入登入畫面
+
+Adding RPM Fusion
+正在加入 RPM Fusion
+
+Installing Olo's login screen
+正在安裝 Olo 登入畫面
+
+Installing Olo's boot splash
+正在安裝 Olo 開機畫面
+
+{}, {}; {} GB free.
+{}，{}。可用空間為 {} GB。
+
+Installing {} first, which Olo installs software through.
+正在安裝 Olo 安裝軟體所需的 {}。
+
+{} MB of {} MB
+已下載 {} MB，共 {} MB
+
+Part {} of {}: {}
+第 {} 部分，共 {} 部分：{}
+
+{}% unpacked
+已解壓縮 {}%
+
+Olo is your session from your next login.
+下次登入時會啟動 Olo。
+
+{}…
+{}…
+
+{}: done.
+{}：已完成。
+
+the network is unreachable
+無法連上網路。
+
+Check your network connection and try again. The Installer keeps what it downloaded.
+請檢查網路連線後再試一次。安裝程式會保留已下載的檔案。
+
+“{}” failed. {}
+「{}」失敗。{}
+
+Installation completed. Olo {} is on this computer.
+安裝完成。這部電腦已安裝 Olo {}。
+
+Restart the computer. Olo starts when you sign in on Olo’s login screen.
+請重新啟動電腦。在 Olo 登入畫面登入後，Olo 就會啟動。
+
+Log out. Before you log in again, choose “Olo Desktop” from the session menu. Your other desktop is still there.
+請登出。再次登入前，從工作階段選單選擇「Olo Desktop」。原來的桌面仍可在此選取。
+
+Log out. Before you log in again, choose “Olo Desktop” from the gear menu beside Sign In. You can still choose GNOME.
+請登出。再次登入前，按一下「登入」旁的齒輪，選擇「Olo Desktop」。您仍可選用 GNOME。
+
+Installation stopped. Click “Begin” to continue where you left off.
+安裝已停止。按一下「開始」即可繼續安裝。
+
+Installation completed
+安裝完成
+
+Olo’s newest release
+Olo 最新版本
+
+{} on this computer, for {}
+這部電腦上的 {}，使用者 {}
+
+Fewer Options
+收合選項
+
+More Options
+更多選項
+
+Installer
+安裝程式
+
+The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+請使用一般使用者帳號執行安裝程式。需要時，它會要求輸入管理者密碼。
+
+Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
+不支援這個系統。Olo 需要 Fedora 44 或更新版本、Arch Linux 或其衍生系統（如 CachyOS、EndeavourOS）。
+
+Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
+Olo 需要 Fedora 44 或更新版本。請先升級 Fedora {}。
+
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+目前系統是 Fedora Atomic（Silverblue、Kinoite）。安裝程式適用於 Fedora Workstation。在 Fedora Atomic 上請使用 Olo 儲存庫中的 tools/setup.sh。
+
+Olo is made for x86_64 and aarch64 computers; this is {}.
+Olo 支援 x86_64 和 aarch64。這部電腦使用 {}。
+
+Olo needs about 9 GB free in your home folder; there are {} GB.
+Olo 需要個人專屬檔案夾有約 9 GB 可用空間，目前有 {} GB。
+
+The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and CachyOS.
+安裝程式支援 Fedora Workstation 44 或更新版本、Arch Linux 和 CachyOS。
+
+Check the network connection, then try again.
+請檢查網路連線後再試一次。
+
+Check the network connection, then try again. If the system's software was updating, let it finish first.
+請檢查網路連線。如果系統正在更新，請等完成後再試一次。
+
+RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion 伺服器可能忙碌中。請稍後再試，或略過 RPM Fusion 繼續安裝。Olo 仍可正常運作。
+
+Finding Olo
+正在尋找 Olo
+
+Check the network connection, then try again: what has come so far is kept.
+請檢查網路連線後再試一次。已下載的資料會保留。
+
+Try again: if the archive was damaged, it's downloaded again.
+請再試一次。如果壓縮檔損毀，會重新下載。
+
+Make some room in your home folder, then try again.
+請釋出個人專屬檔案夾的空間後再試一次。
+
+The archive is missing a part: try again.
+壓縮檔缺少一部分。請再試一次。
+
+Try again.
+請再試一次。
+
+The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+無法提高開啟檔案數量上限（{}）。您可以使用 Olo Doctor 提高上限。
+
+Try again: this computer has no other login screen, so Olo needs its own.
+請再試一次。這部電腦沒有其他登入畫面，必須安裝 Olo 登入畫面。
+
+Try again, or leave it out: Olo is on the login screen's session menu either way.
+請再試一次或略過這個步驟。無論如何，Olo 都會出現在登入畫面的工作階段選單中。
+
+Try again, or leave it out.
+請再試一次或略過這個步驟。
+
+Olo's boot splash couldn't be drawn
+無法繪製 Olo 開機畫面。
+
+Olo couldn't be made your session ({}): choose it from the login screen's gear.
+無法將 Olo 設為您的工作階段（{}）。請從登入畫面的齒輪選單選擇 Olo。
+
+Read Olo’s licence. To install Olo, you must agree to it.
+請閱讀 Olo 授權條款。您必須同意條款才能安裝 Olo。
+
+Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
+Olo 會安裝在您的個人專屬檔案夾（~/.local）。每次登入時都可以選擇 Olo 或目前的桌面。
+
+Olo installs in your home folder (~/.local). Choose Olo or GNOME each time you log in.
+Olo 會安裝在您的個人專屬檔案夾（~/.local）。每次登入時都可以選擇 Olo 或 GNOME。
+
+The new version will replace Olo {}.
+新版本將取代 Olo {}。
+
+Save your work and close other programs. Click “Begin”. The Installer asks for the administrator’s password once. You can stop and resume at any time.
+請儲存工作並關閉其他程式，然後按一下「開始」。安裝程式只會要求輸入一次管理者密碼。您可以隨時停止並繼續安裝。
+
+{} The Installer will update the existing copy.
+{}安裝程式會更新現有版本。
+
+Olo needs about 9 GB. Your home folder has {} GB free.
+Olo 需要約 9 GB。您的個人專屬檔案夾有 {} GB 可用空間。
+
+Sign in with Olo to unlock its keyring too. Your current login screen stays installed.
+透過 Olo 登入也會解鎖其鑰匙圈。目前的登入畫面會保留。
+
+Sign in with Olo to unlock its keyring too. GNOME’s login screen (GDM) stays installed.
+透過 Olo 登入也會解鎖其鑰匙圈。GNOME 登入畫面（GDM）會保留。
+
+Show Olo’s picture instead of the usual one when the computer starts.
+電腦啟動時顯示 Olo 的圖片，取代原有圖片。
+
+These repositories are already available for NVIDIA drivers and more video formats.
+提供 NVIDIA 驅動程式及更多影片格式支援的套件庫已可用。
+
+Add repositories for NVIDIA drivers and more video formats. This computer has an NVIDIA card.
+加入套件庫以取得 NVIDIA 驅動程式及更多影片格式支援。這部電腦配有 NVIDIA 顯示卡。
+
+Add repositories for NVIDIA drivers and more video formats.
+加入套件庫以取得 NVIDIA 驅動程式及更多影片格式支援。
+
+Version {}
+版本 {}
+
+Olo is a desktop in the spirit of BeOS. It’s fast, light and easy to understand for people and the agents working alongside them.
+Olo 是秉持 BeOS 精神的桌面，快速、輕巧，讓使用者和一起工作的代理程式都容易理解。
+
+About Installer
+關於安裝程式
+
+Fixing…
+正在修復…
+
+Fixed.
+已修復。
+
+Applied.
+已套用。
+
+Fix {} {}
+修復 {} 個{}
+
+Fix {}
+修復 {} 項
+
+Apply {} {}
+套用 {} 項{}
+
+Apply {}
+套用 {} 項
+
+Sharing expired for Vault item {}.
+保險庫項目 {} 的分享期限已過。
+
+Vault item {} is no longer shared. The service refused a request from {}.
+保險庫項目 {} 已停止分享。服務拒絕了來自 {} 的要求。
+
+{} signed {} {} with the {} key ({}).
+{0} 已使用 {3} 金鑰（{4}）為 {1} {2} 簽章。
+
+Host updated to {} · {}
+主機已更新至 {} · {}
+
+Connect to the host once with Olo Agent Armada to update Agent Screens to {}.
+請用 Olo Agent Armada 連線至主機一次，以便將代理螢幕更新至 {}。
+
+Agent Screens will update to {} when the running screens stop.
+執行中的螢幕停止後，代理螢幕將更新至 {}。
+
+Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
+無法將代理螢幕更新至 {}（{}）。請在 Olo Agent Armada 中按「更新」重試。
+
+Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
+更新至 {} 後找不到代理螢幕。請在 Olo Agent Armada 中選擇「設定代理螢幕」。
+
+Agent Screens is newer than {}. Keep the installed release.
+代理螢幕的版本比 {} 新。請保留已安裝的版本。
+
+this release
+此版本
+
+{} started · {}
+{} 啟動時 · {}
+
+Olo settings before an import ({})
+匯入前的 Olo 設定（{}）
+
+This account's processes
+此帳號的程序
+
+Asking for the password…
+正在要求密碼…
+
+Full: every process, every setting
+可存取所有程序和設定
+
+{n} cores
+other: {n} 核心
+
+I/O
+輸入/輸出
+
+Resource Pressure
+資源壓力
+
+some: {}
+部分：{}
+
+all: {}
+全部：{}
+
+Set {}
+設定 {}
+
+Double-click one to change it (with full access)
+有完整存取權時，按兩下即可變更
+
+Double-click one to change it
+按兩下即可變更
+
+How readily memory is swapped out (0 to 200)
+記憶體換出傾向（0 至 200）
+
+How readily file metadata caches are freed
+檔案中繼資料快取釋放傾向
+
+Memory that may wait to be written before writers wait (%)
+阻擋寫入前待寫記憶體比例（%）
+
+Memory that may wait before writing starts (%)
+開始寫入前待寫記憶體比例（%）
+
+Memory overcommit (0 guess, 1 always, 2 never)
+記憶體超額配置（0 自動，1 一律，2 永不）
+
+Pages read from swap at once (2ⁿ)
+每次讀入的交換頁數（2ⁿ）
+
+Memory kept free (KB)
+保留的可用記憶體（KB）
+
+Group a session's tasks for fairness
+依工作階段將工作分組以公平分配資源
+
+The highest process ID
+最大程序 ID
+
+The most threads at once
+最大並行執行緒數
+
+The most open files at once
+同時開啟的檔案數上限
+
+Files a user may watch for changes
+每位使用者可監看的檔案數
+
+Connections waiting to be accepted, at most
+等待接受的連線數上限
+
+TCP congestion control
+TCP 壅塞控制
+
+Process {} · {} · {}
+程序 {} · {} · {}
+
+Process {}
+程序 {}
+
+{n} dropped
+other: 遺失 {n} 格
+
+{n} gaps
+other: 中斷 {n} 次
+
+{}{} · load {}
+{}{} · 負載 {}
+
+Busy
+忙碌
+
+I/O wait
+I/O 等待
+
+Used
+已用
+
+Cached
+已快取
+
+Network In
+接收
+
+Network Out
+傳送
+
+Charge
+電量
+
+{} taken
+已採用 {}
+
+under 1 µs
+不到 1 微秒
+
+without SIMD
+無 SIMD
+
+Yes ({} before)
+是（先前為 {}）
+
+Each suggestion, from the question to the answer sent
+每則建議從請求到送出回覆所需的時間
+
+Slower than brush waits: some hints are brush’s own
+回覆逾時，部分提示由 brush 自行提供
+
+Disk Read
+讀取
+
+Disk Written
+寫入
+
+Electrical Power
+功率
+
+Charging
+充電中
+
+Discharging
+放電中
+
+Full
+已充飽
+
+Not charging
+未充電
+
+Hottest: {}
+溫度最高：{}
+
+Hit
+命中
+
+Hit (remote)
+命中（遠端）
+
+Miss
+未命中
+
+Not cacheable
+無法快取
+
+Miss: {}
+未命中：{}
+
+not supported by kache
+kache 不支援
+
+not a compile
+非編譯工作
+
+kache's own reason
+kache 自身原因
+
+not recorded
+未記錄
+
+flags or features
+旗標或功能
+
+first build here
+首次在此建置
+
+a new compiler
+新編譯器
+
+the environment
+環境
+
+a dependency changed
+相依項目已變更
+
+its source changed
+原始碼已變更
+
+build settings
+建置設定
+
+evicted from the store
+已從快取移除
+
+{n} builds
+other: {n} 次建置
+
+{}, {}% hits
+{}，命中率 {}%
+
+Its provider refused the sign-in.
+供應商拒絕了登入要求。
+
+`{}` is running: stop it first (oa stop {} {})
+`{}` 正在執行。請先停止這個代理程式（oa stop {} {}）。
+
+`{}` is starting: stop it first (oa stop {} {})
+`{}` 正在啟動。請先停止這個代理程式（oa stop {} {}）。
+
+one of its jobs hasn’t ended: {}: cancel it (oa job cancel {}) or wait for its end
+還有一項工作尚未結束（{}）。請用 oa job cancel {} 取消這項工作，或等候工作結束。
+
+the host said no more
+主機未提供更多資訊
+
+{} of its jobs haven’t ended: {}: cancel them (oa job cancel ID) or wait for their end
+還有 {} 項工作尚未結束（{}）。請用 oa job cancel ID 逐一取消，或等候工作結束。
+
+Restored from {}
+已還原 {} 的內容
+
+Signature {} · {}
+簽名 {} · {}
+
+GNOME Shell ({})
+GNOME Shell（{}）
+
+Mutter ({})
+Mutter（{}）
+
+KWin ({})
+KWin（{}）
+
+GNOME's keyboard settings daemon ({})
+GNOME 鍵盤設定服務（{}）
+
+GNOME's media keys daemon ({})
+GNOME 媒體鍵服務（{}）
+
+GNOME's power daemon ({})
+GNOME 電源服務（{}）
+
+GNOME's XSettings daemon ({})
+GNOME XSettings 服務（{}）
+
+GNOME's colour daemon ({})
+GNOME 色彩服務（{}）
+
+GNOME's dconf service ({}), where olo-dconf answers
+GNOME 的 dconf 服務（{}），由 olo-dconf 回應
+
+GNOME's portal backend ({}), where olo-portal is the backend
+GNOME 入口網站後端（{}），由 olo-portal 接手
+
+GTK's portal backend ({}), where olo-portal is the backend
+GTK 入口網站後端（{}），由 olo-portal 接手
+
+GNOME Keyring ({}), where Olo's keyring answers
+GNOME 鑰匙圈（{}），由 Olo 鑰匙圈回應
+
+gvfs ({}), where programs Olo starts use GIO's own files
+gvfs（{}），Olo 啟動的程式使用 GIO 自己的檔案
+
+gvfs's FUSE folder ({})
+gvfs 的 FUSE 資料夾（{}）
+
+gvfs's metadata ({})
+gvfs 中繼資料（{}）
+
+gvfs's disk monitor ({})
+gvfs 磁碟監視器（{}）
+
+gvfs's phone monitor ({})
+gvfs 手機監視器（{}）
+
+gvfs's camera monitor ({})
+gvfs 相機監視器（{}）
+
+gvfs's iPhone monitor ({})
+gvfs iPhone 監視器（{}）
+
+gvfs's online accounts monitor ({})
+gvfs 線上帳號監視器（{}）
+
+GNOME Online Accounts ({})
+GNOME 線上帳號（{}）
+
+for {n} days
+other: {n} 天
+
+for {n} hours
+other: {n} 小時
+
+for over an hour
+超過一小時
+
+“{}” has run {}
+「{}」已執行{}
+
+“{}” {}
+「{}」已執行{}
+
+and {n} more for over an hour
+other: 另有 {n} 個也已執行超過一小時
+
+A test desktop is still running
+一個測試桌面仍在執行
+
+It is a whole desktop of its own, started by Olo's development tools to try something and never stopped. It still draws and holds memory with no one watching: {}. Ending it leaves your own desktop as it is.
+Olo 開發工具啟動了獨立的測試桌面，測試後沒有關閉。即使無人查看，仍在繪圖並占用記憶體。{}。結束測試桌面不會影響您自己的桌面。
+
+{n} test desktops are still running
+other: 仍有 {n} 個測試桌面在執行
+
+Each is a whole desktop of its own, started by Olo's development tools to try something and never stopped. They still draw and hold memory with no one watching: {}. Ending them leaves your own desktop as it is.
+Olo 開發工具啟動了獨立的測試桌面，測試後沒有關閉。即使無人查看，仍在繪圖並占用記憶體。{}。結束測試桌面不會影響您自己的桌面。
+
+Nothing is backed up
+尚未備份任何內容
+
+DiskBackup isn't set up. Open DiskBackup and choose where backups go (a disk of its own, or your Google Drive): from then on your home folder is backed up every hour, at the computer's idle priority, encrypted, its key kept in Passwords.
+尚未設定 DiskBackup。請開啟 DiskBackup，選擇專用磁碟或 Google 雲端硬碟。此後，每小時都會以閒置優先權加密備份家目錄，金鑰儲存在 Passwords 中。
+
+DiskBackup isn't running
+DiskBackup 未執行
+
+Its service (olo-diskbackup --service) starts with your session and isn't running: nothing is backed up to {} until it does.
+隨工作階段啟動的服務（olo-diskbackup --service）未執行。啟動前不會備份到{}。
+
+Start It
+啟動
+
+Backups are paused
+備份已暫停
+
+DiskBackup is set up to back up to {}, but turned off: what changes now isn't backed up.
+DiskBackup 的備份目的地是{}，但備份已關閉。目前的變更不會備份。
+
+Not backed up for {n} days
+other: 已有 {n} 天未備份
+
+DiskBackup backs up to {} when you ask it to, and hasn't for a while.
+DiskBackup 僅在您要求時備份到{}，距上次備份已有一段時間。
+
+Nothing backed up for {n} days
+other: 已有 {n} 天未完成備份
+
+Nothing backed up yet
+尚未完成過備份
+
+yet
+至今
+
+DiskBackup backs up to {} {}, and nothing has finished {}.
+DiskBackup {1}備份到{0}，但{2}沒有完成備份。
+
+The last didn't finish: {}.
+上次備份未完成（{}）。
+
+Your files are backed up
+檔案已備份
+
+DiskBackup last backed up to {} {}.
+DiskBackup 上次備份到{0}是在{1}。
+
+DiskBackup's key is only on this computer
+DiskBackup 的金鑰僅儲存在這部電腦上
+
+The backups are encrypted with a key kept in this computer's keyring alone: if this computer is lost, they can't be read. Keep it in Passwords too (and so in 1Password), and any computer can restore them.
+加密備份的金鑰只在本機鑰匙圈中。如果電腦遺失，將無法讀取備份。請將金鑰也儲存到 Passwords 中，這樣 1Password 也會儲存金鑰，您就可以從任一部電腦還原備份。
+
+The last backup isn't whole
+上次備份不完整
+
+Checked once it was made, it was missing what some files need ({}): those can't be restored as they were. The damaged parts are let go of, and the next backup sends again what it can.
+備份後檢查發現缺少資料（{}），部分檔案無法還原原貌。損壞的部分會被捨棄，下次備份會盡可能重新傳送。
+
+a key remapping daemon
+按鍵對應服務
+
+a key remapper
+按鍵對應程式
+
+Input Remapper's daemon
+Input Remapper 的背景服務
+
+Input Remapper's reader
+Input Remapper 的讀取程式
+
+a keyboard remapper
+鍵盤對應程式
+
+Interception Tools' daemon
+Interception Tools 的背景服務
+
+No input remapper is running
+沒有執行輸入對應程式
+
+Olo reads the keyboards and mice itself.
+Olo 直接讀取鍵盤和滑鼠輸入。
+
+{} is running and starts at boot
+{} 正在執行且會在開機時啟動
+
+{} is running
+{} 正在執行
+
+{} starts at boot
+{} 會在開機時啟動
+
+Stop and Uninstall {}
+停止並解除安裝 {}
+
+It was installed by hand (/usr/local/bin/{}): the fix stops it, takes it off the boot and removes it; its configuration under /etc is left for you.
+程式是手動安裝的（/usr/local/bin/{}）。修復會停止程式、取消開機啟動並移除程式，保留 /etc 下的設定。
+
+Stop {}
+停止 {}
+
+The fix stops it and takes it off the boot.
+修復會停止程式並取消開機啟動。
+
+{} is {}: it grabs the keyboards (and any mouse with keys on its motion node, such as a Logitech G309) and types through a virtual one{}. Olo maps the Mac keys and Caps Lock itself (Preferences ▸ Keyboard), and a mouse it can't reach ignores Olo's speed and acceleration settings. {}
+{} 是{}。它獨占所有鍵盤及透過同一裝置節點回報按鍵和移動的滑鼠（如 Logitech G309），透過虛擬鍵盤{}輸入。Olo 自行對應 Mac 鍵和大寫鎖定鍵（偏好設定 ▸ 鍵盤）。如果無法直接存取滑鼠，Olo 的速度和加速度設定就不會生效。{}
+
+No other desktop's daemons run in this session
+此工作階段沒有執行其他桌面的服務
+
+Nothing fights Olo for the keys or the power settings.
+沒有其他服務與 Olo 爭用按鍵或電源設定。
+
+A program of another desktop runs in this session
+此工作階段中有一個其他桌面的程式正在執行
+
+{n} programs of another desktop run in this session
+other: 此工作階段中有 {n} 個其他桌面的程式正在執行
+
+{}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
+{}。這些程式回應本應由 Olo 處理的按鍵和電源事件，有些還會獨占裝置。Olo 自行處理這些事件，將結束多餘的程式。
+
+Quit Them
+全部結束
+
+{}, process {}
+{}，程序 {}
+
+{}, processes {} and {}
+{}，程序 {} 和 {}
+
+Nothing of GNOME's runs
+沒有執行 GNOME 服務
+
+Olo answers for dconf, the portals and the keyring itself, and programs it starts use GIO's own files.
+Olo 自行回應 dconf、入口網站和鑰匙圈請求，啟動的程式使用 GIO 自己的檔案。
+
+One of GNOME's services runs
+一個 GNOME 服務正在執行
+
+{n} of GNOME's services run
+other: {n} 個 GNOME 服務正在執行
+
+{}. Olo has its own in their place; something started these before Olo's took over (the start of the session, or a program started before an upgrade), and they aren't needed. Quitting them is safe: what asks for dconf, a portal or the keyring reaches Olo's.
+{}。工作階段啟動時或更新前啟動的程式在 Olo 接手前啟動了這些服務。現在 dconf、入口網站和鑰匙圈請求都由 Olo 處理，可以安全結束這些服務。
+
+Programs started before keep asking gvfs for network folders until they're started again.
+已啟動的程式在重新啟動前仍會透過 gvfs 存取網路資料夾。
+
+Names: {}, {}
+{}、{}
+
+Descriptions: {}; {}
+{}；{}
+
+Sentences: {} {}
+{}{}
+
+{} (host time)
+{}（主機時間）
+
+This power mode is unavailable.
+此電源模式無法使用。
+
+The power service has stopped.
+電源服務已停止。
+
+Display {} is no longer available.
+顯示器 {} 已無法使用。
+
+{} doesn’t support the resolution {}.
+{} 不支援 {} 解析度。
+
+You can’t change the brightness of {} here.
+無法在此變更 {} 的亮度。
+
+{} doesn’t support variable refresh rates.
+{} 不支援可變更新率。
+
+You can’t change the resolution of {}.
+無法變更 {} 的解析度。
+
+{} doesn’t support that display mode.
+{} 不支援該顯示模式。
+
+This connection to {} doesn’t support HDR.
+目前與 {} 的連線不支援 HDR。
+
+Olo couldn’t set HDR on {}.
+Olo 無法為 {} 設定 HDR。
+
+Olo couldn’t apply the change. {}
+Olo 無法套用變更。{}
+
+Olo can’t control display {} directly.
+Olo 無法直接控制顯示器 {}。
+
+Show Olo's start-up screen as the computer starts
+開機時顯示 Olo 啟動畫面
+
+From the moment the computer starts until you log in, it shows the system's own logos. Olo's start-up screen (its wordmark and the row of icons lit as it starts) can show instead, at your screen's scale ({}), and asks a disk's password in Olo's field. It's made into the start-up image, which takes a minute or two; Olo Doctor can go back to the one before.
+從開機到登入，螢幕上顯示系統標誌。你可以改為依螢幕比例（{}）顯示 Olo 字樣和依序亮起的圖像，並在 Olo 的輸入欄中輸入磁碟密碼。將畫面加入開機映像檔需要一兩分鐘。Olo Doctor 可以還原先前的映像檔。
+
+Use Olo's Start-Up Screen
+使用 Olo 啟動畫面
+
+Olo's start-up screen is out of date
+Olo 啟動畫面已過時
+
+It was drawn at {}, and the computer's own screen is at {} in Olo now: drawn again, it's sharp at that scale.
+繪製時的比例為 {}，目前內建螢幕在 Olo 中的比例為 {}。重新繪製即可恢復清晰度。
+
+It was drawn by an older version of Olo: drawn again as this one draws it.
+畫面由舊版 Olo 繪製。可用目前的版本重新繪製。
+
+Update It
+更新
+
+Olo's start-up screen isn't in the start-up image yet
+開機映像檔尚未包含 Olo 啟動畫面
+
+It's installed, but the start-up image (initramfs) the computer starts from was made before it, so the computer starts with what was there. Making the image again takes a minute or two.
+畫面已安裝，但開機映像檔（initramfs）建立得更早，開機時仍顯示舊畫面。重新建立映像檔需要一兩分鐘。
+
+Make It Again
+重新建立
+
+Olo's start-up screen shows as the computer starts
+開機時會顯示 Olo 啟動畫面
+
+Drawn at {}, in the start-up image.
+已依 {} 繪製並加入開機映像檔。
+
+Use the One Before
+還原先前的畫面
+
+Play Olo's chime as the computer starts
+開機時播放 Olo 提示音
+
+Olo's chime plays as you log in. It can play as the computer starts instead, as a Mac's does: from its own speakers while the start-up screen shows, at the volume they were last set to (none while they're muted). It plays the chime chosen in {}, and none if anyone on this computer turned the start-up sound off.
+目前在登入時播放。也可以像 Mac 一樣，在顯示啟動畫面時透過內建揚聲器以上次的音量播放。靜音時不播放。可在「{}」中選取提示音。如果這部電腦上有人關閉開機聲音，就不會播放。
+
+Play It as the Computer Starts
+開機時播放
+
+and this one's is newer
+目前版本的副本較新
+
+and its service isn't set up as this version sets it up
+服務設定與目前版本不同
+
+It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date.
+開機時使用獨立副本（{}），升級時不會取代。{}。修復後將使用最新版本。
+
+Olo's start-up chime is an older version
+Olo 開機提示音使用舊版程式
+
+Olo's chime plays as the computer starts
+開機時會播放 Olo 提示音
+
+From the computer's own speakers, while the start-up screen shows.
+在顯示啟動畫面時透過內建揚聲器播放。
+
+Play It as You Log In
+登入時播放
+
+{} isn't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without it).
+尚未安裝系統套件庫中的 {}。Olo 程式需要這個套件，未安裝桌面的系統預設不會安裝它。
+
+{} aren't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without them).
+尚未安裝系統套件庫中的 {}。Olo 程式需要這些套件，未安裝桌面的系統預設不會安裝它們。
+
+Olo needs {}
+Olo 需要 {}
+
+Olo needs {n} packages that aren't installed
+other: 缺少 Olo 所需的 {n} 個套件
+
+Open Kache
+打開 Kache
+
+The build cache isn't running
+建置快取未執行
+
+kache's daemon (kache.service) isn't running: builds go on, but compile everything again, and nothing keeps kache's store under its limit until it starts.
+kache 背景程式（kache.service）未執行。在它啟動前仍可建置，但每次都要重新編譯全部內容，快取也可能超過容量上限。
+
+The build cache is running
+建置快取正在執行
+
+kache's daemon is running.
+kache 背景程式正在執行。
+
+The build cache can't keep under its limit
+建置快取超過上限
+
+Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders.
+建置目標檔案夾仍與 kache 共用 {}（{} 筆），超過 {} 的上限。移除這些檔案夾才能釋放空間。請在「{}」中提早清理，或刪除舊專案的目標檔案夾。
+
+kache's daemon is running, and its store can keep under its {} limit.
+kache 背景程式正在執行，快取可以維持在 {} 以內。
+
+kache skips syncing its index to disk
+kache 略過索引與磁碟的同步
+
+cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.
+cache.index_mode 已關閉（SQLite synchronous=OFF），不必每次建置都同步檔案系統。
+
+its default (auto / SQLite synchronous=NORMAL)
+預設值（auto / SQLite synchronous=NORMAL）
+
+The fix updates {} and restarts kache.
+修復會更新 {} 並重新啟動 kache。
+
+The fix updates {}.
+修復會更新 {}。
+
+kache's cache.index_mode is {}, so SQLite checkpoints call fsync(), forcing full filesystem commits on every build (especially costly on Btrfs + LUKS). Because index.db is a rebuildable cache index, setting cache.index_mode = {} eliminates those sync stalls with low risk on a laptop.
+cache.index_mode 為 {}，因此 SQLite 在檢查點呼叫 fsync()，每次建置都要寫入整個檔案系統的更動，在 Btrfs 搭配 LUKS 時尤其耗時。設定 cache.index_mode = {} 可免去等待。由於 index.db 可以重建，在筆記型電腦上風險也很小。
+
+kache syncs its SQLite index on every build
+kache 每次建置都同步 SQLite 索引
+
+Skip Index Sync
+略過索引同步
+
+kache's index avoids Btrfs fragmentation
+kache 的索引可避免 Btrfs 碎片
+
+index.db has copy-on-write disabled (NOCOW), while kache's store stays copy-on-write for reflinks.
+index.db 已關閉寫入時複製（NOCOW），kache 儲存區仍啟用寫入時複製以支援 reflink。
+
+{} ({}, 1 extent)
+{}（{}，1 個區段）
+
+{} ({}, {} extents)
+{}（{}，{} 個區段）
+
+The fix briefly stops kache, rewrites index.db with NOCOW, and starts kache again.
+修復會暫停 kache，以 NOCOW 重寫 index.db，再重新啟動 kache。
+
+The fix rewrites index.db with NOCOW.
+修復會以 NOCOW 重寫 index.db。
+
+kache's SQLite index at {} uses copy-on-write on Btrfs: random 4 KB page writes fragment it into tens of thousands of extents and slow clean-ups. Disabling copy-on-write on index.db alone, leaving kache's store copy-on-write so zero-copy reflinks keep working, stops that fragmentation.
+kache 的 SQLite 索引 {} 在 Btrfs 上啟用了寫入時複製。隨機寫入 4 KB 的頁面會將索引分成數萬個區段，拖慢清理速度。只對 index.db 關閉寫入時複製即可避免碎片，儲存區仍可使用無需複製資料的 reflink。
+
+kache's index uses copy-on-write on Btrfs
+kache 的索引在 Btrfs 上使用寫入時複製
+
+Disable Copy-on-Write
+關閉寫入時複製
+
+Programs' “Show in folder” opens Tracker
+「在檔案夾中顯示」會打開 Tracker
+
+While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).
+在 Olo 中，程式要求檔案管理器且尚無檔案管理器執行時，D-Bus 會依 Olo 工作階段在 {} 中的設定啟動 Tracker。
+
+D-Bus starts Tracker when a program asks for the file manager and none is running yet ({}).
+程式要求檔案管理器且尚無檔案管理器執行時，D-Bus 會啟動 Tracker（{}）。
+
+Programs may open GNOME's Files instead of Tracker
+程式可能打開 GNOME 檔案而非 Tracker
+
+D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out
+D-Bus 會啟動 GNOME 檔案（Nautilus），它會佔用服務名稱，讓 Tracker 等待
+
+Programs may open {} instead of Tracker
+程式可能打開 {} 而非 Tracker
+
+D-Bus starts {} for it
+D-Bus 會啟動 {}
+
+Programs' “Show in folder” can go nowhere
+「在檔案夾中顯示」可能沒有反應
+
+nothing answers it
+沒有程式回應
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
+在 Tracker 尚未回應時（例如升級重新啟動後），如果程式要求顯示檔案所在的檔案夾（如 Chrome 的「在檔案夾中顯示」），{}。修復會安裝 {}，讓 D-Bus 一律啟動 Tracker。只適用於你的帳號，在其他桌面工作階段也有效。刪除該檔案即可還原。
+
+Always Use Tracker
+一律使用 Tracker
+
+Temporary files are kept on disk
+暫存檔儲存在磁碟上
+
+Programs keep them in {} (TMPDIR), not in memory.
+程式將暫存檔儲存在 {}（TMPDIR），不佔用記憶體。
+
+/tmp is on disk here.
+這裡的 /tmp 位於磁碟上。
+
+TMPDIR is {}, in memory too
+TMPDIR 指向的 {} 也在記憶體中
+
+TMPDIR isn't set, so they go to /tmp
+未設定 TMPDIR，程式使用 /tmp
+
+/tmp is held in memory here, and programs keep their temporary files there ({}): a build, a download, a copy of something big all take RAM until they're removed. The fix tells programs to use {} instead (TMPDIR, TMP and TEMP), on disk: for everything started from now on (programs already running keep theirs until they start again), and from each login after, through {}. Removing that file undoes it.
+/tmp 位於記憶體中，程式在此儲存暫存檔（{}）。建置、下載和複製大型檔案都會佔用記憶體，直到刪除檔案。修復會將新啟動程式的 TMPDIR、TMP 和 TEMP 指向磁碟上的 {}。已執行的程式需重新啟動。每次登入時透過 {} 套用設定，刪除該檔案即可還原。
+
+Temporary files take memory
+暫存檔佔用記憶體
+
+Keep Temporary Files on Disk
+將暫存檔儲存在磁碟上
+
+Olo's input rule is installed
+已安裝 Olo 輸入規則
+
+USB mice, keyboards, receivers and security keys are never put to sleep (95-olo-input.rules).
+USB 滑鼠、鍵盤、接收器和安全金鑰不會休眠（95-olo-input.rules）。
+
+1 USB input device stays awake
+1 部 USB 輸入裝置保持喚醒
+
+{n} USB input devices stay awake
+other: {n} 部 USB 輸入裝置保持喚醒
+
+The fix keeps it on.
+修復會讓裝置保持喚醒。
+
+The fix keeps it on and installs Olo's input rule so it stays on.
+修復會喚醒裝置並安裝 Olo 輸入規則，使其保持喚醒。
+
+USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment.
+USB 電源管理會自動暫停裝置（USB 埠 {1} 的 power/control 為「{0}」）。接收器在休眠時會漏掉最初的移動訊號，游標會短暫停頓。
+
+{} may be put to sleep
+{} 可能會休眠
+
+Keep It Awake
+保持喚醒
+
+Olo's display rule is installed
+已安裝 Olo 顯示規則
+
+The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).
+本機使用者可以調整 USB 控制的顯示器亮度（70-olo-displays.rules）。
+
+Olo's healer does this by itself; this one it couldn't, or not yet.
+Olo 的復原服務通常會自動處理，但這次尚未成功。
+
+Olo's healer, once installed, prevents this and recovers it automatically.
+安裝 Olo 復原服務後，可預防此故障並自動復原。
+
+Olo's healer, once installed, does it by itself the moment it happens.
+安裝 Olo 復原服務後，故障一發生就會自動處理。
+
+Its controller ({}, {}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be).
+控制器（{}、{}）無法處理任何要求，AirPods 等裝置停在「正在連線⋯」狀態。開關藍牙無效。重新啟動硬體後，驅動程式會釋放裝置，盡可能將其重置，再重新繫結。
+
+Restart Bluetooth
+重新啟動藍牙
+
+Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver.
+控制器（{}、{}）未繫結驅動程式，藍牙無法使用。常見原因是重置硬體時無法配置連續記憶體。重新啟動時會視需要整理記憶體並繫結驅動程式。
+
+Its controller ({}) isn't attached to a driver, so Bluetooth is unavailable. Restarting the computer or loading its kernel driver brings it back.
+控制器（{}）未繫結驅動程式。重新啟動電腦或載入核心驅動程式即可恢復藍牙。
+
+Bluetooth's hardware has no driver
+藍牙硬體缺少驅動程式
+
+Olo's healer watches {} and Bluetooth
+Olo 復原服務正在監看 {} 和藍牙
+
+Olo's healer watches {}
+Olo 復原服務正在監看 {}
+
+Olo's healer watches Bluetooth
+Olo 復原服務正在監看藍牙
+
+A Wi-Fi chip whose firmware stops joining, or a Bluetooth controller that stops answering, is started again by itself.
+Wi-Fi 晶片韌體無法連上網路或藍牙控制器停止回應時，服務會自動重新啟動相關硬體。
+
+Olo's Wi-Fi and Bluetooth healer isn't installed
+未安裝 Olo 的 Wi-Fi 和藍牙復原服務
+
+Install the Healer
+安裝復原服務
+
+Olo's Wi-Fi and Bluetooth healer is out of date
+Olo 的 Wi-Fi 和藍牙復原服務已過時
+
+Update the Healer
+更新復原服務
+
+Olo's Wi-Fi and Bluetooth healer isn't running
+Olo 的 Wi-Fi 和藍牙復原服務未執行
+
+Start the Healer
+啟動復原服務
+
+This Mac's Wi-Fi chip ({}, {}) can get stuck in its firmware after failed joins: every join then fails, as if the password were wrong, until the chip is started again.
+連線失敗後，這部 Mac 的 Wi-Fi 晶片（{}、{}）韌體可能停止回應。重新啟動晶片前，每次連線都會失敗，看起來像是密碼錯誤。
+
+A Bluetooth controller can stop answering (its driver failing everything it's asked), and nothing connects until its hardware starts again.
+藍牙控制器可能停止回應，驅動程式的所有要求都會失敗，重新啟動硬體前無法連接任何裝置。
+
+Olo's healer, a small system service, notices, starts it again (and joins the network again) and tells you.
+Olo 的復原服務偵測到故障後會重新啟動硬體、重新連上網路並通知你。
+
+The fix installs it as a program only the administrator can change ({}), and has NetworkManager keep the chip's own address while it scans.
+修復會將服務安裝到只有管理者能修改的位置（{}），並讓 NetworkManager 在搜尋網路時保留晶片原有的位址。
+
+The fix installs it as a program only the administrator can change ({}).
+修復會將服務安裝到只有管理者能修改的位置（{}）。
+
+rtkit isn't installed
+未安裝 rtkit
+
+The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
+效能監控程式透過 rtkit 提高 app_server、工作階段和 Deskbar 的優先順序。沒有此套件（在 Fedora、Debian 和 Ubuntu 上均為 rtkit）時，它們以一般優先順序執行。
+
+rtkit isn't running
+rtkit 未執行
+
+The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit; while it's down they run at the normal priority. The fix starts it and has it start at boot.
+效能監控程式透過 rtkit 提高 app_server、工作階段和 Deskbar 的優先順序。服務停止時，它們以一般優先順序執行。修復會立即啟動服務並設定開機時自動啟動。
+
+Start rtkit
+啟動 rtkit
+
+rtkit is running
+rtkit 正在執行
+
+The Performance supervisor can raise Olo's threads.
+效能監控程式可以提高 Olo 執行緒的優先順序。
+
+Doctor summary: {}.
+{}。
+
+{} and {}.
+{}和{}。
+
+It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine): {}. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
+在電腦前操作的使用者可以透過 USB 調整 Apple Studio Display、Pro Display XDR 和 LG UltraFine 等顯示器的亮度。目前連接的顯示器：{}。修正時會安裝 /etc/udev/rules.d/70-olo-displays.rules。
+
+Programs know their language
+程式已設定語言
+
+They start with {}.
+程式使用 {} 啟動。
+
+Programs started on demand don't know their language
+依需求啟動的程式未設定語言
+
+The programs you open here start with {}, but what the session starts on demand (services other programs ask for) has no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. The fix gives it to them from now on, until you log out; from the next login the session sets it itself.
+在這裡開啟的程式使用 {} 啟動，但工作階段應其他程式要求啟動的服務沒有設定 LANG。這些服務依 {} 地區設定排序、顯示日期和數字。依地區設定決定文字編碼的程式會使用 ASCII。修正後，LANG 會持續生效到登出。從下次登入起，工作階段會自動設定 LANG。
+
+Set the Language
+設定語言
+
+Programs here don't know their language
+這個工作階段的程式未設定語言
+
+Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer's is set ({}, /etc/locale.conf), but this session is from before Olo took it, and the Deskbar running is from before an upgrade: upgrade Olo from Deskbar's tray (or log out and in), and what's started from then on has it.
+這個工作階段的程式啟動時沒有 LANG。程式依 {} 地區設定排序、顯示日期和數字。依地區設定決定文字編碼的程式會使用 ASCII。電腦已在 /etc/locale.conf 中設定語言（{}），但工作階段開始時 Olo 還不會讀取這項設定，Deskbar 也還是舊版。請從 Deskbar 系統匣升級 Olo 或重新登入，之後啟動的程式就能使用這項設定。
+
+Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer has none set (no LANG in /etc/locale.conf). The fix sets {} for the computer: what you open from now on has it, and so does what's started on demand.
+這個工作階段的程式啟動時沒有 LANG。程式依 {} 地區設定排序、顯示日期和數字。依地區設定決定文字編碼的程式會使用 ASCII。/etc/locale.conf 中沒有 LANG。修正時會將電腦的語言設為 {}，之後開啟的程式和依需求啟動的服務都會使用這項設定。
+
+The Deskbar running is from before an upgrade: what it starts has it once Olo is upgraded from its tray.
+Deskbar 仍是舊版。從系統匣升級 Olo 後，Deskbar 就會將語言設定傳給它啟動的程式。
+
+The window server may keep any number open, and has some.
+視窗伺服器開啟檔案的數量不限，目前已開啟一些檔案。
+
+The window server may keep any number open, and has {}.
+視窗伺服器開啟檔案的數量不限，目前已開啟 {} 個。
+
+The window server may keep {} open, and has some.
+視窗伺服器最多能開啟 {} 個檔案，目前已開啟一些檔案。
+
+The window server may keep {} open, and has {}.
+視窗伺服器最多能開啟 {} 個檔案，目前已開啟 {} 個。
+
+Olo's programs may keep the files they need open
+Olo 程式可以開啟所有需要的檔案
+
+Raise the Limit raises it now for those already running, and for what they start from now on. {} is read after Olo's own settings and allows this account fewer open files, so each login and each service started after it has fewer again. Olo Doctor doesn't change that file.
+「提高上限」立即對執行中的程式及其之後啟動的程式生效。系統讀取 Olo 設定後還會讀取 {}，這個檔案為此帳號設定了較低的上限。每次登入和啟動服務時都會恢復較低的上限。Olo Doctor 不會修改這個檔案。
+
+Raise the Limit makes it {} for every program: at once for Olo's programs and what they start from now on; for the account's services and the system's as each next starts; and for every login from the next.
+「提高上限」讓每個程式最多能開啟 {} 個檔案。對 Olo 程式及其之後啟動的程式立即生效，對帳號服務和系統服務在各自下次啟動時生效，對新工作階段從下次登入起生效。
+
+Raise the Limit raises it now for those already running, and for what they start from now on.
+「提高上限」立即對執行中的程式及其之後啟動的程式生效。
+
+Olo keeps how many files every program may keep open in /{} and in systemd's settings, which are read at each login and as services start. Those here give fewer than Olo gives now, so the next login would have fewer again.
+Olo 將每個程式能開啟的檔案數量上限儲存在 /{} 和 systemd 設定中。登入和啟動服務時會讀取這些設定。這裡的上限低於目前版本的 Olo，下次登入又會恢復較低的上限。
+
+Olo's limits on open files are an older Olo's
+開啟檔案數量上限沿用了舊版 Olo 的設定
+
+Raise the Limit
+提高上限
+
+Olo's window server may keep only {} files open
+Olo 的視窗伺服器只能同時開啟 {} 個檔案
+
+{} may keep only {} files open
+{} 只能同時開啟 {} 個檔案
+
+Every window's pictures, every program's connection and every buffer shared with the screen is an open file to the window server, and a terminal's shells and a folder's files are to their programs.
+對視窗伺服器來說，每張視窗影像、每個程式連線和每個與螢幕共用的緩衝區都算一個開啟的檔案。終端機的 shell 和檔案夾內的檔案在各自的程式中也這樣計算。
+
+It has {} open now.
+目前已開啟 {} 個。
+
+Past the limit, programs lose their windows (what they send is dropped on the way), or can't open what they're asked to.
+超過上限後，程式送出的訊息可能遺失，導致視窗消失，或程式無法開啟指定的檔案。
+
+One other Olo program is held the same.
+另有一個 Olo 程式受同樣的限制。
+
+{n} other Olo programs are held the same.
+other: 另有 {n} 個 Olo 程式受同樣的限制。
+
+Olo's programs raise this limit themselves as they start, as far as this computer lets them.
+Olo 程式啟動時會自行將上限提高到電腦允許的最大值。
+
+Programs may follow as many files as they need as they change, with up to {} changes waiting for each.
+程式可以監看所有需要的檔案，每個程式最多能保留 {} 則待處理的變更通知。
+
+Programs may follow as many files as they need as they change.
+程式可以監看所有需要的檔案。
+
+Programs may follow the files they need
+程式可以監看需要的檔案
+
+Only {} programs may follow files at once
+只能有 {} 個程式同時監看檔案
+
+Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) takes one of this account's {}, and {} are taken. With none left, a program that starts can't follow its files and doesn't see them change.
+每個監看檔案變更的程式（包括 Tracker、偏好設定、行事曆、DiskBackup、Chrome 和各代理程式螢幕上的程式）會占用此帳號的一個監看名額。共有 {} 個名額，已用 {} 個。名額用完後，新啟動的程式無法監看檔案，也就無法察覺檔案變更。
+
+Programs may follow only {} files and folders at once
+只能同時監看 {} 個檔案和檔案夾
+
+Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) follows each file and folder with one of this account's {}. With none left, a program doesn't see what changes in those it couldn't follow.
+Tracker、偏好設定、行事曆、DiskBackup、Chrome 和各代理程式螢幕上的程式每監看一個檔案或檔案夾，就會占用此帳號的 {} 個名額之一。名額用完後，程式無法察覺其他檔案或檔案夾的變更。
+
+Only {} changes may wait for a program that follows files
+每個程式只能保留 {} 則待處理的變更通知
+
+A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again.
+程式監看的檔案每次變更時，程式都會收到通知。未讀通知超過 {} 則後，程式就得重新檢查所有檔案。
+
+Only {} files may be open at once on this computer
+這部電腦只能同時開啟 {} 個檔案
+
+Every program's open files count towards this computer's {}. With none left, no program can open a file.
+所有程式開啟的檔案都計入這部電腦的 {} 個檔案上限。達到上限後，任何程式都無法再開啟檔案。
+
+Olo's limits on following files are an older Olo's
+檔案監看上限沿用了舊版 Olo 的設定
+
+Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again.
+Olo 在 /{} 中指定能監看檔案的程式數量和能監看的檔案數量。電腦啟動時會讀取這個檔案。其中的上限低於目前版本的 Olo，下次啟動時又會恢復較低的上限。
+
+Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed).
+「提高上限」讓程式從現在起和每次啟動後都能監看所有需要的檔案，每個程式最多能保留 {} 則待處理的變更通知。只有監看檔案期間，每個檔案才會占用少量核心記憶體。
+
+The desktop's core can be moved out of memory
+桌面核心程式可能被移出記憶體
+
+When memory fills (a build's files are enough), the kernel may move part of any program to swap, or drop its code to read it back from disk later: app_server's own, Deskbar's, the sound server's. Each such page is a wait for whoever is typing, watching or listening. Olo's core programs keep their memory in RAM themselves where the account may lock memory without limit; a login's limit is 8 MB. The fix lets it (now, and at every login), and keeps the sound server (PipeWire, WirePlumber) out of swap. Olo's core keeps its memory from its next start: an upgrade from Deskbar's tray, or a login.
+光是建置產生的檔案就可能佔滿記憶體。此時核心可將任何程式的部分記憶體移到交換空間，或捨棄程式碼，稍後再從磁碟讀取。app_server、Deskbar 和音效伺服器也不例外。每讀回一頁，打字、畫面或聲音都得等候。帳號若能不限容量地鎖定記憶體，Olo 的核心程式就能常駐記憶體。登入時的上限是 8 MB。修正後會立刻及在每次登入時解除限制，並避免將音效伺服器（PipeWire、WirePlumber）移到交換空間。請從 Deskbar 的系統匣升級 Olo 或重新登入，讓核心程式從下次啟動起常駐記憶體。
+
+Keep the Core in Memory
+讓核心程式常駐記憶體
+
+The desktop's core keeps its memory from Olo's next start
+下次啟動 Olo 時桌面核心程式將常駐記憶體
+
+The account may lock memory without limit now, but app_server was started before (or is an Olo from before it locked its own): upgrade Olo from Deskbar's tray, or log out and in, and it, Deskbar and the session keep their memory in RAM.
+帳號現在可以不限容量地鎖定記憶體，但 app_server 已經啟動或版本較舊，還不會鎖定記憶體。請從 Deskbar 的系統匣升級 Olo 或重新登入，讓 app_server、Deskbar 和工作階段常駐記憶體。
+
+The desktop's core stays in memory
+桌面核心程式常駐記憶體
+
+app_server, the session and Deskbar keep their own memory in RAM (no page of theirs is moved to swap, or read back from disk, while someone waits), and the sound server is never swapped.
+app_server、工作階段和 Deskbar 將自己的資料留在記憶體，無須等候從交換空間或磁碟讀回頁面。音效伺服器也不會移到交換空間。
+
+Programs stay in memory while there's cache to drop
+只要還能縮減快取，程式就會留在記憶體中
+
+vm.swappiness is {}: files' cache goes first, and swap is used when memory is truly short.
+vm.swappiness 為 {}。核心先縮減檔案快取，確實缺少記憶體時才使用交換空間。
+
+Programs' memory is moved to swap while files' cache could go
+還能縮減檔案快取時，核心卻將程式移到交換空間
+
+vm.swappiness is {}: when memory fills with files' cache (a build, a big copy), the kernel moves part of programs' own memory to swap to keep more of the cache, and a program waits for it when it's next used. The fix sets it to 1, now and at every start: cache goes first, and swap is used when memory is truly short.
+vm.swappiness 為 {}。建置或大量複製檔案時，檔案快取可能佔滿記憶體。核心為了保留更多快取，會將程式的部分記憶體移到交換空間，下次存取時程式就得等候。修正後會立刻及在每次開機時設為 1，先縮減快取，確實缺少記憶體時才使用交換空間。
+
+Keep Programs in Memory
+讓程式留在記憶體
+
+More swap, for what should be swapped
+擴充交換空間以備記憶體不足
+
+Swap is {} in compressed memory, and the computer has {} of memory. With swap as large as memory, what truly should be moved out when memory is short has room, where now the largest program is stopped once {} are full. Empty, it takes about {} for the kernel's own tables; beyond that, only what's in it, compressed. The fix sets its size to the computer's memory, now and at every start (what's in swap comes back into memory while it's made again).
+壓縮記憶體中的交換空間為 {}，電腦有 {} 記憶體。將交換空間擴充到與記憶體一樣大，記憶體不足時就有足夠的地方暫存資料。現在只要 {} 用完，最大的程式就會停止。空的交換空間約需 {} 存放核心的資料表，其餘只佔壓縮後資料的實際大小。修正後會立刻及在每次開機時調整容量。重建期間資料會先回到記憶體。
+
+Make Swap as Large as Memory
+設為與記憶體一樣大
+
+Olo's threads are realtime, with no time limit
+Olo 的執行緒可即時執行，沒有時限
+
+app_server's loop and input, the window with the keyboard and sound run before anything else wanting the processor, for as long as they have work: only a thread stuck for 30 s ends its program, with a report.
+app_server 的主迴圈與輸入執行緒、接收鍵盤輸入的視窗和音效處理只要有工作就會優先執行。只有執行緒卡住 30 秒才會結束程式並產生報告。
+
+Realtime for Olo's threads starts at your next login
+Olo 的執行緒將從下次登入起即時執行
+
+The account may make its threads realtime now, but this session was started before: log out and in, and app_server, the window with the keyboard and sound run realtime, with no time limit.
+帳號現在可以自行讓執行緒即時執行，但這個工作階段開始得更早。請重新登入，讓 app_server、接收鍵盤輸入的視窗和音效處理即時執行，不受時間限制。
+
+Bluetooth listens for the AirPods
+藍牙正在接收 AirPods 的廣播
+
+BlueZ's advertisement monitor is on: they can connect and switch by themselves.
+BlueZ 已開啟廣播監聽，AirPods 可以自動連線及切換裝置。
+
+Let Bluetooth Listen
+開啟廣播監聽
+
+Bluetooth doesn't listen for the AirPods
+藍牙未接收 AirPods 的廣播
+
+Connecting automatically when you put them in, and switching between this computer and a phone, need their broadcasts heard: BlueZ's advertisement monitor, among its experimental interfaces. The fix starts Bluetooth with them; restarting it disconnects Bluetooth devices for a moment.
+戴上 AirPods 時要自動連線，或在這部電腦和手機之間切換，都必須接收 AirPods 的廣播。修正後會啟用 BlueZ 的實驗性介面（包括廣播監聽）並重新啟動藍牙。藍牙裝置會暫時中斷連線。
+
+Olo now speaks to your phone itself ({}). BlueFerry’s backend would hold the phone’s messages and contacts where Olo’s own can’t reach them. The fix removes BlueFerry and what was installed only for it, and starts Bluetooth as it was before (what’s connected comes back by itself). What BlueFerry kept (its history in ~/.local/state/blueferry and its settings in ~/.config/blueferry) is left for you to keep or delete.
+Olo 現在直接與手機通訊（{}）。BlueFerry 的背景服務會獨佔簡訊和聯絡人的存取權，讓 Olo 無法讀取。修正後會移除 BlueFerry 和僅供它使用的套件，按原設定重新啟動藍牙。裝置會自動重新連線。您可以保留或刪除 ~/.local/state/blueferry 中的記錄和 ~/.config/blueferry 中的設定。
+
+BlueFerry is installed, and Olo no longer uses it
+已安裝 BlueFerry，但 Olo 已不再使用
+
+Remove BlueFerry
+移除 BlueFerry
+
+The phone service isn’t running
+手機服務未執行
+
+A phone is paired, but Olo’s phone service, which its messages, contacts and one-time codes come through, isn’t running: it ended again and again, and the session left it stopped. Logging out and in starts it again; Log Viewer (olo-phone) says why it ended.
+手機已配對，但負責接收簡訊、聯絡人和一次性驗證碼的 Olo 手機服務反覆結束，工作階段已停止重新啟動服務。重新登入即可啟動。請在記錄檢視器中查看 olo-phone 的結束原因。
+
+Olo’s phone service couldn’t register its profiles (the phone’s messages, its contacts, and the server it tells of new messages) with Bluetooth: {} It tries again every minute, and as soon as Bluetooth starts again.
+Olo 手機服務無法向藍牙註冊簡訊、聯絡人和新簡訊通知所需的設定檔（{}）。服務會每分鐘重試一次，藍牙重新啟動時也會立即重試。
+
+The phone’s messages can’t reach Olo
+Olo 收不到手機簡訊
+
+The phone
+手機
+
+{} is connected over Bluetooth, and for {} minutes Olo’s phone service hasn’t been able to open its messages, though it keeps asking.
+{}已透過藍牙連線，但 Olo 手機服務已反覆嘗試開啟簡訊 {} 分鐘，仍未成功。
+
+The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from {}.
+修正後會重新啟動手機服務。如果問題依舊，請在手機的藍牙設定中關閉再開啟這部電腦的各個選項，或在{}中重新配對。
+
+The phone is connected, but its messages aren’t reaching Olo
+手機已連線，但 Olo 收不到簡訊
+
+Start the Phone Service Again
+重新啟動手機服務
+
+The phone’s messages can reach Olo
+Olo 可以收到手機簡訊
+
+Olo’s phone service is running, its profiles registered with Bluetooth. {}: {}.
+Olo 手機服務正在執行，已向藍牙註冊設定檔。{}的狀態為「{}」。
+
+Bluetooth presents this computer as an iPhone expects
+藍牙向 iPhone 回報了預期的裝置類型
+
+As a hands-free device: an iPhone offers its messages and contacts to it.
+這部電腦被辨識為免持裝置，iPhone 會提供簡訊和聯絡人。
+
+Bluetooth doesn’t present this computer as an iPhone expects
+藍牙回報的裝置類型與 iPhone 的預期不符
+
+For an iPhone: have Bluetooth present this computer as one expects
+讓藍牙向 iPhone 回報這部電腦是免持裝置
+
+An iPhone offers its messages and contacts to a computer (Show Notifications and Sync Contacts, under it in the iPhone’s Bluetooth settings) by what the computer says it is as they pair, and it offers its contacts to one that says it’s a hands-free device; this one says it’s a laptop. The fix has Bluetooth say so from now on (Class in /etc/bluetooth/main.conf, and Bluetooth started without its hostname plugin, which would put a laptop’s class over it; the computer’s name kept) and starts it again. An iPhone paired before: forget this computer on the iPhone, remove the iPhone in {}, and pair again ({}). The iPhone may then also offer this computer for calls’ sound, and other devices see it as a headset.
+配對時電腦回報的類型決定 iPhone 的藍牙設定中是否有「顯示通知」與「同步聯絡人」。iPhone 會與免持裝置分享聯絡人，但這部電腦自稱筆記型電腦。修正後會修改 /etc/bluetooth/main.conf 中的 Class，保留電腦名稱，並在重新啟動藍牙時停用會將類型改回筆電的主機名稱外掛程式。若先前已配對，請在 iPhone 上忘記這部電腦，在{}中移除 iPhone，再到{}配對。iPhone 也可能讓您選擇透過電腦接聽通話。其他裝置會將它視為耳麥。
+
+Present as Hands-Free
+回報為免持裝置
+
+Voice processing's sound is realtime
+語音處理的音效執行緒正在即時執行
+
+The voice services' sound threads are realtime.
+語音服務的音效執行緒正在即時執行。
+
+{} started before the account could make threads realtime itself, and their sound runs at its nice: under load, a frame of a voice can wait behind other work, a click in a call. The fix makes their sound threads realtime now, with no time limit.
+{}啟動時，帳號還無法讓執行緒即時執行。音效執行緒沿用一般的 nice 值。負載高時，一個音框的延遲就可能在通話中產生雜音。修正後會立即讓音效執行緒即時執行，不設時限。
+
+Voice processing's sound isn't realtime
+語音處理的音效執行緒未即時執行
+
+Make It Realtime
+改為即時執行
+
+This kernel can't keep frames on the fast cores
+此核心無法確保在高速核心上繪圖
+
+It's built without utilization clamping (CONFIG_UCLAMP_TASK): on a computer of fast and slow cores, a frame after a pause may run on a slow core at a low clock, three or four times as long.
+編譯系統核心時未啟用 CONFIG_UCLAMP_TASK。如果處理器核心速度不同，暫停後的第一個畫面可能在低時脈的慢速核心上繪製，耗時達平常的三到四倍。
+
+Frames' threads can't ask for the fast cores
+繪圖執行緒無法要求高速核心
+
+kernel.sched_util_clamp_min is {} (of 1024): app_server and every window ask the scheduler for a fast core at a high clock while they draw, and get no more than that, so a frame after a pause can run on a slow core at a low clock, three or four times as long. The fix sets it to 1024, now and at every boot.
+kernel.sched_util_clamp_min 為 {}，滿值為 1024。app_server 和各視窗繪圖時要求高時脈的高速核心，最多只能得到這個值。暫停後的畫面可能在低時脈的慢速核心上繪製，耗時達平常的三到四倍。修正後會立即及在每次開機時設為 1024。
+
+Allow Fast Cores
+允許使用高速核心
+
+Frames run on the fast cores
+畫面在高速核心上繪製
+
+app_server and every window can ask the scheduler for a fast core at a high clock while they draw.
+app_server 和各視窗繪圖時都能向排程器要求高時脈的高速核心。
+
+The desktop's share of the processor is the account's services'
+桌面與帳號服務分到的處理器時間相同
+
+Olo's session weighs {} beside your own services' {}: under load, a browser or a build run as a service can't take more of the processor than the desktop has.
+Olo 工作階段的權重為 {}，您的服務為 {}。負載高時，以服務執行的瀏覽器或建置分到的處理器時間不會超過桌面。
+
+Your own services get five times the desktop's share of the processor
+您的服務分到的處理器時間是桌面的五倍
+
+The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {}. Under load the desktop then gets {}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.
+處理器時間先按程式群組分配，再考慮個別程式的優先順序。uresourced 為帳號服務（瀏覽器、建置或快取服務）指定權重 {}，適用於桌面介面也當作服務執行的系統。執行 app_server、各應用程式與終端機工作的 Olo 工作階段權重為 {}。負載高時，桌面分到的時間只有服務的 {}%。降低建置的優先順序也無濟於事。修正後會立刻及在每次登入時將工作階段和服務的權重調成一樣。
+
+Give the Desktop Its Share
+平分處理器時間
+
+The desktop and background work are kept apart
+桌面和背景工作已分開
+
+This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
+這個工作階段已分為兩組。您可以限制編譯器和連結器只使用桌面空出的處理器和記憶體（{}中的「{}」）。
+
+The session delegation setting is installed
+已安裝工作階段委派設定
+
+This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
+這個工作階段開始時還沒有這項設定，或登入畫面略過了分組。請從 Olo 登入畫面重新登入。若仍未分組，請查看日誌中的原因（journalctl -t olo-login）。
+
+Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo 登入畫面可將工作階段分為桌面和背景工作兩組。編譯器和連結器只在處理器閒置時執行，記憶體不足時會先釋出記憶體（{}中的「{}」）。修正後會寫入登入工作階段的設定，讓 systemd 保留分組。新工作階段才會生效，請重新登入或重新開機。
+
+Builds can't be kept apart from the desktop
+無法將建置與桌面分開
+
+Let Olo Divide Sessions
+允許 Olo 將工作階段分組
+
+Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
+Olo 視窗伺服器與其他使用 Intel GPU 繪圖的程式一起排隊。取得優先權後會先繪圖。
+
+From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back. This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it.
+從下次登入起，只有這個帳號的視窗伺服器會取得 Intel 驅動程式要求的權限，可以變更這部電腦上任意行程的排程優先順序。Olo Doctor 可以撤銷此權限。目前的工作階段保留先前登入時取得的權限，直到登出。如果不變更，下次工作階段將沒有此權限。
+
+From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back.
+從下次登入起，只有這個帳號的視窗伺服器會取得 Intel 驅動程式要求的權限，可以變更這部電腦上任意行程的排程優先順序。Olo Doctor 可以撤銷此權限。
+
+The desktop can come first on the GPU
+桌面可以優先使用 GPU
+
+Put the Desktop First
+優先處理桌面
+
+An older switch still lets every account set priorities
+舊開關仍允許所有帳號設定優先順序
+
+{} gave every account's Olo session the permission to set scheduling priorities, with the login screen of 2026-11-20. Olo's login screen goes by a file for each account now and doesn't read this one; a login screen of that day still installed would. Removing it changes nothing for a session that is running.
+使用 2026 年 11 月 20 日版的登入畫面時，{}允許每個帳號的 Olo 工作階段設定排程優先順序。現在 Olo 為每個帳號讀取個別檔案。只有舊登入畫面仍會讀取這個檔案。移除它不影響執行中的工作階段。
+
+Remove the Older Switch
+移除舊開關
+
+The desktop comes first on the GPU
+桌面優先使用 GPU
+
+Intel's driver gives the window server's drawing its high priority (the driver's own answer to it): this account was given the permission to set priorities at login, and the window server alone holds it.
+Intel 驅動程式確認視窗伺服器的繪圖優先順序高。帳號登入時取得的優先順序設定權限只有視窗伺服器持有。
+
+The window server may set priorities, yet the GPU doesn't put it first
+視窗伺服器能設定優先順序，但 GPU 未優先處理它
+
+This account was given the permission at login and the window server holds it, but Intel's driver answers that its drawing gets the ordinary priority. The kernel's security policy can refuse what the permission allows, and says so in the journal (journalctl -b -g sys_nice). Nothing here mends that.
+登入時帳號取得了權限，視窗伺服器也持有權限，但 Intel 驅動程式回報繪圖優先順序為一般。系統核心的安全性原則可能拒絕使用這項權限並記錄在日誌中（journalctl -b -g sys_nice）。Doctor 無法修正這個問題。
+
+The window server may set priorities
+視窗伺服器可以設定優先順序
+
+This account was given the permission at login, for the GPU's high priority, and the window server alone holds it. Whether the driver gives it that priority isn't known here: this driver doesn't say, or the window server is one from before it asked.
+只有視窗伺服器持有帳號登入時為優先使用 GPU 取得的權限。不清楚驅動程式是否給予優先權，因為驅動程式不回報，或視窗伺服器版本太舊，還不會查詢。
+
+The desktop comes first on the GPU from the next login
+下次登入時桌面將優先使用 GPU
+
+This account has the permission to set priorities, and this session was started without it. Log out and in again through Olo's login screen. If it is the same after that, the login screen is an older one (Doctor says so above) or says why in the journal (journalctl -t olo-login).
+這個帳號能設定優先順序，但工作階段啟動時沒有這項權限。請從 Olo 登入畫面重新登入。若仍然如此，登入畫面版本過舊（見上文），或日誌中有原因（journalctl -t olo-login）。
+
+The desktop is set to come first on the GPU
+已設定桌面優先使用 GPU
+
+This account has the permission to set priorities for its next logins. Whether this display's window server holds it now couldn't be told: it wasn't found among this session's programs.
+這個帳號從下次登入起可以設定優先順序。在工作階段的程式中找不到此螢幕的視窗伺服器，無法確認它現在是否持有權限。
+
+The window server still holds the permission to set priorities
+視窗伺服器仍有權設定優先順序
+
+From an earlier login, until you log out. Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it).
+先前登入時取得的權限持續到登出。Intel 驅動程式確認在此期間優先處理它的繪圖。
+
+From an earlier login, until you log out.
+先前登入時取得的權限持續到登出。
+
+Processor {} is kept for the window server
+處理器 {} 已保留給視窗伺服器
+
+Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
+每次按鍵和每個畫面都由 app_server 的主迴圈和輸入執行緒處理。它們獨佔這個核心。您的程式和系統服務在其他核心上執行。
+
+Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+處理器 {} 保留給 app_server 的主迴圈和輸入執行緒（{}）。您的程式在其他處理器上執行，但更新、索引和建置等系統服務仍可在這裡執行。修正後會移走現有服務，讓 systemd 以後在其餘 {} 個處理器上啟動服務。
+
+The system's services can run on the window server's core
+系統服務可以在視窗伺服器的核心上執行
+
+No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
+視窗伺服器已不再保留核心（{}），但 systemd 仍只在其他處理器上啟動系統服務。修正後會允許服務使用全部處理器。
+
+The system's services are kept off processor {}
+系統服務不能使用處理器 {}
+
+Let Them Back
+允許使用此核心
+
+The system's services are still kept off it.
+系統服務仍無法使用這個核心。
+
+Now: {} is scheduling.
+目前的排程器為 {}。
+
+The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first.
+核心未能完成顯示卡電源狀態切換，已將顯示卡標示為錯誤。解碼影片、編碼螢幕錄影或輸出畫面到外接顯示器時，驅動程式可能沒有回應。請先儲存工作，再重新啟動電腦以恢復顯示卡運作。
+
+Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel.
+在這種狀態下卸載驅動程式可能會卡在核心中，因此Olo不會嘗試單獨重新啟動顯示卡。
+
+The {} graphics card's power management failed
+{}顯示卡的電源管理發生錯誤
+
+NVIDIA's graphics driver is stuck
+NVIDIA顯示卡驅動程式卡住了
+
+Linux began shutting down NVIDIA's graphics driver and hasn't finished. Until the computer restarts, the graphics card can't be used, one of the processors may stay busy with it, and putting the computer to sleep may fail or hang. Save your work, then restart. (The part that is stuck is called {}.)
+Linux已開始關閉NVIDIA顯示卡驅動程式，但一直無法完成。重新啟動前無法使用顯示卡，某個處理器可能一直被占用，電腦也可能無法睡眠或在進入睡眠時卡住。請儲存工作，然後重新啟動。卡住的模組是{}。
+
+NVIDIA's driver takes no console
+NVIDIA驅動程式未占用主控台
+
+The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).
+目前的驅動程式回報fbdev已關閉。此選項已儲存在olo-nvidia-console.conf中。
+
+NVIDIA's driver takes no console from the next start
+下次開機時NVIDIA驅動程式將不再占用主控台
+
+The option is kept (olo-nvidia-console.conf); the driver read its options before it was, and reads them again as the computer starts.
+驅動程式讀取選項後，設定才儲存到olo-nvidia-console.conf。下次開機時驅動程式會重新讀取。
+
+NVIDIA's console option isn't in force
+NVIDIA主控台選項未生效
+
+The option that turns the console off is kept (olo-nvidia-console.conf) and the computer has started since, yet the running driver still has its console. Another setting says otherwise (the kernel's command line, another file in /etc/modprobe.d), or the driver is loaded from the start-up image, which was made before the option was there.
+在olo-nvidia-console.conf中關閉主控台並重新開機後，驅動程式仍在使用主控台。核心命令列或/etc/modprobe.d中的其他設定可能覆寫了此選項，也可能是從變更前建立的開機映像檔載入了驅動程式。
+
+NVIDIA's driver keeps a console no one can see
+NVIDIA驅動程式占用了無法顯示的主控台
+
+NVIDIA's driver keeps a text console on its graphics card, though no screen is connected to the card to show it. Handing that console back is one of the steps where the driver can get stuck when it is shut down. This turns the console off on every NVIDIA card; drawing and computing on a card don't need it. It takes effect the next time the computer starts.
+NVIDIA驅動程式在顯示卡上保留了文字主控台，但顯示卡沒有連接顯示器。驅動程式關閉時可能在釋放主控台的步驟卡住。修復後，從下次開機起所有NVIDIA顯示卡都會關閉主控台。顯示卡繪圖和運算都不需要主控台。
+
+Turn Off the Console
+關閉主控台
+
+The power button can restart and shut down at once
+電源按鈕可以立即強制重新啟動或關機
+
+Olo's helper is installed (olo-power-now@.service).
+已安裝Olo輔助程式（olo-power-now@.service）。
+
+Held, the power button can restart or shut the computer down immediately ({}: by default, held ten seconds): every program ended and the disks written out, without waiting for the orderly stop. That takes a small system helper, which only the administrator can install; without it, Immediately does what Restart and Shut Down do. The fix installs olo-power-now@.service and a polkit rule that lets the person at the computer start it, nothing else.
+長按電源按鈕（{}中預設為10秒）可以立即強制重新啟動或關機。系統會結束所有程式並將資料寫入磁碟，不必等候正常關機程序。這項功能需要由管理員安裝輔助程式。尚未安裝時，立即強制操作和一般重新啟動或關機的效果相同。修復會安裝olo-power-now@.service及一條polkit規則，僅授予目前操作電腦的人啟動此服務的權限。
+
+Olo's power button helper is out of date
+Olo的電源按鈕輔助程式已過時
+
+The power button can't restart or shut down at once
+電源按鈕無法立即強制重新啟動或關機
+
+Update the Helper
+更新輔助程式
+
+Install the Helper
+安裝輔助程式
+
+Olo applies Battery Saver, Adaptive Performance and Low Latency to the processors, graphics and cooling. It restores the CPU floor and lets an unused discrete GPU sleep.
+Olo依「省電模式」「自動調整性能」和「低延遲」設定處理器、顯示卡和散熱，還原CPU效能下限，並允許閒置的獨立顯示卡進入睡眠。
+
+The running version predates adaptive power modes. The fix brings it up to date and starts it again.
+目前的版本尚未支援自動調整電源模式。修復會更新並重新啟動服務。
+
+Olo's power mode follower is out of date
+Olo的電源模式切換服務已過時
+
+It isn't installed, so the system power profiles daemon is managing the hardware. The fix installs it: olo-gpu-follow.service, running {} as root.
+尚未安裝此服務，因此硬體由系統的電源設定檔常駐程式管理。修復會安裝olo-gpu-follow.service，以root身分執行{}。
+
+The power modes aren't set as Olo plans them
+電源模式與Olo的設定不符
+
+It's installed but not running, so the mode's settings are the daemon's own. The fix starts it.
+服務已安裝但未執行，因此使用的是電源設定檔常駐程式本身的設定。修復會啟動此服務。
+
+It's installed but not running, so the mode's settings are the daemon's own. The fix starts it, from the installed version of Olo.
+服務已安裝但未執行，因此使用的是電源設定檔常駐程式本身的設定。修復會啟動已安裝的Olo版本所附的服務。
+
+Olo's power mode follower isn't running
+Olo的電源模式切換服務未執行
+
+{} on battery
+使用電池時的「{}」
+
+Setting what {} plans, Olo's power mode follower was refused: {}. The fix tries again.
+Olo的電源模式切換服務嘗試套用{}的設定時遭拒（{}）。修復時會再試一次。
+
+Some of the power mode's settings couldn't be set
+無法套用部分電源模式設定
+
+the governor {} (Olo set {})
+調速器為{}（Olo設定為{}）
+
+the energy preference {} (Olo set {})
+耗電偏好為{}（Olo設定為{}）
+
+the turbo {} (Olo set {})
+渦輪加速為{}（Olo設定為{}）
+
+off
+關
+
+the platform profile {} (Olo set {})
+平台設定檔為{}（Olo設定為{}）
+
+the minimum performance {} (Olo set {})
+最低效能為{}（Olo設定為{}）
+
+the top speed {} (Olo set {})
+最高速度為{}（Olo設定為{}）
+
+For {}, the processors now have {}: another program (a tuning tool, a script) changed them, so they aren't as {} plans. The fix sets them again.
+{}模式下，處理器目前的設定為{}。其他程式（例如調校工具或指令稿）變更了這些設定。修復會重新套用{}中的設定。
+
+Something changed the processors' settings since Olo set them
+其他程式變更了Olo的處理器設定
+
+Set Them Again
+重新套用
+
+The power modes are set as Olo plans them
+電源模式與Olo的設定一致
+
+Now {}: the processors {}, at up to {}% of their top speed (olo-gpu-follow).
+目前為{}，處理器使用「{}」，速度上限為最高速度的{}%（olo-gpu-follow）。
+
+Olo's login screen didn't show {} times in a row; the login screen was handed to another for this boot.
+Olo登入畫面連續{}次未能顯示，本次開機已改用其他登入畫面。
+
+Olo draws with the GPU: a computer (or virtual machine) without one it can render on, or a graphics driver that failed to load, keeps its login screen from showing. It tries again at the next start; tools/install-login.sh --revert makes GDM the login screen for good.
+Olo使用GPU繪圖。無論是實體機還是虛擬機，如果沒有可用的GPU或顯示卡驅動程式載入失敗，Olo就無法顯示登入畫面。下次開機時會重試。如要一直使用GDM，請執行tools/install-login.sh --revert。
+
+Olo's login screen couldn't show this time
+這次無法顯示Olo登入畫面
+
+Press a button to send
+請按按鈕傳送
+
+{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.
+無法啟動 {}。檢查配額時，帳號 {account} 的 {file} 已變更。請從同一資料夾中的 {file}.before-check 還原 {file}，然後重試。
+
+Restore sign-in file
+還原登入檔案
+
+Armada can’t check quota for {} yet.
+Armada 目前無法檢查 {} 的配額。
+
+Armada couldn’t identify the Antigravity version, so quota checks are off.
+Armada 無法識別 Antigravity 版本，已停用配額檢查。
+
+Quota checks need Antigravity 1.5.30 or later. This host has {}.
+配額檢查需要 Antigravity 1.5.30 或更新版本。此主機上的版本為 {}。
+
+Armada can’t read the usage output from Antigravity {} yet.
+Armada 目前無法讀取 Antigravity {} 的用量資料。
+
+Antigravity took more than 30 seconds on both quota checks.
+Antigravity 的兩次配額檢查都超過了 30 秒。
+
+Armada couldn’t tell how much quota {} has left.
+Armada 無法確定 {} 的剩餘配額。
+
+Now: another scheduler is loaded ({}), not by Olo.
+目前執行的是另一個排程器（{}），並非由 Olo 載入。
+
+Now: another scheduler is loaded ({}) where LAVD would be.
+目前由另一個排程器（{}）取代 LAVD 執行排程。
+
+Now: the kernel's own is scheduling.
+目前執行的是核心內建的排程器。
+
+LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+已選取 LAVD，但目前執行的是核心內建的排程器。LAVD 已停止執行或被核心停用。請在 Logs 的 olo-scheduler 項目中查看原因。
+
+{} KB/s
+{} KB/秒
+
+{} MB/min
+{} MB/分鐘
+
+The {} graphics card sleeps when unused
+{} 顯示卡閒置時會進入睡眠
+
+Runtime power management is on for it (72-olo-idle-gpu.rules).
+這張顯示卡已啟用執行階段電源管理（72-olo-idle-gpu.rules）。
+
+No driver has it. Runtime power management is off, so the card stays powered.
+沒有驅動程式控制這張顯示卡。執行階段電源管理已關閉，因此顯示卡會持續耗電。
+
+The card can sleep now. Its rule needs updating for the next start.
+顯示卡現在可以進入睡眠。下次開機前需要更新規則。
+
+Runtime power management is off, so the card stays powered.
+執行階段電源管理已關閉，因此顯示卡會持續耗電。
+
+The computer started on the other graphics.
+電腦使用另一張顯示卡開機。
+
+The computer started on the {} graphics.
+電腦使用 {} 顯示卡開機。
+
+The fix lets it sleep now and keeps the setting at startup while the same GPU shows the boot screen.
+修正後，顯示卡現在就能進入睡眠。只要仍由同一個 GPU 顯示開機畫面，開機時就會保留此設定。
+
+The fix lets it sleep for this boot.
+修正後，顯示卡可進入睡眠，直到下次開機。
+
+An app or display using the second card wakes it.
+應用程式或顯示器使用第二張顯示卡時會將它喚醒。
+
+The {} graphics card's sleep isn't kept at boot
+開機時未保留 {} 顯示卡的睡眠設定
+
+The {} graphics card never sleeps
+{} 顯示卡從未進入睡眠
+
+Let It Sleep
+允許睡眠
+
+The other graphics card's power management failed
+另一張顯示卡的電源管理失敗
+
+Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
+Linux 內建的驅動程式（nouveau）無法啟動這張顯示卡。顯示卡太新，驅動程式尚未支援。
+
+No driver is installed for it.
+這張顯示卡尚未安裝驅動程式。
+
+Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo 及其應用程式使用內建顯示晶片，不影響日常使用。但需要 NVIDIA 顯示卡的應用程式（例如遊戲或 CUDA 程式）找不到它，接到其連接埠的顯示器也無法使用。
+
+Olo and its apps run on the other graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo 及其應用程式使用另一張顯示卡，不影響日常使用。但需要 NVIDIA 顯示卡的應用程式（例如遊戲或 CUDA 程式）找不到它，接到其連接埠的顯示器也無法使用。
+
+Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo 及其應用程式使用 {} 顯示卡，不影響日常使用。但需要 NVIDIA 顯示卡的應用程式（例如遊戲或 CUDA 程式）找不到它，接到其連接埠的顯示器也無法使用。
+
+NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
+已安裝 NVIDIA 驅動程式。請重新開機，以便為目前的核心編譯並啟動驅動程式。首次開機會多花幾分鐘。
+
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
+
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
+修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。
+
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+修正時會從系統的 NVIDIA 套件庫安裝為目前核心編譯的 NVIDIA 驅動程式（{}）。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
+
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
+修正時會從系統的 NVIDIA 套件庫安裝為目前核心編譯的 NVIDIA 驅動程式（{}）。完成後請重新開機。
+
+Install NVIDIA's Driver
+安裝 NVIDIA 驅動程式
+
+NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.
+目前使用的套件庫都沒有 NVIDIA 驅動程式。在 /etc/pacman.conf 中啟用 Arch 的 extra 套件庫後，Olo Doctor 就能安裝。
+
+NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
+目前使用的套件庫都沒有 NVIDIA 驅動程式。在 Fedora 啟用 NVIDIA 第三方套件庫或加入 RPM Fusion 的套件庫後，Olo Doctor 就能安裝。
+
+The NVIDIA graphics card has no working driver
+NVIDIA 顯示卡沒有可正常運作的驅動程式
+
+Intel graphics decodes every video
+Intel 顯示晶片可解碼所有影片
+
+Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
+已安裝 Intel 影片驅動程式。Intel GPU 可播放 H.264、HEVC、VP9 和 AV1 影片。
+
+Intel graphics can't decode videos
+Intel 顯示晶片無法解碼影片
+
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+未安裝 Intel 影片驅動程式（{}），所以需以處理器解碼影片（每秒 60 格的 4K 影片會占用一整個核心），或喚醒 NVIDIA 顯示卡。修正時會從系統套件庫安裝驅動程式。之後開啟的影片會由 Intel GPU 解碼，只需四分之一個核心。
+
+Install the Video Driver
+安裝影片驅動程式
+
+RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
+已安裝 RPM Fusion 的完整驅動程式。Intel GPU 可播放 H.264、HEVC、VP9 和 AV1 影片。
+
+Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core.
+受專利限制，Fedora 提供的 Intel 顯示驅動程式不支援 H.264 和 HEVC。因此需以處理器解碼這些影片（每秒 60 格的 4K 影片會占用一整個核心），或喚醒 NVIDIA 顯示卡。使用 RPM Fusion 的完整驅動程式後，Intel GPU 解碼這些影片只需四分之一個核心。
+
+Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
+請依照 rpmfusion.org 的說明加入 RPM Fusion 的 free 和 nonfree 套件庫並安裝 {}。
+
+The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+修正時會安裝 RPM Fusion 的驅動程式（{}）。之後開啟的影片會使用此驅動程式。
+
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+修正時會依照 rpmfusion.org 的說明，透過發行套件加入 RPM Fusion 的套件庫並安裝驅動程式（{}）。之後開啟的影片會使用此驅動程式。
+
+Install the Full Video Driver
+安裝完整影片驅動程式
+
+Intel graphics can't decode H.264 and HEVC
+Intel 顯示晶片無法解碼 H.264 和 HEVC 影片
+
+Windows' graphics memory stays in memory
+視窗的圖形資料會留在記憶體中
+
+Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
+交換空間已關閉，Intel 圖形驅動程式（xe）無法將視窗緩衝區移到交換空間。
+
+Olo's kernel patch (olo_gpu_memory) is in: Intel's graphics driver (xe) is told there's no swap for windows' buffers, and the computer keeps its swap for everything else.
+Olo 核心修補程式（olo_gpu_memory）已生效。Intel 圖形驅動程式（xe）無法將視窗緩衝區移到交換空間，其他資料仍可使用交換空間。
+
+Olo's kernel patch (olo_gpu_memory) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.
+目前執行的核心已套用 Olo 修補程式（olo_gpu_memory）。負責為每個核心編譯修補程式並在每次開機時載入的服務尚未安裝，或版本不符。
+
+The fix puts it in place.
+修復時會安裝相符的服務。
+
+This Olo has no olo-gpu-memory beside it to install it from.
+這個版本的 Olo 缺少安裝該服務所需的 olo-gpu-memory。
+
+Windows' graphics memory is kept out of swap only until the next start
+只有在下次開機前，視窗的圖形資料才不會移到交換空間
+
+Keep It at Every Start
+每次開機時都保留
+
+Swap is on ({} in compressed memory), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+交換空間已開啟（{}，位於壓縮記憶體中）。核心回收記憶體時，Intel 圖形驅動程式（xe）會將視窗緩衝區移到交換空間，即使佔用記憶體的只是編譯或複製時用到的檔案。
+
+Swap is on ({} on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+交換空間已開啟（{}，位於磁碟上）。核心回收記憶體時，Intel 圖形驅動程式（xe）會將視窗緩衝區移到交換空間，即使佔用記憶體的只是編譯或複製時用到的檔案。
+
+Swap is on ({} in compressed memory and on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+交換空間已開啟（{}，位於壓縮記憶體和磁碟上）。核心回收記憶體時，Intel 圖形驅動程式（xe）會將視窗緩衝區移到交換空間，即使佔用記憶體的只是編譯或複製時用到的檔案。
+
+A window's next frame then waits in the kernel while its buffers come back, and everything on screen waits with it: windows stop drawing and keys arrive late (a letter typed twice), for up to seconds.
+視窗必須等核心取回緩衝區才能繪製下一個畫面。整個螢幕可能停頓幾秒鐘，按鍵也會延遲反應，讓人以為沒按到而重複輸入同一個字母。
+
+Without swap, a computer that runs out of memory has its largest program stopped rather than slowing down.
+關閉交換空間後，如果記憶體用盡，電腦會結束佔用記憶體最多的程式，以免系統變慢。
+
+Olo's kernel patch would keep them in memory and leave swap on, but with Secure Boot this kernel loads only signed modules.
+Olo 核心修補程式能在保持交換空間開啟的同時讓緩衝區留在記憶體中，但啟用安全開機後，這個核心只載入已簽署的模組。
+
+Olo's kernel patch would keep them in memory and leave swap on, but this kernel can't be patched while it runs.
+Olo 核心修補程式能在保持交換空間開啟的同時讓緩衝區留在記憶體中，但這個核心不支援在執行時套用修補程式。
+
+The fix turns swap off, now and at every start; the driver then keeps every buffer in memory.
+修復會立即關閉交換空間，之後每次開機時也會關閉。驅動程式會將所有緩衝區留在記憶體中。
+
+Turn Swap Off
+關閉交換空間
+
+Olo's kernel patch, which keeps them in memory and leaves swap on, couldn't be put in: {}.
+Olo 核心修補程式能在保持交換空間開啟的同時讓緩衝區留在記憶體中，但未能套用。回傳的訊息為「{}」。
+
+The fix turns swap off instead, now and at every start.
+修復會改為立即關閉交換空間，之後每次開機時也會關閉。
+
+The fix puts Olo's kernel patch in (olo_gpu_memory: one function of the running kernel replaced, no restart): the driver is told there's no swap for its buffers, and the computer keeps its swap for everything else.
+修復會套用 Olo 核心修補程式（olo_gpu_memory），替換執行中核心的一個函式，無須重新啟動。驅動程式無法將緩衝區移到交換空間，其他資料仍可使用交換空間。
+
+A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start; what building it needs (the kernel's headers, the compiler, make) is installed first.
+每個新核心首次開機時，服務會花幾秒鐘編譯修補程式，並在每次開機時載入。編譯前會安裝核心標頭檔、編譯器和 make。
+
+A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start.
+每個新核心首次開機時，服務會花幾秒鐘編譯修補程式，並在每次開機時載入。
+
+Keep Graphics Memory in Memory
+將圖形資料留在記憶體中
+
+Windows' graphics memory is moved out to swap
+視窗的圖形資料會移到交換空間
+
+No program waits for large pieces of graphics memory
+沒有程式需要等待大塊圖形記憶體
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one.
+Olo 核心模組（olo_gpu_pages）已生效。Intel 圖形驅動程式（xe）會使用可用的 2 MB 記憶體區塊，如果沒有就改用較小的區塊，程式繪圖時無須等待。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one; it was put in by hand, and is out again at the next start.
+Olo 核心模組（olo_gpu_pages）已生效。Intel 圖形驅動程式（xe）會使用可用的 2 MB 記憶體區塊，如果沒有就改用較小的區塊，程式繪圖時無須等待。這個模組是手動載入的，下次開機時將不再生效。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for).
+Olo 核心模組（olo_gpu_pages）已生效。Intel 圖形驅動程式（xe）會使用可用的 2 MB 記憶體區塊，如果沒有就改用較小的區塊，程式繪圖時無須等待。模組載入後，驅動程式共要求了 {} 次大塊記憶體，從未等待。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo 核心模組（olo_gpu_pages）已生效。Intel 圖形驅動程式（xe）會使用可用的 2 MB 記憶體區塊，如果沒有就改用較小的區塊，程式繪圖時無須等待。模組載入後，驅動程式共要求了 {} 次大塊記憶體，從未等待。這個模組是手動載入的，下次開機時將不再生效。
+
+Olo's kernel module (olo_gpu_pages) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.
+目前執行的核心已載入 Olo 模組（olo_gpu_pages）。負責為每個核心編譯模組並在每次開機時載入的服務尚未安裝，或版本不符。
+
+This Olo has no olo-gpu-pages beside it to install it from.
+這個版本的 Olo 缺少安裝該服務所需的 olo-gpu-pages。
+
+Programs are kept from waiting for large pieces of graphics memory only until the next start
+只有在下次開機前，程式才無須等待大塊圖形記憶體
+
+Olo's kernel module, which has the driver take a large piece that is free and smaller ones when none is, is loaded only into a kernel it was checked on, and this one ({}) isn't yet: an update of Olo brings the check, and the module is in again from the start after.
+使用 Olo 核心模組時，驅動程式會使用可用的大塊記憶體，如果沒有就改用較小的區塊。模組只會在經過驗證的核心上載入，這個核心（{}）尚未驗證。Olo 更新帶來驗證結果後，下次開機時會再次載入模組。
+
+Olo's kernel module would have the driver take a large piece that is free and smaller ones when none is, but with Secure Boot this kernel loads only signed modules.
+Olo 核心模組能讓驅動程式在沒有可用的大塊記憶體時改用較小的區塊，但啟用安全開機後，這個核心只載入已簽署的模組。
+
+This Olo has no olo-gpu-pages beside it to install Olo's kernel module from.
+這個版本的 Olo 缺少安裝核心模組所需的 olo-gpu-pages。
+
+Drawing waits for large pieces of graphics memory
+繪圖時需要等待大塊圖形記憶體
+
+With memory in small pieces (a build running, a computer on for days), a window can stop drawing for up to half a second, with memory to spare. Intel's graphics driver (xe) wants each buffer's memory in 2 MB pieces, and where none is free the kernel puts one together on the thread that asked.
+編譯期間或電腦連續運作幾天後，記憶體可能分散成小區塊。即使可用記憶體充足，視窗也可能暫停繪圖長達半秒。Intel 圖形驅動程式（xe）會為每個緩衝區要求 2 MB 的記憶體區塊。如果沒有可用的區塊，核心會在提出要求的執行緒上湊出一塊。
+
+Olo's kernel module, which has the driver take smaller pieces meanwhile, checks the kernel as it loads, and it stayed out of this one.
+Olo 核心模組能讓驅動程式在這段時間改用較小的區塊。模組在載入時檢查了核心，決定不在這個核心上啟用。
+
+In its words: {}.
+回傳的訊息為「{}」。
+
+The fix loads Olo's kernel module, olo_gpu_pages, with no restart: the driver takes smaller pieces while the kernel gathers large ones.
+修復會載入 Olo 核心模組 olo_gpu_pages，無須重新啟動。核心整理出大塊記憶體時，驅動程式可先用小區塊。
+
+The module stays out of a kernel it hasn't been checked on; what building it needs (the kernel's headers, the compiler, make) is installed first.
+模組只會在經過驗證的核心上載入。編譯前會安裝核心標頭檔、編譯器和 make。
+
+The module stays out of a kernel it hasn't been checked on.
+模組只會在經過驗證的核心上載入。
+
+To turn it off: {}.
+可在「{}」中關閉。
+
+Never Wait for Large Pieces
+不等待大塊記憶體
+
+Linux finds its sound chips but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux 偵測到音效晶片，但不知道這台電腦的接線方式，因此沒有設定音效卡。喇叭、麥克風和耳機插孔都無法使用。
+
+Linux finds its sound chips ({}; {}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux 偵測到音效晶片（{}，{}），但不知道這台電腦的接線方式，因此沒有設定音效卡。喇叭、麥克風和耳機插孔都無法使用。
+
+{n} amplifiers
+other: {n} 個放大器
+
+Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux 偵測到音效晶片（{}），但不知道這台電腦的接線方式，因此沒有設定音效卡。喇叭、麥克風和耳機插孔都無法使用。
+
+It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
+需要更新的核心，以及含有這台電腦喇叭調校資料的 linux-firmware。更新推出後，Olo Doctor 會提供更新選項。
+
+A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
+已有新核心和韌體（{}），可能解決這個問題。請在「系統更新」中更新整個系統，然後重新啟動以使用新核心。
+
+A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
+已有新韌體（{}），可能解決這個問題。請在「系統更新」中更新整個系統。
+
+Open OS Updates
+開啟系統更新
+
+A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
+新核心和韌體可能解決這個問題。修復會安裝 {}。安裝後請重新啟動以使用新核心。
+
+A newer firmware is waiting, which may know it: the fix installs {}.
+新韌體可能解決這個問題。修復會安裝 {}。
+
+Install Driver Updates
+安裝驅動程式更新
+
+Sound plays through Bluetooth, USB and HDMI meanwhile.
+在此期間仍可透過藍牙、USB 和 HDMI 播放聲音。
+
+The built-in speakers and microphones have no driver
+內建喇叭和麥克風缺少驅動程式
+
+Waiting for Codex to confirm. Don’t send again.
+正在等候 Codex 確認。請勿重複傳送。
+
+Answer not sent. Check the question in the terminal.
+未傳送回答。請在終端機中查看問題。
+
+Answer unconfirmed. Check the terminal for a draft before typing.
+回答尚未確認。輸入前請先查看終端機中是否有草稿。
+
+Review Answer
+檢查回答
+
+Answer…
+回答…
+
+Later
+稍後
+
+Write…
+自行填寫…
+
+Choose an answer to send it now.
+選擇回答後會立即傳送。
+
+{} asks a question
+{} 提出一個問題
+
+Your answer
+你的回答
+
+Discard your written answer?
+捨棄你填寫的回答嗎？
+
+Keep Open
+保持開啟
+
+Keep Editing
+繼續編輯
+
+The question changed. This draft cannot be sent.
+問題已變更，無法傳送此草稿。
+
+Send Answer
+傳送回答
+
+{} of {} cells, {} of {} bytes
+{} / {} 格，{} / {} 位元組
+
+Use one line within both limits, without spaces at either end.
+請在兩項限制內輸入一行文字，開頭和結尾不要留空格。
+
+Review
+檢查
+
+Start “{}”?
+要啟動「{}」嗎？
+
+To resume paused or draining agents, choose “{}”.
+若要讓已暫停或正在完成目前工作的代理繼續工作，請選擇「{}」。
+
+The list of stopped agents changed. Choose “{}” again.
+已停止的代理清單已變更。請再次選擇「{}」。
+
+This starts {n} stopped agents.
+other: 將啟動 {n} 個已停止的代理。
+
+Automatic Locking
+自動鎖定
+
+Lock on sleep and follow the settings below
+睡眠時鎖定，並依照下方設定
+
+Olo keeps the settings below but pauses automatic locks.
+Olo 會保留下方設定，並暫停自動鎖定。
+
+Update Olo to turn off automatic locking.
+請更新 Olo 以關閉自動鎖定。
+
+Choose Lock Screen in Deskbar to lock the screen now.
+若要立即鎖定，請在 Deskbar 選取「鎖定螢幕」。
+
+Olo gives sudo your password in Terminal and lets people and agents unlock Passwords and use op without asking. A quiet notification shows each use. Approval ends when time runs out, the screen locks or the computer sleeps.
+Olo 會在終端機將密碼提供給 sudo，並允許使用者和代理程式免確認就能解鎖「密碼」和使用 op。每次使用都會顯示靜音通知。時間到、螢幕鎖定或電腦進入睡眠時，授權就會結束。
+
+Rename Window
+重新命名視窗
+
+Rename Window…
+重新命名視窗…
+
+No Emoji
+無表情符號
+
+Choose Emoji…
+選擇表情符號…
+
+Change Emoji…
+更換表情符號…
+
+Leave the name empty to use the app’s title.
+將名稱留白即可使用 App 的視窗標題。
+
+Couldn’t rename this window.
+無法重新命名此視窗。
+
+Add a Google, Fastmail or IMAP account to read its mail here.
+加入 Google、Fastmail 或 IMAP 帳號，即可在此閱讀其郵件。
+
+TLS
+TLS
+
+STARTTLS
+STARTTLS
+
+None, this computer only
+無，僅限本機
+
+{} didn’t take the user name and password.
+{} 未接受使用者名稱和密碼。
+
+The user name or password has a line break or another control character in it. Type it again.
+使用者名稱或密碼中有換行字元或其他控制字元。請重新輸入。
+
+{} isn’t on this computer. Olo uses no security only for a server on this computer.
+{} 不在本機上。Olo 只對本機上的伺服器不使用加密。
+
+Type the address, then click Continue.
+輸入地址，然後按一下「繼續」。
+
+Olo asks the address’s domain for its mail settings, never the whole address. Nothing is sent to the servers until you add the account.
+Olo 只向地址所在的網域查詢郵件設定，從不傳送完整地址。加入帳號之前，不會傳送任何內容給伺服器。
+
+These servers are at {}, not at your address’s domain.
+這些伺服器位於 {}，不在你地址所在的網域。
+
+Add the account only if this is your mail provider. Nothing has been sent to them yet.
+只有當這是你的郵件服務商時才加入帳號。目前尚未傳送任何內容給它們。
+
+{} isn’t on this computer.
+{} 不在本機上。
+
+Choose TLS for a server elsewhere. “None” is only for one on this computer.
+其他地方的伺服器請選擇 TLS。「無」僅用於本機上的伺服器。
+
+Choose TLS or STARTTLS for a server elsewhere. “None” is only for one on this computer.
+其他地方的伺服器請選擇 TLS 或 STARTTLS。「無」僅用於本機上的伺服器。
+
+Type the password again.
+請重新輸入密碼。
+
+The address, a server or a user name changed, so Olo doesn’t send the saved password there.
+地址、伺服器或使用者名稱已變更，因此 Olo 不會把已儲存的密碼傳送到那裡。
+
+{} is set up already.
+{} 已設定。
+
+Edit that account on the IMAP tab, or type another address.
+請在 IMAP 分頁中編輯該帳號，或輸入其他地址。
+
+Olo couldn’t remove the account. {}
+Olo 無法移除該帳號。{}
+
+The account was changed elsewhere while you edited it.
+你編輯時，該帳號已在別處被變更。
+
+Close this window and edit the account again.
+請關閉此視窗，然後重新編輯該帳號。
+
+The account was changed elsewhere, so Olo didn’t remove it.
+該帳號已在別處被變更，因此 Olo 沒有移除它。
+
+The account is removed, but Olo couldn’t take its password out of the keyring. {}
+帳號已移除，但 Olo 無法從鑰匙圈中刪除其密碼。{}
+
+the account was moved to another server since it was sent
+寄出後該帳號已移至另一台伺服器
+
+A message sent couldn’t be put in Sent: the account was moved to another server since it was sent.
+已寄出的郵件無法放入「寄件備份」：寄出後該帳號已移至另一台伺服器。
+
+The account is removed, but Olo couldn’t make sure of it on disk. {}
+帳號已移除，但 Olo 無法確認已寫入磁碟。{}
+
+the account was moved to another server
+該帳號已移至另一台伺服器
+
+the account of the message forwarded was saved again since: its attachments can’t go with it
+所轉寄郵件的帳號之後已重新儲存：無法附帶其附件
+
+the account was saved again since this was suggested: nothing was sent
+提出此建議後帳號已重新儲存：未傳送任何內容
+
+Nothing was deleted: the account was saved again while you were asked.
+未刪除任何內容：詢問期間帳號已重新儲存。
+
+This account changed. Mail didn’t apply the suggestion.
+此帳號已變更。「郵件」未套用這項建議。
+
+Back from snooze
+稍後提醒的對話
+
+Swiping
+滑動
+
+Three fingers:
+三指：
+
+Go back and forward
+後退和前進
+
+Switch workspaces
+切換工作區
+
+Four fingers sideways go back and forward.
+四指左右滑動可後退和前進。
+
+Four fingers sideways switch workspaces.
+四指左右滑動可切換工作區。
+
+Three fingers up open the Overview, and down close it.
+三指向上滑動開啟概覽，向下滑動關閉概覽。
+
+With no Overview open, three fingers down open the Overview of the application's windows, and up close it.
+未開啟概覽時，三指向下滑動開啟應用程式視窗概覽，向上滑動關閉。
+
+Dragging with three fingers is on, so three-finger swipes do nothing.
+三指拖曳已開啟，因此三指滑動不會有作用。
+
+Dragging with four fingers is on, so four-finger swipes do nothing.
+四指拖曳已開啟，因此四指滑動不會有作用。
+
+Natural swiping
+自然滑動
+
+Workspaces and pages follow your fingers.
+工作區和頁面隨手指移動。
+
+Fingers to the right bring in the next workspace and go forward.
+手指向右移動會顯示下一個工作區，並前進一頁。
+
+MCPs & Skills
+MCP 與技能
+
+MCP Servers
+MCP 伺服器
+
+Add MCP Server
+加入 MCP 伺服器
+
+Edit MCP Server
+編輯 MCP 伺服器
+
+Add Server
+加入伺服器
+
+Remove Server
+移除伺服器
+
+Add Variable
+加入變數
+
+Variable
+變數
+
+Arguments
+引數
+
+Header
+標頭
+
+Affected projects
+受影響的專案
+
+Project and Host
+專案與主機
+
+Scope
+範圍
+
+Host only
+僅限主機
+
+No projects
+無專案
+
+No matches
+沒有相符項目
+
+No MCP servers
+沒有 MCP 伺服器
+
+No skills
+沒有技能
+
+Antigravity · Read only
+Antigravity · 唯讀
+
+Built in
+內建
+
+Missing
+缺少
+
+Conflict
+衝突
+
+Disable
+停用
+
+Enable
+啟用
+
+Needs Sign-In
+需要登入
+
+No sign-in
+無法登入
+
+Timed out
+已逾時
+
+Unavailable
+無法使用
+
+Unsupported
+不支援
+
+Untested
+未測試
+
+Test Connection
+測試連線
+
+Sign in with
+登入方式
+
+Sign-in expired.
+登入已過期。
+
+Callback URL
+回呼網址
+
+Finish
+完成
+
+Vault item
+保管庫項目
+
+Vault field
+保管庫欄位
+
+Go to Vault
+前往保管庫
+
+Skill
+技能
+
+Import Skill
+匯入技能
+
+Remove Skill
+移除技能
+
+Update Skill
+更新技能
+
+Revision
+修訂版
+
+Installed Files
+已安裝的檔案
+
+Reload in Running Agents
+在執行中的代理程式中重新載入
+
+Armada will ask for the tool list without running any tools.
+Armada 只會要求工具清單，不會執行工具。
+
+Changes apply when agents next start.
+變更會在代理程式下次啟動時生效。
+
+Choose a shared Vault field.
+請選擇共用的保險庫欄位。
+
+Choose the folder on the host that contains SKILL.md.
+請選擇主機上包含 SKILL.md 的檔案夾。
+
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+無法在此登入 Claude Code。請在已登入的程式中測試 OAuth。
+
+Enter arguments as a JSON array of strings.
+請以 JSON 字串陣列輸入引數。
+
+Give each variable a different name.
+請為每個變數指定不同的名稱。
+
+Remove the installed copies and keep the source folder?
+移除已安裝的副本並保留來源檔案夾？
+
+Remove this server and keep its Vault item?
+移除此伺服器並保留保險庫項目？
+
+Running agents keep their current skills until they restart.
+執行中的代理程式會保留目前的技能，直到重新啟動。
+
+Sign in to the server for Codex in your browser, then paste the return URL here.
+請在瀏覽器中為 Codex 登入，然後在此貼上回傳網址。
+
+The server changed. Read it again.
+伺服器已變更。請重新載入。
+
+HTTP
+HTTP
+
+OAuth
+OAuth
+
+stdio
+stdio
+
+Add Server…
+加入伺服器…
+
+Import Skill…
+匯入技能…
+
+Details…
+詳細資訊…
+
+Reload…
+重新載入…
+
+Files…
+檔案…
+
+Skills…
+技能…
+
+Armada won’t overwrite local changes. Check the marked folder.
+Armada 不會覆寫本機變更。請檢查標記的資料夾。
+
+ASUS Display Key
+ASUS 顯示器鍵
+
+Fn+F7 opens Display Preferences
+Fn+F7 開啟顯示器偏好設定
+
+This keyboard sends Super, then P a millisecond later, for its display key. With this on, those two keys that close together open Preferences ▸ Display. A very quick Super+P you press yourself can open it too.
+這個鍵盤的顯示器鍵會先傳送 Super，一毫秒後再傳送 P。開啟後，間隔這麼近的這兩個鍵會開啟偏好設定 ▸ 顯示器。你自己按得非常快的 Super+P 也可能開啟它。
+
+Waiting for Passwords…
+正在等候 Passwords…
+
+Waiting for 1Password…
+正在等候 1Password…
+
+That secret is empty in 1Password.
+1Password 中的機密值為空。
+
+Sign in to 1Password on this computer, then try again.
+請在這台電腦上登入 1Password，然後再試一次。
+
+1Password closed the connection. If it asked whether to allow Weather, choose Allow, then try again.
+1Password 已中斷連線。如果它詢問是否允許 Weather 存取，請選擇「允許」，然後再試一次。
+
+Open Weather to read its key from 1Password
+開啟 Weather 以從 1Password 讀取金鑰
+
+A reference looks like op://vault/item/field (1Password’s Copy Secret Reference gives one).
+參照的格式為 op://vault/item/field。請在 1Password 中選擇「複製機密資料參照」來取得。
+
+Now: {}, in 1Password.
+目前：{}，存放在 1Password 中。
+
+Use a key already in 1Password
+使用已存入 1Password 的金鑰
+
+Its secret reference, as 1Password’s Copy Secret Reference gives it. 1Password asks whether to allow Weather.
+請在 1Password 中選擇「複製機密資料參照」。1Password 會詢問是否允許 Weather 存取。
+
+Weather couldn’t find out which password manager is chosen. It tries again in a minute.
+Weather 無法確定所選的密碼管理器，將在一分鐘後重試。
+
+That secret wasn’t found in 1Password. Check the reference in File ▸ Data Provider…
+1Password 中找不到該機密值。請在「檔案 ▸ 資料提供方…」中核對參照
+
+Commands
+指令
+
+Add Command…
+加入指令…
+
+Keys:
+按鍵：
+
+Program:
+程式：
+
+Olo couldn’t read command shortcuts. Check that the desktop is up to date.
+Olo 無法讀取指令快速鍵。請檢查桌面是否已更新至最新版本。
+
+Olo couldn’t save the change. Check the program and its arguments.
+Olo 無法儲存變更。請檢查程式及其引數。
+
+The commands changed. Cancel and open the shortcut again.
+指令已變更。請取消並重新開啟快速鍵。
+
+Olo can’t run this program. Check the name and permissions.
+Olo 無法執行此程式。請檢查名稱和權限。
+
+Enter a program and its arguments. Put quotes around names with spaces.
+請輸入程式及其引數。含空格的名稱請用引號括起來。
+
+Olo keeps these keys for typing or desktop shortcuts. Choose other keys.
+Olo 將這些按鍵保留給文字輸入或桌面快速鍵。請選擇其他按鍵。
+
+“{}” already uses these keys. Choose other keys.
+「{}」已使用這些按鍵。請選擇其他按鍵。
+
+These keys will run this command instead of “{}”.
+按這些鍵將執行此指令，取代「{}」。
+
+Command shortcuts work in every keyboard profile.
+指令快速鍵適用於所有鍵盤設定檔。
+
+Replace Shortcut
+取代快速鍵
+
+another action replaced the quit
+另一項操作取代了結束。
+
+Account Pool
+帳戶集區
+
+Stopping
+正在停止
+
+Saving sign-in
+正在儲存登入資訊
+
+Changing sign-in mode
+正在變更登入方式
+
+Changing account
+正在切換帳戶
+
+Starting fresh sessions
+正在啟動新工作階段
+
+No accounts yet
+尚無帳戶
+
+No account ready
+沒有就緒的帳戶
+
+Couldn’t save sign-in
+無法儲存登入資訊
+
+Transcript needs repair
+需要修復對話紀錄
+
+Couldn’t verify accounts
+無法驗證帳戶
+
+Couldn’t verify the account change. Refresh Providers and try again.
+無法驗證帳戶切換結果。請重新整理「供應商」後再試一次。
+
+Another change is in progress. Check Providers before trying again.
+正在進行其他變更。請先查看「供應商」再試一次。
+
+Check the required sign-ins and resolve any conflicts before continuing.
+請先檢查必要的登入資訊並解決衝突，再繼續。
+
+Only a verified operator can manage accounts.
+只有通過驗證的操作員才能管理帳戶。
+
+Active
+使用中
+
+Disabled
+已停用
+
+Sign in again
+重新登入
+
+Limited
+受限
+
+Needs check
+待檢查
+
+Standby
+備用
+
+Conflicting readings
+讀數不一致
+
+Last session
+上次工作階段
+
+Current
+目前
+
+Next check for {} at {}
+下次檢查 {} 的時間為 {}
+
+Next check at {}
+下次檢查時間為 {}
+
+Add an account to sign in on this host.
+新增帳戶以登入此主機。
+
+Close other clients to let the change finish.
+請關閉其他用戶端以完成變更。
+
+Armada will resume work when quota returns.
+配額恢復後，Armada 會繼續工作。
+
+The original files are still on this host. Retry the save.
+原始檔案仍在此主機上。請再試一次儲存。
+
+Refresh Providers to check the active account.
+請重新整理「供應商」以檢查目前的帳戶。
+
+Check Activity for the transcript to restore.
+請在「活動」中查看需要還原的對話紀錄。
+
+Couldn’t load accounts.
+無法載入帳戶。
+
+Checking accounts…
+正在檢查帳戶…
+
+Checking change…
+正在檢查變更…
+
+Remaining
+剩餘
+
+Quota
+配額
+
+Stop Now…
+立即停止…
+
+Retry
+重試
+
+Change Account…
+切換帳戶…
+
+Rollout
+工作階段記錄
+
+Footer
+頁尾
+
+Status line
+狀態列
+
+Transcript
+對話紀錄
+
+Stop failure
+停止失敗
+
+Program screen
+程式畫面
+
+Usage check
+用量檢查
+
+Reset unknown
+重設時間未知
+
+Resets {}
+重設時間為 {}
+
+Waiting for handoff
+正在等候交接
+
+Expected reset at {}
+預計重設時間為 {}
+
+Change how {} signs in?
+變更 {} 的登入方式？
+
+{} will use {} in every project on this host. Running agents will pause and start fresh sessions.
+{} 將在這部主機的所有專案中使用 {}。執行中的代理程式將暫停並啟動新的工作階段。
+
+Change the account for {}?
+切換 {} 的帳戶？
+
+Running agents will pause and start fresh sessions with {}.
+執行中的代理程式將暫停，並使用 {} 啟動新的工作階段。
+
+Stop {} now?
+立即停止 {}？
+
+{}. Armada will stop the agents and their jobs without waiting for the remaining handoffs.
+{}。Armada 將停止代理程式及其作業，不再等候其他交接。
+
+Missing handoff
+缺少交接說明
+
+Pinned account
+已釘選的帳戶
+
+Pool disabled for this agent
+此代理程式已停用帳戶集區
+
+Check program settings and API keys
+檢查程式設定與 API 金鑰
+
+Verify the current session
+驗證目前的工作階段
+
+Job for {}
+{} 的作業
+
+Clear the pin for {}/{}? Other pins will stay in place.
+取消釘選 {}/{} 的帳戶？其他釘選設定將保持不變。
+
+Clear Pin
+取消釘選
+
+Resolve the listed conflicts before changing the sign-in mode.
+請先解決列出的衝突，再變更登入方式。
+
+Share these agents’ transcripts across accounts
+在帳戶間共用這些代理程式的對話紀錄
+
+Stop Now
+立即停止
+
+Change Account
+切換帳戶
+
+Armada started the account change.
+Armada 已開始切換帳戶。
+
+Waiting for agents to finish their handoffs.
+正在等候代理程式完成交接。
+
+Armada changed the sign-in mode to {}.
+Armada 已將登入方式改為 {}。
+
+Armada couldn’t finish the mode change. Check Providers.
+Armada 無法完成登入方式的變更。請查看「供應商」。
+
+Account added.
+已新增帳戶。
+
+No account added.
+未新增帳戶。
+
+Armada couldn’t verify the account after sign-in. Check Providers.
+登入後 Armada 無法驗證帳戶。請查看「供應商」。
+
+Armada asked {} to write a handoff and pause.
+Armada 已要求 {} 寫下交接說明並暫停。
+
+Armada is stopping {} and its jobs.
+Armada 正在停止 {} 及其作業。
+
+Armada is stopping {} and its jobs. {}.
+Armada 正在停止 {} 及其作業。{}。
+
+Armada saved the sign-in and transcript for {}.
+Armada 已儲存 {} 的登入資訊和對話紀錄。
+
+{} stopped without a handoff. The next session will use the saved transcript.
+{} 已停止，未留下交接說明。下次工作階段將使用已儲存的對話紀錄。
+
+Restore the transcript for {} in its original workspace, then retry the account change.
+請在原工作區還原 {} 的對話紀錄，然後再試一次切換帳戶。
+
+Armada couldn’t confirm the save for {}. The original files are still on this host.
+Armada 無法確認是否已儲存 {} 的資料。原始檔案仍在此主機上。
+
+Armada couldn’t save the pause for {}. Check the database and retry.
+Armada 無法儲存 {} 的暫停狀態。請檢查資料庫後再試一次。
+
+Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.
+請檢查 {} 的作業、釘選項目和鎖定。Armada 無法確認所有工作都已停止。
+
+Armada couldn’t change accounts for {}. Check Providers.
+Armada 無法為 {} 切換帳戶。請查看「供應商」。
+
+{} is waiting for quota. Expected reset at {}. Next check at {}.
+{} 正在等候配額恢復。預計重設時間為 {}。下次檢查時間為 {}。
+
+{} is waiting for quota. Expected reset at {}.
+{} 正在等候配額恢復。預計重設時間為 {}。
+
+{} is waiting for quota. Next check at {}.
+{} 正在等候配額恢復。下次檢查時間為 {}。
+
+Armada changed the active account.
+Armada 已切換目前的帳戶。
+
+{} couldn’t resume. Check Providers.
+{} 無法繼續工作。請查看「供應商」。
+
+Armada finished the account handoff.
+Armada 已完成帳戶交接。
+
+{n} Account Pool faults
+other: 帳戶集區有 {n} 個故障
+
+{} of {} paused
+已暫停 {}/{}
+
+{n} handoffs are missing
+other: 缺少 {n} 份交接說明
+
+5 hours
+5 小時
+
+{} is waiting for quota.
+{} 正在等候配額恢復。
+
+{} resumed in a fresh session with the saved transcript.
+{} 已在新的工作階段中使用儲存的對話紀錄繼續工作。

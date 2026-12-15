@@ -42,7 +42,7 @@ const GATHER: Duration = Duration::from_millis(400);
 const PAGE: u32 = 100;
 
 /// What the list shows: its filter's choices, in the menu's order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Filter {
     #[default]
     All,
@@ -240,7 +240,7 @@ pub enum ActivityMsg {
     /// Saving ended: why it stopped short, if it did, and whether the person stopped it.
     SavingEnded(Option<String>, bool),
     /// The host's answer to an archive or a removal, and what to say of it.
-    Done(Result<(), String>, String),
+    Done(u64, Result<(), String>, String),
     /// The preview split divider was dragged or double-clicked.
     SplitMoved,
     /// An async preview load finished or a picture preview was clicked.
@@ -298,12 +298,316 @@ impl Saved {
     }
 }
 
-/// The daemon sends a finished English line. Match the event kind and its
-/// stock wording before translating it. A note or message can itself contain
-/// any of these phrases.
+/// The event stores a menu outcome. An older daemon sent the app
+/// only the English line. Keep the two inputs distinct.
+fn codex_menu(outcome: Option<&str>, line: &str) -> Option<&'static str> {
+    Some(match (outcome, line) {
+        (Some("kept_model"), _) | (None, "Armada kept the model at Codex’s rate-limit menu.") => olo_kit::tr!("Armada kept the model at Codex’s rate-limit menu."),
+        (Some("changed"), _) | (None, "Codex’s rate-limit menu has changed. Choose an option in the terminal.") => {
+            olo_kit::tr!("Codex’s rate-limit menu has changed. Choose an option in the terminal.")
+        }
+        (Some("still_open"), _) | (None, "Codex’s rate-limit menu stayed open. Choose an option in the terminal.") => {
+            olo_kit::tr!("Codex’s rate-limit menu stayed open. Choose an option in the terminal.")
+        }
+        (Some("unverified_keys"), _) | (None, "Armada couldn’t verify the shortcut for Codex’s rate-limit menu. Choose an option in the terminal.") => {
+            olo_kit::tr!("Armada couldn’t verify the shortcut for Codex’s rate-limit menu. Choose an option in the terminal.")
+        }
+        _ => return None,
+    })
+}
+
+fn release_name(target: &str) -> &str {
+    if target == "this release" { olo_kit::tr!("this release") } else { target }
+}
+
+/// The project sees the program and its own agents. The account name belongs in Providers.
+fn account_line(program: olo_armada_proto::CliKind, step: olo_armada_proto::activity::AccountStep, who: &str) -> String {
+    use crate::provider_accounts::{mode_name, time};
+    use olo_armada_proto::activity::AccountStep as S;
+    use olo_kit::{tr, words};
+
+    let text = match step {
+        S::ChangeRequested => tr!("Armada started the account change.").to_owned(),
+        S::WaitingForHandoffs => tr!("Waiting for agents to finish their handoffs.").to_owned(),
+        S::ModeChanged { mode } => tr!("Armada changed the sign-in mode to {}.", words::tr(mode_name(mode))),
+        S::ModeBlocked => tr!("Armada couldn’t finish the mode change. Check Providers.").to_owned(),
+        S::Added => tr!("Account added.").to_owned(),
+        S::NotAdded => tr!("No account added.").to_owned(),
+        S::LoginBlocked => tr!("Armada couldn’t verify the account after sign-in. Check Providers.").to_owned(),
+        S::PauseRequested => tr!("Armada asked {} to write a handoff and pause.", who),
+        S::Stopping { missing: 0 } => tr!("Armada is stopping {} and its jobs.", who),
+        S::Stopping { missing } => tr!("Armada is stopping {} and its jobs. {}.", who, words::count(missing as u64, "1 handoff is missing", "{n} handoffs are missing")),
+        S::Saved => tr!("Armada saved the sign-in and transcript for {}.", who),
+        S::MissingHandoff => tr!("{} stopped without a handoff. The next session will use the saved transcript.", who),
+        S::RepairTranscript => tr!("Restore the transcript for {} in its original workspace, then retry the account change.", who),
+        S::SaveBlocked => tr!("Armada couldn’t confirm the save for {}. The original files are still on this host.", who),
+        S::PauseBlocked => tr!("Armada couldn’t save the pause for {}. Check the database and retry.", who),
+        S::StopBlocked => tr!("Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.", who),
+        S::SwitchBlocked => tr!("Armada couldn’t change accounts for {}. Check Providers.", who),
+        S::WaitingForQuota { wake, expected } => match (wake, expected) {
+            (Some(next), Some(reset)) if next != reset => tr!("{} is waiting for quota. Expected reset at {}. Next check at {}.", who, time(reset), time(next)),
+            (_, Some(reset)) => tr!("{} is waiting for quota. Expected reset at {}.", who, time(reset)),
+            (Some(next), None) => tr!("{} is waiting for quota. Next check at {}.", who, time(next)),
+            (None, None) => tr!("{} is waiting for quota.", who),
+        },
+        S::Changed => tr!("Armada changed the active account.").to_owned(),
+        S::Resumed => tr!("{} resumed in a fresh session with the saved transcript.", who),
+        S::RestartBlocked => tr!("{} couldn’t resume. Check Providers.", who),
+        S::Finished => tr!("Armada finished the account handoff.").to_owned(),
+    };
+    format!("{} · {text}", program.display_name())
+}
+
+/// Translate only Armada's words. Keep what the person typed, even if it
+/// contains the name of an action or punctuation used in the English line.
+fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::ActivityWording) -> Option<String> {
+    use olo_armada_proto::activity::{ActivitySender, ActivityWording as W};
+    use olo_armada_proto::{JobStatus, PinWaitsOn};
+    use olo_kit::{tr, words};
+
+    let who = who_of(item).unwrap_or_else(|| words::tr("Someone"));
+    let with_text = |line: String, text: &str| if text.is_empty() { line } else { tr!("{}: {}", line, text) };
+    let folded = |fold: &Option<bool>, what: String| match fold {
+        Some(true) => tr!("{} collapsed {}", who, what),
+        Some(false) => tr!("{} expanded {}", who, what),
+        None => tr!("{} let fold as its view suggests {}", who, what),
+    };
+    let until_utc = |until: i64| {
+        let m = until.div_euclid(60).rem_euclid(1440);
+        format!("{:02}:{:02} UTC", m / 60, m % 60)
+    };
+    Some(match wording {
+        W::ShareExpired { item } => tr!("Sharing expired for Vault item {}.", item),
+        W::ShareRefused { item, caller } => tr!("Vault item {} is no longer shared. The service refused a request from {}.", item, caller),
+        W::Signed { repo, tag, role, item } => tr!("{} signed {} {} with the {} key ({}).", who, repo, tag, role, item),
+        W::HostUpdated { target, skills, screens, from } => {
+            let mut pieces = Vec::new();
+            if *screens {
+                let versions = from.as_ref().map_or_else(|| target.clone(), |old| format!("{old} → {target}"));
+                pieces.push(format!("{} {versions}", tr!("Agent Screens")));
+            }
+            if *skills {
+                pieces.push(tr!("Skills").to_owned());
+            }
+            tr!("Host updated to {} · {}", release_name(target), pieces.join(", "))
+        }
+        W::HostNeedsHelper { target } => tr!("Connect to the host once with Olo Agent Armada to update Agent Screens to {}.", release_name(target)),
+        W::HostHeld { target, screens } => {
+            let line = tr!("Agent Screens will update to {} when the running screens stop.", release_name(target));
+            if screens.is_empty() { line } else { tr!("{} · {}", line, screens.join(", ")) }
+        }
+        W::HostFailed { target, reason } if reason == olo_armada_proto::release::SCREENS_MISSING => {
+            tr!("Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.", release_name(target))
+        }
+        W::HostFailed { target, reason } if reason == olo_armada_proto::release::SCREENS_NEWER => {
+            tr!("Agent Screens is newer than {}. Keep the installed release.", release_name(target))
+        }
+        W::HostFailed { target, reason } => tr!("Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.", release_name(target), words::of_said(reason)),
+        W::CodexMenu { outcome } => codex_menu(Some(outcome), &item.line)?.to_owned(),
+        W::Settings { whose, clauses, unread } => {
+            let parts = crate::brings_said::clauses(*whose, clauses, unread);
+            if parts.len() != clauses.len() + unread.len() || parts.is_empty() {
+                return None;
+            }
+            tr!("{} started · {}", who, parts.join(" · "))
+        }
+        W::Waiting { excerpt } => with_text(tr!("{} is waiting for you", who), excerpt.as_deref().unwrap_or_default()),
+        W::PinChanged { title, last, multiple } => match (item.count, multiple) {
+            (1, _) => tr!("{} changed the pin “{}”", last, title),
+            (n, true) => tr!("The pin “{}” was changed {} times, last by {}", title, n, last),
+            (n, false) => tr!("{} changed the pin “{}” {} times", last, title, n),
+        },
+        W::FileSent { name, size, note } => {
+            let amount = if *size < 1000 { format!("{size} B") } else { size_said(*size) };
+            with_text(tr!("{} sent {} ({})", who, name, amount), note.as_deref().unwrap_or_default())
+        }
+        W::PinAdded { title } => tr!("{} pinned “{}”", who, title),
+        W::PinRemoved { title } => tr!("{} removed the pin “{}”", who, title),
+        W::PinTransferred { title, from, to } => tr!("{} gave the pin “{}” to {} and removed the command set by {}", who, title, to, from),
+        W::PinSourceOff { title } => tr!("{} removed the source of the pin “{}”", who, title),
+        W::PinSourceSet { title, command, seconds, cwd } => tr!("{} set the pin “{}” to run “{}” every {} s in {}", who, title, command, seconds, cwd),
+        W::Question { prompt, dialog } => match dialog.as_deref().and_then(crate::question_label) {
+            Some(label) => tr!("{}: {}", who, label),
+            None => tr!("{} asks: {}", who, prompt),
+        },
+        W::ApprovalNeeded { summary, call, silent } => {
+            let line = with_text(tr!("{} asks: {}", who, summary), call.as_deref().unwrap_or_default());
+            if *silent { tr!("{} · {}", line, tr!("The hook sent no request. Armada read this from the screen.")) } else { line }
+        }
+        W::UnreadApproval { tool, call } => {
+            let what = match tool.as_deref() {
+                Some("Bash") => tr!("{} asks to run a command", who),
+                Some(tool) => tr!("{} asks to use {}", who, tool),
+                None => tr!("{} asks to use a tool", who),
+            };
+            tr!("{} · {}", with_text(what, call), tr!("The prompt is too tall to read here. Answer in the agent’s terminal."))
+        }
+        W::PinAsked { title, waits, why } => {
+            let message = match waits {
+                Some(PinWaitsOn::Answer) => tr!("{} waits for your answer on the pin “{}”", who, title),
+                Some(PinWaitsOn::Approval) => tr!("{} waits for your approval of the pin “{}”", who, title),
+                _ => tr!("{} asks you to look at the pin “{}”", who, title),
+            };
+            with_text(message, why)
+        }
+        W::DecisionAsked { text } => tr!("{} asks you to decide: {}", who, text),
+        W::Quota { provider, menu: true } => tr!("{} ran out of quota ({}). Choose an option in the terminal.", who, provider),
+        W::Quota { provider, menu: false } => tr!("{} ran out of quota ({})", who, provider),
+        W::CutOff { why: Some(why) } => words::of_said(&format!("{who} is cut off from the daemon: {why}")),
+        W::CutOff { why: None } => tr!("{} is cut off from the daemon", who),
+        W::ExitAtStart { code, first } => tr!("{} stopped as it started: it exited with code {}: {}", who, code, first),
+        W::Exited { code } => tr!("{} stopped: it exited with code {}", who, code),
+        W::Lost => tr!("Olo Agent Armada lost contact with {} when it restarted on the host.", who),
+        W::ChooseConversation => tr!("{}’s conversation may have changed. Choose which one to resume.", who),
+        W::UnknownScreen { kept, tries, sender, excerpt, inspect } => {
+            let held = if item.state == ActivityState::Open {
+                words::count(*kept, "1 message is held behind an unknown screen.", "{n} messages are held behind an unknown screen.")
+            } else {
+                words::count(*kept, "1 message was held behind an unknown screen.", "{n} messages were held behind an unknown screen.")
+            };
+            let mut parts = vec![tr!("{}: {}", who, held), tr!("Delivery attempts: {}", tries)];
+            if let Some(sender) = sender {
+                let name = match sender {
+                    ActivitySender::Person { name: Some(name) } => tr!("{} ({})", name, tr!("Person")),
+                    ActivitySender::Person { name: None } => tr!("Person").to_owned(),
+                    ActivitySender::Peer { name } => tr!("Agent: {}", name),
+                    ActivitySender::Relayed { name, via } => tr!("{} via agent {} (no approval)", name, via),
+                    ActivitySender::Unknown => return None,
+                };
+                parts.push(with_text(tr!("Oldest message from {}", name), excerpt.as_deref().unwrap_or_default()));
+            }
+            if let Some(command) = inspect {
+                parts.push(tr!("Inspect with {}", command));
+            }
+            parts.join(" · ")
+        }
+        W::JobResult { name, status, code } => match status {
+            JobStatus::Succeeded => tr!("Job {} passed", name),
+            JobStatus::Cancelled => tr!("Job {} was cancelled", name),
+            _ => match code {
+                Some(code) => tr!("Job {} failed (exit {})", name, code),
+                None => tr!("Job {} failed (no exit code)", name),
+            },
+        },
+        W::JobAsking { name } => tr!("Job {} may be waiting for an answer in its terminal", name),
+        W::Generic => match item.kind {
+            ActivityKind::File => tr!("{} sent a file", who),
+            ActivityKind::Pin => tr!("{} changed a pin", who),
+            ActivityKind::WantsYou => tr!("{} asked for your attention", who),
+            ActivityKind::Agent => tr!("{} stopped running", who),
+            ActivityKind::Job => tr!("A job ended").to_owned(),
+            ActivityKind::People => tr!("{} did something", who),
+            ActivityKind::Unknown => return None,
+        },
+        W::PortForwarded { port, person } => tr!("{} forwarded port {} for {}.", who, port, person),
+        W::PortChanged { port, person } => tr!("{} changed the forward to port {} for {}.", who, port, person),
+        W::PortStopped { port, person } => tr!("{} stopped forwarding port {} for {}.", who, port, person),
+        W::Pressed { action, title } => tr!("{} pressed “{}” on the pin “{}”", who, action, title),
+        W::Command { handle, text } => tr!("{} gave {} its own command: {}", who, handle, text),
+        W::Message { handle, text } if text.is_empty() => tr!("{} sent {} a message", who, handle),
+        W::Message { handle, text } => tr!("{} told {}: {}", who, handle, text),
+        W::AccountHold { hold } => crate::account_hold_line(hold),
+        W::Account { program, step } => account_line(*program, *step, who),
+        W::Started { handle } => tr!("{} started {}", who, handle),
+        W::Paused { handle } => tr!("{} paused {}", who, handle),
+        W::WindDown { handle } => tr!("{} asked {} to wind down and save its work", who, handle),
+        W::Approval { handle, label } if label.is_empty() => tr!("{} answered {}’s approval", who, handle),
+        W::Approval { handle, label } => tr!("{} answered {}’s approval: {}", who, handle, label),
+        W::Board { text, section, removed } => {
+            // The daemon writes the full section name. Translations use
+            // the label on the board (“Next” elsewhere is a button).
+            let name = if words::current().code == "en" { section.label() } else { crate::board::short_label(*section) };
+            if *removed { tr!("{} took “{}” off the Status Board, from {}", who, text, name) } else { tr!("{} put “{}” under {} on the Status Board", who, text, name) }
+        }
+        W::Conversation { handle, fresh: true } => tr!("{} chose a new conversation for {}", who, handle),
+        W::Conversation { handle, fresh: false } => tr!("{} chose the conversation {} resumes", who, handle),
+        W::MadeProject { name, folder } => tr!("{} made the project “{}”, in {}", who, name, folder),
+        W::RenamedProject { from, to } => tr!("{} renamed the project “{}” to “{}”", who, from, to),
+        W::MovedProject { name, folder } => tr!("{} changed the folder of the project “{}” to {}", who, name, folder),
+        W::AppliedManifest { name } => tr!("{} changed the project “{}” from a manifest", who, name),
+        W::MadeLead { handle, fork: true } => tr!("{} made the fork {} the project’s lead", who, handle),
+        W::MadeLead { handle, fork: false } => tr!("{} made {} the project’s lead", who, handle),
+        W::Resumed { handle } => tr!("{} resumed {}", who, handle),
+        W::Stopped { handle } => tr!("{} stopped {}", who, handle),
+        W::Removed { handle } => tr!("{} removed {}", who, handle),
+        W::Answered { handle } => tr!("{} answered {}’s question", who, handle),
+        W::FoldPin { title, fold } => folded(fold, tr!("“{}”", title)),
+        W::FoldPins { count, fold } => folded(fold, words::count(*count, "{n} pin", "{n} pins")),
+        W::FoldSection { title, section, fold } => folded(fold, tr!("the section “{}” of “{}”", section, title)),
+        W::FoldSections { title, count, fold } => folded(fold, tr!("{} of “{}”", words::count(*count, "{n} section", "{n} sections"), title)),
+        W::Acknowledged { title } => tr!("{} said Got It to “{}”", who, title),
+        W::Switched { handle, setting, on } => {
+            let name = match setting.as_str() {
+                "auto_approve" => return Some(if *on { tr!("{} turned Auto Approve on for {}", who, handle) } else { tr!("{} turned Auto Approve off for {}", who, handle) }),
+                "keep_going" => tr!("Keep It Going"),
+                "full_permissions" => tr!("Full Permissions"),
+                "account_mcp" => tr!("the account’s MCP servers"),
+                _ => return None,
+            };
+            if *on { tr!("{} turned {} on for {}", who, name, handle) } else { tr!("{} turned {} off for {}", who, name, handle) }
+        }
+        W::KeepGoingMessage { handle } => tr!("{} changed Keep It Going’s words for {}", who, handle),
+        W::ChangedSettings { handle, settings } => {
+            let (last, rest) = settings.split_last()?;
+            let mut list = rest.iter().map(|key| setting_name(key));
+            let last = setting_name(last)?;
+            let names = if let Some(first) = list.next() {
+                let others = list.try_fold(first?.to_owned(), |s, name| Some(tr!("{}, {}", s, name?)))?;
+                tr!("{} and {}", others, last)
+            } else {
+                last.to_owned()
+            };
+            tr!("{} changed {}’s {}", who, handle, names)
+        }
+        W::HeldCountdown { handle } => tr!("{} stopped Auto Approve’s countdown on {}", who, handle),
+        W::AddedReminder { handle, text } => tr!("{} added a reminder for {}: {}", who, handle, text),
+        W::EditedReminder { handle, text } => tr!("{} changed a reminder of {}’s: {}", who, handle, text),
+        W::RemovedReminder { handle, text } => tr!("{} removed a reminder of {}’s: {}", who, handle, text),
+        W::GaveReminder { handle, text } => tr!("{} gave {} its reminder: {}", who, handle, text),
+        W::ChangedHarness { handle, from, from_model, entry, to, to_model } => {
+            let choice = |cli: &str, model: &Option<String>, entry: bool| {
+                let model = model.as_deref().unwrap_or_else(|| tr!("CLI default"));
+                let cli = if cli == "Command" { tr!("Command") } else { cli };
+                if entry { tr!("{} ({})", cli, tr!("entry model {}", model)) } else { tr!("{} ({})", cli, model) }
+            };
+            tr!("{} changed {} from {} to {}", who, handle, choice(from, from_model, *entry), choice(to, to_model, false))
+        }
+        W::Elevated { handle, minutes, until } => tr!("{} elevated {} for {}, until {}", who, handle, words::count(*minutes, "{n} minute", "{n} minutes"), until_utc(*until)),
+        W::ResetElevation { handle, until } => tr!("{} reset {}’s elevation until {}", who, handle, until_utc(*until)),
+        W::EndedElevation { handle } => tr!("{} ended {}’s elevation", who, handle),
+        W::Unknown => return None,
+    })
+}
+
+fn setting_name(key: &str) -> Option<&'static str> {
+    use olo_kit::tr;
+    Some(match key {
+        "model" => tr!("model"),
+        "effort" => tr!("effort"),
+        "allow_token_pool" => tr!("use of the Token Pool"),
+        "keep_going_message" => tr!("Keep It Going’s words"),
+        "keep_going_after_minutes" => tr!("Keep It Going’s wait"),
+        "keep_going_in_a_row" => tr!("Keep It Going’s most in a row"),
+        "auto_approve_after_secs" => tr!("Auto Approve’s countdown"),
+        "kept_prompt" => tr!("kept prompt"),
+        "environment" => tr!("environment"),
+        "denied tools" => tr!("denied tools"),
+        "flags" => tr!("flags"),
+        "tags" => tr!("tags"),
+        _ => return None,
+    })
+}
+
+/// An older daemon or event may have only the English line. Check the
+/// event kind too, since a message can contain any of these phrases.
 fn translated_activity(item: &ActivityItem) -> Option<String> {
     use olo_kit::tr;
 
+    if let Some(wording) = item.wording.as_deref()
+        && let Some(line) = activity_line(item, wording)
+    {
+        return Some(line);
+    }
     let line = item.line.as_str();
     if item.kind == ActivityKind::Job {
         let job = line.strip_prefix("job ")?;
@@ -411,6 +715,8 @@ impl ArmadaApp {
         if self.activity.tree_id == self.active_tree && self.activity.host == host {
             return;
         }
+        self.activity.asking = false;
+        self.activity.again = false;
         self.activity.tree_id = self.active_tree.clone();
         self.activity.host = host;
         self.activity.items.clear();
@@ -424,7 +730,9 @@ impl ArmadaApp {
         self.activity.confirm = None;
         self.activity.preview.clear();
         self.activity_sync_rows();
-        self.activity_ask(false, cx);
+        if !self.bringing_activity() {
+            self.activity_ask(false, cx);
+        }
     }
 
     /// Whether event `ev` may change the Activity list: an event that is an item of it (a
@@ -505,7 +813,7 @@ impl ArmadaApp {
     }
 
     /// The order the list is asked in: the person's, where the host sorts.
-    fn activity_order(&self) -> Option<ActivitySort> {
+    pub(super) fn activity_order(&self) -> Option<ActivitySort> {
         self.activity.sort.filter(|_| self.activity_sorts())
     }
 
@@ -562,9 +870,11 @@ impl ArmadaApp {
 
     fn activity_listed(&mut self, conn: Weak<ArmadaConn>, asked: Asked, page: Result<ActivityPage, String>, cx: &mut Cx<Self>) {
         let Asked { tree, filter, sort, past } = asked;
+        if !self.still_connected_by(&conn) {
+            return;
+        }
         self.activity.asking = false;
-        let current = self.conn.as_ref().is_some_and(|c| Weak::ptr_eq(&Arc::downgrade(c), &conn));
-        if current && self.activity.tree_id.as_deref() == Some(tree.as_str()) && self.activity.filter == filter && self.activity_order() == sort {
+        if self.activity.tree_id.as_deref() == Some(tree.as_str()) && self.activity.filter == filter && self.activity_order() == sort {
             match page {
                 Ok(page) => self.activity_took(page, past, cx),
                 // (Said where the list is; the last list stays.)
@@ -602,7 +912,7 @@ impl ArmadaApp {
 
     /// A page taken: the list (or its older part), what is new said in a note, and, in
     /// front, seen.
-    fn activity_took(&mut self, mut page: ActivityPage, past: bool, cx: &mut Cx<Self>) {
+    pub(super) fn activity_took(&mut self, mut page: ActivityPage, past: bool, cx: &mut Cx<Self>) {
         let pane = &mut self.activity;
         pane.checked = Some(chrono::Local::now().time());
         // (Nothing listed from part of the host's history, nor taken for listed: what was
@@ -617,20 +927,18 @@ impl ArmadaApp {
         }
         let translate = olo_kit::words::current().code != "en";
         for item in page.items.iter_mut().chain(&mut page.news) {
-            if translate && let Some(line) = translated_activity(item) {
+            // Account rows also need the local reset time in English.
+            let account = matches!(item.wording.as_deref(), Some(olo_armada_proto::activity::ActivityWording::Account { .. }));
+            if (translate || account) && let Some(line) = translated_activity(item) {
                 item.line = line;
                 continue;
             }
-            let translated = match item.line.as_str() {
-                "Armada kept the model at Codex’s rate-limit menu." => olo_kit::tr!("Armada kept the model at Codex’s rate-limit menu."),
-                "Codex’s rate-limit menu has changed. Choose an option in the terminal." => olo_kit::tr!("Codex’s rate-limit menu has changed. Choose an option in the terminal."),
-                "Codex’s rate-limit menu stayed open. Choose an option in the terminal." => olo_kit::tr!("Codex’s rate-limit menu stayed open. Choose an option in the terminal."),
-                "Armada couldn’t verify the shortcut for Codex’s rate-limit menu. Choose an option in the terminal." => {
-                    olo_kit::tr!("Armada couldn’t verify the shortcut for Codex’s rate-limit menu. Choose an option in the terminal.")
-                }
-                _ => continue,
-            };
-            item.line = translated.to_owned();
+            if translate
+                && item.kind == ActivityKind::Agent
+                && let Some(line) = codex_menu(None, &item.line)
+            {
+                item.line = line.to_owned();
+            }
         }
         pane.older = !self.status.as_ref().is_some_and(|s| s.activity);
         pane.total = page.total;
@@ -733,13 +1041,14 @@ impl ArmadaApp {
     /// The person's marks put on events `seqs` on a worker; said, where `said`.
     pub(crate) fn activity_mark(&mut self, seqs: Vec<u64>, seen: Option<bool>, archived: Option<bool>, said: Option<String>, cx: &mut Cx<Self>) {
         let (Some(conn), Some(tree)) = (self.conn.clone(), self.activity.tree_id.clone()) else { return };
+        let project = self.project_generation;
         cx.work(
             move || match conn.call(Request::ActivityMark { tree_id: tree, seqs, seen, archived }) {
                 Ok(ResponseData::Ok) => Ok(()),
                 Ok(_) => Err(olo_kit::tr!("The host’s answer wasn’t understood.").to_owned()),
                 Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
             },
-            move |answer| Msg::Activity(ActivityMsg::Done(answer, said.unwrap_or_default())),
+            move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said.unwrap_or_default())),
         );
     }
 
@@ -812,7 +1121,7 @@ impl ArmadaApp {
     }
 
     /// The list's selection, from the items selected (the rows move as items come and go).
-    fn activity_sync_rows(&mut self) {
+    pub(super) fn activity_sync_rows(&mut self) {
         self.activity.who_names = self.activity.items.iter().filter_map(|i| who_of(i).map(|w| (w.to_owned(), is_persons(i)))).collect();
         let rows: Vec<u64> = self.activity.items.iter().map(|i| i.seq).collect();
         let listed: std::collections::HashSet<u64> = rows.iter().copied().collect();
@@ -1021,12 +1330,13 @@ impl ArmadaApp {
                 let (Some(ids), Some(conn)) = (self.activity.confirm.take(), self.conn.clone()) else { return };
                 let said = olo_kit::words::count(ids.len() as u64, "1 file removed from the host.", "{n} files removed from the host.");
                 let tree_id = self.activity.tree_id.clone().unwrap_or_default();
+                let project = self.project_generation;
                 cx.work(
                     move || match conn.call(Request::DeliveryRemove { tree_id, item_ids: ids }) {
                         Ok(_) => Ok(()),
                         Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
                     },
-                    move |answer| Msg::Activity(ActivityMsg::Done(answer, said)),
+                    move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said)),
                 );
                 cx.invalidate();
             }
@@ -1059,12 +1369,13 @@ impl ArmadaApp {
                     say(self, olo_kit::tr!("Saved in {}.", folder.display()), false, cx);
                 }
             }
-            ActivityMsg::Done(Ok(()), said) => {
+            ActivityMsg::Done(project, ..) if project != self.project_generation => {}
+            ActivityMsg::Done(_, Ok(()), said) => {
                 if !said.is_empty() {
                     say(self, said, false, cx);
                 }
             }
-            ActivityMsg::Done(Err(why), _) => say(self, why, true, cx),
+            ActivityMsg::Done(_, Err(why), _) => say(self, why, true, cx),
             ActivityMsg::SplitMoved => cx.invalidate(),
             ActivityMsg::Preview(pmsg) => self.activity_preview_message(pmsg, cx),
         }
@@ -1213,29 +1524,10 @@ impl ArmadaApp {
                         }
                     }
                 }
-                // (A person: their mark, then their name; the tip says how the host knew them.
-                // An agent: its handle.)
-                "Who" => match item.person.as_deref().filter(|_| is_persons(item)) {
-                    Some(handle) => {
-                        let someone = this.people.named(handle, item.known_by);
-                        let ground = if cell.selected { p.list_selected_background } else { p.document_background };
-                        let centre = olo_kit::point(cell.bounds.left() + px(m::CELL_INSET + olo_kit::person::MARK_ROW / 2.0), cell.bounds.center().y);
-                        olo_kit::person::mark(g, centre, olo_kit::person::MARK_ROW, &someone, ground);
-                        let rest = olo_kit::Bounds::from_corners(olo_kit::point(cell.bounds.left() + px(WHO_MARK_ROOM), cell.bounds.top()), cell.bounds.bottom_right());
-                        style::label_fit(g, rest.left() + px(m::CELL_INSET), rest.center().y, style::Align::Left, someone.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), quiet, rest.size.width - px(2.0 * m::CELL_INSET));
-                        g.note_cut(someone.tip.clone(), rest);
-                        cell.say(someone.name.clone());
-                    }
-                    // (After the marks' room where the list has a person under Who: the names
-                    // one column.)
-                    None => {
-                        let indent = if this.activity.who_names.iter().any(|(_, person)| *person) { WHO_MARK_ROOM } else { 0.0 };
-                        let whole = cell.bounds;
-                        cell.bounds = olo_kit::Bounds::from_corners(olo_kit::point(whole.left() + px(indent), whole.top()), whole.bottom_right());
-                        cell.text_with(g, who_of(item).unwrap_or_default().to_owned(), style::ui_font(FontWeight::NORMAL), quiet);
-                        cell.bounds = whole;
-                    }
-                },
+                "Who" => {
+                    let person = item.person.as_deref().filter(|_| is_persons(item)).map(|h| this.people.named(h, item.known_by));
+                    who_cell(g, cell, person, item.by.as_deref().unwrap_or_default(), room > 0.0);
+                }
                 "When" => cell.text_with(g, crate::board::said_when(item.at_ms), style::ui_font(FontWeight::NORMAL), quiet),
                 _ => {}
             }
@@ -1439,6 +1731,28 @@ fn is_persons(item: &ActivityItem) -> bool {
 /// name is.
 const WHO_MARK_ROOM: f32 = m::CELL_INSET + olo_kit::person::MARK_ROW;
 
+/// Activity's Who and Ports' Added By align handles with people's names.
+pub(super) fn who_cell(g: &mut Painter, cell: &mut Cell, person: Option<olo_kit::person::Someone>, agent: &str, has_people: bool) {
+    let p = theme::palette();
+    let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
+    let whole = cell.bounds;
+    if has_people {
+        cell.bounds = olo_kit::Bounds::from_corners(olo_kit::point(whole.left() + px(WHO_MARK_ROOM), whole.top()), whole.bottom_right());
+    }
+    if let Some(someone) = person {
+        let ground = if cell.selected { p.list_selected_background } else { p.document_background };
+        let centre = olo_kit::point(whole.left() + px(m::CELL_INSET + olo_kit::person::MARK_ROW / 2.0), whole.center().y);
+        olo_kit::person::mark(g, centre, olo_kit::person::MARK_ROW, &someone, ground);
+        let rest = cell.bounds;
+        style::label_fit(g, rest.left() + px(m::CELL_INSET), rest.center().y, style::Align::Left, someone.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), quiet, rest.size.width - px(2.0 * m::CELL_INSET));
+        g.note_cut(someone.tip, rest);
+        cell.say(someone.name);
+    } else {
+        cell.text_with(g, agent.to_owned(), style::ui_font(FontWeight::NORMAL), quiet);
+    }
+    cell.bounds = whole;
+}
+
 /// A host's files as items, where its daemon has no Activity: newest first, each seen
 /// (the host keeps no marks to say otherwise), under All and Files alone.
 fn files_alone(files: Vec<Delivery>, filter: Filter) -> ActivityPage {
@@ -1465,6 +1779,7 @@ fn files_alone(files: Vec<Delivery>, filter: Filter) -> ActivityPage {
                 person: None,
                 known_by: None,
                 answered_by: None,
+                wording: None,
                 line: format!("{}{note}", olo_kit::tr!("{} sent {} ({})", f.from_handle, f.name, size_said(f.size))),
                 target: ActivityTarget::File { item_id: f.item_id.clone() },
                 state: ActivityState::Open,
@@ -1520,6 +1835,31 @@ fn next_part(listed: &[ActivityItem], sorted: bool, page: ActivityPage) -> (Vec<
     (next, more)
 }
 
+// Locate the exact event before moving the window. Activity groups
+// messages and other events, so a former row can now be part of another.
+pub(super) fn visit_page(conn: &ArmadaConn, tree_id: String, filter: Filter, sort: Option<ActivitySort>, seq: u64) -> Result<Option<ActivityPage>, ()> {
+    let ask = |before_seq, skip| {
+        let req = Request::ActivityList { tree_id: tree_id.clone(), kinds: filter.kinds(), archived: filter == Filter::Archived, before_seq, limit: ACTIVITY_PAGE_MAX, news_after: None, sort, skip };
+        match conn.call(req) {
+            Ok(ResponseData::Activity(page)) if page.reading.is_none() => Ok(page),
+            _ => Err(()),
+        }
+    };
+    let mut page = ask(None, 0)?;
+    loop {
+        if page.items.iter().any(|i| i.seq == seq || i.seqs.contains(&seq)) {
+            return Ok(Some(page));
+        }
+        if !page.more || page.items.is_empty() || page.items.len() >= ACTIVITY_REACH {
+            return Ok(None);
+        }
+        let (before, skip) = page_after(&page.items, sort.is_some());
+        let (next, more) = next_part(&page.items, sort.is_some(), ask(before, skip)?);
+        page.items.extend(next);
+        page.more = more;
+    }
+}
+
 /// What a note of several new items says.
 /// A note of several of Agent Pins' (pinned, changed, asking): how many, and from whom.
 fn many_pins(arrivals: &[Arrival]) -> (String, String) {
@@ -1557,6 +1897,130 @@ struct FooterShows {
 mod tests {
     use super::*;
 
+    /// The English catalog keys follow the lines in the daemon's People
+    /// events. The app normally skips the formatter in English.
+    #[test]
+    fn the_english_words_for_each_action_match_oa_activity() {
+        use olo_armada_proto::{BoardSection, activity::ActivityWording as W};
+        let agent = || "studio".to_owned();
+        let settings = |keys: &[&str]| W::ChangedSettings { handle: agent(), settings: keys.iter().map(|k| k.to_string()).collect() };
+        let mut cases = vec![
+            (
+                "Agent Screens is missing after the update to v2026.12.10. Choose Set Up Agent Screens in Olo Agent Armada.",
+                W::HostFailed { target: "v2026.12.10".into(), reason: "the helper ended without leaving Agent Screens in place (no bin/olo-screen)".into() },
+            ),
+            ("dana pressed “Send” on the pin “Notes”", W::Pressed { action: "Send".into(), title: "Notes".into() }),
+            ("dana gave studio its own command: check", W::Command { handle: agent(), text: "check".into() }),
+            ("dana sent studio a message", W::Message { handle: agent(), text: String::new() }),
+            ("dana told studio: start", W::Message { handle: agent(), text: "start".into() }),
+            ("dana started studio", W::Started { handle: agent() }),
+            ("dana paused studio", W::Paused { handle: agent() }),
+            ("dana asked studio to wind down and save its work", W::WindDown { handle: agent() }),
+            ("dana answered studio’s approval", W::Approval { handle: agent(), label: String::new() }),
+            ("dana answered studio’s approval: Yes", W::Approval { handle: agent(), label: "Yes".into() }),
+            ("dana put “Check” under Next on the Status Board", W::Board { section: BoardSection::Next, text: "Check".into(), removed: false }),
+            ("dana took “Check” off the Status Board, from Blocked On", W::Board { section: BoardSection::BlockedOn, text: "Check".into(), removed: true }),
+            ("dana put “Check” under Decisions for Owner on the Status Board", W::Board { section: BoardSection::DecisionsForOwner, text: "Check".into(), removed: false }),
+            ("dana took “Check” off the Status Board, from Doing", W::Board { section: BoardSection::Doing, text: "Check".into(), removed: true }),
+            ("dana chose a new conversation for studio", W::Conversation { handle: agent(), fresh: true }),
+            ("dana chose the conversation studio resumes", W::Conversation { handle: agent(), fresh: false }),
+            ("dana made the project “Maple”, in ~/src", W::MadeProject { name: "Maple".into(), folder: "~/src".into() }),
+            ("dana renamed the project “Oak” to “Maple”", W::RenamedProject { from: "Oak".into(), to: "Maple".into() }),
+            ("dana changed the folder of the project “Maple” to ~/src", W::MovedProject { name: "Maple".into(), folder: "~/src".into() }),
+            ("dana changed the project “Maple” from a manifest", W::AppliedManifest { name: "Maple".into() }),
+            ("dana made the fork studio the project’s lead", W::MadeLead { handle: agent(), fork: true }),
+            ("dana made studio the project’s lead", W::MadeLead { handle: agent(), fork: false }),
+            ("dana resumed studio", W::Resumed { handle: agent() }),
+            ("dana stopped studio", W::Stopped { handle: agent() }),
+            ("dana removed studio", W::Removed { handle: agent() }),
+            ("dana answered studio’s question", W::Answered { handle: agent() }),
+            ("dana said Got It to “Notes”", W::Acknowledged { title: "Notes".into() }),
+            ("dana changed Keep It Going’s words for studio", W::KeepGoingMessage { handle: agent() }),
+            ("dana changed studio’s Keep It Going’s words", settings(&["keep_going_message"])),
+            ("dana changed studio’s model and effort", settings(&["model", "effort"])),
+            ("dana changed studio’s environment, denied tools and flags", settings(&["environment", "denied tools", "flags"])),
+            ("dana changed studio’s tags", settings(&["tags"])),
+            ("dana changed studio’s use of the Token Pool, Keep It Going’s wait and Keep It Going’s most in a row",
+                settings(&["allow_token_pool", "keep_going_after_minutes", "keep_going_in_a_row"])),
+            ("dana changed studio’s Auto Approve’s countdown and kept prompt", settings(&["auto_approve_after_secs", "kept_prompt"])),
+            ("dana stopped Auto Approve’s countdown on studio", W::HeldCountdown { handle: agent() }),
+            ("dana added a reminder for studio: Tuesday", W::AddedReminder { handle: agent(), text: "Tuesday".into() }),
+            ("dana changed a reminder of studio’s: Friday", W::EditedReminder { handle: agent(), text: "Friday".into() }),
+            ("dana removed a reminder of studio’s: Friday", W::RemovedReminder { handle: agent(), text: "Friday".into() }),
+            ("dana gave studio its reminder: Friday", W::GaveReminder { handle: agent(), text: "Friday".into() }),
+            ("dana changed studio from Claude Code (Sonnet) to Pi (CLI default)", W::ChangedHarness {
+                handle: agent(), from: "Claude Code".into(), from_model: Some("Sonnet".into()), entry: false, to: "Pi".into(), to_model: None,
+            }),
+            ("dana changed studio from Claude Code (entry model Sonnet) to Pi (Maple)", W::ChangedHarness {
+                handle: agent(), from: "Claude Code".into(), from_model: Some("Sonnet".into()), entry: true, to: "Pi".into(), to_model: Some("Maple".into()),
+            }),
+            ("dana changed studio from Pi (entry model CLI default) to Claude Code (Sonnet)", W::ChangedHarness {
+                handle: agent(), from: "Pi".into(), from_model: None, entry: true, to: "Claude Code".into(), to_model: Some("Sonnet".into()),
+            }),
+            ("dana elevated studio for 15 minutes, until 00:15 UTC", W::Elevated { handle: agent(), minutes: 15, until: 900 }),
+            ("dana reset studio’s elevation until 01:00 UTC", W::ResetElevation { handle: agent(), until: 3600 }),
+            ("dana ended studio’s elevation", W::EndedElevation { handle: agent() }),
+        ];
+        for (fold, pin, pins, section, sections) in [
+            (Some(true), "dana collapsed “Notes”", "dana collapsed 2 pins", "dana collapsed the section “Bugs” of “Notes”", "dana collapsed 2 sections of “Notes”"),
+            (Some(false), "dana expanded “Notes”", "dana expanded 2 pins", "dana expanded the section “Bugs” of “Notes”", "dana expanded 2 sections of “Notes”"),
+            (None, "dana let fold as its view suggests “Notes”", "dana let fold as its view suggests 2 pins",
+                "dana let fold as its view suggests the section “Bugs” of “Notes”", "dana let fold as its view suggests 2 sections of “Notes”"),
+        ] {
+            cases.extend([
+                (pin, W::FoldPin { title: "Notes".into(), fold }),
+                (pins, W::FoldPins { count: 2, fold }),
+                (section, W::FoldSection { title: "Notes".into(), section: "Bugs".into(), fold }),
+                (sections, W::FoldSections { title: "Notes".into(), count: 2, fold }),
+            ]);
+        }
+        for (key, yes, no) in [
+            ("auto_approve", "dana turned Auto Approve on for studio", "dana turned Auto Approve off for studio"),
+            ("keep_going", "dana turned Keep It Going on for studio", "dana turned Keep It Going off for studio"),
+            ("full_permissions", "dana turned Full Permissions on for studio", "dana turned Full Permissions off for studio"),
+            ("account_mcp", "dana turned the account’s MCP servers on for studio", "dana turned the account’s MCP servers off for studio"),
+        ] {
+            cases.push((yes, W::Switched { handle: agent(), setting: key.into(), on: true }));
+            cases.push((no, W::Switched { handle: agent(), setting: key.into(), on: false }));
+        }
+        for (line, action) in cases {
+            assert_eq!(activity_line(&ActivityItem { by: None, person: Some("dana".into()), ..item(1) }, &action).as_deref(), Some(line), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn account_activity_names_the_agent_and_the_repair_in_the_list_and_preview() {
+        use crate::projects::test_host::{ask, drawn_sized, status};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 900., 680.), |cx| {
+            let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+            ArmadaApp::with_config(None, config, cx)
+        });
+        ask(&window, |app, cx| {
+            app.connecting = true;
+            app.active_tree = Some("tools".into());
+            app.status = Some(status(true));
+            app.status.as_mut().unwrap().activity = true;
+            app.tab = MainTab::Activity;
+            let row = |seq, step: &str| ActivityItem {
+                by: Some("kim".into()), line: "Fallback from host".into(), seen: true,
+                wording: Some(serde_json::from_value(serde_json::json!({"kind":"account","program":"codex","step":{"step":step}})).unwrap()),
+                ..item(seq)
+            };
+            let items = vec![row(2, "repair_transcript"), row(1, "missing_handoff")];
+            app.activity_took(ActivityPage { items, ..Default::default() }, false, cx);
+            app.activity_select(2, cx);
+        });
+        let (nodes, _) = drawn_sized(&window, 900., 680., |ns| ns.iter().any(|n| n.role == "Document"));
+        for role in ["Row", "Document"] {
+            assert!(nodes.iter().any(|n| n.role == role && n.name.iter().chain(n.value.iter()).any(|s| {
+                s.contains("Codex") && s.contains("kim") && s.contains("transcript") && s.contains("retry")
+            })), "{role} must explain the repair");
+        }
+        assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("without a handoff"))));
+        window.close();
+    }
+
     fn item(seq: u64) -> ActivityItem {
         ActivityItem {
             seq,
@@ -1568,6 +2032,7 @@ mod tests {
             person: None,
             known_by: None,
             answered_by: None,
+            wording: None,
             line: String::new(),
             target: ActivityTarget::Unknown,
             state: ActivityState::Open,
@@ -1766,13 +2231,21 @@ mod tests {
         let said = [
             (ActivityKind::Agent, "b-api", "b-api is cut off from the daemon", "b-api hat keine Verbindung zum Dienst"),
             (ActivityKind::Agent, "lead", "lead ran out of quota (openai): its menu is yours to answer", "lead hat das Kontingent ausgeschöpft (openai). Wählen Sie im Terminal eine Option."),
-            (
-                ActivityKind::Agent,
-                "api",
-                "api stopped: it was lost as the host’s Olo Agent Armada restarted",
-                "Olo Agent Armada hat beim Neustart auf dem Host die Verbindung zu api verloren.",
-            ),
+            (ActivityKind::Agent, "api", "api stopped: it was lost as the host’s Olo Agent Armada restarted", "Olo Agent Armada hat beim Neustart auf dem Host die Verbindung zu api verloren."),
             (ActivityKind::People, "sam", "sam told b-api: dana started lead", "sam an b-api: dana started lead"),
+            (
+                ActivityKind::People,
+                "dana",
+                "dana changed studio from Claude Code (claude-sonnet-5-5) to Pi (CLI default)",
+                "dana hat studio von Claude Code (claude-sonnet-5-5) auf Pi (Standard der CLI) umgestellt",
+            ),
+            (ActivityKind::People, "sam", "sam added a reminder for studio: kim started studio", "sam hat eine Erinnerung für studio hinzugefügt: kim started studio"),
+            (ActivityKind::Agent, "studio", "studio is waiting for you: kim started studio", "studio wartet auf Sie: kim started studio"),
+            (ActivityKind::Pin, "ana", "The pin “Draft” was changed 3 times, last by ana", "Der Pin „Draft“ wurde 3 Mal geändert, zuletzt von ana"),
+            (ActivityKind::Agent, "ana", "Sharing expired for Vault item v1.", "Die Freigabe für den Tresoreintrag v1 ist abgelaufen."),
+            (ActivityKind::Agent, "ana", "Updated host to v2: Skills", "Host auf v2 aktualisiert · Skills"),
+            (ActivityKind::Agent, "ana", "older Codex menu text", "Armada hat das Modell im Codex-Menü zum Nutzungslimit beibehalten."),
+            (ActivityKind::Agent, "ana", "ana started: folder hooks", "Start von ana · Die Einstellungen dieses Ordners führen 1 Programm aus: check"),
             (ActivityKind::People, "dana", "dana started lead", "dana hat lead gestartet"),
             (ActivityKind::People, "dana", "dana made the project “Website”, in ~/src", "dana hat das Projekt „Website“ in ~/src erstellt"),
         ];
@@ -1785,7 +2258,33 @@ mod tests {
                 .enumerate()
                 .map(|(i, &(kind, who, line, _))| {
                     let person = kind == ActivityKind::People;
-                    ActivityItem { kind, line: line.into(), by: (!person).then(|| who.into()), person: person.then(|| who.into()), at_ms: at, seen: true, ..item((said.len() - i) as u64) }
+                    let row = ActivityItem { kind, line: line.into(), by: (!person).then(|| who.into()), person: person.then(|| who.into()), at_ms: at, seen: true, ..item((said.len() - i) as u64) };
+                    let mut wire = serde_json::to_value(row).unwrap();
+                    // One page with an older host's rows, a known action
+                    // and an action from a host ahead of this app.
+                    if line.contains("Claude Code") {
+                        wire["wording"] = serde_json::json!({
+                            "kind":"changed_harness", "handle":"studio", "from":"Claude Code", "from_model":"claude-sonnet-5-5",
+                            "entry":false, "to":"Pi", "to_model":null
+                        });
+                    } else if line.contains("added a reminder") {
+                        wire["wording"] = serde_json::json!({"kind":"added_reminder", "handle":"studio", "text":"kim started studio"});
+                    } else if kind == ActivityKind::Pin {
+                        wire["count"] = 3.into();
+                        wire["wording"] = serde_json::json!({"kind":"pin_changed", "title":"Draft", "last":"ana", "multiple":true});
+                    } else if who == "studio" {
+                        wire["wording"] = serde_json::json!({"kind":"waiting", "excerpt":"kim started studio"});
+                    } else if who == "ana" {
+                        wire["wording"] = match line {
+                            "Sharing expired for Vault item v1." => serde_json::json!({"kind":"share_expired", "item":"v1"}),
+                            "Updated host to v2: Skills" => serde_json::json!({"kind":"host_updated", "target":"v2", "skills":true, "screens":false}),
+                            "older Codex menu text" => serde_json::json!({"kind":"codex_menu", "outcome":"kept_model"}),
+                            _ => serde_json::json!({"kind":"settings", "whose":"folder", "clauses":[{"kind":"hook","count":1,"names":["check"]}]}),
+                        };
+                    } else if line == "dana started lead" {
+                        wire["wording"] = serde_json::json!({"kind":"later", "handle":"lead"});
+                    }
+                    serde_json::from_value::<ActivityItem>(wire).unwrap()
                 })
                 .collect();
             app.activity_took(ActivityPage { items, ..Default::default() }, false, cx);
@@ -1855,7 +2354,7 @@ mod tests {
             parts
         };
         let names = |parts: &[olo_kit_base::commands::UiNode]| parts.iter().filter_map(|n| n.name.clone()).collect::<Vec<_>>();
-        let mut was: Vec<String> = Vec::new();
+        let mut pages = Vec::new();
         // (From the window's least width, `MIN_WIDTH`.)
         for width in (348..=1000).step_by(4).map(|w| w as f32) {
             let (nodes, _) = drawn_sized(&window, width, 680.0, |nodes| !footer(nodes).is_empty());
@@ -1872,8 +2371,14 @@ mod tests {
                     assert!(part.x >= before.x + before.width - 0.5, "at {width}, “{name}” is over the part before it: {:?}", names(&parts));
                 }
             }
-            let now = names(&parts);
-            assert!(was.iter().all(|name| now.contains(name)), "wider, at {width}, the footer lost a part: {was:?} to {now:?}");
+            pages.push((side - parts[0].x, names(&parts)));
+        }
+        // When the tabs unfold, their panel takes room on both sides. In Russian
+        // the page at 696 points was narrower than the one at 692.
+        pages.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut was: Vec<String> = Vec::new();
+        for (width, now) in pages {
+            assert!(was.iter().all(|name| now.contains(name)), "on a wider page ({width}), the footer lost a part: {was:?} to {now:?}");
             was = now;
         }
         assert_eq!(was.len(), 7, "at 1000 not every part of the footer: {was:?}");

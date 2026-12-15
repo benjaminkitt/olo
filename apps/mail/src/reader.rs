@@ -23,8 +23,8 @@ use olo_kit::{
     widgets::{ArrowButton, Button, EmptyState, ScrollView, StringView, button_width},
 };
 use olo_mail::{
-    book::{Book, Thread},
-    mime::{self, Mail},
+    book::{Book, Letter, Thread},
+    mime::{self, Mail, Person},
     rich::{self, Block},
 };
 
@@ -140,6 +140,41 @@ impl Reading {
         self.fresh.insert(key.to_owned());
     }
 
+    /// A repaired Message-ID can change both the letter key and the
+    /// conversation it belongs to. Follow a copy only while the server
+    /// still uses the same UID numbering for that account and mailbox.
+    pub fn follow(&mut self, key: &str, old: &Book, next: &Book) -> Option<String> {
+        let letter = &old.letters[old.letter(key)?];
+        let account = &old.accounts[letter.account];
+        let (index, mailbox) = next.accounts.iter().enumerate().find(|(_, a)| a.account == account.account)?;
+        if mailbox.reach != account.reach || (account.account.provider == olo_mail::Provider::Imap && account.reach.is_none()) {
+            return None;
+        }
+        let pos = next.letters.iter().position(|l| {
+            l.account == index
+                && l.s.gm_id.zip(letter.s.gm_id).is_none_or(|(a, b)| a == b)
+                && l.copies.iter().any(|c| {
+                    let folder = &mailbox.folders[c.folder];
+                    c.uid != 0 && folder.validity != 0 && letter.copies.iter().any(|before| {
+                        let was = &account.folders[before.folder];
+                        before.uid == c.uid && was.name == folder.name && was.validity == folder.validity
+                    })
+                })
+        })?;
+        let thread = &next.threads[next.thread_of(pos)?];
+        let repaired = &next.letters[pos].key;
+        if self.expanded.remove(key) {
+            self.expanded.insert(repaired.clone());
+        }
+        if let Some(read) = self.bodies.remove(key) {
+            self.order.retain(|k| k != key);
+            self.keep(repaired.clone(), read);
+        }
+        // A reload must not mark a message read on a quiet look.
+        self.open(next, thread);
+        Some(thread.key.clone())
+    }
+
     /// Opened for `t`: its newest message and those unread shown whole.
     pub fn open(&mut self, book: &Book, t: &Thread) {
         self.thread = Some(t.key.clone());
@@ -197,9 +232,13 @@ pub fn select_all(v: &mut crate::Mail) {
 /// from each side, past `bar` at the right): the actions sat at the far
 /// edge, far from what they act on (Opus's look).
 fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, cx: &mut Cx<crate::Mail>) -> Element {
+    // (Reply and its kind for the one open; Archive and Trash for it or
+    // for several chosen together.)
     let has = v.thread().is_some();
-    let in_trash = v.thread().is_some_and(|t| v.book.in_role(t, olo_mail::Role::Trash));
-    let in_inbox = v.thread().is_some_and(|t| v.book.in_role(t, olo_mail::Role::Inbox));
+    let ts = v.chosen_threads();
+    let some = !ts.is_empty();
+    let in_trash = v.trash_shown() && ts.iter().any(|t| v.book.in_role(t, olo_mail::Role::Trash));
+    let in_inbox = ts.iter().any(|t| v.book.in_role(t, olo_mail::Role::Inbox));
     let right_bar = if margin > 0.0 { bar } else { 0.0 };
     let width = width - 2.0 * margin - right_bar;
     let mut row =
@@ -213,7 +252,7 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
         used += 24.0 + m::TIGHT;
     }
     let first: [(&str, &str, bool); 3] = [("Reply", "reply", has), ("Reply All", "reply-all", has), ("Forward", "forward-message", has)];
-    let after: [(&str, &str, bool); 2] = [("Archive", "archive", has && in_inbox), (if in_trash { "Delete" } else { "Trash" }, "trash", has)];
+    let after: [(&str, &str, bool); 2] = [("Archive", "archive", in_inbox), (if in_trash { "Delete" } else { "Trash" }, "trash", some)];
     let w = |label: &str| button_width(label, false);
     let button = |label: &'static str, command: &'static str, on: bool, cx: &mut Cx<crate::Mail>| {
         Button::new(label).id(command.to_owned()).enabled(on).on_click(cx.listener(move |v: &mut crate::Mail, _: &ClickEvent, cx| {
@@ -256,7 +295,7 @@ fn header(v: &mut crate::Mail, width: f32, margin: f32, bar: f32, alone: bool, c
     if !hidden.is_empty() {
         let items: Vec<(String, String, bool)> = hidden.iter().map(|(l, c, on)| ((*l).to_owned(), (*c).to_owned(), *on)).collect();
         let view = cx.view_ref();
-        row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(has).tip(olo_kit::words::tr("More")).on_click(move |e: &ClickEvent, cx| {
+        row = row.child(Button::new("»").min_width(more_width()).id("more-actions").enabled(some).tip(olo_kit::words::tr("More")).on_click(move |e: &ClickEvent, cx| {
             let mut menu = olo_kit::Menu::new("More");
             for (label, command, on) in &items {
                 menu = menu.item(label.clone(), command.clone()).enabled(*on);
@@ -289,6 +328,25 @@ const TO_PITCH: f32 = 18.0;
 /// to it.
 const MEASURE: f32 = 640.0;
 
+fn thread_subject(t: &Thread, book: &Book, bodies: &HashMap<String, Arc<Read>>) -> String {
+    if !t.subject.is_empty() {
+        return t.subject.clone();
+    }
+    t.letters.iter().filter_map(|&li| bodies.get(&book.letters[li].key)).find(|r| !r.mail.subject.is_empty()).map_or_else(String::new, |r| r.mail.subject.clone())
+}
+
+fn letter_from<'a>(l: &'a Letter, read: Option<&'a Read>) -> &'a Person {
+    if !l.s.from.address.is_empty() || !l.s.from.name.is_empty() { &l.s.from } else { read.map_or(&l.s.from, |r| &r.mail.from) }
+}
+
+fn letter_recipients<'a>(l: &'a Letter, read: Option<&'a Read>) -> (&'a [Person], &'a [Person]) {
+    if !l.s.to.is_empty() || !l.s.cc.is_empty() {
+        (l.s.to.as_slice(), l.s.cc.as_slice())
+    } else {
+        read.map_or((l.s.to.as_slice(), l.s.cc.as_slice()), |r| (r.mail.to.as_slice(), r.mail.cc.as_slice()))
+    }
+}
+
 /// The reader: `width` wide; `alone`, in front of the list (a back arrow
 /// to it).
 pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mail>) -> Element {
@@ -302,15 +360,21 @@ pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mai
     let head = header(v, width, margin, bar, alone, cx);
     let Some(t) = v.thread().cloned() else {
         // (In sentence case, as Olo's empty states are: Neon's look.)
-        let title = if v.rows.is_empty() { olo_kit::words::tr("Nothing to read") } else { olo_kit::words::tr("No message selected") };
-        let empty = EmptyState::new(title).icon("mail").compact(f32::from(cx.viewport_size().height) < 420.0);
+        let many = v.choice.keys.len();
+        let mut empty = if many > 1 {
+            EmptyState::new(olo_kit::tr!("Selected conversations: {}", many)).detail("Choose an action from the Message menu.")
+        } else {
+            EmptyState::new(if v.rows.is_empty() { olo_kit::words::tr("Nothing to read") } else { olo_kit::words::tr("No message selected") })
+        };
+        empty = empty.icon("mail").compact(f32::from(cx.viewport_size().height) < 420.0);
         return div().size_full().flex().flex_col().child(head).child(crate::view::rule_top(div().flex_1().min_h_0().child(empty.into_element()))).into_element();
     };
     let scale = cx.scale_factor();
     let a = &v.book.accounts[t.account];
     let mut col = div().w(px(inner + 2.0 * m::WINDOW_INSET)).ml(px(margin)).flex().flex_col().px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).pb(px(m::SECTION));
     // The subject, and where the conversation is.
-    col = col.child(StringView::new(if t.subject.is_empty() { olo_kit::words::tr("(No Subject)").to_owned() } else { t.subject.clone() }).size(style::LEAD_SIZE + 2.0).bold(true).wrap(true));
+    let subject = thread_subject(&t, &v.book, &v.reading.bodies);
+    col = col.child(StringView::new(if subject.is_empty() { olo_kit::words::tr("(No Subject)").to_owned() } else { subject }).size(style::LEAD_SIZE + 2.0).bold(true).wrap(true));
     // (How many only where there are several: "1 message ·" over the one
     // message said nothing: Opus's look.)
     let mut said = Vec::new();
@@ -334,9 +398,11 @@ pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mai
         let l = &v.book.letters[li];
         let key = l.key.clone();
         let open = v.reading.expanded.contains(&key);
+        let read = v.reading.bodies.get(&key).map(Arc::as_ref);
         // A line between messages.
         col = col.child(div().w_full().h(px(1.0)).mt(px(if n == 0 { 0.0 } else { m::TIGHT })).child(crate::view::hairline()));
-        let from = if l.s.from.address.eq_ignore_ascii_case(&me) { olo_kit::words::tr("Me").to_owned() } else { l.s.from.shown().to_owned() };
+        let sender = letter_from(l, read);
+        let from = if sender.address.eq_ignore_ascii_case(&me) { olo_kit::words::tr("Me").to_owned() } else { sender.shown().to_owned() };
         let when = if open { words::when(l.s.date, now, v.h24) } else { words::short(l.s.date, now, v.h24) };
         let k = key.clone();
         // Its header: who, and when; open, who it went to under that, a
@@ -348,8 +414,9 @@ pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mai
         // row has: the list promised one the reader never showed: Opus's
         // look.)
         let clip = !open && l.s.attachments > 0;
+        let (to_list, cc_list) = letter_recipients(l, read);
         let to: Vec<String> = if open {
-            l.s.to.iter().chain(&l.s.cc).map(|p| if p.address.eq_ignore_ascii_case(&me) { olo_kit::words::tr("me").to_owned() } else { p.shown().to_owned() }).collect()
+            to_list.iter().chain(cc_list).map(|p| if p.address.eq_ignore_ascii_case(&me) { olo_kit::words::tr("me").to_owned() } else { p.shown().to_owned() }).collect()
         } else {
             Vec::new()
         };
@@ -437,7 +504,13 @@ pub fn pane(v: &mut crate::Mail, width: f32, alone: bool, cx: &mut Cx<crate::Mai
         col = col.child(div().h(px(m::SPACING)));
     }
     let scroller = ScrollView::new(&v.reader_scroll).border(false).auto_hide(true).background(p.document_background).child(col);
-    div().size_full().flex().flex_col().child(head).child(crate::view::rule_top(div().flex_1().min_h_0().child(scroller))).into_element()
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .track_focus(&v.reader_focus)
+        .on_mouse_down(MouseButton::Left, cx.listener(|v: &mut crate::Mail, _: &MouseDownEvent, cx| v.reader_focus.focus(cx)))
+        .child(scroller);
+    div().size_full().flex().flex_col().child(head).child(crate::view::rule_top(body)).into_element()
 }
 
 /// A message's words, drawn from what's laid out; the pointer selects,
@@ -682,24 +755,110 @@ mod tests {
 
     #[test]
     fn attachments_saved_by_name() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-mail-save-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::new("mail-save-");
         let raw = olo_mail::compose::message(&olo_mail::compose::Outgoing {
             attachments: vec![olo_mail::compose::Attached { name: "a/b.txt".into(), kind: "text/plain".into(), bytes: b"one".to_vec() }],
             ..Default::default()
         });
         let m = mime::read(&raw);
-        let p = save_to(&dir, &raw, &m.attachments[0].part, &m.attachments[0].name, false).unwrap();
+        let p = save_to(dir.path(), &raw, &m.attachments[0].part, &m.attachments[0].name, false).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"one");
         assert_eq!(p.file_name().unwrap(), "a_b.txt");
         // The same again: the same file.
-        assert_eq!(save_to(&dir, &raw, &m.attachments[0].part, &m.attachments[0].name, false).unwrap(), p);
+        assert_eq!(save_to(dir.path(), &raw, &m.attachments[0].part, &m.attachments[0].name, false).unwrap(), p);
         // (A preview's: this person's only, its folder too.)
-        let look = dir.join("look");
+        let look = dir.path().join("look");
         let q = save_to(&look, &raw, &m.attachments[0].part, &m.attachments[0].name, true).unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(std::fs::metadata(&q).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(&look).unwrap().permissions().mode() & 0o777, 0o700);
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reader_falls_back_to_whole_mail_when_summary_is_blank() {
+        let kept = olo_mail::store::Kept {
+            account: olo_mail::Account { provider: olo_mail::Provider::Gmail, address: "ada@example.org".into() },
+            reach: None,
+            folders: vec![(
+                olo_mail::Folder { name: "INBOX".into(), role: olo_mail::Role::Inbox, ..olo_mail::Folder::default() },
+                vec![olo_mail::Summary { uid: 1, id: "news-1@bookstore.example".into(), date: 1_700_000_000, ..olo_mail::Summary::default() }],
+            )],
+        };
+        let book = Book::new(vec![kept], &[], 1_700_000_100);
+        let raw = concat!(
+            "From: Bookstore <news@bookstore.example>\r\n",
+            "To: Ada <ada@example.org>\r\n",
+            "Cc: Bob <bob@example.org>\r\n",
+            "Subject: =?utf-8?Q?December=20Bookstore=20News?=\r\n",
+            "Message-ID: <news-1@bookstore.example>\r\n",
+            "\r\n",
+            "New arrivals this week.\r\n",
+        )
+        .as_bytes()
+        .to_vec();
+        let read = Arc::new(Read::of(raw));
+        let mut bodies = HashMap::new();
+        let empty: &[Person] = &[];
+        assert_eq!(thread_subject(&book.threads[0], &book, &bodies), "");
+        assert_eq!(letter_from(&book.letters[0], None), &Person::default());
+        assert_eq!(letter_recipients(&book.letters[0], None), (empty, empty));
+
+        bodies.insert(book.letters[0].key.clone(), read.clone());
+        assert_eq!(thread_subject(&book.threads[0], &book, &bodies), "December Bookstore News");
+        assert_eq!(letter_from(&book.letters[0], Some(read.as_ref())), &Person::new("Bookstore", "news@bookstore.example"));
+        let (to, cc) = letter_recipients(&book.letters[0], Some(read.as_ref()));
+        assert_eq!(to, [Person::new("Ada", "ada@example.org")].as_slice());
+        assert_eq!(cc, [Person::new("Bob", "bob@example.org")].as_slice());
+
+        let populated = olo_mail::store::Kept {
+            account: olo_mail::Account { provider: olo_mail::Provider::Gmail, address: "ada@example.org".into() },
+            reach: None,
+            folders: vec![(
+                olo_mail::Folder { name: "INBOX".into(), role: olo_mail::Role::Inbox, ..olo_mail::Folder::default() },
+                vec![olo_mail::Summary {
+                    uid: 2,
+                    id: "news-1@bookstore.example".into(),
+                    from: Person::new("Cached Sender", "cached@example.org"),
+                    to: vec![Person::new("Cy", "cy@example.org")],
+                    cc: vec![Person::new("Dee", "dee@example.org")],
+                    subject: "Cached Subject".into(),
+                    date: 1_700_000_000,
+                    ..olo_mail::Summary::default()
+                }],
+            )],
+        };
+        let full_book = Book::new(vec![populated], &[], 1_700_000_100);
+        let mut full_bodies = HashMap::new();
+        full_bodies.insert(full_book.letters[0].key.clone(), read.clone());
+        assert_eq!(thread_subject(&full_book.threads[0], &full_book, &full_bodies), "Cached Subject");
+        assert_eq!(letter_from(&full_book.letters[0], Some(read.as_ref())), &Person::new("Cached Sender", "cached@example.org"));
+        let (full_to, full_cc) = letter_recipients(&full_book.letters[0], Some(read.as_ref()));
+        assert_eq!(full_to, [Person::new("Cy", "cy@example.org")].as_slice());
+        assert_eq!(full_cc, [Person::new("Dee", "dee@example.org")].as_slice());
+    }
+
+    #[test]
+    fn a_repaired_letter_stays_open_only_in_the_same_mailbox() {
+        let book = |address: &str, name: &str, validity, uid, id: &str| {
+            let account = olo_mail::Account { provider: olo_mail::Provider::Gmail, address: address.into() };
+            let folder = olo_mail::Folder { name: name.into(), validity, role: olo_mail::Role::Inbox, ..Default::default() };
+            let letter = olo_mail::Summary { uid, id: id.into(), ..Default::default() };
+            Book::new(vec![olo_mail::store::Kept { account, folders: vec![(folder, vec![letter])], reach: None }], &[], 0)
+        };
+        let old = book("jo@example.org", "INBOX", 1, 7, "");
+        let old_key = old.threads[0].key.clone();
+        let mut reading = Reading::default();
+        reading.open(&old, &old.threads[0]);
+        for other in [
+            book("zoe@example.org", "INBOX", 1, 7, "new@example.org"),
+            book("jo@example.org", "Copies", 1, 7, "new@example.org"),
+            book("jo@example.org", "INBOX", 2, 7, "new@example.org"),
+            book("jo@example.org", "INBOX", 1, 8, "new@example.org"),
+        ] {
+            assert!(reading.follow(&old_key, &old, &other).is_none());
+        }
+        let next = book("jo@example.org", "INBOX", 1, 7, "new@example.org");
+        assert_eq!(reading.follow(&old_key, &old, &next).as_deref(), Some(next.threads[0].key.as_str()));
+        assert!(reading.expanded.contains(&next.letters[0].key));
     }
 }

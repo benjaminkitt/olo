@@ -123,6 +123,9 @@ pub struct Globals {
     /// (`Window::place_external`).
     pub subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     pub linux_dmabuf: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    /// Olo: whether a person sees a window (olo-surface-sight-v1,
+    /// `WindowCx::watch_sight`): app_server's direct socket alone has it.
+    pub sight: Option<super::sight::OloSurfaceSightManagerV1>,
     pub executor: ForegroundExecutor,
 }
 
@@ -135,7 +138,8 @@ impl Globals {
             data_device_manager: globals.bind(&qh, WL_DATA_DEVICE_MANAGER_VERSION..=WL_DATA_DEVICE_MANAGER_VERSION, ()).ok(),
             shm: globals.bind(&qh, 1..=1, ()).unwrap(),
             seat,
-            wm_base: globals.bind(&qh, 2..=5, ()).unwrap(),
+            // (6: a window out of sight is told so, `suspended`.)
+            wm_base: globals.bind(&qh, 2..=6, ()).unwrap(),
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
@@ -153,6 +157,7 @@ impl Globals {
             // (Version 3: its formats come as events, each with its
             // modifiers.)
             linux_dmabuf: globals.bind(&qh, 3..=3, ()).ok(),
+            sight: globals.bind(&qh, 1..=1, ()).ok(),
             executor,
             qh,
         }
@@ -171,9 +176,19 @@ pub struct InProgressOutput {
     refresh_mhz: i32,
     logical_position: Option<(i32, i32)>,
     logical_size: Option<(i32, i32)>,
+    /// Olo: when this connection first heard of it ([`Output::arrival`]).
+    arrival: u64,
 }
 
+/// Olo: the next display's [`Output::arrival`].
+static NEXT_ARRIVAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl InProgressOutput {
+    /// A display just offered, numbered as it arrives.
+    fn arrived() -> Self {
+        InProgressOutput { arrival: NEXT_ARRIVAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed), ..Self::default() }
+    }
+
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
             let scale = self.scale.unwrap_or(1);
@@ -186,6 +201,7 @@ impl InProgressOutput {
                 transform: self.transform,
                 refresh_mhz: self.refresh_mhz,
                 logical: self.logical_position.zip(self.logical_size).map(|((x, y), (w, h))| [x, y, w, h]),
+                arrival: self.arrival,
             })
         } else {
             None
@@ -211,6 +227,10 @@ pub struct Output {
     /// as xdg-output says: at a fractional scale, not its mode over the
     /// whole number wl_output gives.
     pub logical: Option<[i32; 4]>,
+    /// Olo: a number given as this connection first heard of it, never
+    /// given again: a display unplugged and plugged back in is a new one,
+    /// whatever its name.
+    pub arrival: u64,
 }
 
 impl Output {
@@ -321,6 +341,12 @@ pub(crate) struct WaylandClientState {
     /// Olo: the outputs themselves, for a layer surface to sit on one.
     wl_outputs: FxHashMap<ObjectId, wl_output::WlOutput>,
     in_progress_outputs: FxHashMap<ObjectId, InProgressOutput>,
+    /// Olo: each output by its registry name, to forget it when the
+    /// compositor removes it (a display unplugged).
+    output_globals: FxHashMap<u32, ObjectId>,
+    /// Olo: each output's xdg_output (its size in points), destroyed with
+    /// it when the compositor removes it.
+    xdg_outputs: FxHashMap<ObjectId, zxdg_output_v1::ZxdgOutputV1>,
     keyboard_layout: LinuxKeyboardLayout,
     keymap_state: Option<xkb::State>,
     compose_state: Option<xkb::compose::State>,
@@ -812,6 +838,7 @@ impl WaylandClient {
         #[allow(clippy::mutable_key_type)]
         let mut in_progress_outputs = FxHashMap::default();
         let mut wl_outputs = Vec::new();
+        let mut output_globals = FxHashMap::default();
         globals.contents().with_list(|list| {
             for global in list {
                 match &global.interface[..] {
@@ -820,7 +847,8 @@ impl WaylandClient {
                     }
                     "wl_output" => {
                         let output = globals.registry().bind::<wl_output::WlOutput, _, _>(global.name, wl_output_version(global.version), &qh, ());
-                        in_progress_outputs.insert(output.id(), InProgressOutput::default());
+                        in_progress_outputs.insert(output.id(), InProgressOutput::arrived());
+                        output_globals.insert(global.name, output.id());
                         wl_outputs.push(output);
                     }
                     _ => {}
@@ -849,9 +877,11 @@ impl WaylandClient {
         let seat = seat.unwrap();
         let globals = Globals::new(globals, common.foreground_executor.clone(), qh.clone(), seat.clone());
         // Olo: each display's size in points, read with the rest below.
+        #[allow(clippy::mutable_key_type)]
+        let mut xdg_outputs = FxHashMap::default();
         if let Some(manager) = &globals.xdg_output_manager {
             for output in &wl_outputs {
-                manager.get_xdg_output(output, &qh, output.id());
+                xdg_outputs.insert(output.id(), manager.get_xdg_output(output, &qh, output.id()));
             }
         }
 
@@ -888,6 +918,8 @@ impl WaylandClient {
             outputs: FxHashMap::default(),
             wl_outputs: FxHashMap::default(),
             in_progress_outputs,
+            output_globals,
+            xdg_outputs,
             windows: FxHashMap::default(),
             common,
             keyboard_layout: LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME),
@@ -959,12 +991,12 @@ impl WaylandClient {
 
 impl LinuxClient for WaylandClient {
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        self.0.borrow().outputs.iter().map(|(id, output)| Rc::new(WaylandDisplay { id: id.clone(), name: output.name.clone(), bounds: output.bounds_in_points() }) as Rc<dyn PlatformDisplay>).collect()
+        self.0.borrow().outputs.iter().map(|(id, output)| Rc::new(WaylandDisplay { id: id.clone(), name: output.name.clone(), bounds: output.bounds_in_points(), arrival: output.arrival }) as Rc<dyn PlatformDisplay>).collect()
     }
 
     fn display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
         self.0.borrow().outputs.iter().find_map(|(object_id, output)| {
-            (object_id.protocol_id() == id.0).then(|| Rc::new(WaylandDisplay { id: object_id.clone(), name: output.name.clone(), bounds: output.bounds_in_points() }) as Rc<dyn PlatformDisplay>)
+            (object_id.protocol_id() == id.0).then(|| Rc::new(WaylandDisplay { id: object_id.clone(), name: output.name.clone(), bounds: output.bounds_in_points(), arrival: output.arrival }) as Rc<dyn PlatformDisplay>)
         })
     }
 
@@ -1008,7 +1040,7 @@ impl LinuxClient for WaylandClient {
         // the press that opened it.
         let popup_parent = match params.kind {
             crate::WindowKind::Popup { parent, .. } | crate::WindowKind::Tip { parent, .. } => {
-                state.windows.values().find(|w| w.handle() == parent).and_then(|w| w.popup_parent()).map(|p| (p, state.serial_tracker.get(SerialKind::MousePress)))
+                state.windows.values().find(|w| w.handle() == parent).and_then(|w| w.popup_parent()).map(|p| (p, state.serial_tracker.latest_press()))
             }
             _ => None,
         };
@@ -1270,15 +1302,46 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 "wl_output" => {
                     let output = registry.bind::<wl_output::WlOutput, _, _>(name, wl_output_version(version), qh, ());
 
-                    state.in_progress_outputs.insert(output.id(), InProgressOutput::default());
+                    state.in_progress_outputs.insert(output.id(), InProgressOutput::arrived());
+                    state.output_globals.insert(name, output.id());
                     if let Some(manager) = &state.globals.xdg_output_manager {
-                        manager.get_xdg_output(&output, qh, output.id());
+                        let xdg = manager.get_xdg_output(&output, qh, output.id());
+                        state.xdg_outputs.insert(output.id(), xdg);
                     }
                 }
                 _ => {}
             },
-            wl_registry::Event::GlobalRemove { name: _ } => {
-                // TODO: handle global removal
+            // Olo: a display unplugged. It is forgotten, and a lock
+            // surface covering it is closed, so the lock covers it again
+            // when it comes back (it comes as a new output, often under
+            // the same name: kept, the lock thought it covered and drew
+            // nothing there, 2026-12-13).
+            wl_registry::Event::GlobalRemove { name } => {
+                let Some(id) = state.output_globals.remove(&name) else { return };
+                state.in_progress_outputs.remove(&id);
+                state.outputs.remove(&id);
+                if let Some(xdg) = state.xdg_outputs.remove(&id) {
+                    xdg.destroy();
+                }
+                if let Some(output) = state.wl_outputs.remove(&id)
+                    && output.version() >= 3
+                {
+                    output.release();
+                }
+                let covering: Vec<_> = state.windows.values().filter(|w| w.lock_output().as_ref() == Some(&id)).cloned().collect();
+                let locked = state.session_lock.is_some();
+                drop(state);
+                for window in covering {
+                    window.close();
+                }
+                if locked {
+                    session_lock_event(crate::SessionLockEvent::Outputs);
+                }
+                let displays_changed = client.borrow_mut().common.callbacks.displays_changed.take();
+                if let Some(mut f) = displays_changed {
+                    f();
+                    client.borrow_mut().common.callbacks.displays_changed = Some(f);
+                }
             }
             _ => {}
         }
@@ -1320,7 +1383,8 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for Wa
 /// sideways and far enough (`swiped_to`), is the mouse's Back or Forward
 /// button on the window the pointer is on, pressed and let go as it ends:
 /// fingers to the right go back, to the left forward, as pages turn on a
-/// Mac. So every window that takes those buttons (the kit's history,
+/// Mac (the other way round with the desktop's natural swiping off,
+/// `crate::natural_swiping`). So every window that takes those buttons (the kit's history,
 /// `olo_kit::history`: Go ▸ Back and Forward) takes the swipe too.
 impl Dispatch<zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, ()> for WaylandClientStatePtr {
     fn event(this: &mut Self, _: &zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, event: zwp_pointer_gesture_swipe_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -1339,7 +1403,7 @@ impl Dispatch<zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, ()> for Wa
             }
             Event::End { cancelled, .. } => {
                 let (fingers, dx, dy) = std::mem::take(&mut state.swiped);
-                match swiped_to(fingers, dx, dy, cancelled != 0) {
+                match swiped_to(fingers, dx, dy, cancelled != 0, crate::natural_swiping()) {
                     Some(direction) => direction,
                     None => return,
                 }
@@ -1362,15 +1426,19 @@ impl Dispatch<zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1, ()> for Wa
 const SWIPE_TRAVEL: f64 = 80.0;
 
 /// Where a swipe of `fingers` that went `dx`, `dy` (summed) goes: Back
-/// for one to the right, Forward to the left; nowhere if it was
-/// cancelled, of fewer than three fingers (two scroll), short of
-/// [`SWIPE_TRAVEL`], or not mostly sideways (twice as far across as
-/// down, at least).
-fn swiped_to(fingers: u32, dx: f64, dy: f64, cancelled: bool) -> Option<NavigationDirection> {
+/// for one to the right, Forward to the left (the other way round if not
+/// `natural`, natural swiping off); nowhere if it was `cancelled`, of
+/// fewer than three fingers (two scroll), short of [`SWIPE_TRAVEL`], or
+/// not mostly sideways (twice as far across as down, at least). A
+/// compositor calls a swipe off when the pointer leaves the window
+/// mid-swipe (smithay ends it so before `wl_pointer.leave`); libinput's
+/// own call-off as the fingers lift one by one is a lift by the time
+/// app_server sends it (its `on_gesture_swipe_end`).
+fn swiped_to(fingers: u32, dx: f64, dy: f64, cancelled: bool, natural: bool) -> Option<NavigationDirection> {
     if cancelled || fingers < 3 || dx.abs() < SWIPE_TRAVEL || dx.abs() < 2.0 * dy.abs() {
         return None;
     }
-    Some(if dx > 0.0 { NavigationDirection::Back } else { NavigationDirection::Forward })
+    Some(if (dx > 0.0) == natural { NavigationDirection::Back } else { NavigationDirection::Forward })
 }
 
 delegate_noop!(WaylandClientStatePtr: ignore wl_compositor::WlCompositor);
@@ -1798,6 +1866,12 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     log::error!("Received keymap format {:?}, expected XkbV1", format);
                     return;
                 }
+                // (Olo: without libxkbcommon no key can be read; the window
+                // goes on without a keymap, and the reason is logged.)
+                if let Err(e) = xkbcommon::loaded() {
+                    log::error!("{e}");
+                    return;
+                }
                 let xkb_context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
                 let keymap =
                     unsafe { xkb::Keymap::new_from_fd(&xkb_context, fd, size as usize, XKB_KEYMAP_FORMAT_TEXT_V1, KEYMAP_COMPILE_NO_FLAGS).log_err().flatten().expect("Failed to create keymap") };
@@ -1841,12 +1915,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => {
                 let focused_window = state.keyboard_focused_window.clone();
 
-                let keymap_state = state.keymap_state.as_mut().unwrap();
+                // The compositor still sends modifiers when the client
+                // could not load libxkbcommon for the keymap.
+                let Some(keymap_state) = state.keymap_state.as_mut() else { return };
                 let old_layout = keymap_state.serialize_layout(xkbcommon::xkb::STATE_LAYOUT_EFFECTIVE);
                 keymap_state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
-                state.modifiers = Modifiers::from_xkb(keymap_state);
-                let keymap_state = state.keymap_state.as_mut().unwrap();
+                let modifiers = Modifiers::from_xkb(keymap_state);
                 state.capslock = Capslock::from_xkb(keymap_state);
+                state.modifiers = modifiers;
 
                 let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers: state.modifiers, capslock: state.capslock });
                 drop(state);
@@ -1860,14 +1936,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 }
             }
             wl_keyboard::Event::Key { serial, key, state: WEnum::Value(key_state), .. } => {
-                state.serial_tracker.update(SerialKind::KeyPress, serial);
+                state.serial_tracker.key(key_state, serial);
 
                 let focused_window = state.keyboard_focused_window.clone();
                 let Some(focused_window) = focused_window else {
                     return;
                 };
 
-                let keymap_state = state.keymap_state.as_ref().unwrap();
+                let Some(keymap_state) = state.keymap_state.as_ref() else { return };
                 let keycode = Keycode::from(key + MIN_KEYCODE);
                 let keysym = keymap_state.key_get_one_sym(keycode);
                 // (KEY_RIGHTCTRL: app_server's ⌘.)
@@ -2144,7 +2220,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Button { serial, button, state: WEnum::Value(button_state), .. } => {
-                state.serial_tracker.update(SerialKind::MousePress, serial);
+                state.serial_tracker.button(button_state, serial);
                 state.entered_at = None;
                 let button = linux_button(button);
                 let Some(button) = button else { return };
@@ -2938,16 +3014,20 @@ mod swipe_tests {
     use super::{NavigationDirection, swiped_to};
 
     /// Three fingers or more, far enough and mostly sideways: to the
-    /// right Back, to the left Forward; two fingers (a scroll), a short
-    /// or a slanting swipe, or one the compositor cancelled, nothing.
+    /// right Back, to the left Forward, the other way round with natural
+    /// swiping off; two fingers (a scroll), a short or a slanting swipe,
+    /// or one the compositor called off (the pointer left the window
+    /// mid-swipe), nothing.
     #[test]
     fn a_sideways_swipe_goes_back_or_forward() {
-        assert_eq!(swiped_to(3, 120.0, 10.0, false), Some(NavigationDirection::Back));
-        assert_eq!(swiped_to(4, -150.0, -30.0, false), Some(NavigationDirection::Forward));
-        assert_eq!(swiped_to(2, 300.0, 0.0, false), None);
-        assert_eq!(swiped_to(3, 60.0, 0.0, false), None);
-        assert_eq!(swiped_to(3, 120.0, 80.0, false), None);
-        assert_eq!(swiped_to(3, 200.0, 0.0, true), None);
+        assert_eq!(swiped_to(3, 120.0, 10.0, false, true), Some(NavigationDirection::Back));
+        assert_eq!(swiped_to(4, -150.0, -30.0, false, true), Some(NavigationDirection::Forward));
+        assert_eq!(swiped_to(3, 120.0, 10.0, false, false), Some(NavigationDirection::Forward));
+        assert_eq!(swiped_to(4, -150.0, -30.0, false, false), Some(NavigationDirection::Back));
+        assert_eq!(swiped_to(2, 300.0, 0.0, false, true), None);
+        assert_eq!(swiped_to(3, 60.0, 0.0, false, false), None);
+        assert_eq!(swiped_to(3, 120.0, 80.0, false, true), None);
+        assert_eq!(swiped_to(3, 200.0, 0.0, true, true), None);
     }
 }
 

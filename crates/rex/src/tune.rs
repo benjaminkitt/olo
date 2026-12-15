@@ -2402,8 +2402,8 @@ mod tests {
     #[test]
     fn the_ssh_tweak_never_loses_a_file_that_was_there() {
         use std::os::unix::fs::PermissionsExt as _;
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-ssh-keep-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::script_dir();
+        let root = scratch.path().to_owned();
         let dir = root.join("etc/ssh/sshd_config.d");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(root.join("bin")).unwrap();
@@ -2457,7 +2457,6 @@ mod tests {
         assert_eq!(there(), Vec::<String>::new());
         assert!(!run(&apply, false).0);
         assert_eq!(there(), Vec::<String>::new());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A machine as it comes (Fedora's own numbers, 64 GB of memory).
@@ -2576,8 +2575,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let short = Tuning::read("ram 1000\nopen files 1048576\nopen files at start 1024\nDefaultLimitNOFILE 1048576\nDefaultLimitNOFILESoft 1048576\nDefaultTasksMax infinity\n");
         assert_eq!(short.of(Tune::Files).values.iter().filter(|v| !v.met()).map(|v| v.name).collect::<Vec<_>>(), [OPEN_FILES_AT_START]);
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-tune-files-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::script_dir();
+        let root = scratch.path().to_owned();
         std::fs::create_dir_all(root.join("bin")).unwrap();
         let write_bin = |name: &str, body: &str| {
             let p = root.join("bin").join(name);
@@ -2607,7 +2606,6 @@ mod tests {
         // that at most, and starts with Olo's number.
         let (limits, systemd) = written("1073741816", "1073741816", "524288");
         assert!(limits.contains("\n* soft nofile 1048576\n* hard nofile 1073741816\n") && systemd.contains("\nDefaultLimitNOFILE=1048576:1073741816\n"), "{limits}{systemd}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// What is asked and what is applied are scripts a shell takes
@@ -2624,8 +2622,8 @@ mod tests {
             assert!(parses(&tune.undo()), "{}", tune.undo());
         }
         // The file as `apply` writes it, by its own printf, read back as `undo` reads it.
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-tune-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::script_dir();
+        let dir = scratch.path().to_owned();
         let file = dir.join("90-olo-memory.conf");
         let script = Tune::Memory.apply(&t).unwrap();
         let printf = script.lines().find(|l| l.starts_with("printf")).unwrap().replace("/etc/sysctl.d/90-olo-memory.conf", file.to_str().unwrap());
@@ -2634,7 +2632,6 @@ mod tests {
         assert_eq!(written.lines().skip(1).collect::<Vec<_>>(), ["# was: vm.swappiness = 60", "vm.swappiness = 10", "# was: vm.vfs_cache_pressure = 100", "vm.vfs_cache_pressure = 50"]);
         let was = std::process::Command::new("sed").args(["-n", r"s/^# was: \(.*\) = \([0-9][0-9]*\)$/\1=\2/p"]).arg(&file).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&was.stdout), "vm.swappiness=60\nvm.vfs_cache_pressure=100\n");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2690,8 +2687,8 @@ mod tests {
         // A host that didn't say isn't taken to be right.
         assert!(!Tuning::read(AS_IT_COMES).of(Tune::TempFiles).met());
         // Applied for real, to a root of the test's own: the files as a shell and systemd read them.
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-tune-tmp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::script_dir();
+        let root = scratch.path().to_owned();
         std::fs::create_dir_all(root.join("etc/ssh")).unwrap();
         std::fs::write(root.join("etc/ssh/sshd_config"), "Port 22\n").unwrap();
         let there = |script: &str| script.replace("/etc/", &format!("{}/etc/", root.display())).replace("systemctl ", "true ");
@@ -2716,7 +2713,6 @@ mod tests {
         for file in Tune::TempFiles.files() {
             assert!(!root.join(file.trim_start_matches('/')).exists(), "{file}");
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Brush: short where it isn't there or isn't what a new account is
@@ -2781,8 +2777,8 @@ mod tests {
         // Who is changed: people's accounts with a usual shell, never a service's, a kept-in one's, nor one that has brush.
         let passwd = "root:x:0:0::/root:/bin/bash\ndaemon:x:2:2::/sbin:/usr/sbin/nologin\nana:x:1000:1000::/home/ana:/bin/bash\nben:x:1001:1001::/home/ben:/usr/bin/zsh\n\
             git:x:1002:1002::/home/git:/usr/bin/git-shell\nkept:x:1003:1003::/home/kept:/bin/rbash\nhas:x:1004:1004::/home/has:/usr/local/bin/brush\nnobody:x:65534:65534::/:/usr/sbin/nologin\n";
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-tune-shell-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("tune-shell-");
+        let dir = scratch.path().to_owned();
         std::fs::write(dir.join("passwd"), passwd).unwrap();
         let awk = std::process::Command::new("awk")
             .args(["-F:", "-v", "min=1000", "-v", "max=60000", "-v", "b=/usr/local/bin/brush", &format!("{ACCOUNTS} {{print $1, $7}}")])
@@ -2792,7 +2788,6 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&awk.stdout), "ana /bin/bash\nben /usr/bin/zsh\n", "{}", String::from_utf8_lossy(&awk.stderr));
         // (What LOOK asks is the same test.)
         assert!(LOOK.contains(ACCOUNTS), "the look and the change name the same accounts");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Strict Rust parsing for [`RexLimitValues`] and [`Tuning::read`]:
@@ -2975,14 +2970,15 @@ mod tests {
     struct RexFixture {
         root: std::path::PathBuf,
         _bus: std::os::unix::net::UnixListener,
+        _scratch: tempfile::TempDir,
     }
 
     impl RexFixture {
-        fn new(base: &std::path::Path, tag: &str) -> Self {
+        fn new() -> Self {
             use std::os::unix::fs::PermissionsExt as _;
             use std::os::unix::net::UnixListener;
-            let root = base.join(tag);
-            let _ = std::fs::remove_dir_all(&root);
+            let scratch = crate::script_dir();
+            let root = scratch.path().to_owned();
             for d in [
                 "bin",
                 "state",
@@ -3126,7 +3122,7 @@ exit 1
             std::fs::write(&sc_bin, sc_script).unwrap();
             std::fs::set_permissions(&sc_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-            let f = Self { root, _bus: bus };
+            let f = Self { root, _bus: bus, _scratch: scratch };
             let sys_cmd = format!("{}/usr/bin/rex server run --listen /run/rex/server.sock --state-dir /var/lib/rex --socket-mode 0660 --log-format text", f.root.display());
             let usr_cmd = format!("{}/usr/bin/rex server run --log-format text", f.root.display());
             f.write_state("mode", "shared");
@@ -3205,13 +3201,10 @@ exit 1
     #[test]
     fn rex_server_limits_scripts_refusals_and_rollback_against_fixtures() {
         type Fixture = RexFixture;
-        let base_root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-tune-fix-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base_root);
-
         // 1. One-scope-a-change (shared writes ONLY system; user writes ONLY alice's own file, works without root),
         //    huge decimal integer + 0 never lowered, stale refresh keeps configured higher limits, undo leaves dirs intact.
         {
-            let f = Fixture::new(&base_root, "plain-and-huge");
+            let f = Fixture::new();
             let sys_cmd = format!("{}/usr/bin/rex server run --listen /run/rex/server.sock --max-windows 9007199254740993 --max-blocks 0", f.root.display());
             std::fs::write(f.root.join("usr/lib/systemd/system/rex.service"), format!("[Service]\nExecStart={sys_cmd}\n")).unwrap();
             let t = f.look_rex(&[("OLO_REX_USER", "alice")]);
@@ -3432,7 +3425,7 @@ exit 1
         ];
 
         for (name, setup, expect) in refusal_cases {
-            let f = Fixture::new(&base_root, name);
+            let f = Fixture::new();
             setup(&f);
             let mode = std::fs::read_to_string(f.root.join("state/mode")).unwrap_or_else(|_| "shared".into());
             let mode = mode.trim();
@@ -3455,7 +3448,7 @@ exit 1
 
         // 3. Foreign file at 90-olo-limits.conf (system AND personal account): neither Apply nor Undo touches it, LOOK marks kept=false.
         {
-            let f = Fixture::new(&base_root, "foreign-file");
+            let f = Fixture::new();
             let foreign = "[Service]\nEnvironment=ADMIN=1\n";
             std::fs::write(f.sys_dropin(), foreign).unwrap();
             let t = f.look_rex(&[("OLO_REX_USER", "alice")]);
@@ -3486,7 +3479,7 @@ exit 1
         //     where (it was deleted with its backup while the message said "restored"); a file someone saved at
         //     that name while this ran is left as it is, by a rollback and by Put Back.
         {
-            let f = Fixture::new(&base_root, "kept");
+            let f = Fixture::new();
             let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[("OLO_REX_USER", "alice")]);
             assert!(ok, "initial apply: {out}\n{err}");
             let prior = std::fs::read_to_string(f.sys_dropin()).unwrap();
@@ -3534,7 +3527,7 @@ exit 1
         // 4. Rollback on failed daemon-reload and read-back mismatch in BOTH system AND user scopes:
         //    files restored byte-for-byte to their prior state (or removed if none existed before).
         {
-            let f = Fixture::new(&base_root, "rollback");
+            let f = Fixture::new();
             // 4a: System first apply fails on reload -> no file left behind.
             f.write_state("sys_reload_fail", "1");
             let (ok, out, _) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[("OLO_REX_USER", "alice")]);
@@ -3601,7 +3594,7 @@ exit 1
 
         // 5. Round 4 Point 3: an outright failure (missing `awk`) still exits non-zero AND emits a `Rex: ` line.
         {
-            let f = Fixture::new(&base_root, "no-awk");
+            let f = Fixture::new();
             // Build a stripped bin dir with basic POSIX utilities (`sh`, `env`, `id`, `systemctl`) and NO `awk`.
             let slim = f.root.join("slimbin");
             std::fs::create_dir_all(&slim).unwrap();
@@ -3620,8 +3613,6 @@ exit 1
             assert!(!out.status.success(), "missing awk must fail");
             assert!(stdout.contains("Rex: "), "every failure path must emit a 'Rex: ' line, got stdout={stdout:?} stderr={:?}", String::from_utf8_lossy(&out.stderr));
         }
-
-        let _ = std::fs::remove_dir_all(&base_root);
     }
 
     /// Finding 1: the help probe runs as the unit's own unprivileged `User=`
@@ -3630,11 +3621,8 @@ exit 1
     #[test]
     fn rex_help_probe_never_runs_as_root_and_looks_only_at_active_scope() {
         use std::os::unix::fs::PermissionsExt as _;
-        let base_root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-r5-probe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base_root);
-
         // 1a: System unit with User=build probes as `build` (never root or hard-coded rex).
-        let f = RexFixture::new(&base_root, "user-build");
+        let f = RexFixture::new();
         let marker = f.root.join("state/probed-as.txt");
         let custom_bin = f.root.join("home/build/bin/rex");
         std::fs::create_dir_all(custom_bin.parent().unwrap()).unwrap();
@@ -3672,8 +3660,6 @@ exit 1
         assert_eq!(tu.rex_limits.scope, RexScope::User);
         assert_eq!(tu.rex_limits.blocked, None, "{:?}", tu.rex_limits);
         assert!(!marker.exists(), "personal-scope LOOK must never run the system unit's executable");
-
-        let _ = std::fs::remove_dir_all(&base_root);
     }
 
     /// Finding 2 & Finding 3: baked `@MODE@`/`@USER@` override inherited
@@ -3681,11 +3667,8 @@ exit 1
     /// refused before writing in both `LOOK` and `Apply`.
     #[test]
     fn baked_scope_overrides_env_and_pending_unit_change_is_refused() {
-        let base_root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-r5-scope-reload-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base_root);
-
         // Inherited OLO_REX_MODE=shared / OLO_REX_USER=mallory MUST NOT override baked user/alice.
-        let f = RexFixture::new(&base_root, "baked-wins");
+        let f = RexFixture::new();
         let (ok, out, err) = f.run_sh(&f.rex_apply_script("user", "alice"), &[("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "mallory")]);
         assert!(ok, "baked user/alice apply failed: {out}\n{err}");
         assert!(f.usr_dropin().exists(), "must write alice's personal file");
@@ -3695,7 +3678,7 @@ exit 1
         for (tag, mode, state_key, expect_cmd) in
             [("pending-sys", "shared", "sys_need_reload", "systemctl daemon-reload"), ("pending-usr", "user", "usr_need_reload", "systemctl --user daemon-reload")]
         {
-            let f = RexFixture::new(&base_root, tag);
+            let f = RexFixture::new();
             f.write_state(state_key, "yes");
             let t = f.look_rex(&[("OLO_REX_MODE", mode), ("OLO_REX_USER", "alice")]);
             assert!(t.rex_limits.blocked.as_deref().is_some_and(|w| w.contains("hasn’t loaded yet") && w.contains(expect_cmd)), "{tag}: {:?}", t.rex_limits);
@@ -3704,8 +3687,6 @@ exit 1
             assert!(!ok && out.contains("hasn’t loaded yet") && out.contains(expect_cmd), "{tag}: {out}");
             assert!(!f.sys_dropin().exists() && !f.usr_dropin().exists(), "{tag}: nothing written");
         }
-
-        let _ = std::fs::remove_dir_all(&base_root);
     }
 
     /// Finding 7: lock file is opened with `exec 9>>` (never truncated), a
@@ -3713,11 +3694,8 @@ exit 1
     /// missing `flock` refuses instead of running unserialized.
     #[test]
     fn lock_file_is_never_truncated_and_missing_flock_refuses() {
-        let base_root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-r5-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base_root);
-
         // 7a: Existing bytes in the lock file survive both Apply and Put Back intact (`exec 9>>`).
-        let f = RexFixture::new(&base_root, "no-truncate");
+        let f = RexFixture::new();
         let lock_file = f.root.join("state/olo-rex-limits.lock");
         std::fs::write(&lock_file, "SENTINEL_BYTES_DO_NOT_TRUNCATE\n").unwrap();
         let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[("OLO_REX_USER", "alice")]);
@@ -3728,7 +3706,7 @@ exit 1
         assert_eq!(std::fs::read_to_string(&lock_file).unwrap(), "SENTINEL_BYTES_DO_NOT_TRUNCATE\n", "Undo must never truncate lock file");
 
         // 7b: Symlink at the lock path is refused before opening; target stays untouched.
-        let f = RexFixture::new(&base_root, "symlink-lock");
+        let f = RexFixture::new();
         let target = f.root.join("state/precious");
         std::fs::write(&target, "KEEP_INTACT\n").unwrap();
         std::os::unix::fs::symlink(&target, f.root.join("state/olo-rex-limits.lock")).unwrap();
@@ -3741,7 +3719,7 @@ exit 1
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "KEEP_INTACT\n");
 
         // 7c: Missing `flock` refuses instead of running unserialized.
-        let f = RexFixture::new(&base_root, "no-flock");
+        let f = RexFixture::new();
         let slim = f.root.join("slimbin");
         std::fs::create_dir_all(&slim).unwrap();
         for tool in ["sh", "env", "awk", "cat", "rm", "mkdir", "chmod", "mv", "cp", "tr", "cut", "head", "wc", "mktemp", "timeout"] {
@@ -3761,8 +3739,6 @@ exit 1
         let out = std::process::Command::new("/bin/sh").args(["-c", &f.rewrite(&Tune::RexLimits.undo())]).env("PATH", &path).env("OLO_REX_MODE", "shared").output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(!out.status.success() && stdout.contains("flock isn’t installed"), "missing flock must refuse Undo: {stdout}");
-
-        let _ = std::fs::remove_dir_all(&base_root);
     }
 
     /// Finding 8: Put Back verifies after reload that `LoadState=loaded`,
@@ -3771,11 +3747,8 @@ exit 1
     /// reason. Also reconciles an already-deleted file still in `DropInPaths`.
     #[test]
     fn put_back_checks_remaining_execstart_and_reconciles_absent_file() {
-        let base_root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-r5-undo-check-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base_root);
-
         // 8a: Fragment loses ExecStart while Olo's file is loaded -> Put Back restores Olo's file and refuses!
-        let f = RexFixture::new(&base_root, "no-exec-after-undo");
+        let f = RexFixture::new();
         let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[("OLO_REX_USER", "alice")]);
         assert!(ok, "initial apply: {out}\n{err}");
         let prior = std::fs::read_to_string(f.sys_dropin()).unwrap();
@@ -3786,7 +3759,7 @@ exit 1
         assert!(f.root.join("state/sys_loaded_olo").exists(), "rollback must reload Olo's restored file");
 
         // 8b: Already-absent file on disk that systemd still has in DropInPaths triggers daemon-reload + verification!
-        let f = RexFixture::new(&base_root, "already-absent-still-loaded");
+        let f = RexFixture::new();
         let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &[("OLO_REX_USER", "alice")]);
         assert!(ok, "initial apply: {out}\n{err}");
         std::fs::remove_file(f.sys_dropin()).unwrap();
@@ -3805,8 +3778,6 @@ exit 1
         assert!(ok, "reconciling already-absent file with valid unit should succeed: {out}\n{err}");
         assert!(f.root.join("state/reloads").exists(), "must run daemon-reload");
         assert!(!f.root.join("state/sys_loaded_olo").exists(), "must clear DropInPaths");
-
-        let _ = std::fs::remove_dir_all(&base_root);
     }
 
     /// The scripts on a real machine as root: each kind applied makes

@@ -1,4 +1,4 @@
-//! Status (the Status Board until ARMADA-HOST-8 B): what a tree is doing, four ways (Ben,
+//! Status (the Status Board until ARMADA-HOST-8 B): what a tree is doing, five ways (Ben,
 //! 2026-12-04: "we should support list view, board view (aka kanban), and factory view";
 //! the app was Agent Factory then, and the third is the fleet at sea, `fleet.rs`; the
 //! fourth, its jobs, is ARMADA-HOST-8 B's, `jobs_view.rs`).
@@ -10,6 +10,7 @@
 //! - **Fleet**: the agents, terminals and screens as ships, and what passes between them.
 //! - **Jobs**: the project's jobs, one of them and its output, and the host's slots and
 //!   locks.
+//! - **Ports**: where this computer listens for the project's forwards.
 //!
 //! Under the List and the Board, a pane the person sizes and puts away (the kit's
 //! [`olo_kit::widgets::Split`]) has what is selected whole, to read and copy (Ben,
@@ -37,7 +38,8 @@ use super::*;
 use crate::message_row::MessageTo;
 
 /// The tab's views, in the order the saved state keeps them by.
-const VIEWS: [&str; 4] = ["List", "Board", "Fleet", "Jobs"];
+const VIEWS: [&str; 5] = ["List", "Board", "Fleet", "Jobs", "Ports"];
+const WITH_REFRESH: f32 = 244.0;
 
 /// The selected items' pane: as tall as it opens, and the least it is dragged to.
 pub(crate) const READER_HEIGHT: f32 = 150.0;
@@ -51,8 +53,9 @@ pub(crate) type ReaderHolds = (Vec<(String, i64, String)>, bool);
 /// (`body_h`) inside `middle_h` points, where the upper view needs at least `rest`.
 /// Shared by Status's reader and Activity's preview pane: one pattern, two users.
 pub(crate) fn split_heights(split: &olo_kit::widgets::Split, middle_h: f32, rest: f32) -> (f32, f32) {
-    let pane_h = split.shown((middle_h - m::STACK).max(0.0), rest);
-    let body_h = if !split.gave_way() { middle_h - m::STACK - pane_h } else { middle_h };
+    let room = (middle_h - m::SPACING).max(0.0);
+    let pane_h = split.shown(room, rest);
+    let body_h = if !split.gave_way() { room - pane_h } else { middle_h };
     (pane_h, body_h)
 }
 
@@ -69,10 +72,11 @@ pub(crate) fn split_under(
 ) -> Element {
     let mut middle = div().flex_1().min_h_0().w_full().flex().flex_col().child(div().flex_1().min_h_0().w_full().child(upper));
     if !split.gave_way() {
-        // (The divider in the gap over the pane, or at the view's foot where the pane is
-        // away, to bring it back from.)
-        let divider = olo_kit::widgets::split_divider(split, m::STACK, name, on_change);
-        let mut under = div().relative().w_full().flex_shrink_0().h(px(m::STACK + pane_h)).pt(px(m::STACK)).child(divider);
+        // Leave space below the grip for the preview heading. When the pane
+        // is closed, keep the grip at the bottom so it can be dragged open.
+        let grip_end = if pane_h > 0.0 { m::STACK } else { m::SPACING };
+        let divider = olo_kit::widgets::split_divider(split, grip_end, name, on_change);
+        let mut under = div().relative().w_full().flex_shrink_0().h(px(m::SPACING + pane_h)).pt(px(m::SPACING)).child(divider);
         if pane_h > 0.0 {
             under = under.child(lower(pane_h));
         }
@@ -178,7 +182,7 @@ fn board_line_width(words: &[BoardLineWord]) -> f32 {
     children.iter().sum::<f32>() + BOARD_LINE_GAP * children.len().saturating_sub(1) as f32
 }
 
-/// Which of the four the tab shows.
+/// Which view the Status tab shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoardView {
     #[default]
@@ -187,6 +191,7 @@ pub enum BoardView {
     Fleet,
     /// The project's jobs, and one of them ([`crate::jobs_view`]).
     Jobs,
+    Ports,
 }
 
 impl BoardView {
@@ -195,7 +200,7 @@ impl BoardView {
     }
 
     pub fn from_index(i: usize) -> BoardView {
-        [BoardView::List, BoardView::Board, BoardView::Fleet, BoardView::Jobs].get(i).copied().unwrap_or_default()
+        [BoardView::List, BoardView::Board, BoardView::Fleet, BoardView::Jobs, BoardView::Ports].get(i).copied().unwrap_or_default()
     }
 }
 
@@ -292,6 +297,7 @@ impl ArmadaApp {
             BoardView::Board => BoardViewShown::Board,
             BoardView::Fleet => BoardViewShown::Fleet,
             BoardView::Jobs => BoardViewShown::Jobs,
+            BoardView::Ports => BoardViewShown::Ports,
         };
         let (entries, jobs, slots, owners): (Vec<String>, Vec<String>, Vec<String>, Vec<Option<String>>) = match view {
             BoardView::List | BoardView::Board => {
@@ -304,7 +310,7 @@ impl ArmadaApp {
                 // (A person's job, `@name`, is no agent's to be told of.)
                 (Vec::new(), job.map(|j| vec![j.job_id.clone()]).unwrap_or_default(), slots, job.map(|j| j.requested_by.clone().filter(|by| !by.starts_with('@'))).into_iter().collect())
             }
-            BoardView::Fleet => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+            BoardView::Fleet | BoardView::Ports => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
         };
         let selected = entries.len() + jobs.len() + slots.len();
         let about = SentAbout::Board { view: shown, entries, jobs, slots };
@@ -351,6 +357,7 @@ impl ArmadaApp {
             BoardMsg::View(i) => {
                 self.board_pane.view = BoardView::from_index(i);
                 self.board_pane.drag = None;
+                self.give_tab_keyboard(cx);
                 cx.invalidate();
             }
             BoardMsg::Selected => {
@@ -445,14 +452,24 @@ impl ArmadaApp {
         // (In a tile a third of the screen high the foot's controls are in the head, after
         // the views: a row more for what the board holds. The board in a line gives way to
         // them: each table's heading has its count.)
-        let one_row = avail_h < 200.0 && page_w >= 684.0 && matches!(view, BoardView::List | BoardView::Board);
+        let views_width = segmented_width(&VIEWS.map(Segment::new));
         let mut head = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().flex_shrink_0();
         if self.back_in_page() {
             head = head.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
         }
-        head = head.child(SegmentedControl::new("board-view", VIEWS, view.index()).on_choose(cx.msg_with(|i: &usize| Msg::Board(BoardMsg::View(*i)))));
+        let back = if self.back_in_page() { m::CONTROL_HEIGHT + m::SPACING } else { 0.0 };
+        let choose = cx.msg_with(|i: &usize| Msg::Board(BoardMsg::View(*i)));
+        head = if page_w < views_width + back {
+            head.child(MenuField::new("board-view", VIEWS.map(|name| olo_kit::words::tr(name).into()).to_vec(), view.index()).name("Status").on_change(choose))
+        } else {
+            head.child(SegmentedControl::new("board-view", VIEWS, view.index()).on_choose(choose))
+        };
+        // Leave the spacer and both gaps between the views and the footer.
+        // Refresh still fits beside all five views in Russian at 684 points.
+        let footer_width = page_w - views_width - back - 3.0 * m::SPACING;
+        let one_row = avail_h < 200.0 && page_w >= 684.0 && footer_width >= WITH_REFRESH && reading_view(view);
         if one_row {
-            head = head.child(div().w(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_w_0().child(self.build_board_footer(cx, page_w - 230.0)));
+            head = head.child(div().w(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_w_0().child(self.build_board_footer(cx, footer_width)));
         } else {
             head = head.child(div().flex_1().min_w_0());
             // (The board in a line, in the room the views leave, the gaps either side of
@@ -461,7 +478,7 @@ impl ArmadaApp {
             // then what is blocked; what waits on the person stays to the last. Shown
             // whatever the width, "· 1 blocked" ran past the window's edge in a vertical
             // third.)
-            let room = page_w - segmented_width(&VIEWS.map(Segment::new)) - 2.0 * m::SPACING - if self.back_in_page() { m::CONTROL_HEIGHT + m::SPACING } else { 0.0 };
+            let room = page_w - views_width - 2.0 * m::SPACING - back;
             // (How many items, where the items are: over the Jobs view "0 items" counted
             // nothing it shows, and read as its own count.)
             let items = reading_view(view).then(|| olo_kit::words::count(self.board.len() as u64, "1 item", "{n} items"));
@@ -502,9 +519,11 @@ impl ArmadaApp {
         let short = avail_h < 280.0;
         self.status_bar_drawn = reading || !short;
         let bar = self.status_bar_drawn.then(|| self.build_message_row(cx, crate::message_row::MessageFrom::Status, page_w, (avail_h * 0.2).max(m::CONTROL_HEIGHT), short));
-        let bar_room = bar.as_ref().map_or(0.0, |(_, h)| h + m::STACK);
         let footer = (reading && !one_row).then(|| self.build_board_footer(cx, page_w));
-        let middle_h = (avail_h - m::CONTROL_HEIGHT - m::STACK - bar_room - if footer.is_some() { m::CONTROL_HEIGHT + m::STACK } else { 0.0 }).max(0.0);
+        let room = |gap| avail_h - m::CONTROL_HEIGHT - gap - bar.as_ref().map_or(0.0, |(_, h)| h + gap) - if footer.is_some() { m::CONTROL_HEIGHT + gap } else { 0.0 };
+        // Tighten both gaps only if two rows would still not fit without either heading.
+        let gap = if view == BoardView::List && one_row && room(m::STACK) < olo_kit::widgets::list_height(2, m::LIST_ROW, false) { m::TIGHT } else { m::STACK };
+        let middle_h = room(gap).max(0.0);
         // (What the view needs at least over the pane: the List's heading and three rows,
         // the Board's headings and a card a column; under it, the pane gives way first.)
         let rest = match view {
@@ -517,6 +536,7 @@ impl ArmadaApp {
             BoardView::List => self.build_board_list(cx, avail_w, body_h),
             BoardView::Board => self.build_board_columns(cx, avail_w),
             BoardView::Fleet => self.build_fleet_view(cx, avail_w, body_h),
+            BoardView::Ports => self.build_ports(cx, page_w, body_h),
             BoardView::Jobs => self.build_jobs_view(cx, avail_w, body_h),
         };
         if view != BoardView::Jobs {
@@ -530,7 +550,7 @@ impl ArmadaApp {
         } else {
             div().flex_1().min_h_0().w_full().flex().flex_col().child(div().flex_1().min_h_0().w_full().child(body)).into_element()
         };
-        let mut page = div().relative().size_full().flex().flex_col().gap(px(m::STACK)).child(head).child(middle).children(footer).children(bar.map(|(bar, _)| bar));
+        let mut page = div().relative().size_full().flex().flex_col().gap(px(gap)).child(head).child(middle).children(footer).children(bar.map(|(bar, _)| bar));
         if let Some(confirm) = self.build_confirm_alert_for_tab(MainTab::Board, cx) {
             page = page.child(confirm);
         }
@@ -581,7 +601,7 @@ impl ArmadaApp {
         if width >= 364.0 && let Some(at) = self.last_updated {
             row = row.child(StringView::new(olo_kit::tr!("Updated {}", crate::hhmm(at))).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
         }
-        if width >= 244.0 {
+        if width >= WITH_REFRESH {
             row = row.child(Button::new("Refresh").on_click(cx.listener(|this, _, cx| this.refresh_live(cx))));
         }
         row.into_element()
@@ -662,6 +682,16 @@ impl ArmadaApp {
             .into_element()
     }
 
+    /// Status and Providers drop the heading before the column titles to
+    /// keep two whole rows. A heading with a back button must stay.
+    pub(crate) fn table_headings(room: f32, back: bool) -> (bool, bool) {
+        let two = olo_kit::widgets::list_height(2, m::LIST_ROW, true);
+        let head = if back { m::CONTROL_HEIGHT } else { m::LABEL_ROW } + m::TIGHT;
+        let headed = back || room >= head + two;
+        let titled = room >= two + if headed { head } else { 0.0 };
+        (headed, titled)
+    }
+
     /// The list view: the board in one table, filling the view. (The project's jobs, and
     /// the host's slots and locks, are the Jobs view's.)
     fn build_board_list(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
@@ -709,9 +739,13 @@ impl ArmadaApp {
             }
         });
         self.sync_board_selection();
+        let (headed, titled) = Self::table_headings(avail_h, false);
         let table = ColumnListView::new(cx, "board-list", &self.board_pane.list, cols, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
             let rows = this.board_rows();
             let Some(entry) = rows.get(this.board_pane.list.app_row(cell.row)) else { return };
+            if !titled {
+                cell.say(olo_kit::words::tr(titles[cell.column]));
+            }
             let p = theme::palette();
             let row_bg = if cell.selected { p.list_selected_background } else { p.document_background };
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
@@ -730,6 +764,7 @@ impl ArmadaApp {
         let board: Element = if rows == 0 {
             armada_empty_well_for("armada-board", "Nothing on the Board", "Agents put what they are doing, what is next and what they wait on here.", avail_h)
         } else {
+            let table = if titled { table } else { table.no_header() };
             table.into_element()
         };
         let board_col = div()
@@ -739,7 +774,7 @@ impl ArmadaApp {
             .h_full()
             .min_w_0()
             // ("Items": named "Board", it stood beside a view called Board.)
-            .child(Self::table_heading("Items", olo_kit::words::count(rows as u64, "1 item", "{n} items")))
+            .children(headed.then(|| Self::table_heading("Items", olo_kit::words::count(rows as u64, "1 item", "{n} items"))))
             .child(div().flex_1().min_h_0().w_full().child(board));
         board_col.w_full().into_element()
     }
@@ -998,6 +1033,35 @@ mod tests {
 
     fn entry(id: &str, section: BoardSection, owner: &str, text: &str, at: i64) -> BoardEntry {
         serde_json::from_value(serde_json::json!({ "id": id, "tree_id": "site", "section": section, "text": text, "owner": owner, "updated_by": owner, "updated_at": at })).unwrap()
+    }
+
+    #[test]
+    fn status_keeps_two_rows_above_the_message_under_both_notices() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::with_both_notices();
+        ask(&window, |app, cx| {
+            app.active_tree = Some("site".into());
+            app.tab = MainTab::Board;
+            app.board_pane.view = BoardView::List;
+            app.board = vec![entry("e1", BoardSection::Doing, "sam", "Check the proof", 2), entry("e2", BoardSection::Next, "sam", "Print the proof", 1)];
+            cx.invalidate();
+        });
+        for (height, heading, titles) in [(230.0, false, false), (250.0, false, true), (280.0, true, true)] {
+            let (nodes, _) = crate::projects::test_host::drawn_sized(&window, 1254.0, height, |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Message")));
+            let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("the proof"))).collect();
+            assert_eq!(rows.len(), 2);
+            for row in rows {
+                assert!(!row.offscreen && row.height >= m::LIST_ROW, "{height}: {row:?}");
+                if !titles {
+                    for title in ["Item", "Section", "Owner", "Updated"] {
+                        assert!(row.name.as_deref().unwrap().contains(title), "{title} missing from {row:?}");
+                    }
+                }
+            }
+            assert_eq!(nodes.iter().any(|n| n.name.as_deref() == Some("Items")), heading, "{height}");
+            assert_eq!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Item")), titles, "{height}");
+        }
+        window.close();
     }
 
     /// The Send the host was asked for next (other asks passed over): to whom, its words,

@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use olo_kit::{
     Bounds, Child, ClickEvent, Corner, Cx, Element, FocusHandle, Font, FontStyle, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, Menu, MenuBar, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, OutgoingDrag, ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Styled as _, TextRun, View, WindowCx, agent, canvas, div,
@@ -27,12 +27,13 @@ use olo_kit::{
     search::{self, Facet, FilterBar, Needle, Query, SearchEvent, SearchField, search_field},
     size,
     style::{self, c},
-    theme,
+    theme, when,
     widgets::{
         ArrowButton, Button, CheckBox, Column, ColumnListView, ListModel, MenuField, ScrollView, Sidebar, StringView, TextControl, TextField, TextFieldEvent, button_row,
         sidebar::{self, Row},
         text_field,
     },
+    words,
 };
 use onepassword::{ItemCategory, ItemField, ItemFieldType, ItemOverview, ItemState};
 
@@ -40,7 +41,8 @@ use crate::{
     Accounts, Conn, Passwords, Source, app,
     edit::{self, EditForm, Slot},
     lock::Finger,
-    store::SyncState,
+    recovery::{Cleanup, Panel},
+    store::{Open, SyncState},
 };
 
 /// What File ▸ New Item offers, most used first.
@@ -87,7 +89,8 @@ pub fn icon(c: ItemCategory) -> &'static str {
     }
 }
 
-const SOURCES_WIDTH: f32 = 184.0;
+// Room for “Social Security Numbers” and a three-digit count inside the well.
+const SOURCES_WIDTH: f32 = 232.0;
 const LIST_WIDTH: f32 = 290.0;
 /// The item keeps this beside the items; with less, the sources give way
 /// to a menu over the items, and with less still the items and the item
@@ -97,8 +100,6 @@ const LIST_WIDTH: f32 = 290.0;
 const DETAIL_LEAST: f32 = 280.0;
 /// The least the search field keeps in the toolbar.
 const SEARCH_LEAST: f32 = 140.0;
-/// An item's pane less wide than this has its Edit button under its title.
-const HEADER_NARROW: f32 = 420.0;
 /// The sources show as a list beside the items in a window at least this
 /// tall; in a shorter one, in the menu over the items.
 const SOURCES_ROOM: f32 = 420.0;
@@ -286,7 +287,7 @@ fn sync_ago(at: chrono::DateTime<chrono::Utc>) -> String {
         0..60 => olo_kit::words::tr("just now").into(),
         60..120 => olo_kit::words::tr("a minute ago").into(),
         120..3600 => olo_kit::words::count((secs / 60) as u64, "1 minute ago", "{n} minutes ago"),
-        _ => olo_kit::tr!("at {}", at.with_timezone(&chrono::Local).format("%H:%M")),
+        _ => olo_kit::tr!("at {}", when::time(at.timestamp(), when::twenty_four_hour())),
     }
 }
 
@@ -296,14 +297,57 @@ enum More {
     Problems(Vec<crate::sync::Problem>),
 }
 
-fn plural(c: ItemCategory) -> String {
-    match c {
-        ItemCategory::Identity => "Identities".into(),
-        ItemCategory::Email => olo_kit::words::tr("Email Accounts").into(),
-        ItemCategory::Person => "People".into(),
-        ItemCategory::Unsupported => "Other".into(),
-        c => format!("{}s", c.label()),
+fn plural(c: ItemCategory) -> SharedString {
+    SharedString::new(match c {
+        ItemCategory::Login => words::tr("Logins"),
+        ItemCategory::SecureNote => words::tr("Secure Notes"),
+        ItemCategory::CreditCard => words::tr("Credit Cards"),
+        ItemCategory::CryptoWallet => words::tr("Crypto Wallets"),
+        ItemCategory::Identity => words::tr("Identities"),
+        ItemCategory::Password => words::tr_keyed("Password Items", "Passwords"),
+        ItemCategory::Document => words::tr("Documents"),
+        ItemCategory::ApiCredentials => words::tr("API Credentials"),
+        ItemCategory::BankAccount => words::tr("Bank Accounts"),
+        ItemCategory::Database => words::tr("Databases"),
+        ItemCategory::DriverLicense => words::tr("Driver Licenses"),
+        ItemCategory::Email => words::tr("Email Accounts"),
+        ItemCategory::MedicalRecord => words::tr("Medical Records"),
+        ItemCategory::Membership => words::tr("Memberships"),
+        ItemCategory::OutdoorLicense => words::tr("Outdoor Licenses"),
+        ItemCategory::Passport => words::tr("Passports"),
+        ItemCategory::Rewards => words::tr("Reward Programs"),
+        ItemCategory::Router => words::tr("Wireless Routers"),
+        ItemCategory::Server => words::tr("Servers"),
+        ItemCategory::SshKey => words::tr("SSH Keys"),
+        ItemCategory::SocialSecurityNumber => words::tr("Social Security Numbers"),
+        ItemCategory::SoftwareLicense => words::tr("Software Licenses"),
+        ItemCategory::Person => words::tr("People"),
+        ItemCategory::Unsupported => words::tr("Other"),
+    })
+}
+
+struct CategoryRow {
+    category: ItemCategory,
+    name: SharedString,
+    count: usize,
+}
+
+/// The sidebar and the source menu use the same order, even when two
+/// categories have the same name in the chosen language.
+fn category_rows(items: &[ItemOverview], language: &str) -> Vec<CategoryRow> {
+    let mut rows: Vec<CategoryRow> = Vec::new();
+    for item in items.iter().filter(|i| i.state == ItemState::Active) {
+        let category = item.category;
+        match rows.iter_mut().find(|row| row.category == category) {
+            Some(row) => row.count += 1,
+            None => rows.push(CategoryRow { category, name: plural(category), count: 1 }),
+        }
     }
+    if rows.len() > 1 {
+        let compare = olo_kit_base::files::name_comparison(language);
+        rows.sort_by(|a, b| compare(&a.name, &b.name));
+    }
+    rows
 }
 
 /// What the main window is told by the app.
@@ -322,9 +366,9 @@ pub struct MainView {
     search: Child<SearchField>,
     list: ListModel,
     detail: Child<Detail>,
-    /// The filters, as the search field and the bar have them, and the
-    /// items they were made for (the app's `rev`) and the language.
+    /// The filters and categories follow the items and the language.
     facets: Rc<Vec<Facet>>,
+    categories: Vec<CategoryRow>,
     facets_rev: Option<(u64, &'static str)>,
     /// What the list's cells are drawn from: the items listed, what's
     /// under each title, and what the search marks.
@@ -360,7 +404,7 @@ impl MainView {
         cx.subscribe(&lock, |v: &mut MainView, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Changed => {
                 let text = v.lock.read(cx).text().to_owned();
-                app().lock.password = text;
+                app().lock.password = zeroize::Zeroizing::new(text);
                 cx.invalidate();
             }
             TextFieldEvent::Entered => app().submit_password(),
@@ -386,7 +430,11 @@ impl MainView {
         }
         let detail = cx.new_view(Detail::new);
         let active = cx.is_window_active();
-        app().lock.focus(active);
+        {
+            let mut a = app();
+            let focused = active && !a.screen_locked;
+            a.lock.focus(focused);
+        }
         MainView {
             account,
             lock,
@@ -394,6 +442,7 @@ impl MainView {
             list: ListModel::new(true),
             detail,
             facets: Rc::new(Vec::new()),
+            categories: Vec::new(),
             facets_rev: None,
             rows: Arc::new(Vec::new()),
             subtitles: Rc::new(Vec::new()),
@@ -411,6 +460,14 @@ impl MainView {
     fn take_asks(&mut self, a: &mut Passwords, cx: &mut Cx<Self>) {
         if std::mem::take(&mut a.ui.clear_lock) {
             self.lock.update(cx, |f, cx| f.clear_secret(cx));
+            if a.lock.locked {
+                self.rows = Arc::default();
+                self.subtitles = Rc::default();
+                self.listed_for = None;
+                if !a.screen_locked && cx.is_window_active() && !a.lock.checking {
+                    a.lock.focus(true);
+                }
+            }
         }
         if std::mem::take(&mut a.ui.clear_account) {
             self.account.update(cx, |f, cx| f.set_text("", cx));
@@ -422,10 +479,11 @@ impl MainView {
         if std::mem::take(&mut a.ui.focus_search) {
             self.search.update(cx, |f, cx| f.focus(cx));
         }
-        // (The filters' values and counts follow the items.)
-        let made = (a.rev, olo_kit::words::current().code);
+        let language = words::current().code;
+        let made = (a.rev, language);
         if self.facets_rev != Some(made) {
             self.facets_rev = Some(made);
+            self.categories = category_rows(&a.items, language);
             self.facets = Rc::new((*a.facets_rc()).clone());
             let facets = self.facets.clone();
             self.search.update(cx, |f, cx| f.set_facets(facets, cx));
@@ -526,27 +584,93 @@ impl MainView {
         if !any && cancel_to {
             extra = extra.child(note("With no account chosen, Passwords keeps its items only on this computer."));
         }
-        panel("passwords", "Sync with 1Password?", message.to_owned(), extra, short(cx), &self.panel_scroll)
+        panel("passwords", olo_kit::tr!("Sync with 1Password?"), message.to_owned(), extra, short(cx), &self.panel_scroll)
     }
 
     fn locked(&mut self, a: &mut Passwords, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
+        if a.loading {
+            return panel(
+                "passwords",
+                olo_kit::words::tr("Opening your passwords…"),
+                String::new(),
+                button_row().child(Button::new("Cancel").on_click(|_: &ClickEvent, _| app().cancel_open())),
+                short(cx),
+                &self.panel_scroll,
+            );
+        }
+        if matches!(a.recovery, Panel::Damaged | Panel::Newer) {
+            let file = crate::vault::path();
+            let (heading, message) = if a.recovery == Panel::Newer {
+                ("Update Olo to open this vault", olo_kit::tr!("A newer version of Olo saved “{}”. Quit Passwords and update Olo, then open Passwords again.", file.display()))
+            } else {
+                (
+                    "Can’t open your passwords",
+                    olo_kit::tr!(
+                        "Passwords can’t read “{}”. Quit Passwords and restore “passwords.vault” from a backup. To start a new vault, move the file aside and open Passwords again.",
+                        file.display()
+                    ),
+                )
+            };
+            let quit = Button::new("Quit").on_click(|_: &ClickEvent, _| {
+                app().close_requested();
+            });
+            return panel("warning", olo_kit::words::tr(heading), message, button_row().child(quit), short(cx), &self.panel_scroll);
+        }
+        if !matches!(a.recovery, Panel::Login | Panel::Previous) {
+            let offered = a.recovery;
+            let generation = a.store.generation;
+            let (title, message, action) = match offered {
+                Panel::Busy => ("Passwords is already open", "Close all other copies of Passwords, then try again.", "Try Again"),
+                Panel::Confirm => ("Unfinished save", "Have you closed all other copies of Passwords? Passwords can now recover the unfinished save.", "Yes, Continue"),
+                Panel::Keep => ("Two saves found", "Open the last saved vault? Passwords will keep the other save in a separate file.", "Keep Saved Vault"),
+                Panel::First => ("Unfinished first save", "Passwords can’t read the first save. Start a new vault and keep the file, or cancel to restore a backup.", "Start New Vault"),
+                _ => unreachable!(),
+            };
+            let buttons = button_row().child(Button::new("Cancel").on_click(|_: &ClickEvent, _| app().cancel_open())).child(Button::new(action).on_click(move |_: &ClickEvent, _| {
+                let mut a = app();
+                if a.store.generation == generation && a.recovery == offered {
+                    a.resume_open(match offered {
+                        Panel::Busy => Open::Retry,
+                        Panel::Confirm => Open::Confirm,
+                        _ => Open::Keep,
+                    });
+                }
+            }));
+            return panel("warning", olo_kit::words::tr(title), olo_kit::words::tr(message).into(), buttons, short(cx), &self.panel_scroll);
+        }
+        let previous = a.recovery == Panel::Previous;
         let mut message = match (&a.lock.finger, &a.lock.key_note) {
             (Finger::Listening(s), Some(_)) if s == "Touch ID or enter your password" => olo_kit::words::tr("Touch ID, touch your security key, or enter your password").into(),
             (Finger::Listening(s), _) => s.clone(),
             (_, Some(k)) => k.clone(),
             _ => olo_kit::tr!("Enter the password for “{}” to unlock it.", a.lock.user()),
         };
+        if a.reload_failed {
+            let why = olo_kit::words::tr("Passwords couldn’t reopen the vault after the update.");
+            message = format!("{why} {message}");
+        }
         // Who is waiting: the app by name, or apps, if more than one.
         if let Some(first) = a.waiting.first() {
             let who = if a.waiting.iter().all(|w| w.from == first.from) {
                 let name = olo_xdg::apps::our_app(first.from.trim_start_matches("olo-")).map_or(olo_kit::words::tr("An app"), |(name, _)| name);
-                let passkey = a.waiting.iter().all(|w| matches!(w.request, olo_keychain::Request::PasskeySign { .. } | olo_keychain::Request::PasskeyCreate { .. }));
-                if passkey { olo_kit::tr!("{} is waiting for a passkey.", name) } else { olo_kit::tr!("{} is waiting for a login.", name) }
+                use olo_keychain::Request;
+                if first.from == "olo-weather" && a.waiting.iter().all(|w| matches!(w.request, Request::Secrets { .. } | Request::Reference { .. } | Request::KeepSecret { .. })) {
+                    olo_kit::words::tr("Weather is waiting for its API key.").to_owned()
+                } else if a.waiting.iter().all(|w| matches!(w.request, Request::PasskeySign { .. } | Request::PasskeyCreate { .. })) {
+                    olo_kit::tr!("{} is waiting for a passkey.", name)
+                } else if a.waiting.iter().all(|w| matches!(w.request, Request::Fill { .. } | Request::Save { .. })) {
+                    olo_kit::tr!("{} is waiting for a login.", name)
+                } else {
+                    olo_kit::tr!("{} is waiting for Passwords.", name)
+                }
             } else {
-                olo_kit::words::tr("Apps are waiting for logins.").to_owned()
+                olo_kit::words::tr("Apps are waiting for Passwords.").to_owned()
             };
             message = format!("{who} {message}");
+        }
+        if previous {
+            message = olo_kit::words::tr("Enter your previous login password to open the vault and use your current password from now on.").into();
         }
         let icon_name = if matches!(a.lock.finger, Finger::Listening(_)) { "fingerprint" } else { "passwords" };
         if !self.lock.is_focused(cx) && cx.is_window_active() {
@@ -558,8 +682,13 @@ impl MainView {
         }
         let label = if a.lock.checking { "Checking…" } else { "Unlock" };
         let ready = !a.lock.checking && !a.lock.password.is_empty();
-        extra = extra.child(button_row().child(Button::new(label).default(true).enabled(ready).on_click(|_: &ClickEvent, _| app().submit_password())));
-        panel(icon_name, "Passwords is locked", message, extra, short(cx), &self.panel_scroll)
+        let mut buttons = button_row();
+        if previous {
+            buttons = buttons.child(Button::new("Cancel").on_click(|_: &ClickEvent, _| app().cancel_open()));
+        }
+        extra = extra.child(buttons.child(Button::new(label).default(true).enabled(ready).on_click(|_: &ClickEvent, _| app().submit_password())));
+        let title = if previous { "Your login password changed" } else { "Passwords is locked" };
+        panel(icon_name, olo_kit::words::tr(title), message, extra, short(cx), &self.panel_scroll)
     }
 
     /// The toolbar, the three panes and the status line.
@@ -574,7 +703,7 @@ impl MainView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(m::SPACING))
+            .gap(px(m::TIGHT))
             .h(px(m::TOOLBAR_HEIGHT))
             .px(px(m::SPACING))
             .flex_shrink_0()
@@ -595,10 +724,11 @@ impl MainView {
             Some(s) => s.clone(),
             None if a.loading => "Opening…".into(),
             None => {
-                let n = a.visible().len();
-                let mut said = if a.search.trim().is_empty() { format!("{n} item{}", if n == 1 { "" } else { "s" }) } else { format!("{n} found") };
+                let n = a.visible().len() as u64;
+                let mut said = if a.search.trim().is_empty() { words::count(n, "1 item", "{n} items") } else { words::count(n, "1 item found", "{n} items found") };
                 if a.selected_ids.len() >= 2 {
-                    said.push_str(&format!(" · {} selected", a.selected_ids.len()));
+                    let selected = words::count(a.selected_ids.len() as u64, "1 selected", "{n} selected");
+                    said = olo_kit::tr!("{} · {}", said, selected);
                 }
                 // (What a screen's Passwords shows is the person's to change.)
                 if crate::on_screen() { olo_kit::tr!("{} shared with this screen", said) } else { said }.into()
@@ -707,6 +837,7 @@ impl MainView {
         let lead = (shape != Panes::All).then(|| self.source_menu(a));
         let items = self.items(a, column, shape == Panes::All, lead, cx);
         let row = div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).p(px(m::SPACING));
+        let mut notices = Self::notices(a);
         let panes = match shape {
             Panes::All => {
                 let sources = self.sources(a, cx);
@@ -714,7 +845,15 @@ impl MainView {
                     .child(div().w(px(LIST_WIDTH)).h_full().flex_shrink_0().child(items))
                     .child(div().flex_1().min_w_0().h_full().child(&self.detail))
             }
-            Panes::ListAndItem => row.child(div().w(px(LIST_WIDTH)).h_full().flex_shrink_0().child(items)).child(div().flex_1().min_w_0().h_full().child(&self.detail)),
+            Panes::ListAndItem => {
+                // In a horizontal third the source menu and filters need
+                // two rows. Leave the list the full height of its pane.
+                let mut detail = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(m::SPACING)).child(div().flex_1().min_h_0().child(&self.detail));
+                if a.sync_lost && f32::from(cx.viewport_size().height) < 300.0 {
+                    detail = detail.children(notices.take());
+                }
+                row.child(div().w(px(LIST_WIDTH)).h_full().flex_shrink_0().child(items)).child(detail)
+            }
             Panes::One if self.item_alone => {
                 let back = ArrowButton::back("Back to the Items").on_click(cx.listener(|v: &mut MainView, _: &ClickEvent, cx| {
                     v.item_alone = false;
@@ -726,8 +865,8 @@ impl MainView {
                 let source: SharedString = match &a.source {
                     Source::All => "All Items".into(),
                     Source::Vault(id) => a.vaults.iter().find(|v| &v.id == id).map(|v| v.title.clone()).unwrap_or_default().into(),
-                    Source::Category(cat) => plural(*cat).into(),
-                    Source::Archive => "Archive".into(),
+                    Source::Category(cat) => plural(*cat),
+                    Source::Archive => SharedString::new(crate::item_archive()),
                 };
                 let back =
                     div().flex().flex_row().items_center().gap(px(m::TIGHT)).h(px(m::CONTROL_HEIGHT)).child(back).child(div().flex_1().min_w_0().child(StringView::new(source).bold(true).cut(true)));
@@ -745,29 +884,51 @@ impl MainView {
             }
             Panes::One => row.child(div().flex_1().min_w_0().h_full().child(items)),
         };
-        div().size_full().flex().flex_col().child(toolbar).child(rule(cx)).child(panes).child(rule(cx)).child(status).into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(rule(cx))
+            .child(panes)
+            .children(notices.map(|lines| div().w_full().px(px(m::SPACING)).pb(px(m::SPACING)).child(lines)))
+            .child(rule(cx))
+            .child(status)
+            .into_any_element()
+    }
+
+    fn notices(a: &Passwords) -> Option<Element> {
+        if !a.sync_lost && a.cleanup == Cleanup::Done {
+            return None;
+        }
+        let mut lines = div().w_full().flex().flex_col().gap(px(m::SPACING));
+        if a.sync_lost {
+            lines = lines.child(StringView::new("Passwords couldn’t record the last sync. Review the changes at the next sync.").wrap(true));
+        }
+        if a.cleanup != Cleanup::Done {
+            let retry = Button::new("Try Again").enabled(a.cleanup == Cleanup::Pending).on_click(|_: &ClickEvent, _| app().retry_cleanup());
+            let line = StringView::new("The old key is still in your login keyring. Passwords will try to remove it next time.").wrap(true);
+            lines = lines.child(div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(line)).child(retry));
+        }
+        Some(lines.into_any_element())
     }
 
     /// The sources as a menu over the items, where they've given way:
     /// All Items, each vault, each category there is and the Archive, as
     /// `sources` lists them ("Source" for agents).
     fn source_menu(&mut self, a: &mut Passwords) -> Element {
-        let active = |i: &&ItemOverview| i.state == ItemState::Active;
         let mut names: Vec<SharedString> = vec![SharedString::from("All Items")];
         let mut of: Vec<Source> = vec![Source::All];
         for v in &a.vaults {
             names.push(v.title.clone().into());
             of.push(Source::Vault(v.id.clone()));
         }
-        let mut categories: Vec<ItemCategory> = a.items.iter().filter(active).map(|i| i.category).collect();
-        categories.sort_by_key(|c| c.label());
-        categories.dedup();
-        for cat in categories {
-            names.push(plural(cat).into());
-            of.push(Source::Category(cat));
+        for row in &self.categories {
+            names.push(row.name.clone());
+            of.push(Source::Category(row.category));
         }
         if a.items.iter().any(|i| i.state == ItemState::Archived) {
-            names.push(SharedString::from("Archive"));
+            names.push(SharedString::new(crate::item_archive()));
             of.push(Source::Archive);
         }
         let at = of.iter().position(|s| *s == a.source).unwrap_or(0);
@@ -806,7 +967,7 @@ impl MainView {
                 groups.push((olo_kit::words::tr("On This Computer").into(), here));
             }
         } else if !a.vaults.is_empty() {
-            groups.push(("Vaults".into(), a.vaults.iter().collect()));
+            groups.push((words::tr("Vaults").into(), a.vaults.iter().collect()));
         }
         for (heading, vaults) in groups.into_iter().filter(|(_, v)| !v.is_empty()) {
             push(Row::heading(heading), None);
@@ -815,20 +976,16 @@ impl MainView {
                 push(Row::new("vault", v.title.clone()).value(n.to_string()), Some(Source::Vault(v.id.clone())));
             }
         }
-        let mut categories: Vec<ItemCategory> = a.items.iter().filter(active).map(|i| i.category).collect();
-        categories.sort_by_key(|c| c.label());
-        categories.dedup();
-        if !categories.is_empty() {
+        if !self.categories.is_empty() {
             push(Row::heading("Categories"), None);
-            for cat in categories {
-                let n = a.items.iter().filter(active).filter(|i| i.category == cat).count();
-                push(Row::new(icon(cat), plural(cat)).value(n.to_string()), Some(Source::Category(cat)));
+            for row in &self.categories {
+                push(Row::new(icon(row.category), row.name.clone()).value(row.count.to_string()), Some(Source::Category(row.category)));
             }
         }
         let archived = a.items.iter().filter(|i| i.state == ItemState::Archived).count();
         if archived > 0 {
             push(Row::heading(""), None);
-            push(Row::new("archive", "Archive").value(archived.to_string()), Some(Source::Archive));
+            push(Row::new("archive", SharedString::new(crate::item_archive())).value(archived.to_string()), Some(Source::Archive));
         }
         let chosen = of.iter().position(|s| s.as_ref() == Some(&a.source)).unwrap_or(0);
         let menu_of = of.clone();
@@ -1001,7 +1158,14 @@ impl View for MainView {
     type Message = MainMsg;
 
     fn message(&mut self, _: MainMsg, cx: &mut Cx<Self>) {
-        self.detail.update(cx, |_, cx| cx.invalidate());
+        let locked = app().lock.locked;
+        self.detail.update(cx, |detail, cx| {
+            if locked {
+                detail.form = None;
+                detail.reveals.clear();
+            }
+            cx.invalidate();
+        });
         cx.invalidate();
     }
 
@@ -1016,7 +1180,11 @@ impl View for MainView {
 
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
         // (Touch ID is listened for only while the window is in front.)
-        app().lock.focus(active);
+        {
+            let mut a = app();
+            let focused = active && !a.screen_locked;
+            a.lock.focus(focused);
+        }
         cx.invalidate();
     }
 
@@ -1032,21 +1200,15 @@ impl View for MainView {
             self.locked(&mut a, cx)
         } else {
             match a.conn.clone() {
-                Conn::Connecting if a.items.is_empty() => {
-                    panel("passwords", "Opening your passwords…", olo_kit::words::tr("The key is in your login keyring.").into(), div(), short(cx), &self.panel_scroll)
-                }
-                Conn::Failed(message) if a.items.is_empty() => {
-                    // (Locked: Unlock asks for the login password again.)
-                    let label = if message == crate::vault::LOCKED { "Unlock…" } else { "Try Again" };
-                    panel(
-                        "warning",
-                        "Can’t open your passwords",
-                        message,
-                        button_row().child(Button::new(label).default(true).on_click(|_: &ClickEvent, _| app().connect())),
-                        short(cx),
-                        &self.panel_scroll,
-                    )
-                }
+                Conn::Connecting if a.items.is_empty() => panel("passwords", "Opening your passwords…", String::new(), div(), short(cx), &self.panel_scroll),
+                Conn::Failed(message) if a.items.is_empty() => panel(
+                    "warning",
+                    "Can’t open your passwords",
+                    message,
+                    button_row().child(Button::new("Try Again").default(true).on_click(|_: &ClickEvent, _| app().connect())),
+                    short(cx),
+                    &self.panel_scroll,
+                ),
                 Conn::Ready if a.items.is_empty() && a.sync == Some(SyncState::Running) => {
                     let account = a.account_label();
                     let message = olo_kit::tr!("Copying the items in {} from 1Password. If 1Password asks whether to allow Passwords, choose Allow (and unlock it if it is locked).", account);
@@ -1121,7 +1283,7 @@ impl<'a> Asked<'a> {
 }
 
 fn date(t: DateTime<Utc>) -> String {
-    t.with_timezone(&Local).format("%-d %b %Y, %H:%M").to_string()
+    when::full(t.timestamp(), when::twenty_four_hour())
 }
 
 /// A line of dim italics across the item pane, under its header.
@@ -1141,35 +1303,35 @@ fn italic_note(text: &'static str) -> Element {
 }
 
 /// An item's header: its icon, title, kind and vault, and its primary
-/// action button (Edit, or Unarchive for an archived item), whose label the
-/// title shares a baseline with. `narrow` (a pane less than `HEADER_NARROW`
-/// across): the button on the kind's line, so the title has the row.
-fn header(title: &str, category: ItemCategory, vault: &str, action: Option<(&'static str, Button)>, narrow: bool) -> Element {
+/// action. Edit or Unarchive shares the title's line if both fit, then
+/// the kind's line if there's room there. Otherwise it gets its own row.
+fn header(title: &str, category: ItemCategory, vault: &str, action: Option<Button>, pane: f32) -> Element {
     let title: SharedString = title.to_owned().into();
-    let sub: SharedString = if vault.is_empty() { category.label().to_string() } else { format!("{}  ·  {vault}", category.label()) }.into();
-    let has_button = action.is_some();
-    let beside_title = has_button && !narrow;
-    let edit_w = match (&action, narrow) {
-        (Some((label, _)), true) => olo_kit::widgets::button_width(label, false).max(64.0) + m::SPACING,
-        _ => 0.0,
-    };
-    let edit = action.map(|(_, b)| b);
+    let label = words::tr(category.label());
+    let sub: SharedString = if vault.is_empty() { label.to_string() } else { format!("{label}  ·  {vault}") }.into();
     let inset = m::WINDOW_INSET;
     let x = inset * 2.0 + 48.0;
+    let button_room = action.as_ref().map_or(0.0, |b| b.natural_width() + m::SPACING);
+    let room = pane - x - inset - button_room;
+    let beside_title = action.is_some() && f32::from(style::text_width(title.clone(), TITLE_SIZE, style::ui_font(FontWeight::BOLD))).ceil() <= room;
+    let beside_kind = action.is_some() && !beside_title && f32::from(style::text_width(sub.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() <= room;
+    // Leave room for descenders above a button on the second line.
+    let spread = if beside_kind { m::TIGHT / 2.0 } else { 0.0 };
+    let kind_y = inset + 38.0 + spread;
+    let edit_w = if beside_kind { button_room } else { 0.0 };
     let (face_title, face_sub) = (title.clone(), sub.clone());
     let face = canvas(move |g, b| {
         let p = theme::palette();
         icons::paint(g, Bounds { origin: b.origin + point(px(inset), px(inset)), size: size(px(48.0), px(48.0)) }, icon(category));
         if !beside_title {
-            // The title's capitals centred on TITLE_MIDDLE.
             let room = (b.right() - b.left() - px(x + inset)).max(px(0.0));
             let font = style::ui_font(FontWeight::BOLD);
-            let baseline = style::baseline_at(g, b.top() + px(inset + TITLE_MIDDLE), TITLE_SIZE);
+            let baseline = style::baseline_at(g, b.top() + px(inset + TITLE_MIDDLE - spread), TITLE_SIZE);
             let t = style::label_on_baseline_fit(g, b.left() + px(x), baseline, style::Align::Left, face_title.clone(), TITLE_SIZE, font, c(p.document_text), room);
             agent::record(g, agent::Node { role: "Heading", name: Some(face_title.clone()), bounds: t, enabled: true, ..Default::default() });
         }
         let sub_room = (b.right() - b.left() - px(x + inset + edit_w)).max(px(0.0));
-        let s = style::label_fit(g, b.left() + px(x), b.top() + px(inset + 38.0), style::Align::Left, face_sub.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p), sub_room);
+        let s = style::label_fit(g, b.left() + px(x), b.top() + px(kind_y), style::Align::Left, face_sub.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), dim(&p), sub_room);
         agent::record(g, agent::Node::label(face_sub.clone(), s));
         style::hline_above(g, b.left() + px(inset), b.right() - px(inset), b.bottom(), style::shade(&p, p.document_background, 1.15));
     })
@@ -1177,12 +1339,15 @@ fn header(title: &str, category: ItemCategory, vault: &str, action: Option<(&'st
     .absolute()
     .inset_0();
     let mut out = div().relative().w_full().h(px(48.0 + 2.0 * inset)).flex_shrink_0().child(face);
-    if narrow && let Some(button) = edit {
-        // On the kind's line, at its right: its middle on that line's.
-        let top = inset + 38.0 - m::CONTROL_HEIGHT / 2.0;
-        return out.child(div().absolute().right(px(inset)).top(px(top)).child(button));
-    }
-    if let Some(button) = edit {
+    if let Some(button) = action {
+        if beside_kind {
+            let top = kind_y - m::CONTROL_HEIGHT / 2.0;
+            return out.child(div().absolute().right(px(inset)).top(px(top)).child(button));
+        }
+        if !beside_title {
+            let top = inset + 48.0 + m::SPACING;
+            return out.h(px(top + m::CONTROL_HEIGHT + inset)).child(div().absolute().right(px(inset)).top(px(top)).child(button));
+        }
         // The button lower than the title's middle, so its label shares
         // the title's baseline; the title drawn in the button's row, its
         // middle where the button's is.
@@ -1310,7 +1475,7 @@ fn shown(f: &ItemField, revealed: bool) -> (String, bool) {
         // Passwords as 202908).
         ItemFieldType::MonthYear => (onepassword::fields::month_year(&f.value).unwrap_or_else(|| f.value.clone()), false),
         ItemFieldType::Date => match chrono::NaiveDate::parse_from_str(&f.value, "%Y-%m-%d") {
-            Ok(d) => (d.format("%-d %B %Y").to_string(), false),
+            Ok(d) => (when::calendar(d).written(false, true), false),
             Err(_) => (f.value.clone(), false),
         },
         ItemFieldType::Address => (onepassword::fields::address_text(&onepassword::fields::address(f)), false),
@@ -1773,17 +1938,24 @@ impl View for Detail {
                 let mut vaults_seen: Vec<String> = Vec::new();
                 for t in &targets {
                     *cats.entry(t.category.label()).or_default() += 1;
-                    let place = if t.state == ItemState::Archived { "Archive".to_owned() } else { a.vault_title(&t.vault_id) };
+                    let place = if t.state == ItemState::Archived { crate::item_archive().to_owned() } else { a.vault_title(&t.vault_id) };
                     if !place.is_empty() && !vaults_seen.contains(&place) {
                         vaults_seen.push(place);
                     }
                 }
-                let cat_summary = cats.into_iter().map(|(label, count)| if count == 1 { format!("1 {label}") } else { format!("{count} {label}s") }).collect::<Vec<_>>().join(", ");
+                let cat_summary = cats
+                    .into_iter()
+                    .map(|(label, count)| {
+                        let label = words::tr(label);
+                        if count == 1 { label.to_owned() } else { olo_kit::tr!("{} × {}", label, count) }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let where_summary = match vaults_seen.as_slice() {
                     [] => String::new(),
-                    [one] => format!("in {one}"),
-                    [a, b] => format!("in {a} and {b}"),
-                    many => format!("across {} locations", many.len()),
+                    [one] => olo_kit::tr!("in {}", one),
+                    [a, b] => olo_kit::tr!("in {} and {}", a, b),
+                    many => words::count(many.len() as u64, "in one location", "across {n} locations"),
                 };
                 let subtitle = if where_summary.is_empty() { cat_summary } else { format!("{cat_summary} · {where_summary}") };
                 let titles: Vec<String> = targets.iter().take(6).map(|t| t.title.clone()).collect();
@@ -1822,7 +1994,7 @@ impl View for Detail {
                     names = names.child(div().w_full().text_center().child(StringView::new(title).wrap(true).color(c(p.document_text))));
                 }
                 if overflow > 0 {
-                    names = names.child(div().w_full().text_center().child(StringView::new(olo_kit::tr!("… and {} more", overflow)).wrap(true).dim(true)));
+                    names = names.child(div().w_full().text_center().child(StringView::new(olo_kit::tr!("and {} more", overflow)).wrap(true).dim(true)));
                 }
 
                 let bw = {
@@ -1871,7 +2043,7 @@ impl View for Detail {
             }
         }
         let Some(id) = a.selected.clone() else {
-            let text = if a.loading { "" } else { "No item selected" };
+            let text = if a.loading { "" } else { olo_kit::tr!("No item selected") };
             self.wake.at(None, cx, |_, _| {});
             let empty = canvas(move |g, b| {
                 let p = theme::palette();
@@ -1892,7 +2064,7 @@ impl View for Detail {
             let content = div()
                 .flex()
                 .flex_col()
-                .child(header(&overview.title, overview.category, &vault, None, pane < HEADER_NARROW))
+                .child(header(&overview.title, overview.category, &vault, None, pane))
                 .child(div().px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).child(StringView::new(text).wrap(true).color(color)));
             return well(e, p.document_background, content);
         };
@@ -1912,15 +2084,15 @@ impl View for Detail {
         let header_action = if crate::on_screen() {
             None
         } else if archived {
-            Some(("Unarchive", Button::new("Unarchive").min_width(84.0).on_click(|_: &ClickEvent, _| app().unarchive_selected())))
+            Some(Button::new("Unarchive").min_width(84.0).on_click(|_: &ClickEvent, _| app().unarchive_selected()))
         } else {
-            Some(("Edit", Button::new("Edit").min_width(64.0).on_click(|_: &ClickEvent, _| app().edit_selected())))
+            Some(Button::new("Edit").min_width(64.0).on_click(|_: &ClickEvent, _| app().edit_selected()))
         };
         // (Some room under the header's rule: the first field was set
         // nearer it than the last is to the dates' rule. Opus's look.)
-        let mut col = div().w_full().flex().flex_col().child(header(&item.title, item.category, &vault, header_action, pane < HEADER_NARROW)).child(div().h(px(m::TIGHT)).flex_shrink_0());
+        let mut col = div().w_full().flex().flex_col().child(header(&item.title, item.category, &vault, header_action, pane)).child(div().h(px(m::TIGHT)).flex_shrink_0());
         if archived {
-            col = col.child(italic_note("This item is in the Archive."));
+            col = col.child(italic_note(words::tr("This item is in the Archive.")));
         }
         let ask = Asked::of(&query);
         if ask.narrows() {
@@ -2028,7 +2200,7 @@ impl View for Detail {
             );
         }
         // One line when it fits, else Modified and Created a line each.
-        let (modified, created) = (format!("Modified {}", date(item.updated_at)), format!("Created {}", date(item.created_at)));
+        let (modified, created) = (olo_kit::tr!("Modified {}", date(item.updated_at)), olo_kit::tr!("Created {}", date(item.created_at)));
         let both = format!("{modified}   ·   {created}");
         let font = style::ui_font(FontWeight::NORMAL);
         let room = pane - 2.0 * m::WINDOW_INSET;
@@ -2376,6 +2548,17 @@ mod cost {
 #[cfg(test)]
 mod tests {
     use super::wrapped;
+
+    #[test]
+    fn local_dates_item_dates_keep_their_calendar_day() {
+        crate::test_language::in_language("ja", || {
+            let field = super::ItemField::new("date", "Amber", super::ItemFieldType::Date, "2026-11-14");
+            assert_eq!(super::shown(&field, false).0, "2026年11月14日");
+            let at = "2026-11-14T15:21:00Z".parse().unwrap();
+            olo_kit::clock::set_twenty_four_hour(false);
+            assert_eq!(super::date(at), "2026年11月14日 午後3:21");
+        });
+    }
 
     /// A value wraps at the characters a line holds, two lines at most: a
     /// longer one keeps its start and, after "…", its end.

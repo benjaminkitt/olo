@@ -222,21 +222,31 @@ mod tests {
         assert_eq!(std::fs::read_to_string(own.join("olo-agent-armada/SKILL.md")).unwrap(), "---\nname: olo-agent-armada\n---\nmy own words\n");
         assert_eq!(std::fs::read_to_string(root.join("mine.md")).unwrap(), "mine");
 
-        // (A pipe where the file goes: read at once, as not ours, and never written through.)
+        // Keep a reader so the bytes stay queued after the writer closes. Both
+        // calls must return without another writer and leave every byte for us.
+        const PIPE_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
         let piped = root.join("piped/skills");
         std::fs::create_dir_all(piped.join("olo-agent-armada")).unwrap();
-        let fifo = std::ffi::CString::new(piped.join("olo-agent-armada/SKILL.md").to_string_lossy().as_bytes()).unwrap();
+        let path = piped.join("olo-agent-armada/SKILL.md");
+        let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: a path of the test's own.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+        let reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
+        std::fs::write(&path, "for the reader").unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let (folder, list) = (piped.clone(), skills.clone());
+        let folder = piped.clone();
         std::thread::spawn(move || {
-            let _ = tx.send((stand(&folder, &list), install(&folder, &list)));
+            let _ = tx.send((stand(&folder, &[ARMADA]), install(&folder, &[ARMADA])));
         });
-        let (stood, done) = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("a pipe where the skill goes held the read");
-        assert_eq!(stood, SkillsStand::Older);
-        assert_eq!(done.unwrap(), ["olo-screens"]);
-        assert!(std::fs::symlink_metadata(piped.join("olo-agent-armada/SKILL.md")).unwrap().file_type().is_fifo());
+        let (stood, done) = rx.recv_timeout(PIPE_HANG_GUARD).expect("waiting for the skills check and install on a pipe without a writer");
+        assert_eq!(stood, SkillsStand::Own);
+        assert!(done.unwrap().is_empty());
+        assert_eq!(std::io::read_to_string(reader).unwrap(), "for the reader");
+
+        // Installing the missing skill beside the pipe can wait for disk sync.
+        assert_eq!(stand(&piped, &skills), SkillsStand::Older);
+        assert_eq!(install(&piped, &skills).unwrap(), ["olo-screens"]);
+        assert!(std::fs::symlink_metadata(path).unwrap().file_type().is_fifo());
 
         // (A skills folder that is a link of the person's: written where it leads.)
         std::fs::create_dir_all(root.join("dotfiles/skills")).unwrap();

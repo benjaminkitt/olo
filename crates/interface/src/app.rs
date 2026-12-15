@@ -32,6 +32,9 @@ struct Shared {
     windows: AtomicUsize,
     /// Stays running with no windows (a service, Deskbar).
     resident: AtomicBool,
+    /// `close_all_and_quit` asked every window to close, and the program
+    /// was resident before it: one refused, so it stays so.
+    was_resident: AtomicBool,
     quitting: AtomicBool,
     /// Every window's looper, to end with the program.
     loopers: Mutex<Vec<LooperHandle>>,
@@ -75,6 +78,13 @@ pub fn displays() -> Vec<Bounds<Pixels>> {
 /// what a layer surface is put on by (`LayerShellOptions::output`).
 pub fn display_names() -> Vec<Option<String>> {
     crate::display::display().display_names()
+}
+
+/// Every display's name and the number this program gave it as it
+/// arrived, in [`displays`]' order. A display unplugged and plugged back
+/// in under the same name comes with a new number (0 where none is kept).
+pub fn display_arrivals() -> Vec<(Option<String>, u64)> {
+    crate::display::display().display_arrivals()
 }
 
 /// The modifiers the compositor takes dmabufs of format `fourcc` with
@@ -133,6 +143,22 @@ pub(crate) fn window_closed() {
     }
 }
 
+/// A window said no to closing (`View::close_requested`): a program
+/// resident before `close_all_and_quit` stays so. (A window that asks
+/// first and closes itself after counts as a no: a program whose windows
+/// do that quits by a handler of its own, `olo_kit::on_quit_requested`,
+/// and a debug build says so when one doesn't.)
+pub(crate) fn close_refused() {
+    if let Some(shared) = shared()
+        && shared.was_resident.swap(false, Ordering::AcqRel)
+    {
+        shared.resident.store(true, Ordering::Release);
+        if cfg!(debug_assertions) {
+            tracing::warn!("{}: a window refused to close when asked to quit, so the app runs on; an app whose windows ask first quits by its own handler (olo_kit::on_quit_requested)", shared.app_id);
+        }
+    }
+}
+
 /// How many windows the program has open.
 pub fn window_count() -> usize {
     shared().map(|s| s.windows.load(Ordering::Acquire)).unwrap_or(0)
@@ -166,31 +192,30 @@ pub fn all_windows(f: impl Fn(&mut WindowCx) + Send + Sync + 'static) {
 /// offscreen is no window of the program's here: nobody sees it.
 /// For a worker or a service's thread, never a looper: it blocks.
 pub fn ask_windows<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> Vec<T> {
+    ask_windows_with(wait, move |cx, reply| {
+        if let Some(answer) = f(cx) {
+            let _ = reply.send(answer);
+        }
+    })
+}
+
+/// Like [`ask_windows`], but a window can send its answer after a
+/// pending draw. A window that closes drops its sender.
+pub fn ask_windows_with<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx, std::sync::mpsc::Sender<T>) + Send + Sync + 'static) -> Vec<T> {
     let Some(shared) = shared() else { return Vec::new() };
     debug_assert!(!Looper::on_looper_thread(), "a looper must not wait on the others");
     let f = std::sync::Arc::new(f);
-    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<T>>>();
+    let (tx, rx) = std::sync::mpsc::channel();
     let loopers: Vec<LooperHandle> = shared.loopers.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|l| !l.is_gone()).cloned().collect();
-    let mut asked = 0;
     for looper in loopers {
         let (f, tx) = (f.clone(), tx.clone());
-        if looper.post(move |looper| {
-            let mut found = Vec::new();
-            crate::window::each(looper, true, |cx| found.extend(f(cx)));
-            let _ = tx.send(Some(found));
-        }) {
-            asked += 1;
-        }
+        looper.post(move |looper| crate::window::each(looper, true, |cx| f(cx, tx.clone())));
     }
     drop(tx);
     let deadline = std::time::Instant::now() + wait;
     let mut all = Vec::new();
-    for _ in 0..asked {
-        match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-            Ok(Some(found)) => all.extend(found),
-            Ok(None) => {}
-            Err(_) => break,
-        }
+    while let Ok(answer) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+        all.push(answer);
     }
     all
 }
@@ -203,14 +228,41 @@ pub fn wait_for_display_input(guard: std::time::Duration) -> bool {
 
 /// Confirm that a window's latest commit has reached the compositor before a test captures it.
 pub fn wait_for_window_picture(id: WindowId, guard: std::time::Duration) -> bool {
-    wait_for_display(Some(id), guard)
+    let deadline = std::time::Instant::now() + guard;
+    picture_after_flush(move |cx| cx.window_id() == id, guard).is_some_and(|picture| wait_for_display(Some(picture), deadline.saturating_duration_since(std::time::Instant::now())))
 }
 
-fn wait_for_display(picture: Option<WindowId>, guard: std::time::Duration) -> bool {
+/// The layout lint knows the window by the surface app_server gave it.
+/// Check that it still owns that surface after drawing.
+pub fn wait_for_surface_picture(surface: u32, window_guard: std::time::Duration, display_guard: std::time::Duration) -> bool {
+    picture_after_flush(move |cx| cx.surface_id() == Some(surface), window_guard).is_some_and(|picture| wait_for_display(Some(picture), display_guard))
+}
+
+fn picture_after_flush(matches: impl Fn(&WindowCx) -> bool + Copy + Send + Sync + 'static, guard: std::time::Duration) -> Option<(WindowId, u64)> {
+    ask_windows_with(guard, move |cx, reply| {
+        if matches(cx) {
+            cx.flush_then(move |cx| {
+                if !matches(cx) || cx.commit_is_held() {
+                    return;
+                }
+                // A flush can leave work for the next frame. Only a settled
+                // window can confirm that an input changed nothing.
+                let core = &cx.core;
+                if !core.needs_commit && core.dirty_views.is_empty() && core.paint_queue.is_empty() && core.at_frame.is_empty() {
+                    let _ = reply.send((cx.window_id(), core.answered));
+                }
+            });
+        }
+    })
+    .into_iter()
+    .next()
+}
+
+fn wait_for_display(picture: Option<(WindowId, u64)>, guard: std::time::Duration) -> bool {
     debug_assert!(!Looper::on_looper_thread());
     let (reply, answer) = std::sync::mpsc::channel();
     crate::display::display().post(move |on| {
-        if picture.is_some_and(|id| !on.stage(id).is_some_and(|stage| stage.picture_ready())) {
+        if picture.is_some_and(|(id, answered)| !on.stage(id).is_some_and(|stage| stage.picture_ready(answered))) {
             return;
         }
         if let Some(client) = on.client.wayland() {
@@ -259,6 +311,26 @@ pub fn is_resident() -> bool {
 pub fn stay_resident() {
     if let Some(shared) = shared() {
         shared.resident.store(true, Ordering::Release);
+    }
+}
+
+/// Quits once no window is left, resident or not, and asks every window
+/// it shows to close as its close box does (`View::close_requested`): an
+/// application told to quit from outside (Deskbar's Quit) that has
+/// nothing of its own to say first. A window that stays open (unsaved
+/// work, the person said no) keeps the program running, resident again
+/// if it was: the person chose to keep it, so closing that window later
+/// doesn't end a program that runs on with none. From any thread.
+pub fn close_all_and_quit() {
+    let Some(shared) = shared() else { return };
+    let was = shared.resident.swap(false, Ordering::AcqRel);
+    shared.was_resident.fetch_or(was, Ordering::AcqRel);
+    if shared.windows.load(Ordering::Acquire) == 0 {
+        quit();
+        return;
+    }
+    for looper in shared.loopers.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        looper.post(|looper| crate::window::each(looper, true, |cx| cx.request_close()));
     }
 }
 
@@ -501,8 +573,15 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
 fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
     crate::display::runs_an_app();
     let mut looper = Looper::new("app");
-    let state =
-        Shared { app_id: app_id.to_owned(), main: looper.handle(), windows: AtomicUsize::new(0), resident: AtomicBool::new(false), quitting: AtomicBool::new(false), loopers: Mutex::new(Vec::new()) };
+    let state = Shared {
+        app_id: app_id.to_owned(),
+        main: looper.handle(),
+        windows: AtomicUsize::new(0),
+        resident: AtomicBool::new(false),
+        was_resident: AtomicBool::new(false),
+        quitting: AtomicBool::new(false),
+        loopers: Mutex::new(Vec::new()),
+    };
     if SHARED.set(state).is_err() {
         panic!("a program runs once");
     }
@@ -546,6 +625,12 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         }
     }
     display.set_events(None);
+    // The program's looper has ended (its windows couldn't have refused
+    // to close: then it kept running): what is listed for it is withdrawn
+    // before any wait to linger for the clipboard.
+    for f in LOOPER_EXITED.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        f();
+    }
     // The windows go while the display thread still turns (a window's
     // going is finished by a task of its, and sent as it next flushes),
     // then it stops, and is waited for: a program that carries on with
@@ -571,6 +656,7 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         if let Some(hook) = hook {
             hook();
         }
+        TEST_LINGERING.store(true, Ordering::Release);
         display.wait_until_ended(None);
     } else {
         display.wait_until_ended(Some(std::time::Duration::from_secs(2)));
@@ -587,6 +673,44 @@ static BEFORE_LINGERING: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(No
 /// (`run` returns only once that's gone).
 pub fn before_lingering(f: impl FnOnce() + Send + 'static) {
     *BEFORE_LINGERING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+}
+
+/// What to do as soon as the program's looper has ended, whether it
+/// lingers for the clipboard after or not (an app's roster announcement
+/// goes then, so it is not listed while nothing answers it).
+static LOOPER_EXITED: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
+
+/// Has `f` run when the program's looper exits (not when a window
+/// refused to close: then it still runs).
+pub fn on_looper_exit(f: impl FnOnce() + Send + 'static) {
+    LOOPER_EXITED.lock().unwrap_or_else(|e| e.into_inner()).push(Box::new(f));
+}
+
+/// For the kit's tests only: a headless app runs on as if it held the
+/// clipboard after its looper exited (`stop_or_linger`), so the wait
+/// before `run` returns can be tested.
+#[doc(hidden)]
+pub fn linger_for_tests() {
+    TEST_LINGER.store(true, Ordering::Release);
+}
+
+/// For the kit's tests only: ends a test's lingering run.
+#[doc(hidden)]
+pub fn end_linger_for_tests() {
+    display().post(|on| on.stop());
+}
+
+/// For the kit's tests only: whether a test's forced linger has begun.
+#[doc(hidden)]
+pub fn lingering_for_tests() -> bool {
+    TEST_LINGERING.load(Ordering::Acquire)
+}
+
+static TEST_LINGER: AtomicBool = AtomicBool::new(false);
+static TEST_LINGERING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn test_linger() -> bool {
+    TEST_LINGER.load(Ordering::Acquire)
 }
 
 /// The size a window is given when nothing says.

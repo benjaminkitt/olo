@@ -801,9 +801,8 @@ mod tests {
 
     #[test]
     fn twoway_incomplete_skipped_unconfirmed_or_absent_pull_prevents_baseline_advance() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-sync-twoway-chk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("sync-twoway-chk-");
+        let dir = scratch.path().to_owned();
         std::fs::write(dir.join("present.txt"), b"hello").unwrap();
 
         let mut remote_idx = Index::default();
@@ -842,7 +841,5 @@ mod tests {
         // 4. Confirmed pull with present matching file succeeds cleanly.
         let confirmed_ok = Report { sender_confirmed: true, ..Report::default() };
         assert!(collect_pull_incomplete_errors(&confirmed_ok, &["present.txt".into()], &dir, &remote_idx).is_empty());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

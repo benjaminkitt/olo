@@ -371,7 +371,7 @@ fn a_presence_channel_over_ssh_is_the_bridges_person() {
     let mut app = bridge.stdin.take().unwrap();
     app.write_all(hello("sam", "sam@example.com", "Sam", None).as_bytes()).unwrap();
     let zoe = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: "zoe@example.com".into(), display_name: "Zoe".into(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
-    let claimed = Presenting { wire: olo_armada_proto::WIRE_LEVEL, user: Some(zoe), via: Some(PresenceVia::Local), replaces: Some(9), draws: Vec::new(), scoped_pty: true };
+    let claimed = Presenting { quick: 1, ports: Default::default(), wire: olo_armada_proto::WIRE_LEVEL, user: Some(zoe), via: Some(PresenceVia::Local), replaces: Some(9), draws: Vec::new(), scoped_pty: true };
     writeln!(app, "{}", serde_json::to_string(&claimed).unwrap()).unwrap();
     let (mut held, _) = daemon.accept().unwrap();
     held.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -379,6 +379,7 @@ fn a_presence_channel_over_ssh_is_the_bridges_person() {
     let mut first = String::new();
     from_bridge.read_line(&mut first).unwrap();
     let said: Presenting = serde_json::from_str(first.strip_prefix("PRESENT ").expect("a presence header")).unwrap();
+    assert_eq!(said.quick, 1);
     let user = said.user.expect("who is present");
     assert_eq!((user.handle.as_str(), user.display_name.as_str(), said.via, said.replaces, said.scoped_pty), ("sam", "Sam", Some(PresenceVia::Ssh), Some(9), true), "{first}");
 
@@ -456,17 +457,7 @@ fn a_jobs_log_crosses_both_bridges_whole() {
     let (port, pin, token) = (ready["port"].as_u64().unwrap() as u16, ready["cert_sha384"].as_str().unwrap().to_owned(), ready["token"].as_str().unwrap().to_owned());
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let by_quic = rt.block_on(async {
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Pinned(pin)))
-            .with_no_client_auth();
-        tls.alpn_protocols = vec![olo_armada_proto::QUIC_ALPN.to_vec()];
-        let crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).unwrap();
-        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-        endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
-        let conn = endpoint.connect(([127, 0, 0, 1], port).into(), "olo-armadad").unwrap().await.expect("the QUIC handshake");
+        let (_endpoint, conn) = connected(port, pin).await;
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         send.write_all(format!("AUTH {token} {JOB_LOG_HEADER}\n{}\n", serde_json::to_string(&ask).unwrap()).as_bytes()).await.unwrap();
         let _ = send.finish();
@@ -477,4 +468,177 @@ fn a_jobs_log_crosses_both_bridges_whole() {
     let _ = quic.wait();
     assert_eq!(by_quic, ANSWER, "over QUIC: {:?}", String::from_utf8_lossy(&by_quic));
     assert_eq!(served.join().unwrap(), [asked.clone(), asked], "the daemon wasn't asked as its socket is");
+}
+
+async fn connected(port: u16, pin: String) -> (quinn::Endpoint, quinn::Connection) {
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(olo_pqc::tls::strict_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Pinned(pin)))
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![olo_armada_proto::QUIC_ALPN.to_vec()];
+    let crypto = quinn::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), olo_pqc::tls::quic_initial_suite()).unwrap();
+    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
+    let conn = endpoint.connect(([127, 0, 0, 1], port).into(), "olo-armadad").unwrap().await.expect("the QUIC handshake");
+    (endpoint, conn)
+}
+
+#[test]
+fn port_forward_bytes_and_identity_cross_both_bridges() {
+    use olo_armada_proto::ports::{Open, READY, VERSION};
+    use std::io::Read;
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let dir = test_dir::TestDir::within("ports", 107 - "/d.sock".len());
+    let sock = dir.join("d.sock");
+    let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let open = Open {
+        version: VERSION,
+        ticket: "app".into(),
+        id: "demo".into(),
+        revision: 2,
+        user: olo_armada_proto::UserIdentity { handle: "ana".into(), email: String::new(), display_name: "Ana".into(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } },
+    };
+    const REQUEST: &[u8] = b"\0\xfeGET /\nAuthorization: demo\r\n\r\n";
+    const RESPONSE: &[u8] = b"Set-Cookie: demo=1\r\n\r\n\0\xff";
+    let served = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut conn, _) = daemon.accept().unwrap();
+            conn.set_read_timeout(Some(HANG_GUARD)).unwrap();
+            let mut reader = BufReader::new(&conn);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let opened: Open = serde_json::from_str(line.strip_prefix("PORT ").unwrap()).unwrap();
+            assert_eq!((opened.user.handle.as_str(), opened.revision, opened.version), ("sam", 2, VERSION));
+            (&conn).write_all(READY).unwrap();
+            let mut bytes = vec![];
+            reader.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, REQUEST);
+            conn.write_all(RESPONSE).unwrap();
+        }
+    });
+    let bridge = |mode| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+            .args(["bridge", mode, "--sock"])
+            .arg(&sock)
+            .env("HOME", &*dir)
+            .env("OLO_ARMADA_STATE_DIR", &*dir)
+            .env("OLO_ARMADA_SOCK", &sock)
+            .env("XDG_RUNTIME_DIR", &*dir)
+            .env("OLO_ARMADA_QUIC_BIND", "127.0.0.1:0")
+            .env_remove("OLO_ARMADA_KEY_FP")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.as_mut().unwrap().write_all(hello("sam", "sam@example.org", "Sam", None).as_bytes()).unwrap();
+        child
+    };
+    let json = serde_json::to_string(&open).unwrap();
+    let mut ssh = bridge("port");
+    let mut input = ssh.stdin.take().unwrap();
+    writeln!(input, "{json}").unwrap();
+    input.write_all(REQUEST).unwrap();
+    drop(input);
+    let reply = ssh.wait_with_output().unwrap();
+    assert!(reply.status.success());
+    assert_eq!(reply.stdout, [READY, RESPONSE].concat());
+    let mut quic = bridge("quic");
+    let mut line = String::new();
+    BufReader::new(quic.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let (_endpoint, conn) = connected(hello["port"].as_u64().unwrap() as u16, hello["cert_sha384"].as_str().unwrap().to_owned()).await;
+        let token = hello["token"].as_str().unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send.write_all(format!("AUTH {token} PORT\n{json}\n").as_bytes()).await.unwrap();
+        send.write_all(REQUEST).await.unwrap();
+        send.finish().unwrap();
+        let bytes = tokio::time::timeout(HANG_GUARD, recv.read_to_end(4096)).await.unwrap().unwrap();
+        assert_eq!(bytes, [READY, RESPONSE].concat());
+    });
+    drop(quic.stdin.take());
+    let _ = quic.wait();
+    served.join().unwrap();
+}
+
+/// The bridge forwards only a version it understands. Its authenticated
+/// person replaces the app's claim on both the channel and the answer.
+#[test]
+fn quick_answers_cross_the_quic_bridge_as_its_person() {
+    use olo_armada_proto::{CallerContext, Request, RpcEnvelope, presence::Presenting, quick};
+    let dir = test_dir::TestDir::within("quick", 107 - "/d.sock".len());
+    let sock = dir.join("d.sock");
+    let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let mut bridge = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+        .args(["bridge", "quic", "--sock"])
+        .arg(&sock)
+        .env("HOME", &*dir)
+        .env("OLO_ARMADA_STATE_DIR", &*dir)
+        .env("OLO_ARMADA_SOCK", &sock)
+        .env("XDG_RUNTIME_DIR", &*dir)
+        .env("OLO_ARMADA_QUIC_BIND", "127.0.0.1:0")
+        .env_remove("OLO_ARMADA_KEY_FP")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    bridge.stdin.as_mut().unwrap().write_all(hello("sam", "sam@example.org", "Sam", None).as_bytes()).unwrap();
+    let mut line = String::new();
+    BufReader::new(bridge.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let served = std::thread::spawn(move || {
+        for version in [Some(1), Some(0), Some(0), None] {
+            let (mut conn, _) = daemon.accept().unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
+            let mut line = String::new();
+            BufReader::new(&conn).read_line(&mut line).unwrap();
+            if let Some(version) = version {
+                let header: Presenting = serde_json::from_str(line.strip_prefix("PRESENT ").unwrap()).unwrap();
+                assert_eq!(header.quick, version);
+                assert_eq!(header.user.unwrap().handle, "sam");
+                writeln!(conn, "{{\"push\":\"present\",\"data\":{{\"conn\":4}}}}").unwrap();
+            } else {
+                let rpc: RpcEnvelope = serde_json::from_str(&line).unwrap();
+                assert_eq!(rpc.caller.user.unwrap().handle, "sam");
+                assert!(matches!(rpc.request, Request::AnswerCurrent(quick::Answer { number: 8, .. })));
+                writeln!(conn, "{}", serde_json::to_string(&olo_armada_proto::RpcReply::ok(rpc.id, olo_armada_proto::ResponseData::CurrentAnswer(quick::Status::Pending))).unwrap()).unwrap();
+            }
+        }
+    });
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let (_endpoint, conn) = connected(hello["port"].as_u64().unwrap() as u16, hello["cert_sha384"].as_str().unwrap().to_owned()).await;
+        let token = hello["token"].as_str().unwrap();
+        let user = olo_armada_proto::UserIdentity { handle: "ana".into(), email: String::new(), display_name: "Ana".into(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        for quick in [1, 0, 2] {
+            let line = serde_json::to_string(&Presenting { quick, user: Some(user.clone()), scoped_pty: true, ..Default::default() }).unwrap();
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            send.write_all(format!("AUTH {token} PRESENT\n{line}\n").as_bytes()).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(75), recv.read_to_end(4096)).await.unwrap().unwrap();
+            assert!(matches!(serde_json::from_slice(&reply), Ok(olo_armada_proto::ServerPush::Present { conn: 4 })));
+            drop(send);
+        }
+        let request = Request::AnswerCurrent(quick::Answer {
+            version: quick::VERSION,
+            conn: 4,
+            ticket: [0; 32],
+            visit: 1,
+            view_seq: 2,
+            token: "offer".into(),
+            number: 8,
+            choice: quick::Choice::Pick { option: [1; 32] },
+        });
+        let line = RpcEnvelope { id: 7, caller: CallerContext { user: Some(user), ..Default::default() }, request }.line().unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send.write_all(format!("AUTH {token} RPC\n{line}\n").as_bytes()).await.unwrap();
+        send.finish().unwrap();
+        let bytes = tokio::time::timeout(Duration::from_secs(75), recv.read_to_end(4096)).await.unwrap().unwrap();
+        assert!(matches!(serde_json::from_slice::<olo_armada_proto::RpcReply>(&bytes).unwrap().data, Some(olo_armada_proto::ResponseData::CurrentAnswer(quick::Status::Pending))));
+    });
+    drop(bridge.stdin.take());
+    let _ = bridge.wait();
+    served.join().unwrap();
 }

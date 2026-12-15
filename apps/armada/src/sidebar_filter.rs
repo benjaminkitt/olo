@@ -941,8 +941,8 @@ pub(crate) fn filter_row(
     div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0().child(field_wrap).child(btn).into_element()
 }
 
-/// Compact one-line footer strip shown directly under the sidebar tree when stopped rows
-/// are hidden: `"{n} stopped, hidden"` on the left, small `"Show"` button on the right.
+/// The footer under the agent list. Keep both boxes as tall as Dismiss Item.
+/// At 1.25× the top of a small button rounds half a pixel away when centred.
 pub(crate) fn stopped_hidden_strip(hidden_stopped: usize, on_show: impl Fn(&ClickEvent, &mut WindowCx) + 'static) -> Element {
     let text = olo_kit::words::count(hidden_stopped as u64, "1 stopped, hidden", "{n} stopped, hidden");
     div()
@@ -957,9 +957,9 @@ pub(crate) fn stopped_hidden_strip(hidden_stopped: usize, on_show: impl Fn(&Clic
                 .flex_1()
                 .min_w_0()
                 .pl(px(m::WINDOW_INSET - m::SPACING))
-                .child(olo_kit::widgets::StringView::new(text).small(true).dim(true).cut(true).height(olo_kit::widgets::SMALL_BUTTON_HEIGHT)),
+                .child(olo_kit::widgets::StringView::new(text).small(true).dim(true).cut(true).beside(style::PLAIN_SIZE).height(m::CONTROL_HEIGHT)),
         )
-        .child(olo_kit::widgets::Button::new("Show").small().beside(style::SMALL_SIZE).id("sidebar-show-stopped").on_click(on_show))
+        .child(olo_kit::widgets::Button::new("Show").min_width(0.0).id("sidebar-show-stopped").on_click(on_show))
         .into_element()
 }
 

@@ -19,6 +19,10 @@
 //! (`net.ipv4.tcp_congestion_control`; what it was before is kept, for
 //! `--remove`). Where the kernel's own "bbr" is BBRv3 already (a kernel
 //! built with Google's patches), that one is chosen and no module is
+//! built. Where the kernel comes with a BBRv3 module of its own, named as
+//! Olo's (`tcp_bbr3`, "bbr3": CachyOS's zen kernel, whose TCP has
+//! Google's patches, so Olo's module doesn't even build there: an ASUS
+//! PX13, 2026-12-12), that one is chosen, which loads it, and none is
 //! built. Where it can't (no headers, Secure Boot refusing an unsigned
 //! module, a kernel whose TCP has changed under the module) it says why
 //! and ends failed, which Olo Doctor shows; connections go on with the
@@ -92,6 +96,15 @@ enum Done {
     BuiltAndLoaded,
     /// The kernel's own "bbr" is BBRv3: chosen, no module.
     Kernels,
+    /// The kernel comes with a "bbr3" of its own: chosen, no module
+    /// built.
+    KernelsModule,
+}
+
+/// Whether kernel `release` comes with a BBRv3 module of its own, among
+/// its own TCP's modules (Olo's goes in `extra/olo`).
+fn kernels_module(places: &Places, release: &str) -> bool {
+    places.ships(release, "kernel/net/ipv4", MODULE.name)
 }
 
 /// BBRv3 as what new connections get, in the kernel `release`: the
@@ -102,6 +115,11 @@ fn ensure(places: &Places, release: &str, kernel: &mut dyn Kernel, kernels: Opti
     if kernels.is_some_and(|v| v >= 3) {
         choose(places, KERNELS)?;
         return Ok(Done::Kernels);
+    }
+    if kernels_module(places, release) {
+        // (Choosing it has the kernel load its module: modprobe.)
+        choose(places, NAME)?;
+        return Ok(Done::KernelsModule);
     }
     let loaded = places.loaded(&MODULE).is_dir();
     let had = olo_kmod::built(places, &MODULE, release);
@@ -188,6 +206,7 @@ fn main() -> ExitCode {
                 Ok(Done::Loaded) => format!("the module loaded for {release}"),
                 Ok(Done::BuiltAndLoaded) => format!("the module built for {release} and loaded"),
                 Ok(Done::Kernels) => "this kernel's own bbr is BBRv3; chosen".to_owned(),
+                Ok(Done::KernelsModule) => format!("{release} comes with its own bbr3 module; chosen"),
                 Err(e) => {
                     eprintln!("olo-bbr3: TCP goes on with {}: {e}", default(&places).unwrap_or_else(|| "its congestion control".into()));
                     return ExitCode::FAILURE;
@@ -229,31 +248,28 @@ mod tests {
     use std::path::Path;
 
     /// A computer in a folder, removed when the test is over.
-    struct Tree(Places);
+    struct Tree {
+        places: Places,
+        _dir: tempfile::TempDir,
+    }
 
     impl Tree {
         fn new(name: &str) -> Tree {
-            let root = PathBuf::from(format!("/var/tmp/olo-bbr3-test-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
+            let dir = crate::test_dir::new(&format!("olo-bbr3-{name}-"));
+            let root = dir.path().to_owned();
             let net = root.join("proc/sys/net/ipv4");
             std::fs::create_dir_all(&net).unwrap();
             std::fs::write(net.join("tcp_congestion_control"), "cubic\n").unwrap();
             std::fs::write(net.join("tcp_available_congestion_control"), "reno cubic\n").unwrap();
-            Tree(Places { root })
+            Tree { places: Places { root }, _dir: dir }
         }
 
         /// A kernel installed, with its headers.
         fn headers(&self, release: &str) {
-            let dir = self.0.headers(release);
+            let dir = self.places.headers(release);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("Makefile"), "").unwrap();
-            std::fs::write(self.0.kernels().join(release).join("vmlinuz"), "").unwrap();
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.root);
+            std::fs::write(self.places.kernels().join(release).join("vmlinuz"), "").unwrap();
         }
     }
 
@@ -269,7 +285,7 @@ mod tests {
 
     impl Fake {
         fn new(tree: &Tree) -> Fake {
-            Fake { places: tree.0.clone(), built: 0, loaded: 0, refuses: 0, in_use: false }
+            Fake { places: tree.places.clone(), built: 0, loaded: 0, refuses: 0, in_use: false }
         }
     }
 
@@ -313,7 +329,7 @@ mod tests {
     #[test]
     fn built_once_a_kernel_loaded_and_chosen_at_each_start() {
         let tree = Tree::new("built-once");
-        let places = &tree.0;
+        let places = &tree.places;
         tree.headers(K);
         let mut kernel = Fake::new(&tree);
         assert_eq!(ensure(places, K, &mut kernel, None), Ok(Done::BuiltAndLoaded));
@@ -358,7 +374,7 @@ mod tests {
     fn built_for_the_kernel_an_update_brings_at_its_first_start() {
         const NEXT: &str = "7.3.3-300.fc45.x86_64";
         let tree = Tree::new("update");
-        let places = &tree.0;
+        let places = &tree.places;
         tree.headers(K);
         let mut kernel = Fake::new(&tree);
         assert_eq!(ensure(places, K, &mut kernel, None), Ok(Done::BuiltAndLoaded));
@@ -405,7 +421,7 @@ mod tests {
     #[test]
     fn built_again_for_a_new_source_or_a_changed_kernel() {
         let tree = Tree::new("built-again");
-        let places = &tree.0;
+        let places = &tree.places;
         tree.headers(K);
         let mut kernel = Fake::new(&tree);
         std::fs::create_dir_all(places.module(&MODULE, K).parent().unwrap()).unwrap();
@@ -432,12 +448,37 @@ mod tests {
         assert_eq!(default(places).as_deref(), Some("cubic"));
     }
 
+    /// A kernel that comes with a "bbr3" module of its own (the PX13's
+    /// zen kernel, 2026-12-12, whose patched TCP Olo's module doesn't
+    /// build against) has it chosen, with nothing built or loaded by
+    /// hand, headers or not. Only the module's own file counts, as is
+    /// or compressed: a file whose name merely starts with it doesn't.
+    #[test]
+    fn the_kernels_own_bbr3_module_is_chosen() {
+        let tree = Tree::new("kernels-module");
+        let places = &tree.places;
+        let mut kernel = Fake::new(&tree);
+        let ipv4 = places.kernels().join(K).join("kernel/net/ipv4");
+        std::fs::create_dir_all(&ipv4).unwrap();
+        std::fs::write(ipv4.join("tcp_bbr.ko.zst"), "").unwrap();
+        // (A file only named like one is no module: a backup, a signature.)
+        std::fs::write(ipv4.join("tcp_bbr3.ko.orig"), "").unwrap();
+        std::fs::write(ipv4.join("tcp_bbr3.ko.zst.sig"), "").unwrap();
+        assert!(!kernels_module(places, K));
+        std::fs::write(ipv4.join("tcp_bbr3.ko.zst"), "").unwrap();
+        tree.headers(K);
+        assert_eq!(ensure(places, K, &mut kernel, None), Ok(Done::KernelsModule));
+        assert_eq!((kernel.built, kernel.loaded, default(places).as_deref()), (0, 0, Some("bbr3")));
+        say(places, &Ok(Done::KernelsModule));
+        assert_eq!(read(&places.said(&MODULE)).as_deref(), Some("bbr3\n"));
+    }
+
     /// A kernel whose own "bbr" is BBRv3 has that chosen, and nothing
     /// built; one whose "bbr" is BBRv1 gets Olo's.
     #[test]
     fn the_kernels_own_bbrv3_is_chosen() {
         let tree = Tree::new("kernels");
-        let places = &tree.0;
+        let places = &tree.places;
         let mut kernel = Fake::new(&tree);
         assert_eq!(ensure(places, K, &mut kernel, Some(3)), Ok(Done::Kernels));
         assert_eq!((kernel.built, kernel.loaded, default(places).as_deref()), (0, 0, Some("bbr")));
@@ -453,7 +494,7 @@ mod tests {
     #[test]
     fn what_it_cant_do_is_said() {
         let tree = Tree::new("cant");
-        let places = &tree.0;
+        let places = &tree.places;
         let mut kernel = Fake::new(&tree);
         let e = ensure(places, K, &mut kernel, None).unwrap_err();
         assert_eq!(e, format!("this kernel's headers aren't installed (the kernel-devel package for {K})"));
@@ -488,15 +529,15 @@ mod tests {
         let release = release();
         let real = Places::here().headers(&release);
         assert!(real.join("Makefile").is_file(), "kernel-devel for {release} isn't installed");
-        std::fs::create_dir_all(tree.0.kernels().join(&release)).unwrap();
-        std::os::unix::fs::symlink(std::fs::canonicalize(&real).unwrap(), tree.0.headers(&release)).unwrap();
-        olo_kmod::build(&tree.0, &MODULE, &release, &mut Running).unwrap();
-        let module = std::fs::read(tree.0.module(&MODULE, &release)).unwrap();
+        std::fs::create_dir_all(tree.places.kernels().join(&release)).unwrap();
+        std::os::unix::fs::symlink(std::fs::canonicalize(&real).unwrap(), tree.places.headers(&release)).unwrap();
+        olo_kmod::build(&tree.places, &MODULE, &release, &mut Running).unwrap();
+        let module = std::fs::read(tree.places.module(&MODULE, &release)).unwrap();
         let has = |what: &str| module.windows(what.len()).any(|w| w == what.as_bytes());
         assert!(has(&format!("vermagic={release} ")) && has("bbr3") && has("version=3"));
         // (Not the self-checking build: no probe on every packet sent.)
         assert!(!has("__tcp_transmit_skb"));
-        assert!(olo_kmod::built(&tree.0, &MODULE, &release));
+        assert!(olo_kmod::built(&tree.places, &MODULE, &release));
     }
 
     /// The real build for another kernel than the running one: the one
@@ -512,11 +553,15 @@ mod tests {
         let (release, headers) = next.split_once('=').expect("RELEASE=HEADERS");
         assert_ne!(release, olo_kmod::release(), "another kernel than the running one");
         let tree = Tree::new("next-build");
-        std::fs::create_dir_all(tree.0.kernels().join(release)).unwrap();
-        std::os::unix::fs::symlink(std::fs::canonicalize(headers).unwrap(), tree.0.headers(release)).unwrap();
-        olo_kmod::build(&tree.0, &MODULE, release, &mut Running).unwrap();
-        let module = std::fs::read(tree.0.module(&MODULE, release)).unwrap();
+        std::fs::create_dir_all(tree.places.kernels().join(release)).unwrap();
+        std::os::unix::fs::symlink(std::fs::canonicalize(headers).unwrap(), tree.places.headers(release)).unwrap();
+        olo_kmod::build(&tree.places, &MODULE, release, &mut Running).unwrap();
+        let module = std::fs::read(tree.places.module(&MODULE, release)).unwrap();
         let has = |what: &str| module.windows(what.len()).any(|w| w == what.as_bytes());
         assert!(has(&format!("vermagic={release} ")) && has("bbr3") && has("version=3"));
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;

@@ -40,6 +40,8 @@ pub const CODEX_HOOKS_REVIEW_DIALOG: &str = "codex_hooks_review";
 pub const CODEX_COMMAND_CENTER_DIALOG: &str = "codex_command_center";
 /// Codex offers to update the shared CLI. A person can skip it with Escape.
 pub const CODEX_UPDATE_OFFER_DIALOG: &str = "codex_update_offer";
+/// Codex can update or restart the background server shared by all projects.
+pub const CODEX_DAEMON_MENU_DIALOG: &str = "codex_daemon_menu";
 /// The question's `dialog` when Armada leaves Codex's rate-limit menu for a person.
 pub const CODEX_RATE_LIMIT_SWITCH_DIALOG: &str = "codex_rate_limit_switch";
 /// The `dialog` of [`AgentState::QuotaExhausted`] while Claude Code's menu at its account's
@@ -214,7 +216,7 @@ impl AgentState {
         !matches!(self, Self::Stopped | Self::Exited { .. } | Self::Done)
     }
 
-    /// True when an approval, question, slow-response menu, or auth prompt needs attention.
+    /// True when an approval, question, slow-response menu, auth prompt, quota stop, content filter stop, or resume mismatch needs attention.
     pub fn needs_attention(&self) -> bool {
         matches!(
             self,
@@ -224,6 +226,7 @@ impl AgentState {
                 | Self::SlowResponseMenu { .. }
                 | Self::AuthExpired { .. }
                 | Self::QuotaExhausted { .. }
+                | Self::ContentFiltered { .. }
                 | Self::ResumeMismatch { .. }
         )
     }
@@ -336,6 +339,8 @@ pub enum AgentScreenState {
 /// Full live snapshot of one agent node for `oa list --json` and the desktop UI sidebar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_hold: Option<crate::AccountHold>,
     pub agent_id: String,
     pub handle: String,
     pub tree_id: String,

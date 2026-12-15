@@ -6,7 +6,7 @@
 //!   (every account's together, or one account's: its `account` option,
 //!   which Preferences ▸ Deskbar lists), and the newest of them, each its
 //!   time and who wrote what; its tip, a card of them all. A click opens
-//!   Mail on the newest (`olo-mail --show KEY`).
+//!   Mail on the newest (IMAP includes the account revision in `--show`).
 //!
 //! Read from what's kept on this computer (nothing asked of a server: the
 //! app and its service keep it in step): an entry now, and one wherever
@@ -49,7 +49,7 @@ pub fn serve() -> std::process::ExitCode {
         let now = crate::now();
         let (kept, snoozed) = mail_of(demo, store.load(&crate::accounts()), || store.snoozed(), now);
         let book = Book::new(kept, &snoozed, now);
-        let h24 = olo_kit::settings::current().is_some_and(|s| s.clock.twenty_four_hour);
+        let h24 = olo_kit::when::twenty_four_hour();
         (asked.iter().map(|r| (r.widget, timeline(r, &book, &snoozed, now, h24))).collect(), Some(AGAIN))
     })
 }
@@ -131,6 +131,7 @@ fn unread(book: &Book, account: Option<&str>, count: usize, now: i64, h24: bool)
     let named: Vec<olo_mail::Account> = book.accounts.iter().map(|m| m.account.clone()).collect();
     let detail = account.and_then(|a| book.account(a)).map(|i| crate::account_named(&named, &book.accounts[i].account)).unwrap_or_default();
     let first = &book.threads[threads[0]];
+    let source = &book.accounts[first.account];
     let open = first.letters.iter().rev().map(|&l| &book.letters[l]).find(|l| l.unread()).map_or_else(|| first.key.clone(), |l| l.key.clone());
     // (How many in bold, "unread" after it, as Calendar's "Thu 19" leads
     // its line: Opus's look.)
@@ -143,7 +144,7 @@ fn unread(book: &Book, account: Option<&str>, count: usize, now: i64, h24: bool)
         body: Some(Body::Lines { lines }),
         tip: olo_kit::tr!("Mail: {}: {}.", title, said.join("; ")),
         plain: true,
-        open: vec!["--show".to_owned(), open],
+        open: crate::service::target(&source.account.id(), source.reach.as_deref(), &open).map(|target| vec!["--show".into(), target]).unwrap_or_default(),
     }
 }
 
@@ -198,7 +199,7 @@ mod tests {
         // person's, what's kept.
         let (kept, _) = mail_of(true, Vec::new(), Vec::new, now);
         assert!(kept.is_empty(), "the empty demo tells of nothing");
-        let empty = olo_mail::demo::accounts().into_iter().map(|account| olo_mail::store::Kept { account, folders: Vec::new() }).collect::<Vec<_>>();
+        let empty = olo_mail::demo::accounts().into_iter().map(|account| olo_mail::store::Kept { account, folders: Vec::new(), reach: None }).collect::<Vec<_>>();
         let (kept, snoozes) = mail_of(true, empty.clone(), Vec::new, now);
         assert!(kept.iter().all(|k| !k.folders.is_empty()) && snoozes.len() == 1);
         assert_eq!(mail_of(false, empty.clone(), Vec::new, now).0, empty);

@@ -131,6 +131,8 @@ impl Recents {
 struct Shared {
     /// Applications, preference panels and settings.
     fixed: Arc<Vec<Item>>,
+    /// The language Olo's names in `fixed` are in.
+    fixed_in: &'static str,
     recents: Arc<Mutex<Recents>>,
     /// The model ranking what's typed, and what it knows of the choices.
     ranker: Arc<Mutex<model::Ranker>>,
@@ -181,10 +183,17 @@ impl Hub {
             return;
         }
         self.opening = true;
+        // (Olo's names in another language since the applications were
+        // listed: listed again.)
+        let relist = self.shared.fixed_in != olo_kit::words::current().code;
         // Learn which window is in front before taking the keyboard from it.
         let proxy = olo_kit::proxy();
         let _ = std::thread::Builder::new().name("palette-context".into()).spawn(move || {
+            if relist {
+                proxy.send(sources::found_fixed());
+            }
             let (front, items) = sources::context();
+            let front = front.map(Arc::new);
             proxy.send(Found::Context { front: front.clone(), items });
             if let Some(f) = front {
                 proxy.send(Found::Menus(sources::menus(&f)));
@@ -273,7 +282,7 @@ impl Hub {
             }
             Err(m) => m,
         };
-        let message = match message.downcast::<window_menu::Facts>() {
+        let message = match message.downcast::<window_menu::Learned>() {
             Ok(facts) => {
                 if let Some(old) = self.window_menu.take() {
                     old.close();
@@ -304,8 +313,9 @@ impl Hub {
         };
         let Ok(found) = message.downcast::<Found>() else { return };
         match *found {
-            Found::Fixed(items) => {
+            Found::Fixed(items, language) => {
                 self.shared.fixed = Arc::new(items);
+                self.shared.fixed_in = language;
                 if let Some(w) = self.showing() {
                     w.messenger().send(Msg::Fixed(self.shared.fixed.clone()));
                 }
@@ -362,6 +372,7 @@ struct Palette {
     menus: Vec<Item>,
     files: Vec<Item>,
     passwords: Vec<Item>,
+    password_version: Option<u64>,
     /// Calendar's events for what's typed.
     events: Vec<Item>,
     /// Go to the path in the clipboard, if it holds one that's there
@@ -374,7 +385,7 @@ struct Palette {
     /// Each result's features, as the model ranked it (None: not its,
     /// a sum, a path typed, a web search): what a choice is learnt from.
     features: Vec<Option<[f32; model::F]>>,
-    front: Option<WindowInfo>,
+    front: Option<Arc<WindowInfo>>,
     recents: Arc<Mutex<Recents>>,
     ranker: Arc<Mutex<model::Ranker>>,
     /// An answer showing (/ask).
@@ -461,7 +472,7 @@ fn snapped_centred(scale: f32, center: Point<Pixels>, w: f32, h: f32) -> Bounds<
 }
 
 impl Palette {
-    fn new(shared: Shared, front: Option<WindowInfo>, context: Vec<Item>, cx: &mut Cx<Self>) -> Palette {
+    fn new(shared: Shared, front: Option<Arc<WindowInfo>>, context: Vec<Item>, cx: &mut Cx<Self>) -> Palette {
         let query = text_field(cx, |f| f.name("Search").font_size(QUERY_SIZE).hint(Scope::All.hint()));
         query.focus(cx);
         cx.subscribe(&query, |p: &mut Palette, e: &TextFieldEvent, cx| match e {
@@ -499,6 +510,7 @@ impl Palette {
             menus: Vec::new(),
             files: Vec::new(),
             passwords: Vec::new(),
+            password_version: None,
             events: Vec::new(),
             copied: None,
             read_copied: false,
@@ -509,6 +521,7 @@ impl Palette {
             answer: None,
             geo: Geo::default(),
         };
+        sources::label_windows(&mut p.context, &p.fixed);
         p.refresh();
         p
     }
@@ -597,15 +610,15 @@ impl Palette {
             let typed = query.trim().to_lowercase();
             let front_app = self.front.as_ref().map(|f| f.app_id.clone()).unwrap_or_default();
             let now = model::Now::new(Recents::now(), &typed, &front_app);
-            let open: std::collections::HashSet<&str> = self.context.iter().chain(self.fixed.iter()).filter(|i| i.kind == Kind::Window).map(|i| i.subtitle.as_str()).collect();
+            let open = sources::open_apps(self.context.iter().chain(self.fixed.iter()));
             let ranker = self.ranker.lock().unwrap_or_else(|e| e.into_inner());
             let ranker = &*ranker;
             let mut rows: Vec<[f32; model::F]> = Vec::new();
+            // Fork: `with_standing` calls `by_model` again, so the closure
+            // stays `mut` even though upstream's own call sites no longer
+            // need it.
             let mut by_model = |found: &[(&Item, i32)]| -> Vec<i32> {
-                rows = found
-                    .iter()
-                    .map(|(item, s)| ranker.features(item, *s, words.len(), item.kind == Kind::Window || (item.kind == Kind::Application && open.contains(item.title.as_str())), &now))
-                    .collect();
+                rows = found.iter().map(|(item, s)| ranker.features(item, *s, words.len(), open(item), &now)).collect();
                 ranker.scores(&rows).iter().map(|v| (v * 100.0).round() as i32).collect()
             };
             let found = match self.scope {
@@ -638,6 +651,16 @@ impl Palette {
         }
     }
 
+    fn search_passwords(&mut self) {
+        self.passwords.clear();
+        self.password_version = self.shared.workers.search.current();
+        if let Some(version) = self.password_version
+            && !self.query_text.is_empty()
+        {
+            let _ = self.shared.workers.passwords.send((self.asked, version, self.query_text.clone()));
+        }
+    }
+
     fn query_changed(&mut self, cx: &mut Cx<Self>) {
         let text = self.query.read(cx).text().to_owned();
         if text == self.query_text {
@@ -652,7 +675,7 @@ impl Palette {
         if fork::searches_files(self.scope) {
             let _ = self.shared.workers.files.send((self.asked, rank::words(&self.query_text)));
         }
-        let _ = self.shared.workers.passwords.send((self.asked, self.query_text.clone()));
+        self.search_passwords();
         let _ = self.shared.workers.events.send((self.asked, self.query_text.clone()));
         // A path written whole: looked for on a worker, offered if it's
         // there.
@@ -717,7 +740,7 @@ impl Palette {
 
     fn choose(&mut self, index: usize, cx: &mut Cx<Self>) {
         let Some(item) = self.results.get(index).cloned() else { return };
-        if !item.enabled {
+        if !item.enabled || (item.kind == Kind::Password && self.password_version != self.shared.workers.search.current()) {
             return;
         }
         if let Some(k) = item.action.key() {
@@ -1104,10 +1127,18 @@ impl View for Palette {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
-            Msg::Fixed(items) => self.fixed = items,
+            Msg::Fixed(items) => {
+                self.fixed = items;
+                sources::label_windows(&mut self.context, &self.fixed);
+            }
             Msg::Found(Found::Menus(items)) => self.menus = items,
             Msg::Found(Found::Files(n, items)) if n == self.asked => self.files = items,
-            Msg::Found(Found::Passwords(n, items)) if n == self.asked => self.passwords = items,
+            Msg::Found(Found::Passwords(n, version, items)) if n == self.asked && self.password_version == Some(version) && self.shared.workers.search.current() == Some(version) => {
+                self.passwords = items
+            }
+            Msg::Found(Found::PasswordManagerChanged) if self.password_version != self.shared.workers.search.current() => {
+                self.search_passwords();
+            }
             Msg::Found(Found::Events(n, items)) if n == self.asked => self.events = items,
             Msg::Found(_) => return,
             Msg::Asked(asked) => return self.asked(asked, cx),
@@ -1344,18 +1375,19 @@ fn main() {
     let shortcuts = args.iter().any(|a| a == "--shortcuts");
     let ask = window_menu::Ask::parse(&args);
     olo_kit::run(APP_ID, move |app| {
-        olo_kit::stay_resident();
+        olo_kit::background_app();
         instance::listen(APP_ID, olo_kit::proxy());
         let proxy = olo_kit::proxy();
         let _ = std::thread::Builder::new().name("palette-fixed".into()).spawn(move || {
-            proxy.send(Found::Fixed(sources::fixed()));
+            proxy.send(sources::found_fixed());
             // Applications installed or removed: listed again at once.
-            if let Some(w) = olo_kit::watch::watch(olo_xdg::desktop_entry::app_dirs(), move |_| proxy.send(Found::Fixed(sources::fixed()))) {
+            if let Some(w) = olo_kit::watch::watch(olo_xdg::desktop_entry::app_dirs(), move |_| proxy.send(sources::found_fixed())) {
                 std::mem::forget(w);
             }
         });
         let shared = Shared {
             fixed: Arc::default(),
+            fixed_in: "",
             recents: Arc::new(Mutex::new(Recents::load())),
             ranker: Arc::new(Mutex::new(model::Ranker::load())),
             tuning: Arc::default(),
@@ -1402,7 +1434,7 @@ mod tests {
         let terminal = Item::new(Kind::Application, "Terminal", Action::Spawn(vec!["olo-terminal".into()]));
         let gimp = Item::new(Kind::Application, "GNU Image Manipulation Program", Action::Launch("gimp-3.0 %U".into(), Default::default()));
         let setting = Item::new(Kind::Setting, "Pinch to zoom", Action::Spawn(vec!["olo-preferences".into()]));
-        let window = Item::new(Kind::Window, "Google Chrome", Action::Shortcut("1".into()));
+        let window = Item::new(Kind::Window, "Google Chrome", Action::Shortcut("1".into(), None));
         for olo in [&terminal, &setting, &window] {
             assert!(Scope::Olo.has(olo) && !Scope::Apps.has(olo), "{} is Olo's", olo.title);
         }

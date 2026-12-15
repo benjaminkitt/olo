@@ -102,12 +102,8 @@ fn bytes(n: u64) -> String {
 
 /// When, as the person reads it ("6 Nov 2026, 14:23").
 fn when(t: SystemTime) -> String {
-    let secs = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
-    // SAFETY: localtime_r fills `tm` from `secs`.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&secs, &mut tm) };
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    format!("{} {} {}, {:02}:{:02}", tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize], tm.tm_year + 1900, tm.tm_hour, tm.tm_min)
+    let secs = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    olo_kit::when::full(secs, olo_kit::when::twenty_four_hour())
 }
 
 /// What a recording is, and its picture `PICTURE` big at `scale` (exact
@@ -547,19 +543,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_dates_recordings_include_the_year_and_minutes() {
+        crate::test_language::in_language("ja", || {
+            let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_794_614_400 + 15 * 3600 + 21 * 60);
+            olo_kit::clock::set_twenty_four_hour(false);
+            assert_eq!(when(at), "2026年11月14日 午後3:21");
+        });
+    }
+
+    #[test]
     fn lists_screen_recordings_newest_first() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-library-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-library-test-");
+        let dir = folder.path();
         for (name, age) in [("Screen Recording a.mp4", 30), ("Screen Recording b (edited).mp4", 10), ("Screen Recording c.gif", 20), ("holiday.mp4", 5), ("Screen Recording d.txt", 1)] {
             let p = dir.join(name);
             std::fs::write(&p, b"x").unwrap();
             let t = SystemTime::now() - std::time::Duration::from_secs(age);
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
         }
-        let names: Vec<String> = list(&dir).into_iter().map(|r| r.name).collect();
+        let names: Vec<String> = list(dir).into_iter().map(|r| r.name).collect();
         assert_eq!(names, ["Screen Recording b (edited).mp4", "Screen Recording c.gif", "Screen Recording a.mp4"]);
         assert_eq!(length(61.4), "1:01");
         assert_eq!(bytes(3 << 20), "3.0 MB");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

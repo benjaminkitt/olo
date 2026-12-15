@@ -70,7 +70,7 @@ pub struct ScreenInfo {
 pub fn screens() -> Vec<ScreenInfo> {
     use olo_protocol::{Client, Reply, Request};
     let Ok(Reply::Outputs { mut outputs }) = Client::connect().and_then(|mut c| c.request(&Request::Outputs)) else { return Vec::new() };
-    outputs.retain(|o| o.mirror_of.is_none());
+    outputs.retain(|o| o.in_desktop());
     outputs.sort_by_key(|o| o.position);
     let names: Vec<String> = outputs.iter().map(|o| o.display_name()).collect();
     outputs
@@ -397,7 +397,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     olo_kit::run(APP_ID, move |app| {
-        olo_kit::stay_resident();
+        olo_kit::background_app();
         // (`--stop` comes this way, in a test's session too.)
         let proxy = olo_kit::proxy();
         instance::listen(APP_ID, proxy.clone());

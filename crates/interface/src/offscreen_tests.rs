@@ -61,7 +61,7 @@ fn a_view_drawn_offscreen_is_no_window_of_the_programs_to_whoever_asks() {
             let id = cx.window_id();
             (id == host_id || id == drawing).then(|| {
                 cx.refresh();
-                cx.flush_now();
+                assert!(cx.flush_now());
                 id
             })
         });

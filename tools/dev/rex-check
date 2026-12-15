@@ -14,6 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--repeat", type=int, default=1)
 parser.add_argument("--jobs", type=int, default=1)
 parser.add_argument("--remote-only", action="store_true")
+parser.add_argument("--strict", action="store_true", help="fail if a missing prerequisite skips any test")
 args = parser.parse_args()
 if args.repeat < 1 or args.jobs < 1:
     parser.error("--repeat and --jobs must be positive")
@@ -35,7 +36,7 @@ for line in build.stdout.splitlines():
         suites.append((unit["target"]["name"], unit["executable"]))
 if not suites:
     sys.exit("Cargo produced no Rex test executables")
-failed = False
+counts = {"ok": 0, "FAILED": 0, "SKIP": 0}
 with tempfile.TemporaryDirectory(prefix="rex-check-", dir=env.get("OLO_REX_TEST_DIR", "/var/tmp")) as directory:
     base = Path(directory)
     for folder in ("home", "run", "state", "rex"):
@@ -52,18 +53,36 @@ with tempfile.TemporaryDirectory(prefix="rex-check-", dir=env.get("OLO_REX_TEST_
         except OSError:
             shutil.copy2(binary, target)
         pinned.append((suite, str(target)))
-    cases = [(suite, binary, line.removesuffix(": test")) for suite, binary in pinned
-             for line in subprocess.check_output([binary, "--list"], env=env, text=True).splitlines() if line.endswith(": test")]
+
+    def names(binary, *flags):
+        listing = subprocess.check_output([binary, "--list", *flags], env=env, text=True)
+        return [line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")]
+
+    # Only the remote suite runs ignored tests here. It supplies its own
+    # hosts. Other suites have cases that need a real machine.
+    cases = []
+    for suite, binary in pinned:
+        ignored = set(names(binary, "--ignored")) if suite != "remote" else set()
+        for name in names(binary):
+            if name in ignored or name == "fake_screen_session" or name.startswith("ssh_bench_"):
+                continue
+            cases.append((suite, binary, name))
+    if not cases:
+        sys.exit("rex-check: no tests selected")
 
     def run_case(case):
         suite, binary, name = case
         label = f"{suite}/{name}" + (f" [{run}/{args.repeat}]" if args.repeat > 1 else "")
+        command = [binary, "--exact", name, "--nocapture"]
+        if suite == "remote":
+            command.append("--include-ignored")
         try:
-            result = subprocess.run([binary, "--exact", name, "--nocapture"], cwd=root, env=env,
+            result = subprocess.run(command, cwd=root, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=200)
         except subprocess.TimeoutExpired:
-            return False, f"FAILED {label}: exceeded 200 seconds"
-        lines = result.stdout.splitlines()
+            return "FAILED", f"{label} exceeded 200 seconds"
+        # On one thread libtest prints the test name before the first line.
+        lines = [line.removeprefix(f"test {name} ... ") for line in result.stdout.splitlines()]
         if result.returncode:
             # The nested runner can fail in Rust, bubblewrap, or a fixture
             # service. Prefer the first specific failure over its outer status.
@@ -74,16 +93,25 @@ with tempfile.TemporaryDirectory(prefix="rex-check-", dir=env.get("OLO_REX_TEST_
                     if " panicked at " in line:
                         failures = [line, *lines[i+1:i+2]]
                         break
-            return False, f"FAILED {label} — " + " ".join(failures or [f"exited {result.returncode}"])[:600]
-        skipped = next((s for s in lines if s.startswith(("SKIP ", "skipping "))), None)
+            return "FAILED", f"{label} " + " ".join(failures or [f"exited {result.returncode}"])[:600]
+        if not any(line.startswith("test result: ok. 1 passed;") for line in lines):
+            summary = next((line for line in lines if line.startswith("test result:")), "no test result")
+            return "FAILED", f"{label} ({summary})"
+        # The helper discovery unit test expects a missing helper. Only
+        # the screen transport suite skips a case for that diagnostic.
+        markers = ("SKIP ", "skipping ", "not tried:")
+        if suite == "screen_transport":
+            markers += ("SKIP:",)
+        skipped = next((s for s in lines if s.startswith(markers)), None)
         if skipped:
-            return True, f"SKIP {label} — {skipped.partition(': ')[2] or skipped}"
+            return "SKIP", f"{label} ({skipped.partition(': ')[2] or skipped})"
         measurements = " | ".join(s.removeprefix("MEASURE ") for s in lines if s.startswith("MEASURE "))
-        return True, f"ok {label}" + (f" — {measurements}" if measurements else "")
+        return "ok", label + (f" ({measurements})" if measurements else "")
 
     with ThreadPoolExecutor(max_workers=args.jobs) as workers:
         for run in range(1, args.repeat + 1):
-            for passed, message in workers.map(run_case, cases):
-                print(message, flush=True)
-                failed |= not passed
-sys.exit(1 if failed else 0)
+            for outcome, message in workers.map(run_case, cases):
+                print(outcome, message, flush=True)
+                counts[outcome] += 1
+print(f"rex-check: {counts['ok']} passed, {counts['FAILED']} failed, {counts['SKIP']} skipped")
+sys.exit(1 if counts["FAILED"] or (args.strict and counts["SKIP"]) else 0)

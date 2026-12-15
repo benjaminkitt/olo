@@ -2589,8 +2589,8 @@ mod tests {
 
     #[test]
     fn sweep_staging_never_touches_remote_dot_olo_part_files_or_follows_symlinks() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-files-sock-sweep-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("files-sock-sweep-");
+        let dir = scratch.path().to_owned();
         let staging = dir.join(CACHE_STAGING_DIR);
         let v = CacheVersion { size: 12, mtime: 100, mtime_ns: 0, ctime: 100, ctime_ns: 0, dev: 1, ino: 1 };
         let published = cache_entry_path_in(&dir, "id1", "dev-box", "/home/dev/.olo-part-notes", v, None);
@@ -2608,13 +2608,12 @@ mod tests {
         assert!(published.exists(), "published remote file named .olo-part-notes must never be deleted");
         assert!(outside.exists(), "symlink target outside cache must never be deleted");
         assert!(std::fs::symlink_metadata(staging.join("part-link")).is_ok(), "symlinks in staging must not be followed");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn prune_cache_versions_enforces_size_and_entry_bounds_and_protects_fresh_oversized() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-files-sock-prune-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("files-sock-prune-");
+        let dir = scratch.path().to_owned();
         for i in 0..5u64 {
             let v = CacheVersion { size: 1024, mtime: 1000 + i as i64, mtime_ns: 0, ctime: 1000, ctime_ns: 0, dev: 1, ino: i + 1 };
             let p = cache_entry_path_in(&dir, "id1", "dev-box", "/home/dev/big.bin", v, None);
@@ -2644,8 +2643,6 @@ mod tests {
         assert!(try_touch_cached_file(&p_big, 8192));
         assert!(!try_touch_cached_file(&p_big, 4096));
         assert!(!try_touch_cached_file(&dir.join("missing"), 10));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -2662,9 +2659,8 @@ mod tests {
             }
         }
 
-        let dir = PathBuf::from(format!("/var/tmp/olo-files-sock-stream-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("files-sock-stream-");
+        let dir = scratch.path().to_owned();
 
         // 1. Empty file / `--max 0`: 0 bytes + Ok(None) succeeds cleanly.
         let p_empty = dir.join("part-empty");
@@ -2684,15 +2680,12 @@ mod tests {
         let mut src_short = MockChunks(std::collections::VecDeque::from([Ok(vec![b'a'; 80])]));
         let err = stream_into_cache_part(&p_short, 100, Duration::from_secs(2), &mut src_short).await.unwrap_err();
         assert!(err.contains("ended early"), "{err}");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn download_stage_0700_atomic_noreplace_and_cancel_vs_commit() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-files-sock-dl-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("files-sock-dl-");
+        let dir = scratch.path().to_owned();
 
         // 1. Private staging directory is strictly 0700.
         let stage = create_private_stage_dir(&dir, ".olo-rx-").unwrap();
@@ -2767,8 +2760,6 @@ mod tests {
         let res_ro = publish_staged_download(&stage_ro, &stage_ro, &dir.join("ro-dst"), Some(0o755), &cs_ro);
         assert!(matches!(res_ro, Err(TransferError::Cancelled)));
         assert!(!stage_ro.exists(), "0555 stage subdir must be cleaned up on cancel");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

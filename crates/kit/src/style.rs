@@ -129,7 +129,7 @@ pub fn secondary_text(p: &Palette) -> Hsla {
 /// panel on a dark one, where a darker rim round a dark well vanished
 /// (Astra: "unchecked checkboxes almost disappear").
 pub fn well_rim(p: &Palette, darker: f32) -> Hsla {
-    if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.panel_background, p.panel_text, 0.42)) } else { shade(p, p.panel_background, darker) }
+    c(p.well_rim(darker))
 }
 
 /// A key for what a drawing shows (`Element::paint_key`): everything
@@ -303,21 +303,19 @@ pub fn sunken(g: &mut Painter, b: Bounds<Pixels>, palette: &Palette, focused: bo
 /// keyboard's colour on a field that has it, the error's on one whose
 /// words are wrong ([`crate::widgets::TextControl::error`]).
 pub fn sunken_ringed(g: &mut Painter, b: Bounds<Pixels>, palette: &Palette, ring: Option<Hsla>) {
-    let bg = palette.panel_background;
+    well(g, b, palette.sunken_well(), ring);
+}
+
+pub(crate) fn well(g: &mut Painter, b: Bounds<Pixels>, colors: olo_theme::Well, ring: Option<Hsla>) {
     let d = snap(g, b);
     let w = hairline(g);
-    let far = if palette.mode == olo_theme::ThemeMode::Dark { c(palette.shine) } else { tint(bg, WELL_FAR) };
-    bevel_on_pixels(g, d, w, tint(bg, 1.147), far);
+    bevel_on_pixels(g, d, w, c(colors.outer.0), c(colors.outer.1));
     let inner = Bounds::from_corners(point(d.origin.x + w, d.origin.y + w), point(d.right() - w, d.bottom() - w));
     match ring {
         Some(ring) => frame_on_pixels(g, inner, w, ring),
-        None => bevel_on_pixels(g, inner, w, tint(bg, 1.55), tint(bg, 1.06)),
+        None => bevel_on_pixels(g, inner, w, c(colors.inner.0), c(colors.inner.1)),
     }
 }
-
-/// How dark a light look's well is along its bottom and right, against
-/// the panel (`sunken`): #c9d0da on Classic's #dbe3ee.
-const WELL_FAR: f32 = 1.08;
 
 /// A raised panel edge (light top and left, dark bottom and right).
 pub fn raised(g: &mut Painter, b: Bounds<Pixels>, palette: &Palette) {
@@ -1373,6 +1371,21 @@ pub fn soft_shadow(g: &mut Painter, r: Bounds<Pixels>, palette: &Palette) {
     }
 }
 
+/// The height of a list row of two lines: a name, and a smaller line
+/// under it (an IMAP account over its server, a screen over whose it is).
+pub const TWO_LINE_ROW: f32 = 2.0 * crate::metrics::LIST_ROW - 4.0;
+
+/// How far each line of a [`TWO_LINE_ROW`] cell is drawn toward the
+/// other from the middle of its half, so the two read as one item.
+const TWO_LINE_PULL: f32 = 2.0;
+
+/// The vertical centres of the two lines of a [`TWO_LINE_ROW`] cell, for
+/// [`label_fit`]: the first line, then the second.
+pub fn two_line_centres(cell: Bounds<Pixels>) -> (Pixels, Pixels) {
+    let half = cell.size.height / 2.0;
+    (cell.top() + half / 2.0 + px(TWO_LINE_PULL), cell.top() + half * 1.5 - px(TWO_LINE_PULL))
+}
+
 /// [`label`] cut short with "…" to fit `max_width` ([`fit`]).
 #[allow(clippy::too_many_arguments)]
 pub fn label_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: impl Into<SharedString>, font_size: f32, font: Font, color: Hsla, max_width: Pixels) -> Bounds<Pixels> {
@@ -1813,6 +1826,15 @@ pub fn thousands(n: usize) -> String {
     out
 }
 
+/// A reading rounded to one decimal place in the current language.
+pub fn decimal(v: f64) -> String {
+    let value = format!("{v:.1}");
+    match crate::words::current().code {
+        "de" | "es" | "fr" | "it" | "nl" | "pt-BR" | "ru" => value.replace('.', ","),
+        _ => value,
+    }
+}
+
 /// A rubber-band selection rectangle (Tracker, desktop, any list): a
 /// one-pixel navigation-blue frame over a faint tint of the same colour.
 pub fn selection_band(g: &mut Painter, r: Bounds<Pixels>, palette: &Palette) {
@@ -1832,6 +1854,10 @@ pub fn selection_band(g: &mut Painter, r: Bounds<Pixels>, palette: &Palette) {
 pub fn turned(g: &Painter, period: f64) -> f32 {
     (g.moment().as_secs_f64() / period).fract() as f32
 }
+
+/// The side of the box a small [`spinner`] turns in, beside a line of
+/// text (a dialog's "Signing in…"): its radius is half of it.
+pub const SPINNER_SIZE: f32 = 16.0;
 
 /// A busy spinner round `center`,
 /// `radius` points: an arc three points wide that turns and breathes.
@@ -2338,6 +2364,16 @@ pub fn paint_swatch(g: &mut Painter, b: Bounds<Pixels>, color: Hsla, p: &Palette
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decimals_follow_the_language_of_the_window() {
+        crate::test_language::in_language("de", || {
+            assert_eq!(decimal(2.0), "2,0");
+            assert_eq!(decimal(11.48), "11,5");
+            crate::words::set("ja");
+            assert_eq!(decimal(2.0), "2.0");
+            assert_eq!(decimal(11.48), "11.5");
+        });
+    }
 
     /// Keys down a menu's column stand in one column whatever the key:
     /// the modifiers' right edge as far from the column's right before a
@@ -2577,7 +2613,8 @@ mod tests {
     #[test]
     fn a_names_cut_never_parts_a_letter_from_its_marks() {
         use unicode_segmentation::UnicodeSegmentation as _;
-        for name in ["Re\u{301}sume\u{301} de\u{301}finitif du projet.pdf", "परियोजना की अंतिम रिपोर्ट.pdf", "\u{1F44D}\u{1F3FD}\u{1F44D}\u{1F3FD}\u{1F44D}\u{1F3FD} notes.txt"] {
+        for name in ["Re\u{301}sume\u{301} de\u{301}finitif du projet.pdf", "परियोजना की अंतिम रिपोर्ट.pdf", "\u{1F44D}\u{1F3FD}\u{1F44D}\u{1F3FD}\u{1F44D}\u{1F3FD} notes.txt"]
+        {
             let bounds: Vec<usize> = name.grapheme_indices(true).map(|(at, _)| at).chain([name.len()]).collect();
             for most in 2..name.chars().count() {
                 let cut = fit_name_overflow_chars(name, |s| s.chars().count() <= most);

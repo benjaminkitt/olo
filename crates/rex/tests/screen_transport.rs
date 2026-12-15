@@ -5,10 +5,8 @@
 //!   stand-in `olo-session` compositor) ends the helper's child process on the
 //!   host within 1 second (waited on via Linux `pidfd_open` + `poll`, zero
 //!   sleeps and never `pgrep -f`);
-//! - plain-stream (terminal) round-trip latency with and without a full-rate
-//!   `stream NAME` running beside it on the same `QuicLink` (10 samples each,
-//!   both directly on loopback and over a bandwidth-shaped UDP relay that
-//!   exercises QUIC stream priority `-1` vs `0`).
+//! - plain terminal echoes between pieces of an unacknowledged screen frame
+//!   on the same QUIC connection, on loopback and through a rate-limited relay.
 
 use std::fs;
 use std::io::{BufRead as _, BufReader as StdBufReader, Write as _};
@@ -18,10 +16,10 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use olo_rex_client::quic::{QuicLink, TestTempDir, announced, find_test_helper, hex, make_test_quic_cert, new_token};
+use olo_rex_client::quic::{QuicLink, announced, find_test_helper, hex, make_test_quic_cert, new_token};
 use olo_rex_link::screen_wire::{
     ClientMsg, FollowEvent, MAX_JSON_LINE, MSG_FRAME, PROTO, ServerMsg, decode_server_msg, encode_client_msg, max_server_payload_for, read_follow_event, validate_quic_screen_args,
 };
@@ -32,14 +30,14 @@ fn find_helper() -> Option<PathBuf> {
     find_test_helper(&std::env::current_exe().unwrap())
 }
 
-struct ScratchDir(TestTempDir);
+#[path = "../../../tools/dev/test_dir.rs"]
+pub mod test_dir;
+
+struct ScratchDir(tempfile::TempDir);
 
 impl ScratchDir {
     fn new(tag: &str) -> Self {
-        // Exclusive `mkdtemp(3)` under `/var/tmp` with a short prefix so
-        // AF_UNIX socket paths stay well under Linux's 108-byte `sun_path` limit
-        // and concurrent runs can never collide (Test Finding 11).
-        let dir = TestTempDir::new(&format!("olo-st-{tag}"));
+        let dir = test_dir::with_limit(&format!("st-{tag}-"), 107 - "/run/olo-screens/qa.sock".len());
         for sub in ["home", "run/olo-screens", "state", "home/.config", "desktop"] {
             fs::create_dir_all(dir.path().join(sub)).unwrap();
         }
@@ -393,13 +391,10 @@ async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(r: &mut R) -> std
     Ok(line)
 }
 
-/// Transparent UDP forwarder owned by a single cancellable task (no detached
-/// child tasks, Test Finding 10) that counts client→server packets and
-/// optionally enforces a byte-rate cap (`bytes_per_sec`) with a bounded
-/// tail-drop queue.
+/// Forward UDP traffic in both directions, optionally pacing each
+/// direction with a bounded queue that drops packets when full.
 struct UdpRelay {
     listen: SocketAddr,
-    s2c_bytes: Arc<AtomicU64>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -409,11 +404,10 @@ impl UdpRelay {
         let listen = client_sock.local_addr().unwrap();
         let up_sock = Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
         up_sock.connect(upstream).await.unwrap();
-        let s2c_bytes = Arc::new(AtomicU64::new(0));
         let peer: Arc<tokio::sync::Mutex<Option<SocketAddr>>> = Arc::new(tokio::sync::Mutex::new(None));
 
         let (cs1, us1, peer1) = (client_sock.clone(), up_sock.clone(), peer.clone());
-        let (cs2, us2, down_bytes, peer2) = (client_sock, up_sock, s2c_bytes.clone(), peer);
+        let (cs2, us2, peer2) = (client_sock, up_sock, peer);
         let task = tokio::spawn(async move {
             let up = async move {
                 let mut buf = vec![0u8; 65536];
@@ -463,25 +457,21 @@ impl UdpRelay {
                             if next_send > now {
                                 tokio::time::sleep_until(next_send).await;
                             }
-                            if cs2.send_to(&pkt, dst).await.is_ok() {
-                                down_bytes.fetch_add(pkt.len() as u64, Ordering::Relaxed);
-                            }
+                            let _ = cs2.send_to(&pkt, dst).await;
                         }
                     };
                     tokio::join!(recv_loop, pacer);
                 } else {
                     while let Ok(n) = us2.recv(&mut buf).await {
-                        if let Some(dst) = *peer2.lock().await
-                            && cs2.send_to(&buf[..n], dst).await.is_ok()
-                        {
-                            down_bytes.fetch_add(n as u64, Ordering::Relaxed);
+                        if let Some(dst) = *peer2.lock().await {
+                            let _ = cs2.send_to(&buf[..n], dst).await;
                         }
                     }
                 }
             };
             tokio::join!(up, down);
         });
-        Self { listen, s2c_bytes, task: Some(task) }
+        Self { listen, task: Some(task) }
     }
 
     async fn stop(mut self) {
@@ -724,124 +714,58 @@ async fn quic_open_screen_times_out_when_bidi_stream_credits_exhausted() {
     srv.abort();
 }
 
-async fn time_plain_round_trips(plain: &mut std::pin::Pin<Box<dyn olo_rex_client::transport::AsyncReadWrite + Send>>, count: usize, spacing: Duration) -> Vec<Duration> {
-    let mut times = Vec::with_capacity(count);
-    for i in 0..count {
-        let msg = format!("ping-{i:02}\n");
-        let start = Instant::now();
-        plain.write_all(msg.as_bytes()).await.unwrap();
-        let mut back = vec![0u8; msg.len()];
-        tokio::time::timeout(Duration::from_secs(5), plain.read_exact(&mut back)).await.expect("plain echo timeout").unwrap();
-        assert_eq!(back, msg.as_bytes());
-        times.push(start.elapsed());
-        if !spacing.is_zero() {
-            tokio::time::sleep(spacing).await;
-        }
-    }
-    times
-}
-
-fn summarize_ms(samples: &[Duration]) -> (f64, f64, f64) {
-    let mut s = samples.to_vec();
-    s.sort();
-    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-    (ms(s[0]), ms(s[s.len() / 2]), ms(s[s.len() - 1]))
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn quic_plain_stream_not_held_up_by_full_rate_screen_stream() {
+    const HANG_GUARD: Duration = Duration::from_secs(75);
     let Some(bin) = find_helper() else { return };
-    let scratch = ScratchDir::new("latency");
-    // 480×270 changing screen (~200–250 KiB compressed delta per frame at 10 fps)
-    // saturates a 512 KiB/s shaped UDP relay while delivering multiple complete
-    // frames during the 10 probe round trips.
-    let mut fake = FakeScreen::start(scratch.path(), "qa", 480, 270);
-    let mut helper = QuicHelper::start(&bin, scratch.path()).await;
+    tokio::time::timeout(HANG_GUARD, echo_during_frames(&bin)).await.expect("the plain or screen stream stalled");
+}
 
-    // 1. Direct loopback link (unconstrained) + 2. Bandwidth-shaped UDP link
-    //    (512 KiB/s) so QUIC send-queue priority (-1 vs 0) actively arbitrates.
-    for (label, rate) in [("loopback", None), ("shaped-512KiB/s", Some(512.0 * 1024.0))] {
-        let relay = UdpRelay::start(helper.to, rate).await;
+async fn echo_during_frames(bin: &Path) {
+    let scratch = ScratchDir::new("echo");
+    let mut fake = FakeScreen::start(scratch.path(), "qa", 480, 270);
+    let mut helper = QuicHelper::start(bin, scratch.path()).await;
+
+    // Both relays must still carry QUIC close packets when the helper exits.
+    let relays = [UdpRelay::start(helper.to, None).await, UdpRelay::start(helper.to, Some(512.0 * 1024.0)).await];
+    for (label, relay) in ["loopback", "shaped-512KiB/s"].into_iter().zip(&relays) {
         let link = QuicLink::connect(relay.listen, &helper.print, helper.token).await.expect("quic connect");
         let mut plain = link.open(false).await.expect("plain stream");
-        // Warm up `cat` process spawn on the plain stream.
-        let _ = time_plain_round_trips(&mut plain, 1, Duration::ZERO).await;
-
-        let baseline = time_plain_round_trips(&mut plain, 10, Duration::from_millis(15)).await;
-
-        let screen = link.open_screen(&["stream".to_owned(), "qa".to_owned()]).await.expect("open_screen stream");
-        let (mut s_read, mut s_write) = tokio::io::split(screen);
-        let frames = Arc::new(AtomicUsize::new(0));
-        let bytes = Arc::new(AtomicU64::new(0));
-        let stop_drain = Arc::new(AtomicBool::new(false));
-        let (fr, by, st) = (frames.clone(), bytes.clone(), stop_drain.clone());
-        let drain = tokio::spawn(async move {
-            while !st.load(Ordering::Relaxed) {
-                match tokio::time::timeout(Duration::from_secs(3), read_server_msg_async(&mut s_read)).await {
-                    Ok(Ok(Some((ServerMsg::Frame { seq, .. }, wire_bytes)))) => {
-                        fr.fetch_add(1, Ordering::Relaxed);
-                        by.fetch_add(wire_bytes as u64, Ordering::Relaxed);
-                        let (tag, payload) = encode_client_msg(&ClientMsg::Ack { seq }).unwrap();
-                        let mut hdr = [0u8; 5];
-                        hdr[0] = tag;
-                        hdr[1..5].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-                        if s_write.write_all(&hdr).await.is_err() || s_write.write_all(&payload).await.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(Ok(Some(_))) => {}
-                    _ => break,
-                }
-            }
-        });
-
+        let mut screen = link.open_screen(&["stream".to_owned(), "qa".to_owned()]).await.expect("open_screen stream");
         fake.flood(20);
-        // Wait until the screen stream has delivered >= 2 frames so we measure
-        // strictly while it is streaming at full rate.
-        let ready_deadline = Instant::now() + Duration::from_secs(5);
-        while frames.load(Ordering::Relaxed) < 2 {
-            assert!(Instant::now() < ready_deadline, "{label}: screen stream did not deliver 2 frames in time");
-            tokio::time::sleep(Duration::from_millis(10)).await;
+
+        // Read a real frame in pieces. Each echo must get through before
+        // we read the next piece or acknowledge the frame. A slow machine
+        // can take longer to paint without shortening the test.
+        assert_eq!(screen.read_u8().await.unwrap(), MSG_FRAME, "{label}");
+        let len = screen.read_u32_le().await.unwrap();
+        assert!((64 * 1024..=max_server_payload_for(MSG_FRAME).unwrap()).contains(&len), "{label} frame has {len} bytes");
+        let mut payload = vec![0; len as usize];
+        for (i, piece) in payload.chunks_mut(32 * 1024).enumerate() {
+            screen.read_exact(piece).await.unwrap();
+            let ping = format!("ping-{i}\n");
+            plain.write_all(ping.as_bytes()).await.unwrap();
+            let mut reply = vec![0; ping.len()];
+            plain.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, ping.as_bytes(), "{label}");
         }
-        let frames_before = frames.load(Ordering::Relaxed);
-        let bytes_before = bytes.load(Ordering::Relaxed);
-        let wire_before = relay.s2c_bytes.load(Ordering::Relaxed);
+        let ServerMsg::Frame { seq, .. } = decode_server_msg(MSG_FRAME, &payload).unwrap() else { panic!("expected a frame on {label}") };
+        let (tag, ack) = encode_client_msg(&ClientMsg::Ack { seq }).unwrap();
+        screen.write_u8(tag).await.unwrap();
+        screen.write_u32_le(ack.len() as u32).await.unwrap();
+        screen.write_all(&ack).await.unwrap();
 
-        let under_load = time_plain_round_trips(&mut plain, 10, Duration::from_millis(30)).await;
-
-        let frames_during = frames.load(Ordering::Relaxed) - frames_before;
-        let bytes_during = bytes.load(Ordering::Relaxed) - bytes_before;
-        let wire_during = relay.s2c_bytes.load(Ordering::Relaxed) - wire_before;
+        let (next, _) = read_server_msg_async(&mut screen).await.unwrap().expect("next frame");
+        assert!(matches!(next, ServerMsg::Frame { seq: later, .. } if later > seq), "{label} screen did not advance");
         fake.stop_flood();
-        stop_drain.store(true, Ordering::Relaxed);
-        drain.abort();
-        let _ = drain.await;
-
-        let (b_min, b_med, b_max) = summarize_ms(&baseline);
-        let (l_min, l_med, l_max) = summarize_ms(&under_load);
-        eprintln!(
-            "MEASURE {label}: plain RTT baseline min/med/max = {b_min:.2}/{b_med:.2}/{b_max:.2} ms; \
-             beside full-rate screen stream ({frames_during} complete frames, {} KiB frame bytes, {} KiB UDP wire bytes during probes) min/med/max = {l_min:.2}/{l_med:.2}/{l_max:.2} ms",
-            bytes_during / 1024,
-            wire_during / 1024,
-        );
-
-        assert!(wire_during > 64 * 1024, "{label}: expected screen stream to push >64 KiB over UDP while timing plain RTT (got {wire_during} B)");
-        if rate.is_none() {
-            assert!(l_med < 25.0 && l_max < 100.0, "{label}: plain stream held up by screen stream (med {l_med:.2} ms, max {l_max:.2} ms)");
-        } else {
-            // Assert BOTH median AND worst individual tail echo (Test Finding 7).
-            assert!(l_med < 250.0 && l_max < 500.0, "{label}: plain stream RTT held up on shaped link (med {l_med:.2} ms, max {l_max:.2} ms)");
-        }
+        drop(screen);
         drop(plain);
         link.close_now();
-        drop(link);
-        // Brief flush so CONNECTION_CLOSE crosses the relay before we stop it.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        relay.stop().await;
     }
 
     drop(helper.input.take());
-    let status = tokio::time::timeout(Duration::from_secs(10), helper.child.wait()).await.unwrap().unwrap();
-    assert!(status.success());
+    assert!(helper.child.wait().await.unwrap().success());
+    for relay in relays {
+        relay.stop().await;
+    }
 }

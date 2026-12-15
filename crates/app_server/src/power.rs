@@ -60,16 +60,33 @@ pub mod keys {
     /// The notification centre key (a ThinkPad's F9): the notifications'
     /// history.
     pub const NOTIFICATION_CENTER: u32 = 444;
-    /// Mission Control (an Apple keyboard's F3): the overview.
+    /// Mission Control (an Apple keyboard's F3): the overview. A ThinkPad
+    /// T460s's F11, the key with a window grid on it, sends it too.
     pub const SCALE: u32 = 120;
-    /// Spotlight (an Apple keyboard's F4): the command palette.
+    /// Spotlight (an Apple keyboard's F4): the command palette. A ThinkPad
+    /// T460s's F10, the magnifier key, sends it too.
     pub const SEARCH: u32 = 217;
+    /// The settings key (a ThinkPad T460s's F9, the gear key):
+    /// Preferences.
+    pub const CONFIG: u32 = 171;
+    /// The file manager key (a ThinkPad T460s's F12): Tracker's home
+    /// folder.
+    pub const FILE: u32 = 144;
     /// A sleep key (logind's to act on but for Olo's inhibitor, held so
     /// the Do Not Disturb key of Apple's row (a Magic Keyboard's, a
     /// MacBook's own), which sends it, doesn't suspend the computer):
     /// asleep, as logind would.
     pub const SLEEP: u32 = 142;
+    /// The emoji key (an ASUS ProArt PX13's F8): the emoji picker.
+    pub const EMOJI_PICKER: u32 = 585;
 }
+
+/// The login screen's layer surfaces' namespace (apps/greeter's windows).
+pub(crate) const LOGIN_LAYER: &str = "login";
+/// The Palette's namespace (apps/palette), and the emoji picker's
+/// (apps/emoji-picker): each takes every key while it shows.
+pub(crate) const PALETTE_LAYER: &str = "palette";
+pub(crate) const EMOJI_PICKER_LAYER: &str = "emoji-picker";
 
 enum Job {
     /// Hold an inhibitor (also against the lid switch with `lid`), or
@@ -77,6 +94,12 @@ enum Job {
     Caffeinate {
         on: bool,
         lid: bool,
+    },
+    /// Hold or release logind's lid switch for a connected external display,
+    /// renewing it when logind has come back.
+    LidSwitch {
+        hold: bool,
+        renew: bool,
     },
     Brightness(Arc<Backlight>, u32),
     Monitor(Arc<olo_system::hid_monitor::HidMonitor>, f32),
@@ -100,12 +123,16 @@ struct DisplayLevel {
     control: Control,
 }
 
+/// Both the DRM scan and mapped outputs supply full names such as "DP-1".
+/// Virtual outputs and writeback buffers can stay connected after unplug.
+pub(crate) fn is_outside_connector(connector: &str) -> bool {
+    !is_internal(connector) && !matches!(connector.split('-').next(), Some("Virtual" | "Writeback"))
+}
+
 /// Whether a connector is the built-in panel.
 pub fn is_internal(connector: &str) -> bool {
-    // (A test's stand-in for the built-in panel: `OLO_INTERNAL_OUTPUT`,
-    // a headless screen's name.)
-    static STAND_IN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    if STAND_IN.get_or_init(|| std::env::var("OLO_INTERNAL_OUTPUT").ok().filter(|n| !n.is_empty())).as_deref() == Some(connector) {
+    #[cfg(feature = "udev")]
+    if crate::headless::INTERNAL_OUTPUT.get().is_some_and(|name| name.split(',').any(|panel| panel == connector)) {
         return true;
     }
     ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p))
@@ -176,6 +203,13 @@ pub struct Power {
     /// The built-in display is switched off, its brightness at the
     /// bottom (`off_at`).
     panel_off: bool,
+    /// The laptop's lid is closed; logind handles sleep when no outside
+    /// display holds the lid switch.
+    lid_closed: bool,
+    /// Whether an external display was connected at the last lid-switch job.
+    lid_external: bool,
+    /// Whether the worker's last lid-switch job held logind's inhibitor.
+    lid_ok: Arc<std::sync::atomic::AtomicBool>,
     /// Sleep was asked for in this idle stretch (don't ask again).
     slept: bool,
     inhibitors: Vec<WlSurface>,
@@ -193,6 +227,10 @@ pub struct Power {
     keyboard_level: Option<f32>,
     /// The level before a toggle turned it off.
     keyboard_was: f32,
+    /// The keyboard light's levels as its hardware changes them by itself
+    /// (`Backlight::watch_hw_changed`: an ASUS laptop's light key, which
+    /// the kernel handles); taken by state set-up.
+    pub keyboard_changed: Option<calloop::channel::Channel<u32>>,
     /// Simulated volume and mute (not the session), for the indicator.
     volume: Option<(f32, bool)>,
     /// The volume after a key, from the worker (session only); taken by
@@ -210,7 +248,7 @@ pub struct Power {
     pub presence_rx: Option<calloop::channel::Channel<olo_system::presence::Presence>>,
     presence_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub present: Option<olo_system::presence::Presence>,
-    away_since: Option<Instant>,
+    away_lock: Option<(u32, calloop::RegistrationToken)>,
     /// Since when the person in front looks away, and whether the built-in
     /// display is dimmed for it (`dim_when_looking_away`).
     looked_away_since: Option<Instant>,
@@ -238,18 +276,26 @@ impl Power {
         } else {
             (None, None)
         };
-        let (keyboard, keyboard_level) = if is_session {
+        let (keyboard, keyboard_level, keyboard_changed) = if is_session {
             let k = olo_system::backlight::keyboard();
+            // Armed before the level is read: a change between the two
+            // reaches the channel, and nothing is lost to the gap.
+            let changed = k.as_ref().and_then(|k| {
+                let (tx, rx) = calloop::channel::channel();
+                k.watch_hw_changed(move |raw| tx.send(raw).is_ok()).map(|()| rx)
+            });
             let level = k.as_ref().and_then(|k| k.level());
-            (k, level)
+            (k, level, changed)
         } else {
-            (None, Some(0.5))
+            (None, Some(0.5), None)
         };
+        let lid_ok = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let (jobs, volume, volume_feedback, displays_found) = if is_session {
             let (tx, rx) = channel();
             let (feedback, feedback_rx) = calloop::channel::channel();
             let (found, found_rx) = calloop::channel::channel();
-            std::thread::Builder::new().name("power".into()).spawn(move || worker(rx, feedback, found)).expect("thread");
+            let lid_ok = lid_ok.clone();
+            std::thread::Builder::new().name("power".into()).spawn(move || worker(rx, feedback, found, LID_INHIBIT_RETRY, olo_system::power::LidSwitch::default(), lid_ok)).expect("thread");
             (Some(tx), None, Some(feedback_rx), Some(found_rx))
         } else {
             (None, Some((0.5, false)), None, None)
@@ -266,6 +312,9 @@ impl Power {
             caffeinated_lid: false,
             display_asleep: false,
             panel_off: false,
+            lid_closed: false,
+            lid_external: false,
+            lid_ok,
             looked_away_since: None,
             dimmed: false,
             slept: false,
@@ -277,6 +326,7 @@ impl Power {
             keyboard,
             keyboard_level,
             keyboard_was: 0.5,
+            keyboard_changed,
             volume,
             volume_feedback,
             mic_muted: false,
@@ -285,13 +335,29 @@ impl Power {
             presence_rx,
             presence_stop: None,
             present: None,
-            away_since: None,
+            away_lock: None,
             jobs,
             displays_found,
             others: Vec::new(),
             looked: (Vec::new(), Instant::now()),
             unsaved: false,
         }
+    }
+
+    /// Whether the displays are lit: not asleep, not dimmed, and the
+    /// built-in one not switched off at the bottom of its brightness.
+    pub fn lit(&self) -> bool {
+        self.brightness.is_some() && self.awake() && !self.dimmed
+    }
+
+    /// Whether the displays are awake: not asleep, and the built-in one
+    /// not switched off (dimmed is still awake).
+    pub fn awake(&self) -> bool {
+        !self.display_asleep && !self.panel_off && !self.lid_closed
+    }
+
+    pub(crate) fn save_brightness_later(&mut self) {
+        self.unsaved = true
     }
 
     pub(crate) fn default_panel(&self, connector: &str) -> bool {
@@ -352,6 +418,7 @@ impl Power {
             locked: false,
             rescue: false,
             auto_approve_until: None,
+            auto_approve_rejected: false,
         }
     }
 
@@ -360,16 +427,48 @@ impl Power {
     }
 }
 
+/// The lid-switch inhibitor the power worker drives: logind's on this
+/// host, a scripted one in tests.
+trait LidInhibitor {
+    fn held(&self) -> bool;
+    fn sync(&mut self, wanted: bool, renew: bool) -> Result<(), String>;
+}
+
+impl LidInhibitor for olo_system::power::LidSwitch {
+    fn held(&self) -> bool {
+        olo_system::power::LidSwitch::held(self)
+    }
+
+    fn sync(&mut self, wanted: bool, renew: bool) -> Result<(), String> {
+        olo_system::power::LidSwitch::sync(self, wanted, renew).map_err(|e| e.to_string())
+    }
+}
+
 /// What the worker keeps between jobs.
-struct Worker {
+struct Worker<L> {
     inhibitor: Option<olo_system::power::Inhibitor>,
+    lid_switch: L,
+    /// Whether logind's lid switch is to be held for an external display.
+    lid_wanted: bool,
+    /// Whether a held lid switch still needs to be replaced after logind returned.
+    lid_renew: bool,
+    /// How many retries of the lid switch have been scheduled.
+    lid_retries: u8,
+    lid_ok: Arc<std::sync::atomic::AtomicBool>,
     feedback: calloop::channel::Sender<crate::osd::Indicator>,
     found: calloop::channel::Sender<Displays>,
     /// Displays we could not read (said once).
     warned: std::collections::HashSet<std::path::PathBuf>,
 }
 
-fn worker(rx: Receiver<Job>, feedback: calloop::channel::Sender<crate::osd::Indicator>, found: calloop::channel::Sender<Displays>) {
+fn worker<L: LidInhibitor>(
+    rx: Receiver<Job>,
+    feedback: calloop::channel::Sender<crate::osd::Indicator>,
+    found: calloop::channel::Sender<Displays>,
+    retry_delay: Duration,
+    lid_switch: L,
+    lid_ok: Arc<std::sync::atomic::AtomicBool>,
+) {
     // The sleep key is Olo's (power.rs `keys::SLEEP`): the Do Not Disturb
     // key of Apple's row (a Magic Keyboard's, a MacBook's own) sends it,
     // and logind would suspend on it. Held for the session (let go if
@@ -381,28 +480,63 @@ fn worker(rx: Receiver<Job>, feedback: calloop::channel::Sender<crate::osd::Indi
     // Preferences ▸ Keyboard says (power_button.rs). Held for the session.
     let _power_key =
         olo_system::power::inhibit("handle-power-key", "Olo", "Olo handles the power button (Preferences ▸ Keyboard)", true).map_err(|e| warn!("can't take the power button from logind: {e}")).ok();
-    let mut w = Worker { inhibitor: None, feedback, found, warned: Default::default() };
-    while let Ok(mut job) = rx.recv() {
-        // Only the newest brightness matters (a held key repeats).
-        loop {
-            let same = |a: &Job, b: &Job| match (a, b) {
-                (Job::Brightness(x, _), Job::Brightness(y, _)) => x == y,
-                (Job::Monitor(x, _), Job::Monitor(y, _)) => x == y,
-                _ => false,
-            };
-            if !matches!(job, Job::Brightness(..) | Job::Monitor(..)) {
-                break;
-            }
-            match rx.try_recv() {
-                Ok(next) if same(&job, &next) => job = next,
-                Ok(next) => {
-                    run(job, &mut w);
-                    job = next;
+    let mut w = Worker { inhibitor: None, lid_switch, lid_wanted: false, lid_renew: false, lid_retries: 0, lid_ok, feedback, found, warned: Default::default() };
+    let mut retry: Option<Instant> = None;
+    loop {
+        let job = match retry {
+            Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(job) => Some(job),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    retry = None;
+                    None
                 }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            None => match rx.recv() {
+                Ok(job) => Some(job),
                 Err(_) => break,
+            },
+        };
+        if let Some(mut job) = job {
+            // Only the newest brightness matters (a held key repeats).
+            loop {
+                let same = |a: &Job, b: &Job| match (a, b) {
+                    (Job::Brightness(x, _), Job::Brightness(y, _)) => x == y,
+                    (Job::Monitor(x, _), Job::Monitor(y, _)) => x == y,
+                    _ => false,
+                };
+                if !matches!(job, Job::Brightness(..) | Job::Monitor(..)) {
+                    break;
+                }
+                match rx.try_recv() {
+                    Ok(next) if same(&job, &next) => job = next,
+                    Ok(next) => {
+                        run(job, &mut w);
+                        job = next;
+                    }
+                    Err(_) => break,
+                }
+            }
+            run(job, &mut w);
+        } else {
+            let result = w.lid_switch.sync(w.lid_wanted, w.lid_renew);
+            w.lid_ok.store(result.is_ok(), std::sync::atomic::Ordering::Relaxed);
+            if let Err(e) = result {
+                warn!("power: {e}");
+            } else {
+                w.lid_renew = false;
+                w.lid_retries = 0;
             }
         }
-        run(job, &mut w);
+        if w.lid_wanted && (!w.lid_switch.held() || w.lid_renew) && w.lid_retries < LID_INHIBIT_RETRIES {
+            if retry.is_none() {
+                let wait = retry_delay.saturating_mul(1u32 << w.lid_retries.min(4)).min(LID_INHIBIT_MAX_WAIT);
+                retry = Some(Instant::now() + wait);
+                w.lid_retries += 1;
+            }
+        } else {
+            retry = None;
+        }
     }
 }
 
@@ -476,9 +610,17 @@ impl Displays {
     }
 }
 
-fn run(job: Job, w: &mut Worker) {
+/// How long the worker waits before taking logind's lid switch again
+/// after logind refused it (a service restarting, a bus not up yet).
+const LID_INHIBIT_RETRY: Duration = Duration::from_secs(5);
+/// How many retries the worker makes before waiting for the next display
+/// or wake report.
+const LID_INHIBIT_RETRIES: u8 = 5;
+const LID_INHIBIT_MAX_WAIT: Duration = Duration::from_secs(60);
+
+fn run<L: LidInhibitor>(job: Job, w: &mut Worker<L>) {
     use olo_system::{audio, backlight, power};
-    let Worker { inhibitor, feedback, found, warned } = w;
+    let Worker { inhibitor, lid_switch, lid_wanted, lid_renew, lid_retries, lid_ok, feedback, found, warned } = w;
     let volume_key = matches!(job, Job::Volume(_) | Job::ToggleMute);
     let r: Result<(), String> = match job {
         Job::Caffeinate { on: true, lid } => {
@@ -489,6 +631,21 @@ fn run(job: Job, w: &mut Worker) {
         Job::Caffeinate { on: false, .. } => {
             *inhibitor = None;
             Ok(())
+        }
+        Job::LidSwitch { hold, renew } => {
+            *lid_wanted = hold;
+            *lid_retries = 0;
+            if !hold {
+                *lid_renew = false;
+            } else if renew {
+                *lid_renew = true;
+            }
+            let result = lid_switch.sync(*lid_wanted, *lid_renew);
+            lid_ok.store(result.is_ok(), std::sync::atomic::Ordering::Relaxed);
+            if result.is_ok() {
+                *lid_renew = false;
+            }
+            result
         }
         Job::Brightness(b, raw) => b.set_raw(raw).map_err(|e| e.to_string()),
         Job::Monitor(m, level) => m.set_level(level).map_err(|e| e.to_string()),
@@ -594,7 +751,7 @@ impl<B: Backend> AnvilState<B> {
     /// Cap only the panel's refresh, at the chosen resolution. Its saved
     /// display mode always describes what the person wants after Saver.
     pub fn apply_saver_refresh(&mut self) {
-        let Some(panel) = self.space.outputs().chain(self.mirrors.iter()).find(|o| is_internal(&o.name())).cloned() else {
+        let Some(panel) = self.connected_outputs().find(|o| is_internal(&o.name())).cloned() else {
             self.power.panel_before_saver = None;
             return;
         };
@@ -633,8 +790,9 @@ impl<B: Backend> AnvilState<B> {
             Arc,
             atomic::{AtomicBool, Ordering},
         };
+        self.update_away_lock();
         let s = &self.settings.power;
-        let want = s.lock_when_away_seconds > 0 || s.wake_on_return || s.dim_when_looking_away;
+        let want = self.away_delay() > 0 || s.wake_on_return || s.dim_when_looking_away;
         let p = &mut self.power;
         match (want, p.presence_stop.is_some()) {
             (true, false) => {
@@ -652,7 +810,7 @@ impl<B: Backend> AnvilState<B> {
                 if let Some(stop) = p.presence_stop.take() {
                     stop.store(true, Ordering::Relaxed);
                 }
-                (p.present, p.away_since, p.looked_away_since) = (None, None, None);
+                (p.present, p.looked_away_since) = (None, None);
                 if p.dimmed {
                     self.undim("dimming when looking away was turned off");
                 }
@@ -698,7 +856,7 @@ impl<B: Backend> AnvilState<B> {
     }
 
     fn dim_hdr_panel(&mut self) {
-        let panel = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name()) && in_hdr(o)).cloned();
+        let panel = self.connected_outputs().find(|o| self.power.default_panel(&o.name()) && in_hdr(o)).cloned();
         if let Some(panel) = panel {
             if let Err(e) = self.apply_color(&panel) {
                 warn!(?e, "could not adjust panel white");
@@ -726,35 +884,51 @@ impl<B: Backend> AnvilState<B> {
         let s = self.settings.power.clone();
         self.power.present = Some(now);
         self.attention_changed(now);
-        if now.present {
-            self.power.away_since = None;
-            // (Back: the displays wake, to the lock screen if locked.)
-            if s.wake_on_return && self.power.display_asleep {
-                info!("the person came back: displays awake");
-                self.power_activity();
+        self.update_away_lock();
+        if now.present && s.wake_on_return && self.power.display_asleep {
+            info!("the person came back: displays awake");
+            self.power_activity();
+        }
+    }
+
+    fn away_delay(&self) -> u32 {
+        if self.settings.security.automatic_locking() { self.settings.power.lock_when_away_seconds } else { 0 }
+    }
+
+    /// Changing the delay or resuming automatic locks starts a fresh wait.
+    /// An unrelated settings save must not postpone an existing deadline.
+    fn update_away_lock(&mut self) {
+        let delay = self.away_delay();
+        let away = self.power.present.is_some_and(|p| !p.present);
+        if let Some((seconds, timer)) = self.power.away_lock {
+            if away && seconds == delay {
+                return;
             }
+            self.handle.remove(timer);
+            self.power.away_lock = None;
+        }
+        if !away || delay == 0 || self.lock.locked() {
             return;
         }
-        if self.power.away_since.is_some() {
-            return;
+        let timer = calloop::timer::Timer::from_duration(Duration::from_secs(delay.into()));
+        if let Ok(token) = self.handle.insert_source(timer, |_, _, state| {
+            state.away_timeout();
+            calloop::timer::TimeoutAction::Drop
+        }) {
+            self.power.away_lock = Some((delay, token));
         }
-        self.power.away_since = Some(Instant::now());
-        if s.lock_when_away_seconds > 0 {
-            let after = Duration::from_secs(s.lock_when_away_seconds as u64);
-            let _ = self.handle.insert_source(calloop::timer::Timer::from_duration(after), move |_, _, state| {
-                // Still away since then: locked.
-                if state.power.away_since.is_some_and(|t| t.elapsed() >= after) && state.settings.power.lock_when_away_seconds > 0 && !state.lock.locked() {
-                    info!("the person walked away: locked");
-                    state.lock_screen();
-                }
-                calloop::timer::TimeoutAction::Drop
-            });
+    }
+
+    fn away_timeout(&mut self) {
+        if self.power.away_lock.take().is_some() && self.away_delay() > 0 && !self.lock.locked() {
+            info!("the person walked away");
+            self.lock_screen();
         }
     }
 
     pub fn power_status(&self) -> olo_protocol::PowerStatus {
         // (The built-in display in HDR: its brightness is SDR's white.)
-        let hdr = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name()) && in_hdr(o)).map(|o| sdr_level(crate::color::applied(o).sdr_nits));
+        let hdr = self.connected_outputs().find(|o| self.power.default_panel(&o.name()) && in_hdr(o)).map(|o| sdr_level(crate::color::applied(o).sdr_nits));
         olo_protocol::PowerStatus {
             brightness: hdr.or(self.power.brightness),
             screen_saver: self.saver.running(),
@@ -766,8 +940,12 @@ impl<B: Backend> AnvilState<B> {
     }
 
     pub fn power_changed(&mut self) {
+        self.follow_sensors();
+        self.send_power_change(self.power_status());
+    }
+
+    pub(crate) fn send_power_change(&mut self, status: PowerStatus) {
         self.backend_data.wake(None);
-        let status = self.power_status();
         self.ipc.broadcast(Event::PowerChanged { status });
     }
 
@@ -847,7 +1025,7 @@ impl<B: Backend> AnvilState<B> {
         if !self.power.panel_off {
             return;
         }
-        let internal = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name())).cloned();
+        let internal = self.connected_outputs().find(|o| self.power.default_panel(&o.name())).cloned();
         match internal {
             Some(o) if in_hdr(&o) => self.step_sdr_white(&o, STEP),
             _ => self.set_brightness(STEP),
@@ -888,9 +1066,13 @@ impl<B: Backend> AnvilState<B> {
         let mut lock = false;
         let mut went_dark = false;
         let minutes = |m: u32| Duration::from_secs(m as u64 * 60);
-        // On the lock screen nobody is working: displays go off after a minute.
+        // On the lock screen nobody is working, so the displays go off a
+        // minute after the last input. While the screen saver draws over
+        // the lock screen, Power's own time applies instead: the saver locks
+        // after more than a minute idle, so the lock screen's minute would
+        // turn the displays off on the next tick, five seconds into the saver.
         let (display_off, sleep) = settings.idle_minutes(p.policy.on_battery);
-        let display_off = if self.lock.locked() { 1 } else { display_off };
+        let display_off = if self.lock.locked() && !self.saver.running() { 1 } else { display_off };
         // Fork: Never keeps the displays on while locked (fork/lock_display.rs).
         let display_off = crate::fork::lock_display::display_off(settings.idle_minutes(p.policy.on_battery).0, display_off);
         let saver_dim = dims_at_rest && !awake && !p.dimmed && !p.display_asleep && !p.panel_off && idle >= Duration::from_secs(30);
@@ -923,6 +1105,11 @@ impl<B: Backend> AnvilState<B> {
                 info!(?idle, "would sleep now (not the session)");
             }
         }
+        // (A window programs watch is lost as the displays fall asleep:
+        // input could wake them before the next tick.)
+        if went_dark {
+            self.sight_tick();
+        }
         if display_asleep {
             self.stop_screen_saver();
         } else if saver.enabled && saver.run_minutes > 0 && idle >= minutes(saver.run_minutes) {
@@ -931,7 +1118,7 @@ impl<B: Backend> AnvilState<B> {
         if self.saver.running() && saver.lock && idle >= minutes(saver.lock_minutes.max(saver.run_minutes)) {
             lock = true;
         }
-        if lock {
+        if lock && self.settings.security.automatic_locking() && !self.lock.locked() {
             self.lock_screen();
         }
         if saver_dim {
@@ -965,10 +1152,29 @@ impl<B: Backend> AnvilState<B> {
         self.power_changed();
     }
 
-    /// The built-in display's brightness (kept for it).
+    /// `output`'s brightness as it shows: in HDR, SDR's white
+    /// ([`sdr_level`]), else its backlight's or its own control's.
+    pub fn level_of(&self, output: &smithay::output::Output) -> Option<f32> {
+        if in_hdr(output) {
+            return Some(sdr_level(crate::color::applied(output).sdr_nits));
+        }
+        self.power.brightness_for(&output.name())
+    }
+
+    /// The built-in display's brightness (kept for it), as the person
+    /// sets it.
     pub fn set_brightness(&mut self, level: f32) {
+        self.set_brightness_by(level, true);
+    }
+
+    /// The built-in display's brightness, set by the person (`chosen`: the
+    /// keys, the slider) or by the room's light (sensors.rs).
+    pub fn set_brightness_by(&mut self, level: f32, chosen: bool) {
         let level = level.clamp(0.0, 1.0);
-        let internal = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name())).cloned();
+        let internal = self.connected_outputs().find(|o| self.power.default_panel(&o.name())).cloned();
+        if chosen && let Some(o) = &internal {
+            self.brightness_chosen(&o.name(), level);
+        }
         // In HDR its backlight does nothing: SDR's white, as the keys
         // move ([`sdr_level`]).
         if let Some(o) = internal.as_ref().filter(|o| in_hdr(o)) {
@@ -991,6 +1197,16 @@ impl<B: Backend> AnvilState<B> {
         self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
     }
 
+    /// SDR's white at `level` as the person set it (the keys, the slider):
+    /// on the sensors' panel, while it follows the light, a fade under way
+    /// ends and their bias from the light is kept, as without HDR
+    /// (`brightness_chosen`). Without this, a key in HDR was undone by
+    /// the next change of the light.
+    fn set_sdr_level_chosen(&mut self, output: &smithay::output::Output, level: f32) {
+        self.brightness_chosen(&output.name(), level.clamp(0.0, 1.0));
+        self.set_sdr_level(output, level);
+    }
+
     /// The brightness of a display in HDR: SDR's white at `level`
     /// ([`sdr_nits_at`]), kept for the display; the built-in panel's
     /// bottom is off here too (in HDR its backlight isn't what's moved,
@@ -1002,7 +1218,7 @@ impl<B: Backend> AnvilState<B> {
             warn!("SDR's white on {}: {e}", output.name());
         }
         // Saved on the next tick (keys repeat, a slider is dragged).
-        self.power.unsaved = true;
+        self.power.save_brightness_later();
         if self.power.default_panel(&output.name()) {
             self.set_panel_off(off_at(level));
             self.power_changed();
@@ -1017,10 +1233,108 @@ impl<B: Backend> AnvilState<B> {
         if self.power.panel_off == off {
             return;
         }
-        let Some(o) = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name())).cloned() else { return };
         self.power.panel_off = off;
-        info!(output = o.name(), off, "the built-in display, at the bottom of its brightness");
-        self.backend_data.set_output_on(&o, !off);
+        // (A monitor set to Off lights while this panel is dark, if no
+        // other screen is lit: `apply_mirroring`. It also syncs the panel.)
+        self.apply_mirroring();
+        self.sync_lid_panel();
+        // (Locked: the keyboard to the password box, which moved.)
+        self.lock_guard_focus();
+    }
+
+    /// Whether `output` is dark whatever it is set to: the built-in
+    /// panel the brightness slider has put at the bottom. Such a screen
+    /// isn't counted as lit. (Not one under the closed lid: with every
+    /// monitor set to Off, closing it leaves no screen the person chose,
+    /// and the computer sleeps as logind has it, no monitor lit.)
+    pub(crate) fn dark_anyway(&self, output: &smithay::output::Output) -> bool {
+        let name = output.name();
+        is_internal(&name) && self.power.panel_off && self.power.default_panel(&name)
+    }
+
+    /// Backlights still belong to their connectors while the lid hides them.
+    fn connected_outputs(&self) -> impl Iterator<Item = &smithay::output::Output> {
+        self.space.outputs().chain(self.mirrors.iter()).chain(self.lid_hidden.iter())
+    }
+
+    /// Turning off the last active monitor can make logind suspend a
+    /// laptop whose lid is already closed. Keep the inhibitor until unplug.
+    pub(crate) fn sync_lid_inhibit(&mut self) {
+        self.set_lid_inhibit(false);
+    }
+
+    /// Take logind's lid switch again: logind dropped the old lock when
+    /// it restarted, and the switch has to be held before the next lid press.
+    pub(crate) fn reassert_lid_inhibit(&mut self) {
+        self.set_lid_inhibit(true);
+    }
+
+    /// Feed logind's lid reports and wake/return refreshes into the
+    /// compositor's event loop.
+    pub(crate) fn watch_lid_events(&mut self, lid_rx: smithay::reexports::calloop::channel::Channel<bool>, again_rx: smithay::reexports::calloop::channel::Channel<()>) {
+        if let Err(e) = self.handle.insert_source(lid_rx, |event, _, state| {
+            if let smithay::reexports::calloop::channel::Event::Msg(closed) = event {
+                state.lid_changed(closed);
+            }
+        }) {
+            warn!("can't receive lid changes: {e}");
+        }
+        if let Err(e) = self.handle.insert_source(again_rx, |event, _, state| {
+            if let smithay::reexports::calloop::channel::Event::Msg(()) = event {
+                state.reassert_lid_inhibit();
+            }
+        }) {
+            warn!("can't receive logind returns: {e}");
+        }
+    }
+
+    fn set_lid_inhibit(&mut self, renew: bool) {
+        let external = self.backend_data.external_connector_connected() || self.connected_outputs().any(|o| is_outside_connector(&o.name()));
+        let confirmed = self.power.lid_ok.load(std::sync::atomic::Ordering::Relaxed);
+        if renew || self.power.lid_external != external || !confirmed {
+            self.power.lid_external = external;
+            self.power.send(Job::LidSwitch { hold: external, renew });
+        }
+    }
+
+    pub fn lid_changed(&mut self, closed: bool) {
+        if self.power.lid_closed != closed {
+            self.power.lid_closed = closed;
+            self.displays_changed();
+            // (Which screen stays lit with every monitor Off depends on
+            // the lid too: `remap_mirrors`.)
+            self.apply_mirroring();
+        }
+    }
+
+    pub fn sync_lid_panel(&mut self) {
+        // One lid covers every panel. The brightness slider controls only
+        // the default one, even before discovery has named its connector.
+        let panels: Vec<_> = self.connected_outputs().filter(|o| is_internal(&o.name())).cloned().collect();
+        let default = panels.iter().find(|o| self.power.default_panel(&o.name()));
+        for output in &panels {
+            // (Dark, too, while switched off in Preferences ▸ Display:
+            // neither the lid opening nor the brightness brings it back.)
+            let dark = self.power.lid_closed || (self.power.panel_off && Some(output) == default) || self.displays_off.contains(output);
+            self.set_output_on(output, !dark);
+        }
+    }
+
+    /// `output` switched on or off. Switched off, a window shown on it
+    /// that programs watch is lost at once (`sight_tick`): on again
+    /// before the next tick, it would have been missed.
+    /// Whether it was: a display whose picture can't be cleared stays
+    /// on (`Backend::set_output_on`).
+    pub fn set_output_on(&mut self, output: &smithay::output::Output, on: bool) -> bool {
+        let done = self.backend_data.set_output_on(output, on);
+        if !on && done {
+            self.sight_tick();
+        }
+        done
+    }
+
+    pub fn lid_closed(&self) -> bool {
+        self.power.lid_closed
     }
 
     /// SDR's white was set for `output` in cd/m² (Preferences'
@@ -1040,16 +1354,29 @@ impl<B: Backend> AnvilState<B> {
 
     /// Any display's brightness, by connector (kept for it).
     pub fn set_output_brightness(&mut self, connector: &str, level: f32) -> Result<(), String> {
+        self.set_output_brightness_by(connector, level, true)
+    }
+
+    /// `connector`'s brightness, set by the person (`chosen`: the keys,
+    /// the slider) or by the room's light (sensors.rs).
+    pub fn set_output_brightness_by(&mut self, connector: &str, level: f32, chosen: bool) -> Result<(), String> {
         let level = level.clamp(0.0, 1.0);
         // In HDR, any display's is SDR's white: what the keys move.
-        let hdr = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.name() == connector && in_hdr(o)).cloned();
+        let hdr = self.connected_outputs().find(|o| o.name() == connector && in_hdr(o)).cloned();
         if let Some(o) = hdr {
-            self.set_sdr_level(&o, level);
+            if chosen {
+                self.set_sdr_level_chosen(&o, level);
+            } else {
+                self.set_sdr_level(&o, level);
+            }
             return Ok(());
         }
         if self.power.default_panel(connector) && self.power.brightness.is_some() {
-            self.set_brightness(level);
+            self.set_brightness_by(level, chosen);
             return Ok(());
+        }
+        if chosen {
+            self.brightness_chosen(connector, level);
         }
         let Some(e) = self.power.others.iter_mut().find(|e| e.output == connector) else {
             return Err(format!("{connector}'s brightness can't be set from here"));
@@ -1057,7 +1384,7 @@ impl<B: Backend> AnvilState<B> {
         e.level = level;
         let control = e.control.clone();
         control.set_level(&self.power, level);
-        let output = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.name() == connector).cloned();
+        let output = self.connected_outputs().find(|o| o.name() == connector).cloned();
         if let Some(o) = output {
             self.keep_brightness(&o, level);
         }
@@ -1068,15 +1395,19 @@ impl<B: Backend> AnvilState<B> {
 
     fn keep_brightness(&mut self, o: &smithay::output::Output, level: f32) {
         let key = crate::desktop::display_key(o);
-        self.settings.display.config_mut(&key, &o.name()).brightness = Some(level);
-        // Saved on the next tick (keys repeat).
-        self.power.unsaved = true;
+        let name = o.name();
+        self.settings.display.config_mut(&key, &name).brightness = Some(level);
+        if let Some(r) = &mut self.rescue {
+            // GetSettings reads the person's own settings even while Rescue is open.
+            r.real.display.config_mut(&key, &name).brightness = Some(level);
+        }
+        self.power.save_brightness_later();
     }
 
     /// Start discovery when a display arrives, then retry on the existing
     /// power ticks while USB devices and udev records catch up.
     pub(crate) fn discover_brightness(&mut self) {
-        let mut names: Vec<String> = self.space.outputs().chain(self.mirrors.iter()).map(|o| o.name()).collect();
+        let mut names: Vec<String> = self.connected_outputs().map(|o| o.name()).collect();
         names.sort();
         if names == self.power.looked.0 {
             return;
@@ -1104,19 +1435,13 @@ impl<B: Backend> AnvilState<B> {
         if self.power.jobs.is_some() && !self.power.looked.0.is_empty() && self.power.looked.1.elapsed() <= LOOK_FOR + TICK {
             self.find_brightness();
         }
+        self.save_pending_brightness();
+    }
+
+    /// Batch slider drags and repeated key presses until the next power tick or a clean exit.
+    pub(crate) fn save_pending_brightness(&mut self) {
         if std::mem::take(&mut self.power.unsaved) {
-            match &mut self.rescue {
-                // In Rescue, into the person's own settings.
-                Some(r) => {
-                    for (key, c) in &self.settings.display.outputs {
-                        if c.brightness.is_some() {
-                            r.real.display.outputs.entry(key.clone()).or_default().brightness = c.brightness;
-                        }
-                    }
-                    crate::desktop::save_settings(&r.real);
-                }
-                None => crate::desktop::save_settings(&self.settings),
-            }
+            crate::desktop::save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         }
     }
 
@@ -1133,10 +1458,12 @@ impl<B: Backend> AnvilState<B> {
             self.power.backlight = found.backlight;
             self.power.brightness = None;
             if self.power.backlight.is_some() {
-                let output = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name()));
+                let output = self.connected_outputs().find(|o| self.power.default_panel(&o.name()));
                 let level = output.map(|o| starting_level(self.settings.display.brightness_for(&crate::desktop::display_key(o), &o.name())));
                 self.power.brightness = level;
-                if let Some(level) = level && !self.power.display_asleep {
+                if let Some(level) = level
+                    && !self.power.display_asleep
+                {
                     self.power.apply_brightness(if self.power.dimmed { level * DIM_TO } else { level });
                 }
             }
@@ -1149,7 +1476,7 @@ impl<B: Backend> AnvilState<B> {
                 e.level = old.level;
                 continue;
             }
-            let Some(o) = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.name() == e.output) else { continue };
+            let Some(o) = self.connected_outputs().find(|o| o.name() == e.output) else { continue };
             let kept = self.settings.display.brightness_for(&crate::desktop::display_key(o), &e.output);
             let level = if is_internal(&e.output) { starting_level(kept) } else { kept };
             if (level - e.level).abs() > 0.005 {
@@ -1177,7 +1504,14 @@ impl<B: Backend> AnvilState<B> {
 
     /// An IPC connection closed: what it kept awake isn't.
     pub fn ipc_closed(&mut self, conn: &std::rc::Rc<crate::ipc::Conn>) {
+        if self.approving.as_ref().is_some_and(|check| std::rc::Rc::ptr_eq(&check.conn, conn)) {
+            self.approving = None;
+        }
+        if let Some(a) = self.auto_approve.as_mut() {
+            a.cancel_unlock(conn);
+        }
         self.grabs_closed(conn);
+        self.roster_closed(conn);
         self.input_closed(conn);
         self.ipc.put_down.closed(conn);
         let before = self.power.keep_awake.len();
@@ -1197,7 +1531,7 @@ impl<B: Backend> AnvilState<B> {
             info!(held = held.len(), "a connection that owned its input ended with it down: let go");
         }
         for what in held.into_iter().rev() {
-            self.synthetic_input(what.release());
+            self.synthetic_input_by(what.release(), crate::swipe::Hand::Owner(std::rc::Rc::downgrade(conn)));
         }
     }
 
@@ -1222,9 +1556,12 @@ impl<B: Backend> AnvilState<B> {
             keys::MIC_MUTE => |s| s.volume_key(Job::ToggleMicMute),
             keys::RFKILL => |s| s.volume_key(Job::ToggleAirplane),
             keys::SWITCH_VIDEO_MODE => |s| s.spawn_program("olo-preferences", &["display"]),
+            keys::EMOJI_PICKER => |s| s.spawn_program("olo-emoji-picker", &["--toggle"]),
             keys::NOTIFICATION_CENTER => |s| s.spawn_program("olo-notifications", &["--history"]),
             keys::SCALE => |s| s.toggle_overview(),
             keys::SEARCH => |s| s.spawn_program("olo-palette", &["--toggle"]),
+            keys::CONFIG => |s| s.spawn_program("olo-preferences", &[]),
+            keys::FILE => |s| s.spawn_program("olo-tracker", &[]),
             keys::SLEEP => |s| {
                 if s.power.jobs.is_some() {
                     s.power.send(Job::Suspend);
@@ -1247,10 +1584,35 @@ impl<B: Backend> AnvilState<B> {
             },
             _ => return false,
         };
-        if pressed {
+        // The keys that open a program (or the overview) open nothing where
+        // programs mustn't open (`program_key_live`). The others,
+        // brightness and volume, are as useful there.
+        let opens_a_program = matches!(key, keys::SWITCH_VIDEO_MODE | keys::EMOJI_PICKER | keys::NOTIFICATION_CENTER | keys::SCALE | keys::SEARCH | keys::CONFIG | keys::FILE);
+        if pressed && opens_a_program {
+            // (A group of shortcuts waiting for its second key waits no
+            // more: the key was no part of it.)
+            self.chord_let_go();
+        }
+        if pressed && (!opens_a_program || self.program_key_live(key)) {
             action(self);
         }
         true
+    }
+
+    /// Whether `key` may open its program or the overview. Not where
+    /// command shortcuts can't start (`keyboard_free_for`): over the lock
+    /// screen, in the login screen's session or in Olo Rescue, nor while
+    /// a layer, a menu or a window that inhibits shortcuts has the
+    /// keyboard. The Palette's and the emoji picker's own keys still put
+    /// them away. Nor while a login layer shows, whether or not the
+    /// session says it is the login screen's.
+    fn program_key_live(&self, key: u32) -> bool {
+        let own = match key {
+            keys::SEARCH => Some(PALETTE_LAYER),
+            keys::EMOJI_PICKER => Some(EMOJI_PICKER_LAYER),
+            _ => None,
+        };
+        self.keyboard_free_for(own) && !self.space.outputs().any(|o| smithay::desktop::layer_map_for_output(o).layers().any(|l| l.namespace() == LOGIN_LAYER))
     }
 
     /// Do Not Disturb on or off (the key of Apple's row), as Deskbar's
@@ -1280,7 +1642,7 @@ impl<B: Backend> AnvilState<B> {
         let step = |level: f32| (((level + delta) / STEP).round() * STEP).clamp(0.0, 1.0);
         let pointer = self.pointer.current_location();
         let under_output = self.space.output_under(pointer).next().cloned();
-        let internal = self.space.outputs().chain(self.mirrors.iter()).find(|o| self.power.default_panel(&o.name())).cloned();
+        let internal = self.connected_outputs().find(|o| self.power.default_panel(&o.name())).cloned();
         let hdr = in_hdr;
         if let Some(o) = under_output.as_ref().filter(|o| hdr(o)) {
             return self.step_sdr_white(&o.clone(), delta);
@@ -1313,16 +1675,51 @@ impl<B: Backend> AnvilState<B> {
     fn step_sdr_white(&mut self, output: &smithay::output::Output, delta: f32) {
         let level = sdr_level(crate::color::applied(output).sdr_nits);
         let level = (((level + delta) / STEP).round() * STEP).clamp(0.0, 1.0);
-        self.set_sdr_level(output, level);
+        self.set_sdr_level_chosen(output, level);
         self.show_indicator(crate::osd::Indicator::Brightness(level));
     }
 
+    /// A keyboard-light key: a step of the light's own where it has few
+    /// (`backlight::step`), else a sixteenth.
     fn step_keyboard(&mut self, delta: f32) {
         if let Some(level) = self.power.keyboard_level {
-            let level = (((level + delta) / STEP).round() * STEP).clamp(0.0, 1.0);
+            let max = self.power.keyboard.as_ref().map_or(0, |k| k.max);
+            let level = olo_system::backlight::step(level, delta > 0.0, max, STEP);
             self.set_keyboard_backlight(level);
             self.show_indicator(crate::osd::Indicator::KeyboardBacklight(level));
         }
+    }
+
+    pub(crate) fn listen_to_keyboard_light(&mut self) {
+        if let Some(changed) = self.power.keyboard_changed.take() {
+            let _ = self.handle.insert_source(changed, |event, _, state| {
+                if let calloop::channel::Event::Msg(raw) = event {
+                    state.keyboard_changed_by_hardware(raw);
+                }
+            });
+        }
+    }
+
+    /// The keyboard's light changed by its hardware (`raw`, of its own
+    /// levels): kept as the level, so waking the displays doesn't put the
+    /// one before back, and shown as the light keys show theirs.
+    pub fn keyboard_changed_by_hardware(&mut self, raw: u32) {
+        let Some(k) = &self.power.keyboard else { return };
+        // (Without a level, the first read failed: this one is the first
+        // Olo knows.)
+        let before = self.power.keyboard_level;
+        // (Olo's own writes come back as the same raw level: nothing new.)
+        if before.is_some_and(|before| olo_system::backlight::to_raw(before, k.max) == raw) {
+            return;
+        }
+        let level = olo_system::backlight::to_level(raw, k.max);
+        info!(raw, "the keyboard's light changed by its hardware");
+        if let Some(before) = before.filter(|before| *before > 0.0) {
+            self.power.keyboard_was = before;
+        }
+        self.power.keyboard_level = Some(level);
+        self.show_indicator(crate::osd::Indicator::KeyboardBacklight(level));
+        self.power_changed();
     }
 
     pub fn set_keyboard_backlight(&mut self, level: f32) {
@@ -1369,6 +1766,348 @@ impl<B: Backend> AnvilState<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A closed lid stays ignored by logind while an external display is
+    /// connected, including after the displays sleep for idleness or one
+    /// is switched off in Preferences; only the last external display
+    /// unplugged releases it.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn an_external_display_holds_the_lid_switch_through_display_sleep_and_unplug() {
+        use crate::test_panels::{Rig, isolated};
+        use smithay::reexports::drm::control::connector::Interface;
+        isolated("power::tests::an_external_display_holds_the_lid_switch_through_display_sleep_and_unplug", || {
+            let mut rig = Rig::start();
+            let (tx, rx) = channel();
+            rig.state.power.jobs = Some(tx);
+            rig.state.displays_changed();
+            let holds = |rx: &Receiver<Job>| {
+                rx.try_iter()
+                    .filter_map(|job| match job {
+                        Job::LidSwitch { hold, renew } => Some((hold, renew)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert!(holds(&rx).is_empty(), "no external display at first");
+            for interface in [Interface::Virtual, Interface::Writeback] {
+                let name = format!("{}-1", interface.as_str());
+                rig.attach(&name);
+                assert!(holds(&rx).is_empty(), "{name} has no external display to keep awake");
+            }
+            rig.state.backend_data.extra_external_connector = true;
+            rig.state.displays_changed();
+            assert_eq!(holds(&rx), [(true, false)], "a connectionless outside connector holds the lid switch");
+            rig.state.backend_data.extra_external_connector = false;
+            rig.state.displays_changed();
+            assert_eq!(holds(&rx), [(false, false)], "the connectionless connector gone releases it");
+            rig.attach("DP-1");
+            rig.attach("DP-2");
+            assert_eq!(holds(&rx), [(true, false)], "external displays hold the lid switch");
+            rig.state.power.lid_ok.store(false, std::sync::atomic::Ordering::Relaxed);
+            rig.state.displays_changed();
+            assert_eq!(holds(&rx), [(true, false)], "a failed inhibitor is retried on the next display report");
+            rig.state.power.lid_ok.store(true, std::sync::atomic::Ordering::Relaxed);
+            for name in ["DP-1", "DP-2"] {
+                rig.state.configure_output(name, olo_protocol::OutputConfig { enabled: Some(false), mirror: Some(String::new()), ..Default::default() }).unwrap();
+                assert!(holds(&rx).is_empty(), "switching {name} off sends no release");
+            }
+            rig.state.displays_changed();
+            assert!(holds(&rx).is_empty(), "external displays switched off still hold it");
+            rig.state.reassert_lid_inhibit();
+            assert_eq!(holds(&rx), [(true, true)], "logind returning renews the held switch");
+            rig.state.lid_changed(true);
+            assert!(holds(&rx).is_empty(), "an ordinary lid change does not renew it");
+            rig.state.settings.power.display_off_minutes = 1;
+            rig.state.settings.power.battery_display_off_minutes = None;
+            rig.state.settings.power.lock_on_display_off = false;
+            rig.state.power.last_activity = Instant::now() - Duration::from_secs(120);
+            rig.state.power_tick();
+            assert!(rig.state.power.display_asleep);
+            assert!(holds(&rx).is_empty(), "turning the displays off sends no release");
+            rig.state.plug_display("DP-2", false).unwrap();
+            assert!(holds(&rx).is_empty(), "the other external display still holds it");
+            rig.state.plug_display("DP-1", false).unwrap();
+            assert_eq!(holds(&rx), [(false, false)]);
+        });
+    }
+
+    struct ScriptedLidSwitch {
+        held: bool,
+        outcomes: std::collections::VecDeque<bool>,
+        events: std::sync::mpsc::Sender<(bool, bool, bool)>,
+    }
+
+    impl LidInhibitor for ScriptedLidSwitch {
+        fn held(&self) -> bool {
+            self.held
+        }
+
+        fn sync(&mut self, wanted: bool, renew: bool) -> Result<(), String> {
+            if !wanted {
+                if self.held {
+                    self.held = false;
+                    self.events.send((false, false, false)).unwrap();
+                }
+                return Ok(());
+            }
+            if self.held && !renew {
+                return Ok(());
+            }
+            let fail = self.outcomes.pop_front().unwrap_or(false);
+            self.events.send((true, renew, fail)).unwrap();
+            if fail {
+                return Err("logind is busy".into());
+            }
+            self.held = true;
+            Ok(())
+        }
+    }
+
+    /// Lid reports and logind-return refreshes reach the compositor's
+    /// handlers through the channels state registers.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn lid_channel_events_reach_the_power_jobs() {
+        use crate::test_panels::{HANG_GUARD, Rig, isolated};
+        isolated("power::tests::lid_channel_events_reach_the_power_jobs", || {
+            let mut rig = Rig::start();
+            let (tx, rx) = channel();
+            rig.state.power.jobs = Some(tx);
+            rig.attach("DP-1");
+            let holds = |rx: &Receiver<Job>| {
+                rx.try_iter()
+                    .filter_map(|job| match job {
+                        Job::LidSwitch { hold, renew } => Some((hold, renew)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(holds(&rx), [(true, false)]);
+            let (lid_tx, lid_rx) = calloop::channel::channel();
+            let (again_tx, again_rx) = calloop::channel::channel();
+            rig.state.watch_lid_events(lid_rx, again_rx);
+            let deadline = Instant::now() + HANG_GUARD;
+            lid_tx.send(true).unwrap();
+            while !rig.state.lid_closed() {
+                assert!(Instant::now() < deadline, "the lid report did not reach the compositor");
+                rig.step();
+            }
+            assert!(holds(&rx).is_empty(), "an ordinary lid change does not renew the inhibitor");
+            again_tx.send(()).unwrap();
+            let mut got = Vec::new();
+            while got.is_empty() {
+                assert!(Instant::now() < deadline, "the logind return did not reach the compositor");
+                rig.step();
+                got.extend(holds(&rx));
+            }
+            assert_eq!(got, [(true, true)], "the logind return renews the inhibitor");
+        });
+    }
+
+    /// The power worker retries a failed lid-switch inhibitor, renews it
+    /// after logind returns, clears the renewal flag, and drops the lock
+    /// when the last external display leaves.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn the_worker_retries_and_releases_the_lid_switch_inhibitor() {
+        use crate::test_panels::{HANG_GUARD, isolated};
+        isolated("power::tests::the_worker_retries_and_releases_the_lid_switch_inhibitor", || {
+            let (tx, rx) = channel();
+            let (events_tx, events_rx) = std::sync::mpsc::channel();
+            let (feedback, _feedback_rx) = calloop::channel::channel();
+            let (found, _found_rx) = calloop::channel::channel();
+            let lid = ScriptedLidSwitch { held: false, outcomes: [true, false, true, false].into(), events: events_tx };
+            let worker_thread = std::thread::spawn(move || worker(rx, feedback, found, Duration::from_millis(5), lid, Arc::new(std::sync::atomic::AtomicBool::new(true))));
+            let next = |what: &str| events_rx.recv_timeout(HANG_GUARD).unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+
+            tx.send(Job::LidSwitch { hold: true, renew: false }).unwrap();
+            assert_eq!(next("the failed first take"), (true, false, true));
+            assert_eq!(next("the retried first take"), (true, false, false));
+
+            tx.send(Job::LidSwitch { hold: true, renew: true }).unwrap();
+            assert_eq!(next("the failed renewal"), (true, true, true));
+            assert_eq!(next("the retried renewal"), (true, true, false));
+
+            // Holding without renewing after a successful renewal must not ask
+            // logind again: it proves the renewal flag was cleared.
+            tx.send(Job::LidSwitch { hold: true, renew: false }).unwrap();
+            tx.send(Job::LidSwitch { hold: false, renew: false }).unwrap();
+            assert_eq!(next("the release"), (false, false, false), "no extra logind call came after renewal");
+
+            drop(tx);
+            worker_thread.join().unwrap();
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn never_pauses_idle_locks_but_the_displays_and_saver_still_work() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("power::tests::never_pauses_idle_locks_but_the_displays_and_saver_still_work", || {
+            for (never, blank) in [(true, true), (true, false), (false, true), (false, false)] {
+                let mut rig = Rig::start();
+                let _locker = rig.locker();
+                let state = &mut rig.state;
+                let (server, _saver) = std::os::unix::net::UnixStream::pair().unwrap();
+                let peer = state.display_handle.insert_client(server, Arc::new(crate::state::ClientState::default())).unwrap();
+                if !blank {
+                    state.saver.use_test_saver(peer.id());
+                }
+                state.settings.security.never_lock_by_itself = Some(never);
+                state.settings.power.display_off_minutes = if blank { 1 } else { 0 };
+                state.settings.power.battery_display_off_minutes = None;
+                state.settings.power.lock_on_display_off = true;
+                let saver = &mut state.settings.screen_saver;
+                saver.enabled = !blank;
+                saver.run_minutes = 1;
+                saver.lock = true;
+                saver.lock_minutes = 2;
+                state.power.last_activity = Instant::now() - Duration::from_secs(180);
+                state.power_tick();
+                assert_eq!(state.lock.locked(), !never);
+                assert_eq!(state.power.display_asleep, blank);
+                assert_eq!(state.saver.running(), !blank);
+            }
+        });
+    }
+
+    /// The saver keeps drawing after its password lock until Power's time
+    /// turns the displays off. Once someone is back on the lock screen, the
+    /// lock screen's minute applies.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn the_saver_draws_over_its_lock_until_the_displays_turn_off() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("power::tests::the_saver_draws_over_its_lock_until_the_displays_turn_off", || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            let state = &mut rig.state;
+            let (server, _saver) = std::os::unix::net::UnixStream::pair().unwrap();
+            let peer = state.display_handle.insert_client(server, Arc::new(crate::state::ClientState::default())).unwrap();
+            state.saver.use_test_saver(peer.id());
+            state.settings.security.never_lock_by_itself = Some(false);
+            state.settings.power.display_off_minutes = 5;
+            state.settings.power.battery_display_off_minutes = None;
+            let saver = &mut state.settings.screen_saver;
+            saver.enabled = true;
+            saver.run_minutes = 2;
+            saver.lock = true;
+            saver.lock_minutes = 1;
+            state.power.last_activity = Instant::now() - Duration::from_secs(120);
+            state.power_tick();
+            assert!(state.lock.locked());
+            // The next tick, five seconds on.
+            state.power_tick();
+            assert!(state.saver.running(), "the saver ended a tick after it locked");
+            assert!(!state.power.display_asleep);
+            state.power.last_activity = Instant::now() - Duration::from_secs(300);
+            state.power_tick();
+            assert!(state.power.display_asleep);
+            assert!(!state.saver.running());
+            state.power_activity();
+            assert!(!state.power.display_asleep);
+            state.power.last_activity = Instant::now() - Duration::from_secs(61);
+            state.power_tick();
+            assert!(state.power.display_asleep, "the lock screen keeps its minute");
+        });
+    }
+
+    /// Lens and Flip draw a picture of the desktop taken as they start.
+    /// Kept over the lock screen, that picture would show the unlocked
+    /// desktop until the displays turn off. The saver is started again
+    /// without it before the lock screen's first frame, and a picture not
+    /// taken yet is called off. When the password lock comes as the saver
+    /// starts, no picture is taken at all.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_saver_showing_the_desktop_starts_again_without_it_as_the_screen_locks() {
+        use crate::test_panels::{Rig, isolated_with_env};
+        use smithay::wayland::session_lock::SessionLockHandler;
+        let case = "power::tests::a_saver_showing_the_desktop_starts_again_without_it_as_the_screen_locks";
+        isolated_with_env(case, &[("WAYLAND_DISPLAY", "wayland-test")], || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            let state = &mut rig.state;
+            state.saver.use_test_launches();
+            // The picture the last saver started was given, if any.
+            let picture = |state: &AnvilState<_>| {
+                let args = state.saver.test_launches().last().unwrap();
+                args.iter().position(|a| a == "--desktop").map(|at| std::path::PathBuf::from(&args[at + 1]))
+            };
+            let shots = |state: &AnvilState<_>| state.ipc.pending_screenshots.iter().filter(|s| s.withdrawn.is_some()).count();
+            state.settings.security.never_lock_by_itself = Some(false);
+            state.settings.power.display_off_minutes = 20;
+            state.settings.power.battery_display_off_minutes = None;
+            let saver = &mut state.settings.screen_saver;
+            saver.enabled = true;
+            saver.module = "Lens".into();
+            saver.run_minutes = 2;
+            saver.lock = true;
+            saver.lock_minutes = 1;
+            // The password lock as the saver starts.
+            state.power.last_activity = Instant::now() - Duration::from_secs(120);
+            state.power_tick();
+            assert!(state.lock.locked() && state.saver.running());
+            assert_eq!(picture(state), None);
+            assert_eq!(shots(state), 0);
+            SessionLockHandler::unlock(state);
+            state.stop_screen_saver();
+            // The lock three minutes after the saver: it starts with the
+            // picture, and Ctrl+⌘Q locks before a frame has taken it.
+            state.settings.screen_saver.lock_minutes = 5;
+            state.power.last_activity = Instant::now() - Duration::from_secs(120);
+            state.power_tick();
+            assert!(!state.lock.locked() && state.saver.running());
+            let taken = picture(state).expect("Lens started without a picture");
+            assert_eq!(shots(state), 1);
+            // (A picture an earlier frame saved goes too.)
+            std::fs::write(&taken, b"the desktop").unwrap();
+            let shown = state.lock.over.clone();
+            state.lock_screen();
+            assert!(state.lock.locked() && state.saver.running());
+            assert_ne!(state.lock.over, shown, "the saver with the picture still drew over the lock screen");
+            assert_eq!(state.saver.test_launches().len(), 3);
+            assert_eq!(picture(state), None);
+            assert_eq!(shots(state), 0);
+            assert!(!taken.exists());
+            // The saver without it draws on over the lock screen.
+            state.power.last_activity = Instant::now() - Duration::from_secs(150);
+            state.power_tick();
+            assert!(state.saver.running() && !state.power.display_asleep);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn never_cancels_a_pending_away_lock_and_resume_uses_the_current_reading() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_system::presence::Presence;
+        isolated("power::tests::never_cancels_a_pending_away_lock_and_resume_uses_the_current_reading", || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            let state = &mut rig.state;
+            state.settings.power.lock_when_away_seconds = 60;
+            state.settings.power.wake_on_return = true;
+            state.presence_changed(Presence::default());
+            assert!(state.power.away_lock.is_some());
+            state.settings.security.never_lock_by_itself = Some(true);
+            state.presence_settings();
+            assert!(state.power.away_lock.is_none());
+            state.away_timeout();
+            assert!(!state.lock.locked());
+            state.power.display_asleep = true;
+            state.presence_changed(Presence { present: true, attentive: None });
+            assert!(!state.power.display_asleep);
+            state.presence_changed(Presence::default());
+            assert!(state.power.away_lock.is_none());
+            state.settings.security.never_lock_by_itself = Some(false);
+            state.presence_settings();
+            assert_eq!(state.power.away_lock.map(|(seconds, _)| seconds), Some(60));
+            state.away_timeout();
+            assert!(state.lock.locked());
+        });
+    }
 
     #[test]
     fn headless_simulates_a_backlight() {
@@ -1424,6 +2163,67 @@ mod tests {
 
     #[cfg(feature = "udev")]
     #[test]
+    fn brightness_survives_a_reload_before_the_power_tick() {
+        use crate::test_panels::{Rig, isolated_with_env};
+        use olo_protocol::{Reply, Request};
+
+        isolated_with_env("power::tests::brightness_survives_a_reload_before_the_power_tick", &[("WAYLAND_DISPLAY", "panels")], || {
+            let mut rig = Rig::start();
+            let state = &mut rig.state;
+            state.discover_brightness();
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            let levels = [0.5, 0.625];
+            for (panel, level) in rig.panels.iter().zip(levels) {
+                assert!(matches!(state.handle_ipc(Request::SetOutputBrightness { name: panel.name(), level }, &conn), Some(Reply::Ok)));
+            }
+            let Some(Reply::Settings { settings }) = state.handle_ipc(Request::GetSettings, &conn) else { panic!("missing settings") };
+            let read = rig.panels.each_ref().map(|o| settings.display.brightness_for(&crate::desktop::display_key(o), &o.name()));
+            assert_eq!(read, levels);
+
+            // A reload can end the event loop before the next power tick.
+            state.save_layout();
+            state.save_handover();
+            drop(rig);
+            let mut next = Rig::start();
+            next.state.discover_brightness();
+            let restored = next.panels.each_ref().map(|panel| next.state.power.brightness_for(&panel.name()));
+            assert_eq!(restored, levels.map(Some), "levels after reload, GetSettings before reload gave {read:?}");
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn rescue_reports_brightness_before_the_power_tick() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{Reply, Request};
+
+        isolated("power::tests::rescue_reports_brightness_before_the_power_tick", || {
+            let mut rig = Rig::start();
+            let state = &mut rig.state;
+            state.discover_brightness();
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            let levels = |settings: &olo_protocol::Settings| rig.panels.each_ref().map(|panel| settings.display.brightness_for(&crate::desktop::display_key(panel), &panel.name()));
+            state.set_brightness(0.5);
+            state.power_displays_tick();
+
+            // Rescue uses a safe display layout. Clients still edit their own settings.
+            let real = state.settings.clone();
+            state.settings.display.main = Some(crate::desktop::display_key(&rig.panels[0]));
+            state.rescue = Some(crate::rescue::Rescue { real, workspace: 1, before: Default::default(), since: Instant::now() });
+            state.set_brightness(0.25);
+            state.set_output_brightness("DSI-2", 0.625).unwrap();
+            let Some(Reply::Settings { settings }) = state.handle_ipc(Request::GetSettings, &conn) else { panic!("missing settings") };
+            assert_eq!(levels(&settings), [0.25, 0.625]);
+            assert_eq!(levels(&crate::desktop::load_settings()), [0.5, 1.0], "slider changes should still be batched");
+            state.power_displays_tick();
+            let saved = crate::desktop::load_settings();
+            assert_eq!(levels(&saved), [0.25, 0.625]);
+            assert_eq!(saved.display.main, None, "Rescue's main panel leaked into the saved layout");
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
     fn each_slider_and_key_reaches_its_own_backlight() {
         use crate::test_panels::{Rig, WIDTH, isolated};
         use std::fs;
@@ -1450,10 +2250,12 @@ mod tests {
             let Job::FindDisplays(names) = rx.try_recv().unwrap() else { panic!("expected display discovery") };
             let scan = || Displays::backlights(names.clone(), Backlights::read_from(&class, &data));
             let writes = || {
-                rx.try_iter().map(|job| match job {
-                    Job::Brightness(b, raw) => (b.name.clone(), raw),
-                    _ => panic!("unexpected power job"),
-                }).collect::<Vec<_>>()
+                rx.try_iter()
+                    .map(|job| match job {
+                        Job::Brightness(b, raw) => (b.name.clone(), raw),
+                        _ => panic!("unexpected power job"),
+                    })
+                    .collect::<Vec<_>>()
             };
 
             // Only one udev record has arrived. Neither saved level can
@@ -1515,7 +2317,140 @@ mod tests {
 
     #[test]
     fn built_in_panels() {
-        assert!(is_internal("eDP-1") && is_internal("LVDS-1") && is_internal("DSI-1"));
-        assert!(!is_internal("DP-1") && !is_internal("HDMI-A-1") && !is_internal("HEADLESS-1"));
+        let check = || {
+            assert!(is_internal("eDP-1") && is_internal("LVDS-1") && is_internal("DSI-1"));
+            assert!(!is_internal("DP-1") && !is_internal("HDMI-A-1") && !is_internal("HEADLESS-1"));
+        };
+        // A setting inherited from a headless test must not turn an
+        // external monitor into the built-in panel on another backend.
+        #[cfg(feature = "udev")]
+        crate::test_panels::isolated_with_env("power::tests::built_in_panels", &[("OLO_INTERNAL_OUTPUT", "DP-1")], check);
+        #[cfg(not(feature = "udev"))]
+        check();
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn wake_restores_the_keyboard_light_set_by_hardware_during_startup() {
+        crate::test_panels::isolated("power::tests::wake_restores_the_keyboard_light_set_by_hardware_during_startup", || {
+            let root = std::env::temp_dir();
+            let device = root.join("leds/asus::kbd_backlight");
+            std::fs::create_dir_all(&device).unwrap();
+            std::fs::write(device.join("max_brightness"), "3").unwrap();
+            let lights = Backlights::read_from(&root.join("leds"), &root);
+            let light = lights.internal().unwrap();
+
+            // The first read failed. The watch has a level waiting
+            // before app_server registers its receiver.
+            let mut rig = crate::test_panels::Rig::start();
+            let (tx, rx) = calloop::channel::channel();
+            let (jobs, writes) = channel();
+            rig.state.power.jobs = Some(jobs);
+            rig.state.power.keyboard = Some(light.clone());
+            rig.state.power.keyboard_level = light.level();
+            assert_eq!(rig.state.power_status().keyboard_backlight, None);
+            tx.send(2).unwrap();
+            rig.state.power.keyboard_changed = Some(rx);
+            rig.state.listen_to_keyboard_light();
+            rig.step();
+            assert_eq!(rig.state.power_status().keyboard_backlight, Some(olo_system::backlight::to_level(2, 3)));
+
+            rig.state.backend_data.woken.clear();
+            tx.send(2).unwrap();
+            rig.step();
+            assert!(rig.state.backend_data.woken.is_empty(), "a duplicate woke the display");
+            assert!(writes.try_recv().is_err(), "a report wrote back to the keyboard");
+
+            rig.state.power.display_asleep = true;
+            rig.state.power_activity();
+            assert!(matches!(writes.try_recv(), Ok(Job::KeyboardBacklight(2))));
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    fn convertible() -> crate::test_panels::Rig {
+        let mut rig = crate::test_panels::Rig::start();
+        rig.state.plug_display("DSI-2", false).unwrap();
+        // The child has its own empty TMPDIR. The test supplies each
+        // reading by writing the corresponding IIO file there.
+        rig.state.sensors.tilt = Some(std::env::temp_dir());
+        rig.state.sensors.light = Some(std::env::temp_dir());
+        rig.state.listen_to_sensors();
+        rig
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn unfolding_during_sleep_restores_the_saved_rotation() {
+        crate::test_panels::isolated("power::tests::unfolding_during_sleep_restores_the_saved_rotation", || {
+            let mut rig = convertible();
+            for (axis, value) in [("x", "-9"), ("y", "0"), ("z", "0")] {
+                std::fs::write(std::env::temp_dir().join(format!("in_accel_{axis}_raw")), value).unwrap();
+            }
+            let panel = rig.panels[0].clone();
+            let normal = panel.current_transform();
+            rig.state.tablet_mode(true);
+            while panel.current_transform() == normal {
+                rig.step();
+            }
+            let portrait = crate::desktop::rotation_transform(90);
+            assert_eq!(panel.current_transform(), portrait);
+            rig.state.power.display_asleep = true;
+            rig.state.power_changed();
+            assert_eq!(panel.current_transform(), portrait);
+            rig.state.tablet_mode(false);
+            rig.state.power.display_asleep = false;
+            rig.state.power_changed();
+            assert_eq!(panel.current_transform(), normal);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn manual_rotation_wins_before_the_first_tilt() {
+        crate::test_panels::isolated("power::tests::manual_rotation_wins_before_the_first_tilt", || {
+            let mut rig = convertible();
+            rig.state.tablet_mode(true);
+            let config = olo_protocol::OutputConfig { rotation: Some(270), ..Default::default() };
+            rig.state.configure_output("DSI-1", config).unwrap();
+            assert_eq!(rig.panels[0].current_transform(), crate::desktop::rotation_transform(270));
+            assert_eq!(rig.state.output_infos()[0].auto_rotate, Some(false));
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn the_first_light_reading_saves_only_a_current_choice() {
+        crate::test_panels::isolated("power::tests::the_first_light_reading_saves_only_a_current_choice", || {
+            let mut rig = convertible();
+            let key = crate::desktop::display_key(&rig.panels[0]);
+            let light = |on| olo_protocol::OutputConfig { auto_brightness: Some(on), ..Default::default() };
+            rig.state.configure_output("DSI-1", light(true)).unwrap();
+            rig.state.set_brightness(0.8);
+            rig.state.configure_output("DSI-1", light(false)).unwrap();
+            rig.state.set_brightness(0.5);
+            rig.state.configure_output("DSI-1", light(true)).unwrap();
+            let raw = std::env::temp_dir().join("in_illuminance_raw");
+            std::fs::write(&raw, "0").unwrap();
+            while rig.state.sensors.lux.is_none() {
+                rig.step();
+            }
+            assert_eq!(rig.state.settings.display.auto_brightness_for(&key, "DSI-1"), (true, 0.0));
+
+            rig.state.configure_output("DSI-1", light(false)).unwrap();
+            std::fs::remove_file(&raw).unwrap();
+            rig.state.configure_output("DSI-1", light(true)).unwrap();
+            rig.state.set_brightness(0.6);
+            // The slider's own save has already happened before the sample.
+            rig.state.power_displays_tick();
+            std::fs::write(&raw, "0").unwrap();
+            while rig.state.sensors.lux.is_none() {
+                rig.step();
+            }
+            rig.state.power_displays_tick();
+            let (_, bias) = crate::desktop::load_settings().display.auto_brightness_for(&key, "DSI-1");
+            assert!((bias - 0.4).abs() < 0.01, "saved bias was {bias}");
+            rig.state.configure_output("DSI-1", light(false)).unwrap();
+        });
     }
 }

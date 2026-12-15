@@ -75,9 +75,8 @@ fn link() -> &'static Link {
     })
 }
 
-/// The session's list, followed: told each change while connected; when
-/// the connection ends (the session re-executing for an upgrade), again
-/// as soon as its socket is made again, its folder watched meanwhile.
+/// The session keeps this watch through an upgrade. If an older build
+/// closes it, watch the folder and reconnect as soon as the socket returns.
 fn follow(shared: &Arc<Mutex<Shared>>, out: &olo_kit::Proxy) {
     let path = socket();
     loop {
@@ -191,16 +190,9 @@ fn behind(pid: i32) -> bool {
 /// an age: a session's services all start together, and an age said
 /// nothing a row's neighbours didn't; nor does it change as it's shown.)
 fn started(since: u64, clock: &olo_protocol::ClockSettings) -> String {
-    // SAFETY: localtime_r fills the zeroed tm we own.
-    let at = |secs: u64| unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let t = secs as libc::time_t;
-        libc::localtime_r(&t, &mut tm);
-        tm
-    };
-    let (tm, today) = (at(since), at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())));
-    let plain = olo_protocol::ClockSettings { show_seconds: false, show_day: (tm.tm_yday, tm.tm_year) != (today.tm_yday, today.tm_year), ..clock.clone() };
-    plain.format(tm.tm_hour as u32, tm.tm_min as u32, 0, tm.tm_wday as u32)
+    let day = olo_kit::when::local_day(since as i64);
+    let time = olo_kit::when::time(since as i64, clock.twenty_four_hour);
+    if day == olo_kit::when::local_day(olo_kit::when::now()) { time } else { format!("{} {time}", day.weekday_name(true)) }
 }
 
 fn row(s: &Service, clock: &olo_protocol::ClockSettings) -> Row {

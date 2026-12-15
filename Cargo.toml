@@ -40,6 +40,7 @@ olo-net = { path = "crates/net" }
 olo-pqc = { path = "crates/pqc" }
 olo-host-setup = { path = "crates/host-setup" }
 olo-release = { path = "crates/release" }
+olo-pacman = { path = "crates/pacman" }
 olo-mail = { path = "crates/mail" }
 olo-google = { path = "crates/google" }
 olo-fastmail = { path = "crates/fastmail" }
@@ -131,6 +132,12 @@ rust_h265 = { path = "vendor/rust_h265" }
 velato = { path = "vendor/velato" }
 mp4 = { path = "vendor/mp4" }
 taffy = { path = "vendor/taffy" }
+# xkbcommon 0.8.0: libxkbcommon opened when first used, not linked
+# (vendor/README.md).
+xkbcommon = { path = "vendor/xkbcommon" }
+# Let an idle pulseaudio client close quietly when its last handle
+# goes away (vendor/README.md).
+pulseaudio = { path = "vendor/pulseaudio" }
 
 [profile.release]
 debug = "line-tables-only"

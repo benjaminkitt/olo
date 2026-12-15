@@ -135,6 +135,42 @@ pub fn is_official_repo(repo: &str) -> bool {
     repo.eq_ignore_ascii_case(OFFICIAL_REPO)
 }
 
+/// The identity recorded when Olo was installed. Older records can lack
+/// the tag or repository. A missing record is normal for a source build.
+#[derive(Deserialize, Default)]
+pub struct InstalledRelease {
+    pub version: Option<String>,
+    pub tag: Option<String>,
+    pub repo: Option<String>,
+}
+
+/// Read one complete record. If the record exists but is unreadable,
+/// callers must not silently switch to another publisher.
+pub fn installed_release_in(prefix: &Path) -> std::io::Result<InstalledRelease> {
+    use std::io::{ErrorKind, Read};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    const LIMIT: u64 = 64 * 1024;
+    let path = prefix.join("share/olo/release.json");
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(InstalledRelease::default()),
+        opened => opened?,
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let mut release: InstalledRelease = serde_json::from_slice(&bytes)?;
+    if let Some(repo) = release.repo.as_mut() {
+        *repo = parse_repo(repo).map_err(|_| ErrorKind::InvalidData)?;
+    }
+    Ok(release)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdateSettings {
@@ -259,9 +295,8 @@ mod tests {
 
     #[test]
     fn update_settings_round_trip_and_reject_bad_forks() {
-        let dir = std::env::temp_dir().join(format!("olo-update-settings-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let file = dir.join("updates.json");
+        let dir = crate::test_dir::new("updates-");
+        let file = dir.path().join("updates.json");
         assert_eq!(UpdateSettings::load_from(&file), UpdateSettings::default());
         assert_eq!(UpdateSettings::default().active_fork(), None);
 
@@ -281,7 +316,5 @@ mod tests {
         assert_eq!(bad.active_fork(), None);
         let official = UpdateSettings { use_fork: true, fork: "benmyles/olo".into() };
         assert_eq!(official.active_fork(), None);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

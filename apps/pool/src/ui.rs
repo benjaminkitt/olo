@@ -1394,11 +1394,16 @@ impl Hub {
         for (i, c) in carried.into_iter().enumerate() {
             let op = self.ops.lock().unwrap().begin(c.target.as_deref());
             let cancel = Arc::new(signin::Cancel::default());
+            // Keep the change waiting until Watch has ended the program.
+            let work = olo_token_pool::ownership::admit(c.provider);
+            if work.is_err() {
+                cancel.cancel();
+            }
             // (As long as it had left, never longer than a sign-in waits,
             // whatever the clock did meanwhile; Astra's second review, #33.)
             let left = c.until_ms.saturating_sub(at).clamp(0, SIGN_IN_WAIT.as_millis() as i64);
             let until = if c.read { Instant::now() + SIGN_IN_WAIT } else { Instant::now() + Duration::from_millis(left as u64) };
-            if Some(i) == shown && self.waiting.is_none() {
+            if Some(i) == shown && self.waiting.is_none() && !cancel.cancelled() {
                 self.waiting = Some(Waiting { provider: c.provider, target: c.target.clone(), cancel: cancel.clone(), until, browser: false, page: None });
             }
             if !self.open.begin(op, c.clone(), cancel.clone()) {
@@ -1421,6 +1426,11 @@ impl Hub {
                 // another timed wait; where it can't be read now, said, and
                 // its directory left as it is; Astra's second review, #33.)
                 if c.read {
+                    if work.is_err() {
+                        // Keep the only copy of a sign-in already read.
+                        open.forget(op);
+                        return;
+                    }
                     let found = import::read_separate(c.provider, &c.dir).map_err(import::Unread::text);
                     if found.is_ok() {
                         open.read(op);
@@ -1435,6 +1445,7 @@ impl Hub {
                 }
                 let f = Following { p: c.provider, dir: c.dir, target: c.target, op, cancel, until, resumed: true };
                 follow(f, None, &open, &proxy);
+                drop(work);
             });
         }
     }
@@ -1636,13 +1647,21 @@ impl Hub {
             // (The demo as a host's window: its sheet, of made-up rows.)
             Act::Sync if made_up => return crate::sync::demo(),
             _ if made_up => return,
-            Act::Rename(id, name) => self.shared.rename(&id, &name),
+            Act::Rename(id, name) => {
+                if let Err(why) = self.shared.rename(&id, &name) {
+                    self.set_note(Some((olo_kit::words::of_said(&why), true).into()));
+                }
+            }
             Act::Remove(id) => {
                 let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
                 let done = self.shared.remove(&id).map(|()| olo_kit::tr!("{} left the pool.", name).to_string());
                 self.set_note(Some(done.map_or_else(|e| (e, true), |m| (m, false)).into()));
             }
-            Act::Enable(id, on) => self.shared.set_enabled(&id, on),
+            Act::Enable(id, on) => {
+                if let Err(why) = self.shared.set_enabled(&id, on) {
+                    self.set_note(Some((olo_kit::words::of_said(&why), true).into()));
+                }
+            }
             Act::Redeem(id) => {
                 let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
                 let (shared, proxy) = (self.shared.clone(), self.proxy.clone());
@@ -1719,6 +1738,36 @@ impl Hub {
         self.handle(message);
     }
 
+    /// The footer shows only one wait. A launcher carried from an
+    /// earlier version can still be running behind that wait.
+    fn cancel_held_sign_ins(&mut self) {
+        let in_play = self.open.in_play.lock().unwrap();
+        if self.waiting.is_none() && in_play.entries.is_empty() && self.importing.shown().is_none() {
+            return;
+        }
+        let Some(status) = olo_token_pool::ownership::status() else { return };
+        let before = self.importing.shown();
+        let mut changed = false;
+        let held = |p: &Provider| status.held.contains_key(p);
+        if let Some(wait) = self.waiting.take_if(|w| held(&w.provider)) {
+            wait.cancel.cancel();
+            changed = true;
+        }
+        for entry in &in_play.entries {
+            if !entry.carried.read && held(&entry.carried.provider) && !entry.cancel.cancelled() {
+                entry.cancel.cancel();
+            }
+        }
+        drop(in_play);
+        if self.importing.running.as_ref().is_some_and(|(p, _, _)| held(p)) {
+            self.importing.wanted = false;
+        }
+        self.importing.queued.retain(|(p, _, _)| !held(p));
+        if changed || before != self.importing.shown() {
+            self.tell();
+        }
+    }
+
     fn handle(&mut self, message: Box<dyn std::any::Any + Send>) {
         if let Some(launch) = message.downcast_ref::<olo_kit::instance::Launch>() {
             if let Some(tab) = requested_tab(&launch.args) {
@@ -1731,6 +1780,7 @@ impl Hub {
         let Ok(msg) = message.downcast::<Msg>() else { return };
         match *msg {
             Msg::Changed => {
+                self.cancel_held_sign_ins();
                 if let Some(w) = &self.win {
                     w.messenger().send(WinMsg::Changed);
                 }
@@ -1921,7 +1971,7 @@ impl Hub {
                 // Where it couldn't start, this one serves on, and says so.)
                 self.restarting = true;
                 self.tell();
-                if !hand_over(&self.shared, &self.open, &self.proxy) {
+                if hand_over(&self.shared, &self.open, &self.proxy) != Handover::Started {
                     self.restarting = false;
                     self.set_note(Some((olo_kit::words::tr("Token Pool couldn’t start again just now; it is still running.").to_owned(), true).into()));
                 }
@@ -2136,6 +2186,9 @@ fn page_height(vp: olo_kit::Size<Pixels>) -> f32 {
 /// table's head and two rows.
 const RECENT_LEAST: f32 = m::LABEL_ROW + 6.0 + 3.0 * (DETAIL_ROW + 6.0) + 2.0;
 
+// Allow a name up to gpt-5.4-codex, including its dot and insets.
+const MODEL_CAP: f32 = 88.0;
+
 fn direct_use(d: &DirectUse) -> String {
     let client = match d.provider {
         Provider::Claude => "Claude Code (Anthropic)",
@@ -2155,6 +2208,10 @@ fn direct_use(d: &DirectUse) -> String {
 
 fn small_width(text: &str) -> f32 {
     f32::from(style::text_width(text.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil()
+}
+
+fn request_heading_width(label: &'static str) -> f32 {
+    f32::from(style::text_width(label, style::SMALL_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + 4.0
 }
 
 struct LegendLine<'a> {
@@ -3492,6 +3549,7 @@ impl PoolWindow {
         let win_tx = cx.messenger();
         let target_for_cb = target.clone();
         match crate::manual::ManualSignInSheet::open(
+            self.shared.clone(),
             provider,
             self.of.host.clone(),
             target_name,
@@ -4370,7 +4428,18 @@ impl PoolWindow {
         let vp_w = f32::from(vp.width);
         let vp_h = f32::from(vp.height);
         let compact_h = vp_h < 520.0;
-        let two_col = compact_h && vp_w >= 560.0;
+        let h24 = olo_kit::when::twenty_four_hour();
+        let left_w = (vp_w * 0.41).clamp(244.0, 480.0);
+        let table_width = |width: f32| width - 4.0 - widgets::SCROLL_BAR - 2.0 * m::TIGHT;
+        let beside = table_width(page_width(vp) - left_w - 20.0);
+        // The clock without its weekday, the model and the Status heading
+        // must fit beside the chart. Measure both morning and afternoon
+        // so crossing noon or receiving a request cannot move the chart.
+        let two_col = compact_h && vp_w >= 560.0 && {
+            let clock = |hour| small_width(&olo_kit::when::civil_time(hour, 58, None, h24)) + 1.0;
+            let time = clock(11).max(clock(23)).max(request_heading_width(olo_kit::tr!("Time")));
+            beside >= time + MODEL_CAP + request_heading_width(olo_kit::tr!("Status")) + 2.0 * 11.0
+        };
         // Short two-column tiles (quarter / horizontal half / horizontal
         // third): the chart's heading and the Span pop-up on the left
         // column's top row, level with "Recent Requests" on the right.
@@ -4421,7 +4490,6 @@ impl PoolWindow {
         let series: Vec<Series> = draw_order.iter().map(|&i| Series::new(clients_list[i].clone(), client_color(p, &clients_list[i]), Rc::new(lines[i].clone())).fill(false)).collect();
         let fmt = |v: f64| if v >= 10.0 || (v - v.round()).abs() < 1e-6 { format!("{v:.0}/min") } else { format!("{v:.1}/min") };
         let span_secs = (span_mins * 60) as f64;
-        let h24 = olo_kit::when::twenty_four_hour();
         let graph = Graph::new(format!("pool-activity-{span_name}"), series, t as f64 + span_secs * 0.015)
             .span(span_secs)
             .grid(grid_secs)
@@ -4430,7 +4498,6 @@ impl PoolWindow {
             .x_labels(move |sec| ClockLabel::Tick.format(sec as i64, h24))
             .smooth(false);
 
-        let left_w = (vp_w * 0.41).clamp(244.0, 480.0);
         let room = if two_col { left_w } else { page_width(vp) };
         let stack_legend = if two_col { left_w < 380.0 } else { vp_w < 860.0 && !short_one_col };
         let compact_inline = (two_col && !stack_legend) || short_one_col;
@@ -4470,7 +4537,9 @@ impl PoolWindow {
         let max_name = (space - widest(&|l| l.stats_width(compact, with_tokens))).max(0.0);
         let mut legend_widths = Vec::new();
         for line in lines {
-            let width = if stack_legend { name_w } else { small_width(line.client) }.min(max_name);
+            // A fractional pixel lost to rounding can turn Codex into Cod…
+            // even when the label has the full measured width in points.
+            let width = if stack_legend { name_w } else { small_width(line.client) + 1.0 }.min(max_name);
             let stats_w = line.stats_width(compact, with_tokens);
             legend_widths.push(7.0 + 6.0 + width + gap + stats_w);
             let item = line.draw(width, gap, compact, with_tokens, p, sec_panel);
@@ -4518,8 +4587,7 @@ impl PoolWindow {
 
         // (The page's own width: 8 points more had a column the table
         // hadn't room for; Astra's review, 2026-11-28.)
-        let well_w = if two_col { page_width(vp) - left_w - 20.0 } else { page_width(vp) };
-        let inner_w = well_w - 4.0 - widgets::SCROLL_BAR - 2.0 * m::TIGHT;
+        let inner_w = if two_col { beside } else { table_width(page_width(vp)) };
         let recent = recent_requests(pool, since, RECENT_TABLE_LIMIT);
         let direct = &combined.direct[combined.direct.partition_point(|d| d.at < since)..];
         let recent_well = self.recent_requests_well(&live, &recent, direct, inner_w, t_ms, span_name, p, cx);
@@ -4587,9 +4655,8 @@ impl PoolWindow {
         let sec_panel = secondary_ink(p, p.panel_background);
         let sec_list = secondary_ink(p, p.list_background);
         let account_w = 88.0;
-        let header_width = |text| f32::from(style::text_width(text, style::SMALL_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + 4.0;
-        let in_w = header_width(olo_kit::tr!("Input")).max(42.0);
-        let out_w = header_width(olo_kit::tr!("Output")).max(38.0);
+        let in_w = request_heading_width(olo_kit::tr!("Input")).max(42.0);
+        let out_w = request_heading_width(olo_kit::tr!("Output")).max(38.0);
         let running = olo_kit::tr!("Running");
         let live_text = live.iter().map(|o| {
             let status = if o.started_ms > 0 { format!("{running} · {}", duration((t_ms - o.started_ms).max(0) as u64)) } else { running.to_owned() };
@@ -4606,7 +4673,7 @@ impl PoolWindow {
             })
             .collect();
         // Time fills its column, with one point for the pixel grid.
-        let time_width = |rows: &[RequestLabels]| rows.iter().map(|r| small_width(&r.time) + 1.0).fold(header_width(olo_kit::tr!("Time")), f32::max);
+        let time_width = |rows: &[RequestLabels]| rows.iter().map(|r| small_width(&r.time) + 1.0).fold(request_heading_width(olo_kit::tr!("Time")), f32::max);
         let mut time_w = time_width(&cells);
         // Reserve a stable allowance for picking columns. The cell itself
         // takes what its words need, including the whole HTTP code.
@@ -4619,13 +4686,12 @@ impl PoolWindow {
         let available = inner_w - 2.0 * 11.0 - io - if show_account_col { account_w + 11.0 } else { 0.0 };
         // A notice spans all columns after Time.
         let requests = live.len() + recent.len();
-        let status_width = |rows: &[RequestLabels]| rows[..requests].iter().map(|r| small_width(&r.status)).fold(header_width(olo_kit::tr!("Status")), f32::max);
+        let status_width = |rows: &[RequestLabels]| rows[..requests].iter().map(|r| small_width(&r.status)).fold(request_heading_width(olo_kit::tr!("Status")), f32::max);
         let mut status_w = status_width(&cells);
         // Measure names only when a short row would squeeze Model. Allow
         // for the dot, gap, right inset and one point for pixel rounding.
         // At 88 points the column fits gpt-5.4-codex. A longer name can
         // shorten here without making the table drop more information.
-        const MODEL_CAP: f32 = 88.0;
         let mut model_w = model_heading;
         let timer = if live.is_empty() { 0.0 } else { small_width(&format!("{running} · 88.8s")) };
         if available - time_w - status_w.max(timer) < MODEL_CAP {
@@ -5256,7 +5322,11 @@ impl View for PoolWindow {
 
     fn message(&mut self, message: WinMsg, cx: &mut Cx<Self>) {
         match message {
-            WinMsg::Changed => {}
+            WinMsg::Changed => {
+                if let Some(sheet) = &self.manual_sheet {
+                    sheet.messenger().send(crate::manual::ManualMsg::CheckOwnership);
+                }
+            }
             WinMsg::Told(told) => {
                 if told == self.told {
                     return;
@@ -5523,11 +5593,20 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
     let saved = flags.clone();
     // (Upgraded the old way, in place: the sign-ins in play held as they
     // are for the new version too.)
+    let thaw = flags.clone();
+    let failed = shared.clone();
+    olo_kit::on_upgrade_check(
+        |file| olo_token_pool::replacement::check(file, olo_token_pool::replacement::ACCOUNT_DESKTOP),
+        move || {
+            thaw.thaw();
+            failed.drain.end();
+        },
+    );
     olo_kit::on_upgrade(move |_| Some(saved.freeze().0));
 
     let due = shared.clone();
     olo_kit::on_upgrade_due(move || {
-        if hand_over(&due, &flags, &proxy) {
+        if hand_over(&due, &flags, &proxy) != Handover::InPlace {
             return;
         }
         due.drain.begin();
@@ -5666,16 +5745,29 @@ fn wait_to_finish(shared: &std::sync::Weak<Shared>, open: &Open, ending: &[u64],
     }
 }
 
-fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> bool {
-    use std::os::unix::process::CommandExt as _;
-    let Ok(exe) = std::env::current_exe() else { return false };
+#[derive(PartialEq)]
+enum Handover {
+    Started,
+    InPlace,
+    Refused,
+}
+
+fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover {
+    let Ok(exe) = std::env::current_exe() else { return Handover::InPlace };
     let exe = std::path::PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
-    let mut cmd = std::process::Command::new(&exe);
+    let (exe, _account_lock) = match olo_token_pool::replacement::Program::open(&exe, olo_token_pool::replacement::ACCOUNT_DESKTOP) {
+        Ok(next) => next,
+        Err(e) => {
+            tracing::warn!("keeping the running pool: {e}");
+            return Handover::Refused;
+        }
+    };
+    let mut cmd = std::process::Command::new(exe.path());
     cmd.args(std::env::args_os().skip(1)).env(olo_xdg::NEW_INSTANCE, "1").env(KEPT_ENV, "1");
     // (The sockets and the pipe inherited by the copy alone, never made
     // inheritable here: `Drain::for_a_copy`.)
     if !shared.drain.for_a_copy(&mut cmd) {
-        return false;
+        return Handover::InPlace;
     }
     let finishing = shared.drain.finishing();
     match &finishing {
@@ -5721,7 +5813,7 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> bool {
             shared.drain.finished();
             tracing::warn!("pool: couldn’t start the new version beside this one ({e}); upgrading the old way");
             olo_kit::instance::listen(crate::APP_ID, proxy.clone());
-            return false;
+            return Handover::InPlace;
         }
     };
     tracing::info!(pid = child.id(), "pool: the new version takes every new request; finishing what this one has");
@@ -5752,12 +5844,12 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> bool {
             std::process::exit(0);
         }
         tracing::info!("pool: finished; staying as the keeper of the new version");
-        let e = std::process::Command::new(&exe).env(KEEPER_ENV, "1").env_remove(KEPT_ENV).exec();
+        let e = olo_xdg::exec_self(std::process::Command::new(exe.path()).env(KEEPER_ENV, "1").env_remove(KEPT_ENV));
         tracing::warn!("pool: couldn’t become the keeper ({e}); ending");
         std::process::exit(0);
     });
     drop(child);
-    true
+    Handover::Started
 }
 
 #[cfg(test)]
@@ -5820,6 +5912,116 @@ mod tests {
 
     fn in_play(open: &Open) -> Vec<(u64, std::path::PathBuf, bool)> {
         open.in_play.lock().unwrap().entries.iter().map(|e| (e.op, e.carried.dir.clone(), e.carried.read)).collect()
+    }
+
+    #[test]
+    #[ignore = "live: cancelling browser and carried sign-ins during an ownership change"]
+    fn a_change_ends_only_the_sign_ins_for_its_program() {
+        use olo_token_pool::{
+            ownership::{Change, Mode},
+            store::Store,
+            upstream::Upstreams,
+            websignin::{self, Ended, ManualFlow, Pages, Words},
+        };
+        use std::{
+            os::unix::process::ExitStatusExt,
+            process::{Command, Stdio},
+        };
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        if std::env::var_os("OLO_TEST_SIGN_INS").is_none() {
+            let scratch = Scratch::new("sign-in-change");
+            let root = scratch.0.path();
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "ui::tests::a_change_ends_only_the_sign_ins_for_its_program"])
+                .env_clear()
+                .current_dir(root)
+                .env("OLO_TEST_SIGN_INS", "1")
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("PATH", root.join("bin"))
+                .env("CODEX_HOME", root.join("codex"))
+                .env("CLAUDE_CONFIG_DIR", root.join("claude"))
+                .env("OLO_POOL_KEYFILE", root.join("key"))
+                .env("OLO_POOL_NO_TUNNEL", "1")
+                .env("OLO_POOL_PORT", "0")
+                .env("OLO_POOL_PROXY_PORT", "0")
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("XDG_STATE_HOME", root.join("state"))
+                .env("XDG_RUNTIME_DIR", root.join("run"))
+                .status()
+                .unwrap();
+            assert!(result.success());
+            return;
+        }
+        let root = std::env::temp_dir();
+        assert_eq!(root, std::env::current_dir().unwrap());
+        assert_eq!(olo_token_pool::store::path(), root.join("config/olo/pool.vault"));
+        let (store, saved) = Store::open().unwrap();
+        store.save(&saved).unwrap();
+        olo_token_pool::ownership::start();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let up = Upstreams::fake(&base);
+        let (proxy, rx) = listening();
+        let tx = proxy.clone();
+        let shared = Shared::new(saved, Some(store), up.clone(), move || tx.send(Msg::Changed));
+        let mut hub = Hub::new(shared.clone(), 0, proxy);
+        let p = Provider::Claude;
+        let other = Provider::Codex;
+        let cancel = Arc::new(signin::Cancel::default());
+        let until = Instant::now() + SIGN_IN_WAIT;
+        hub.waiting = Some(Waiting { provider: p, target: None, cancel: cancel.clone(), until, browser: true, page: None });
+        let abort = cancel.clone();
+        let (opened, page) = std::sync::mpsc::channel();
+        let (done, ended) = std::sync::mpsc::channel();
+        let pages = Pages { claude: base.clone(), claude_manual_redirect: base.clone(), codex: base, codex_port: 0 };
+        let manual = ManualFlow::begin(p, None, &pages).unwrap();
+        let late = up.clone();
+        let browser = std::thread::spawn(move || {
+            let result = websignin::sign_in_at(p, None, &cancel, until, &Words::default(), &pages, &up, |_| {
+                opened.send(()).unwrap();
+                Ok(())
+            });
+            done.send(matches!(result, Err(Ended::Cancelled))).unwrap();
+        });
+        page.recv_timeout(HANG_GUARD).expect("the browser page did not open");
+        let scratch = Scratch::new("carried");
+        let dir = scratch.sign_in("sam");
+        let mut launcher = Command::new("/bin/cat").env("CLAUDE_CONFIG_DIR", &dir).stdin(Stdio::piped()).spawn().unwrap();
+        // Child::wait closes stdin. Keep the pipe open until the watcher ends the stand-in.
+        let _input = launcher.stdin.take().unwrap();
+        let pid = launcher.id();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let start = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap();
+        olo_token_pool::store::write_private(&dir.join(".launched"), format!("{pid} {start}\n").as_bytes()).unwrap();
+        let carried = Carried { until_ms: i64::MAX, ..carried(&dir, "sam", false) };
+        hub.resume_beneath(vec![carried], scratch.0.path().to_owned(), None);
+        hub.importing.ask(p, None, || 5);
+        hub.importing.ask(other, None, || 6);
+        let change = Change { provider: p, generation: 0, target: Mode::AccountPool, id: "first".into() };
+        change.begin(&shared).unwrap();
+        hub.handle(rx.recv_timeout(HANG_GUARD).expect("no ownership notification"));
+        let closed = hub.waiting.is_none() && abort.cancelled();
+        let carried_cancelled = hub.open.in_play.lock().unwrap().entries.iter().all(|entry| entry.cancel.cancelled());
+        // Even the failing run ends both stand-ins and waits for them.
+        abort.cancel();
+        for entry in &hub.open.in_play.lock().unwrap().entries {
+            entry.cancel.cancel();
+        }
+        assert!(ended.recv_timeout(HANG_GUARD).expect("the browser did not stop"));
+        browser.join().unwrap();
+        let (sent, exited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sent.send(launcher.wait().unwrap().signal()).unwrap());
+        assert_eq!(exited.recv_timeout(HANG_GUARD).expect("the carried sign-in did not stop"), Some(libc::SIGTERM));
+        assert!(closed, "the browser is still waiting");
+        assert!(manual.exchange("fake", &late).is_err_and(|why| why.contains("unfinished")));
+        drop(manual);
+        assert!(carried_cancelled, "the carried launcher was left running");
+        assert_eq!(hub.importing.answered(5), (false, Some((other, None, 6))));
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            tokio::time::timeout(HANG_GUARD, change.drained()).await.expect("the cancelled waits did not drain");
+        });
+        change.finish(&shared).unwrap();
     }
 
     /// A separate sign-in in play as the pool upgrades goes to the next

@@ -8,6 +8,10 @@
 // its pane in Preferences build with; under their old names here.)
 use olo_rex_panels::{host_panel, server_panel};
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod account;
 mod activity_marks;
 mod activity_screens;

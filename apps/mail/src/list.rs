@@ -6,18 +6,23 @@
 //! said on the row (the reader says it): "example.com" on every row was
 //! the most repeated word on the screen, and two Gmail accounts had the
 //! same (Opus's look). Rows are made as they come into view, each drawn
-//! again only when what it shows changes (`row_key`). A click chooses
-//! one; twice, or Return, opens it in front where the window is too
-//! narrow for both.
+//! again only when what it shows changes (`row_key`).
+//!
+//! A click selects one conversation. Double-click or press Return to
+//! open it in front. Shift extends a range. The profile's command key
+//! toggles a row with a click or moves the cursor alone with an arrow.
+//! The highlight shows what an action affects. The outline shows where
+//! X will add or remove a row.
 
 use olo_kit::{
     Bounds, ClickEvent, Cx, Element, Font, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Pixels, SharedString, Styled as _, agent, canvas,
     div, metrics as m, point, px, style, theme,
     widgets::{Button, EmptyState, ScrollView, StringView},
 };
+use olo_kit::list::{ListState, Mods};
 use olo_mail::book::{Gathered, Place};
 
-use crate::{Action, Mail, Msg, words};
+use crate::{Mail, Msg, words};
 
 /// A row's height: three lines and room round them.
 pub const ROW: f32 = 64.0;
@@ -35,14 +40,92 @@ fn tops(n: usize, scale: f32) -> std::rc::Rc<[f32]> {
     olo_kit::row_tops(std::iter::repeat_n(row, n))
 }
 
+/// The conversations chosen together, by key (the rows move as mail
+/// comes and goes; a key stays): those chosen, where a ⇧ range starts
+/// and where the keyboard is. Changed through the kit's `ListState`
+/// over the rows shown (`Mail::choose`), so a click, an arrow and a
+/// range behave here as in every list of Olo's. One chosen is the one
+/// open (`Mail::selected`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Choice {
+    pub keys: std::collections::BTreeSet<String>,
+    pub anchor: Option<String>,
+    pub cursor: Option<String>,
+}
+
+impl Choice {
+    pub fn one(key: Option<String>) -> Choice {
+        Choice { keys: key.iter().cloned().collect(), anchor: key.clone(), cursor: key }
+    }
+
+    pub fn single(&self) -> Option<String> {
+        if self.keys.len() == 1 { self.keys.first().cloned() } else { None }
+    }
+
+    /// A whole message can supply a Message-ID missing from an old summary.
+    pub fn replace(&mut self, old: &str, new: &str) {
+        if self.keys.remove(old) {
+            self.keys.insert(new.to_owned());
+        }
+        for key in [&mut self.anchor, &mut self.cursor] {
+            if key.as_deref() == Some(old) {
+                *key = Some(new.to_owned());
+            }
+        }
+    }
+
+    pub fn retain(&mut self, v: &Mail) {
+        // Sync can bring in the first letter of a conversation. Its
+        // replies still find the row, but the row now has a new key.
+        // Count two replies that joined the same row only once.
+        let mut renamed = Vec::new();
+        self.keys.retain(|key| {
+            let Some(now) = v.shown_key(key) else { return false };
+            if now == key {
+                return true;
+            }
+            renamed.push(now.clone());
+            false
+        });
+        self.keys.extend(renamed);
+        for key in [&mut self.anchor, &mut self.cursor] {
+            if let Some(now) = key.as_deref().and_then(|k| v.shown_key(k)) {
+                if key.as_ref() != Some(now) {
+                    *key = Some(now.clone());
+                }
+            } else {
+                *key = self.keys.iter().min_by_key(|k| v.row(k)).cloned();
+            }
+        }
+    }
+
+    pub fn state(&self, v: &Mail) -> ListState {
+        let cursor = self.cursor.as_ref().and_then(|k| v.row(k));
+        ListState {
+            selected: self.keys.iter().filter_map(|k| v.row(k)).collect(),
+            anchor: self.anchor.as_ref().and_then(|k| v.row(k)),
+            cursor,
+            roving: cursor.is_some(),
+            multiple: true,
+            sort: None,
+        }
+    }
+
+    /// The kit's list selection `l` over `v`'s rows, by key.
+    pub fn of(v: &Mail, l: &ListState) -> Choice {
+        let key = |i: usize| v.rows.get(i).map(|&t| v.book.threads[t].key.clone());
+        Choice { keys: l.selected.iter().filter_map(|&i| key(i)).collect(), anchor: l.anchor.and_then(key), cursor: l.cursor.and_then(key) }
+    }
+}
+
 /// A row's look, for it to be drawn again only when it changes. (Nothing
 /// on it follows the place: what did, the account's name, is gone.)
 pub fn row_key(v: &Mail, i: usize) -> u64 {
     let Some(&ti) = v.rows.get(i) else { return 0 };
     let t = &v.book.threads[ti];
     let newest = v.book.newest(t);
-    let selected = v.selected.as_deref() == Some(t.key.as_str());
-    style::key(((&t.key, t.unread, t.flagged, t.attachments, t.letters.len(), t.latest), (&newest.s.snippet, newest.s.flags.draft, selected, v.h24, t.snoozed, v.rows_version, &v.finding)))
+    let looks = (v.choice.keys.contains(&t.key), v.choice.cursor.as_ref() == Some(&t.key), v.choice.keys.len() > 1);
+    style::key(((&t.key, t.unread, t.flagged, t.attachments, t.letters.len(), t.latest), (&newest.s.snippet, newest.s.flags.draft, looks, v.h24, t.snoozed, v.rows_version, &v.finding)))
 }
 
 /// What a search looks for, as a row marks it (in bold, why it was
@@ -157,7 +240,8 @@ fn paint_row(v: &Mail, g: &mut olo_kit::Painter, r: Bounds<Pixels>, i: usize, fo
     let p = theme::palette();
     let t = &v.book.threads[ti];
     let newest = v.book.newest(t);
-    let selected = v.selected.as_deref() == Some(t.key.as_str());
+    let selected = v.choice.keys.contains(&t.key);
+    let cursor = focused && v.choice.cursor.as_ref() == Some(&t.key);
     let ground = if selected { style::selection_ground(&p, p.document_background, focused) } else { p.document_background };
     let ink = |c: olo_theme::Rgba| style::c(if selected { style::selection_text(&p, c, focused) } else { c });
     // (Quiet words quiet on the row chosen too, as readable there: in
@@ -224,6 +308,10 @@ fn paint_row(v: &Mail, g: &mut olo_kit::Painter, r: Bounds<Pixels>, i: usize, fo
         // mark.)
         style::dot(g, c.center(), 8.0, style::c(olo_theme::readable(p.notice, ground, 3.0)));
     }
+    if cursor && (!selected || v.choice.keys.len() > 1) {
+        let ring = olo_theme::readable(p.keyboard_navigation, ground, 3.0);
+        style::frame_rect(g, style::inset(g, r, 1.0), style::c(ring));
+    }
     // Second line: the subject, its marks after it (a star, a clip).
     let b1 = base(g, 1.0);
     let subject = if t.subject.is_empty() { olo_kit::words::tr("(No Subject)").to_owned() } else { t.subject.clone() };
@@ -261,7 +349,7 @@ fn paint_row(v: &Mail, g: &mut olo_kit::Painter, r: Bounds<Pixels>, i: usize, fo
     if newest.s.flags.draft {
         said.push_str(", draft");
     }
-    g.agent(agent::Node { role: "Row", name: Some(said.into()), value: Some(t.key.clone().into()), bounds: r, enabled: true, clickable: true, selected: Some(selected), ..Default::default() });
+    g.agent(agent::Node { role: "Row", name: Some(said.into()), value: Some(t.key.clone().into()), bounds: r, enabled: true, clickable: true, focused: cursor, selected: Some(selected), ..Default::default() });
 }
 
 /// A clock face 11 points across about `c`, its hands at ten past twelve
@@ -386,7 +474,7 @@ pub fn view(v: &mut Mail, cx: &mut Cx<Mail>) -> Element {
     // (The list has the keyboard wherever no field has it: the window's
     // keys are its. Its selection the full one then, as the sidebar's
     // is: it was the faintest on the screen: Opus's look.)
-    let focused = v.focus.contains_focused(cx) || !(v.search.read(cx).is_focused(cx) || v.question.read(cx).is_focused());
+    let focused = v.focus.is_focused(cx) || !(v.reader_focus.is_focused(cx) || v.search.read(cx).is_focused(cx) || v.question.read(cx).is_focused());
     let marks = std::rc::Rc::new(Marks::of(&v.finding));
     let rows = olo_kit::sized_rows(v.tops.clone(), move |near| {
         near.map(|i| {
@@ -450,7 +538,15 @@ fn search_more(v: &Mail, cx: &mut Cx<Mail>) -> Element {
 
 fn press(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
     v.focus.focus(cx);
+    // (A click in the list: Select All is the list's again, not the
+    // reader's words.)
+    v.reading.selection = None;
     let Some(row) = row_at(v, e.position) else { return };
+    let mods = Mods { command: e.modifiers.control || e.modifiers.platform, shift: e.modifiers.shift };
+    if mods.command || mods.shift {
+        v.choose(|l, _| l.click(row, mods), cx);
+        return;
+    }
     let key = v.book.threads[v.rows[row]].key.clone();
     v.select(Some(key.clone()), cx);
     // (Once in a narrow window, twice anywhere: it's opened in front.)
@@ -465,6 +561,11 @@ fn press(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
 fn menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
     let Some(row) = row_at(v, e.position) else { return };
     let t = v.book.threads[v.rows[row]].clone();
+    // (On one of several chosen: for all of them, as in Tracker.)
+    if v.choice.keys.len() > 1 && v.choice.keys.contains(&t.key) {
+        many_menu(v, e, cx);
+        return;
+    }
     // (Chosen to look at: not marked read by it, or "Mark as Read",
     // made while it was unread, marked it unread again: Astra's review.
     // Each item says its conversation and what it makes it, not "the
@@ -498,22 +599,90 @@ fn menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
     });
 }
 
+/// The menu of a secondary click on one of several conversations chosen:
+/// what the Message menu does to them all, said as what any of them is.
+fn many_menu(v: &mut Mail, e: &MouseDownEvent, cx: &mut Cx<Mail>) {
+    let ts = v.chosen_threads();
+    let unread = ts.iter().any(|t| t.unread > 0);
+    let starred = ts.iter().all(|t| t.flagged);
+    let in_inbox = ts.iter().any(|t| v.book.in_role(t, olo_mail::Role::Inbox));
+    let in_trash = v.trash_shown() && ts.iter().any(|t| v.book.in_role(t, olo_mail::Role::Trash));
+    let mut snooze = olo_kit::Menu::new("Snooze");
+    for (name, at) in words::snooze_times(crate::now()) {
+        snooze = snooze.item(name, format!("snooze:{at}"));
+    }
+    let menu = olo_kit::Menu::new("Conversations")
+        .item(if unread { "Mark as Read" } else { "Mark as Unread" }, format!("read:{unread}"))
+        .item(if starred { "Unstar" } else { "Star" }, format!("star:{}", !starred))
+        .submenu(snooze)
+        .separator()
+        .item("Archive", "archive")
+        .enabled(in_inbox)
+        .item(if in_trash { "Delete for Good…" } else { "Move to Trash" }, "trash");
+    let view = cx.view_ref();
+    olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
+        let cmd = cmd.to_owned();
+        view.update(cx, move |v: &mut Mail, cx| {
+            use olo_kit::View as _;
+            v.command(&cmd, cx);
+        });
+    });
+}
+
+/// Shift extends the range. Command moves the cursor without changing
+/// the selection. Together they add a range. Command-Space toggles a
+/// row where the desktop leaves that shortcut free.
+pub fn choose_key(v: &mut Mail, key: &str, shift: bool, command: bool, cx: &mut Cx<Mail>) -> bool {
+    let n = v.rows.len();
+    if command && !shift && key == "space" {
+        use olo_kit::View as _;
+        v.command("choose-cursor", cx);
+        return true;
+    }
+    let to = |l: &ListState| match key {
+        "down" => l.step(1, n),
+        "up" => l.step(-1, n),
+        "home" => n.checked_sub(1).map(|_| 0),
+        "end" => n.checked_sub(1),
+        _ => None,
+    };
+    if !matches!(key, "down" | "up" | "home" | "end") || n == 0 {
+        return false;
+    }
+    match (shift, command) {
+        (true, false) => v.choose(|l, _| if let Some(r) = to(l) { l.move_to(r, true) }, cx),
+        (false, true) => v.choose(|l, _| if let Some(r) = to(l) { l.move_cursor(r) }, cx),
+        // (Windows Explorer's: the range from the last chosen added to
+        // those chosen, as ⌘⇧-click adds it.)
+        (true, true) => v.choose(|l, _| if let Some(r) = to(l) { l.click(r, Mods { command: true, shift: true }) }, cx),
+        _ => return false,
+    }
+    true
+}
+
 /// The keys of the list (and the reader), where nothing typed in has
 /// the keyboard: Gmail's and Superhuman's triage.
 pub fn key(v: &mut Mail, key: &str, cx: &mut Cx<Mail>) -> bool {
     use olo_kit::View as _;
-    let chosen = v.selected.clone().into_iter().collect::<Vec<_>>();
     match key {
         "j" | "down" => v.step(1, cx),
         "k" | "up" => v.step(-1, cx),
+        "home" => v.choose(|l, n| if n > 0 { l.move_to(0, false) }, cx),
+        "end" => v.choose(|l, n| if let Some(last) = n.checked_sub(1) { l.move_to(last, false) }, cx),
+        // (Gmail's: the row the keyboard is on chosen too, or not.)
+        "x" => {
+            v.command("choose-cursor", cx);
+        }
         "enter" | "o" => {
-            if let Some(k) = v.selected.clone() {
+            if let Some(k) = v.choice.cursor.clone() {
                 cx.send(Msg::Open(k));
             } else {
                 v.step(0, cx);
             }
         }
-        "e" | "y" => drop(v.act(&chosen, Action::Archive, cx)),
+        "e" | "y" => {
+            v.command("archive", cx);
+        }
         "s" => {
             v.command("toggle-star", cx);
         }
@@ -524,7 +693,7 @@ pub fn key(v: &mut Mail, key: &str, cx: &mut Cx<Mail>) -> bool {
             // (Snoozed till tomorrow morning; Message ▸ Snooze and the
             // row's menu offer the other times.)
             if let Some(&(_, at)) = words::snooze_times(crate::now()).iter().find(|(n, _)| *n == "Tomorrow") {
-                let _ = v.act(&chosen, Action::Snooze(at), cx);
+                v.command(&format!("snooze:{at}"), cx);
             }
         }
         "r" => v.reply(crate::composer::How::Reply, cx),
@@ -536,7 +705,9 @@ pub fn key(v: &mut Mail, key: &str, cx: &mut Cx<Mail>) -> bool {
         }
         "/" => v.search.update(cx, |f, cx| f.focus(cx)),
         "escape" => {
-            if v.list_pane.alone() && !v.list_pane.showing() {
+            if v.choice.keys.len() > 1 || v.choice.cursor != v.selected {
+                v.command("select-none", cx);
+            } else if v.list_pane.alone() && !v.list_pane.showing() {
                 v.list_pane.show_pane();
                 cx.invalidate();
             } else if !v.finding.is_empty() {

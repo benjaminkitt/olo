@@ -201,7 +201,7 @@ def inside(case):
                                         "Host protected\n HostName 127.0.0.1\n Port 2222\n User scratch\n IdentityFile /fixture/protected\n"
                                         "Host proxied\n ProxyCommand /usr/bin/ncat %h %p\nHost *\n ConnectTimeout 2\n")
             (ROOT / "sshd.conf").write_text("Port 2222\nListenAddress 127.0.0.1\nHostKey /fixture/host\nAuthorizedKeysFile /fixture/authorized_keys\n"
-                                           "PidFile /fixture/sshd.pid\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+                                           "PidFile none\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n"
                                            "StrictModes no\nForceCommand /fixture/dial\n")
             if case.startswith(("ssh_password", "ssh_interactive")):
                 conf = ROOT / "sshd.conf"
@@ -244,18 +244,27 @@ def inside(case):
                                    "esac\n")
             sshd = resources.enter_context(service([shutil.which("sshd"), "-D", "-e", "-f", "/fixture/sshd.conf"], "sshd.log"))
             wait_ready(sshd, ("127.0.0.1", 2222), "sshd.log")
+            # sshd can listen before writing its PID. We launched it in
+            # the foreground inside this namespace, so we have its PID.
+            (ROOT / "sshd.pid").write_text(str(sshd.pid))
             if case == "ssh_agent":
                 agent = resources.enter_context(service(["ssh-agent", "-D", "-a", "/fixture/agent.sock"], "agent.log"))
                 wait_ready(agent, "/fixture/agent.sock", "agent.log")
                 subprocess.run(["ssh-add", "/fixture/identity"], env={**os.environ, "SSH_AUTH_SOCK": "/fixture/agent.sock"}, check=True)
         try:
-            run_cmd = ["/suite", "--exact", case, "--nocapture"]
-            if case.startswith("ssh_bench_"):
-                run_cmd = ["/suite", "--ignored", "--exact", case, "--nocapture"]
-                if os.environ.get("OLO_REX_BENCH_PERF") == "1" and shutil.which("perf"):
-                    run_cmd = ["perf", "stat", "--no-scale", "-e", "instructions:u", "--", *run_cmd]
-            subprocess.run(run_cmd, check=True, timeout=170)
-        except BaseException:
+            run_cmd = ["/suite", "--ignored", "--exact", case, "--nocapture"]
+            if case.startswith("ssh_bench_") and os.environ.get("OLO_REX_BENCH_PERF") == "1" and shutil.which("perf"):
+                run_cmd = ["perf", "stat", "--no-scale", "-e", "instructions:u", "--", *run_cmd]
+            result = subprocess.run(run_cmd, stdout=subprocess.PIPE, timeout=170)
+            sys.stdout.buffer.write(result.stdout)
+            sys.stdout.buffer.flush()
+            result.check_returncode()
+            if b"test result: ok. 1 passed;" not in result.stdout:
+                raise RuntimeError(f"{case} did not run in the private namespace")
+        except BaseException as error:
+            if isinstance(error, subprocess.TimeoutExpired) and error.stdout:
+                sys.stdout.buffer.write(error.stdout)
+                sys.stdout.buffer.flush()
             for logfile in ["sshd.log", "rex.log"]:
                 if (ROOT / logfile).exists():
                     print((ROOT / logfile).read_text()[-1800:], file=sys.stderr)

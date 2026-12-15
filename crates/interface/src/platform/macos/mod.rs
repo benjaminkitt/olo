@@ -229,6 +229,8 @@ impl ApplicationHandler for MacAppRunner {
                     Some(WinitButton::Left) => MouseButton::Left,
                     Some(WinitButton::Right) => MouseButton::Right,
                     Some(WinitButton::Middle) => MouseButton::Middle,
+                    Some(WinitButton::Back) => MouseButton::Navigate(crate::NavigationDirection::Back),
+                    Some(WinitButton::Forward) => MouseButton::Navigate(crate::NavigationDirection::Forward),
                     _ => return,
                 };
                 if let Some(ref mut cb) = w.on_input {
@@ -559,8 +561,8 @@ impl PlatformWindow for MacWindowHandle {
     fn on_close(&self, _cb: Box<dyn FnOnce()>) {}
     fn on_hit_test_window_control(&self, _cb: Box<dyn FnMut() -> Option<crate::WindowControlArea>>) {}
     fn on_appearance_changed(&self, _cb: Box<dyn FnMut()>) {}
-    fn draw(&self, scene: &Scene) {
-        self.renderer.borrow_mut().draw(scene);
+    fn draw(&self, scene: &Scene) -> bool {
+        self.renderer.borrow_mut().draw(scene)
     }
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.atlas.clone()

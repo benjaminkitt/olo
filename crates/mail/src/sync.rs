@@ -20,6 +20,7 @@
 //! of the server), one at a time, each told back when it's done.
 
 use std::{
+    collections::HashMap,
     net::{Shutdown, TcpStream},
     sync::{
         Arc, Condvar, Mutex,
@@ -33,7 +34,7 @@ use crate::{
     Account, Auth, Session, auth_of,
     imap::{Fetched, Listed, SUMMARY_BYTES},
     mime,
-    store::{Flags, Folder, Role, Store, Summary, key_of},
+    store::{Flags, Folder, Role, SUMMARY_VERSION, Store, Summary, key_of},
 };
 
 /// How many of a mailbox's newest messages are kept: the inbox's, and
@@ -78,11 +79,27 @@ fn now() -> i64 {
 
 /// A message's summary, from what was fetched of it.
 pub fn summary_of(f: &Fetched) -> Summary {
-    let raw = f.body.as_deref().unwrap_or_default();
-    let m = mime::read(raw);
+    let (m, truncated_mixed, fallback_size) = match f.header.as_deref() {
+        Some(head) => {
+            let body = f.body.as_deref().unwrap_or_default();
+            let m = mime::read_parts(head, &body[..body.len().min(SUMMARY_BYTES)]);
+            let truncated = body.len() > SUMMARY_BYTES && mime::kind_of_headers(head) == "multipart/mixed";
+            (m, truncated, (head.len() + body.len()) as u32)
+        }
+        None => {
+            let raw = f.body.as_deref().unwrap_or_default();
+            let m = mime::read(raw);
+            let truncated = f.size.is_some_and(|size| size as usize > raw.len()) && mime::kind(raw) == "multipart/mixed";
+            (m, truncated, raw.len() as u32)
+        }
+    };
+    from_mail(f, m, truncated_mixed, fallback_size)
+}
+
+fn from_mail(f: &Fetched, m: mime::Mail, truncated_mixed: bool, fallback_size: u32) -> Summary {
     let mut attachments = m.attachments.iter().filter(|a| !a.inline).count().min(u16::MAX as usize) as u16;
-    // (A message of parts cut short before any showed: it has some.)
-    if attachments == 0 && raw.len() >= SUMMARY_BYTES && mime::kind(raw) == "multipart/mixed" {
+    // Show a clip for a mixed message only if more parts may follow.
+    if attachments == 0 && truncated_mixed {
         attachments = 1;
     }
     Summary {
@@ -99,9 +116,10 @@ pub fn summary_of(f: &Fetched) -> Summary {
         snippet: mime::snippet(&m.text, 180),
         flags: Flags::of(f.flags.as_deref().unwrap_or_default()),
         attachments,
-        size: f.size.unwrap_or(raw.len() as u32),
+        size: f.size.unwrap_or(fallback_size),
         thread: f.thread,
         gm_id: f.gm_id,
+        version: SUMMARY_VERSION,
     }
 }
 
@@ -156,6 +174,19 @@ pub fn sync(account: &Account, store: &Store, cancel: &AtomicBool, progress: &mu
 /// open (for IDLE).
 pub fn sync_in(s: &mut Session, account: &Account, store: &Store, only: Option<&[Role]>, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Synced, String> {
     let id = account.id();
+    // (Kept from another server, before the account was changed to this
+    // one: let go of, not read as this server's. What this session
+    // reaches is the server it opened, not what the list says now.)
+    // Checked against what the account reaches now first: a session
+    // opened before the account was moved never wipes the new server's
+    // mail, or marks it as the old one's.
+    let reach = s.reach().map(str::to_owned);
+    if let Some(reach) = &reach {
+        store.keep_reach(&id, reach, || crate::servers::reach(account))?;
+    }
+    // (The account moved to another server while this ran: nothing more
+    // of this one's kept as the new one's.)
+    let moved = |store: &Store| reach.as_deref().is_some_and(|r| !store.reach_is(&id, r));
     let kept_folders = store.folders(&id);
     let first = kept_folders.is_empty();
     let listed = only.is_none() || first;
@@ -169,6 +200,9 @@ pub fn sync_in(s: &mut Session, account: &Account, store: &Store, only: Option<&
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        if moved(store) {
+            return Err(format!("{} moved to another server while it was read: what was read is let go of", account.address));
+        }
         progress(Progress { account: id.clone(), folder: folders[i].shown(), done: n, of: todo.len() });
         sync_folder(s, account, store, &folders[i], first, &mut out)?;
     }
@@ -176,7 +210,7 @@ pub fn sync_in(s: &mut Session, account: &Account, store: &Store, only: Option<&
     // with its messages, above; one not looked at as it's kept now:
     // another's pass may have moved it on); those gone, let go of.
     if listed {
-        let _held = store.lock(&id).map_err(|e| e.to_string())?;
+        let _held = store.lock_at(&id, reach.as_deref())?;
         let current = store.folders(&id);
         for gone in current.iter().filter(|c| !folders.iter().any(|f| f.name == c.name)) {
             store.forget_folder(&id, &gone.name);
@@ -209,6 +243,91 @@ pub fn sync_in(s: &mut Session, account: &Account, store: &Store, only: Option<&
 /// concerned, until the server takes it away).
 fn deleted(flags: &[String]) -> bool {
     flags.iter().any(|f| f.eq_ignore_ascii_case("\\Deleted"))
+}
+
+fn usable_summary_fetch(m: &Fetched) -> bool {
+    m.header.is_some() && !m.flags.as_deref().is_some_and(deleted)
+}
+
+/// Old identities of repaired rows, only for the duration of an
+/// account-locked update. A corrected Message-ID can change the key
+/// of another Gmail message with the same ID, even in another folder.
+#[derive(Default)]
+struct Repairs {
+    previous: HashMap<u32, Summary>,
+    read_as: Option<(u32, String)>,
+}
+
+impl Repairs {
+    fn merge(&mut self, existing: &mut Summary, mut new: Summary) {
+        // Sync already merged flags under the lock. A search reply
+        // can predate a star or a read in another window.
+        new.flags = existing.flags;
+        new.gm_id = new.gm_id.or(existing.gm_id);
+        new.thread = new.thread.or(existing.thread);
+        if new.date == 0 {
+            new.date = existing.date;
+        }
+        if new.size == 0 {
+            new.size = existing.size;
+        }
+        let old = std::mem::replace(existing, new);
+        if existing.id != old.id || existing.gm_id != old.gm_id {
+            self.previous.insert(old.uid, old);
+        }
+    }
+
+    fn keep_bodies(&self, store: &Store, id: &str, folder: &str, validity: u32, kept: &[Summary]) -> std::io::Result<()> {
+        use crate::book::{letter_key, shared_ids};
+        if self.previous.is_empty() {
+            return Ok(());
+        }
+        let mut others = Vec::new();
+        if kept.iter().any(|m| m.gm_id.is_some() && self.previous.contains_key(&m.uid)) {
+            for f in store.folders(id).into_iter().filter(|f| f.name != folder) {
+                let messages = store.summaries(id, &f.name);
+                others.push((f, messages));
+            }
+        }
+        let siblings = others.iter().flat_map(|(_, rows)| rows);
+        let before = shared_ids(siblings.clone().chain(kept.iter().map(|m| self.previous.get(&m.uid).unwrap_or(m))));
+        let after = shared_ids(siblings.chain(kept));
+        let link = |name: &str, numbering, old: &Summary, new: &Summary| -> std::io::Result<()> {
+            let from = match &self.read_as {
+                Some((uid, key)) if folder == name && *uid == new.uid => key.clone(),
+                _ => letter_key(id, old, name, numbering, &before),
+            };
+            let to = letter_key(id, new, name, numbering, &after);
+            if from != to {
+                store.link_body(id, &from, &to)?;
+            }
+            Ok(())
+        };
+        let changed = |m: &Summary| before.contains(&m.id) != after.contains(&m.id);
+        for m in kept {
+            if let Some(old) = self.previous.get(&m.uid) {
+                link(folder, validity, old, m)?;
+            } else if changed(m) {
+                link(folder, validity, m, m)?;
+            }
+        }
+        for (f, rows) in others {
+            for m in rows.iter().filter(|m| changed(m)) {
+                link(&f.name, f.validity, m, m)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn merge_healed(now_kept: &mut [Summary], healed: &[Fetched]) -> Repairs {
+    let mut repairs = Repairs::default();
+    for fm in healed {
+        if let Some(existing) = now_kept.iter_mut().find(|m| m.uid == fm.uid && m.needs_heal()) {
+            repairs.merge(existing, summary_of(fm));
+        }
+    }
+    repairs
 }
 
 /// One mailbox looked at with `s`, what's kept of it brought up to date:
@@ -275,18 +394,22 @@ fn sync_folder(s: &mut Session, account: &Account, store: &Store, f: &Folder, fi
             }
         }
     }
+    let stale: Vec<u32> =
+        if same { kept.iter().filter(|m| m.needs_heal() && flags.as_ref().is_some_and(|fl| fl.iter().any(|(u, f)| *u == m.uid && !deleted(f)))).map(|m| m.uid).collect() } else { Vec::new() };
+    let mut healed: Vec<Fetched> = if stale.is_empty() { Vec::new() } else { s.summaries(&crate::imap::set_of(&stale))? };
+    healed.retain(usable_summary_fetch);
     // (A message asked for whose words didn't come (a server's flags news
     // told in their place): not kept blank, and the cursor not moved past
     // it: read again next time.)
     let mut cursor = opened.uid_next;
     fetched.retain(|m| {
-        let whole = m.body.is_some() || m.flags.as_deref().is_some_and(deleted);
+        let whole = m.header.is_some() || m.flags.as_deref().is_some_and(deleted);
         if !whole && m.uid >= known_next {
             cursor = cursor.min(m.uid);
         }
         whole
     });
-    let _held = store.lock(&id).map_err(|e| e.to_string())?;
+    let _held = store.lock_at(&id, s.reach())?;
     // (Another pass (the service's, a refresh) committed this mailbox
     // since this one read it: its work is newer, kept; this pass's let go
     // of (merged over it, an empty start took its rows and cursor back:
@@ -307,6 +430,7 @@ fn sync_folder(s: &mut Session, account: &Account, store: &Store, f: &Folder, fi
             }
         }
     }
+    let repairs = merge_healed(&mut now_kept, &healed);
     let t = now();
     let mut shared: Option<std::collections::HashSet<String>> = None;
     for fm in &fetched {
@@ -348,6 +472,7 @@ fn sync_folder(s: &mut Session, account: &Account, store: &Store, f: &Folder, fi
         now_kept.drain(..extra);
     }
     if now_kept != before || !same {
+        repairs.keep_bodies(store, &id, &f.name, opened.validity, &now_kept).map_err(|e| e.to_string())?;
         store.save_summaries(&id, &f.name, &now_kept).map_err(|e| e.to_string())?;
         out.changed = true;
     }
@@ -407,7 +532,7 @@ fn open_as_read(s: &mut Session, store: &Store, id: &str, folder: &str, validity
         return Err(UNNUMBERED.into());
     }
     if opened.validity != validity {
-        let _held = store.lock(id).map_err(|e| e.to_string())?;
+        let _held = store.lock_at(id, s.reach())?;
         // (What's kept let go of only where it's still of the old
         // numbering: read already in the new one (another pass since),
         // it's right, and stays: Astra's review.)
@@ -439,12 +564,14 @@ fn same_message(a: &Summary, b: &Summary) -> bool {
 /// (so the app's other windows, its service and Deskbar see it at once).
 pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> Result<Done, String> {
     let id = account.id();
-    let gmail = account.provider == crate::Provider::Gmail;
+    // (Gmail's way of keeping mail, by its server's word: an IMAP
+    // account may be on Gmail's servers too.)
+    let gmail = account.provider == crate::Provider::Gmail || s.can("X-GM-EXT-1");
     match act {
         Act::Flag { folder, validity, uids, flag, on } => {
             open_as_read(s, store, &id, folder, *validity, false)?;
             s.store_flags(uids, *on, &[flag.as_str()])?;
-            let _held = store.lock(&id).map_err(|e| e.to_string())?;
+            let _held = store.lock_at(&id, s.reach())?;
             let set = |m: &mut Summary| match flag.as_str() {
                 "\\Seen" => m.flags.seen = *on,
                 "\\Flagged" => m.flags.flagged = *on,
@@ -476,7 +603,7 @@ pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> R
         Act::Move { from, validity, uids, to, copy } => {
             open_as_read(s, store, &id, from, *validity, false)?;
             let moved = s.transfer(uids, to, !copy)?;
-            keep_moved(store, account, from, *validity, to, uids, &moved, *copy)?;
+            keep_moved(store, s.reach(), account, from, *validity, to, uids, &moved, *copy)?;
             Ok(Done { moved: moved.map, validity: moved.validity, ..Done::default() })
         }
         Act::MoveIds { from, ids, to, copy } => {
@@ -495,7 +622,7 @@ pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> R
                 return Err("it isn’t where it was put any more".into());
             }
             let moved = s.transfer(&uids, to, !copy)?;
-            keep_moved(store, account, from, opened.validity, to, &uids, &moved, *copy)?;
+            keep_moved(store, s.reach(), account, from, opened.validity, to, &uids, &moved, *copy)?;
             Ok(Done { moved: moved.map, validity: moved.validity, ..Done::default() })
         }
         Act::Delete { folder, validity, uids } => {
@@ -512,7 +639,7 @@ pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> R
             open_as_read(s, store, &id, folder, *validity, false)?;
             s.store_flags(uids, true, &["\\Deleted"])?;
             s.expunge(uids)?;
-            let _held = store.lock(&id).map_err(|e| e.to_string())?;
+            let _held = store.lock_at(&id, s.reach())?;
             let mut kept = store.summaries(&id, folder);
             kept.retain(|m| !uids.contains(&m.uid));
             store.save_summaries(&id, folder, &kept).map_err(|e| e.to_string())?;
@@ -530,9 +657,9 @@ pub fn act_in(s: &mut Session, account: &Account, store: &Store, act: &Act) -> R
 /// name other messages, one of which was put in the move's place: left
 /// to the next sync (Astra's and Neon's reviews).
 #[allow(clippy::too_many_arguments)]
-fn keep_moved(store: &Store, account: &Account, from: &str, from_validity: u32, to: &str, uids: &[u32], moved: &crate::imap::Moved, copy: bool) -> Result<(), String> {
+fn keep_moved(store: &Store, reach: Option<&str>, account: &Account, from: &str, from_validity: u32, to: &str, uids: &[u32], moved: &crate::imap::Moved, copy: bool) -> Result<(), String> {
     let id = account.id();
-    let _held = store.lock(&id).map_err(|e| e.to_string())?;
+    let _held = store.lock_at(&id, reach)?;
     let folders = store.folders(&id);
     if !folders.iter().any(|f| f.name == from && f.validity != 0 && f.validity == from_validity) {
         return Ok(());
@@ -574,8 +701,38 @@ fn keep_moved(store: &Store, account: &Account, from: &str, from_validity: u32, 
 
 /// A message read whole before, kept on this computer: no server asked
 /// (one can be read with no connection at all).
-pub fn kept_body(account: &Account, store: &Store, key: &str) -> Option<Vec<u8>> {
+pub fn kept_body(account: &Account, store: &Store, reach: Option<&str>, key: &str) -> Option<Vec<u8>> {
+    // (Read under the account's lock, and only while what's kept is
+    // `reach`'s: never another version's bytes for the same key.)
+    let _held = store.lock_at(&account.id(), reach).ok()?;
     store.body(&account.id(), key)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn heal_summary_from_raw(account: &Account, store: &Store, reach: Option<&str>, folder: &str, validity: u32, uid: u32, key: &str, raw: &[u8]) {
+    let id = account.id();
+    let new = from_mail(&Fetched { uid, ..Fetched::default() }, mime::read(raw), false, raw.len() as u32);
+    let Ok(_held) = store.lock_at(&id, reach) else { return };
+    if validity == 0 || !store.folders(&id).iter().any(|f| f.name == folder && f.validity == validity) {
+        return;
+    }
+    let mut kept = store.summaries(&id, folder);
+    let Some(existing) = kept.iter_mut().find(|s| s.uid == uid) else { return };
+    let was = existing.clone();
+    let mut repairs = Repairs::default();
+    repairs.merge(existing, new);
+    let changed = *existing != was;
+    // The read may have started under a UID key before another
+    // worker repaired the row. The body arrived under that old key.
+    if key != key_of(&id, &existing.id, folder, validity, uid) {
+        repairs.read_as = Some((uid, key.to_owned()));
+        repairs.previous.entry(uid).or_insert(was);
+    }
+    if let Err(e) = repairs.keep_bodies(store, &id, folder, validity, &kept) {
+        tracing::warn!("mail: could not keep the body under its new key ({e})");
+    } else if changed && let Err(e) = store.save_summaries(&id, folder, &kept) {
+        tracing::warn!("mail: could not keep the corrected summary ({e})");
+    }
 }
 
 /// Message `uid` of `folder` (numbered as `validity` says, 0: not known)
@@ -583,12 +740,17 @@ pub fn kept_body(account: &Account, store: &Store, key: &str) -> Option<Vec<u8>>
 /// whatever's kept.
 #[allow(clippy::too_many_arguments)]
 pub fn whole_in(s: &mut Session, account: &Account, store: &Store, folder: &str, validity: u32, uid: u32, key: &str, fresh: bool) -> Result<Vec<u8>, String> {
-    if !fresh && let Some(raw) = kept_body(account, store, key) {
+    if !fresh && let Some(raw) = kept_body(account, store, s.reach(), key) {
+        heal_summary_from_raw(account, store, s.reach(), folder, validity, uid, key, &raw);
         return Ok(raw);
     }
     open_as_read(s, store, &account.id(), folder, validity, true)?;
     let raw = s.whole(uid)?;
-    let _ = store.save_body(&account.id(), key, &raw);
+    // (Kept only while the account's mail is kept as this server's.)
+    if let Ok(_held) = store.lock_at(&account.id(), s.reach()) {
+        let _ = store.save_body(&account.id(), key, &raw);
+    }
+    heal_summary_from_raw(account, store, s.reach(), folder, validity, uid, key, &raw);
     Ok(raw)
 }
 
@@ -613,8 +775,8 @@ pub fn search_in(s: &mut Session, account: &Account, store: &Store, criteria: &s
         if newest.is_empty() {
             continue;
         }
-        let found: Vec<Summary> = s.summaries(&crate::imap::set_of(&newest))?.iter().filter(|m| !m.flags.as_deref().is_some_and(deleted)).map(summary_of).collect();
-        let _held = store.lock(&id).map_err(|e| e.to_string())?;
+        let found: Vec<Summary> = s.summaries(&crate::imap::set_of(&newest))?.iter().filter(|m| usable_summary_fetch(m)).map(summary_of).collect();
+        let _held = store.lock_at(&id, s.reach())?;
         // (Kept only where what's kept is of the numbering it was found
         // in: renumbered between, a UID of the old one put in the new one
         // named another message: Astra's review.)
@@ -622,13 +784,20 @@ pub fn search_in(s: &mut Session, account: &Account, store: &Store, criteria: &s
             continue;
         }
         let mut kept = store.summaries(&id, &f.name);
-        for m in &found {
-            if !kept.iter().any(|k| k.uid == m.uid) {
-                kept.push(m.clone());
+        let mut repairs = Repairs::default();
+        for mut m in found {
+            match kept.iter_mut().find(|k| k.uid == m.uid) {
+                Some(existing) if existing.needs_heal() => {
+                    repairs.merge(existing, m);
+                    m = existing.clone();
+                }
+                Some(_) => {}
+                None => kept.push(m.clone()),
             }
-            out.push((f.name.clone(), opened.validity, m.clone()));
+            out.push((f.name.clone(), opened.validity, m));
         }
         kept.sort_by_key(|m| m.uid);
+        repairs.keep_bodies(store, &id, &f.name, opened.validity, &kept).map_err(|e| e.to_string())?;
         store.save_summaries(&id, &f.name, &kept).map_err(|e| e.to_string())?;
     }
     Ok(out)
@@ -646,6 +815,9 @@ pub struct Replacing {
     pub uid: u32,
     pub validity: u32,
     pub key: String,
+    /// The server it was put on ([`crate::store::OnServer::reach`]): let
+    /// go of only there.
+    pub reach: Option<String>,
 }
 
 /// `raw` put in the account's mailbox of `role` (a draft, a message
@@ -654,9 +826,26 @@ pub struct Replacing {
 /// server says.
 pub fn append_in(s: &mut Session, account: &Account, store: &Store, role: Role, raw: &[u8], flags: &[&str], replacing: Option<&Replacing>) -> Result<Option<crate::store::OnServer>, String> {
     let id = account.id();
+    // (A server that files what it sends itself needs no Sent of Olo's
+    // finding: nothing is put there.)
+    if role == Role::Sent && sent_copy(account) == crate::SentCopy::ServerKeeps {
+        return Ok(None);
+    }
     let folder = store.folders(&id).into_iter().find(|f| f.role == role).map(|f| f.name).ok_or_else(|| format!("{} has no {role:?} mailbox", account.address))?;
-    let mut put = s.append(&folder, flags, raw)?;
     let mid = mime::read(raw).id;
+    if role == Role::Sent {
+        match server_filed(s, account, &folder, &mid) {
+            Filed::No => {}
+            Filed::Yes => return Ok(None),
+            // (Sent couldn't be looked in: a copy put there might be its
+            // second, so none is. Said in the log.)
+            Filed::Unknown(e) => {
+                tracing::warn!("mail: couldn’t look in {} for what was sent ({e}); no copy put there", account.address);
+                return Ok(None);
+            }
+        }
+    }
+    let mut put = s.append(&folder, flags, raw)?;
     // (No APPENDUID: found by its Message-ID, where it's the only one of
     // it, so it's replaced, not put there again beside, at the next save:
     // Astra's review.)
@@ -672,15 +861,20 @@ pub fn append_in(s: &mut Session, account: &Account, store: &Store, role: Role, 
         put = Some((opened.validity, uid));
     }
     let mut gone = None;
-    if let Some(old) = replacing {
+    // (Only on the server it was put on: on one the account was moved to,
+    // its numbers may be another's draft.)
+    if let Some(old) = replacing.filter(|old| old.reach.as_deref() == s.reach()) {
         // (In its own mailbox, numbered as it was: else left.)
         let can = s.can("UIDPLUS");
         if can && open_as_read(s, store, &id, &old.folder, old.validity, false).is_ok() && s.store_flags(&[old.uid], true, &["\\Deleted"]).and_then(|()| s.expunge(&[old.uid])).is_ok() {
             gone = Some(old);
         }
+    }
+    let _held = store.lock_at(&id, s.reach())?;
+    // (Its body here let go of only while what's kept is this server's.)
+    if let Some(old) = replacing.filter(|old| old.reach.as_deref() == s.reach()) {
         store.forget_body(&id, &old.key);
     }
-    let _held = store.lock(&id).map_err(|e| e.to_string())?;
     let entries = store.folders(&id);
     if let Some(old) = gone {
         let mut there = store.summaries(&id, &old.folder);
@@ -705,8 +899,74 @@ pub fn append_in(s: &mut Session, account: &Account, store: &Store, role: Role, 
         uid,
         validity,
         key: key_of(&id, &mid, &folder, validity, uid),
+        reach: s.reach().map(str::to_owned),
     }))
 }
+
+/// Whether the server filed message `mid`, just sent, in Sent itself, so
+/// no copy is to be put there. Gmail's servers do, Fastmail's don't. An
+/// IMAP account's server may (Office 365, Yahoo): Mail looks in `sent`
+/// for it, and where it isn't there yet, waits on Sent for the server to
+/// say a message came (IDLE, or NOOP for a server without it:
+/// [`Session::wait`]) and looks again, for [`FILED_WITHIN`] at most,
+/// before a copy is put there ([`crate::SentCopy::Detect`]). SMTP's 250
+/// comes before a server files its copy, so its absence at once says
+/// nothing. The wait sleeps on the connection, not on a timer: what
+/// ends it is the server's word, the time running out, or the
+/// connection shut from another thread ([`Session::stopper`]), and then
+/// the copy is put there. Blocking.
+fn server_filed(s: &mut Session, account: &Account, sent: &str, mid: &str) -> Filed {
+    match sent_copy(account) {
+        crate::SentCopy::Append => Filed::No,
+        crate::SentCopy::ServerKeeps => Filed::Yes,
+        crate::SentCopy::Detect => {
+            if mid.is_empty() {
+                return Filed::No;
+            }
+            let wanted = format!("HEADER Message-ID {}", crate::quoted(&format!("<{mid}>")));
+            let look = |s: &mut Session| -> Result<bool, String> {
+                s.open_box(sent, true)?;
+                Ok(!s.search(&wanted)?.is_empty())
+            };
+            let until = Instant::now() + FILED_WITHIN;
+            loop {
+                match look(s) {
+                    Ok(true) => return Filed::Yes,
+                    Ok(false) => {}
+                    Err(e) => return Filed::Unknown(e),
+                }
+                // (Time up, or the connection gone: one last look, for a
+                // copy filed while the wait began.)
+                if !matches!(s.wait(until), Ok(true)) {
+                    return match look(s) {
+                        Ok(true) => Filed::Yes,
+                        Ok(false) => Filed::No,
+                        Err(e) => Filed::Unknown(e),
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// What Mail found of a message just sent in Sent.
+enum Filed {
+    /// The server filed it: no copy is put there.
+    Yes,
+    /// It isn't there: a copy is put there.
+    No,
+    /// Sent couldn't be opened or searched: not known.
+    Unknown(String),
+}
+
+/// What becomes of a copy of what `account` sends.
+fn sent_copy(account: &Account) -> crate::SentCopy {
+    crate::servers::servers_of(account).map_or(crate::SentCopy::Append, |v| v.sent_copy)
+}
+
+/// How long Mail waits for a server to file a sent message in Sent
+/// itself before it puts a copy there.
+const FILED_WITHIN: Duration = Duration::from_secs(5);
 
 /// Shared between a thread that works on an account and who stops it.
 struct Stop {
@@ -769,11 +1029,14 @@ pub struct Live {
 }
 
 impl Live {
-    /// Watch `account`, keeping `store` in step, telling `told`.
-    pub fn start(account: Account, store: Store, told: impl Fn(Told) + Send + 'static) -> Live {
+    /// Watch `account` where it reaches `reach` (as its starter read it,
+    /// [`crate::servers::reach`]; None: no server of its own to check),
+    /// keeping `store` in step, telling `told`. A session that opens
+    /// anywhere else is let go of unused.
+    pub fn start(account: Account, store: Store, reach: Option<String>, told: impl Fn(Told) + Send + 'static) -> Live {
         let stop = Stop::new();
         let st = stop.clone();
-        let _ = std::thread::Builder::new().name("mail-live".into()).spawn(move || live(&account, &store, &st, &told));
+        let _ = std::thread::Builder::new().name("mail-live".into()).spawn(move || live(&account, &store, reach.as_deref(), &st, &told));
         Live { stop }
     }
 
@@ -797,7 +1060,7 @@ impl Drop for Live {
     }
 }
 
-fn live(account: &Account, store: &Store, stop: &Stop, told: &dyn Fn(Told)) {
+fn live(account: &Account, store: &Store, reach: Option<&str>, stop: &Stop, told: &dyn Fn(Told)) {
     let mut wait = Duration::from_secs(20);
     let never = AtomicBool::new(false);
     while !stop.stopped() {
@@ -805,6 +1068,10 @@ fn live(account: &Account, store: &Store, stop: &Stop, told: &dyn Fn(Told)) {
         let r = (|| -> Result<(), String> {
             let auth = auth_of(account)?;
             let mut s = Session::open(account, &auth)?;
+            if s.reach() != reach {
+                s.close();
+                return Err(format!("{} was moved to another server: it’s watched there", account.address));
+            }
             stop.hold(&s);
             if stop.stopped() {
                 return Ok(());
@@ -882,6 +1149,10 @@ pub enum Job {
         raw: Vec<u8>,
         flags: Vec<String>,
         replacing: Option<Replacing>,
+        /// Only through this saved version of the account (its
+        /// password's name in the keyring, [`Session::secret`]): a
+        /// message sent through one isn't filed through another.
+        through: Option<String>,
         reply: Reply<Option<crate::store::OnServer>>,
     },
     Sync {
@@ -897,11 +1168,15 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(account: Account, store: Store) -> Worker {
+    /// A worker for `account` where it reaches `reach` (as its starter
+    /// read it, [`crate::servers::reach`]; None: no server of its own to
+    /// check): its sessions, its answers and what it keeps are that
+    /// server's, or none.
+    pub fn start(account: Account, store: Store, reach: Option<String>) -> Worker {
         let (tx, rx) = mpsc::channel::<Job>();
         let stop = Stop::new();
         let st = stop.clone();
-        let _ = std::thread::Builder::new().name("mail-work".into()).spawn(move || work(&account, &store, &st, rx));
+        let _ = std::thread::Builder::new().name("mail-work".into()).spawn(move || work(&account, &store, reach, &st, rx));
         Worker { tx, stop }
     }
 
@@ -942,7 +1217,17 @@ fn cancel(job: Job) {
     }
 }
 
-fn work(account: &Account, store: &Store, stop: &Stop, rx: mpsc::Receiver<Job>) {
+/// `r`, where `account` still reaches what this worker began with
+/// (`bound`); an Err where it was moved to another server since, so
+/// nothing read from the last one is taken as the new one's.
+fn still<T>(account: &Account, bound: &Option<String>, r: Result<T, String>) -> Result<T, String> {
+    if crate::servers::reach(account) != *bound {
+        return Err(format!("{} was moved to another server: asked again there", account.address));
+    }
+    r
+}
+
+fn work(account: &Account, store: &Store, bound: Option<String>, stop: &Stop, rx: mpsc::Receiver<Job>) {
     let mut session: Option<Session> = None;
     let never = AtomicBool::new(false);
     while let Ok(job) = rx.recv() {
@@ -952,6 +1237,15 @@ fn work(account: &Account, store: &Store, stop: &Stop, rx: mpsc::Receiver<Job>) 
                 cancel(left);
             }
             break;
+        }
+        // (Nothing asked of a version of the account saved over since:
+        // its numbers may be another message's on the new one.)
+        if crate::servers::reach(account) != bound {
+            if let Some(s) = session.take() {
+                s.close();
+            }
+            cancel(job);
+            continue;
         }
         // (Signed in once, and again if the connection was lost. What
         // changes nothing is tried again on a new connection. A change is
@@ -970,6 +1264,10 @@ fn work(account: &Account, store: &Store, stop: &Stop, rx: mpsc::Receiver<Job>) 
                 if session.is_none() {
                     let auth: Auth = auth_of(account)?;
                     let s = Session::open(account, &auth)?;
+                    if s.reach() != bound.as_deref() {
+                        s.close();
+                        return Err(format!("{} was moved to another server: asked again there", account.address));
+                    }
                     stop.hold(&s);
                     *session = Some(s);
                 }
@@ -1001,38 +1299,150 @@ fn work(account: &Account, store: &Store, stop: &Stop, rx: mpsc::Receiver<Job>) 
                 // (Kept here: no connection needed, none made. Asked
                 // fresh, read past it, not let go of first: offline, it
                 // was lost: Neon's review; the new read writes over it.)
-                if !fresh && let Some(raw) = kept_body(account, store, &key) {
-                    reply(Ok(raw));
+                if !fresh && let Some(raw) = kept_body(account, store, bound.as_deref(), &key) {
+                    heal_summary_from_raw(account, store, bound.as_deref(), &folder, validity, uid, &key, &raw);
+                    reply(still(account, &bound, Ok(raw)));
                     continue;
                 }
                 let mut got = None;
                 let r = run(&mut session, false, &mut |s| whole_in(s, account, store, &folder, validity, uid, &key, fresh).map(|raw| got = Some(raw)));
-                reply(r.and_then(|()| got.ok_or_else(|| "nothing came".to_owned())));
+                reply(still(account, &bound, r.and_then(|()| got.ok_or_else(|| "nothing came".to_owned()))));
             }
             Job::Act { act, reply } => {
                 let mut got = None;
                 let r = run(&mut session, true, &mut |s| act_in(s, account, store, &act).map(|d| got = Some(d)));
-                reply(r.map(|()| got.unwrap_or_default()));
+                reply(still(account, &bound, r.map(|()| got.unwrap_or_default())));
             }
             Job::Search { criteria, most, within, reply } => {
                 let mut got = None;
                 let r = run(&mut session, false, &mut |s| search_in(s, account, store, &criteria, most, &within).map(|f| got = Some(f)));
-                reply(r.map(|()| got.unwrap_or_default()));
+                reply(still(account, &bound, r.map(|()| got.unwrap_or_default())));
             }
-            Job::Append { role, raw, flags, replacing, reply } => {
+            Job::Append { role, raw, flags, replacing, through, reply } => {
                 let mut got = None;
                 let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
-                let r = run(&mut session, true, &mut |s| append_in(s, account, store, role, &raw, &flags, replacing.as_ref()).map(|u| got = Some(u)));
-                reply(r.map(|()| got.flatten()));
+                let r = run(&mut session, true, &mut |s| {
+                    if through.is_some() && s.secret() != through.as_deref() {
+                        return Err(format!("{} was saved again with another password since: it isn’t put there", account.address));
+                    }
+                    append_in(s, account, store, role, &raw, &flags, replacing.as_ref()).map(|u| got = Some(u))
+                });
+                reply(still(account, &bound, r.map(|()| got.flatten())));
             }
             Job::Sync { reply } => {
                 let mut got = None;
                 let r = run(&mut session, false, &mut |s| sync_in(s, account, store, None, &never, &mut |_| {}).map(|x| got = Some(x)));
-                reply(r.map(|()| got.unwrap_or_default()));
+                reply(still(account, &bound, r.map(|()| got.unwrap_or_default())));
             }
         }
     }
     if let Some(s) = session {
         s.close();
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Provider;
+
+    #[test]
+    fn heal_summary_rejects_zero_validity() {
+        let dir = test_dir::new("mail-zero-validity-");
+        let store = Store::at(dir.path());
+        let account = Account { provider: Provider::Fastmail, address: "zero@example.com".into() };
+        let fid = account.id();
+        store.save_folders(&fid, &[Folder { name: "INBOX".into(), role: Role::Inbox, delimiter: Some('/'), validity: 0, uid_next: 2, exists: 1 }]).unwrap();
+        let before = Summary { uid: 1, size: 20_000, ..Summary::default() };
+        store.save_summaries(&fid, "INBOX", std::slice::from_ref(&before)).unwrap();
+
+        let raw = b"From: <a@example.com>\r\nSubject: Should not heal\r\nMessage-ID: <z@example.com>\r\n\r\nBody.\r\n";
+        let key = key_of(&fid, "", "INBOX", 0, 1);
+        heal_summary_from_raw(&account, &store, None, "INBOX", 0, 1, &key, raw);
+
+        assert_eq!(store.summaries(&fid, "INBOX"), [before]);
+    }
+
+    #[test]
+    fn heal_summary_uses_gmail_shared_id_key() {
+        let dir = test_dir::new("mail-gmail-shared-id-");
+        let store = Store::at(dir.path());
+        let account = Account { provider: Provider::Gmail, address: "ada@example.com".into() };
+        let fid = account.id();
+        store.save_folders(&fid, &[Folder { name: "INBOX".into(), role: Role::Inbox, delimiter: Some('/'), validity: 1, uid_next: 3, exists: 2 }]).unwrap();
+        let truncated = Summary { uid: 1, size: 20_000, gm_id: Some(100), ..Summary::default() };
+        let other =
+            Summary { uid: 2, id: "dup@example.com".into(), subject: "Other copy".into(), snippet: "Other".into(), size: 500, gm_id: Some(200), version: SUMMARY_VERSION, ..Summary::default() };
+        store.save_summaries(&fid, "INBOX", &[truncated, other.clone()]).unwrap();
+
+        let old_key = key_of(&fid, "", "INBOX", 1, 1);
+        let raw = b"From: <a@example.com>\r\nSubject: First copy\r\nMessage-ID: <dup@example.com>\r\n\r\nHello.\r\n";
+        store.save_body(&fid, &old_key, raw).unwrap();
+
+        heal_summary_from_raw(&account, &store, None, "INBOX", 1, 1, &old_key, raw);
+
+        let summaries = store.summaries(&fid, "INBOX");
+        let healed = summaries.iter().find(|s| s.uid == 1).unwrap();
+        assert_eq!(healed.id, "dup@example.com");
+        let shared = crate::book::shared_ids(summaries.iter());
+        let expected_key = crate::book::letter_key(&fid, healed, "INBOX", 1, &shared);
+        let plain_key = key_of(&fid, "dup@example.com", "INBOX", 1, 1);
+        assert_ne!(expected_key, plain_key);
+        assert_eq!(store.body(&fid, &expected_key).as_deref(), Some(&raw[..]));
+        assert_eq!(store.body(&fid, &plain_key), None);
+    }
+
+    #[test]
+    fn usable_summary_fetch_filters_flags_only_and_deleted() {
+        let flags_only = Fetched { uid: 1, flags: Some(vec!["\\Seen".into()]), ..Fetched::default() };
+        assert!(!usable_summary_fetch(&flags_only));
+        let deleted_fetch = Fetched { uid: 2, header: Some(b"Subject: Gone\r\n\r\n".to_vec()), flags: Some(vec!["\\Deleted".into()]), ..Fetched::default() };
+        assert!(!usable_summary_fetch(&deleted_fetch));
+        let header_only = Fetched { uid: 3, header: Some(b"Subject: Kept\r\n\r\n".to_vec()), ..Fetched::default() };
+        assert!(usable_summary_fetch(&header_only));
+    }
+
+    #[test]
+    fn merge_healed_skips_current_version_and_preserves_flags() {
+        let mut kept = vec![
+            Summary { uid: 1, id: "full@x".into(), subject: "Full".into(), snippet: "Full body".into(), attachments: 3, size: 30_000, version: SUMMARY_VERSION, ..Summary::default() },
+            Summary { uid: 2, size: 30_000, flags: Flags { seen: true, flagged: true, ..Flags::default() }, ..Summary::default() },
+            Summary { uid: 3, size: 30_000, flags: Flags { seen: true, ..Flags::default() }, ..Summary::default() },
+        ];
+        let healed = vec![
+            Fetched { uid: 1, header: Some(b"Subject: Partial\r\nMessage-ID: <full@x>\r\n\r\n".to_vec()), body: Some(b"Partial".to_vec()), size: Some(30_000), ..Fetched::default() },
+            Fetched {
+                uid: 2,
+                header: Some(b"From: <a@x>\r\nSubject: Two\r\nMessage-ID: <two@x>\r\n\r\n".to_vec()),
+                body: Some(b"Hello two".to_vec()),
+                flags: None,
+                size: Some(30_000),
+                ..Fetched::default()
+            },
+            Fetched {
+                uid: 3,
+                header: Some(b"From: <b@x>\r\nSubject: Three\r\nMessage-ID: <three@x>\r\n\r\n".to_vec()),
+                body: Some(b"Hello three".to_vec()),
+                flags: Some(vec![]),
+                size: Some(30_000),
+                ..Fetched::default()
+            },
+        ];
+        merge_healed(&mut kept, &healed);
+
+        assert_eq!(kept[0].subject, "Full");
+        assert_eq!(kept[0].attachments, 3);
+
+        assert_eq!(kept[1].subject, "Two");
+        assert_eq!(kept[1].version, SUMMARY_VERSION);
+        assert_eq!(kept[1].flags, Flags { seen: true, flagged: true, ..Flags::default() });
+
+        assert_eq!(kept[2].subject, "Three");
+        assert_eq!(kept[2].version, SUMMARY_VERSION);
+        assert_eq!(kept[2].flags, Flags { seen: true, ..Flags::default() });
     }
 }

@@ -39,8 +39,13 @@ pub enum Change {
 /// instant, long enough that a burst arrives as one batch.
 const GATHER: Duration = Duration::from_millis(30);
 
+enum Request {
+    Watch(BTreeSet<PathBuf>),
+    Reread(Vec<PathBuf>),
+}
+
 pub struct Watcher {
-    tx: mpsc::Sender<BTreeSet<PathBuf>>,
+    tx: mpsc::Sender<Request>,
     wake: OwnedFd,
     current: BTreeSet<PathBuf>,
 }
@@ -73,7 +78,16 @@ impl Watcher {
             return;
         }
         self.current = paths.clone();
-        if self.tx.send(paths).is_ok() {
+        self.send(Request::Watch(paths));
+    }
+
+    /// Keep explicit refreshes in order with changes reported by inotify.
+    pub fn reread(&self, paths: Vec<PathBuf>) {
+        self.send(Request::Reread(paths));
+    }
+
+    fn send(&self, request: Request) {
+        if self.tx.send(request).is_ok() {
             // SAFETY: writing one byte to our own non-blocking pipe.
             unsafe { libc::write(self.wake.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
         }
@@ -347,11 +361,12 @@ impl State {
             out.push(Change::Mounts);
         }
         let rescan = std::mem::take(&mut self.rescan);
+        let read = fs::worker_reader();
         for (dir, path) in std::mem::take(&mut self.items) {
             if rescan.contains(&dir) {
                 continue;
             }
-            out.push(Change::Item { entry: fs::entry(&path), dir, path });
+            out.push(Change::Item { entry: read(&path), dir, path });
         }
         out.extend(rescan.into_iter().map(Change::Rescan));
         out.extend(std::mem::take(&mut self.watched).into_iter().map(Change::Watched));
@@ -361,7 +376,7 @@ impl State {
     }
 }
 
-fn run(fd: OwnedFd, wake: OwnedFd, rx: mpsc::Receiver<BTreeSet<PathBuf>>, send: impl Fn(Vec<Change>)) {
+fn run(fd: OwnedFd, wake: OwnedFd, rx: mpsc::Receiver<Request>, send: impl Fn(Vec<Change>)) {
     let mut s = State {
         fd,
         want: BTreeSet::new(),
@@ -402,7 +417,15 @@ fn run(fd: OwnedFd, wake: OwnedFd, rx: mpsc::Receiver<BTreeSet<PathBuf>>, send: 
             let mut latest = None;
             loop {
                 match rx.try_recv() {
-                    Ok(set) => latest = Some(set),
+                    Ok(Request::Watch(set)) => latest = Some(set),
+                    Ok(Request::Reread(paths)) => {
+                        for path in paths {
+                            if let Some(dir) = path.parent() {
+                                s.items.insert((dir.to_owned(), path));
+                            }
+                        }
+                        s.touch();
+                    }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => return,
                 }
@@ -448,20 +471,20 @@ mod tests {
         })
         .unwrap();
         w.set(BTreeSet::from([dir.to_owned()]));
-        wait(&rx, |c| matches!(c, Change::Watched(d) if d == dir));
+        wait(&rx, "waiting for the initial watch", |c| matches!(c, Change::Watched(d) if d == dir));
         (w, rx)
     }
 
-    /// The first change `pred` takes, given up on at 30 s: each one waited for is certain
-    /// to come, so the bound is only how long a thread may be kept waiting for its turn.
-    fn wait(rx: &mpsc::Receiver<Vec<Change>>, pred: impl Fn(&Change) -> bool) -> Change {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while let Ok(batch) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+    #[track_caller]
+    fn wait(rx: &mpsc::Receiver<Vec<Change>>, what: &str, pred: impl Fn(&Change) -> bool) -> Change {
+        const WATCH_HANG_GUARD: Duration = Duration::from_secs(30);
+        let deadline = Instant::now() + WATCH_HANG_GUARD;
+        loop {
+            let batch = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect(what);
             if let Some(c) = batch.into_iter().find(|c| pred(c)) {
                 return c;
             }
         }
-        panic!("no matching change");
     }
 
     /// A folder changed after a window listed it and before its watch was
@@ -490,7 +513,7 @@ mod tests {
         })
         .unwrap();
         w.set(BTreeSet::from([dir.clone()]));
-        wait(&rx, |c| matches!(c, Change::Watched(d) if *d == dir));
+        wait(&rx, "waiting for the watch after the first listing", |c| matches!(c, Change::Watched(d) if *d == dir));
     }
 
     #[test]
@@ -502,14 +525,16 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         std::fs::write(dir.join("old.txt"), "x").unwrap();
         let (_w, rx) = watching(&dir);
-        // Swapped at once for an empty one, as Empty Trash does.
+        // Take the first Rescan while the path is absent. The next one comes
+        // once the replacement is watched. A file written sooner can appear
+        // in that listing without an Item of its own.
         std::fs::rename(&dir, root.join("gone")).unwrap();
+        wait(&rx, "waiting for a rescan after moving the original folder away", |c| matches!(c, Change::Rescan(d) if *d == dir));
         std::fs::rename(&empty, &dir).unwrap();
-        wait(&rx, |c| matches!(c, Change::Rescan(d) if *d == dir));
-        // What goes into the new one is seen.
+        wait(&rx, "waiting for a rescan with the replacement watched", |c| matches!(c, Change::Rescan(d) if *d == dir));
         let new = dir.join("new.txt");
         std::fs::write(&new, "y").unwrap();
-        wait(&rx, |c| matches!(c, Change::Item { path, entry: Some(_), .. } if *path == new));
+        wait(&rx, "waiting for new.txt in the replacement folder", |c| matches!(c, Change::Item { path, entry: Some(_), .. } if *path == new));
     }
 
     #[test]
@@ -521,15 +546,15 @@ mod tests {
         let (_w, rx) = watching(&dir);
         // Gone with the folder above it, and made again a while after.
         std::fs::remove_dir_all(root.join("a")).unwrap();
-        wait(&rx, |c| matches!(c, Change::Rescan(d) if *d == dir));
+        wait(&rx, "waiting for a rescan after removing the parent", |c| matches!(c, Change::Rescan(d) if *d == dir));
         std::thread::sleep(Duration::from_millis(300));
         std::fs::create_dir(root.join("a")).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         std::fs::create_dir(&dir).unwrap();
-        wait(&rx, |c| matches!(c, Change::Rescan(d) if *d == dir));
+        wait(&rx, "waiting for a rescan after recreating the folder", |c| matches!(c, Change::Rescan(d) if *d == dir));
         let new = dir.join("new.txt");
         std::fs::write(&new, "y").unwrap();
-        wait(&rx, |c| matches!(c, Change::Item { path, entry: Some(_), .. } if *path == new));
+        wait(&rx, "waiting for new.txt in the recreated folder", |c| matches!(c, Change::Item { path, entry: Some(_), .. } if *path == new));
     }
 
     #[test]
@@ -541,15 +566,15 @@ mod tests {
         let (_w, rx) = watching(&dir);
         // The folder above renamed: nothing is at the path now.
         std::fs::rename(root.join("a"), root.join("b")).unwrap();
-        wait(&rx, |c| matches!(c, Change::Rescan(d) if *d == dir));
+        wait(&rx, "waiting for a rescan after moving the parent", |c| matches!(c, Change::Rescan(d) if *d == dir));
         // What goes into the folder it was isn't this path's.
         std::fs::write(root.join("b/files/moved.txt"), "x").unwrap();
         // Another folder there later is followed.
         std::fs::create_dir_all(&dir).unwrap();
-        wait(&rx, |c| matches!(c, Change::Rescan(d) if *d == dir));
+        wait(&rx, "waiting for a rescan after replacing the parent and folder", |c| matches!(c, Change::Rescan(d) if *d == dir));
         let new = dir.join("new.txt");
         std::fs::write(&new, "y").unwrap();
-        let c = wait(&rx, |c| matches!(c, Change::Item { entry: Some(_), .. }));
+        let c = wait(&rx, "waiting for an item after the parent moved", |c| matches!(c, Change::Item { entry: Some(_), .. }));
         assert!(matches!(c, Change::Item { path, .. } if path == new));
     }
 
@@ -563,16 +588,16 @@ mod tests {
 
         let a = dir.join("a.txt");
         std::fs::write(&a, b"hello").unwrap();
-        match wait(&rx, |c| matches!(c, Change::Item { path, entry: Some(e), .. } if *path == a && e.size == 5)) {
+        match wait(&rx, "waiting for the five bytes in a.txt", |c| matches!(c, Change::Item { path, entry: Some(e), .. } if *path == a && e.size == 5)) {
             Change::Item { dir: d, .. } => assert_eq!(d, dir),
             _ => unreachable!(),
         }
         let b = dir.join("b.txt");
         std::fs::rename(&a, &b).unwrap();
-        wait(&rx, |c| matches!(c, Change::Item { path, entry: None, .. } if *path == a));
+        wait(&rx, "waiting for a.txt to move away", |c| matches!(c, Change::Item { path, entry: None, .. } if *path == a));
         std::fs::remove_file(&b).unwrap();
-        wait(&rx, |c| matches!(c, Change::Item { path, entry: None, .. } if *path == b));
+        wait(&rx, "waiting for b.txt to disappear", |c| matches!(c, Change::Item { path, entry: None, .. } if *path == b));
         std::fs::remove_dir(&dir).unwrap();
-        wait(&rx, |c| matches!(c, Change::Rescan(p) if *p == dir));
+        wait(&rx, "waiting for a rescan after removing the folder", |c| matches!(c, Change::Rescan(p) if *p == dir));
     }
 }

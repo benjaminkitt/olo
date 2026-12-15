@@ -2,9 +2,13 @@
 //! one the Armada daemon answers a file manager's Find with. Walked once,
 //! then each folder followed ([`olo_watch`]) and only a folder that
 //! changed listed again, so a new download is found at once and nothing
-//! is walked on a timer ([`keep`]).
+//! is walked on a timer ([`keep`]). FUSE and network mounts under the home
+//! are left out ([`Index::walk`]).
 
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::{
+    collections::HashSet,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -14,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use olo_files::mounts::{MOUNTINFO, Mounts};
 use olo_sync::{Mutex, RwLock};
 
 /// At most this many files are indexed.
@@ -37,28 +42,214 @@ pub struct Index {
     /// a home of code, at each one made or removed).
     came: Vec<PathBuf>,
     went: Vec<PathBuf>,
+    /// Where the mounts are listed: `/proc/self/mountinfo` unless a test
+    /// gives a file of its own.
+    mountinfo: Option<PathBuf>,
+}
+
+/// Both walks use the ignore crate's patterns. Its walker opens a folder
+/// before applying its filter, so we list the children ourselves.
+struct Rules {
+    ignore: Option<Gitignore>,
+    git: Option<Gitignore>,
+    exclude: Option<Gitignore>,
+    repo: bool,
+}
+
+impl Rules {
+    fn read(dir: &Path, out: &HashSet<PathBuf>, in_repo: bool) -> Self {
+        let kind = |p: &Path| {
+            if out.contains(p) {
+                return None;
+            }
+            p.symlink_metadata().ok().map(|m| m.file_type())
+        };
+        let load = |path: PathBuf| {
+            if !kind(&path)?.is_file() {
+                return None;
+            }
+            let mut rules = GitignoreBuilder::new(dir);
+            rules.add(path);
+            rules.build().ok()
+        };
+        let git = dir.join(".git");
+        let marker = kind(&git);
+        let repo = marker.is_some() || kind(&dir.join(".jj")).is_some();
+        let exclude = if marker.is_some_and(|t| t.is_dir()) && kind(&git.join("info")).is_some_and(|t| t.is_dir()) { load(git.join("info/exclude")) } else { None };
+        Self { ignore: load(dir.join(".ignore")), git: if repo || in_repo { load(dir.join(".gitignore")) } else { None }, exclude, repo }
+    }
+
+    fn visible(stack: &[impl std::borrow::Borrow<Self>], path: &Path, folder: bool, global: Option<&Gitignore>) -> bool {
+        // Closest rule first within each class. .ignore overrides Git,
+        // and Git's rules stop at the nearest repository boundary.
+        let repo = stack.iter().rposition(|r| r.borrow().repo).unwrap_or(stack.len());
+        let patterns = stack
+            .iter()
+            .rev()
+            .filter_map(|r| r.borrow().ignore.as_ref())
+            .chain(stack[repo..].iter().rev().filter_map(|r| r.borrow().git.as_ref()))
+            .chain(stack.get(repo).and_then(|r| r.borrow().exclude.as_ref()))
+            .chain(global.filter(|_| repo < stack.len()));
+        for pattern in patterns {
+            let matched = pattern.matched(path, folder);
+            if !matched.is_none() {
+                return matched.is_whitelist();
+            }
+        }
+        !path.file_name().unwrap().as_bytes().starts_with(b".")
+    }
+}
+
+/// Find can start inside a repository. It also shares a folder's rules
+/// between parallel searches of its children.
+#[derive(Clone, Default)]
+pub struct SearchRules {
+    stack: Vec<Arc<Rules>>,
+    global: Option<Arc<Gitignore>>,
+}
+
+impl SearchRules {
+    pub fn parents(root: &Path, mounts: &Mounts, boundary: Option<&Path>) -> Self {
+        let mut rules = Self::default();
+        if boundary.is_none() {
+            rules.global = global_ignore(mounts).map(Arc::new);
+        }
+        let parents: Vec<_> = root.ancestors().skip(1).take_while(|p| boundary.is_none_or(|base| p.starts_with(base))).collect();
+        for parent in parents.into_iter().rev() {
+            rules.push(parent, &mounts.below(parent));
+        }
+        rules
+    }
+
+    fn push(&mut self, dir: &Path, out: &HashSet<PathBuf>) {
+        let in_repo = self.stack.iter().any(|r| r.repo);
+        self.stack.push(Arc::new(Rules::read(dir, out, in_repo)));
+    }
+
+    pub fn child(&self, dir: &Path, out: &HashSet<PathBuf>) -> Self {
+        let mut next = self.clone();
+        next.push(dir, out);
+        next
+    }
+
+    pub fn visible(&self, path: &Path, folder: bool) -> bool {
+        Rules::visible(&self.stack, path, folder, self.global.as_deref())
+    }
+}
+
+/// Check the paths the ignore crate can open to find core.excludesFile,
+/// then check the named file before loading it.
+fn global_ignore(mounts: &Mounts) -> Option<Gitignore> {
+    let home = std::env::home_dir()?;
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    let configs = [
+        Some(home.join(".gitconfig")),
+        Some(xdg.join("git/config")),
+        std::env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from),
+        Some(std::env::var_os("GIT_CONFIG_SYSTEM").filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| "/etc/gitconfig".into())),
+    ];
+    if configs.iter().flatten().any(|path| mounts.blocked(path, None).is_some()) {
+        return None;
+    }
+    let file = ignore::gitignore::gitconfig_excludes_path()?;
+    if mounts.blocked(&file, None).is_some() || !file.is_file() {
+        return None;
+    }
+    let mut rules = GitignoreBuilder::new(std::env::current_dir().ok()?);
+    rules.add(file);
+    rules.build().ok()
 }
 
 impl Index {
-    fn depth(home: &Path, p: &Path) -> usize {
-        p.strip_prefix(home).map_or(0, |r| r.components().count())
+    /// Read one snapshot per walk or burst. A FUSE request can wait for
+    /// a server that has already frozen for suspend. Keep home itself
+    /// searchable, even on NFS, and map kernel paths to the spelling
+    /// used by the caller when home is a link.
+    fn left_out(&mut self, home: &Path) -> HashSet<PathBuf> {
+        let table = self.mountinfo.as_deref().unwrap_or(Path::new(MOUNTINFO));
+        let out = Mounts::read(table).unwrap_or_default().below(home);
+        // A mount can cover an indexed folder without changing its parent.
+        for mount in &out {
+            if self.files.contains(mount) {
+                self.forget(mount);
+            }
+        }
+        out
     }
 
-    /// Add `root`'s items, and everything under them.
+    /// Add `root`'s items, and everything under them, leaving out FUSE and
+    /// network mounts ([`Index::left_out`]).
     pub fn walk(&mut self, home: &Path, root: &Path) {
-        let left = MAX_DEPTH.saturating_sub(Self::depth(home, root));
-        for entry in ignore::WalkBuilder::new(root).hidden(true).git_global(false).follow_links(false).max_depth(Some(left)).build().flatten() {
-            if entry.depth() == 0 {
+        let out = self.left_out(home);
+        self.list(home, root, &out, false);
+    }
+
+    fn list(&mut self, home: &Path, dir: &Path, out: &HashSet<PathBuf>, changed: bool) {
+        let Ok(relative) = dir.strip_prefix(home) else { return };
+        let mut stack: Vec<Rules> = Vec::new();
+        let mut parent = home.to_owned();
+        // A queued change can arrive after a parent has become a link.
+        // Accept the caller's spelling of home, but no links below it.
+        for part in relative.components() {
+            let child = parent.join(part);
+            if out.contains(&child) || !child.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                self.forget(&child);
+                return;
+            }
+            stack.push(Rules::read(&parent, out, stack.iter().any(|r| r.repo)));
+            parent = child;
+        }
+        self.children(dir, out, &mut stack, changed);
+    }
+
+    fn children(&mut self, dir: &Path, out: &HashSet<PathBuf>, stack: &mut Vec<Rules>, changed: bool) {
+        if stack.len() >= MAX_DEPTH {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        stack.push(Rules::read(dir, out, stack.iter().any(|r| r.repo)));
+        let mut missing = HashSet::new();
+        if changed {
+            let descendants = self.files.range(dir.to_owned()..).take_while(|p| p.starts_with(dir));
+            missing.extend(descendants.filter(|p| p.parent() == Some(dir)).cloned());
+        }
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // Even file_type can stat the path when readdir gave no d_type.
+            if out.contains(&path) {
                 continue;
             }
+            let Ok(kind) = entry.file_type() else { continue };
+            let folder = kind.is_dir();
+            if !Rules::visible(stack, &path, folder, None) {
+                continue;
+            }
+            if missing.remove(&path) {
+                if folder == self.dirs.contains(&path) {
+                    continue;
+                }
+                self.forget(&path);
+            }
             if self.files.len() >= MAX_FILES {
+                if changed {
+                    continue;
+                }
                 break;
             }
-            if entry.file_type().is_some_and(|t| t.is_dir()) && self.dirs.insert(entry.path().to_owned()) {
-                self.came.push(entry.path().to_owned());
+            if folder {
+                if self.dirs.insert(path.clone()) {
+                    self.came.push(path.clone());
+                }
+                self.files.insert(path.clone());
+                self.children(&path, out, stack, false);
+            } else {
+                self.files.insert(path);
             }
-            self.files.insert(entry.into_path());
         }
+        for path in missing {
+            self.forget(&path);
+        }
+        stack.pop();
     }
 
     /// Forget `p` and everything under it.
@@ -84,32 +275,13 @@ impl Index {
     /// Folder `dir` changed (or went): list it again, walking what is new
     /// in it.
     pub fn changed(&mut self, home: &Path, dir: &Path) {
-        // (An item in a folder followed: its folder is listed again.)
-        if dir != home && !self.dirs.contains(dir) {
-            return;
-        }
-        if !dir.is_dir() {
-            self.forget(dir);
-            return;
-        }
-        let now: std::collections::BTreeSet<PathBuf> =
-            ignore::WalkBuilder::new(dir).hidden(true).git_global(false).follow_links(false).max_depth(Some(1)).build().flatten().filter(|e| e.depth() == 1).map(|e| e.into_path()).collect();
-        let had: Vec<PathBuf> = self.files.range(dir.to_owned()..).take_while(|q| q.starts_with(dir)).filter(|q| q.parent() == Some(dir)).cloned().collect();
-        for gone in had.iter().filter(|p| !now.contains(*p)) {
-            self.forget(gone);
-        }
-        let new: Vec<PathBuf> = now.into_iter().filter(|p| !self.files.contains(p)).collect();
-        for new in new {
-            if self.files.len() >= MAX_FILES {
-                break;
-            }
-            if new.is_dir() && Self::depth(home, &new) < MAX_DEPTH {
-                if self.dirs.insert(new.clone()) {
-                    self.came.push(new.clone());
-                }
-                self.walk(home, &new);
-            }
-            self.files.insert(new);
+        let out = self.left_out(home);
+        self.changed_leaving(home, dir, &out);
+    }
+
+    fn changed_leaving(&mut self, home: &Path, dir: &Path, out: &HashSet<PathBuf>) {
+        if dir == home || self.dirs.contains(dir) {
+            self.list(home, dir, out, true);
         }
     }
 
@@ -196,13 +368,15 @@ pub fn keep(name: &str, home: PathBuf, changed: impl Fn() + Send + 'static) -> K
             let mut ix = walked.write().unwrap_or_else(|e| e.into_inner());
             if dirs.is_empty() {
                 // Asked again, not followed: walked whole.
-                *ix = Index::default();
+                *ix = Index { mountinfo: ix.mountinfo.take(), ..Index::default() };
                 ix.walk(&walk_home, &walk_home);
-            }
-            dirs.sort();
-            dirs.dedup();
-            for d in &dirs {
-                ix.changed(&walk_home, d);
+            } else {
+                dirs.sort();
+                dirs.dedup();
+                let out = ix.left_out(&walk_home);
+                for d in &dirs {
+                    ix.changed_leaving(&walk_home, d, &out);
+                }
             }
             // The watch gains the folders that came, loses those that went.
             let (came, went) = ix.take_moved();
@@ -222,19 +396,36 @@ pub fn keep(name: &str, home: PathBuf, changed: impl Fn() + Send + 'static) -> K
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_index_follows_folders_that_change() {
-        let home = std::env::temp_dir().join(format!("olo-palette-index-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let scratch = test_dir::new("index");
+        let home = scratch.path().join("home");
+        let mountinfo = scratch.path().join("mountinfo");
+        std::fs::write(&mountinfo, "").unwrap();
         std::fs::create_dir_all(home.join("Documents/old")).unwrap();
         std::fs::write(home.join("Documents/old/a.txt"), "a").unwrap();
         std::fs::write(home.join("Documents/b.txt"), "b").unwrap();
-        let mut ix = Index::default();
+        std::fs::create_dir_all(home.join(".git/info")).unwrap();
+        std::fs::write(home.join(".git/info/exclude"), "local.txt").unwrap();
+        std::fs::write(home.join(".gitignore"), "*.log\nhidden.txt").unwrap();
+        std::fs::write(home.join(".ignore"), "!*.log").unwrap();
+        for name in ["debug.log", "hidden.txt", "local.txt", ".private"] {
+            std::fs::write(home.join("Documents").join(name), "").unwrap();
+        }
+        let mut ix = Index { mountinfo: Some(mountinfo), ..Index::default() };
         ix.walk(&home, &home);
         assert!(ix.files.contains(&home.join("Documents/old/a.txt")));
+        assert!(ix.files.contains(&home.join("Documents/debug.log")));
+        assert!(!ix.files.contains(&home.join("Documents/hidden.txt")));
+        assert!(!ix.files.contains(&home.join("Documents/.private")));
+        assert!(!ix.files.contains(&home.join("Documents/local.txt")));
         let _ = ix.take_moved();
         // A folder gone and one new (with things in it), seen as their
         // parent changing: only that one is listed again.
@@ -243,6 +434,7 @@ mod tests {
         std::fs::write(home.join("Documents/new/deep/c.txt"), "c").unwrap();
         ix.changed(&home, &home.join("Documents"));
         assert!(!ix.files.iter().any(|p| p.starts_with(home.join("Documents/old"))));
+        assert!(!ix.files.contains(&home.join("Documents/hidden.txt")));
         assert!(ix.files.contains(&home.join("Documents/new/deep/c.txt")) && ix.files.contains(&home.join("Documents/b.txt")));
         assert!(ix.folders(&home).contains(&home.join("Documents/new/deep")));
         // What the watch gains and loses: only those folders.
@@ -257,6 +449,139 @@ mod tests {
         let (came, mut went) = ix.take_moved();
         went.sort();
         assert_eq!((came, went), (vec![], vec![home.join("Documents"), home.join("Documents/new"), home.join("Documents/new/deep")]));
-        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn ignore_rules_stay_with_the_folders_they_cover() {
+        use std::fs;
+
+        let scratch = test_dir::new("rules");
+        let home = scratch.path().join("home");
+        let mountinfo = scratch.path().join("mountinfo");
+        fs::write(&mountinfo, "").unwrap();
+        for dir in ["Notes", ".kept", "Work/.git", "Work/src/sub", "Work/target/debug", "Work/inner/.git", "Work/sibling"] {
+            fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        fs::write(home.join("Notes/.gitignore"), "*.log").unwrap();
+        fs::write(home.join(".ignore"), "!.kept/").unwrap();
+        fs::write(home.join("Work/.gitignore"), "target/").unwrap();
+        fs::write(home.join("Work/src/.gitignore"), "*.log").unwrap();
+        fs::write(home.join("Work/inner/.gitignore"), "draft").unwrap();
+        for name in ["Notes/a.log", ".kept/a", "Work/src/sub/a.log", "Work/src/sub/b", "Work/target/debug/a", "Work/inner/draft", "Work/sibling/draft"] {
+            fs::write(home.join(name), "").unwrap();
+        }
+
+        let mut ix = Index { mountinfo: Some(mountinfo), ..Index::default() };
+        ix.walk(&home, &home);
+        let check = |ix: &Index| {
+            for name in ["Notes/a.log", ".kept", ".kept/a", "Work/src/sub/b", "Work/sibling/draft"] {
+                assert!(ix.files.contains(&home.join(name)), "missing {name}");
+            }
+            for name in ["Work/src/sub/a.log", "Work/target", "Work/inner/draft"] {
+                assert!(!ix.files.iter().any(|p| p.starts_with(home.join(name))), "indexed {name}");
+            }
+            assert!(!ix.folders(&home).iter().any(|p| p.starts_with(home.join("Work/target"))));
+        };
+        check(&ix);
+        for dir in ["", "Notes", "Work", "Work/src/sub", "Work/inner", "Work/sibling"] {
+            ix.changed(&home, &home.join(dir));
+        }
+        check(&ix);
+    }
+
+    #[test]
+    fn the_index_leaves_out_cloud_drives_and_shares() {
+        use rustix::fs::inotify::{self, CreateFlags, Reader, WatchFlags};
+        use std::{fs, os::unix::fs::symlink};
+
+        let scratch = test_dir::new("mounts");
+        let home = scratch.path().join("home");
+        let table = scratch.path().join("mountinfo");
+        let drive = home.join(std::ffi::OsStr::from_bytes(b"Drive \t\n\\\xff"));
+        let disk = home.join("Disk");
+        let later = home.join("Later");
+        for dir in [&drive, &disk, &later] {
+            fs::create_dir_all(dir.join("Photos")).unwrap();
+            fs::write(dir.join("Photos/a.jpg"), "x").unwrap();
+        }
+        let mut info = Vec::new();
+        let line = |info: &mut Vec<u8>, path: &Path, kind: &str| {
+            info.extend_from_slice(b"2 1 0:50 / ");
+            for &b in path.as_os_str().as_bytes() {
+                match b {
+                    b' ' | b'\t' | b'\n' | b'\\' => info.extend(format!("\\{b:03o}").bytes()),
+                    _ => info.push(b),
+                }
+            }
+            info.extend(format!(" rw shared:2 - {kind} drive rw\n").bytes());
+        };
+        line(&mut info, &home, "nfs4");
+        line(&mut info, &drive, "fuse.rclone");
+        line(&mut info, &drive.join("Photos"), "ext4");
+        line(&mut info, &disk, "ext4");
+        for (name, kind) in [("Trigger", "autofs"), ("Share", "coda"), ("USB", "fuseblk.ntfs-3g")] {
+            let mount = home.join(name);
+            fs::create_dir(&mount).unwrap();
+            line(&mut info, &mount, kind);
+        }
+        fs::write(&table, &info).unwrap();
+
+        // Opening a drive, even without listing its contents, can stop suspend.
+        // Read the queued opens synchronously. A new local folder must be among them.
+        let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+        let watch = |p: &Path| inotify::add_watch(&fd, p, WatchFlags::OPEN).unwrap();
+        let cloud = watch(&drive);
+        let local = watch(&disk);
+        let opened = || {
+            let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+            let mut reader = Reader::new(&fd, &mut buf);
+            let mut seen = Vec::new();
+            loop {
+                match reader.next() {
+                    Ok(event) => seen.push(event.wd()),
+                    Err(rustix::io::Errno::AGAIN) => return seen,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        };
+        let mut ix = Index { mountinfo: Some(table.clone()), ..Index::default() };
+        ix.walk(&home, &home);
+        let seen = opened();
+        assert!(seen.contains(&local));
+        assert!(!seen.contains(&cloud), "cold walk opened the drive");
+        for name in ["Trigger", "Share", "USB"] {
+            assert!(!ix.files.contains(&home.join(name)));
+        }
+        assert!(ix.files.contains(&disk.join("Photos/a.jpg")));
+        assert!(ix.files.contains(&later.join("Photos/a.jpg")));
+        assert!(!ix.files.iter().any(|p| p.starts_with(&drive)));
+        ix.take_moved();
+
+        let link = home.join("Link");
+        symlink(&drive, &link).unwrap();
+        let new = home.join("New");
+        fs::create_dir(&new).unwrap();
+        let added = watch(&new);
+        ix.changed(&home, &home);
+        let seen = opened();
+        assert!(seen.contains(&added));
+        assert!(!seen.contains(&cloud), "changed parent opened the drive");
+        assert!(!ix.folders(&home).contains(&link));
+        assert!(!ix.files.contains(&link.join("Photos")));
+        ix.take_moved();
+
+        let share = watch(&later);
+        line(&mut info, &later, "nfs");
+        fs::write(&table, info).unwrap();
+        // Even a change elsewhere must retire the old hits and watches.
+        ix.changed(&home, &disk);
+        assert!(!ix.files.iter().any(|p| p.starts_with(&later)));
+        let (_, went) = ix.take_moved();
+        assert_eq!(went, [later.clone(), later.join("Photos")]);
+        ix.changed(&home, &later);
+        ix.changed(&home, &home);
+        let seen = opened();
+        assert!(seen.contains(&local));
+        assert!(!seen.contains(&share) && !seen.contains(&cloud));
     }
 }

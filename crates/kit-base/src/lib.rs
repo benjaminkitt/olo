@@ -6,10 +6,17 @@
 //! selection (`list`) and the keyboard profile's keys (`keys`).
 
 #[cfg(test)]
+extern crate self as olo_kit;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
 pub mod airplay;
+pub mod app_names;
 #[cfg(target_os = "linux")]
 pub mod clipboard;
 #[cfg(not(target_os = "linux"))]
@@ -47,7 +54,7 @@ pub mod workspaces;
 
 use std::{any::Any, sync::Arc};
 
-pub use olo_xdg::{apps, config_dir, find_program, open};
+pub use olo_xdg::{apps, config_dir, exec_self, find_program, open};
 
 /// Send messages to the app (`App::message`) from any thread.
 #[derive(Clone)]

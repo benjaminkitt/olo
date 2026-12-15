@@ -5,6 +5,7 @@
 //! cross-platform `olo-armada` desktop client share exact types.
 
 pub mod about;
+pub mod account_login;
 pub mod activity;
 pub mod bridge;
 pub mod brings;
@@ -15,15 +16,20 @@ pub mod harness_change;
 pub mod files;
 pub mod folders;
 pub mod holds;
+pub mod integrations;
 pub mod job_log;
 pub mod keys;
 pub mod op_cli;
 pub mod pin_source;
 pub mod pin_kinds;
 pub mod pin_view;
+pub mod ports;
 pub mod presence;
 pub mod project;
+pub mod provider_accounts;
+pub mod quick;
 pub mod release;
+pub mod release_manifest;
 pub mod state;
 pub mod types;
 pub mod wait;

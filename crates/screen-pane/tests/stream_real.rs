@@ -6,6 +6,9 @@
 //! `/var/tmp/olo-agents/screens/verify_3c.py` run them on release builds
 //! against real headless screens and `olo-rex-link screen`.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::{
     collections::VecDeque,
     io::{self, BufReader, Read, Write},
@@ -868,8 +871,8 @@ fn bench_desktop_frame_stages_and_memory() {
 #[ignore]
 fn bench_history_1000_actions_and_frame_at_release() {
     let helper = PathBuf::from(std::env::var("OLO_TEST_HELPER").expect("OLO_TEST_HELPER"));
-    let scratch = PathBuf::from(format!("/var/tmp/olo-agents/screens/bench-3c-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let folder = test_dir::new("bench-3c-");
+    let scratch = folder.path();
     let home = scratch.join("home");
     let state_home = home.join(".local/state");
     let rt = scratch.join("rt");
@@ -1026,7 +1029,6 @@ fn bench_history_1000_actions_and_frame_at_release() {
 
     drop(handle);
     opener.wait_all();
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// Real-helper wire test covering multi-chunk history snapshots (>10,000 actions),
@@ -1037,8 +1039,8 @@ fn bench_history_1000_actions_and_frame_at_release() {
 #[ignore]
 fn real_multichunk_history_oversized_frame_error_and_index_gen() {
     let helper = PathBuf::from(std::env::var("OLO_TEST_HELPER").expect("OLO_TEST_HELPER"));
-    let scratch = PathBuf::from(format!("/var/tmp/olo-agents/screens/real-multichunk-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
+    let folder = test_dir::new("real-multichunk-");
+    let scratch = folder.path();
     let home = scratch.join("home");
     let state_home = home.join(".local/state");
     let rt = scratch.join("rt");
@@ -1191,5 +1193,4 @@ fn real_multichunk_history_oversized_frame_error_and_index_gen() {
 
     drop(handle);
     opener.wait_all();
-    let _ = std::fs::remove_dir_all(&scratch);
 }

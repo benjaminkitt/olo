@@ -56,6 +56,7 @@ jiff = "0.2"
 libc = "0.2"
 
 [dev-dependencies]
+tempfile = "3"
 # (A test's own clock: the 30 s stall timeouts are driven, not waited for —
 # DEVLOOP-1.)
 tokio = { version = "1", features = ["test-util"] }

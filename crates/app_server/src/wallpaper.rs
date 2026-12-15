@@ -36,7 +36,7 @@ use smithay::{
             },
         },
     },
-    output::Output,
+    output::{Output, WeakOutput},
     reexports::calloop::channel::{self, Event as ChannelEvent},
     utils::{Buffer, Rectangle, Size, Transform},
 };
@@ -103,12 +103,12 @@ const HDR_COLOR: smithay::backend::renderer::ColorSource = smithay::backend::ren
 const STRIP_BYTES: usize = 4 << 20;
 
 /// A worker's picture for an output, ready to draw.
-type Done = (String, Key, Result<Strips, String>);
+type Done = (WeakOutput, Key, Result<Strips, String>);
 
 /// What the worker is asked: a picture for an output, or to give back
 /// the memory pictures took (once a new one has replaced the old).
 enum Job {
-    Load(String, Key),
+    Load(WeakOutput, Key),
     Trim,
 }
 
@@ -122,18 +122,18 @@ pub struct Loader {
 /// each sent back to the loop through `done` ready to draw.
 fn work(jobs: mpsc::Receiver<Job>, done: channel::Sender<Done>) {
     while let Ok(job) = jobs.recv() {
-        let mut todo: Vec<(String, Key)> = Vec::new();
+        let mut todo: Vec<(WeakOutput, Key)> = Vec::new();
         let mut trim = false;
         for job in std::iter::once(job).chain(jobs.try_iter()) {
             match job {
-                Job::Load(name, key) => {
-                    todo.retain(|(n, _)| *n != name);
-                    todo.push((name, key));
+                Job::Load(output, key) => {
+                    todo.retain(|(o, _)| *o != output);
+                    todo.push((output, key));
                 }
                 Job::Trim => trim = true,
             }
         }
-        for (name, key) in todo {
+        for (output, key) in todo {
             // Ready to draw: copied into its strips' buffers here, not on
             // the loop.
             let started = std::time::Instant::now();
@@ -162,7 +162,7 @@ fn work(jobs: mpsc::Receiver<Job>, done: channel::Sender<Done>) {
                 }
                 Strips(strips, w as i32, hdr)
             });
-            if done.send((name, key, result)).is_err() {
+            if done.send((output, key, result)).is_err() {
                 return;
             }
         }
@@ -292,17 +292,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         let (jobs, todo) = mpsc::channel();
         let _ = std::thread::Builder::new().name("wallpaper".into()).spawn(move || work(todo, done));
         let _ = self.handle.insert_source(rx, |event, _, state| {
-            let ChannelEvent::Msg((name, key, result)) = event else { return };
+            let ChannelEvent::Msg((output, key, result)) = event else { return };
             let start = std::time::Instant::now();
-            state.wallpaper_arrived(name, key, result);
+            state.wallpaper_arrived(output, key, result);
             state.backend_data.wake(None);
             state.timings.handled(|| "wallpaper ready".into(), start);
         });
         self.wallpaper.jobs = Some(jobs);
     }
 
-    fn wallpaper_arrived(&mut self, name: String, key: Key, result: Result<Strips, String>) {
-        let Some(output) = self.space.outputs().find(|o| o.name() == name).cloned() else { return };
+    fn wallpaper_arrived(&mut self, output: WeakOutput, key: Key, result: Result<Strips, String>) {
+        // An unplugged output can return with its wallpaper request
+        // still recorded. Keep the result there even while it is away.
+        // A new output with the same name makes its own request.
+        let Some(output) = output.upgrade() else { return };
         let mut slot = slot(&output).lock().unwrap();
         if slot.wanted.as_ref() != Some(&key) {
             return; // Superseded while it was being read.
@@ -311,7 +314,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Ok(strips) => {
                 // Shown once on the GPU (`element`).
                 slot.coming = Some((strips, 0));
-                info!(output = name, path = %key.path.display(), "wallpaper ready");
+                info!(output = output.name(), path = %key.path.display(), "wallpaper ready");
                 // The picture replaced is freed: the worker gives the memory
                 // back (off the loop, which that would hold up a moment).
                 if let Some(jobs) = &self.wallpaper.jobs {
@@ -358,9 +361,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         };
         // A new size of the same picture keeps the old one up meanwhile;
         // a different picture too, so the change is a single swap.
+        // The previous request may have finished while the output
+        // was away. Only upload strips for the current choice.
+        slot.coming = None;
         slot.wanted = Some(key.clone());
         if let Some(jobs) = &self.wallpaper.jobs {
-            let _ = jobs.send(Job::Load(output.name(), key));
+            let _ = jobs.send(Job::Load(output.downgrade(), key));
         }
     }
 }
@@ -401,20 +407,23 @@ where
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn covers_and_crops() {
-        let dir = std::env::temp_dir().join(format!("olo-wallpaper-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::new("wallpaper-");
         // A wide picture: left half red, right half blue, a green stripe in the middle.
         let img = RgbaImage::from_fn(400, 100, |x, _| match x {
             0..190 => image::Rgba([255, 0, 0, 255]),
             190..210 => image::Rgba([0, 255, 0, 255]),
             _ => image::Rgba([0, 0, 255, 255]),
         });
-        let path = dir.join("wide.png");
+        let path = dir.path().join("wide.png");
         img.save(&path).unwrap();
         // Into a square: the middle 100×100 survives, scaled to 50×50.
         let out = load(&path, (50, 50)).unwrap();
@@ -422,8 +431,7 @@ mod tests {
         assert_eq!(out.get_pixel(25, 25)[1], 255);
         assert!(out.get_pixel(0, 25)[0] > 200);
         assert!(out.get_pixel(49, 25)[2] > 200);
-        assert!(load(&dir.join("missing.png"), (10, 10)).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(load(&dir.path().join("missing.png"), (10, 10)).is_err());
     }
 
     /// A tile that isn't square repeats at its own height: CDE's skies
@@ -431,11 +439,10 @@ mod tests {
     /// square (and so cropped to its middle).
     #[test]
     fn a_tall_tile_keeps_its_shape() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-wallpaper-tile-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_dir::new("wallpaper-tile-");
         // 4 × 32: its top half white, its bottom half black.
         let img = RgbaImage::from_fn(4, 32, |_, y| if y < 16 { image::Rgba([255, 255, 255, 255]) } else { image::Rgba([0, 0, 0, 255]) });
-        let path = dir.join("tall.png");
+        let path = dir.path().join("tall.png");
         img.save(&path).unwrap();
         // 2 device pixels wide, so 16 tall: white rows 0–7, black 8–15, again from 16.
         let out = load_tile(&path, 2, (6, 40)).unwrap();
@@ -443,7 +450,6 @@ mod tests {
         for (y, white) in [(2, true), (12, false), (18, true), (28, false), (34, true)] {
             assert_eq!(out.get_pixel(5, y)[0] > 128, white, "row {y}");
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What an HDR wallpaper costs against SDR, at the ThinkPad's

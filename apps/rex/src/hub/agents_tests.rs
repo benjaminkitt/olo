@@ -49,16 +49,16 @@ async fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
 fn the_app_shows_and_asks_what_a_hosts_service_says() {
     const CASE: &str = "OLO_REX_AGENTS_CASE";
     if !Path::new("/usr/bin/rex").is_file() {
-        eprintln!("skipping: /usr/bin/rex unavailable");
+        eprintln!("not tried: /usr/bin/rex is missing");
         return;
     }
     // (Run again in an account of its own: a home, a runtime folder and
     // a Rex server that are nobody's but this test's.)
     if std::env::var_os(CASE).is_none() {
-        let dir = PathBuf::from(format!("/var/tmp/rx-agents-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir(&dir).unwrap();
+        let scratch = crate::test_dir::with_limit("agents-", 107 - "/agents/0000000000000000/sock".len());
+        let dir = scratch.path().to_owned();
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "hub::agents_tests::the_app_shows_and_asks_what_a_hosts_service_says", "--nocapture"])
+        cmd.args(["--ignored", "--exact", "hub::agents_tests::the_app_shows_and_asks_what_a_hosts_service_says", "--nocapture"])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("SHELL", "/bin/sh")
@@ -76,10 +76,11 @@ fn the_app_shows_and_asks_what_a_hosts_service_says() {
             cmd.env("LD_LIBRARY_PATH", path);
         }
         let output = cmd.output().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("test result: ok. 1 passed;"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
         return;
     }
+    let _children = super::reconnect_tests::Children::adopt();
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap());
     let sock = dir.join("rex.sock");
     let at = format!("unix://{}", sock.display());
@@ -235,14 +236,14 @@ fn shown_names(hub: &Arc<RexHub>, host_key: &str) -> Vec<String> {
 fn the_app_follows_the_server_its_control_is_on() {
     const CASE: &str = "OLO_REX_AGENTS_TWO_SERVERS";
     if !Path::new("/usr/bin/rex").is_file() {
-        eprintln!("skipping: /usr/bin/rex unavailable");
+        eprintln!("not tried: /usr/bin/rex is missing");
         return;
     }
     if std::env::var_os(CASE).is_none() {
-        let dir = PathBuf::from(format!("/var/tmp/rx-two-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir(&dir).unwrap();
+        let scratch = crate::test_dir::with_limit("two-", 107 - "/agents/0000000000000000/sock".len());
+        let dir = scratch.path().to_owned();
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "hub::agents_tests::the_app_follows_the_server_its_control_is_on", "--nocapture"])
+        cmd.args(["--ignored", "--exact", "hub::agents_tests::the_app_follows_the_server_its_control_is_on", "--nocapture"])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("SHELL", "/bin/sh")
@@ -261,10 +262,11 @@ fn the_app_follows_the_server_its_control_is_on() {
             cmd.env("LD_LIBRARY_PATH", path);
         }
         let output = cmd.output().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("test result: ok. 1 passed;"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
         return;
     }
+    let _children = super::reconnect_tests::Children::adopt();
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap());
     // (The first at the place a helper finds by itself, the second at a
     // path only Rex's settings name.)

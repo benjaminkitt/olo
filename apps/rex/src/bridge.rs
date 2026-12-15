@@ -1199,8 +1199,8 @@ mod tests {
     #[tokio::test]
     async fn a_picture_named_is_fetched_in_pieces() {
         use base64::Engine as _;
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-bridge-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("bridge-test-");
+        let dir = scratch.path().to_owned();
         let picture = dir.join("look.png");
         let bytes: Vec<u8> = (0..PIECE * 2 + 1234).map(|i| (i * 7 % 251) as u8).collect();
         std::fs::write(&picture, &bytes).unwrap();
@@ -1231,7 +1231,6 @@ mod tests {
         let named = json!({ "value": picture }).to_string();
         let answer = calls.answer(async move { BridgeResponse { ok: true, stdout: Some(named), stderr: None, data: None, carried: Vec::new() } }).await;
         assert!(answer.get("files").is_none(), "{answer}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A host's `op` names nothing of this computer's: `op run` isn't
@@ -1242,8 +1241,8 @@ mod tests {
     fn a_hosts_op_reaches_no_file_of_this_computer() {
         use base64::Engine as _;
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-op-carry-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("op-carry-");
+        let dir = scratch.path().join("carry");
         let args = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         // `op run`: refused, whatever comes after.
         assert!(OpCarry::of(&args(&["run", "--", "sh", "-c", "id"]), &Value::Null, dir.clone()).is_err());
@@ -1266,7 +1265,6 @@ mod tests {
         let (to, here) = &c.outputs[0];
         assert_eq!(to, "out.json");
         assert!(here.starts_with(&dir) && c.args.contains(&format!("--o={}", here.display())));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -1282,8 +1280,8 @@ mod present_tests {
     #[test]
     fn the_skill_is_asked_about_for_each_agent_on_a_host() {
         use SkillFor::*;
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-agents-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let scratch = crate::test_dir::new("agents-");
+        let home = scratch.path().to_owned();
         let asked = |claude_current: bool| {
             let out = std::process::Command::new("sh").arg("-c").arg(format!("sh -c {}", crate::hub::shell_quote(AGENTS_THERE))).env("HOME", &home).output().unwrap();
             agents_there(&String::from_utf8_lossy(&out.stdout), claude_current)
@@ -1325,7 +1323,6 @@ mod present_tests {
         assert_eq!(asked(true).map(|a| a[1]), Some(Theirs));
         write(".config/olo/agent-context.off", "");
         assert_eq!(asked(true), Some([Current, Off, Off]));
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// What is asked of a host is what its shell runs as meant, and
@@ -1333,8 +1330,8 @@ mod present_tests {
     /// in a scratch home. The shims of before are seen and taken off.
     #[test]
     fn a_host_is_asked_what_it_has_and_the_skill_is_what_it_finds() {
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-present-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let scratch = crate::test_dir::new("present-");
+        let home = scratch.path().to_owned();
         std::fs::create_dir_all(home.join(".local/share/olo-rex-bridge/bin")).unwrap();
         let run = |command: &str| {
             let out = std::process::Command::new("sh").arg("-c").arg(command).env("HOME", &home).output().unwrap();
@@ -1437,7 +1434,6 @@ mod present_tests {
         }
         run(&format!("sh -c {}", crate::hub::shell_quote(REMOVE_SKILL)));
         assert_eq!(present(&run(PRESENT)), (false, false));
-        let _ = std::fs::remove_dir_all(&home);
         assert_eq!(present("Linux\n"), (false, false));
     }
 }
@@ -1452,9 +1448,8 @@ mod commands_tests {
     /// nothing else of those files.
     #[test]
     fn put_on_a_host_seen_and_taken_off() {
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-commands-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        let scratch = crate::test_dir::new("commands-");
+        let home = scratch.path().to_owned();
         std::fs::write(home.join(".bashrc"), "alias ll='ls -l'\n").unwrap();
         let run = |command: &str| {
             let out = std::process::Command::new("sh").arg("-c").arg(command).env("HOME", &home).env("PATH", "/usr/bin:/bin").output().unwrap();
@@ -1496,7 +1491,6 @@ mod commands_tests {
         assert!(ok, "{err}");
         assert_eq!(commands_there(&run(PRESENT).1), (false, false));
         assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap(), "alias ll='ls -l'\n");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// What `op` was given on its input reaches the host's own `op` where
@@ -1516,9 +1510,8 @@ mod commands_tests {
     #[test]
     fn a_refused_op_gives_the_hosts_own_its_input() {
         // (A folder of this run's own, made new: never one found there and emptied.)
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-shim-in-{}-{stamp}", std::process::id()));
-        std::fs::create_dir(&dir).expect("a new folder for this test");
+        let scratch = crate::test_dir::new("shim-in-");
+        let dir = scratch.path().to_owned();
         let (shims, own, run_dir) = (dir.join("shims"), dir.join("own"), dir.join("run"));
         for d in [&shims, &own, &run_dir] {
             std::fs::create_dir_all(d).unwrap();
@@ -1665,7 +1658,6 @@ mod commands_tests {
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(std::fs::read_to_string(&theirs).ok().as_deref(), Some("the caller's own"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What each command does, with stand-ins for `olo` (what it was
@@ -1673,8 +1665,8 @@ mod commands_tests {
     /// commands (what they were given).
     #[test]
     fn each_asks_the_desktop_or_is_the_hosts_own() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-shim-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("shim-");
+        let dir = scratch.path().to_owned();
         let (shims, own) = (dir.join("shims"), dir.join("own"));
         std::fs::create_dir_all(&shims).unwrap();
         std::fs::create_dir_all(&own).unwrap();
@@ -1753,19 +1745,18 @@ mod commands_tests {
         assert_eq!(run("olo-screen run qa olo-chrome https://example.com", true, 0, None).2, "screen|run|qa|olo-chrome|https://example.com|\n");
         assert_eq!(run("olo-screen tree qa", true, 69, None).2, "screen|tree|qa|\nown olo-screen: tree|qa|\n");
         assert_eq!(run("olo-screen tree qa", false, 0, None).2, "own olo-screen: tree|qa|\n");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn olo_get_and_ls_access_local_desktop_files_via_rex_local_uri() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-bridge-get-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("bridge-get-test-");
+        let dir = scratch.path().to_owned();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let file = dir.join("my shot.txt");
         std::fs::write(&file, b"hello desktop").unwrap();
 
         let uri = olo_kit_base::tracker::RexPath::local(&file).to_uri();
-        assert!(uri.starts_with("rex://local/var/tmp/"));
+        assert!(uri.starts_with("rex://local/"));
         assert!(uri.contains("my%20shot.txt"));
         assert_eq!(resolve_desktop_path(&uri).unwrap(), file);
         assert!(resolve_desktop_path("rex://other-host/tmp/a").is_err());
@@ -1787,8 +1778,6 @@ mod commands_tests {
         let ls_out = r_ls.stdout.unwrap_or_default();
         assert!(ls_out.contains("my shot.txt"));
         assert!(ls_out.contains("sub"));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

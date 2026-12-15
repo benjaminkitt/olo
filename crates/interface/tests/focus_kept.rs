@@ -45,7 +45,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Who has the keyboard after a step: the list, the fallback.
 fn step(window: &WindowHandle<Holder>, change: impl FnOnce(&mut Holder, &mut Cx<Holder>) + Send + 'static) -> (bool, bool) {
     window.update(change);
-    window.with(|cx| cx.flush_now());
+    window.with(|cx| assert!(cx.flush_now()));
     let (tx, rx) = mpsc::channel();
     window.update(move |holder, cx| {
         let _ = tx.send((holder.list.is_focused(cx), holder.fallback.is_focused(cx)));

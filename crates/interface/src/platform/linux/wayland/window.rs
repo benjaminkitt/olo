@@ -31,8 +31,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 use crate::platform::{
     PlatformAtlas, PlatformWindow,
-    blade::{BladeContext, BladeRenderer, BladeSurfaceConfig},
-    linux::wayland::{display::WaylandDisplay, serial::SerialKind},
+    blade::{BladeContext, BladeRenderer, BladeSurfaceConfig, FrameRetry},
+    linux::wayland::{display::WaylandDisplay, serial::SerialKind, sight::OloSurfaceSightV1},
 };
 use crate::{
     Bounds, DevicePixels, Globals, GpuSpecs, Modifiers, Output, Pixels, PlatformDisplay, PlatformInput, Point, RequestFrameOptions, Size, Tiling, WaylandClientStatePtr, WindowAppearance,
@@ -83,6 +83,8 @@ struct InProgressConfigure {
     maximized: bool,
     resizing: bool,
     tiling: Tiling,
+    /// Olo: out of sight (xdg_toplevel's `suspended`).
+    suspended: bool,
 }
 
 pub struct WaylandWindowState {
@@ -94,6 +96,9 @@ pub struct WaylandWindowState {
     layer_shell: Option<crate::LayerShellOptions>,
     /// Olo: a lock surface's (`WindowKind::SessionLock`).
     lock_surface: Option<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1>,
+    /// Olo: the output a lock surface covers (its window is closed when
+    /// that output goes).
+    lock_output: Option<ObjectId>,
     acknowledged_first_configure: bool,
     pub surface: wl_surface::WlSurface,
     decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
@@ -114,6 +119,9 @@ pub struct WaylandWindowState {
     /// file panel's look), with its handle once the compositor gives it;
     /// kept until it closes (`Window::export_handle`).
     exported: Option<(wayland_protocols::xdg::foreign::zv2::client::zxdg_exported_v2::ZxdgExportedV2, Option<String>)>,
+    /// Olo: its sight watches, by their kit number
+    /// (`WindowCx::watch_sight`), destroyed with it.
+    sights: Vec<(u64, OloSurfaceSightV1)>,
     /// A window's role (None for a popup, which has `popup`).
     toplevel: Option<xdg_toplevel::XdgToplevel>,
     popup: Option<xdg_popup::XdgPopup>,
@@ -163,6 +171,9 @@ pub struct WaylandWindowState {
     /// Olo: being resized by hand (xdg's `resizing`): its swapchain has
     /// room to grow, and is made to fit once the size rests.
     resizing: bool,
+    /// Olo: out of sight, as app_server last said (xdg_toplevel's
+    /// `suspended`: minimized, on a workspace not shown).
+    suspended: bool,
     /// Olo: the part of its buffer the viewport shows (device pixels), as
     /// last set.
     viewport_source: Option<Size<DevicePixels>>,
@@ -320,6 +331,9 @@ struct FrameLoop {
     /// first (so a frame kept back and drawn half a millisecond later,
     /// as most are, wakes nothing).
     frame_after: Cell<Option<(calloop::RegistrationToken, std::time::Instant)>>,
+    // Input and resize holds can replace frame_after independently.
+    retry: FrameRetry,
+    retry_timer: Cell<Option<(calloop::RegistrationToken, std::time::Instant)>>,
     /// Olo: when a frame was last drawn, and whether the timer that
     /// lets a rested window's swapchain go is set (`rest_later`).
     drawn_at: Cell<std::time::Instant>,
@@ -413,6 +427,7 @@ impl WaylandWindowState {
             layer_surface,
             layer_shell: options.layer_shell.clone(),
             lock_surface: None,
+            lock_output: None,
             acknowledged_first_configure: false,
             surface,
             decoration,
@@ -426,6 +441,7 @@ impl WaylandWindowState {
             dialog: None,
             imported: None,
             exported: None,
+            sights: Vec::new(),
             toplevel,
             popup,
             popup_of: None,
@@ -452,6 +468,7 @@ impl WaylandWindowState {
             resize_throttle: false,
             throttled_configure: None,
             resizing: false,
+            suspended: false,
             viewport_source: None,
             client,
             handle,
@@ -540,6 +557,7 @@ pub enum ImeInput {
 impl Drop for WaylandWindow {
     fn drop(&mut self) {
         self.0.frames.closed.set(true);
+        self.0.reset_retry();
         // Olo: what the window's callbacks hold (its views, through
         // the kit's handlers and an app's close-from-its-tab) goes with it,
         // not once the task below runs: nothing may come after that to
@@ -568,6 +586,13 @@ impl Drop for WaylandWindow {
         }
         if let Some((exported, _)) = state.exported.take() {
             exported.destroy();
+        }
+        // Olo: its sight watches end before its surface goes (app_server
+        // then sends them nothing): each told it ended, once the state
+        // is free.
+        let sights: Vec<OloSurfaceSightV1> = state.sights.drain(..).map(|(_, sight)| sight).collect();
+        for sight in &sights {
+            sight.destroy();
         }
         if let Some(scale) = state.fractional_scale.take() {
             scale.destroy();
@@ -604,6 +629,13 @@ impl Drop for WaylandWindow {
             lock_surface.destroy();
         }
         state.surface.destroy();
+        drop(state);
+        for sight in sights {
+            if let Some(f) = sight.data::<crate::sight::SightCallback>() {
+                f(crate::SightEvent::Ended(crate::SightEnd::SurfaceGone));
+            }
+        }
+        let state = self.0.state.borrow();
 
         let state_ptr = self.0.clone();
         state
@@ -649,7 +681,10 @@ impl WaylandWindow {
         if let Some((lock, output)) = session_lock {
             let lock_surface = lock.get_lock_surface(&surface, &output, &globals.qh, surface.id());
             let made = Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, None, None, None, None, (scale, displays))?;
-            made.0.0.state.borrow_mut().lock_surface = Some(lock_surface);
+            let mut state = made.0.0.state.borrow_mut();
+            state.lock_surface = Some(lock_surface);
+            state.lock_output = Some(output.id());
+            drop(state);
             return Ok(made);
         }
         // Olo: a layer surface (Deskbar, the desktop, notifications, an
@@ -844,6 +879,8 @@ impl WaylandWindow {
                 wheel: RefCell::new(None),
                 wheel_held: Cell::new(false),
                 frame_after: Cell::new(None),
+                retry: FrameRetry::default(),
+                retry_timer: Cell::new(None),
                 drawn_at: Cell::new(std::time::Instant::now()),
                 resting_timer: Cell::new(false),
                 hovered: Cell::new(false),
@@ -954,6 +991,11 @@ impl WaylandWindowStatePtr {
     }
 
     /// Olo: a lock surface's size (its output's), to acknowledge and draw.
+    /// Olo: the output this lock surface covers, if it is one.
+    pub fn lock_output(&self) -> Option<ObjectId> {
+        self.state.borrow().lock_output.clone()
+    }
+
     pub fn handle_lock_surface_event(&self, event: ext_session_lock_surface_v1::Event) {
         if let ext_session_lock_surface_v1::Event::Configure { serial, width, height } = event {
             let to = size(px(width as f32), px(height as f32));
@@ -967,6 +1009,7 @@ impl WaylandWindowStatePtr {
             let first = !state.acknowledged_first_configure;
             state.acknowledged_first_configure = true;
             drop(state);
+            self.reset_retry();
             self.frames.needs_commit.set(true);
             if first {
                 self.frame();
@@ -994,6 +1037,7 @@ impl WaylandWindowStatePtr {
                 let first = !state.acknowledged_first_configure;
                 state.acknowledged_first_configure = true;
                 drop(state);
+                self.reset_retry();
                 self.frames.needs_commit.set(true);
                 if first {
                     self.frame();
@@ -1015,7 +1059,7 @@ impl WaylandWindowStatePtr {
                 if width > 0 && height > 0 {
                     let mut state = self.state.borrow_mut();
                     state.in_progress_configure =
-                        Some(InProgressConfigure { size: Some(size(px(width as f32), px(height as f32))), fullscreen: false, maximized: false, resizing: false, tiling: Tiling::default() });
+                        Some(InProgressConfigure { size: Some(size(px(width as f32), px(height as f32))), fullscreen: false, maximized: false, resizing: false, tiling: Tiling::default(), suspended: false });
                 }
                 false
             }
@@ -1101,7 +1145,7 @@ impl WaylandWindowStatePtr {
         // Committing ack_configure + set_window_geometry with no buffer
         // attached violates xdg-shell: Mutter warns of invalid window geometry
         // and treats the later first buffer as unacknowledged.)
-        let held = !drew && (frames.size_undrawn.get() || !frames.drawn.get());
+        let held = !drew && (frames.retry.pending() || frames.size_undrawn.get() || !frames.drawn.get());
         if !drew && !held && frames.needs_commit.get() {
             self.state.borrow().surface.commit();
         }
@@ -1266,6 +1310,10 @@ impl WaylandWindowStatePtr {
                     self.tell_appearance();
                 }
             }
+            // Olo: a configure that only put the window out of sight asks
+            // for no frame: nothing of it shows until it is back, and the
+            // configure that brings it back draws it.
+            let mut out_of_sight_only = false;
             {
                 let mut state = self.state.borrow_mut();
 
@@ -1293,9 +1341,10 @@ impl WaylandWindowStatePtr {
                             state = self.state.borrow_mut();
                         }
                     }
-                    // Limit interactive resizes to once per vblank
-                    // (Olo: the one that came meanwhile done then).
-                    let throttled = configure.resizing && state.resize_throttle;
+                    // A parked window may never get the next frame. Apply a
+                    // change of visibility now, along with the latest size.
+                    let sight = configure.suspended != state.suspended;
+                    let throttled = configure.resizing && state.resize_throttle && !sight;
                     let (held_now, tell_held) = held_after(held_before, held_said, throttled);
                     if throttled {
                         state.throttled_configure = Some((serial, configure));
@@ -1304,6 +1353,9 @@ impl WaylandWindowStatePtr {
                         state.resize_throttle = true;
                     }
                     (state.fullscreen, state.maximized, state.tiling) = held_now;
+                    state.suspended = configure.suspended;
+                    // window_bounds keeps the size to restore after zoom or fullscreen.
+                    let size_before = state.bounds.size;
                     if !configure.fullscreen && !configure.maximized {
                         // (Olo: the size it was before being maximized
                         // only if the compositor leaves it to the window:
@@ -1330,9 +1382,11 @@ impl WaylandWindowStatePtr {
                     // window fitting what it shows went on asking for its
                     // own size from its tile, and said it was resizing for
                     // good (QA's tile check, 2026-11-28).
-                    if tell_held {
+                    // The same notification tells the view when to pause its preview.
+                    if tell_held || sight {
                         self.tell_appearance();
                     }
+                    out_of_sight_only = sight && configure.suspended && !tell_held && configure.size.is_none_or(|s| s == size_before);
                 }
             }
             let mut state = self.state.borrow_mut();
@@ -1362,12 +1416,14 @@ impl WaylandWindowStatePtr {
             }
             // (What was acknowledged applies with the next commit: at
             // once, but a resize by hand's sizes paced by the display.)
+            let pending = self.frames.retry.pending();
+            self.reset_retry();
             self.frames.needs_commit.set(true);
             if request_frame_callback {
                 self.frame();
-            } else if resizing {
+            } else if resizing && !pending {
                 self.schedule_frame();
-            } else {
+            } else if !out_of_sight_only {
                 self.draw_soon();
             }
         }
@@ -1474,12 +1530,14 @@ impl WaylandWindowStatePtr {
                 let mut fullscreen = false;
                 let mut maximized = false;
                 let mut resizing = false;
+                let mut suspended = false;
 
                 for state in states {
                     match state {
                         xdg_toplevel::State::Maximized => {
                             maximized = true;
                         }
+                        xdg_toplevel::State::Suspended => suspended = true,
                         xdg_toplevel::State::Fullscreen => {
                             fullscreen = true;
                         }
@@ -1507,7 +1565,7 @@ impl WaylandWindowStatePtr {
                 }
 
                 let mut state = self.state.borrow_mut();
-                state.in_progress_configure = Some(InProgressConfigure { size, fullscreen, maximized, resizing, tiling });
+                state.in_progress_configure = Some(InProgressConfigure { size, fullscreen, maximized, resizing, tiling, suspended });
 
                 false
             }
@@ -1752,6 +1810,42 @@ impl WaylandWindowStatePtr {
         popup.reposition(&positioner, 0);
         positioner.destroy();
         state.popup_placed = size;
+    }
+
+    fn reset_retry(&self) {
+        self.frames.retry.reset();
+        if let Some(timer) = self.frames.retry_timer.take() {
+            cancel_timer(&self.frames.handle, timer);
+        }
+    }
+
+    fn can_draw(&self) -> bool {
+        if self.frames.closed.get() {
+            return false;
+        }
+        let state = self.state.borrow();
+        let size = state.renderer.drawn_size();
+        state.acknowledged_first_configure && self.frames.retry.ready(state.suspended, size.width.0, size.height.0)
+    }
+
+    fn retry_frame(&self) {
+        if self.frames.retry_timer.get().is_some() || !self.can_draw() {
+            return;
+        }
+        let Some(delay) = self.frames.retry.missed(self.state.borrow().renderer.retry_after()) else { return };
+        let this = self.downgrade();
+        let due = std::time::Instant::now() + delay;
+        let timer = self.frames.handle.insert_source(calloop::timer::Timer::from_deadline(due), move |_, _, _| {
+            if let Some(this) = this.upgrade() {
+                this.frames.retry_timer.set(None);
+                // The failed present may have left no callback to wake us.
+                if this.can_draw() {
+                    this.draw_soon();
+                }
+            }
+            calloop::timer::TimeoutAction::Drop
+        });
+        self.frames.retry_timer.set(timer.ok().map(|t| (t, due)));
     }
 
     /// Olo: a frame, `after` from now, unless one is drawn first (what
@@ -2037,7 +2131,12 @@ impl PlatformWindow for WaylandWindow {
             _ => None,
         };
         state.display.as_ref().or_else(only).map(|(id, display)| {
-            Rc::new(WaylandDisplay { id: id.clone(), name: display.name.clone(), bounds: if display.logical.is_some() { display.bounds_in_points() } else { display.bounds.to_pixels(state.scale) } })
+            Rc::new(WaylandDisplay {
+                id: id.clone(),
+                name: display.name.clone(),
+                bounds: if display.logical.is_some() { display.bounds_in_points() } else { display.bounds.to_pixels(state.scale) },
+                arrival: display.arrival,
+            })
                 as Rc<dyn PlatformDisplay>
         })
     }
@@ -2114,6 +2213,48 @@ impl PlatformWindow for WaylandWindow {
         client.wait_for_export(surface, done);
     }
 
+    fn watch_sight(&self, watch: u64, f: crate::sight::SightCallback) {
+        let mut state = self.borrow_mut();
+        // (A toplevel's alone: a popup, a layer or lock surface can't be
+        // watched, and app_server would end it as not a window.)
+        let manager = state.globals.sight.clone().filter(|_| state.toplevel.is_some());
+        let Some(manager) = manager else {
+            drop(state);
+            return f(crate::SightEvent::Ended(crate::SightEnd::Unsupported));
+        };
+        let sight = manager.get_sight(&state.surface, &state.globals.qh, f);
+        state.sights.push((watch, sight));
+    }
+
+    fn mark_sight(&self, watch: u64) {
+        if let Some((_, sight)) = self.borrow().sights.iter().find(|(id, _)| *id == watch) {
+            sight.mark();
+        }
+    }
+
+    fn check_sight(&self, watch: u64, serial: u32, marked: bool) {
+        let state = self.borrow();
+        let Some((_, sight)) = state.sights.iter().find(|(id, _)| *id == watch) else { return };
+        if !marked {
+            return sight.check(serial);
+        }
+        // (Nothing shown since a mark not sent yet: not seen, as
+        // app_server answers a check before shown.)
+        let sight = sight.clone();
+        drop(state);
+        if let Some(f) = sight.data::<crate::sight::SightCallback>() {
+            f(crate::SightEvent::Checked { serial, seen: Err(olo_protocol::Hidden::NoWindow) });
+        }
+    }
+
+    fn end_sight(&self, watch: u64) {
+        let mut state = self.borrow_mut();
+        if let Some(at) = state.sights.iter().position(|(id, _)| *id == watch) {
+            let (_, sight) = state.sights.swap_remove(at);
+            sight.destroy();
+        }
+    }
+
     fn set_layer_keyboard(&self, keyboard: crate::LayerKeyboard) {
         let state = self.borrow();
         if let Some(layer) = &state.layer_surface {
@@ -2142,6 +2283,32 @@ impl PlatformWindow for WaylandWindow {
             layer.set_margin(top, right, bottom, left);
             state.surface.commit();
         }
+    }
+
+    fn set_input_region(&self, region: Option<Vec<Bounds<Pixels>>>) {
+        let state = self.borrow();
+        match region {
+            None => state.surface.set_input_region(None),
+            Some(rects) => {
+                let made = state.globals.compositor.create_region(&state.globals.qh, ());
+                for r in rects {
+                    let [left, top, right, bottom] = [r.left(), r.top(), r.right(), r.bottom()].map(f32::from);
+                    if ![left, top, right, bottom].into_iter().all(f32::is_finite) || right <= left || bottom <= top {
+                        continue;
+                    }
+                    // The surface starts at zero. Clip there before subtracting
+                    // so even a rectangle spanning both i32 limits fits.
+                    let (x0, y0) = (left.floor().max(0.0) as i32, top.floor().max(0.0) as i32);
+                    let (x1, y1) = (right.ceil() as i32, bottom.ceil() as i32);
+                    if x1 > x0 && y1 > y0 {
+                        made.add(x0, y0, x1 - x0, y1 - y0);
+                    }
+                }
+                state.surface.set_input_region(Some(&made));
+                made.destroy();
+            }
+        }
+        state.surface.commit();
     }
 
     fn place_externals(&self, places: &[(u64, Bounds<Pixels>)]) {
@@ -2256,11 +2423,16 @@ impl PlatformWindow for WaylandWindow {
         self.0.frames.text_rendering.get()
     }
 
-    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+    fn frame_waker(&self) -> Option<Rc<dyn Fn(bool)>> {
         let this = self.0.downgrade();
-        Some(Rc::new(move || {
+        Some(Rc::new(move |fresh_damage| {
             if let Some(this) = this.upgrade() {
-                this.schedule_frame();
+                if fresh_damage && this.frames.retry.pending() {
+                    this.reset_retry();
+                    this.draw_soon();
+                } else {
+                    this.schedule_frame();
+                }
             }
         }))
     }
@@ -2302,14 +2474,13 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn begin_frame(&self, damage: Option<&[Bounds<crate::ScaledPixels>]>) -> crate::FrameRegion {
-        // (As `draw`: nothing before the first configure.)
-        if self.0.frames.closed.get() || !self.0.state.borrow().acknowledged_first_configure {
+        if !self.0.can_draw() {
             return crate::FrameRegion::None;
         }
         self.borrow_mut().renderer.begin_frame(damage)
     }
 
-    fn draw(&self, scene: &Scene) {
+    fn draw(&self, scene: &Scene) -> bool {
         // Olo: nothing may be attached before the surface's first configure
         // is acknowledged, whatever asked for the frame (the first draw at
         // a window's opening comes before the configure of a layer
@@ -2318,7 +2489,7 @@ impl PlatformWindow for WaylandWindow {
         // that ended it, 2026-11-01). The configure draws it.
         if self.0.frames.closed.get() || !self.0.state.borrow().acknowledged_first_configure {
             log::debug!("a frame before the first configure: not drawn");
-            return;
+            return false;
         }
         let mut state = self.borrow_mut();
         // Olo: the part of the buffer drawn in (all of it, or less while
@@ -2331,7 +2502,9 @@ impl PlatformWindow for WaylandWindow {
             viewport.set_source(0.0, 0.0, drawn.width.0 as f64, drawn.height.0 as f64);
             state.viewport_source = Some(drawn);
         }
-        state.renderer.draw(scene);
+        if !state.renderer.draw(scene) {
+            return false;
+        }
         self.0.frames.drawn.set(true);
         let big = state.renderer.image_bytes() >= REST_FROM_BYTES;
         drop(state);
@@ -2347,10 +2520,15 @@ impl PlatformWindow for WaylandWindow {
                 e.sub.set_desync();
             }
         }
+        true
+    }
+
+    fn missed_frame(&self) {
+        self.0.retry_frame();
     }
 
     fn completed_frame(&self) {
-        // (The frame's present committed it.)
+        self.0.reset_retry();
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -2380,6 +2558,10 @@ impl PlatformWindow for WaylandWindow {
 
     fn tiling(&self) -> Tiling {
         self.borrow().tiling
+    }
+
+    fn is_suspended(&self) -> bool {
+        self.borrow().suspended
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {

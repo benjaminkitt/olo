@@ -62,6 +62,22 @@ pub(crate) fn note_protocol_error(what: String) {
     *PROTOCOL_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
 }
 
+/// Olo: whether touchpad swipes go with the fingers (the desktop's
+/// natural swiping, `TouchpadSettings::natural_swipe`, which the kit
+/// follows): fingers to the right go Back then, to the left otherwise.
+static NATURAL_SWIPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Olo: swipes go with the fingers, or the other way (see
+/// [`NATURAL_SWIPING`]).
+pub fn set_natural_swiping(on: bool) {
+    NATURAL_SWIPING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn natural_swiping() -> bool {
+    NATURAL_SWIPING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether the GPU device was lost (a driver reset): nothing more can be
 /// drawn with it, and the program starts again with its state.
 pub fn gpu_device_lost() -> bool {
@@ -125,6 +141,13 @@ pub trait PlatformDisplay: Send + Sync + Debug {
     /// Olo: its name (the output's connector, "DP-1"), if it says.
     fn name(&self) -> Option<String> {
         None
+    }
+
+    /// Olo: a number given as this connection first heard of the
+    /// display, never given again (0 where none is kept). A display
+    /// unplugged and plugged back in under the same name is a new one.
+    fn arrival(&self) -> u64 {
+        0
     }
 
     /// Get the default bounds for this display to place a window
@@ -296,6 +319,22 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn export_handle(&self, done: Box<dyn FnOnce(Option<String>)>) {
         done(None)
     }
+    /// Olo: watches whether a person sees the window (olo-surface-sight-v1)
+    /// as `watch`, its events to `f`. A window that can't be watched (no
+    /// compositor that can, not a toplevel) tells `f` so at once.
+    fn watch_sight(&self, _watch: u64, f: crate::sight::SightCallback) {
+        f(crate::SightEvent::Ended(crate::SightEnd::Unsupported))
+    }
+    /// Olo: the window's next commit with a buffer shows what `watch`
+    /// waits to see shown. Called right before `draw`.
+    fn mark_sight(&self, _watch: u64) {}
+    /// Olo: asks whether the window has been seen without a break since
+    /// `watch` was shown, answered with `serial`. `marked`: a mark for
+    /// it hasn't gone yet, so nothing was shown since, and the answer is
+    /// not seen, at once.
+    fn check_sight(&self, _watch: u64, _serial: u32, _marked: bool) {}
+    /// Olo: `watch` ends (its protocol object destroyed).
+    fn end_sight(&self, _watch: u64) {}
     /// Olo: whether a layer surface takes the keyboard (as its
     /// `LayerShellOptions::keyboard`), changed after it opened.
     fn set_layer_keyboard(&self, _keyboard: LayerKeyboard) {}
@@ -303,12 +342,16 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Olo: a layer surface's anchors (top, bottom, left, right) and
     /// exclusive zone, changed after it opened.
     fn set_layer_place(&self, _anchor: (bool, bool, bool, bool), _exclusive_zone: i32) {}
+    /// Olo: the part of the window that takes the pointer, in points from
+    /// its top left (None: all of it, as it starts). Elsewhere the pointer
+    /// goes to what is under the window.
+    fn set_input_region(&self, _region: Option<Vec<Bounds<Pixels>>>) {}
     /// Olo: where the window takes what's dragged over it now (None:
     /// nowhere), as its last frame found.
     fn set_drop_accept(&self, _accept: Option<DropAccept>) {}
     /// Olo: where each of the window's external pictures shows
     /// ([`crate::Window::place_external`]), in the frame about to be
-    /// presented: those not listed are hidden. Called just before `draw`.
+    /// presented: those not listed are hidden. Called right before `draw`.
     fn place_externals(&self, _places: &[(u64, Bounds<Pixels>)]) {}
     /// Olo: the picture `key` shows from now on
     /// ([`crate::Window::set_external_buffer`]); the one it replaces is
@@ -323,9 +366,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn is_fullscreen(&self) -> bool;
     /// The callback draws a frame if anything changed, and says if it did.
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions) -> bool>);
-    /// Something to call when the window has something new to draw, for
-    /// platforms that draw only then (Olo's Wayland).
-    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+    /// Wake the display loop. Only new damage (true) can restart a
+    /// parked repaint. A reply to input may only release a held frame.
+    fn frame_waker(&self) -> Option<Rc<dyn Fn(bool)>> {
         None
     }
     /// How to draw text for the display the window is on (Olo).
@@ -348,7 +391,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn begin_frame(&self, _damage: Option<&[Bounds<crate::ScaledPixels>]>) -> FrameRegion {
         FrameRegion::All
     }
-    fn draw(&self, scene: &Scene);
+    /// True once the platform has presented the scene or a headless
+    /// window has consumed the frame.
+    fn draw(&self, scene: &Scene) -> bool;
+    /// The stage still has damage but could not acquire or present.
+    fn missed_frame(&self) {}
     fn completed_frame(&self) {}
     /// Olo: the next frame drawn is read back and handed to `done`
     /// (from a worker: the display thread never waits for the GPU for
@@ -377,6 +424,12 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn tiling(&self) -> Tiling {
         Tiling::default()
     }
+    /// Olo: whether the compositor has the window out of sight
+    /// (xdg_toplevel's `suspended`): minimized, on a workspace its display
+    /// doesn't show, or a scratchpad window put away.
+    fn is_suspended(&self) -> bool {
+        false
+    }
     /// Olo: draw in `space` from the next frame, telling the compositor;
     /// whether it does (a compositor without colour management: sRGB).
     fn set_gamut(&mut self, _space: crate::Gamut) -> bool {
@@ -401,6 +454,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// no longer, as a compositor says it (a test of what follows it: a
     /// tab's items marked seen only in the window in front).
     fn headless_active(&self, _active: bool) {}
+    /// Olo: a window with no display put out of sight, or back in it, as
+    /// a compositor says it with xdg_toplevel's `suspended` (a test of
+    /// what a view does then: a camera's preview stopped). Its stage is
+    /// told after (`Stage::tell_state`), the window no longer borrowed.
+    fn headless_suspended(&self, _suspended: bool) {}
 
     /// Olo: the wheel's notches still easing in aren't dropped though
     /// the step just handed out drew nothing in its frame: what took it

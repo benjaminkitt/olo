@@ -15,7 +15,7 @@ use smithay::{
             protocol::{wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{IsAlive, Logical, Rectangle, Serial, Size},
+    utils::{IsAlive, Logical, Point, Rectangle, Serial, Size},
     wayland::{
         compositor::{self, with_states},
         seat::WaylandFocus,
@@ -28,12 +28,13 @@ use tracing::{trace, warn};
 const CLIPBOARD_HELPERS: &[&str] = &["io.github.bugaevc.wl-clipboard"];
 
 use crate::{
+    desktop::{Centre, Centred},
     focus::KeyboardFocusTarget,
     shell::{TouchMoveSurfaceGrab, TouchResizeSurfaceGrab},
     state::{AnvilState, Backend},
 };
 
-use super::{FullscreenSurface, PointerMoveSurfaceGrab, PointerResizeSurfaceGrab, ResizeData, ResizeEdge, ResizeState, SurfaceData, WindowElement, place_new_window};
+use super::{FullscreenSurface, PointerMoveSurfaceGrab, PointerResizeSurfaceGrab, ResizeData, ResizeEdge, ResizeState, SurfaceData, WindowElement, place_new_window, tiling::CASCADE};
 
 impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
@@ -100,6 +101,10 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         self.timings.within(|| "a new window".into(), t);
     }
 
+    fn app_id_changed(&mut self, _surface: ToplevelSurface) {
+        self.check_window_names();
+    }
+
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.screen_fill_surface_gone(surface.wl_surface());
         // A clipboard tool's window, done: the keyboard back where it was.
@@ -124,13 +129,16 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         };
         window.meta().fullscreen.set(false);
         self.clear_fullscreen_surface(surface.wl_surface(), None);
-        self.remember_placement(&window);
+        self.remember_placement(&window, surface.wl_surface().client().is_none());
+        // (Its frame for a display's turn back goes with it: sensors.rs.)
+        self.forget_kept_frame(&window);
         if self.space.element_location(&window).is_none() {
             return; // parked: not on screen, nothing to refocus
         }
         let keyboard = self.seat.get_keyboard().unwrap();
         let had_focus = match keyboard.current_focus() {
             Some(KeyboardFocusTarget::Window(w)) => w == window.0,
+            Some(KeyboardFocusTarget::Bundle(w)) => w == window,
             None => true,
             _ => false,
         };
@@ -448,6 +456,25 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+    // The kit sends a choice and destroys its popup on separate sockets.
+    // Either can arrive first. Only release this menu's own grabs.
+    pub(super) fn finish_tab_menu(&mut self, pid: i32) -> Result<(), super::bundles::Block> {
+        if let Some(grab) = self.popup_grab.as_ref().filter(|g| !g.has_ended()) {
+            let Some(KeyboardFocusTarget::LayerSurface(layer)) = grab.keyboard_grab_start_data().focus.as_ref() else {
+                return Err(super::bundles::Block::Input);
+            };
+            let client = layer.wl_surface().client();
+            if layer.namespace() != "window-menu" || client.and_then(|c| crate::state::client_pid(&c, &self.display_handle)) != Some(pid) {
+                return Err(super::bundles::Block::Input);
+            }
+            self.put_away_menus_for(None);
+        } else {
+            // Smithay can keep an ended pointer grab until the next motion.
+            self.let_go_of_menu_devices();
+        }
+        Ok(())
+    }
+
     fn grab_inner(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
         let seat: Seat<AnvilState<BackendData>> = Seat::from_resource(&seat).unwrap();
         let kind = PopupKind::Xdg(surface);
@@ -944,18 +971,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !pressed_on_it {
             start_data.location = pointer.current_location();
         }
-        self.begin_pointer_move(&pointer, window, start_data, serial);
+        self.begin_pointer_move(&pointer, window, start_data, serial, None);
     }
 
-    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial) {
+    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, bundle_tab: Option<u64>) {
         // The grab unzooms once the pointer moves past the drag threshold.
         // Pressing and releasing a zoomed window leaves it zoomed.
         let Some(initial_window_location) = self.space.element_location(&window) else { return };
         // Taken in hand: no longer on its way to a tile it was asked into.
-        self.unfollow(&window);
-        window.meta().moved_on_purpose.set(true);
+        if bundle_tab.is_none() {
+            self.unfollow(&window);
+            window.meta().moved_on_purpose.set(true);
+        }
         let last_location = start_data.location;
-        let grab = PointerMoveSurfaceGrab { start_data, window, initial_window_location, last_location, over: None, started: false, unzoomed: false, back_to: None };
+        let grab = PointerMoveSurfaceGrab { bundle_tab, start_data, window, initial_window_location, last_location, over: None, started: false, unzoomed: false, back_to: None };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
@@ -1127,9 +1156,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let area = self.window_output(&window).and_then(|o| self.usable_area(&o));
         let (Some(mut frame), Some(area)) = (self.space.element_geometry(&window), area) else { return };
-        if crate::power::unattended() && super::tiling::resizable(&window)
-            && (frame.size.w > area.size.w || frame.size.h > area.size.h)
-        {
+        if crate::power::unattended() && super::tiling::resizable(&window) && (frame.size.w > area.size.w || frame.size.h > area.size.h) {
             let min = with_states(surface, |s| s.cached_state.get::<SurfaceCachedState>().current().min_size);
             let limit = window.inner_size(area.size);
             let content = window.content_size();
@@ -1147,6 +1174,68 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    /// Centre a new window on its destination display. A launch token
+    /// can send it to a workspace that the display no longer shows.
+    fn place_in_middle(&mut self, surface: &WlSurface, window: &WindowElement) {
+        use smithay::desktop::space::SpaceElement;
+
+        if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Center {
+            return;
+        }
+        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) || crate::layout::opens_under_pointer(surface) {
+            return;
+        }
+        if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() {
+            return;
+        }
+        let Some(output) = self.display_of(window) else { return };
+        let Some(usable) = self.usable_area(&output) else { return };
+        let size = SpaceElement::geometry(window).size;
+        // Match Center Window (center_window_at). The extra point of
+        // an odd gap goes on the right or bottom.
+        let centre = |size: Size<i32, Logical>| usable.loc + Point::from(((usable.size.w - size.w) / 2, (usable.size.h - size.h) / 2));
+        let centred = centre(size);
+        let at = |i: i32| kept_in(Rectangle::new(centred + Point::from((i * CASCADE, i * CASCADE)), size), usable);
+        let mapped = self.space.element_location(window).is_some();
+        let others: Vec<_> = if mapped {
+            self.space.elements().filter(|w| *w != window).filter_map(|w| self.space.element_geometry(w)).collect()
+        } else {
+            let parked = self.parked.0.borrow();
+            let workspace = window.meta().workspace.get();
+            parked
+                .iter()
+                .filter(|w| *w != window && !w.meta().minimized.get() && w.meta().workspace.get() == workspace && self.display_of(w).as_ref() == Some(&output))
+                .map(|w| Rectangle::new(w.meta().saved_location.get(), SpaceElement::geometry(w).size))
+                .collect()
+        };
+        // Compare offsets from each frame's own centred position.
+        // Rounding their half heights separately made an odd and an
+        // even window miss each other by a point.
+        let free = |p: Point<i32, Logical>| !others.iter().any(|o| o.loc == p || o.loc - centre(o.size) == p - centred);
+        let steps = ((usable.size.h / 3) / CASCADE).max(1);
+        let to = at((0..steps).find(|&i| free(at(i))).unwrap_or(0));
+        window.meta().centred.set(Some(Centred { on: Centre::Display, frame: Rectangle::new(to, size) }));
+        if mapped {
+            self.space.relocate_element(window, to);
+        } else {
+            window.meta().saved_location.set(to);
+        }
+        // Leaving an automatic group restores the frame on arrival.
+        if window.meta().arrived.get().is_some() {
+            window.meta().arrived.set(Some(Rectangle::new(to, size)));
+        }
+    }
+
+    /// Keep the old centre when a window resizes itself, within the
+    /// space beside Deskbar.
+    pub(crate) fn keep_in_middle(&mut self, window: &WindowElement, was: Rectangle<i32, Logical>, size: Size<i32, Logical>) {
+        let Some(area) = self.window_output(window).and_then(|o| self.usable_area(&o)) else { return };
+        let middle = was.loc + was.size.downscale(2).to_point();
+        let to = kept_in(Rectangle::new(middle - size.downscale(2).to_point(), size), area);
+        window.meta().centred.set(Some(Centred { on: Centre::Display, frame: Rectangle::new(to, size) }));
+        self.space.relocate_element(window, to);
+    }
+
     /// The proxy replays window geometry before the first empty commit.
     /// On a fresh screen ask for the part that fits before attaching any
     /// content. Other new windows get the same bounds with no size hint
@@ -1162,7 +1251,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let resize = super::tiling::sizes_resizable(cached.min_size, cached.max_size);
         toplevel.with_pending_state(|state| {
             state.bounds = Some(room);
-            if resize && state.size.is_none() && let Some(Rectangle { size, .. }) = cached.geometry {
+            if resize
+                && state.size.is_none()
+                && let Some(Rectangle { size, .. }) = cached.geometry
+            {
                 let fitted = screen_window_size(size, room, cached.min_size);
                 if fitted != size {
                     state.size = Some(fitted);
@@ -1189,6 +1281,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.finish_launch(window);
         }
         if first {
+            // Even a new window without a saved place can duplicate a
+            // restore key. Check once its first content has been placed.
+            self.check_window_names();
             self.recentre_children(surface);
         }
     }
@@ -1210,6 +1305,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             } else {
                 self.place_on_app_workspace(surface);
             }
+            self.place_in_middle(surface, window);
             self.place_by_app_pin(surface);
             self.place_beside_deskbar(surface);
             // New (not one coming back as it was): it glows a moment, if asked.

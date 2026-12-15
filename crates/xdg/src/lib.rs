@@ -4,20 +4,21 @@
 //! drawing, `svg/NAME.svg`, rendered for the size asked ([`svg`]), else
 //! its pre-scaled pictures; then freedesktop icon themes) and decoding.
 
-#[cfg(test)]
-#[path = "../../../tools/dev/test_dir.rs"]
-mod test_dir;
-
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
 };
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 pub mod apps;
 pub mod chrome;
 pub mod cursors;
 pub mod desktop_entry;
 pub mod electron;
+pub mod launcher;
 /// The rename that never replaces and the Trash: `olo-files`' (the file
 /// rules Tracker, the Armada daemon and the rest share, with nothing of a
 /// desktop's), here where they always were.
@@ -289,14 +290,14 @@ pub fn load_icon_in(theme: &str, name: &str, px: u32) -> Option<Image> {
         // the classic set's, filling in for a theme, in the theme's
         // colours.)
         if !svg::is_own(&path) {
-            svg::render(&std::fs::read(&path).ok()?, px, false)
+            svg::render(&icon_bytes(&path, ICON_LIMIT)?, px, false)
         } else if let Some(rules) = themes::recolour(theme).filter(|_| !themes::is_its_own(theme, &path)) {
             svg::own_recoloured(&path, px, themes::resolve(theme).id, rules)
         } else {
             svg::own(&path, px)
         }
     } else {
-        decode_png(&path)
+        decode_pixels(std::io::Cursor::new(icon_bytes(&path, ICON_LIMIT)?), 4096 * 4096)
     }
 }
 
@@ -325,12 +326,39 @@ impl Image {
     }
 }
 
+// A launcher can name a file directly. Check the opened file too, and
+// cap the read even if it grows between the metadata check and EOF.
+const ICON_LIMIT: usize = 4 * 1024 * 1024;
+
+fn icon_bytes(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
+    if !path.is_file() {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= limit).then_some(bytes)
+}
+
 pub fn decode_png(path: &Path) -> Option<Image> {
-    let mut decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    decode_pixels(std::io::BufReader::new(std::fs::File::open(path).ok()?), usize::MAX)
+}
+
+fn decode_pixels(input: impl std::io::BufRead + std::io::Seek, max_pixels: usize) -> Option<Image> {
+    let mut decoder = png::Decoder::new(input);
     // Any PNG as 8 bits a channel: a palette's (an AppImage's icon), 16
     // bits' and a transparent colour's too.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
+    let (w, h) = reader.info().size();
+    if (w as usize).checked_mul(h as usize)? > max_pixels {
+        return None;
+    }
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let (w, h) = (info.width as usize, info.height as usize);
@@ -401,6 +429,117 @@ pub const CURRENT_DESKTOP: &str = "Olo:GNOME";
 /// starts, never exported to systemd, so a GNOME login after has gvfs.
 pub const GIO_LOCAL: [(&str, &str); 2] = [("GIO_USE_VFS", "local"), ("GIO_USE_VOLUME_MONITOR", "unix")];
 
+/// Replace this process with its next build. Only the program, arguments
+/// and individual environment changes (including removals) are used.
+/// A working directory is refused. Do not set stdio, credentials, arg0,
+/// env_clear or pre_exec. Command does not expose those settings here.
+/// Pass the executable's path. On Linux the session falls back to looking
+/// up its own name on the running process's PATH.
+///
+/// Command::exec resets SIGPIPE across the process before it tries to exec.
+/// A write to a closed pipe on another thread can then kill the app, even
+/// if the upgrade fails. Our new build ignores SIGPIPE too. The calling
+/// thread keeps its signal mask, as with Command::exec. In particular,
+/// the session needs SIGIO blocked from exec through startup.
+pub fn exec_self(cmd: &std::process::Command) -> std::io::Error {
+    use std::{collections::BTreeMap, ffi::CString, os::unix::ffi::OsStrExt as _};
+
+    fn strings(cmd: &std::process::Command) -> std::io::Result<(Vec<CString>, Vec<CString>)> {
+        let argv = std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|s| CString::new(s.as_bytes())).collect::<Result<Vec<_>, _>>()?;
+        let mut env = std::env::vars_os().collect::<BTreeMap<_, _>>();
+        for (key, value) in cmd.get_envs() {
+            if let Some(value) = value {
+                env.insert(key.to_owned(), value.to_owned());
+            } else {
+                env.remove(key);
+            }
+        }
+        let mut envp = Vec::with_capacity(env.len());
+        for (mut key, value) in env {
+            key.push("=");
+            key.push(value);
+            envp.push(CString::new(key.as_bytes())?);
+        }
+        Ok((argv, envp))
+    }
+
+    if cmd.get_current_dir().is_some() {
+        return std::io::Error::new(std::io::ErrorKind::InvalidInput, "a self-exec must keep the working directory");
+    }
+    let (argv, envp) = match strings(cmd) {
+        Ok(pair) => pair,
+        Err(e) => return e,
+    };
+    let pointers = |strings: &[CString]| strings.iter().map(|s| s.as_ptr()).chain(std::iter::once(std::ptr::null())).collect::<Vec<_>>();
+    let args = pointers(&argv);
+    let vars = pointers(&envp);
+    // SAFETY: both arrays end in a null pointer and their C strings
+    // stay alive until exec returns or replaces this process.
+    unsafe {
+        #[cfg(target_os = "linux")]
+        libc::execvpe(args[0], args.as_ptr(), vars.as_ptr());
+        #[cfg(not(target_os = "linux"))]
+        libc::execve(args[0], args.as_ptr(), vars.as_ptr());
+    }
+    std::io::Error::last_os_error()
+}
+
+/// Check the installed replacement before passing it a reader at exec.
+/// The reader still has to authenticate every packet.
+pub fn supports_reader(program: &Path, marker: &[u8]) -> bool {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    if marker.is_empty() || marker.len() > 32768 {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(program) else { return false };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut buf = [0u8; 32768];
+    let mut kept = 0;
+    while let Ok(n) = file.read(&mut buf[kept..]) {
+        if n == 0 {
+            break;
+        }
+        let end = kept + n;
+        // SAFETY: both slices are readable for the lengths given.
+        if !unsafe { libc::memmem(buf.as_ptr().cast(), end, marker.as_ptr().cast(), marker.len()) }.is_null() {
+            return true;
+        }
+        kept = end.min(marker.len() - 1);
+        buf.copy_within(end - kept..end, 0);
+    }
+    false
+}
+
+/// Give this process's replacement a single private reader. Only its
+/// descriptor number goes in the environment. Claim it before starting
+/// any threads or children and immediately restore close-on-exec.
+pub fn exec_private(cmd: &mut std::process::Command, reader: std::os::fd::BorrowedFd<'_>) -> std::io::Error {
+    // A child launched on another thread must never see the reader.
+    // Use a short-lived thread so even a failed exec leaves every
+    // existing thread using the same descriptor table.
+    use std::os::fd::AsRawFd;
+    let fd = reader.as_raw_fd();
+    cmd.env("OLO_UPGRADE_FD", fd.to_string());
+    std::thread::scope(|scope| {
+        let attempt = std::thread::Builder::new().name("private exec".into()).spawn_scoped(scope, move || {
+            // SAFETY: the calling thread owns its copy of the table
+            // after unshare and the caller keeps the reader alive.
+            unsafe {
+                if libc::unshare(libc::CLONE_FILES) < 0 || libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return std::io::Error::last_os_error();
+                }
+            }
+            exec_self(cmd)
+        });
+        match attempt {
+            Ok(thread) => thread.join().unwrap_or_else(|_| std::io::Error::other("upgrade thread stopped")),
+            Err(e) => e,
+        }
+    })
+}
+
 /// For an Olo program re-executing in place after an upgrade: bring up to
 /// date what the environment kept from a session started on an older build
 /// (`XDG_CURRENT_DESKTOP` said only "Olo"; no [`GIO_LOCAL`]), so the
@@ -447,12 +586,22 @@ pub fn runtime_dir() -> std::path::PathBuf {
 /// asks its services to start once more).
 pub const SERVICE_NOT_WANTED: i32 = 75;
 
+/// Closing the supervised Passwords window with SSH off returns it to
+/// the launch listener. The session starts a fresh copy for that.
+pub const PASSWORDS_DORMANT: i32 = 76;
+
 /// Passwords' SSH agent's socket for this session (`SSH_AUTH_SOCK`): in
 /// the runtime folder, one a display (an Agent Screen's Passwords has its
 /// own).
 pub fn ssh_agent_socket() -> std::path::PathBuf {
     let display: String = display_name().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     runtime_dir().join(format!("olo-ssh-agent-{}.sock", if display.is_empty() { "wayland-0".into() } else { display }))
+}
+
+/// The Linux desktop app's standard SSH socket. Selecting it for the
+/// next login doesn't start 1Password or require it to be running now.
+pub fn onepassword_agent_socket() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).map(|p| p.join(".1password/agent.sock"))
 }
 
 /// This session's Wayland display by its name (`wayland-1`; empty if
@@ -544,10 +693,17 @@ fn detach(c: &mut std::process::Command, program: Option<&std::ffi::OsStr>) {
     if !program.is_some_and(scope::ours) {
         c.stderr(std::process::Stdio::null());
     }
-    // SAFETY: setsid is async-signal-safe.
+    // SAFETY: setsid, sigemptyset and sigprocmask are async-signal-safe.
+    // The set lives on the child's stack. On error we only capture errno.
     unsafe {
         c.pre_exec(|| {
             libc::setsid();
+            // The login worker blocks signals for the session's wait loop.
+            // A detached app needs to receive them, including SIGTERM.
+            let mut empty: libc::sigset_t = std::mem::zeroed();
+            if libc::sigemptyset(&mut empty) != 0 || libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             Ok(())
         });
     }
@@ -702,8 +858,15 @@ pub fn link_op_here(on: bool) {
     if dir.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "target") {
         return;
     }
+    // Workers may start out of order when the user switches back.
+    // Read the latest choice after the previous link change finishes.
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
+    static ONE_AT_A_TIME: olo_sync::Mutex<()> = olo_sync::Mutex::new(());
+    REQUESTED.store(on, Ordering::Release);
     std::thread::spawn(move || {
-        let _ = link_op(&dir, on);
+        let _guard = ONE_AT_A_TIME.lock().unwrap();
+        let _ = link_op(&dir, REQUESTED.load(Ordering::Acquire));
     });
 }
 

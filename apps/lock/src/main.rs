@@ -27,17 +27,26 @@ use std::{
 use olo_kit::{
     AppCx, Bounds, Child, Cx, Element, FontWeight, InteractiveElement as _, ParentElement as _, SessionLockEvent, Styled as _, View, WindowHandle, canvas, div, icons, metrics as m, point, px, size,
     style, theme,
-    widgets::{TextControl, TextField, TextFieldEvent, text_field},
+    widgets::{StringView, TextControl, TextField, TextFieldEvent, text_field},
 };
+use olo_protocol::passwords_link::{Link, Message, Method};
 use olo_system::{auth, fingerprint};
+use zeroize::Zeroizing;
 
 const APP_ID: &str = "olo.lock";
 const PANEL: (f32, f32) = (340.0, 150.0);
+const BELOW_CENTRE: f32 = 40.0;
 /// How long a wrong answer shakes the panel.
 const SHAKE: f32 = 0.4;
 
+enum Verified {
+    Password(Zeroizing<String>),
+    Face,
+    Finger,
+}
+
 enum Msg {
-    Password(Result<(), auth::AuthError>),
+    Password(Result<Zeroizing<String>, auth::AuthError>),
     Finger(fingerprint::Event),
     /// The sensor isn't there or has no prints for this user.
     NoFinger,
@@ -51,6 +60,9 @@ enum Msg {
     Activity,
     /// The displays changed: a window covering one may have gone.
     Displays,
+    /// app_server says which displays are in the desktop now (one
+    /// switched off, or on again, keeps its window but not the panel).
+    Desktop(Vec<String>),
 }
 
 /// A look at the camera at most this often (someone being there, again
@@ -70,6 +82,8 @@ enum Status {
 
 /// The one lock, on the app's looper.
 struct Lock {
+    passwords: Option<Link>,
+    worker: std::sync::mpsc::Sender<std::thread::JoinHandle<()>>,
     user: String,
     status: Status,
     /// What the fingerprint sensor last said (None: not offered).
@@ -83,11 +97,14 @@ struct Lock {
     unlocking: bool,
     /// Every output's window (the first that's open has the panel).
     screens: Vec<(String, WindowHandle<Screen>)>,
+    /// The displays of the desktop, by connector, as app_server last
+    /// said (empty until it has: the first window has the panel then).
+    desktop: Vec<String>,
 }
 
 fn clock_text() -> (String, String) {
     let now = olo_kit::clock::now();
-    (now.time(), now.date())
+    (now.clock(), now.date())
 }
 
 impl Lock {
@@ -145,16 +162,14 @@ impl Lock {
         std::thread::Builder::new()
             .name("pam".into())
             .spawn(move || {
-                let mut password = password;
-                let r = auth::check_password(&user, &password);
-                // SAFETY: zero bytes keep the string valid UTF-8.
-                unsafe { password.as_bytes_mut().fill(0) };
-                proxy.send(Msg::Password(r));
+                let password = Zeroizing::new(password);
+                let result = auth::check_password(&user, &password).map(|()| password);
+                proxy.send(Msg::Password(result));
             })
             .expect("thread");
     }
 
-    fn unlock(&mut self) {
+    fn unlock(&mut self, verified: Verified) {
         if self.unlocking {
             return;
         }
@@ -162,41 +177,83 @@ impl Lock {
         self.finger_stop.stop();
         // (app_server has heard by the time this returns.)
         olo_kit::unlock_session();
+        if let Some(link) = self.passwords.take()
+            && let Ok(Message::State(cycle, _)) = link.receive()
+        {
+            match verified {
+                Verified::Password(password) => {
+                    // The desktop is visible again. Derive on a worker,
+                    // keeping this locker's connection to the server.
+                    if let Ok(worker) = std::thread::Builder::new().name("passwords key".into()).spawn(move || {
+                        if let Ok(salt) = olo_login_key::vault_salt(&olo_xdg::config_dir().join("passwords.vault")) {
+                            let key = olo_login_key::vault_key(password.as_bytes(), salt);
+                            drop(password);
+                            let _ = link.send(Message::Screen(cycle, Method::Password(key)));
+                        }
+                    }) {
+                        let _ = self.worker.send(worker);
+                    }
+                }
+                Verified::Face => {
+                    let _ = link.send(Message::Screen(cycle, Method::Face));
+                }
+                Verified::Finger => {
+                    let _ = link.send(Message::Screen(cycle, Method::Finger));
+                }
+            }
+        }
         olo_kit::quit();
     }
 
-    /// A wrong answer: the panel shakes.
+    /// A wrong answer: the panel shakes, where it is.
     fn shake(&self) {
-        if let Some((_, screen)) = self.screens.iter().find(|(_, s)| s.is_open()) {
-            screen.messenger().send(ScreenMsg::Shake);
+        for (i, (_, screen)) in self.screens.iter().enumerate() {
+            if self.has_panel(i) && screen.is_open() {
+                screen.messenger().send(ScreenMsg::Shake);
+            }
+        }
+    }
+
+    /// Whether the screen at `i` shows the panel: the one on the first
+    /// display of the desktop as app_server lists them (those that can be
+    /// seen first), or, until it has said which those are, every screen
+    /// (the first may be switched off).
+    fn has_panel(&self, i: usize) -> bool {
+        match self.desktop.iter().find_map(|name| self.screens.iter().position(|(output, _)| output == name)) {
+            Some(first) => i == first,
+            None => true,
         }
     }
 
     fn message(&mut self, msg: Msg) {
         match msg {
-            Msg::Password(Ok(())) => self.unlock(),
+            Msg::Password(Ok(password)) => self.unlock(Verified::Password(password)),
             Msg::Password(Err(e)) => {
                 self.status = Status::Error(match e {
-                    auth::AuthError::Denied(_) => "Incorrect password".into(),
-                    auth::AuthError::Unavailable(m) => format!("Can't check passwords: {m}"),
+                    auth::AuthError::Denied(_) => olo_kit::tr!("Incorrect password").into(),
+                    // (A module's error alone; its notices, a lockout's,
+                    // under the refusal.)
+                    told @ auth::AuthError::Told(..) => told.shown(olo_kit::tr!("Incorrect password")),
+                    auth::AuthError::Unavailable(m) => olo_kit::tr!("Can’t check passwords ({})", m),
                 });
                 self.shake();
             }
-            Msg::Finger(fingerprint::Event::Match) => self.unlock(),
+            Msg::Finger(fingerprint::Event::Match) => self.unlock(Verified::Finger),
             Msg::Finger(fingerprint::Event::Ready { swipe }) => {
-                self.finger = Some(if swipe { "Swipe your finger or enter your password" } else { "Touch ID or enter your password" }.into());
+                let hint = if swipe { olo_kit::tr!("Swipe your finger or enter your password") } else { olo_kit::tr!("Touch ID or enter your password") };
+                self.finger = Some(hint.into());
             }
             Msg::Finger(fingerprint::Event::Retry(s)) => self.finger = Some(s),
             Msg::Finger(fingerprint::Event::NoMatch) => {
-                self.finger = Some("Fingerprint not recognised".into());
+                self.finger = Some(olo_kit::tr!("Fingerprint not recognised").into());
                 self.shake();
             }
             Msg::Finger(fingerprint::Event::Failed(_)) | Msg::NoFinger => self.finger = None,
             Msg::Face(look) => {
                 self.face_looking = false;
                 match look {
-                    olo_system::face::Look::Match => self.unlock(),
-                    olo_system::face::Look::NotYou => self.face_note = Some("Your face wasn’t recognised.".into()),
+                    olo_system::face::Look::Match => self.unlock(Verified::Face),
+                    olo_system::face::Look::NotYou => self.face_note = Some(olo_kit::tr!("Your face wasn’t recognised.").into()),
                     _ => {}
                 }
             }
@@ -218,6 +275,7 @@ impl Lock {
             }
             Msg::Activity => self.activity(),
             Msg::Displays => {}
+            Msg::Desktop(names) => self.desktop = names,
         }
         self.tell_screens();
     }
@@ -225,22 +283,23 @@ impl Lock {
     /// What shows under the field.
     fn note(&self) -> (String, bool) {
         match &self.status {
-            Status::Checking => ("Checking…".to_owned(), false),
+            Status::Checking => (olo_kit::tr!("Checking…").to_owned(), false),
             Status::Error(e) => (e.clone(), true),
             Status::Idle => (
                 match (&self.finger, &self.face_note) {
                     (Some(f), _) => f.clone(),
                     (None, Some(k)) => k.clone(),
-                    (None, None) => "Enter your password".to_owned(),
+                    (None, None) => olo_kit::tr!("Enter your password").to_owned(),
                 },
                 false,
             ),
         }
     }
 
-    /// Every screen is told what it shows now: the first whose window is
-    /// open the panel (with the note, and whether a password can be
-    /// entered), the others none.
+    /// Every screen is told what it shows now: the panel (with the note,
+    /// and whether a password can be entered) where `has_panel` says,
+    /// the others none. (Not on a display switched off in Preferences ▸
+    /// Display, nor a mirror: its window is there, but nobody sees it.)
     fn tell_screens(&mut self) {
         if self.unlocking {
             return;
@@ -249,8 +308,59 @@ impl Lock {
         let (note, error) = self.note();
         let checking = self.status == Status::Checking;
         for (i, (_, screen)) in self.screens.iter().enumerate() {
-            screen.messenger().send(ScreenMsg::Shown(Shown { panel: i == 0, note: note.clone(), error, checking }));
+            screen.messenger().send(ScreenMsg::Shown(Shown { panel: self.has_panel(i), note: note.clone(), error, checking }));
         }
+    }
+}
+
+/// Tells the lock which displays are in the desktop, now and each time
+/// app_server says they changed (a display switched off or on, one
+/// plugged in), on a thread of its own so typing never waits for it.
+/// It subscribes before it reads the list, so no change comes between
+/// the two unheard, and does both again each time it connects (after
+/// app_server's reload), for as long as the lock lasts.
+fn watch_desktop(proxy: olo_kit::Proxy) {
+    use olo_protocol::{Client, Event, EventKind, Reply, Request};
+    // The displays in the desktop, those that can be seen first: a panel
+    // turned down to dark is in the desktop still, but the password box
+    // on it went unseen (found on a laptop with a monitor, 2026-12-14).
+    let names = |outputs: Vec<olo_protocol::OutputInfo>| {
+        let mut shown: Vec<olo_protocol::OutputInfo> = outputs.into_iter().filter(|o| o.in_desktop()).collect();
+        shown.sort_by_key(|o| o.dark);
+        shown.into_iter().map(|o| o.name).collect::<Vec<_>>()
+    };
+    let spawned = std::thread::Builder::new().name("displays".into()).spawn(move || {
+        let mut wait = Duration::from_millis(250);
+        loop {
+            if let Ok(events) = Client::connect().and_then(|c| c.into_events_of(&[EventKind::Outputs])) {
+                // Subscribed, then the list as it is now. Without the list
+                // the screens don't know which of them is lit, and only a
+                // change would tell them: so it's tried again, subscribing
+                // afresh, as if app_server were away (a review of #69).
+                let Ok(Reply::Outputs { outputs }) = Client::connect().and_then(|mut c| c.request(&Request::Outputs)) else {
+                    drop(events);
+                    std::thread::sleep(wait);
+                    wait = (wait * 2).min(Duration::from_secs(2));
+                    continue;
+                };
+                wait = Duration::from_millis(250);
+                proxy.send(Msg::Desktop(names(outputs)));
+                for event in events {
+                    match event {
+                        Ok(Event::OutputsChanged { outputs }) => proxy.send(Msg::Desktop(names(outputs))),
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            // app_server is away (reloading): it comes back within
+            // seconds, so the wait grows to two at most.
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(2));
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("lock: no display watch: {e}");
     }
 }
 
@@ -396,9 +506,9 @@ impl Screen {
             }
         }
         let (name, user) = (self.name.clone(), self.user.clone());
-        let (note, error) = (self.shown.note.clone(), self.shown.error);
+        let (mut note, error) = (self.shown.note.clone(), self.shown.error);
         let inset = m::WINDOW_INSET;
-        let key = style::key((&name, &user, &note, error));
+        let key = style::key((&name, &user));
         let face = canvas(move |g, b| {
             let p = theme::palette();
             let outer = Bounds::from_corners(b.origin - point(px(1.0), px(1.0)), b.bottom_right() + point(px(1.0), px(1.0)));
@@ -415,22 +525,53 @@ impl Screen {
                 style::label(g, text_x, y, style::Align::Left, user.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
                 y += px(18.0);
             }
-            style::label(g, text_x, y, style::Align::Left, "This computer is locked.", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
-            let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
-            let note_y = b.top() + px(inset + 64.0 + inset + m::CONTROL_HEIGHT + inset + 4.0);
-            style::label(g, b.center().x, note_y, style::Align::Center, note.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
+            style::label(g, text_x, y, style::Align::Left, olo_kit::tr!("This computer is locked."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
         })
         .paint_key(key)
         .absolute()
         .inset_0();
         let field = div().absolute().left(px(inset)).right(px(inset)).top(px(inset + 64.0 + inset)).h(px(m::CONTROL_HEIGHT)).child(TextControl::new(cx, &self.field));
-        // Centred, a little below the middle.
-        div().absolute().inset_0().flex().items_center().justify_center().child(div().relative().left(px(dx)).top(px(40.0)).w(px(PANEL.0)).h(px(PANEL.1)).child(face).child(field).id("panel"))
+        // Grow down from the field, leaving a margin at the screen edge.
+        let p = theme::palette();
+        let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
+        let line = style::PLAIN_SIZE * style::LINE_HEIGHT;
+        let room = (f32::from(cx.viewport_size().height) - PANEL.1) / 2.0 - BELOW_CENTRE - inset;
+        let limit = 1 + (room.max(0.0) / line).floor() as usize;
+        let layout = olo_kit::para::Para::plain(&note, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color, PANEL.0 - 2.0 * inset, None);
+        let rows = (layout.h / layout.lh).round().max(1.0) as usize;
+        if rows > limit && limit >= 3 {
+            // Keep the refusal at the start and the retry time often given
+            // at the end. Cut at the same row breaks the kit draws.
+            let tail = 2.min(limit - 2);
+            let start = |row| layout.index_at(point(px(0.0), px(row as f32 * layout.lh)));
+            if let (Some(from), Some(to)) = (start(limit - tail - 1), start(rows - tail))
+                && from < to
+            {
+                note = format!("{}\n…\n{}", note[..from].trim_end(), note[to..].trim_start());
+            }
+        }
+        let more = rows.min(limit).saturating_sub(1) as f32 * line;
+        let note = StringView::new(if note.is_empty() { " ".to_owned() } else { note }).wrap(true).centred(true).color(color);
+        let note_top = inset + 64.0 + inset + m::CONTROL_HEIGHT + inset + 4.0 - line / 2.0;
+        let note = div().absolute().left(px(inset)).right(px(inset)).top(px(note_top)).text_center().line_clamp(limit).child(note);
+        // Centred, a little below the middle (grown downwards only: the
+        // date and time above it stay clear).
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().relative().left(px(dx)).top(px(BELOW_CENTRE + more / 2.0)).w(px(PANEL.0)).h(px(PANEL.1 + more)).child(face).child(field).child(note).id("panel"))
     }
 }
 
 fn main() {
     olo_crash::install();
+    // SAFETY: take the launcher's socket immediately, before threads can
+    // read the environment or a child can inherit the descriptor.
+    let passwords = unsafe { Link::inherited("olo-app-server") };
+    let (worker, finished) = std::sync::mpsc::channel();
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
     olo_kit::run(APP_ID, |app: &mut AppCx| {
@@ -438,6 +579,8 @@ fn main() {
         let name = auth::full_name(&user).unwrap_or_else(|| user.clone());
         let desktop = olo_kit::settings::current().unwrap_or_default().workspace_color(0);
         let lock = Rc::new(RefCell::new(Lock {
+            passwords,
+            worker,
             user: user.clone(),
             status: Status::Idle,
             finger: None,
@@ -447,6 +590,7 @@ fn main() {
             face_last: None,
             unlocking: false,
             screens: Vec::new(),
+            desktop: Vec::new(),
         }));
         let l = lock.clone();
         olo_kit::message_handler(app, move |m, _| {
@@ -458,6 +602,7 @@ fn main() {
         // if it had it. The next screen has it then.)
         let proxy = olo_kit::proxy();
         olo_kit::on_displays_changed(move || proxy.send(Msg::Displays));
+        watch_desktop(olo_kit::proxy());
         let events = lock.clone();
         let locked = olo_kit::lock_session(
             app,
@@ -480,4 +625,56 @@ fn main() {
             olo_kit::quit();
         }
     });
+    // The UI is gone. Let the single winning check finish delivery.
+    if let Ok(thread) = finished.try_recv() {
+        let _ = thread.join();
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
+#[test]
+fn a_long_refusal_keeps_the_retry_time_on_the_smallest_screen() {
+    test_language::in_language("en", || {
+        let mut lint = olo_kit::lint::Lint::new();
+        let options = olo_kit::WindowOptions::new("Lock", 1280.0, 800.0);
+        for word in ["W", "界"] {
+            let detail = [word.repeat(200), word.repeat(200), word.repeat(200), format!("{} Retry in 8 minutes.", word.repeat(180))].join(" ");
+            let note = auth::AuthError::Told(auth::Said::Notice, detail).shown("Incorrect password");
+            let nodes = lint.tree_after(
+                &options,
+                |cx| Screen::new("sam".into(), "Sam".into(), [0; 3], cx),
+                move |screen, cx| screen.message(ScreenMsg::Shown(Shown { panel: true, note: note.clone(), error: true, checking: false }), cx),
+            );
+            let label = nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.starts_with("Incorrect password"))).unwrap();
+            assert!(label.y + label.height < 800.0, "refusal ends at {}", label.y + label.height);
+            assert!(label.name.as_deref().unwrap().ends_with("Retry in 8 minutes."));
+        }
+    });
+}
+
+#[test]
+fn a_password_error_takes_precedence_over_the_reader_hint_until_typing() {
+    olo_kit::words::set("ja");
+    let mut lock = Lock {
+        passwords: None,
+        worker: std::sync::mpsc::channel().0,
+        user: "sam".into(),
+        status: Status::Idle,
+        finger: None,
+        finger_stop: fingerprint::Stop::default(),
+        face_note: None,
+        face_looking: true, // Typing cannot start a camera check in this test.
+        face_last: None,
+        unlocking: false,
+        screens: Vec::new(),
+        desktop: Vec::new(),
+    };
+    lock.message(Msg::Finger(fingerprint::Event::Ready { swipe: true }));
+    lock.message(Msg::Password(Err(auth::AuthError::Unavailable("EIO".into()))));
+    assert_eq!(lock.note(), ("パスワードを確認できません（EIO）".into(), true));
+    lock.message(Msg::Typed);
+    assert_eq!(lock.note(), ("指をスライドするか、パスワードを入力してください".into(), false));
 }

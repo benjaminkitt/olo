@@ -824,16 +824,11 @@ mod tests {
         Frame { width: w, height: h, rgba: vec![fill; w * h * 4] }
     }
 
-    fn tempdir(tag: &str) -> PathBuf {
-        let d = PathBuf::from("/var/tmp").join(format!("olo-codec-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
-    }
-
     #[test]
     fn keeps_what_changed_and_plays_it_back() {
-        let dir = tempdir("roundtrip");
-        let mut w = Writer::new(dir.clone(), 512 << 20);
+        let folder = crate::test_dir::new("olo-codec-roundtrip-");
+        let dir = folder.path();
+        let mut w = Writer::new(dir.to_owned(), 512 << 20);
         let a = frame(200, 130, 10);
         w.add(a.clone(), 1_000).unwrap();
         // One pixel in the second tile row: only that tile goes.
@@ -844,7 +839,7 @@ mod tests {
         // Nothing new: nothing kept.
         w.add(b.clone(), 3_000).unwrap();
 
-        let segs = index_dir(&dir);
+        let segs = index_dir(dir);
         assert_eq!(segs.len(), 1);
         assert_eq!(segs[0].frames.iter().map(|f| (f.at, f.key)).collect::<Vec<_>>(), vec![(1_000, true), (2_000, false)]);
         assert_eq!(last_size(&segs), Some((200, 130)));
@@ -863,14 +858,13 @@ mod tests {
         assert_eq!(idx.next_after(1_000), Some(2_000));
         assert_eq!(idx.next_after(2_000), None);
         assert_eq!(idx.last_size, Some((200, 130)));
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn owned_player_keeps_state_across_appends_and_jumps() {
-        let dir = tempdir("owned-player");
-        let mut w = Writer::new(dir.clone(), 512 << 20);
+        let folder = crate::test_dir::new("olo-codec-owned-player-");
+        let dir = folder.path();
+        let mut w = Writer::new(dir.to_owned(), 512 << 20);
         let f1 = frame(128, 64, 1);
         let mut f2 = f1.clone();
         f2.rgba[0] = 2;
@@ -880,7 +874,7 @@ mod tests {
         w.add(f2.clone(), 200).unwrap();
 
         let mut known = HashMap::new();
-        let segs1 = index_known_in(&dir, &mut known);
+        let segs1 = index_known_in(dir, &mut known);
         let mut p = OwnedPlayer::new(segs1);
         assert_eq!(p.at(150), Some((100, &f1)));
         assert_eq!(p.applied, 1);
@@ -889,7 +883,7 @@ mod tests {
 
         // Append a third frame and update the player: stepping to 300 only applies 1 record.
         w.add(f3.clone(), 300).unwrap();
-        let segs2 = index_known_in(&dir, &mut known);
+        let segs2 = index_known_in(dir, &mut known);
         p.update(segs2);
         assert_eq!(p.at(300), Some((300, &f3)));
         assert_eq!(p.applied, 3);
@@ -899,21 +893,19 @@ mod tests {
         // Jump back rewinds to keyframe.
         assert_eq!(p.at(100), Some((100, &f1)));
         assert_eq!(p.applied, 4);
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn prune_removes_old_segments_and_keeps_latest() {
-        let dir = tempdir("prune");
+        let folder = crate::test_dir::new("olo-codec-prune-");
+        let dir = folder.path();
         let a = frame(64, 64, 1);
         let b = frame(64, 64, 2);
         let c = frame(64, 64, 3);
-        Writer::write_frames(&dir, vec![(a, 1_000, true), (b, 1_000 + SEGMENT_MS, true), (c, 1_000 + 2 * SEGMENT_MS, true)]).unwrap();
-        assert_eq!(segments_in(&dir).len(), 3);
-        prune(&dir, 1_000 + SEGMENT_MS + 1);
-        assert_eq!(segments_in(&dir).len(), 2);
-        let _ = std::fs::remove_dir_all(dir);
+        Writer::write_frames(dir, vec![(a, 1_000, true), (b, 1_000 + SEGMENT_MS, true), (c, 1_000 + 2 * SEGMENT_MS, true)]).unwrap();
+        assert_eq!(segments_in(dir).len(), 3);
+        prune(dir, 1_000 + SEGMENT_MS + 1);
+        assert_eq!(segments_in(dir).len(), 2);
     }
 
     #[test]
@@ -948,7 +940,8 @@ mod tests {
 
     #[test]
     fn rejects_olof_zstd_bomb_and_crafted_headers() {
-        let dir = tempdir("crafted-olof");
+        let folder = crate::test_dir::new("olo-codec-crafted-olof-");
+        let dir = folder.path();
         let keep = frame(64, 64, 9);
 
         // 1. Record header declares 2 GiB on a 40-byte file: refused before allocating.
@@ -958,7 +951,7 @@ mod tests {
         rec.extend_from_slice(&64u32.to_le_bytes());
         rec.push(1);
         rec.extend_from_slice(&0u32.to_le_bytes());
-        let p_trunc = write_raw_segment(&dir, "frames-0001.olof", &rec, Some(0x7FFF_FFFF));
+        let p_trunc = write_raw_segment(dir, "frames-0001.olof", &rec, Some(0x7FFF_FFFF));
         assert!(index_segment(&p_trunc).unwrap().is_empty());
         let mut dst = keep.clone();
         assert!(apply(&p_trunc, 8, &mut dst).is_none());
@@ -971,7 +964,7 @@ mod tests {
         rec.extend_from_slice(&100_000u32.to_le_bytes());
         rec.push(1);
         rec.extend_from_slice(&0u32.to_le_bytes());
-        let p_dim = write_raw_segment(&dir, "frames-0002.olof", &rec, None);
+        let p_dim = write_raw_segment(dir, "frames-0002.olof", &rec, None);
         let segs = vec![Segment { path: p_dim, frames: vec![Entry { at: 2_000, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 2_000).is_none());
 
@@ -982,7 +975,7 @@ mod tests {
         rec.extend_from_slice(&64u32.to_le_bytes());
         rec.push(1);
         rec.extend_from_slice(&1_000_000u32.to_le_bytes());
-        let p_tcnt = write_raw_segment(&dir, "frames-0003a.olof", &rec, None);
+        let p_tcnt = write_raw_segment(dir, "frames-0003a.olof", &rec, None);
         let segs = vec![Segment { path: p_tcnt, frames: vec![Entry { at: 3_000, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 3_000).is_none());
 
@@ -996,7 +989,7 @@ mod tests {
             rec.extend_from_slice(&v.to_le_bytes());
         }
         rec.extend_from_slice(&u32::MAX.to_le_bytes());
-        let p_clen = write_raw_segment(&dir, "frames-0003.olof", &rec, None);
+        let p_clen = write_raw_segment(dir, "frames-0003.olof", &rec, None);
         let segs = vec![Segment { path: p_clen, frames: vec![Entry { at: 3_000, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 3_000).is_none());
 
@@ -1013,7 +1006,7 @@ mod tests {
         }
         rec.extend_from_slice(&(tile_z.len() as u32).to_le_bytes());
         rec.extend_from_slice(&tile_z);
-        let p_oob = write_raw_segment(&dir, "frames-0003b.olof", &rec, None);
+        let p_oob = write_raw_segment(dir, "frames-0003b.olof", &rec, None);
         let segs = vec![Segment { path: p_oob, frames: vec![Entry { at: 3_500, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 3_500).is_none());
 
@@ -1030,7 +1023,7 @@ mod tests {
             rec.extend_from_slice(&(tile_z.len() as u32).to_le_bytes());
             rec.extend_from_slice(&tile_z);
         }
-        let p_dup = write_raw_segment(&dir, "frames-0003c.olof", &rec, None);
+        let p_dup = write_raw_segment(dir, "frames-0003c.olof", &rec, None);
         let segs = vec![Segment { path: p_dup, frames: vec![Entry { at: 3_600, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 3_600).is_none());
 
@@ -1048,12 +1041,10 @@ mod tests {
             }
             rec.extend_from_slice(&(bomb.len() as u32).to_le_bytes());
             rec.extend_from_slice(&bomb);
-            let p_bomb = write_raw_segment(&dir, &format!("frames-bomb-{idx}.olof"), &rec, None);
+            let p_bomb = write_raw_segment(dir, &format!("frames-bomb-{idx}.olof"), &rec, None);
             let segs = vec![Segment { path: p_bomb, frames: vec![Entry { at: 4_000, key: true, offset: 8 }] }];
             assert!(frame_at(&segs, 4_000).is_none());
         }
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1067,22 +1058,23 @@ mod tests {
         assert!(decoded.is_some(), "4K@3x (11520x6480) capture must decode on local path");
 
         // last_size must reject absurd/corrupt dimensions the decoder would refuse.
-        let dir = tempdir("f5-last-size");
+        let folder = crate::test_dir::new("olo-codec-f5-last-size-");
+        let dir = folder.path();
         let mut rec = Vec::new();
         rec.extend_from_slice(&1_000u64.to_le_bytes());
         rec.extend_from_slice(&100_000u32.to_le_bytes());
         rec.extend_from_slice(&100_000u32.to_le_bytes());
         rec.push(1);
         rec.extend_from_slice(&0u32.to_le_bytes());
-        let p = write_raw_segment(&dir, "frames-bad-dim.olof", &rec, None);
+        let p = write_raw_segment(dir, "frames-bad-dim.olof", &rec, None);
         let segs = vec![Segment { path: p, frames: vec![Entry { at: 1_000, key: true, offset: 8 }] }];
         assert_eq!(last_size(&segs), None, "last_size must not advertise invalid dimensions");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn astra_f8_rejects_excess_noncanonical_small_tiles_in_olof() {
-        let dir = tempdir("f8-olof-small-tiles");
+        let folder = crate::test_dir::new("olo-codec-f8-olof-small-tiles-");
+        let dir = folder.path();
         // A 64x64 frame has 1 canonical 64x64 grid tile; 64 tiny 1x1 tiles fit
         // within frame_bytes but exceed the canonical grid count and positions.
         let tiny = zstd::encode_all(&[1u8, 2, 3, 4][..], 3).unwrap();
@@ -1099,19 +1091,19 @@ mod tests {
             rec.extend_from_slice(&(tiny.len() as u32).to_le_bytes());
             rec.extend_from_slice(&tiny);
         }
-        let p = write_raw_segment(&dir, "frames-small.olof", &rec, None);
+        let p = write_raw_segment(dir, "frames-small.olof", &rec, None);
         let segs = vec![Segment { path: p, frames: vec![Entry { at: 1_000, key: true, offset: 8 }] }];
         assert!(frame_at(&segs, 1_000).is_none(), "non-canonical excess tile table must be rejected");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn astra_f19_failed_multirecord_seek_does_not_poison_cache() {
-        let dir = tempdir("f19-poison");
+        let folder = crate::test_dir::new("olo-codec-f19-poison-");
+        let dir = folder.path();
         let a = frame(64, 64, 10);
         let b = frame(64, 64, 20);
-        Writer::write_frames(&dir, vec![(a.clone(), 100, true), (b.clone(), 200, false)]).unwrap();
-        let seg_path = segments_in(&dir)[0].clone();
+        Writer::write_frames(dir, vec![(a.clone(), 100, true), (b.clone(), 200, false)]).unwrap();
+        let seg_path = segments_in(dir)[0].clone();
         // Append a third record C at t=300 with valid header + invalid zstd payload.
         let mut bad_rec = Vec::new();
         bad_rec.extend_from_slice(&300u64.to_le_bytes());
@@ -1130,7 +1122,7 @@ mod tests {
             f.write_all(&(bad_rec.len() as u32).to_le_bytes()).unwrap();
             f.write_all(&bad_rec).unwrap();
         }
-        let segs = index_dir(&dir);
+        let segs = index_dir(dir);
         assert_eq!(segs[0].frames.len(), 3);
         let mut p = OwnedPlayer::new(segs);
         // Cache frame A.
@@ -1139,17 +1131,17 @@ mod tests {
         assert_eq!(p.at(300), None);
         // Seeking A again must return A's pixels, NOT B's poisoned pixels!
         assert_eq!(p.at(100), Some((100, &a)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn astra_f20_replaced_segment_invalidates_unlinked_fd() {
-        let dir = tempdir("f20-replace");
+        let folder = crate::test_dir::new("olo-codec-f20-replace-");
+        let dir = folder.path();
         let f1 = frame(64, 64, 11);
         let f2 = frame(64, 64, 22);
-        Writer::write_frames(&dir, vec![(f1.clone(), 100, true)]).unwrap();
-        let seg_path = segments_in(&dir)[0].clone();
-        let mut p = OwnedPlayer::new(index_dir(&dir));
+        Writer::write_frames(dir, vec![(f1.clone(), 100, true)]).unwrap();
+        let seg_path = segments_in(dir)[0].clone();
+        let mut p = OwnedPlayer::new(index_dir(dir));
         assert_eq!(p.at(100), Some((100, &f1)));
 
         // Build a replacement file with identical first entry (same at/key/offset)
@@ -1160,25 +1152,25 @@ mod tests {
         std::fs::rename(&new_file, &seg_path).unwrap();
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
-        p.update(index_dir(&dir));
+        p.update(index_dir(dir));
         assert_eq!(p.at(200), Some((200, &f2)), "OwnedPlayer must reopen replaced segment inode");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn astra_f21_header_only_empty_segment_does_not_hide_later_frames() {
-        let dir = tempdir("f21-empty-seg");
+        let folder = crate::test_dir::new("olo-codec-f21-empty-seg-");
+        let dir = folder.path();
         let f1 = frame(64, 64, 33);
         let f2 = frame(64, 64, 44);
-        Writer::write_frames(&dir, vec![(f1.clone(), 100, true), (f2.clone(), 100 + 2 * SEGMENT_MS, true)]).unwrap();
+        Writer::write_frames(dir, vec![(f1.clone(), 100, true), (f2.clone(), 100 + 2 * SEGMENT_MS, true)]).unwrap();
         // Insert a header-only empty segment sorted strictly between the two valid ones.
         let empty_path = dir.join(format!("frames-{:016}.olof", 100 + SEGMENT_MS));
         std::fs::write(&empty_path, MAGIC).unwrap();
 
         let segs_raw = vec![
-            Segment { path: segments_in(&dir)[0].clone(), frames: index_segment(&segments_in(&dir)[0]).unwrap() },
+            Segment { path: segments_in(dir)[0].clone(), frames: index_segment(&segments_in(dir)[0]).unwrap() },
             Segment { path: empty_path.clone(), frames: vec![] },
-            Segment { path: segments_in(&dir)[2].clone(), frames: index_segment(&segments_in(&dir)[2]).unwrap() },
+            Segment { path: segments_in(dir)[2].clone(), frames: index_segment(&segments_in(dir)[2]).unwrap() },
         ];
         // Direct Player / OwnedPlayer with an empty segment in the middle.
         let mut p = Player::new(&segs_raw);
@@ -1187,15 +1179,14 @@ mod tests {
         assert_eq!(op.at(100 + 2 * SEGMENT_MS + 50), Some((100 + 2 * SEGMENT_MS, &f2)));
 
         // Also index_dir must find f2 cleanly.
-        let mut op2 = OwnedPlayer::new(index_dir(&dir));
+        let mut op2 = OwnedPlayer::new(index_dir(dir));
         assert_eq!(op2.at(100 + 2 * SEGMENT_MS + 50), Some((100 + 2 * SEGMENT_MS, &f2)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn review2_f19_fifo_and_symlink_olof_never_hang_or_follow() {
-        let dir = tempdir("r2-f19-fifo");
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-codec-r2-f19-fifo-");
+        let dir = folder.path();
 
         // Create a real FIFO named `frames-0001.olof` with no writer; opening it
         // without O_NONBLOCK hangs indefinitely!
@@ -1204,16 +1195,17 @@ mod tests {
         assert!(status.success());
 
         // Also create a symlink pointing to a real segment outside `dir`.
-        let outside = tempdir("r2-f19-outside");
+        let outside_folder = crate::test_dir::new("olo-codec-r2-f19-outside-");
+        let outside = outside_folder.path();
         let f_out = frame(64, 64, 55);
-        Writer::write_frames(&outside, vec![(f_out.clone(), 500, true)]).unwrap();
-        let outside_seg = segments_in(&outside)[0].clone();
+        Writer::write_frames(outside, vec![(f_out.clone(), 500, true)]).unwrap();
+        let outside_seg = segments_in(outside)[0].clone();
         let link = dir.join("frames-0002.olof");
         std::os::unix::fs::symlink(&outside_seg, &link).unwrap();
 
         // Run inside a worker thread with a strict timeout so a failing unfixed
         // implementation fails promptly instead of wedging the test runner.
-        let dir_c = dir.clone();
+        let dir_c = dir.to_owned();
         let link_c = link.clone();
         let fifo_c = fifo.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1236,25 +1228,23 @@ mod tests {
         assert!(!fa_fifo, "frame_at must reject FIFO");
         assert_eq!(ls_link, None, "last_size must reject symlink");
         assert!(!fa_link, "frame_at must reject symlink");
-
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]
     fn review2_f39_resize_is_marked_keyframe_and_legacy_resize_plays_back() {
-        let dir = tempdir("r2-f39-resize");
+        let folder = crate::test_dir::new("olo-codec-r2-f39-resize-");
+        let dir = folder.path();
         let f1 = frame(64, 64, 10);
         let f2 = frame(128, 64, 20);
         let mut f3 = f2.clone();
         f3.rgba[0] = 99;
 
         // 1. New Writer::add on resize within 30s must mark the resize record as keyframe.
-        let mut w = Writer::new(dir.clone(), 512 << 20);
+        let mut w = Writer::new(dir.to_owned(), 512 << 20);
         w.add(f1.clone(), 1_000).unwrap();
         w.add(f2.clone(), 2_000).unwrap();
         w.add(f3.clone(), 3_000).unwrap();
-        let segs = index_dir(&dir);
+        let segs = index_dir(dir);
         assert_eq!(segs.len(), 1);
         assert_eq!(segs[0].frames.len(), 3);
         assert!(segs[0].frames[1].key, "Writer::add must mark dimension change as keyframe");
@@ -1263,51 +1253,49 @@ mod tests {
 
         // 2. Legacy recording: full-grid resize with key flag = 0 must still play back,
         //    while a partial (non-full-grid) mismatched-size delta must still be rejected.
-        let legacy_dir = tempdir("r2-f39-legacy");
-        let seg_path = segments_in(&dir)[0].clone();
+        let legacy_dir_folder = crate::test_dir::new("olo-codec-r2-f39-legacy-");
+        let legacy_dir = legacy_dir_folder.path();
+        let seg_path = segments_in(dir)[0].clone();
         let mut raw = std::fs::read(&seg_path).unwrap();
         // Flip the key byte of record #1 (offset + 4 + 16) from 1 to 0.
         let rec1_key_pos = segs[0].frames[1].offset as usize + 4 + 16;
         assert_eq!(raw[rec1_key_pos], 1);
         raw[rec1_key_pos] = 0;
-        std::fs::create_dir_all(&legacy_dir).unwrap();
         std::fs::write(legacy_dir.join("frames-0000000000001000.olof"), raw).unwrap();
 
-        let lsegs = index_dir(&legacy_dir);
+        let lsegs = index_dir(legacy_dir);
         assert!(!lsegs[0].frames[1].key);
         let mut p = OwnedPlayer::new(lsegs.clone());
         assert_eq!(p.at(1_000), Some((1_000, &f1)));
         assert_eq!(p.at(2_000), Some((2_000, &f2)), "legacy full-grid resize with key=0 must play back");
         assert_eq!(p.at(3_000), Some((3_000, &f3)), "delta after legacy resize must play back");
-
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&legacy_dir);
     }
 
     #[test]
     fn review2_f34_and_f41_incremental_cache_and_empty_player_reset() {
-        let dir = tempdir("r2-f34-cache");
+        let folder = crate::test_dir::new("olo-codec-r2-f34-cache-");
+        let dir = folder.path();
         let f1 = frame(64, 64, 1);
         let f2 = frame(64, 64, 2);
         let f3 = frame(128, 64, 3);
-        let mut w = Writer::new(dir.clone(), 512 << 20);
+        let mut w = Writer::new(dir.to_owned(), 512 << 20);
         w.add(f1.clone(), 100).unwrap();
         w.add(f2.clone(), 200).unwrap();
 
         let mut cache = SegmentCache::new();
-        let s1 = cache.scan(&dir);
+        let s1 = cache.scan(dir);
         assert!(s1.changed);
         assert_eq!(s1.scanned_records, 2);
         assert_eq!(s1.last_size, Some((64, 64)));
 
         // Unchanged scan does zero record reads.
-        let s1_again = cache.scan(&dir);
+        let s1_again = cache.scan(dir);
         assert!(!s1_again.changed);
         assert_eq!(s1_again.scanned_records, 0);
 
         // Appending 1 frame scans ONLY that 1 newly added record (not all 3).
         w.add(f3.clone(), 300).unwrap();
-        let s2 = cache.scan(&dir);
+        let s2 = cache.scan(dir);
         assert!(s2.changed && !s2.replaced);
         assert_eq!(s2.scanned_records, 1, "append must scan only the new record, not rescan the whole segment");
         assert_eq!(s2.last_size, Some((128, 64)));
@@ -1321,7 +1309,7 @@ mod tests {
         let repl = segments_in(&tmp_dir)[0].clone();
         std::fs::rename(&repl, &seg_path).unwrap();
         let _ = std::fs::remove_dir_all(&tmp_dir);
-        let s3 = cache.scan(&dir);
+        let s3 = cache.scan(dir);
         assert!(s3.changed && s3.replaced, "replaced segment inode must be flagged");
         assert_eq!(s3.last_size, Some((64, 64)));
 
@@ -1331,7 +1319,5 @@ mod tests {
         player.update(Vec::new());
         assert_eq!(player.at(100), None);
         assert!(player.frame.rgba.is_empty());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

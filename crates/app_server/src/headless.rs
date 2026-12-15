@@ -46,6 +46,9 @@ use crate::state::{AnvilState, Backend, take_presentation_feedback, update_prima
 /// The first headless screen's name.
 pub const OUTPUT_NAME: &str = "HEADLESS-1";
 
+/// The screen a headless test uses as its built-in panel.
+pub(crate) static INTERNAL_OUTPUT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// One offscreen screen.
 struct Screen {
     output: Output,
@@ -239,8 +242,9 @@ impl Backend for HeadlessData {
         tracing::info!(on, "displays (simulated)");
     }
 
-    fn set_output_on(&mut self, output: &Output, on: bool) {
+    fn set_output_on(&mut self, output: &Output, on: bool) -> bool {
         tracing::info!(output = output.name(), on, "a display (simulated)");
+        true
     }
 
     /// No scan-out to warm; logged so tests can follow a fade.
@@ -389,8 +393,13 @@ fn headless_display() -> Result<(EGLDisplay, Option<std::path::PathBuf>), String
     Ok((egl, Some(node)))
 }
 
-pub fn run_headless(size_arg: Option<&str>) {
+pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     let sizes = parse_sizes(size_arg);
+    if let Ok(name) = std::env::var("OLO_INTERNAL_OUTPUT")
+        && !name.is_empty()
+    {
+        let _ = INTERNAL_OUTPUT.set(name);
+    }
 
     let mut event_loop = EventLoop::<AnvilState<HeadlessData>>::try_new().unwrap();
     let display = Display::new().unwrap();
@@ -519,7 +528,17 @@ pub fn run_headless(size_arg: Option<&str>) {
         readbacks: Vec::new(),
         readbacks_waiting: false,
     };
-    let mut state = AnvilState::init(display, event_loop.handle(), data, true);
+    let mut state = match AnvilState::init(display, event_loop.handle(), data, true, running) {
+        Ok(state) => state,
+        Err(why) => {
+            error!("{why}");
+            return;
+        }
+    };
+    state.sensors = crate::sensors::Sensors::stand_in();
+    if state.sensors.reads() {
+        state.listen_to_sensors();
+    }
     state.captures.dma = capture_dma;
     let shm_formats = state.backend_data.renderer.shm_formats();
     state.shm_state.update_formats(shm_formats);
@@ -807,7 +826,10 @@ fn frames_due(state: &mut AnvilState<HeadlessData>) -> std::time::Instant {
         // (A resting look that found only the keep-warm pixel changed
         // rests on.)
         let output = screen.output.clone();
-        let new = new && !(was_asleep && crate::render::warm_changed(&output)) || crate::wallpaper::coming(&output) || awake;
+        // A disconnected output keeps its decoded picture. It cannot
+        // upload any strips until it returns, so let it sleep meanwhile.
+        let uploading = crate::wallpaper::coming(&output) && state.space.output_geometry(&output).is_some();
+        let new = new && !(was_asleep && crate::render::warm_changed(&output)) || uploading || awake;
         screen.idle_frames = if new { 0 } else { screen.idle_frames.saturating_add(1) };
         if new && was_asleep {
             // Something changed without waking it (worth a wake): where.
@@ -992,6 +1014,13 @@ fn render_frame(state: &mut AnvilState<HeadlessData>, index: usize) -> bool {
                 // no display shows a frame as it is drawn.)
                 crate::state::felt_framed(&mut state.felt, &state.space, output);
                 crate::state::felt_shown(&mut state.felt, output);
+                // So do the windows programs watch (a mirror's frames
+                // don't count).
+                if source.is_none() {
+                    let mut drawn = state.sight_drawn(output);
+                    drawn.confirm(&states);
+                    state.sight_presented(drawn, frame_target.into());
+                }
             }
             let t = std::time::Instant::now();
             state.post_repaint(output, None, &states);

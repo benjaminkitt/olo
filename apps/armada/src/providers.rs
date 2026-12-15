@@ -22,6 +22,20 @@ use olo_pool_ui::remote::{self, PoolStands};
 
 use super::*;
 
+fn quota_explanation(program: &ProviderConfigInfo) -> Option<String> {
+    use olo_armada_proto::QuotaIssue::*;
+    let name = program.cli.display_name();
+    let number = |[a, b, c]: [u32; 3]| format!("{a}.{b}.{c}");
+    Some(match program.quota_issue? {
+        Off => olo_kit::tr!("Armada can’t check quota for {} yet.", name),
+        Version => olo_kit::tr!("Armada couldn’t identify the Antigravity version, so quota checks are off.").to_owned(),
+        Older { version } => olo_kit::tr!("Quota checks need Antigravity 1.5.30 or later. This host has {}.", number(version)),
+        Output { version } => olo_kit::tr!("Armada can’t read the usage output from Antigravity {} yet.", number(version)),
+        Timeout => olo_kit::tr!("Antigravity took more than 30 seconds on both quota checks.").to_owned(),
+        Unavailable => olo_kit::tr!("Armada couldn’t tell how much quota {} has left.", name),
+    })
+}
+
 /// The four harnesses, in the order the table shows them.
 pub(crate) const PROGRAMS: [CliKind; 4] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
 
@@ -147,7 +161,10 @@ impl ArmadaApp {
 
     pub(crate) fn providers_message(&mut self, msg: ProvidersMsg, cx: &mut Cx<Self>) {
         match msg {
-            ProvidersMsg::SelectProgram => cx.invalidate(),
+            ProvidersMsg::SelectProgram => {
+                self.select_account_program(self.selected_program());
+                cx.invalidate();
+            }
             ProvidersMsg::Retry => {
                 self.pool_pane.stands = None;
                 self.probe_pool(Asked::Alone, cx);
@@ -320,6 +337,21 @@ impl ArmadaApp {
             let mark = if at_fault { StatusMark::Warning } else { StatusMark::Off };
             return ("—".into(), String::new(), mark, olo_kit::words::tr("Not installed").into());
         }
+        if self.uses_account_page(cli) {
+            use olo_armada_proto::provider_accounts::Phase;
+            let Some(row) = self.account_program(cli) else {
+                return (String::new(), String::new(), StatusMark::Off, self.accounts_pending().into());
+            };
+            let name = row.accounts.iter().find(|a| a.active).map(provider_accounts::label).unwrap_or_default();
+            let mark = match row.phase {
+                _ if row.fault => StatusMark::Warning,
+                Phase::Ready => StatusMark::Healthy,
+                Phase::Blocked => StatusMark::Off,
+                _ => StatusMark::Busy,
+            };
+            let mode = row.mode.map(|m| olo_kit::words::tr(provider_accounts::mode_name(m))).unwrap_or_default();
+            return (mode.into(), name.into(), mark, provider_accounts::phase(row));
+        }
         if p.use_token_pool {
             let n = self.pool_accounts_for(cli);
             let accounts = match n {
@@ -394,6 +426,8 @@ impl ArmadaApp {
         let faults = self.provider_faults();
         let fault_said = |of: crate::badges::FaultOf| faults.iter().find(|f| f.of == of).map(|f| f.said.clone());
         let selected = self.selected_program();
+        let managed = selected.filter(|&cli| self.uses_account_page(cli));
+        let quota = selected.and_then(|cli| self.program(cli)).and_then(quota_explanation);
         let program_fault = selected.and_then(|cli| fault_said(crate::badges::FaultOf::Program(cli)));
         let account = self.pool_account_list.selected_row().and_then(|row| self.pool.accounts.get(row)).map(|a| a.id.clone());
         let account_fault = account.and_then(|id| fault_said(crate::badges::FaultOf::Account(id)));
@@ -417,7 +451,8 @@ impl ArmadaApp {
         } else {
             "Install Skills"
         };
-        let skills_said_w = |row_w: f32| row_w - olo_kit::widgets::button_width(skills_label, false) - m::SPACING;
+        let link_w = olo_kit::widgets::button_width("Skills…", false) + m::SPACING;
+        let skills_said_w = |row_w: f32| row_w - olo_kit::widgets::button_width(skills_label, false) - m::SPACING - if row_w >= WIDE { link_w } else { 0.0 };
         let skills_hint = selected.and_then(|cli| self.skills_hint(cli));
         let skills_short = Some(skills_said(stand)).filter(|said| on_host && !said.is_empty()).map(|said| olo_kit::tr!("Skills: {}", olo_kit::words::tr(said)));
         // (The programs' box's skills' row and faults, `width` across: each counted at the
@@ -429,7 +464,7 @@ impl ArmadaApp {
             Some(hint) if width >= WIDE => (said_height(hint, skills_said_w(width)) - m::TIGHT).max(m::CONTROL_HEIGHT) + m::TIGHT,
             _ => m::CONTROL_HEIGHT + m::TIGHT,
         };
-        let faults_under = |width: f32| fault_room(&program_fault, width) + fault_room(&skills_fault, width);
+        let faults_under = |width: f32| fault_room(&program_fault, width) + fault_room(&skills_fault, width) + fault_room(&quota, width);
         let page_h = avail_h;
         let avail_h = page_h - faults_under(inner_w) - fault_room(&account_fault, inner_w) - line_room - skills_room(inner_w);
         // (A tile too short for both tables keeps the programs': the pool has its own window.)
@@ -439,41 +474,28 @@ impl ArmadaApp {
         // menu) and, a third of the screen high, the pool's box too: the programs are
         // what the tab is for, and the pool has its window, in the same menu.)
         let squat = avail_h < 300.0;
-        // (The programs' list at its least, two rows, its heading over it and its controls
-        // under it: the heading a line, or the back arrow's row where it has one.)
-        let least_programs = if self.back_in_page() { m::CONTROL_HEIGHT } else { m::LABEL_ROW } + m::TIGHT + olo_kit::widgets::list_height(2, m::LIST_ROW, true) + m::TIGHT + 2.0 + m::CONTROL_HEIGHT;
+        let back = self.back_in_page();
+        let head_room = if back { m::CONTROL_HEIGHT } else { m::LABEL_ROW } + m::TIGHT;
+        let controls_room = m::TIGHT + 2.0 + m::CONTROL_HEIGHT;
+        let least_programs = head_room + olo_kit::widgets::list_height(2, m::LIST_ROW, true) + controls_room;
         // (Side by side only where the programs' column holds that and its faults, the
         // skills' row folded beside Sign In… if need be; where it can't, the pool's box gives
         // way and the programs have the page's width, as in a short tile where the boxes are
         // one under the other. The faults' sentences are what a person must read: they stay.)
         let column_w = inner_w - GUTTER - ((inner_w - GUTTER) * 0.4).floor();
-        let beside = squat && inner_w >= 760.0 && page_h - faults_under(column_w) >= least_programs;
+        let beside = managed.is_none() && squat && inner_w >= 760.0 && page_h - faults_under(column_w) >= least_programs;
         let programs_only = !beside && (avail_h < 200.0 || (squat && inner_w >= 760.0));
         let pool_w = if beside { ((inner_w - GUTTER) * 0.4).floor() } else { inner_w };
         let programs_w = if beside { inner_w - GUTTER - pool_w } else { inner_w };
-        // (Lower still, at Armada's least height with two faults at once, its heading goes
-        // too, the back arrow's row apart: the faults' sentences say what its count says.)
-        let one_row = olo_kit::widgets::list_height(2, m::LIST_ROW, true) - olo_kit::widgets::list_height(1, m::LIST_ROW, true);
-        let headed = self.back_in_page() || page_h - faults_under(programs_w) >= least_programs - one_row;
-        // (Lower still, its column titles go: one program's row says its name and how it
-        // stands, and the controls under it its sign-in. And where even that, its faults
-        // with it, is more than the page, the page scrolls, its list a row tall: the faults'
-        // sentences stay whole, and nothing runs under the foot. At 614 × 230, the back
-        // arrow's row kept over one row, nothing was left to give way and the skills'
-        // refusal ran 3 points under the foot, 2026-12-09. Decided before the columns: in
-        // the scroll view the page has its bar's width less, and the room the Pins page keeps
-        // before its bar (its words and buttons stood a point from it); a table sized for
-        // the page's had a bar across its one row, in German at that size, the same day.)
-        let head_room = if !headed {
-            0.0
-        } else if self.back_in_page() {
-            m::CONTROL_HEIGHT + m::TIGHT
-        } else {
-            m::LABEL_ROW + m::TIGHT
-        };
-        let least_one = |titled: bool| head_room + olo_kit::widgets::list_height(1, m::LIST_ROW, titled) + m::TIGHT + 2.0 + m::CONTROL_HEIGHT + faults_under(programs_w);
-        let titled = !squat || page_h >= least_one(true);
-        let scrolls = squat && !beside && page_h < least_one(false);
+        // Keep two whole programs above the controls and warnings. Give up the
+        // heading first, unless it holds the way back, then the column titles.
+        let room = page_h - faults_under(programs_w) - controls_room;
+        let (headed, titled) = Self::table_headings(room, back);
+        let list_room = room - if headed { head_room } else { 0.0 };
+        // At the minimum window size a second warning can leave only the
+        // selected row. If even that would run under the foot, scroll the page.
+        let least_rows = if list_room >= olo_kit::widgets::list_height(2, m::LIST_ROW, false) { 2 } else { 1 };
+        let scrolls = managed.is_none() && squat && !beside && list_room < olo_kit::widgets::list_height(1, m::LIST_ROW, false);
         let programs_w = if scrolls { programs_w - olo_kit::widgets::SCROLL_BAR - m::STACK } else { programs_w };
         // (What a table has across for its columns: the well's own edges, and its scroll
         // bar's place.)
@@ -488,7 +510,7 @@ impl ArmadaApp {
         // (Signs In With as wide as the longest it says in the person's language, from the
         // Account column's room: at 150 points German's "Seine Endpunkt-Einstellungen" was
         // cut beside an Account column half empty.)
-        let said_w = ["Its own sign-in", "Its endpoint settings", "Token Pool"]
+        let said_w = ["Its own sign-in", "Its endpoint settings", "Token Pool", "Account Pool"]
             .iter()
             .map(|w| f32::from(style::text_width(SharedString::from(olo_kit::words::tr(w)), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CELL_INSET + 1.0)
             .fold(0.0, f32::max)
@@ -530,10 +552,14 @@ impl ArmadaApp {
                 _ => mark.sort_key(),
             }
         });
+        // Without a header, each row names its columns in the agent tree.
         let programs = ColumnListView::new(cx, "armada-programs", &self.program_list, cols, PROGRAMS.len(), move |this: &Self, cell: &mut Cell, g: &mut Painter| {
             let Some(&cli) = PROGRAMS.get(this.program_list.app_row(cell.row)) else { return };
             let p = theme::palette();
             let (with, account, mark, status) = this.program_row(cli);
+            if !titled {
+                cell.say(olo_kit::words::tr(named[cell.column].0));
+            }
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
             let status_col = n_cols - 1;
             match cell.column {
@@ -595,12 +621,14 @@ impl ArmadaApp {
         if let Some(cli) = selected {
             with_field = with_field.on_change(cx.msg_with(move |i: &usize| Msg::SetProviderPool(cli, *i == 0)));
         }
+        let modes = selected.filter(|cli| *cli != CliKind::Pi && self.account_capable());
+        if let Some(cli) = modes { with_field = self.account_mode_field(cli, programs_w, cx); }
         let why_not: Option<&str> = match &chosen {
             None => Some("Select a program."),
             Some(c) if !c.cli_available => Some("Install the program on the host first."),
             Some(c) if !c.supports_pool && c.cli == CliKind::Pi => Some("Pi uses the endpoints its own settings name."),
-            Some(c) if !c.supports_pool => Some("The Token Pool serves Claude Code and Codex."),
-            Some(c) if !c.use_token_pool && !pool_serves => Some("The Token Pool has no account to serve it with yet."),
+            Some(c) if !c.supports_pool && modes.is_none() => Some("The Token Pool serves Claude Code and Codex."),
+            Some(c) if !c.use_token_pool && !pool_serves && c.supports_pool => Some("The Token Pool has no account to serve it with yet."),
             _ => None,
         };
         // (Said once: the fault's sentence says what mends it.)
@@ -619,10 +647,6 @@ impl ArmadaApp {
         // fold saves no room, and the sign-in pop-up beside it was cut to "It…" at 346 points
         // in German, 2026-12-09.)
         let fold = squat && !scrolls && (!beside || page_h - faults_under(programs_w) - skills_room(programs_w) < least_programs);
-        // (Where even the programs alone can't hold their list's two rows over their faults,
-        // in a page as short as Armada's least, the list keeps the row chosen, one: it
-        // scrolls, and nothing else gives way.)
-        let least_rows = if page_h - faults_under(programs_w) >= least_programs { 2 } else { 1 };
         let can_install = doing.is_none() && on_host && matches!(stand, Some(SkillsStand::NotInstalled | SkillsStand::Older));
         let install_tip = [skills_short.clone(), skills_hint.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n");
         let install = Button::new(skills_label).enabled(can_install);
@@ -647,8 +671,44 @@ impl ArmadaApp {
                 Some(line) => div().flex_1().min_w_0().child(StringView::new(line).small(true).beside(style::PLAIN_SIZE).dim(true).cut_words(true).height(m::LABEL_ROW)),
                 None => div().flex_1(),
             };
-            Some(row.child(said).child(install))
+            let row = row.child(said);
+            let row = if wide { row.child(Button::new("Skills…").on_click(cx.msg(Msg::Integrations(crate::integrations_tab::Action::View(true))))) } else { row };
+            Some(row.child(install))
         };
+        if let Some(cli) = managed {
+            let mut section = div().w_full().flex_shrink_0().flex().flex_col().gap(px(m::TIGHT));
+            let mut title = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full();
+            if back {
+                title = title.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
+            }
+            if page_h < 330. {
+                // A one-row table can show Claude while the controls still belong to Codex.
+                let names = PROGRAMS.iter().map(|c| SharedString::from(c.display_name())).collect::<Vec<_>>();
+                let selected = PROGRAMS.iter().position(|&c| c == cli).unwrap_or_default();
+                let menu = MenuField::new("account-program", names, selected)
+                    .on_change(cx.msg_with(|i: &usize| provider_accounts::event(provider_accounts::Event::Program(*i))));
+                let menu = if inner_w >= 460. {
+                    let mode = olo_kit::tr!("{} signs in with:", cli.display_name());
+                    menu.label("Program:").divider(olo_kit::widgets::divider_for(&[&mode]))
+                } else {
+                    menu.name("Program:")
+                };
+                section = section.child(title.child(menu));
+            } else {
+                let count = olo_kit::words::count(PROGRAMS.len() as u64, "1 program", "{n} programs");
+                section = section.child(title.child(div().flex_1().min_w_0().child(Self::table_heading("Agent Programs", count))));
+                let height = olo_kit::widgets::list_height(PROGRAMS.len(), m::LIST_ROW, true);
+                section = section.child(div().h(px(height)).w_full().child(programs));
+            }
+            if page_h >= 420. {
+                if let Some(skills) = skills_row { section = section.child(skills); }
+                for line in [skills_fault, quota].into_iter().flatten() {
+                    section = section.child(StringView::new(line).small(true).color(warning_ink_on(p.panel_background, &p)).cut_words(true));
+                }
+            }
+            return self.account_page(cli, section.into_element(), inner_w, page_h, cx);
+        }
+
         let sign_in = Button::new("Sign In…").enabled(can_sign_in);
         controls = controls.child(match selected {
             Some(cli) => sign_in.on_click(cx.msg(Msg::OpenProviderLoginDialog(cli))),
@@ -683,7 +743,7 @@ impl ArmadaApp {
             programs_box = programs_box.child(div().w_full().flex_shrink_0().child(skills_row));
         }
         let warning_line = |said: String| StringView::new(said).small(true).color(warning_ink_on(p.panel_background, &p)).wrap(true);
-        for said in [program_fault, skills_fault].into_iter().flatten() {
+        for said in [program_fault, skills_fault, quota].into_iter().flatten() {
             programs_box = programs_box.child(div().w_full().flex_shrink_0().child(warning_line(said)));
         }
 
@@ -1029,6 +1089,56 @@ mod tests {
             }
         }
         unfolded
+    }
+
+    #[test]
+    fn providers_keeps_two_rows_and_the_sign_in_warning_under_both_notices() {
+        use crate::projects::test_host::{ask, drawn_sized};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::with_both_notices();
+        ask(&window, |app, cx| {
+            app.tab = MainTab::TokenPool;
+            app.providers = PROGRAMS.map(|cli| program(cli, cli != CliKind::Claude, None, SkillsStand::Current)).to_vec();
+            app.agents = vec![agent("b-plan", CliKind::Claude), agent("b-tests", CliKind::Claude)];
+            app.program_list.select_row(0);
+            cx.invalidate();
+        });
+        for (height, heading, titles) in [(230.0, false, false), (250.0, false, true), (280.0, true, true)] {
+            let (nodes, _) = drawn_sized(&window, 1254.0, height, |nodes| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Sign In…")));
+            let rows = ask(&window, |app, _| f32::from(app.program_list.rows_bounds().size.height));
+            assert!(rows >= 2.0 * m::LIST_ROW, "at {height} pt the programs have {rows} pt for rows");
+            let warning = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref().is_some_and(|s| s.contains("b-plan"))).expect("sign-in warning");
+            assert!(!warning.offscreen && warning.y + warning.height <= height - m::WINDOW_INSET - 4.0, "{height}: {warning:?}");
+            assert_eq!(nodes.iter().any(|n| n.name.as_deref() == Some("Agent Programs")), heading, "{height}");
+            assert_eq!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Program")), titles, "{height}");
+            if !titles {
+                let row = nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("Claude Code"))).expect("Claude Code row");
+                for title in ["Program", "Signs In With", "Account", "Skills", "Status"] {
+                    assert!(row.name.as_deref().unwrap().contains(title), "{title} missing from {row:?}");
+                }
+            }
+        }
+        window.close();
+    }
+
+    #[test]
+    fn providers_explains_an_unknown_quota_reply_for_the_selected_program() {
+        use crate::projects::test_host::{ask, drawn_sized};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::with_both_notices();
+        ask(&window, |app, cx| {
+            app.tab = MainTab::TokenPool;
+            app.providers = PROGRAMS.map(|cli| program(cli, true, None, SkillsStand::Current)).to_vec();
+            let mut agy = serde_json::to_value(&app.providers[2]).unwrap();
+            agy["quota_issue"] = serde_json::json!({"reason":"output","version":[1,5,31]});
+            app.providers[2] = serde_json::from_value(agy).unwrap();
+            app.program_list.select_row(2);
+            cx.invalidate();
+        });
+        let (nodes, _) = drawn_sized(&window, 1254.0, 230.0, |nodes| nodes.iter().any(|n| n.role == "Row"));
+        let line = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref().is_some_and(|s| s.contains("Antigravity 1.5.31"))).expect("missing quota explanation");
+        assert!(!line.offscreen && line.y + line.height <= 230.0);
+        window.close();
     }
 
     #[test]

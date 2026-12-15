@@ -18,6 +18,14 @@ use olo_sync::Mutex;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use zeroize::Zeroizing;
 
+#[path = "quota.rs"]
+#[cfg_attr(not(test), expect(dead_code, reason = "Only fixtures select a managed run until Account Pool is available."))]
+pub(crate) mod quota;
+
+#[path = "handoff.rs"]
+#[cfg_attr(not(test), expect(dead_code, reason = "Only private fixtures request an Account Pool handoff."))]
+pub(crate) mod handoff;
+
 use crate::vault::{KEY_FILE, VaultCrypto};
 use crate::vault_store::{MoveReceipt, VaultError, snapshot_of};
 
@@ -133,6 +141,7 @@ pub struct Db {
     /// The time the last agent was saved at: each save's is later than the last (two in one
     /// millisecond had one time, and which was newer couldn't be told).
     last_saved: std::sync::atomic::AtomicI64,
+    account_holds: std::sync::OnceLock<()>,
     /// Where an older database's one reading for Activity stands ([`Db::fill_activity_step`]):
     /// the first event it read, the next to read, and the last there was as its columns were
     /// made. All 0 where there is none to read (a new database, or one read whole).
@@ -329,11 +338,18 @@ impl Db {
             Ok(conn.query_row("SELECT value FROM daemon_meta WHERE key = ?1", params![key], |r| r.get::<_, String>(0)).optional()?.and_then(|v| v.parse().ok()).unwrap_or(0))
         };
         let (fill_first, fill_next, fill_end) = (meta(FILL_FIRST)?, meta(FILL_NEXT)?, meta(FILL_END)?);
+        // A project can include programs with no account worker. See
+        // existing and newer journals before the first inbox or job.
+        let account_holds = std::sync::OnceLock::new();
+        if conn.prepare("SELECT 1 FROM sqlite_schema WHERE name GLOB 'account_handoff_v*' OR name GLOB 'account_hold_v*' OR name GLOB 'account_repair_v*'")?.exists([])? {
+            let _ = account_holds.set(());
+        }
         let at = std::sync::atomic::AtomicI64::new;
         Ok(Self {
             path,
             conn: Mutex::new(conn),
             last_saved: at(last_saved),
+            account_holds,
             fill_first: at(fill_first),
             fill_next: at(fill_next),
             fill_end: at(fill_end),
@@ -443,6 +459,34 @@ impl Db {
         Ok(tree_id)
     }
 
+    pub(crate) fn forwards(&self) -> Result<Vec<olo_armada_proto::ports::Forward>, DbError> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.prepare("SELECT id, tree_id, person, creator, port, revision FROM port_forwards ORDER BY id")?
+            .query_map([], |r| {
+                Ok(olo_armada_proto::ports::Forward { id: r.get(0)?, tree_id: r.get(1)?, person: r.get(2)?, creator: r.get(3)?, port: r.get(4)?, revision: r.get::<_, i64>(5)? as u64 })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn forward_port(&self, id: &str, person: &str, revision: u64) -> Result<Option<u16>, DbError> {
+        let c = self.conn.lock().unwrap();
+        Ok(c.query_row("SELECT port FROM port_forwards WHERE id=?1 AND person=?2 AND revision=?3", params![id, person, revision as i64], |r| r.get(0)).optional()?)
+    }
+
+    pub(crate) fn save_forward(&self, f: &olo_armada_proto::ports::Forward, remove: bool) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap();
+        if remove {
+            c.execute("DELETE FROM port_forwards WHERE id=?1", [&f.id])?;
+        } else {
+            c.execute(
+                "INSERT INTO port_forwards VALUES (?1,?2,?3,?4,?5,?6)
+                       ON CONFLICT(id) DO UPDATE SET port=excluded.port, revision=excluded.revision",
+                params![f.id, f.tree_id, f.person, f.creator, f.port, f.revision as i64],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Tree `tree_id`'s record changed by `change` (its name, folder, owner), read and written
     /// under one lock: never a manifest read before and saved over what was changed meanwhile.
     /// A name it is given that another tree has is refused ([`DbError::Exists`]), as
@@ -523,6 +567,24 @@ impl Db {
         let cursors = tx.execute("DELETE FROM cursors WHERE tree_id = ?1", params![OLD_TERMINALS])?;
         tx.commit()?;
         Ok(OldTerminals::Gone { cursors, events_left, notices_left })
+    }
+
+    pub(crate) fn integrations<T: serde::de::DeserializeOwned>(&self, project: &str, kind: &str) -> Result<Vec<T>, DbError> {
+        let c = self.conn.lock().unwrap();
+        let mut q = c.prepare("SELECT details FROM integrations WHERE project=?1 AND kind=?2 ORDER BY name")?;
+        q.query_map(params![project, kind], |row| row.get::<_, String>(0))?
+            .map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    pub(crate) fn save_integration<T: serde::Serialize>(&self, project: &str, kind: &str, name: &str, value: Option<&T>) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap();
+        if let Some(value) = value {
+            c.execute("INSERT OR REPLACE INTO integrations(project,kind,name,details) VALUES(?1,?2,?3,?4)",
+                params![project, kind, name, serde_json::to_string(value)?])?;
+        } else {
+            c.execute("DELETE FROM integrations WHERE project=?1 AND kind=?2 AND name=?3", params![project, kind, name])?;
+        }
+        Ok(())
     }
 
     pub fn get_tree(&self, tree_id: &str) -> Result<TreeManifest, DbError> {
@@ -918,6 +980,7 @@ impl Db {
             model: a.manifest.model.clone(),
             effort: a.manifest.effort,
             cwd: a.manifest.cwd.clone(),
+            account_hold: None,
             provider_account: a.manifest.provider_account.clone(),
             state: a.state.clone(),
             wait_state: a.wait_state.clone(),
@@ -1554,7 +1617,7 @@ impl Db {
     fn add_entry_in(c: &Connection, tree_id: &str, handle: &str, body: &str, envelope: &MessageEnvelope, pinned: bool, kind: InboxKind, given: Option<DeliveryRoad>, of: &EntryOf) -> Result<InboxItem, DbError> {
         let created_at = now_ms();
         let item = InboxItem {
-            id: new_id(),
+            id: of.account_notice.clone().unwrap_or_else(new_id),
             tree_id: tree_id.to_owned(),
             agent_handle: handle.to_owned(),
             pinned,
@@ -1682,7 +1745,7 @@ impl Db {
         // wait mostly nothing is. `may` is asked under the lock alone: it counts what it
         // allows.)
         let look = |c: &Connection| -> Result<Option<Vec<InboxItem>>, DbError> {
-            let mut kept = queued_inbox(c, tree_id, handle)?;
+            let mut kept = self.deliverable(c, tree_id, handle)?;
             if let Some(first) = kept.first().filter(|first| first.kind == InboxKind::HarnessHandover) {
                 // Its own turn. Another road must wait until the first has
                 // handed it over, or has put it back for another try.
@@ -1736,13 +1799,36 @@ impl Db {
     /// hook's answer not yet written, a line typed and not yet seen taken), put back in the
     /// queue where it was: the agents it was for, each once.
     pub fn put_back_unconfirmed(&self) -> Result<Vec<(String, String)>, DbError> {
+        self.put_back_unconfirmed_except(&[])
+    }
+
+    /// A paste still in an adopted composer keeps its place until Return.
+    pub(crate) fn put_back_unconfirmed_except(&self, drafts: &[String]) -> Result<Vec<(String, String)>, DbError> {
+        let drafts = serde_json::to_string(drafts)?;
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let agents = {
-            let mut stmt = c.prepare("SELECT DISTINCT tree_id, agent_handle FROM inbox WHERE handing = 1")?;
-            stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?
+            let mut stmt = c.prepare("SELECT DISTINCT tree_id, agent_handle FROM inbox WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))")?;
+            stmt.query_map([&drafts], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?
         };
-        c.execute("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE handing = 1", [])?;
+        c.execute("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))", [&drafts])?;
         Ok(agents)
+    }
+
+    /// Check every id in an adopted Return before confirming any of
+    /// them. An entry still waiting for its first paste cannot belong.
+    pub(crate) fn adopted_return(&self, tree: &str, handle: &str, ids: &[String]) -> Result<Option<Vec<InboxItem>>, DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = c.prepare(&format!("SELECT {INBOX_COLUMNS}, handing FROM inbox WHERE id = ?1 AND tree_id = ?2 AND agent_handle = ?3 AND delivered_at IS NOT NULL AND via = 'typed'"))?;
+        let mut pending = Vec::new();
+        for id in ids {
+            let Some((item, handing)) = stmt.query_row(params![id, tree, handle], |r| Ok((inbox_row(r, unknown_sender)?, r.get::<_, bool>("handing")?))).optional()? else {
+                return Ok(None);
+            };
+            if handing {
+                pending.push(item);
+            }
+        }
+        Ok(Some(pending))
     }
 
     /// The entries of these ids, as they are now, in the queue's order.
@@ -1814,11 +1900,33 @@ impl Db {
         Ok(out)
     }
 
+    fn deliverable(&self, c: &Connection, tree: &str, handle: &str) -> Result<Vec<InboxItem>, DbError> {
+        let mut rows = queued_inbox(c, tree, handle)?;
+        if !rows.is_empty() && self.account_holds.get().is_some() {
+            let agent = read_agent(c, tree, handle)?;
+            if handoff::blocked(c, &agent)? {
+                rows.retain(|item| item.id.starts_with("account-"));
+            }
+        }
+        Ok(rows)
+    }
+
+    pub(crate) fn command_blocked(&self, tree: &str, holder: &str) -> bool {
+        if self.account_holds.get().is_none() { return false }
+        let Some((handle, _)) = holder.strip_prefix(tree).and_then(|s| s.strip_prefix('/')).and_then(|s| s.rsplit_once(':')) else { return true };
+        let c = self.conn.lock().unwrap();
+        read_agent(&c, tree, handle).and_then(|agent| handoff::blocked(&c, &agent)).unwrap_or(true)
+    }
+
+    pub(crate) fn account_blocked(&self, agent: &StoredAgent) -> bool {
+        self.account_holds.get().is_some() && handoff::blocked(&self.conn.lock().unwrap(), agent).unwrap_or(true)
+    }
+
     pub fn list_undelivered_inbox(&self, tree_id: &str, handle: &str) -> Result<Vec<InboxItem>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         // Keep the other rows visible for the inbox and the receipt. A road
         // taking items still waits at a handover that is being given.
-        let mut rows = queued_inbox(&c, tree_id, handle)?;
+        let mut rows = self.deliverable(&c, tree_id, handle)?;
         if rows.first().is_some_and(|item| item.delivered_at.is_some()) {
             rows.remove(0);
         }
@@ -2322,6 +2430,25 @@ impl Db {
         jobs_asked_by(&c, tree_id, handle)
     }
 
+    // A missing or corrupt row must not pass verification by being
+    // omitted from the list. Check the table key before using its ID.
+    pub(crate) fn account_jobs(&self, tree: &str, handle: &str) -> Result<Vec<JobRecord>, DbError> {
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c.prepare("SELECT job_id, record_json FROM jobs WHERE tree_id = ?1")?;
+        let mut jobs = Vec::new();
+        let mut rows = stmt.query([tree])?;
+        while let Some(row) = rows.next()? {
+            let job: JobRecord = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            if job.tree_id != tree || job.job_id != row.get::<_, String>(0)? {
+                return Err(DbError::NotFound("verified job owner".into()));
+            }
+            if job.requested_by.as_deref() == Some(handle) {
+                jobs.push(job);
+            }
+        }
+        Ok(jobs)
+    }
+
     /// Agent `handle` of tree `tree_id` pruned (`oa prune`), as [`Self::prune_agent`] does,
     /// with the jobs it asked for that have ended, in one transaction: their records returned
     /// (their logs are the caller's to remove). Where a job of its is queued or running as
@@ -2350,6 +2477,9 @@ impl Db {
     /// [`Self::prune_agent_and_ended_jobs`]).
     pub fn insert_agents_job(&self, job: &JobRecord, handle: &str) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap();
+        if self.account_holds.get().is_some() && handoff::blocked(&c, &read_agent(&c, &job.tree_id, handle)?)? {
+            return Ok(false);
+        }
         let n = c.execute(
             "INSERT INTO jobs(job_id, tree_id, record_json, updated_at)
              SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM agents WHERE tree_id = ?2 AND handle = ?5)",
@@ -2907,6 +3037,7 @@ pub struct EntryOf {
     pub kept_only: bool,
     /// The daemon asked for a safe point. A caller's own --message stays an ordinary message.
     pub drain_notice: bool,
+    pub account_notice: Option<String>,
     /// A person's files sent with it.
     pub files: Vec<olo_armada_proto::EntryFile>,
     /// A person's message: the daemon's line of what was selected where they sent it from
@@ -2975,6 +3106,7 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
         InboxKind::JobAsking => "job_asking",
         InboxKind::PressUnanswered => "press_unanswered",
         InboxKind::AgentScreenStalled => "agent_screen_stalled",
+        InboxKind::AgentQuestion => "agent_question",
         InboxKind::Elevation => "elevation",
     }
 }
@@ -3309,6 +3441,22 @@ fn init_tables(c: &Connection) -> Result<(), rusqlite::Error> {
             manifest_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS integrations (
+            project TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            details TEXT NOT NULL,
+            PRIMARY KEY(project,kind,name)
+        );
+        CREATE TABLE IF NOT EXISTS port_forwards (
+            id TEXT PRIMARY KEY,
+            tree_id TEXT NOT NULL REFERENCES trees(tree_id) ON DELETE CASCADE,
+            person TEXT NOT NULL,
+            creator TEXT NOT NULL,
+            port INTEGER NOT NULL,
+            revision INTEGER NOT NULL,
+            UNIQUE(tree_id, person, port)
+        );
         CREATE TABLE IF NOT EXISTS agents (
             tree_id TEXT NOT NULL,
             handle TEXT NOT NULL,
@@ -3524,7 +3672,7 @@ fn inbox_row(r: &rusqlite::Row<'_>, unreadable: impl FnOnce() -> MessageEnvelope
     })
 }
 
-fn unknown_sender() -> MessageEnvelope {
+pub(crate) fn unknown_sender() -> MessageEnvelope {
     MessageEnvelope::Relayed { original_person: "unknown".into(), via_agent: "unknown".into(), via_session_id: String::new() }
 }
 

@@ -36,6 +36,8 @@ use crate::{
 #[allow(clippy::large_enum_variant)]
 pub enum KeyboardFocusTarget {
     Window(Window),
+    /// The frame owns the keyboard. Its client has no keyboard or clipboard focus.
+    Bundle(WindowElement),
     LayerSurface(LayerSurface),
     Popup(PopupKind),
     /// A bare surface: the lock screen's.
@@ -47,6 +49,7 @@ impl IsAlive for KeyboardFocusTarget {
     fn alive(&self) -> bool {
         match self {
             KeyboardFocusTarget::Window(w) => w.alive(),
+            KeyboardFocusTarget::Bundle(w) => w.alive(),
             KeyboardFocusTarget::LayerSurface(l) => l.alive(),
             KeyboardFocusTarget::Popup(p) => p.alive(),
             KeyboardFocusTarget::Surface(s) => s.is_alive(),
@@ -79,15 +82,16 @@ impl From<PointerFocusTarget> for WlSurface {
 }
 
 impl KeyboardFocusTarget {
-    fn inner_keyboard_target<BackendData: Backend>(&self) -> &dyn KeyboardTarget<AnvilState<BackendData>> {
-        match self {
+    fn inner_keyboard_target<BackendData: Backend>(&self) -> Option<&dyn KeyboardTarget<AnvilState<BackendData>>> {
+        Some(match self {
+            Self::Bundle(_) => return None,
             Self::Window(w) => match w.underlying_surface() {
                 WindowSurface::Wayland(w) => w.wl_surface(),
             },
             Self::LayerSurface(l) => l.wl_surface(),
             Self::Popup(p) => p.wl_surface(),
             Self::Surface(s) => s,
-        }
+        })
     }
 }
 
@@ -217,21 +221,29 @@ impl<BackendData: Backend> KeyboardTarget<AnvilState<BackendData>> for KeyboardF
     // app_server aborted with it (Deskbar's crash took the session's
     // screen black, Ben, 2026-11-09).
     fn enter(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, keys: Vec<KeysymHandle<'_>>, serial: Serial) {
-        if self.alive() {
-            self.inner_keyboard_target().enter(seat, data, keys, serial)
+        if self.alive()
+            && let Some(target) = self.inner_keyboard_target()
+        {
+            target.enter(seat, data, keys, serial)
         }
     }
     fn leave(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, serial: Serial) {
         data.screen_fill_cancel();
-        if self.alive() {
-            self.inner_keyboard_target().leave(seat, data, serial)
+        if self.alive()
+            && let Some(target) = self.inner_keyboard_target()
+        {
+            target.leave(seat, data, serial)
         }
     }
     fn key(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, key: KeysymHandle<'_>, state: KeyState, serial: Serial, time: InputTime) {
-        self.inner_keyboard_target().key(seat, data, key, state, serial, time)
+        if let Some(target) = self.inner_keyboard_target() {
+            target.key(seat, data, key, state, serial, time)
+        }
     }
     fn modifiers(&self, seat: &Seat<AnvilState<BackendData>>, data: &mut AnvilState<BackendData>, modifiers: ModifiersState, serial: Serial) {
-        self.inner_keyboard_target().modifiers(seat, data, modifiers, serial)
+        if let Some(target) = self.inner_keyboard_target() {
+            target.modifiers(seat, data, modifiers, serial)
+        }
     }
 }
 
@@ -362,6 +374,7 @@ impl WaylandFocus for KeyboardFocusTarget {
     fn wl_surface(&self) -> Option<Cow<'_, WlSurface>> {
         match self {
             KeyboardFocusTarget::Window(w) => w.wl_surface(),
+            KeyboardFocusTarget::Bundle(_) => None,
             KeyboardFocusTarget::LayerSurface(l) => Some(Cow::Borrowed(l.wl_surface())),
             KeyboardFocusTarget::Popup(p) => Some(Cow::Borrowed(p.wl_surface())),
             KeyboardFocusTarget::Surface(s) => Some(Cow::Borrowed(s)),
@@ -461,7 +474,7 @@ impl From<PopupKind> for PointerFocusTarget {
 impl From<WindowElement> for KeyboardFocusTarget {
     #[inline]
     fn from(w: WindowElement) -> Self {
-        KeyboardFocusTarget::Window(w.0.clone())
+        if w.frame_keyboard() { Self::Bundle(w) } else { Self::Window(w.0.clone()) }
     }
 }
 
@@ -483,6 +496,7 @@ impl From<KeyboardFocusTarget> for PointerFocusTarget {
     #[inline]
     fn from(value: KeyboardFocusTarget) -> Self {
         match value {
+            KeyboardFocusTarget::Bundle(w) => PointerFocusTarget::SSD(SSD(w)),
             KeyboardFocusTarget::Window(w) => match w.underlying_surface() {
                 WindowSurface::Wayland(w) => PointerFocusTarget::from(w.wl_surface()),
             },

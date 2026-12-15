@@ -349,7 +349,7 @@ pub fn person_workspaces() -> Result<Vec<(String, u32, String)>, String> {
         Reply::Outputs { outputs } => outputs,
         _ => Vec::new(),
     };
-    let mut displays: Vec<&olo_protocol::OutputInfo> = outputs.iter().filter(|o| o.mirror_of.is_none()).collect();
+    let mut displays: Vec<&olo_protocol::OutputInfo> = outputs.iter().filter(|o| o.in_desktop()).collect();
     displays.sort_by_key(|o| o.position);
     let mut out = Vec::new();
     for d in displays {
@@ -437,26 +437,12 @@ mod tests {
 
     #[test]
     fn final_pass_b5_send_home_bounded_on_stalled_compositor() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from(format!("/var/tmp/olo-moving-b5-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-moving-b5-", 107 - "/stalled-comp.sock".len());
+        let dir = folder.path();
         let sock = dir.join("stalled-comp.sock");
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let srv = std::thread::spawn(move || {
-            let (_conn, _) = listener.accept().unwrap();
-            let _ = done_rx.recv_timeout(Duration::from_secs(5));
-        });
         let scr =
             Screen { name: "qa".into(), wayland_display: "wayland-stalled".into(), olo_socket: sock, pid: 0, width: 800, height: 600, scale: 1.0, sound: false, started: 1000, bus: None, a11y: None };
-        let t0 = Instant::now();
-        send_home(&scr);
-        let elapsed = t0.elapsed();
-        assert!(elapsed < Duration::from_secs(2), "send_home hung past its bounded wait: {elapsed:?}");
-        let _ = done_tx.send(());
-        srv.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::test_wait::silent(listener, Request::ListWindows, move || send_home(&scr));
     }
 }

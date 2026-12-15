@@ -164,20 +164,17 @@ mod tests {
     use std::process::{Command, Stdio};
 
     /// A scratch home on disk (/tmp is memory here), removed with it.
-    struct Home(std::path::PathBuf);
+    struct Home(tempfile::TempDir);
 
     impl Home {
         fn new(name: &str) -> Home {
-            let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-helper-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Home(dir)
+            Home(crate::test_dir::new(&format!("helper-{name}-")))
         }
 
         /// A command run as the host would run it, with `input` on its
         /// input: its status and what it wrote.
         fn run(&self, command: &str, input: &[u8]) -> (i32, String) {
-            let mut child = Command::new("sh").arg("-c").arg(command).env("HOME", &self.0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let mut child = Command::new("sh").arg("-c").arg(command).env("HOME", self.0.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
             let mut stdin = child.stdin.take().unwrap();
             let _ = stdin.write_all(input);
             drop(stdin);
@@ -186,15 +183,9 @@ mod tests {
         }
 
         fn files(&self) -> Vec<String> {
-            let mut names: Vec<String> = std::fs::read_dir(self.0.join(DIR)).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+            let mut names: Vec<String> = std::fs::read_dir(self.0.path().join(DIR)).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
             names.sort();
             names
-        }
-    }
-
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -214,7 +205,7 @@ mod tests {
         assert_eq!(home.run(&takes("0a1b", RUNS.len()), RUNS), (0, "installed".to_owned()));
         assert_eq!(home.files(), [format!("olo-rex-link-0a1b-{m}")]);
         use std::os::unix::fs::PermissionsExt;
-        let there = home.0.join(DIR);
+        let there = home.0.path().join(DIR);
         assert_eq!(std::fs::metadata(&there).unwrap().permissions().mode() & 0o777, 0o700, "the folder is the account's alone");
         let file = there.join(format!("olo-rex-link-0a1b-{m}"));
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755);
@@ -250,7 +241,7 @@ mod tests {
         assert_eq!(home.run(&takes("old1", RUNS.len()), RUNS).1, "installed");
         assert_eq!(home.run(&takes("new1", RUNS.len()), RUNS).1, "installed");
         // (The first, made forty days old.)
-        let old = std::fs::File::options().write(true).open(home.0.join(DIR).join(format!("olo-rex-link-old1-{m}"))).unwrap();
+        let old = std::fs::File::options().write(true).open(home.0.path().join(DIR).join(format!("olo-rex-link-old1-{m}"))).unwrap();
         old.set_modified(std::time::SystemTime::now() - Duration::from_secs(40 * 86400)).unwrap();
         assert_eq!(home.run(&takes("new2", RUNS.len()), RUNS).1, "installed");
         assert_eq!(home.files(), [format!("olo-rex-link-new1-{m}"), format!("olo-rex-link-new2-{m}")]);

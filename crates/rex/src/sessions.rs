@@ -825,13 +825,6 @@ impl Write for Chunks {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let d = PathBuf::from(format!("/var/tmp/olo-rex-sessions-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     fn write(home: &Path, path: &str, text: &str, days_ago: u64) {
         let full = home.join(path);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
@@ -853,7 +846,8 @@ mod tests {
     /// another project's too; nothing else of Claude Code's.
     #[test]
     fn sessions_used_within_the_window_are_gathered() {
-        let home = scratch("gather");
+        let scratch = crate::test_dir::new("gather-");
+        let home = scratch.path().to_owned();
         let h = home.to_string_lossy().into_owned();
         let p = format!(".claude/projects/{}-src-app", project_name(&h));
         write(&home, &format!("{p}/aaaa.jsonl"), "{\"cwd\":\"x\"}\n", 0);
@@ -867,15 +861,12 @@ mod tests {
         let week = gather(&home, Window::Week, now);
         let paths: Vec<&str> = week.parts.iter().map(|p| p.path.strip_prefix(".claude/projects/").unwrap()).collect();
         let app = p.strip_prefix(".claude/projects/").unwrap();
-        assert_eq!(
-            paths,
-            ["-other/cccc.jsonl".to_owned(), format!("{app}/aaaa.jsonl"), format!("{app}/aaaa/subagents/agent-1.jsonl"), format!("{app}/aaaa/tool-results/t1.txt")],
-            "a session's folder goes with it whatever its own times; not one used ten days ago, nor what isn't a session"
-        );
+        let mut expected = ["-other/cccc.jsonl".to_owned(), format!("{app}/aaaa.jsonl"), format!("{app}/aaaa/subagents/agent-1.jsonl"), format!("{app}/aaaa/tool-results/t1.txt")];
+        expected.sort();
+        assert_eq!(paths, expected, "a session includes its folder regardless of age. Older sessions and unrelated files stay behind.");
         assert_eq!(week.sessions(), 2);
         assert_eq!(gather(&home, Window::Day, now).sessions(), 1);
         assert_eq!(gather(&home, Window::All, now).sessions(), 3);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Said as the host's: a project's folder, and the paths in what a
@@ -915,7 +906,8 @@ mod tests {
     /// its logs.
     #[test]
     fn codex_and_antigravity_sessions_are_gathered() {
-        let home = scratch("agents");
+        let scratch = crate::test_dir::new("agents-");
+        let home = scratch.path().to_owned();
         let id = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b";
         write(&home, &format!(".codex/sessions/2026/11/20/rollout-2026-11-20T10-00-00-{id}.jsonl"), "{}\n", 2);
         write(&home, ".codex/sessions/2026/10/01/rollout-2026-10-01T10-00-00-019a0000-0000-7000-8000-000000000000.jsonl", "{}\n", 40);
@@ -941,14 +933,14 @@ mod tests {
         let db = &week.parts[1];
         assert!(db.snapshot && !db.rewrite && db.transcript);
         assert!(week.parts[3].rewrite, "a plan, in text");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A database in use, its latest in its write-ahead log: its
     /// snapshot holds all of it, whole.
     #[test]
     fn a_database_in_use_is_copied_whole() {
-        let home = scratch("snapshot");
+        let scratch = crate::test_dir::new("snapshot-");
+        let home = scratch.path().to_owned();
         let db = home.join("c.db");
         let writer = rusqlite::Connection::open(&db).unwrap();
         writer.pragma_update(None, "journal_mode", "WAL").unwrap();
@@ -962,7 +954,6 @@ mod tests {
         assert_eq!(read.query_row("SELECT count(*) FROM steps", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         assert!(!home.join("scratch").read_dir().unwrap().any(|_| true), "nothing left behind");
         drop(writer);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Snapshots made at once in one scratch folder (copies to two hosts)
@@ -971,7 +962,8 @@ mod tests {
     #[test]
     fn snapshots_made_at_once_are_each_their_own() {
         use std::sync::atomic::AtomicUsize;
-        let home = scratch("at-once");
+        let scratch = crate::test_dir::new("at-once-");
+        let home = scratch.path().to_owned();
         let into = home.join("scratch");
         // A database named `name` holding `rows` rows of 8 KiB (made with
         // no journal and no sync: the disk's waits aren't what is tested).
@@ -1041,15 +1033,16 @@ mod tests {
         assert!(wrong.is_empty(), "{} of A's 3, B's {b_rounds} and C's {c_rounds} snapshots weren't their own:\n{}", wrong.len(), wrong.join("\n"));
         let left: Vec<_> = into.read_dir().unwrap().map(|e| e.unwrap().file_name()).collect();
         assert!(left.is_empty(), "nothing left in the scratch folder: {left:?}");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// On the host: the archive in its place, and the names of Codex's
     /// sessions copied put beside the host's own, none twice.
     #[test]
     fn codexs_names_are_put_beside_the_hosts() {
-        let here = scratch("put-here");
-        let there = scratch("put-there");
+        let scratch = crate::test_dir::new("put-here-");
+        let here = scratch.path().to_owned();
+        let scratch = crate::test_dir::new("put-there-");
+        let there = scratch.path().to_owned();
         let (a, b) = ("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b", "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5c");
         write(&here, &format!(".codex/sessions/2026/11/20/rollout-x-{a}.jsonl"), "{}\n", 1);
         write(&here, &format!(".codex/sessions/2026/11/20/rollout-y-{b}.jsonl"), "{}\n", 1);
@@ -1080,15 +1073,14 @@ mod tests {
         assert_eq!((asked[0]["method"].as_str(), asked[1]["method"].as_str()), (Some("initialize"), Some("initialized")));
         assert_eq!((asked[2]["id"].as_u64(), asked[2]["params"]["threadId"].as_str()), (Some(10), Some(a)));
         assert_eq!(asked.len(), 4);
-        let _ = std::fs::remove_dir_all(&here);
-        let _ = std::fs::remove_dir_all(&there);
     }
 
     /// A large file is counted as it goes, not once it is in: what was
     /// said of it is told in many steps, and they add up to it.
     #[test]
     fn a_large_file_is_counted_as_it_goes() {
-        let home = scratch("counted");
+        let scratch = crate::test_dir::new("counted-");
+        let home = scratch.path().to_owned();
         let h = home.to_string_lossy().into_owned();
         let big: String = (0..40_000).map(|i| format!("{{\"n\":{i}}}\n")).collect();
         write(&home, ".claude/projects/-x/big.jsonl", &big, 0);
@@ -1108,7 +1100,6 @@ mod tests {
         .unwrap();
         assert!(steps > 10, "{steps} steps");
         assert_eq!(total, big.len() as u64);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The look as the host runs it (`sh -c`, the paths on its input):
@@ -1116,7 +1107,8 @@ mod tests {
     /// path.
     #[test]
     fn the_look_says_each_files_size_and_time() {
-        let home = scratch("look");
+        let scratch = crate::test_dir::new("look-");
+        let home = scratch.path().to_owned();
         write(&home, "a b/it's.jsonl", "12345", 1);
         let paths = vec!["a b/it's.jsonl".to_owned(), "missing.jsonl".to_owned(), "$(touch x)".to_owned()];
         let mut sh = std::process::Command::new("sh").arg("-c").arg(LOOK).env("HOME", &home).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
@@ -1125,14 +1117,14 @@ mod tests {
         let time = std::fs::metadata(home.join("a b/it's.jsonl")).unwrap().modified().map(seconds).unwrap();
         assert_eq!(out, format!("5 {time}\n-\n-\n"));
         assert!(!home.join("x").exists(), "a path is never run");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The archive: each file at its place there, its time with it, the
     /// home said as the host's; a transcript up to its last whole line.
     #[test]
     fn the_archive_has_each_file_as_the_host_has_it() {
-        let home = scratch("archive");
+        let scratch = crate::test_dir::new("archive-");
+        let home = scratch.path().to_owned();
         let h = home.to_string_lossy().into_owned();
         let p = format!(".claude/projects/{}-src-app", project_name(&h));
         write(&home, &format!("{p}/aaaa.jsonl"), &format!("{{\"cwd\":\"{h}/src/app\"}}\n{{\"half\":"), 1);
@@ -1156,7 +1148,6 @@ mod tests {
         assert_eq!(sent, (format!("{{\"cwd\":\"{h}/src/app\"}}\n").len() + 3) as u64);
         // Stopped: an error, nothing more made.
         assert!(stream(&gathered.parts, &h, "/home/far", &mut Vec::new(), &mut |_| {}, &AtomicBool::new(true)).is_err());
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The engine's source of a copy: each part at its place there, its
@@ -1166,7 +1157,8 @@ mod tests {
     #[test]
     fn a_copy_for_the_engine_is_made_as_the_archive_was() {
         use olo_rex_sync::wire::Source;
-        let home = scratch("copied-home");
+        let scratch = crate::test_dir::new("copied-home-");
+        let home = scratch.path().to_owned();
         let here = home.to_string_lossy().into_owned();
         let line = format!("{{\"cwd\":\"{here}/src/app\"}}\n");
         write(&home, ".claude/projects/p/one.jsonl", &format!("{line}{line}partial"), 0);
@@ -1197,6 +1189,5 @@ mod tests {
         let index = again.index().unwrap();
         assert_eq!(again.made(), 1, "only what changed is read");
         assert!(index.entries.contains_key(&other));
-        std::fs::remove_dir_all(home).unwrap();
     }
 }

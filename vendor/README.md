@@ -213,6 +213,52 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   keeps its folder for what it runs, not as its own process's, so
   `/proc/PID/cwd` said where it started). Drop it if upstream takes
   hooks like these (and changes its own folder on `cd`).
+- **xkbcommon 0.8.0** (MIT), the keyboard library's bindings
+  (olo-interface, app_server): the crate links libxkbcommon, so every
+  kit program needed it installed before `main` ran. Olo's Installer
+  stopped there on a minimal Arch with exit status 127 ("libxkbcommon.so.0:
+  cannot open shared object file"), even for `--check` and `--console`,
+  before it could install the package. The patch (`src/lib.rs`'s `dl!`,
+  used by `src/xkb/ffi.rs`) gives each function a body that calls
+  through a table of the library's symbols, opened with `dlopen` the
+  first time one is called. The lookup is the crate's own: the
+  handle kept open for good, each name a C string, each symbol taken as
+  its function's type. Where the library or a function of it is
+  missing, the table isn't made and nothing panics: `xkbcommon::loaded()`
+  says why (the kit logs it at the first keymap and goes on without
+  one), and each function gives what the C function gives when it fails. The two variadic functions
+  (`xkb_state_mod_names_are_active`, `xkb_state_mod_index_are_active`)
+  are left out, since a stable Rust function can't forward varargs and
+  no wrapper or Olo code calls them. The X11 module, its example and its
+  dev-dependencies are left out too.
+- **pulseaudio 0.3.2** (MIT). The recorder and player in
+  `crates/system/src/recording.rs` use its client. Dropping the last
+  handle left an idle client's thread and socket open until the server
+  sent something. The thread then reported a normal close as an error.
+  The fix proposed in colinmarc/pulseaudio-rs#21 wakes the thread after
+  the last command sender drops and lets it exit quietly. Losing the
+  server still counts as an error.
+  Our `pulseaudio::olo_idle` trace tells the test in
+  `crates/fakesound/tests/closing.rs` when it can drop the client
+  without a pending request waking the thread. The test checks both
+  ends of a socket pair. A record stream's sink also hears when the
+  server moves the stream to another source (`RecordSink::moved`) or
+  ends it (`RecordSink::killed`), in order with its data; upstream
+  logged both and dropped them. It hears when the connection ends under
+  an open stream too (`RecordSink::disconnected`, from the reactor's
+  thread as it stops with an error); upstream said nothing to the
+  stream. A fixed input also stops on an unreadable command
+  (`RecordSink::uncertain`), since it could have changed the source.
+  `RecordStream::source_name` gives the
+  source the server's reply says it opened. Camera keeps a video's
+  microphone fixed with them (`olo_system::recording::Capture::
+  start_fixed`), tested in `crates/fakesound/tests/fixed_source.rs`.
+  All changes in `src/client/reactor.rs`, `record_sink.rs` and
+  `record_stream.rs` are marked “Olo:”. We left out the examples, their
+  audio sample, the dev-dependencies, the crate's lockfile and original
+  manifest, `.cargo_vcs_info.json`, `.gitignore`, the workflow and
+  editor settings. Drop this copy once a release includes these
+  changes.
 - **nvenc-sys/** (MIT): NVIDIA's NVENC API (nvEncodeAPI.h, Video Codec
   SDK 12) as declarations only: nvidia-video-codec-sdk 0.4.0's bindgen
   output (types, the function table, GUIDs, structure versions) with
@@ -305,7 +351,17 @@ and carries its licence:
 - **blade-graphics 0.7.1** (MIT; Dzmitry Malyshau and the Blade
   contributors, https://github.com/kvark/blade): the GPU layer the
   Interface Kit draws with (Vulkan here). It replaces the crates.io
-  release for the whole workspace (`[patch.crates-io]`).
+  release for the whole workspace (`[patch.crates-io]`). A fullscreen
+  switch can invalidate a Vulkan swapchain without changing the window
+  size. The local patch reports acquire and present outcomes separately,
+  retires the old chain even if replacement fails, and locks the queue
+  during the idle wait. Metal and GLES report no Vulkan swapchain
+  status and fall back to sRGB for HDR10 requests.
+  The Interface Kit retries a missed repaint and
+  waits for new damage after a successful suboptimal frame. Check with
+  `jato test -p olo-interface --lib recovery::tests` and a fullscreen
+  transition with a static window. Drop this patch when upstream reports
+  those outcomes and handles failed replacement and teardown safely.
 - **blade-util 0.3.0** (MIT, same authors): its buffer belt (per-frame
   GPU buffers): chunks are made a power of two in size, so a frame that
   grows reuses them rather than making a new one every frame (none is

@@ -245,6 +245,10 @@ pub struct StartedWith {
     /// can override the request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_update_check_disabled: bool,
+    /// Armada could verify the picker keys when this run started. A
+    /// later daemon cannot infer that from the files it sees after exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_default_keys: Option<bool>,
     /// Claude Code's limit for its `PermissionRequest` hook, in seconds: 0 where it was
     /// given none, or by a daemon from before (which gave 5). Auto Approve holds the hook's
     /// answer only where this outlasts the hold.

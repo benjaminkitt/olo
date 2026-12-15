@@ -173,6 +173,25 @@ struct Manifest {
     /// through, whatever each is set to, until it's turned on again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     off: bool,
+    /// A missing ownership record is a fault after the first change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    accounts_required: bool,
+}
+
+pub(crate) fn accounts_required() -> Result<bool, Unread> {
+    manifest_as_it_is(&Paths::from_env()).map(|m| m.accounts_required)
+}
+
+pub(crate) fn require_accounts(required: bool) -> Result<(), String> {
+    let paths = Paths::from_env();
+    let _lock = lock_clients_in(&paths)?;
+    let mut m = manifest_as_it_is(&paths).map_err(|e| e.to_string())?;
+    if m.accounts_required != required {
+        m.accounts_required = required;
+        write_manifest_in(&paths, &m)?;
+        std::fs::File::open(&paths.olo_config).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn key(provider: Provider) -> &'static str {
@@ -466,6 +485,57 @@ fn pointed_in(paths: &Paths, provider: Provider, port: u16) -> bool {
     through_proxy_in(paths, provider, port) && our_certificate_in(paths, provider)
 }
 
+/// Repair a hosted client's proxy settings at startup. Someone may have
+/// paused it while the host was waiting for the certificate.
+pub fn point_on_start(provider: Provider, port: u16) -> Result<(), String> {
+    let _work = crate::ownership::admit(provider)?;
+    let paths = Paths::from_env();
+    let _lock = lock_clients_in(&paths)?;
+    if !provider.is_served() || pointed_in(&paths, provider, port) {
+        return Ok(());
+    }
+    let mut manifest = manifest_as_it_is(&paths).map_err(|u| u.to_string())?;
+    if manifest.paused.contains(key(provider)) {
+        return repair_paused_in(&paths, provider, &manifest, port);
+    }
+    point_in(&paths, provider, &mut manifest, port)?;
+    write_manifest_in(&paths, &manifest)
+}
+
+// The client connects to the proxy and checks its certificate before
+// the proxy can pass a paused request through. Repair only the pair we
+// installed. Leave the pause and the saved values for put-back alone.
+fn repair_paused_in(paths: &Paths, provider: Provider, manifest: &Manifest, port: u16) -> Result<(), String> {
+    let ours = |v: &str| pools_own("HTTPS_PROXY", v);
+    match provider {
+        Provider::Claude if manifest.claude.is_some() => {
+            let (path, mut settings) = claude_settings_in(paths)?;
+            let env = &mut settings["env"];
+            if env["HTTPS_PROXY"].as_str().is_some_and(ours) && env["NODE_EXTRA_CA_CERTS"].as_str().is_some_and(|v| v.ends_with("/olo/pool-ca.pem")) {
+                env["HTTPS_PROXY"] = json!(crate::intercept::url(port));
+                env["NODE_EXTRA_CA_CERTS"] = json!(paths.cert_path().display().to_string());
+                write_claude(&path, settings)?;
+            }
+        }
+        Provider::Codex if manifest.codex.is_some() => {
+            let path = paths.codex_dir.join(".env");
+            let env = read_dotenv(&path);
+            // A second definition may override ours. Leave both alone.
+            let single = |key: &str| {
+                let mut values = env.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str());
+                let value = values.next()?;
+                values.next().is_none().then_some(value)
+            };
+            if single("HTTPS_PROXY").is_some_and(ours) && single("SSL_CERT_FILE").is_some_and(|v| v.ends_with("/olo/pool-ca-bundle.pem")) {
+                let changes = [("HTTPS_PROXY".into(), Some(crate::intercept::url(port))), ("SSL_CERT_FILE".into(), Some(paths.bundle_path().display().to_string()))];
+                edit_dotenv(&paths.codex_dir, &path, &changes)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn expected_agy_source_line(paths: &Paths) -> String {
     let sh_q = sh_single_quote(&paths.agy_sh_path().display().to_string());
     format!("[ -r {sh_q} ] && . {sh_q}")
@@ -546,6 +616,7 @@ pub fn set(provider: Provider, on: bool, port: u16) -> Result<(), String> {
 }
 
 fn set_in(paths: &Paths, provider: Provider, on: bool, port: u16) -> Result<(), String> {
+    let _work = crate::ownership::admit(provider)?;
     let _lock = lock_clients_in(paths)?;
     set_locked_in(paths, provider, on, port)
 }
@@ -574,10 +645,16 @@ fn set_locked_in(paths: &Paths, provider: Provider, on: bool, port: u16) -> Resu
 /// Put `provider`'s client back as it was before the pool (its settings
 /// off the proxy): it reaches its host itself, once restarted.
 pub fn put_back(provider: Provider) -> Result<(), String> {
+    // Keep the location of a broken settings record in put-back’s reply.
+    let _work = crate::ownership::admit(provider).map_err(|why| record().map_or(why, |fault| fault.to_string()))?;
+    detach(provider)
+}
+
+pub(crate) fn detach(provider: Provider) -> Result<(), String> {
     // (Antigravity's own setup is what a retirement puts back: the same,
     // and said in the line it returns.)
     if !provider.is_served() {
-        retire_agy()?;
+        retire_agy_in(&Paths::from_env())?;
         return Ok(());
     }
     put_back_in(&Paths::from_env(), provider)
@@ -1152,6 +1229,7 @@ pub struct Retired {
 /// Codex's own entries being as they were). An unreadable manifest is
 /// never rewritten: nothing is done until it can be read.
 pub fn retire_agy() -> Result<Retired, String> {
+    let _work = crate::ownership::admit(Provider::Antigravity)?;
     retire_agy_in(&Paths::from_env())
 }
 
@@ -1691,6 +1769,7 @@ mod tests {
                 agy: None,
                 paused: Default::default(),
                 off: false,
+                accounts_required: false,
             },
         )
         .unwrap();

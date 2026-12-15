@@ -67,9 +67,11 @@ pub enum Panel {
     // The apps' panes ([`Panel::APPS`]), with Rex and Terminal above:
     // each made of sections.
     Calendar,
+    Camera,
     Chrome,
     Doctor,
     Mail,
+    Updates,
     Passwords,
     Pool,
     Screens,
@@ -106,19 +108,23 @@ pub enum Page {
     Tracker,
     /// Google Chrome's: which Chrome Olo starts.
     Chrome,
+    /// Whether OS Updates checks in the background.
+    Updates,
+    /// Camera's: other programs' requests, and mirroring what it saves.
+    Camera,
     /// Integrations' tabs named, and no other (one alone: its page with
     /// no tab over it).
     Accounts(&'static [&'static str]),
     /// AI's boxes named, and no other.
     Ai(&'static [ai::Part]),
-    /// Security's Passwords tab, by itself.
+    /// Each Security tab owns its own Defaults and Revert.
+    Security(security::Tab),
+    /// The Passwords app's settings.
     Passwords,
 }
 
-/// The width of a pane's sidebar of sections: its longest name whole
-/// ("Coding Agents", "Erscheinungsbild") after its icon, as Activity
-/// Monitor's.
-pub const SIDEBAR: f32 = 176.0;
+/// Keep the usual column when every translated section name fits.
+const SIDEBAR_MIN: f32 = 176.0;
 
 impl Page {
     /// The panel whose state it keeps (`State::new`), and whose settings
@@ -130,9 +136,12 @@ impl Page {
             Page::Terminal(_) => Panel::Terminal,
             Page::Tracker => Panel::Tracker,
             Page::Chrome => Panel::Chrome,
+            Page::Updates => Panel::Updates,
+            Page::Camera => Panel::Camera,
             Page::Accounts(_) => Panel::Integrations,
             Page::Ai(_) => Panel::Ai,
-            Page::Passwords => Panel::Security,
+            Page::Security(_) => Panel::Security,
+            Page::Passwords => Panel::Passwords,
         }
     }
 
@@ -148,8 +157,11 @@ impl Page {
             // window is one width.)
             Page::Tracker => (Panel::DefaultApps.size().0, 222),
             Page::Chrome => (Panel::DefaultApps.size().0, 222),
+            Page::Updates => (360, 80),
+            Page::Camera => (440, 228),
             Page::Accounts(tabs) => integrations::page_size(tabs),
             Page::Ai(parts) => ai::page_size(parts),
+            Page::Security(_) => Panel::Security.size(),
             Page::Passwords => security::PASSWORDS,
         }
     }
@@ -177,6 +189,7 @@ impl Page {
     pub fn resettable(self) -> bool {
         match self {
             Page::Whole(panel) => panel.resettable(),
+            Page::Security(tab) => tab != security::Tab::Codes,
             Page::Accounts(_) => false,
             // (Its pages of what stands now set nothing.)
             Page::Rex(page) => page.is_settings(),
@@ -197,15 +210,10 @@ impl Page {
         self == Page::Rex(rex::Page::Hosts)
     }
 
-    /// Defaults or Revert pressed (`what`): this page's settings put
-    /// back to `from`'s, and what a change of them tells others told
-    /// (the language, to the programs Olo starts).
+    /// Defaults or Revert puts this page's settings back to `from`.
     pub fn reset_pressed(self, what: &'static str, from: &Settings) {
         let to_defaults = what == "Defaults";
         prefs().edit_as("", what, |s| self.reset(s, from, to_defaults));
-        if self == Page::Whole(Panel::Language) {
-            crate::language::tell_others(&from.language);
-        }
     }
 
     /// Put this page's part of `settings` back to `from` (the defaults,
@@ -220,9 +228,28 @@ impl Page {
             Page::Terminal(page) => terminal::reset(page, settings, from),
             Page::Tracker => settings.tracker = from.tracker.clone(),
             Page::Chrome => settings.chrome = from.chrome.clone(),
+            Page::Updates => settings.check_for_system_updates = from.check_for_system_updates,
+            // (Sent as values: one left out is kept as it is, for
+            // clients older than these settings; and only where it
+            // changes, so the page at its defaults offers no Defaults.)
+            Page::Camera => {
+                if settings.camera.confirms() != from.camera.confirms() {
+                    settings.camera.confirm_on_screen = Some(from.camera.confirms());
+                }
+                if settings.camera.saves_as_previewed() != from.camera.saves_as_previewed() {
+                    settings.camera.save_as_previewed = Some(from.camera.saves_as_previewed());
+                }
+            }
             Page::Accounts(_) => {}
             Page::Ai(parts) => ai::reset(parts, settings, from),
-            Page::Passwords => settings.security.passwords = from.security.passwords.clone(),
+            Page::Security(tab) => tab.reset(settings, from),
+            Page::Passwords => {
+                let p = &mut settings.security.passwords;
+                let saved = &from.security.passwords;
+                p.auto_sync = saved.auto_sync;
+                p.op_cli = saved.op_cli;
+                p.clear_seconds = saved.clear_seconds;
+            }
         }
     }
 }
@@ -266,10 +293,12 @@ impl Panel {
     pub const APPS: &[Panel] = &[
         Panel::Screens,
         Panel::Calendar,
+        Panel::Camera,
         Panel::Chrome,
         Panel::Mail,
         Panel::Doctor,
         Panel::Rex,
+        Panel::Updates,
         Panel::Passwords,
         Panel::StyledEdit,
         Panel::Telegram,
@@ -307,13 +336,15 @@ impl Panel {
         ];
         const TRACKER: &[Section] = &[section("Windows", "tracker", Page::Tracker), section("Default Apps", "default-apps", Whole(Panel::DefaultApps))];
         const CHROME: &[Section] = &[section("General", "google-chrome", Page::Chrome), section("Default Apps", "default-apps", Whole(Panel::DefaultApps))];
-        const MAIL: &[Section] = &[section("Accounts", "integrations", Accounts(&["Google", "Fastmail"])), section("Assistant", "ai", Ai(&[ai::Part::Mail]))];
+        const MAIL: &[Section] = &[section("Accounts", "integrations", Accounts(&["Google", "Fastmail", "IMAP"])), section("Assistant", "ai", Ai(&[ai::Part::Mail]))];
         const CALENDAR: &[Section] = &[section("Accounts", "integrations", Accounts(&["Google", "Fastmail", "CalDAV"])), section("Assistant", "ai", Ai(&[ai::Part::Calendar]))];
+        const CAMERA: &[Section] = &[section("General", "camera", Page::Camera)];
         const TELEGRAM: &[Section] = &[section("Account", "integrations", Accounts(&["Telegram"])), section("Notifications", "notifications", Whole(Panel::Notifications))];
         const WEATHER: &[Section] = &[section("Assistant", "ai", Ai(&[ai::Part::Weather]))];
         const VIEWER: &[Section] = &[section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("AirPlay", "airplay", Whole(Panel::AirPlay))];
         const STYLED_EDIT: &[Section] = &[section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("Appearance", "appearance", Whole(Panel::Appearance))];
         const DOCTOR: &[Section] = &[section("Performance", "performance", Whole(Panel::Performance)), section("Power", "power", Whole(Panel::Power))];
+        const UPDATES: &[Section] = &[section("General", "software-update", Page::Updates)];
         const PASSWORDS: &[Section] = &[section("Passwords", "passwords", Page::Passwords)];
         // (AI's boxes in two columns: the panel's own three, 1092 points
         // across, don't fit the smallest screen beside a sidebar.)
@@ -330,11 +361,13 @@ impl Panel {
             Panel::Chrome => CHROME,
             Panel::Mail => MAIL,
             Panel::Calendar => CALENDAR,
+            Panel::Camera => CAMERA,
             Panel::Telegram => TELEGRAM,
             Panel::Weather => WEATHER,
             Panel::Viewer => VIEWER,
             Panel::StyledEdit => STYLED_EDIT,
             Panel::Doctor => DOCTOR,
+            Panel::Updates => UPDATES,
             Panel::Passwords => PASSWORDS,
             Panel::Pool => POOL,
             Panel::Screens => SCREENS,
@@ -352,6 +385,16 @@ impl Panel {
     /// Whether its window has a sidebar: a pane of more than one section.
     pub fn has_sidebar(self) -> bool {
         self.sections().len() > 1
+    }
+
+    /// Measure the same rows the sidebar draws, whichever page is open.
+    fn sidebar(self) -> (Vec<Row>, f32) {
+        if !self.has_sidebar() {
+            return (Vec::new(), 0.0);
+        }
+        let rows: Vec<_> = self.sections().iter().map(|s| Row::new(s.icon, s.name)).collect();
+        let width = SIDEBAR_MIN.max(olo_kit::widgets::sidebar::width(&rows));
+        (rows, width)
     }
 
     /// Its section called `name` (as its sidebar says it, whatever its
@@ -379,7 +422,7 @@ impl Panel {
     pub fn design(self) -> (f32, f32) {
         let pages = || (0..self.sections().len().max(1)).map(|at| self.page(at).size());
         let (w, h) = (pages().map(|(w, _)| w).max().unwrap_or(0), pages().map(|(_, h)| h).max().unwrap_or(0));
-        (w as f32 + if self.has_sidebar() { SIDEBAR } else { 0.0 }, h as f32)
+        (w as f32 + self.sidebar().1, h as f32)
     }
 
     /// The narrowest its window can be laid out, if narrower than its
@@ -387,7 +430,7 @@ impl Panel {
     /// widest of their least.
     pub fn narrowest(self) -> Option<f32> {
         let least: Option<Vec<f32>> = (0..self.sections().len().max(1)).map(|at| self.page(at).least_width()).collect();
-        least?.into_iter().reduce(f32::max).map(|w| w + if self.has_sidebar() { SIDEBAR } else { 0.0 })
+        least?.into_iter().reduce(f32::max).map(|w| w + self.sidebar().1)
     }
 
     pub fn from_arg(s: &str) -> Option<Panel> {
@@ -430,6 +473,8 @@ impl Panel {
             "token-pool" | "tokens" => Some(Panel::Pool),
             "agent-screens" | "screen-viewer" => Some(Panel::Screens),
             "olo-doctor" => Some(Panel::Doctor),
+            "olo-updates" | "os-updates" => Some(Panel::Updates),
+            "olo-camera" => Some(Panel::Camera),
             "google-chrome" | "olo-chrome" => Some(Panel::Chrome),
             "service" | "daemons" | "processes" => Some(Panel::Services),
             "theme" | "icons" | "icon-theme" => Some(Panel::Themes),
@@ -472,9 +517,11 @@ impl Panel {
             Panel::Workspaces => "workspaces",
             Panel::About => "about",
             Panel::Calendar => "calendar",
+            Panel::Camera => "camera",
             Panel::Chrome => "chrome",
             Panel::Doctor => "doctor",
             Panel::Mail => "mail",
+            Panel::Updates => "updates",
             Panel::Passwords => "passwords",
             Panel::Pool => "pool",
             Panel::Screens => "screens",
@@ -521,9 +568,11 @@ impl Panel {
             // (An app's pane by the app's name, as its menus and Deskbar
             // say it: `olo_xdg::apps::OUR_APPS`.)
             Panel::Calendar => "Calendar",
+            Panel::Camera => "Camera",
             Panel::Chrome => "Google Chrome",
             Panel::Doctor => "Olo Doctor",
             Panel::Mail => "Mail",
+            Panel::Updates => "OS Updates",
             Panel::Passwords => "Passwords",
             Panel::Pool => "Token Pool",
             Panel::Screens => "Agent Screens",
@@ -584,9 +633,11 @@ impl Panel {
             Panel::About => "about",
             // (An app's pane has the app's icon.)
             Panel::Calendar => "calendar",
+            Panel::Camera => "camera",
             Panel::Chrome => "google-chrome",
             Panel::Doctor => "doctor",
             Panel::Mail => "mail",
+            Panel::Updates => "software-update",
             Panel::Passwords => "passwords",
             Panel::Pool => "token-pool",
             Panel::Screens => "agent-screens",
@@ -667,7 +718,7 @@ impl Panel {
             // Leave room for translated controls beside the mode descriptions.
             Panel::Power => (1040, 200),
             Panel::ScreenSaver => (500, 400),
-            // Passwords' settings, security keys beside them.
+            // Sign In and Screen Lock each have two columns.
             Panel::Security => (880, 440),
             // The list, as tall as a session's services want, and the
             // chosen one's words and buttons under it.
@@ -762,6 +813,7 @@ impl Panel {
                 saved.retain(|p| !from.keyboard.profiles.iter().any(|f| f.name == p.name));
                 let drag_windows = settings.keyboard.drag_windows;
                 settings.keyboard = from.keyboard.clone();
+                settings.keyboard.asus_display_key = Some(from.keyboard.asus_display_key());
                 settings.keyboard.profiles.extend(saved);
                 settings.keyboard.drag_windows = drag_windows;
             }
@@ -774,26 +826,33 @@ impl Panel {
                 settings.tiling.default_mode = from.tiling.default_mode;
                 settings.tiling.layout = from.tiling.layout;
                 settings.tiling.floating_apps = from.tiling.floating_apps.clone();
+                settings.tiling.new_window_place = Some(from.tiling.new_window_place());
             }
             Panel::Touchpad => {
                 settings.touchpad = from.touchpad.clone();
+                // Send the effective direction. An omitted choice tells
+                // app_server to keep the current one for an older client.
+                settings.touchpad.mouse_natural_scroll = Some(from.touchpad.mouse_natural());
+                settings.touchpad.workspace_swipe = Some(from.touchpad.workspace_fingers());
+                settings.touchpad.natural_swipe = Some(from.touchpad.natural_swiping());
                 settings.mouse_speed = from.mouse_speed;
+                settings.wheel_speed = from.wheel_speed;
                 settings.focus_follows_mouse = from.focus_follows_mouse;
                 settings.tip_delay_ms = from.tip_delay_ms;
             }
             Panel::Workspaces => settings.workspace_count = from.workspace_count,
             Panel::DateTime => settings.clock = from.clock.clone(),
-            // (Only the setting: `reset` is also how the panel asks, at
-            // every drawing, whether Defaults and Revert would change
-            // anything, and it told other programs the language each
-            // time, the default's then the opened one's, on two threads:
-            // looking at Language & Region could leave locale.conf saying
-            // English. Said where they're pressed: `reset_pressed`.)
             Panel::Language => settings.language = from.language.clone(),
             Panel::Deskbar => settings.deskbar = from.deskbar.clone(),
-            Panel::Power => settings.power = from.power.clone(),
-            Panel::ScreenSaver => settings.screen_saver = from.screen_saver.clone(),
-            Panel::Security => settings.security = from.security.clone(),
+            Panel::Power => {
+                let p = &mut settings.power;
+                *p = olo_protocol::PowerSettings { lock_on_display_off: p.lock_on_display_off, lock_when_away_seconds: p.lock_when_away_seconds, ..from.power.clone() };
+            }
+            Panel::ScreenSaver => {
+                let saver = &mut settings.screen_saver;
+                *saver = olo_protocol::ScreenSaverSettings { lock: saver.lock, lock_minutes: saver.lock_minutes, ..from.screen_saver.clone() };
+            }
+            Panel::Security => {} // Each tab resets its own controls.
             Panel::Services => {}
             Panel::Ai => settings.ai = from.ai.clone(),
             Panel::Themes => {
@@ -819,8 +878,10 @@ impl Panel {
             | Panel::Terminal
             | Panel::Tracker
             | Panel::Calendar
+            | Panel::Camera
             | Panel::Chrome
             | Panel::Doctor
+            | Panel::Updates
             | Panel::Mail
             | Panel::Passwords
             | Panel::Pool
@@ -904,7 +965,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     let page = v.page();
     let (settings, outputs, outputs_in, power, server) = {
         let p = prefs();
-        (p.settings.clone(), p.outputs.clone(), p.outputs_in, p.power.clone(), p.server.clone())
+        (p.settings.clone(), p.outputs.clone(), p.outputs_in, p.power.clone(), p.server.for_pane(cx.messenger()))
     };
     // (Not shown until what it shows from app_server is in, briefly: else
     // it opens waiting, or without its displays, and grows.)
@@ -919,10 +980,10 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     }
     // A pane's sections, down its left: the chosen one's page is what
     // the rest of the window shows.
+    let (rows, sidebar_width) = panel.sidebar();
     let side = panel.has_sidebar().then(|| {
-        let rows: Vec<Row> = panel.sections().iter().map(|s| Row::new(s.icon, s.name)).collect();
         let choose = cx.listener(|v: &mut PanelView, at: &usize, cx| v.show_section(*at, cx));
-        div().w(px(SIDEBAR)).h_full().flex_shrink_0().child(Sidebar::new("pane-sections", rows, v.section).on_choose(choose).build(cx))
+        div().w(px(sidebar_width)).h_full().flex_shrink_0().child(Sidebar::new("pane-sections", rows, v.section).sections().on_choose(choose).build(cx))
     });
     let framed = |content: Element| match side {
         Some(side) => div().size_full().flex().flex_row().child(side).child(content.flex_1().min_w_0()),
@@ -934,7 +995,12 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
         let p = theme::palette();
         return framed(root.items_center().justify_center().child(StringView::new("Waiting for app_server…").color(style::disabled_text(&p))));
     }
-    let s = settings.unwrap_or_default();
+    let mut s = settings.unwrap_or_default();
+    if page == Page::Whole(Panel::Keyboard) {
+        // Compare the same explicit values the footer sends, even when
+        // the settings file predates the display key.
+        s.keyboard.asus_display_key = Some(s.keyboard.asus_display_key());
+    }
     // Power edits are immediate. Per-setting undo is available from Edit.
     let resettable = page.resettable() && !matches!(&v.state, State::Power(_));
     if page.places_revert()
@@ -946,7 +1012,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     }
     let items = {
         let mut ui = Ui::new(cx, &s, &mut v.fields);
-        ui.beside(if panel.has_sidebar() { SIDEBAR } else { 0.0 });
+        ui.beside(sidebar_width);
         ui.resets(resettable);
         let power = power.as_ref();
         match (page, &mut v.state) {
@@ -954,9 +1020,12 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             (Page::Terminal(page), _) => terminal::ui(&mut ui, page),
             (Page::Tracker, _) => tracker::ui(&mut ui),
             (Page::Chrome, _) => crate::chrome::ui(&mut ui),
+            (Page::Camera, _) => crate::camera::ui(&mut ui),
+            (Page::Updates, _) => ui.check_wrapped("Check for system updates automatically", s.check_for_system_updates.unwrap_or(true), |s, on| s.check_for_system_updates = Some(on)),
             (Page::Accounts(tabs), State::Integrations(st)) => integrations::ui_of(&mut ui, st, tabs),
             (Page::Ai(parts), _) => ai::ui_of(&mut ui, parts),
-            (Page::Passwords, State::Security(st)) => security::passwords_ui(&mut ui, st),
+            (Page::Passwords, _) => security::passwords_ui(&mut ui),
+            (Page::Security(_), State::Security(st)) => security::ui(&mut ui, st, power.is_some_and(|p| p.policy.percent.is_some())),
             (Page::Whole(panel), state) => match (panel, state) {
                 (Panel::Appearance, _) => appearance::ui(&mut ui),
                 (Panel::Backgrounds, State::Backgrounds(st)) => workspaces::backgrounds_ui(&mut ui, st),
@@ -965,7 +1034,6 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
                 (Panel::Power, State::Power(st)) => power::ui(&mut ui, power, &server, st),
                 (Panel::ScreenSaver, State::ScreenSaver(st)) => screensaver::ui(&mut ui, &server, st, power.is_some_and(|p| p.policy.on_battery)),
                 (Panel::Sound, State::Sound(st)) => sound::ui(&mut ui, st),
-                (Panel::Security, State::Security(st)) => security::ui(&mut ui, st),
                 (Panel::Ai, _) => ai::ui(&mut ui),
                 (Panel::Language, _) => crate::language::ui(&mut ui),
                 (Panel::Themes, State::Themes(st)) => themes::ui(&mut ui, st),
@@ -1029,6 +1097,91 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mouse_defaults_and_revert_send_the_wheel_direction() {
+        let old: Settings = serde_json::from_str(r#"{"touchpad":{"natural_scroll":true}}"#).unwrap();
+        assert!(old.touchpad.mouse_natural());
+        let mut settings = old.clone();
+        let page = Page::Whole(Panel::Touchpad);
+        page.reset(&mut settings, &Settings::default(), true);
+        assert_eq!(settings.touchpad.mouse_natural_scroll, Some(false));
+
+        let off = settings.clone();
+        page.reset(&mut settings, &Settings::default(), true);
+        assert_eq!(settings, off);
+
+        page.reset(&mut settings, &old, false);
+        assert_eq!(settings.touchpad.mouse_natural_scroll, Some(true));
+        assert!(settings.touchpad.natural_scroll);
+    }
+
+    #[test]
+    fn mouse_defaults_and_revert_restore_wheel_speed() {
+        let defaults = Settings::default();
+        let mut opened = defaults.clone();
+        opened.wheel_speed = 1.75;
+        let mut settings = opened.clone();
+        let page = Page::Whole(Panel::Touchpad);
+        page.reset(&mut settings, &defaults, true);
+        assert_eq!(settings.wheel_speed, defaults.wheel_speed);
+        page.reset(&mut settings, &opened, false);
+        assert_eq!(settings.wheel_speed, 1.75);
+    }
+
+    #[test]
+    fn defaults_and_revert_leave_the_screen_lock_and_manager_choices_in_security() {
+        let mut settings = Settings::default();
+        settings.screen_saver.lock = true;
+        settings.screen_saver.lock_minutes = 30;
+        settings.power.lock_on_display_off = false;
+        settings.power.lock_when_away_seconds = 60;
+        settings.security.never_lock_by_itself = Some(true);
+        settings.security.passwords.ssh_agent = false;
+        settings.security.passwords.manager = olo_protocol::PasswordManager::OnePassword;
+        settings.security.passwords.unlock_with_screen = false;
+        settings.security.passwords.lock_minutes = 5;
+        let security = settings.clone();
+        for defaults in [true, false] {
+            settings.security.passwords.clear_seconds = 300;
+            settings.screen_saver.run_minutes = 30;
+            settings.power.wake_on_return = !security.power.wake_on_return;
+            for page in [Page::Whole(Panel::ScreenSaver), Page::Whole(Panel::Power), Page::Passwords] {
+                page.reset(&mut settings, &Settings::default(), defaults);
+            }
+            assert!(settings == security, "Reset changed settings on another page");
+        }
+        let lock = Page::Security(security::Tab::ScreenLock);
+        lock.reset(&mut settings, &Settings::default(), true);
+        assert!(settings.security.automatic_locking());
+        assert_eq!(settings.power.lock_when_away_seconds, 0);
+        lock.reset(&mut settings, &security, false);
+        assert!(settings == security, "Revert did not restore the lock policy and delays");
+        let manager = Page::Security(security::Tab::Manager);
+        manager.reset(&mut settings, &Settings::default(), true);
+        assert_eq!(settings.security.passwords.manager, olo_protocol::PasswordManager::Olo);
+        assert!(settings.security.passwords.unlock_with_screen);
+        manager.reset(&mut settings, &security, false);
+        assert!(settings == security, "Revert did not restore the manager's settings");
+    }
+
+    #[test]
+    fn keyboard_defaults_and_revert_send_the_display_key() {
+        let page = Page::Whole(Panel::Keyboard);
+        let mut opened = Settings::default();
+        opened.keyboard.asus_display_key = Some(true);
+        let mut settings = opened.clone();
+        let wire = |s: &Settings| serde_json::to_value(s).unwrap()["keyboard"]["asus_display_key"].clone();
+        page.reset(&mut settings, &Settings::default(), true);
+        assert_eq!(wire(&settings), false, "omitting the field leaves F7 on");
+        let off = settings.clone();
+        page.reset(&mut settings, &Settings::default(), true);
+        assert_eq!(settings, off);
+        page.reset(&mut settings, &opened, false);
+        assert_eq!(wire(&settings), true);
+        page.reset(&mut settings, &Settings::default(), false);
+        assert_eq!(wire(&settings), false);
+    }
+
+    #[test]
     fn windows_defaults_and_revert_send_the_drag_key() {
         use olo_protocol::DragKey;
 
@@ -1049,6 +1202,26 @@ mod tests {
         settings.keyboard.drag_windows = Some(DragKey::Alt);
         Page::Whole(Panel::Keyboard).reset(&mut settings, &before_upgrade, true);
         assert_eq!(settings.keyboard.drag_windows, Some(DragKey::Alt));
+    }
+
+    /// Camera's Defaults and Revert send its settings as values, as app_server
+    /// keeps a setting an older client leaves out: put back to None,
+    /// Confirm on Screen would stay on. At its defaults the page offers
+    /// no Defaults.
+    #[test]
+    fn camera_defaults_and_revert_send_their_values() {
+        let defaults = Settings::default();
+        let page = Page::Camera;
+        let mut settings = defaults.clone();
+        page.reset(&mut settings, &defaults, true);
+        assert_eq!(settings, defaults, "nothing to put back");
+
+        settings.camera.confirm_on_screen = Some(true);
+        let opened = settings.clone();
+        page.reset(&mut settings, &defaults, true);
+        assert_eq!(settings.camera.confirm_on_screen, Some(false));
+        page.reset(&mut settings, &opened, false);
+        assert_eq!(settings.camera.confirm_on_screen, Some(true));
     }
 
     /// Deskbar's menu and the command palette (`olo_xdg::apps`) list what
@@ -1080,11 +1253,13 @@ mod tests {
             ("tracker", Panel::Tracker),
             ("mail", Panel::Mail),
             ("calendar", Panel::Calendar),
+            ("camera", Panel::Camera),
             ("telegram", Panel::Telegram),
             ("weather", Panel::Weather),
             ("viewer", Panel::Viewer),
             ("styled-edit", Panel::StyledEdit),
             ("doctor", Panel::Doctor),
+            ("updates", Panel::Updates),
             ("passwords", Panel::Passwords),
             ("pool", Panel::Pool),
             ("screens", Panel::Screens),
@@ -1120,12 +1295,12 @@ mod tests {
         assert!(!Panel::Weather.has_sidebar());
         assert_eq!(Panel::Weather.design().0, Panel::Weather.page(0).size().0 as f32);
         assert!(Panel::Rex.has_sidebar());
-        assert_eq!(Panel::Rex.design(), (rex::SIZE.0 as f32 + SIDEBAR, rex::SIZE.1 as f32));
+        assert_eq!(Panel::Rex.design(), (rex::SIZE.0 as f32 + SIDEBAR_MIN, rex::SIZE.1 as f32));
         // A pane is one size, with room for the largest of its sections:
         // Mail's accounts are wider and taller than its assistant's box.
         let (accounts, assistant) = (Panel::Mail.page(0).size(), Panel::Mail.page(1).size());
         assert!(accounts.0 > assistant.0 && accounts.1 > assistant.1);
-        assert_eq!(Panel::Mail.design(), (accounts.0 as f32 + SIDEBAR, accounts.1 as f32));
+        assert_eq!(Panel::Mail.design(), (accounts.0 as f32 + SIDEBAR_MIN, accounts.1 as f32));
         // No panel or pane is wider than the smallest screen has room for
         // beside Deskbar, but one that can be laid out narrower: it would
         // scroll across there. (AI's three columns were 1100 points, six

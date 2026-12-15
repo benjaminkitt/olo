@@ -79,7 +79,7 @@ impl Rescue {
     /// If the one that had Rescue has gone, every surface is made again
     /// for what it is now.
     fn cover(&mut self) {
-        let names: Vec<String> = self.outputs.iter().filter(|o| o.mirror_of.is_none()).map(|o| o.name.clone()).collect();
+        let names: Vec<String> = self.outputs.iter().filter(|o| o.in_desktop()).map(|o| o.name.clone()).collect();
         self.windows.retain(|name, w| {
             let keep = names.contains(name) && w.is_open();
             if !keep {
@@ -515,7 +515,7 @@ fn main() {
         let proxy = olo_kit::proxy();
         let mut rescue = Rescue { session: term::Session::new(proxy.clone()), processes: Vec::new(), outputs: Vec::new(), here: None, windows: HashMap::new() };
         // (No windows until the displays are known: it stays up.)
-        olo_kit::stay_resident();
+        olo_kit::background_app();
         olo_kit::message_handler(app, move |message, _| {
             let message = match message.downcast::<term::Wake>() {
                 Ok(_) => {

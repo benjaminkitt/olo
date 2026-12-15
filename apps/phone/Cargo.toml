@@ -36,6 +36,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 zeroize = "1"
 
 [dev-dependencies]
+tempfile = "3"
 # The layout lint of the window (lint.rs).
 olo-kit = { workspace = true, features = ["lint"] }
 # The end-to-end test asks the stand-in backend what it was told.

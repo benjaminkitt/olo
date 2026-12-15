@@ -5389,28 +5389,8 @@ mod tests {
     use olo_screen_pane::ScreenSource;
     use std::{collections::VecDeque, sync::atomic::AtomicUsize};
 
-    /// Allocate a fresh, unpredictable, private `0700` directory under `/var/tmp`
-    /// without ever deleting a pre-existing predictable path (Finding 10).
-    fn scratch_dir(tag: &str) -> PathBuf {
-        static SEQ: AtomicUsize = AtomicUsize::new(1);
-        for _ in 0..64 {
-            let id = SEQ.fetch_add(1, Ordering::Relaxed);
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-            let dir = PathBuf::from(format!("/var/tmp/olo-rex-r3-{tag}-{}-{id}-{nanos}", std::process::id()));
-            let mut b = std::fs::DirBuilder::new();
-            b.mode(0o700);
-            if b.create(&dir).is_ok() {
-                return dir;
-            }
-        }
-        panic!("could not create private scratch dir for {tag}");
-    }
-
-    struct ScratchCleanup(PathBuf);
-    impl Drop for ScratchCleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn scratch_dir() -> tempfile::TempDir {
+        crate::test_dir::with_limit("screen-", 107 - "/created-by-server/rex-test.sock".len())
     }
 
     type StreamQueue = VecDeque<Result<BoxedScreenStream, String>>;
@@ -5652,8 +5632,8 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_cases_host_order_last_used_debounce_and_install_transition() {
-        let dir = scratch_dir("lifecycle");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         // Finding 37: pass a NON-EXISTENT leaf directory so `start_server` itself
         // creates it and we genuinely test server-created `0700` permissions!
         let srv_dir = dir.join("created-by-server");
@@ -5833,8 +5813,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f1_f2_guarded_lifecycle_forwards_expected_and_refuses_uncapable_helper() {
-        let dir = scratch_dir("f1f2");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -5919,8 +5899,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f3_f14_inflight_command_cancelled_on_host_replace_and_removed_host_not_resurrected() {
-        let dir = scratch_dir("f3f14");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -6056,8 +6036,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f5_backpressured_leftover_and_midstream_close_on_client_drop() {
-        let dir = scratch_dir("f5-bp");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let listener = UnixListener::bind(&sock).unwrap();
 
@@ -6099,8 +6079,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f21_f22_f23_startup_confirm_export_validation_and_relay_limits() {
-        let dir = scratch_dir("f21-23");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -6228,8 +6208,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f6_f7_f35_dir_verification_two_instance_lock_and_open_host_readiness() {
-        let dir = scratch_dir("f6-7-35");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let rt = tokio::runtime::Handle::current();
 
         // 1. Finding 7: pre-existing `0755` dir refused WITHOUT modifying its mode!
@@ -6317,8 +6297,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f9_f16_f25_budget_lag_resync_and_underscore_names() {
-        let dir = scratch_dir("f9-16-25");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -6519,8 +6499,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f17_f18_f33_transient_vs_incompat_follower_and_delayed_start() {
-        let dir = scratch_dir("f17-18-33");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -6674,8 +6654,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f19_f37_stalled_host_blocked_on_barrier_does_not_delay_other_host() {
-        let dir = scratch_dir("f19-37");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -6784,8 +6764,8 @@ mod tests {
         assert!(!is_ssh_endpoint("unix:///var/run/rex.sock"));
 
         // Findings 29 & 30: symlinked state_root/NAME and FIFO lock files refused without hanging!
-        let dir = scratch_dir("f29-30");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let rt_dir = dir.join("rt");
         let state_root = dir.join("state");
         let escape = dir.join("escape");
@@ -6903,8 +6883,8 @@ mod tests {
         assert!(rex_sock::verify_peer_uid_match(1000, 1000).is_ok());
         assert_eq!(rex_sock::verify_peer_uid_match(1001, 1000).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
 
-        let dir = scratch_dir("wire-shapes");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -6971,8 +6951,8 @@ mod tests {
         use olo_screen_pane::{RexSockClient, RexSockOpener, StreamOpener as _};
         use std::io::{Read as _, Write as _};
 
-        let dir = scratch_dir("pane-client");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex-pane.sock");
         let state_path = dir.join("state-pane.json");
         let opener = DoubleOpener::new();
@@ -7059,8 +7039,8 @@ mod tests {
 
     #[tokio::test]
     async fn round3_f32_refresh_owner_labels_republishes_when_subagent_arrives() {
-        let dir = scratch_dir("f32-refresh");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7122,8 +7102,8 @@ mod tests {
         let Some(standin_script) = std::env::var_os("OLO_REX_STANDIN_PATH").filter(|v| !v.is_empty()).map(PathBuf::from) else {
             panic!("set OLO_REX_STANDIN_PATH to run stand-in parity test");
         };
-        let dir = scratch_dir("standin");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let standin_sock = dir.join("standin.sock");
         let standin_state = dir.join("standin-state.json");
         let our_sock = dir.join("our.sock");
@@ -7244,8 +7224,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_f1_f2_refuse_missing_expected_and_old_stop_cap() {
-        let dir = scratch_dir("fp-f1-f2");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7294,8 +7274,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_f9_f33_delayed_start_never_resurrects_gone_screen() {
-        let dir = scratch_dir("fp-f9-33");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7348,8 +7328,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_f12_f26_dead_follower_invalidates_freshness() {
-        let dir = scratch_dir("fp-f12-26");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7383,8 +7363,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_f14_early_disconnect_prevents_delayed_connect() {
-        let dir = scratch_dir("fp-f14");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7409,8 +7389,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_f17_f18_f20_check_again_wakes_parked_and_committed_reprobes() {
-        let dir = scratch_dir("fp-f17-18-20");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7473,8 +7453,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_host_window_stop_guarded_and_host_pinned() {
-        let dir = scratch_dir("fp-host-stop");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7540,8 +7520,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn final_pass_f15_concurrent_producers_deliver_all_hosts_in_order() {
-        let dir = scratch_dir("fp-f15");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7619,8 +7599,8 @@ mod tests {
 
     #[tokio::test]
     async fn final_pass_f9_f24_f35_publisher_runs_without_socket_and_coalesces_queue() {
-        let dir = scratch_dir("fp-pub-bound");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let opener = DoubleOpener::new();
         let delivered = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
         let d_cb = delivered.clone();
@@ -7704,8 +7684,8 @@ mod tests {
 
     #[tokio::test]
     async fn agy_f1_shutdown_races_start_server_and_wait_true_exits_after_shutdown() {
-        let dir = scratch_dir("agy-f1");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let rt = tokio::runtime::Handle::current();
@@ -7742,8 +7722,8 @@ mod tests {
 
     #[tokio::test]
     async fn agy_f2_monotonic_state_seq_prevents_stale_state_overwrite_and_teardown() {
-        let dir = scratch_dir("agy-f2");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7782,8 +7762,8 @@ mod tests {
 
     #[tokio::test]
     async fn agy_f3_real_kit_watch_sees_existing_subdir_owner_update_and_stops_on_drop() {
-        let dir = scratch_dir("agy-f3");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let rt_dir = dir.join("rt");
         let state_root = dir.join("state");
         std::fs::create_dir(&rt_dir).unwrap();
@@ -7872,8 +7852,8 @@ mod tests {
 
     #[tokio::test]
     async fn r2_f1_set_host_lacking_false_never_wipes_live_follow_stream() {
-        let dir = scratch_dir("r2-f1");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7906,8 +7886,8 @@ mod tests {
 
     #[tokio::test]
     async fn agy_f4_legacy_helper_probe_does_not_oscillate_parked_follower() {
-        let dir = scratch_dir("agy-f4");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -7938,8 +7918,8 @@ mod tests {
 
     #[test]
     fn agy_f5_desktop_owner_fails_closed_on_untrusted_dirs_and_prefers_state_when_stopped() {
-        let dir = scratch_dir("agy-f5");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let real_rt = dir.join("real-rt");
         let state_root = dir.join("state");
         std::fs::create_dir(&real_rt).unwrap();
@@ -7996,8 +7976,8 @@ mod tests {
 
     #[tokio::test]
     async fn agy_f6_control_char_only_host_label_falls_back_to_key_and_validates() {
-        let dir = scratch_dir("agy-f6");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let svc = ScreensService::new(sock.clone(), state_path.clone(), std::process::id(), DoubleOpener::new(), Arc::new(|_, _| None), None, None);
@@ -8026,8 +8006,8 @@ mod tests {
 
     #[tokio::test]
     async fn agy_f8_replaced_host_key_updates_screens_service_instance_id() {
-        let dir = scratch_dir("agy-f8");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -8056,8 +8036,8 @@ mod tests {
     #[tokio::test]
     async fn astra_f3_f7_f27_direct_relay_pins_instance_and_verifies_host_generation_post_ready_deterministically() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let dir = scratch_dir("astra-f3-f7");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -8150,8 +8130,8 @@ mod tests {
 
     #[tokio::test]
     async fn astra_f13_f16_f27_neon_f10_direct_command_and_pane_history_handle_cancel_deterministically() {
-        let dir = scratch_dir("astra-f13-f16");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -8212,8 +8192,8 @@ mod tests {
 
     #[tokio::test]
     async fn astra_f1_pane_stop_and_clear_pin_connection_and_recheck_live_protocol() {
-        let dir = scratch_dir("astra-f1");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -8296,8 +8276,8 @@ mod tests {
 
     #[test]
     fn astra_f18_f23_f24_neon_f9_f13_desktop_inventory_prioritization_standalone_stopped_and_incremental_delta() {
-        let dir = scratch_dir("astra-f18-f23-f24");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let rt_dir = dir.join("rt");
         let state_root = dir.join("state");
         std::fs::create_dir(&rt_dir).unwrap();
@@ -8351,8 +8331,8 @@ mod tests {
 
     #[tokio::test]
     async fn astra_f2_f8_guarded_stop_requires_stop_expected_and_start_uses_positional_keep() {
-        let dir = scratch_dir("astra-f2-f8");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -8402,8 +8382,8 @@ mod tests {
 
     #[test]
     fn astra_f21_f22_desktop_screens_rejects_recycled_pid_and_reads_large_actions_and_kept_size() {
-        let dir = scratch_dir("astra-f21-f22");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let rt_dir = dir.join("rt");
         let state_root = dir.join("state");
         std::fs::create_dir(&rt_dir).unwrap();
@@ -8468,8 +8448,8 @@ mod tests {
         assert_eq!(verify_remote_list_generation(r#"{"not":"array"}"#, "qa", None, Some(4242)), Err(()));
 
         // 2. End-to-end `open_direct_relay(DirectRelayKind::Live)`:
-        let dir = scratch_dir("r3-astra-f8-f11");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let sock = dir.join("rex.sock");
         let state_path = dir.join("state.json");
         let opener = DoubleOpener::new();
@@ -8531,8 +8511,8 @@ mod tests {
 
     #[test]
     fn r3_polish_astra_f13_f14_f15_neon_f4_desktop_watcher_overflow_and_cap_priority() {
-        let dir = scratch_dir("r3-astra-f13-f14");
-        let _cleanup = ScratchCleanup(dir.clone());
+        let scratch = scratch_dir();
+        let dir = scratch.path();
         let rt_dir = dir.join("rt");
         let state_root = dir.join("state");
         std::fs::create_dir(&rt_dir).unwrap();

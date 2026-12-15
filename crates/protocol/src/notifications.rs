@@ -827,9 +827,8 @@ mod tests {
         let old: InboxCard = serde_json::from_str(r#"{"id":7,"app":"Screenshot","title":"t","detail":"","attention":false}"#).unwrap();
         assert_eq!(old.picture, None);
 
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-protocol-still-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("card-");
+        let dir = scratch.path();
         let path = dir.join("shot.png");
         std::fs::write(&path, b"one").unwrap();
         let id = FileId::of(&path).unwrap();
@@ -841,7 +840,6 @@ mod tests {
         assert!(!id.still_at(&path), "gone");
         std::fs::write(&path, b"two").unwrap();
         assert!(!id.still_at(&path), "another file given its name");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a notification's picture dragged out is: its file where it says one, else the picture's own;
@@ -879,8 +877,8 @@ mod tests {
     /// A file is known as itself: another given its name since is another.
     #[test]
     fn a_file_is_known_from_another_of_its_name() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-file-id-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("file-id-");
+        let dir = scratch.path();
         let path = dir.join("screenshot1.png");
         std::fs::write(&path, b"one").unwrap();
         let was = FileId::of(&path);
@@ -896,7 +894,6 @@ mod tests {
         std::fs::rename(&path, dir.join("moved.png")).unwrap();
         std::fs::write(&path, b"three").unwrap();
         assert!(FileId::of_file(&open) == now && FileId::of(&path) != now);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A file's identity said and read back (what a saved file's actions carry); nothing else reads as one.

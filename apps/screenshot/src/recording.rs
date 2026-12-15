@@ -61,8 +61,9 @@
 //! (`bubble.rs`, its own process: on the screen, so a recording of the
 //! screen or a region has it; a window's doesn't), started before the
 //! countdown and ended after; `camera` in what's printed names it,
-//! `camera_note` says why there's none. ID: a camera's node ("video0"),
-//! else the first colour camera.
+//! `camera_note` says why there's none. Supply a key, node or unique
+//! name to use only that camera. With no ID, `olo_camera::open` tries
+//! known external cameras first, in numeric node order.
 //!
 //! `--mark TITLE` marks this moment of the recording going on this
 //! display (SIGRTMIN+1; the title left in the runtime directory beside
@@ -813,11 +814,11 @@ fn record(args: &[String]) -> Result<Option<Made>, String> {
     let zoom_follow = args.iter().any(|a| a == "--zoom-follow") || settings.as_ref().is_some_and(|s| s.zoom_follow);
     let countdown: u32 = option(args, "--countdown").map_or(Ok(0), str::parse).map_err(|_| "--countdown takes seconds")?;
     let sound = match option(args, "--sound").map(str::to_owned).or_else(|| settings.as_ref().map(|s| s.sound.clone())) {
-        Some(s) => crate::sound::Which::parse(&s).ok_or("--sound is computer, microphone, both or none")?,
-        None => crate::sound::Which::Computer,
+        Some(s) => olo_video::sound::Which::parse(&s).ok_or("--sound is computer, microphone, both or none")?,
+        None => olo_video::sound::Which::Computer,
     };
     // (A GIF has no sound: none recorded.)
-    let sound = if as_gif { crate::sound::Which::Nothing } else { sound };
+    let sound = if as_gif { olo_video::sound::Which::Nothing } else { sound };
     let choice = match chosen.as_deref() {
         Some(e) => olo_video::Choice::parse(e).ok_or("--encoder is auto, cpu, nvidia or vaapi")?,
         None => olo_video::Choice::Auto,
@@ -1033,7 +1034,7 @@ fn record_into(
     crop: Option<[u32; 4]>,
     backdrop: Option<crate::backdrop::Look>,
     inset: Option<crate::inset::Inset>,
-    which: crate::sound::Which,
+    which: olo_video::sound::Which,
     countdown: u32,
     going: &Going,
     woken: i32,
@@ -1108,8 +1109,8 @@ fn record_into(
     }
     // The sound from now, if any asked for and there's a way.
     let (sound, sound_note) = match which {
-        crate::sound::Which::Nothing => (None, None),
-        w => match crate::sound::Sound::start(w, start, &PAUSED) {
+        olo_video::sound::Which::Nothing => (None, None),
+        w => match olo_video::sound::Sound::start(w, "Recording the screen", start, &PAUSED, |e| eprintln!("olo-screenshot: sound: {e}")) {
             Ok(s) => (Some(s), None),
             Err(e) => {
                 eprintln!("olo-screenshot: recording without sound: {e}");
@@ -1314,7 +1315,7 @@ fn encode(
         let s = sound.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((track, units)) = s.as_ref() {
             if !std::mem::replace(&mut described, true) {
-                mp4.with_sound(track, olo_system::recording::RATE, crate::sound::BITRATE);
+                mp4.with_sound(track, olo_system::recording::RATE, olo_video::sound::BITRATE);
             }
             let got = std::mem::take(&mut *units.lock().unwrap_or_else(|e| e.into_inner()));
             for au in got {
@@ -1488,8 +1489,10 @@ fn encode_copied(
         Some(b) => {
             let (anew, window) = b.compose(&w.data, w.stride, w.width, w.height, canvas);
             // The camera on the background's corner.
-            if let Some(i) = inset.as_mut() {
-                i.draw(canvas, vw as usize, window, anew);
+            if let Some(i) = inset.as_mut()
+                && !i.draw(canvas, vw as usize, window, anew)
+            {
+                *inset = None;
             }
         }
         None if whole => {}
@@ -1543,8 +1546,8 @@ fn encode_copied(
 struct CameraBubble(std::process::Child);
 
 impl CameraBubble {
-    /// Started for camera `id` ("auto": the first colour camera), once
-    /// its first frame is on the screen; and the camera's name.
+    /// Start the bubble for camera `id`. Return it and the camera name
+    /// once the first frame is on the screen.
     fn start(id: &str, display: Option<&str>) -> Result<(CameraBubble, String), String> {
         use std::io::BufRead as _;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1861,9 +1864,8 @@ mod tests {
     #[test]
     fn recordings_never_share_a_file_nor_take_anothers_place() {
         use std::io::Write as _;
-        let dir = PathBuf::from(format!("/var/tmp/olo-recording-parts-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-recording-parts-test-");
+        let dir = folder.path();
         let dst = dir.join("Screen Recording 2026-11-28 at 10.00.00.mp4");
         let (a_path, mut a) = part_beside(&dst).unwrap();
         let (b_path, mut b) = part_beside(&dst).unwrap();
@@ -1890,7 +1892,6 @@ mod tests {
         let (d_path, _) = part_beside(&dst).unwrap();
         drop(Part::new(d_path.clone()));
         assert!(!d_path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// One recorder at a time on a display: another started while the first holds its lock is refused, at once
@@ -1898,29 +1899,34 @@ mod tests {
     /// the recorder's own and put in place whole, and its writing failing is said (before any recording).
     #[test]
     fn one_recorder_a_display() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-recorder-lock-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-recorder-lock-test-");
+        let dir = folder.path();
         let lock = dir.join("recording-test.lock");
         let first = recorder_lock_at(&lock, || false, Duration::from_millis(100)).unwrap();
-        // (flock's lock is an open file's: another open, here, meets it as another recorder's would.)
-        let started = Instant::now();
-        assert!(recorder_lock_at(&lock, || true, Duration::from_secs(5)).is_err());
-        assert!(started.elapsed() < Duration::from_secs(1), "refused at once while it records");
-        let started = Instant::now();
-        assert!(recorder_lock_at(&lock, || false, Duration::from_millis(100)).is_err());
-        assert!(started.elapsed() >= Duration::from_millis(100), "waited for one finishing");
-        drop(first);
-        let _second = recorder_lock_at(&lock, || true, Duration::from_millis(100)).expect("free once the first has gone");
+        // While recording, the first busy lock ends the attempt. Once the
+        // recorder is finishing, let go on contention and require a retry.
+        const LOCK_HANG_GUARD: Duration = Duration::from_secs(75);
+        let checks = std::cell::Cell::new(0);
+        let busy = || {
+            checks.set(checks.get() + 1);
+            true
+        };
+        assert!(recorder_lock_at(&lock, busy, LOCK_HANG_GUARD).is_err());
+        assert_eq!(checks.get(), 1);
+        assert!(recorder_lock_at(&lock, || false, Duration::ZERO).is_err());
+        let finishing = || {
+            first.unlock().unwrap();
+            false
+        };
+        let _second = recorder_lock_at(&lock, finishing, LOCK_HANG_GUARD).expect("acquired after the first let go");
         let status = dir.join("recording-test.json");
         let g = Going { pid: 7, path: "/v/a.mp4".into(), started: 1, what: "display".into(), paused: false, recording: true, recorded_ms: 0, as_of: 0, args: vec![], output: None };
         write_going_at(&status, &g).unwrap();
         assert_eq!(serde_json::from_slice::<Going>(&std::fs::read(&status).unwrap()).unwrap(), g);
-        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut left: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["recording-test.json", "recording-test.lock"], "nothing of its writing left beside it");
         assert!(write_going_at(&dir.join("gone").join("recording-test.json"), &g).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Restart records the region that was dragged out, in points, on its

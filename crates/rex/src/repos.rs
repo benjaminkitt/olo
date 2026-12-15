@@ -283,9 +283,8 @@ mod tests {
     /// a folder that holds something else is left alone and said.
     #[test]
     fn a_repository_is_cloned_and_set_up_once() {
-        // (On disk: /tmp is memory here.)
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-repos-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::script_dir();
+        let dir = scratch.path().to_owned();
         let (home, origin) = (dir.join("home"), dir.join("origin"));
         std::fs::create_dir_all(&home).unwrap();
         let run_in = |cwd: &std::path::Path, script: &str| -> (bool, String) {
@@ -328,6 +327,5 @@ mod tests {
         let (ok, said) = run(&taken.clone_script());
         assert!(!ok && said.contains("isn't this repository"), "{said}");
         assert_eq!(std::fs::read_to_string(home.join("taken/notes.txt")).unwrap(), "mine");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

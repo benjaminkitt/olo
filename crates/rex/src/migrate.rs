@@ -1687,7 +1687,6 @@ fn kept_flags(agent: &str, argv: &[String], path: &dyn Fn(&str) -> String) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     const UBUNTU: &str = r#"{"system":"ubuntu","system_like":"debian","system_name":"Ubuntu 26.04.1 LTS","machine":"x86_64","user":"ubuntu","uid":1000,"gid":1000,"home":"/home/ubuntu","shell":"/bin/bash","free":52428800000,"free_inodes":3000000,"var_tmp_free":1,"var_tmp_inodes":1,"admin":true,"groups":["ubuntu","sudo"],"tools":["rsync","ssh","crontab","sudo","git","bash","systemctl","tmux"],"selinux":false,"linger":true,"units":["backup.service","backup.timer","rex.socket"],"enabled":["backup.timer","rex.socket"],"listening":[8080],"other_logins":1,"mounts":[],"tmux":true,"screen":false,"machine_id":"aa","boot_id":"b1","home_dev":2049,"home_ino":131073,"ssh_port":22,"now":1795600000,"helper":"1"}"#;
     const FEDORA: &str = r#"{"system":"fedora","system_name":"Fedora Linux 44 (Cloud Edition)","machine":"aarch64","user":"fedora","uid":1000,"gid":1000,"home":"/home/fedora","shell":"/bin/bash","free":1073741824,"admin":true,"tools":["rsync","ssh","sudo","bash","dnf"],"selinux":true,"machine_id":"cc","boot_id":"b2","ssh_port":2222,"now":1795600003}"#;
@@ -1844,9 +1843,8 @@ mod tests {
     #[test]
     fn a_stop_run_again_keeps_the_crontab() {
         let from = Facts::read(UBUNTU).unwrap();
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-migrate-crontab-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::script_dir();
+        let dir = scratch.path().to_owned();
         // (A crontab of the test's own: a script answering as crontab does.)
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -1862,7 +1860,6 @@ mod tests {
         assert!(!table.exists(), "emptied");
         assert!(run().success());
         assert_eq!(std::fs::read_to_string(dir.join("m/crontab")).unwrap(), "0 * * * * job\n", "run again: kept");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The old home is rewritten only as a whole path: not inside another,

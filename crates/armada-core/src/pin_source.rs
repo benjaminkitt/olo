@@ -67,10 +67,19 @@ struct State {
     moved_ms: HashMap<String, i64>,
     /// Agents (project, handle) whose sources start no run: being pruned.
     held: HashSet<Key>,
+    // A refused prune must not release an independent quota hold.
+    account_held: HashSet<Key>,
+    pruning: HashSet<Key>,
+    // A pin can be replaced between spawn and wait. Keep its owner's
+    // outstanding count until the original child has been reaped.
+    awaiting_exit: HashMap<Key, usize>,
     /// The runs under way, by their process (their group's leader): whose.
     runs: HashMap<libc::pid_t, Key>,
     /// Whether the thread that starts runs is there.
     timer: bool,
+    /// The last turn the scheduler checked while a source was running.
+    #[cfg(test)]
+    checked_ms: Option<i64>,
     /// Counted at each change it is woken for: one made between its look and its wait is
     /// seen as it comes to wait, not lost till its next due.
     woke: u64,
@@ -322,9 +331,31 @@ impl ArmadaEngine {
                 Ok(())
             });
         }
+        let identity = self.ownership.programs.get().map(|_| (key.0.clone(), owner.to_owned()));
+        if let Some(identity) = &identity {
+            let blocked = self.db.account_blocked(&agent);
+            let mut st = self.sources_lock();
+            if blocked || st.held.contains(identity) {
+                return Outcome::Failed("Account Pool has paused this source.".into());
+            }
+            *st.awaiting_exit.entry(identity.clone()).or_default() += 1;
+        }
+        let finished = || {
+            if let Some(identity) = &identity {
+                let mut st = self.sources_lock();
+                if let Some(count) = st.awaiting_exit.get_mut(identity) {
+                    *count -= 1;
+                    if *count == 0 { st.awaiting_exit.remove(identity); }
+                }
+                self.sources.poke(&mut st);
+            }
+        };
         let mut child = match cmd.spawn() {
             Ok(child) => child,
-            Err(e) => return Outcome::Failed(format!("it couldn't start: {e}")),
+            Err(e) => {
+                finished();
+                return Outcome::Failed(format!("it couldn't start: {e}"));
+            }
         };
         let pid = child.id() as libc::pid_t;
         let ours = {
@@ -358,6 +389,7 @@ impl ArmadaEngine {
         // (Let go of before it is reaped: another thread signals it only while it is here.)
         self.sources_lock().runs.remove(&pid);
         let status = child.wait();
+        if status.is_ok() { finished(); }
         let (printed, said_err) = match read {
             Ok(read) => read,
             Err(why) => return Outcome::Failed(why),
@@ -388,6 +420,8 @@ impl ArmadaEngine {
         }
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let until = self.clock_at() + Duration::from_secs(u64::from(deadline));
+        #[cfg(test)]
+        self.clock_wait_set("pin_source_deadline");
         let mut ended = false;
         loop {
             drain(&mut stdout, &mut out);
@@ -864,8 +898,48 @@ impl ArmadaEngine {
     /// is given back is dropped (a prune refused changes nothing), or its sources are ended
     /// ([`Self::sources_end_owner`]).
     pub(super) fn sources_hold_owner(&self, tree: &str, handle: &str) -> SourcesHeld<'_> {
-        self.sources_lock().held.insert((tree.to_owned(), handle.to_owned()));
-        SourcesHeld { eng: self, key: (tree.to_owned(), handle.to_owned()) }
+        let key = (tree.to_owned(), handle.to_owned());
+        let mut st = self.sources_lock();
+        st.pruning.insert(key.clone());
+        st.held.insert(key.clone());
+        SourcesHeld { eng: self, key }
+    }
+
+    pub(super) fn release_account_sources(&self, tree: &str, handle: &str) {
+        let key = (tree.to_owned(), handle.to_owned());
+        let mut st = self.sources_lock();
+        if st.account_held.remove(&key) && !st.pruning.contains(&key) {
+            st.held.remove(&key);
+            drop(st);
+            self.sources_wake();
+        }
+    }
+
+    pub(super) fn hold_account_sources(&self, tree: &str, handle: &str) {
+        let mut st = self.sources_lock();
+        st.account_held.insert((tree.into(), handle.into()));
+        st.held.insert((tree.into(), handle.into()));
+        self.sources.poke(&mut st);
+    }
+
+    // Keep the pin and its settings. Recheck the recorded owner under
+    // the sources lock before signalling the group we still own.
+    pub(super) fn stop_account_sources(&self, tree: &str, handle: &str) -> bool {
+        let mut st = self.sources_lock();
+        let owner = (tree.to_owned(), handle.to_owned());
+        let pending = |state: &State| state.awaiting_exit.contains_key(&owner)
+            || state.known.iter().any(|(key, k)| key.0 == tree && k.owner == handle && k.running.is_some());
+        for sig in [libc::SIGTERM, libc::SIGKILL] {
+            for (key, k) in &st.known {
+                if key.0 == tree && k.owner == handle && let Some(Some(pid)) = k.running && st.runs.get(&pid) == Some(key) {
+                    signal_run(&st, pid, sig);
+                }
+            }
+            let (next, _) = self.sources.woken.wait_timeout_while(st, GRACE, |s| pending(s)).unwrap_or_else(|e| e.into_inner());
+            st = next;
+            if !pending(&st) { return true }
+        }
+        false
     }
 
     /// Agent `handle` of `tree` removed: its sources' runs under way ended and waited for
@@ -1037,7 +1111,12 @@ pub(super) struct SourcesHeld<'a> {
 
 impl Drop for SourcesHeld<'_> {
     fn drop(&mut self) {
-        self.eng.sources_lock().held.remove(&self.key);
+        let mut st = self.eng.sources_lock();
+        st.pruning.remove(&self.key);
+        if !st.account_held.contains(&self.key) {
+            st.held.remove(&self.key);
+        }
+        drop(st);
         self.eng.sources_wake();
     }
 }
@@ -1085,6 +1164,10 @@ fn runs_when_due(weak: &Weak<ArmadaEngine>, sources: &Arc<Sources>) {
             }
         }
         let running = st.known.values().any(|k| k.running.is_some());
+        #[cfg(test)]
+        if running && due.is_empty() {
+            st.checked_ms = Some(now);
+        }
         let ends = next.is_none() && !running;
         if ends {
             st.timer = false;
@@ -1286,24 +1369,53 @@ mod tests {
         eng.hold_clock();
         let b1 = agent_caller(&eng, "site", "b-1");
         pin_made(&eng, &b1, "slow", serde_json::json!({}));
-        assert!(source(&eng, &b1, "slow", set(2, &["sh", "-c", "echo started >> starts; sleep 600 & echo $! > child; wait"])).ok);
+        let script = r#"echo started >> starts
+            case $(wc -l < starts) in
+                1) sleep 600 & echo $! > child; wait ;;
+                2) echo '{"run":2}' ;;
+                *) exit 1 ;;
+            esac"#;
+        assert!(source(&eng, &b1, "slow", set(2, &["sh", "-c", script])).ok);
         let mut sams = Present::open(&eng, &user("sam"), None, None);
-        sams.says(at("site", PlaceTab::Pins, None));
-        let child = until("its child started", || pid_in(&work.join("child")));
         let starts = || std::fs::read_to_string(work.join("starts")).unwrap_or_default().lines().count();
-        for _ in 0..4 {
+        let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            sams.says(at("site", PlaceTab::Pins, None));
+            let child = until("its child started", || pid_in(&work.join("child")));
+            until("its deadline set", || (eng.clock_waits("pin_source_deadline") > 0).then_some(()));
+            for _ in 0..4 {
+                eng.turn_clock(2_000);
+                let now = eng.clock_ms();
+                eng.sources_wake();
+                until("the scheduler checked this turn", || (eng.sources_lock().checked_ms == Some(now)).then_some(()));
+            }
+            assert_eq!(starts(), 1, "a second run beside the first");
+            assert!(!ended(child), "ended before its deadline");
+            eng.turn_clock(2_500);
+            until("its child ended with it", || ended(child).then_some(()));
+            let why = until("its end said", || kept(&eng, "slow").source_state.and_then(|s| s.failed));
+            assert!(why.contains("didn't end within 10 s"), "{why}");
             eng.turn_clock(2_000);
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        assert_eq!(starts(), 1, "a second run beside the first");
-        assert!(!ended(child), "ended before its deadline");
-        eng.turn_clock(2_500);
-        until("its child ended with it", || ended(child).then_some(()));
-        let why = until("its end said", || kept(&eng, "slow").source_state.and_then(|s| s.failed));
-        assert!(why.contains("didn't end within 10 s"), "{why}");
-        eng.turn_clock(2_000);
-        until("its next run", || (starts() == 2).then_some(()));
+            eng.sources_wake();
+            // The worker publishes the pin only after waiting for the command to exit.
+            let pin = until("the next run updated the pin", || Some(kept(&eng, "slow")).filter(|p| p.data["run"] == 2));
+            assert!(pin.source_state.is_some_and(|s| s.failed.is_none() && s.failing_since.is_none()));
+        }));
+        // An assertion can fail even before the shell writes its child's pid.
+        // Stop any run the engine owns and let its worker finish before unwinding.
         sams.close();
+        until("the source and its timer stopped", || {
+            let st = eng.sources_lock();
+            if check.is_err() {
+                for &pid in st.runs.keys() {
+                    super::signal_run(&st, pid, libc::SIGKILL);
+                }
+            }
+            (!st.timer && st.runs.is_empty()).then_some(())
+        });
+        if let Err(panic) = check {
+            std::panic::resume_unwind(panic);
+        }
+        assert_eq!(starts(), 2);
     }
 
     /// Who may do what: its owner alone sets a source; its lead and a person pause,
@@ -1413,6 +1525,33 @@ mod tests {
         sams.close();
     }
 
+    #[test]
+    fn an_account_stop_waits_for_its_own_source_and_keeps_the_pin() {
+        let (eng, dir) = test_engine();
+        let work = dir.join("work");
+        site(&eng, &work);
+        eng.ownership.programs.get_or_init(Default::default);
+        for owner in ["b-1", "b-2"] {
+            let caller = agent_caller(&eng, "site", owner);
+            pin_made(&eng, &caller, owner, serde_json::json!({}));
+            let command = format!("echo $$ > {owner}.pid; exec sleep 60");
+            assert!(source(&eng, &caller, owner, set(30, &["sh", "-c", &command])).ok);
+        }
+        let mut view = Present::open(&eng, &user("sam"), None, None);
+        view.says(at("site", PlaceTab::Pins, None));
+        let [a, b] = ["b-1", "b-2"].map(|name| until("the source started", || pid_in(&work.join(format!("{name}.pid")))));
+        eng.hold_account_sources("site", "b-1");
+        drop(eng.sources_hold_owner("site", "b-1"));
+        let stopped = eng.stop_account_sources("site", "b-1");
+        let result = (ended(a), ended(b));
+        view.close();
+        eng.sources_end_owner("site", "b-2");
+        assert!(stopped);
+        assert_eq!(result, (true, false));
+        assert!(kept(&eng, "b-1").source.is_some());
+        assert!(!source(&eng, &person("ana"), "b-1", SourceAsk::Run).ok);
+    }
+
     /// A source's run takes no slot and starts no job: asked on its owner's socket (as its
     /// owner's, its process known by the kernel's word), `oa job run`, a slot's place and
     /// `oa slot exec`'s hold are each refused, in words that say to make it a job.
@@ -1512,23 +1651,41 @@ print(json.dumps({"job": ask(sys.argv[2]), "slot": ask(sys.argv[3]), "hold": ask
         assert!(source(&eng, &b1, "ci", set(2, &["echo", r#"{"same":1}"#])).ok);
         let mut sams = Present::open(&eng, &user("sam"), None, None);
         sams.says(at("site", PlaceTab::Pins, None));
-        until("its first run", || Some(kept(&eng, "ci")).filter(|p| p.data["same"] == 1));
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let key = ("site".to_owned(), "ci".to_owned());
+        let run_ended = |number| {
+            let by = Instant::now() + HANG_GUARD;
+            let mut st = eng.sources_lock();
+            while st.known[&key].ended < number {
+                let left = by.saturating_duration_since(Instant::now());
+                assert!(!left.is_zero(), "ci run {number} never ended");
+                st = eng.sources.woken.wait_timeout(st, left).unwrap().0;
+            }
+            assert_eq!(st.known[&key].state.failed, None, "ci run {number} failed");
+        };
+        let requests = || eng.pin_changes.push_requests.load(std::sync::atomic::Ordering::Relaxed);
+        run_ended(1);
+        // The writer reads the period when it sends the data. Advancing the
+        // clock before Sam gets that push can put the new period on it too.
+        sams.pins_until("Sam received the first data", |pins| pins.iter().any(|p| p.name == "ci" && p.data["same"] == 1));
+        let after_data = requests();
         assert_eq!(listed(&eng, "ci").source_state.and_then(|s| s.every_now_secs), None);
         let every_now = |pins: &[PinInfo]| pins.iter().find(|p| p.name == "ci").and_then(|p| p.source_state.clone()).map(|s| s.every_now_secs);
         eng.turn_clock(600_000);
-        let state = until("its rest said", || listed(&eng, "ci").source_state.filter(|s| s.every_now_secs == Some(60)));
-        assert!(state.why_now.as_deref().is_some_and(|w| w.contains("hasn't changed for 10 minutes")), "{:?}", state.why_now);
+        run_ended(2);
         sams.pins_until("its rest pushed to sam", |pins| every_now(pins) == Some(Some(60)));
+        let state = listed(&eng, "ci").source_state.unwrap();
+        assert_eq!(state.every_now_secs, Some(60));
+        assert!(state.why_now.as_deref().is_some_and(|w| w.contains("hasn't changed for 10 minutes")), "{:?}", state.why_now);
 
-        let ran = listed(&eng, "ci").source_state.and_then(|s| s.last_run_at).unwrap_or_default();
         eng.turn_clock(60_000);
-        until("a run at rest", || listed(&eng, "ci").source_state.and_then(|s| s.last_run_at).filter(|&at| at > ran));
-        assert_eq!(sams.pins_within(Duration::from_millis(1500)).map(|pins| every_now(&pins)), None, "a run at rest that changed nothing was pushed");
+        run_ended(3);
+        assert_eq!(requests(), after_data + 1, "only the change to the resting period should request a push");
 
         let mut jos = Present::open(&eng, &user("jo"), None, None);
         jos.says(at("site", PlaceTab::Pins, None));
-        until("its rest ended by someone come", || listed(&eng, "ci").source_state.filter(|s| s.every_now_secs.is_none()));
         sams.pins_until("its rest's end pushed to sam", |pins| every_now(pins) == Some(None));
+        assert_eq!(listed(&eng, "ci").source_state.unwrap().every_now_secs, None);
         jos.close();
         sams.close();
     }

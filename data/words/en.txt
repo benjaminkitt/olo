@@ -1,4 +1,3 @@
-
 ! needs a whole number
 %
 % CPU
@@ -58,6 +57,7 @@
 1. Type your account password and the key’s PIN, and choose Set Up. Olo keeps the password locked so that only this key can unlock it; the PIN is asked for this once, not kept.
 10 Minutes
 10 Minutes Before
+10 Seconds
 10 minutes
 10 minutes before
 10 ms frame
@@ -93,6 +93,7 @@
 24-hour clock
 256 MB a screen
 26 weeks
+3 Seconds
 3 days
 3 events
 3 hours
@@ -110,6 +111,7 @@
 4 hours
 4 items
 4 weeks
+465 with TLS, or 587 with STARTTLS.
 48 hours
 5 Minutes
 5 Minutes Before
@@ -176,7 +178,7 @@ A letter goes on everything you can pick: controls, menu items, windows, Deskbar
 A little room
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 A lot of room
-A message won’t let it go on: type the go-ahead in its terminal, below.
+A message won’t let it go on. Type the go-ahead in its terminal.
 A mirror failed ({}): {}
 A month
 A move needs Olo’s helper on both hosts, built for their machines.
@@ -196,6 +198,7 @@ A newer Token Pool came with this Olo. Update hands over to it; nothing it’s a
 A newer release
 A newer version was installed after {} started. Restart it to use the new one.
 A notch scrolls as far in Chrome and other programs as in Olo’s apps.
+A package’s signing key wasn’t trusted, so nothing was changed.
 A palm, ignored ({} so far)
 A pane
 A path: /…, ~/… or a name here
@@ -233,7 +236,7 @@ A town, an address, or 47.61, -122.33
 A value
 A vault needs a name.
 A week
-A week before, at 9 AM
+A week before, at {}
 A word back or on
 AI
 AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
@@ -313,6 +316,8 @@ Add a Section…
 Add a place
 Add a repository: its packages and updates come with Fedora’s. Add only ones you trust: whoever makes it can put anything on this computer.
 Add an App…
+Add an IMAP Account
+Add an IMAP Account…
 Add an account in Preferences
 Add an account to the pool
 Add items for yourself or share them with this project’s agents.
@@ -339,6 +344,7 @@ Addresses can’t be looked up: {}
 Add…
 Adjust Size
 Adjust Size…
+Adjust brightness automatically
 Admin SSH Key for This Computer
 Admin SSH Key for {}
 Administrator Commands
@@ -460,6 +466,7 @@ Along the Top
 Along the top of the window
 Already clean
 Already saved as “{}”.
+Also applies to floating windows.
 Also copy your folder in /var/tmp ({})
 Also copy your folders in /var/tmp (you have none)
 Also copy your {} folders in /var/tmp ({})
@@ -536,8 +543,19 @@ And {} more
 Anonymous identity:
 Another Window
 Another account
+Another program asked Camera for a photo with {}. It will be saved to {}.
+Another program asked Camera for a video with {} and {}. It will be saved to {}.
+Another program asked Camera for a video with {} and {}. The microphone is recorded without voice processing. It will be saved to {}.
+Another program asked Camera for a video with {}, without sound. It will be saved to {}.
+Another program asked for a photo. Press Escape to cancel.
+Another program asked for a video. Press Escape to cancel.
 Another program has the phone
 Another program has the phone’s message profiles (BlueFerry’s or GNOME’s obexd). Olo Doctor removes BlueFerry.
+Another program is changing packages (pacman, perhaps in a terminal). Try again once it’s done.
+Another program is using {}.
+Another program set the fans’ curves
+Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s video was cancelled because Camera’s window was out of sight.
 Another skill of this name is there
 Answer
 Answer 1Password’s op command
@@ -581,6 +599,7 @@ Anyone
 Anyone at all
 Anyone on the tailnet
 Anyone who is identified
+Anyone who picks up this computer can use it while it’s on.
 App
 App caches
 App password:
@@ -588,6 +607,7 @@ AppImages
 Appearance
 Apple {} GPU
 Applications
+Applications with no windows under “Running”
 Applied: kept for this computer, and set again at every start.
 Apply
 Apply once to let Olo follow the mode and the power supply: an administrator's password is asked, this once.
@@ -694,6 +714,7 @@ Asking the host for this project’s agents.
 Asking the host what screens it has.
 Asking the host…
 Asking whether {} can use sudo
+Asking {} for its mail settings…
 Asking…
 Asks a question
 Asks for your password when a program needs more rights.
@@ -718,6 +739,7 @@ At the Start
 At the start
 At the time it's due
 At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {}
 At {} pixels per inch, each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across.
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
@@ -757,6 +779,7 @@ Auto Approve in “{}”
 Auto Approve turns off.
 Auto Approve {}’s boxes
 Auto Approve: Yes in {} s
+Auto approved
 Auto mode refused {n} actions: {}
 Auto mode refused {n} commands: {}
 Auto mode refused {} a command
@@ -901,6 +924,7 @@ Brightness
 Bring Here
 Bring It Into Olo…
 Bring the olo-agent-armada account up to date
+Broken Launcher
 Brown
 Browse Folders…
 Bug Fix
@@ -960,6 +984,8 @@ Calling…
 Calls
 Came from:
 Camera
+Camera can’t read the picture {} sends.
+Camera couldn’t open {}.
 Can't make {}: {}
 Can't move it: {}
 Can't remove {}: {}
@@ -988,6 +1014,7 @@ Can’t come back as it was: {} and {} more.
 Can’t come back as it was: {}.
 Can’t move {} to {}
 Can’t reach {}
+Can’t sign in
 Cap unwritten data in memory
 Caps Lock is another Control key
 Capture Client Requests Again
@@ -998,6 +1025,7 @@ Cascade All
 Cascade Others
 Cascade all windows on the display
 Cascade the other windows, leaving this one
+Cascaded from the top left
 Case
 Catching up…
 Ceiling
@@ -1018,6 +1046,7 @@ Change Identity…
 Change Mode
 Change Port…
 Change them in Preferences ▸ Keyboard ▸ Shortcuts.
+Change what you need, then save.
 Change {} to {}?
 Changed both here and in 1Password: 1Password’s version replaces it here, and yours is kept as “{} (conflict)”
 Changed by {} {}
@@ -1050,6 +1079,7 @@ Check for Updates
 Check that this is the key of the host you mean ({}) before trusting it: whoever set the host up can read it out, or its console shows it. Nothing has been sent to the host.
 Check the account name, and that one of your keys is in ~{}/.ssh/authorized_keys there.
 Check the backups chosen are whole, quickly: everything they need there, the store’s checksums compared with what was sent, and a few samples read back (as after each backup). What’s damaged is repaired as far as it can be.
+Check them, then add the account. Nothing has been sent to them yet.
 Checked
 Checked {}
 Checked {}.
@@ -1197,6 +1227,7 @@ Close Others
 Close Pane
 Close Tab
 Close Window
+Close the camera there, then try again.
 Close the window
 Cloud Heights
 Cloud base
@@ -1212,6 +1243,7 @@ Code:
 Codes texted to this phone are offered in the browser tab waiting for them.
 Codes texted to this phone aren’t looked for.
 Codex
+Codex daemon menu
 Codex update offer
 Codex’s own review decides its commands; Auto Approve answers only a box Codex itself shows.
 Codex’s rate-limit menu has changed. Choose an option in the terminal.
@@ -1265,6 +1297,7 @@ Configure IPv4:
 Configure IPv6:
 Configured Hosts
 Confirm
+Confirm on Screen
 Confirm the Code
 Confirm the code
 Confirm:
@@ -1275,7 +1308,13 @@ Connect Another Account…
 Connect GitHub for Pull Requests…
 Connect Google Drive…
 Connect Remote Host…
+Connect a camera, and it shows here.
 Connect automatically when you put them in near this computer
+Connect it again, or choose another in the Camera menu.
+Connect it again, or use another camera.
+Connect it again.
+Connect it to a port on the computer itself, or disconnect another camera on the same hub.
+Connect it, or choose another in the Camera menu.
 Connect to a host before adding to its Vault.
 Connect to a host before launching a lead agent.
 Connect to a host before making a project.
@@ -1294,6 +1333,7 @@ Connected to “{}”
 Connected to “{}”: {}
 Connected {}
 Connected {}, but its sign-in wasn’t allowed {}: Sign In Again and allow everything it asks.
+Connected, {n} mailboxes
 Connected, {}%
 Connected.
 Connecting again…
@@ -1320,6 +1360,7 @@ Contacts
 Container images and Flatpak runtimes
 Contents
 Context switches
+Continue
 Control
 Control+C
 Conversation
@@ -1426,6 +1467,7 @@ Couldn’t keep the approval: {}
 Couldn’t keep the key in the login keyring: {}
 Couldn’t keep the key: {}
 Couldn’t keep the repositories
+Couldn’t launch “{}”: {}
 Couldn’t list its items. {}
 Couldn’t look at {}
 Couldn’t look at {} again
@@ -1815,6 +1857,7 @@ Each Network's Own
 Each above everything else, as it started (rtkit)
 Each account
 Each agent screen keeps what was done on it and the frames it drew, to replay or export as a video. The oldest goes first.
+Each battery uses its own charge settings.
 Each box {} shows that Auto Approve may answer counts down {} over it, then is answered Yes. Stop, or a key typed in its terminal, leaves that box to you.
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 Each cluster's cores change speed together; the governor decides how
@@ -1847,6 +1890,7 @@ Edit Account…
 Edit Event…
 Edit Host Connection
 Edit Host…
+Edit IMAP Account
 Edit Location
 Edit Message
 Edit Name
@@ -1938,6 +1982,7 @@ Erlang
 Error
 Errors Only
 Esc cancels
+Esc clears the search
 Esc closes
 Ethernet
 Even Columns
@@ -2048,10 +2093,13 @@ Failed {n} minutes ago
 Failed: {}
 Fan Out
 Fan Out Others
+Fan control unknown
 Fan level {}
 Fan level {} · {}
 Fan out all windows, tabs side by side
 Fan out the other windows, leaving this one
+Fan reset paused to protect other curves ({})
+Fan reset pending ({})
 Fans
 Fans:
 Fast
@@ -2098,6 +2146,7 @@ Files your agents send, pins they make, and what they need from you appear here.
 File…
 Fill It In
 Fill Password…
+Fill the chosen tab with its group’s colour
 Filter
 Filter…
 Find
@@ -2131,6 +2180,7 @@ Finnish
 Firm
 Firmer
 Firmware curve
+Firmware curve · {}
 First Page
 First folder
 First, as the main window
@@ -2155,8 +2205,10 @@ Float Window
 Float Window Group
 Float out of its group, or tile
 Float over the tiles, or tile
+Floating and Main Window
 Flurries
 Focus
+Focus and Swap
 Focus follows the pointer
 Focus mode on or off
 Focus the next tile
@@ -2223,6 +2275,10 @@ Forwarded
 Forwarded from {}
 Forward…
 Found as {}. Leave it empty for that name.
+Found by trying the usual server names.
+Found in Olo’s list of providers.
+Found in {}’s DNS.
+Found in {}’s own mail settings.
 Four fingers
 Fourth folder
 Free
@@ -2368,6 +2424,7 @@ HEVC (about half the size)
 HTML
 Haiku 5.5
 Halves
+Halves and Quarters
 Handle
 Handle:
 Hang Up
@@ -2473,6 +2530,8 @@ Humidity
 Humidity and pressure ({})
 I/O Pressure
 ID
+IMAP
+IMAP over TLS is on port 993.
 INI
 IP Address: {}
 IP address:
@@ -2513,6 +2572,7 @@ Imported “{}” into the Vault: every agent of this project can use it.
 Imported “{}” into the Vault: only this project’s lead can use it until this host is set up again.
 Importing {} of {}…
 Import…
+In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
 In Downloads ▸ Rex ▸ {}.
 In Google Cloud, signed in as the account, make its app, “Olo (its address)”:
 In HDR on a display whose HDR is on: its lights shine brighter than the rest.
@@ -2540,6 +2600,7 @@ In the archive
 In the command palette, type /ask and a question: the answer shows there with code to copy (its number, then Return). Space asks a follow-up.
 In the emoji picker ({}), describe what you want to say and press ⌘↩ for five emoji that say it.
 In the emoji picker, describe what you want to say and press ⌘↩ for five emoji that say it.
+In the middle of the screen
 In the tray it's an icon's size; its name and value are in its tip.
 In use
 In use, with the weights it began from (not fine-tuned yet), on the {}.
@@ -2563,7 +2624,11 @@ Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
 Includes {}. Your windows stay open.
+Incoming (IMAP)
 Incoming call
+Incoming port
+Incoming server
+Incoming user name
 Incomplete expression
 Indent Less
 Indent More
@@ -2598,6 +2663,7 @@ Install brush and make it olo-agent-armada’s shell
 Install from:
 Install just
 Install olo-armadad and the “oa” command
+Install the Fan Service
 Install the Helper…
 Install the Rule
 Install the Vault service again if it doesn’t start.
@@ -2612,6 +2678,7 @@ Installed in your home folder there, as you; git alone needs root.
 Installed in your home folder there, as you; nothing runs as root.
 Installed, but its service isn’t running.
 Installing
+Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installing {} ({}, {}%). Click to open Software Update.
 Installing {}: {} ({}%)…
 Installing {}…
@@ -2634,6 +2701,8 @@ Invalid one-time password secret
 Invert Selection
 Invite:
 Is waiting for me
+Issued by
+Issued to
 It Matches
 It backs up once the computer is connected by a cable. {}. {}.
 It backs up once the computer is plugged in. {}. {}.
@@ -2658,17 +2727,20 @@ It holds the connections to your hosts. Open it to connect to them.
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 It isn't a WireGuard configuration: {}.
+It isn’t one of your installed applications, and it runs:
 It isn’t there any more.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
 It leaves:
 It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine); none is connected now. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
+It looks like name@example.org.
 It may be in another conversation than the one recorded, and that couldn’t be proven: {}.
 It needs at least three palms and three fingers among the touches it learns from. Train again and do each exercise as its film shows.
 It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.
 It replaces {}. Olo will download it (about {} MB), install it and reload in place. Your settings are kept; what Olo gained since then is gone until you upgrade again.
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 It runs with no terminal: nothing reads what is typed.
+It sends {}. Camera reads MJPEG, YUYV and NV12.
 It sits across the whole tab now.
 It sits in the columns now.
 It starts when {} starts.
@@ -2711,22 +2783,92 @@ Its folder’s MCP servers (.mcp.json): held off, with the account’s
 Its folder’s developer instructions stand; Olo Agent Armada’s rules go with its first message
 Its harness says it is in this one
 Launch options to remove · {}
+Mail closes its window once the message being sent has gone.
+Mail didn’t close: a reply wasn’t sent (its card says why).
+Mail didn’t quit: a reply wasn’t sent (its card says why).
+Mail didn’t quit: the service couldn’t be told ({}).
+Mirror Preview
 Moving the Vault
 New items are shared with this project’s agents.
+Next Camera
+No Camera
+Olo can’t verify the fan record
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
+Olo found no camera on this computer.
+Olo isn’t allowed to open {}.
 Olo saved your choice but couldn’t start the installed Chrome.
+Olo’s fan curve
+Open Pictures Folder
+Open Videos Folder
+Photo
+Recording {}
 Remove Items
 Remove Items…
 Remove the olo-agent-armada account, its home and the Vault
 Remove {} Vault items?
 Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
+Rotate automatically in tablet mode
 Saving which Chrome to start…
 Setting up the Vault service…
 Share For
 Share with project’s agents
+Start Recording
+Take Photo
+That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
+The camera stopped as the video started.
+The photo couldn’t be saved: {}
+The power modes can't set the fans
 The provider account selection will be cleared.
+Some packages couldn’t be downloaded: the mirrors couldn’t be reached, or are behind. Try again later.
+Stopped before anything was changed.
+Install {}, which is held back?
+The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
+Don’t Install
+Replace {} with {}?
+The video couldn’t be saved: {}
+The video couldn’t be started: {}
+There isn’t enough USB bandwidth for {}.
+Timer
+Timer:
+Video
+Your account can’t read {}.
+can't reach the sound server
+can't record
+no windows open
+the camera gave no picture before the video ended
+the camera stopped before it gave the picture
+the microphone the person agreed to couldn't be opened
+the microphone the person agreed to isn't connected any more
+the microphone was disconnected
+the recorder stopped
+the sound server can't be asked about the microphone
+the sound server moved the recording to another microphone
+no sound server
+the sound server did not answer
+the sound server could not confirm the microphone
+the sound server opened the microphone “{}”, not “{}”
+the sound server didn't say which microphone it opened for “{}”
+the sound server stopped
+there was no microphone
+{} from {} replaces {}, which is removed.
+Don’t Replace
+Remove {}?
+{} conflicts with {}, which is installed. If {} stays, the update can’t be done.
+Don’t Remove
+Delete a damaged download?
+{} is damaged ({}), so the update stopped before changing anything. If it’s deleted, the next update downloads it again.
+Update Passwords and try again.
+Update without these packages?
+These packages need something that can’t be found: {}. The rest can be updated without them, which Arch calls a partial upgrade.
+Don’t Update
+Update the Rest
+Which package should provide {}?
+The update needs {}, and several packages provide it. Choose the one to install.
+Once begun, an update on Arch can’t be stopped.
+Replaced by {}
+Conflicts with {}
 The screen’s history and pictures will be deleted. Its Chrome profile and other files will go to Trash on the host.
 Its id, for oa, is made from its name.
 Its id, for oa, stays {}.
@@ -2746,6 +2888,7 @@ Its own sensor
 Its own sign-in
 Its packager wrote nothing.
 Its packages’ signatures aren’t checked.
+Its password isn’t in the keyring. Edit the account and type it again.
 Its password isn’t in the keyring: remove it and add it again.
 Its power limit is the computer's to set, as a laptop's is.
 Its program is stopped where it runs, or, waiting for its turn, it waits no more. What it wrote is kept.
@@ -2805,6 +2948,7 @@ Just This Time
 Justify
 Kache
 Kache: Build Cache
+Keep
 Keep Both
 Keep HDR on for {}?
 Keep If Available
@@ -2931,11 +3075,16 @@ Later message
 Later: until more is waiting
 Latest
 Latest:
+Launch
 Launch Lead Agent
 Launch Lead Agent…
+Launch it only if you know where it came from. After that it opens without asking, until what it runs changes.
 Launch the project’s lead or open a terminal, and its fleet is charted here: who works on what, and what passes between them.
+Launch “{}”?
+Launch “{}” from “{}”?
 Launched lead agent {} (full permissions).
 Launched lead agent {}.
+Launcher
 Launches with --approve (trusts project tools without prompts).
 Launches with --dangerously-bypass-approvals-and-sandbox.
 Launches with --dangerously-skip-permissions.
@@ -2960,6 +3109,7 @@ Leaving zombies
 Left
 Left Alt
 Left Arrow
+Left empty, the tab shows what runs in it again: its program’s or coding agent’s title.
 Left Half
 Left Third
 Left Two Thirds
@@ -3011,6 +3161,7 @@ Light:
 Like this
 Like:
 Limit
+Limit charging
 Limit charging to {}%
 Limit the built-in display to 60 Hz
 Limit what waits to be written to them
@@ -3102,7 +3253,9 @@ Looking for sound devices…
 Looking for the fingerprint sensor…
 Looking for the phone…
 Looking for volumes…
+Looking for {}’s mail servers…
 Looking this computer over…
+Looking up {}’s mail servers…
 Looking…
 Looks like {} × {}
 Loss:
@@ -3140,6 +3293,8 @@ Mail and Calendar sign in to Fastmail with an app password of each account’s o
 Mail for {}
 Mail is read only while a page waits for a code, for up to a minute.
 Mail is read only while a page waits for a code, for up to a minute. A phone, set up in Phone, is looked in too.
+Mail reads and sends mail for your accounts on other IMAP servers, such as mailbox.org, Posteo, iCloud or a domain of your own.
+Mail stops reading this account. Its mail stays on the server.
 Mail to {} ({})
 Mail, Calendar and DiskBackup sign in to Google through an app of each account’s own, “Olo (its address)”, in its Google Cloud project: an agent makes it for you. Tick what each account is used for.
 Mail: Fastmail didn’t take the address and app password.
@@ -3178,6 +3333,7 @@ Manage Token Pool…
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Manage…
 Manually
+Many providers need an app password for Olo instead of your account password. Olo keeps the password in your login keyring.
 Mapped
 Mappings
 Mar
@@ -3260,6 +3416,7 @@ More files: {}
 More main windows
 More noise
 More space between windows
+Most take the whole address.
 Mostly clear
 Mostly clear and drizzle
 Mostly clear and flurries
@@ -3383,6 +3540,7 @@ Named, it's a heading: its name at the left, the line going on from it.
 Names
 Names:
 Narrower than sRGB ({}% of it)
+Natural scrolling (content follows the wheel)
 Natural scrolling (content follows your fingers)
 Nearby
 Needed
@@ -3405,6 +3563,7 @@ Never Started
 Never Use Usage Credits
 Never Warned About
 Never fade
+Never lock by itself
 Never since the computer started
 Never wait for large pieces of graphics memory
 New
@@ -3445,6 +3604,7 @@ New To-Do in {}
 New Vault…
 New Window
 New Windows Open In
+New Windows in Standard Mode
 New Worktree…
 New connections
 New description
@@ -3499,6 +3659,7 @@ No Due Date
 No Group
 No Groups
 No Guesses Found
+No IMAP accounts yet
 No Item Selected
 No Job Chosen
 No Jobs Yet
@@ -3616,6 +3777,7 @@ No screens in {}
 No screens yet.
 No sessions
 No sessions running
+No sound
 No space around an auto-tiled window alone
 No systemctl was found on this host, so olo-armadad cannot be installed as a persistent service automatically.
 No terminal was opened: the connection or the project changed while the folder was chosen. Choose it again.
@@ -3674,6 +3836,7 @@ Not applied.
 Not applied: an administrator's password is needed.
 Not asked yet
 Not at their prompts in time, so the move’s message isn’t typed in: {}.
+Not authorized
 Not backed up yet
 Not boosted
 Not boosted (suggested)
@@ -3771,6 +3934,7 @@ Nothing is pasted into {}.
 Nothing is saved until the file reads again, mended by hand or by the version that wrote it, or until you start fresh.
 Nothing is saved until then.
 Nothing is saved while Armada can’t read its settings.
+Nothing is sent to them yet.
 Nothing matches “{}”.
 Nothing matches.
 Nothing more today
@@ -3808,6 +3972,7 @@ Nothing was changed on {}.
 Nothing was cleared
 Nothing was removed from {}’s folder: another host is connected now.
 Nothing was removed: another host is connected now.
+Nothing was sent to it.
 Nothing was sent. {}
 Nothing was sent: {}
 Nothing was synced to {}.
@@ -3910,6 +4075,11 @@ Olo Rex Client signs in as {} with an SSH key from Olo Passwords, and changes no
 Olo Rex Client signs in as {}@{}, as it will to connect.
 Olo Rex Client: Agents & Sessions
 Olo Rex:
+Olo couldn’t find this address’s servers.
+Olo couldn’t make a secure connection to {}. Check the port and security.
+Olo couldn’t save the account.
+Olo couldn’t sign in to the incoming server.
+Olo couldn’t sign in to the outgoing server.
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 Olo has no Token Pool for that host.
 Olo has no Token Pool for {}.
@@ -3936,6 +4106,9 @@ Olo on this host keeps every agent’s screens in the account’s folder. Downlo
 Olo on this host keeps every agent’s screens in the account’s folder. Downloads Olo’s latest release (checked against its checksum, without wallpapers or Chrome) into ~/.local/share/olo/desktop as {}. Nothing is replaced while a screen is running.
 Olo runs on this computer: there is nothing to install on it.
 Olo saying its name
+Olo signs in to both servers again before it keeps the change.
+Olo signs in to both servers and signs out again. No mail is sent.
+Olo signs in with it to check the servers.
 Olo updates its skills for agents at each agent’s start, or now.
 Olo upgrades once the build finishes. Your windows stay open.
 Olo will download it (about {} MB), install it and reload in place.
@@ -3993,7 +4166,7 @@ On disk
 On for every agent, and the agents they start
 On hold
 On it now
-On the day, at 9 AM
+On the day, at {}
 On the host
 On the network
 On the path
@@ -4028,6 +4201,9 @@ Only an https:// address: one that can be listened in on could be changed on its
 Only files and pictures can be attached, not text or links.
 Only github.com repositories are supported.
 Only on battery power
+Only some batteries may have changed.
+Only some batteries may have changed. {}
+Only some of the batteries are limited. Turn on to limit them all.
 Only the active window shows, zoomed, with its dialogs over it.
 Only the latest of the same notification
 Only this computer can reach these sessions.
@@ -4085,6 +4261,7 @@ Open links on this computer
 Open my.telegram.org
 Open the sign-in page on this computer, or scan the code with your phone. After you sign in, this page shows the pairing code.
 Open the website
+Open the {} Tab
 Open with {}
 Open {} to see it.
 Open {} to see them.
@@ -4116,6 +4293,7 @@ Original
 Other
 Other Applications
 Other Mice
+Other Programs
 Other Updates
 Other releases:
 Other workspaces’ applications start collapsed
@@ -4133,10 +4311,15 @@ Out of quota till {}
 Out of reach
 Out of the list and the tab’s count, for you alone: under Archived.
 Outdoor License
+Outgoing (SMTP)
+Outgoing port
+Outgoing server
+Outgoing user name
 Output
 Overdue
 Overview
 Overview of every window
+Overview of the application's windows
 Overwrite the old data with zeros (slow)
 Owner
 Owner: {}
@@ -4224,6 +4407,7 @@ Passwords has no login for a Google account: add the account’s login there fir
 Passwords has no “{}” item: give the key again in File ▸ Data Provider…
 Passwords is locked
 Passwords is locked.
+Passwords isn’t connected. Reopen Passwords and try again.
 Passwords isn’t running.
 Passwords isn’t set up
 Passwords isn’t set up yet.
@@ -4231,6 +4415,7 @@ Passwords isn’t set up yet: open it to set it up, then try again.
 Passwords keeps no password for it (an item “{}”).
 Passwords keeps your items on this computer, encrypted, and can keep them in step with your 1Password accounts both ways. To sync, turn on Settings ▸ Developer ▸ Integrate with other apps in 1Password, then choose the accounts.
 Passwords keeps your items on this computer, encrypted, and can keep them in step with your 1Password accounts both ways. To sync, turn on Settings ▸ Developer ▸ Integrate with other apps in 1Password, then name the accounts.
+Passwords lost its connection. Olo will ask for approval again.
 Passwords on this screen has no SSH keys shared with it.
 Passwords unlocked without asking
 Passwords: Clipboard
@@ -4272,6 +4457,7 @@ Phone
 Phone Preferences…
 Phone Settings…
 Phone number:
+Pi
 Pi uses the endpoints its own settings name.
 Pick a day
 Pick from a Month
@@ -4316,6 +4502,7 @@ Olo updates the cursors it draws as soon as the theme loads. Restart apps that d
 Polish
 Pool
 Port
+Port 143 wants STARTTLS, which Olo doesn’t use for IMAP.
 Port {} is in use by another app.
 Port {} isn’t forwarded from {} any more
 Port:
@@ -4368,6 +4555,7 @@ Previous Tab
 Previous Week
 Previous auto-tiling layout
 Previous day, week or month
+Previous fingerprint: {}
 Previous tab in the window
 Previous workspace
 Print
@@ -4408,7 +4596,7 @@ Project
 Project Folder…
 Project draining.
 Project paused.
-Project restored.
+Project resumed.
 Project started.
 Project:
 Projects
@@ -4451,6 +4639,7 @@ Quit {}
 Quit {} Processes
 Quit, dropping the touches
 Quota Left
+Quota unavailable
 Quotas:
 Quote
 R
@@ -4512,6 +4701,7 @@ Ready
 Ready: it starts when somebody signs in
 Real-time priority
 Real-time timeout
+Rearranging Tiles
 Received
 Receiver
 Recent Folders
@@ -4543,6 +4733,7 @@ Record the screen, or stop
 Recording
 Recording a voice message, {}
 Recording a voice message, {}: Send Voice Message or Cancel Recording
+Recording without sound: {}
 Recording {} since {}
 Recording {} since {} (paused)
 Recording {} since {}, paused. Click to resume or stop.
@@ -4665,6 +4856,7 @@ Rename Project
 Rename Project…
 Rename Section
 Rename Session…
+Rename Tab
 Rename Tab…
 Rename Worktree…
 Renamed the project “{}”.
@@ -4736,7 +4928,7 @@ Restore
 Restore Copy-on-Write on index.db
 Restore Defaults
 Restore Files…
-Restore Project
+Resume Project
 Restore To…
 Restore copy-on-write
 Restore systemd lingering to off for olo-agent-armada
@@ -4888,6 +5080,7 @@ Save as GIF
 Save as:
 Save in:
 Save it first: it is opened from this computer.
+Save photos and videos as the preview shows them
 Save the {n} files of this list not saved yet.
 Save the {n} files of this pin not saved yet.
 Save to Downloads ▸ Olo Agent Armada, checked against what the agent sent.
@@ -4904,11 +5097,13 @@ Saved: {} is nudged with the default words.
 Saved: {} is nudged with these words.
 Saves Olo's settings and what apps keep between runs in one file, to bring back here or to another computer. What goes in:
 Save…
+Saving
 Saving Power
 Saving Power slows the processors and turns turbo off, Balanced speeds them up for work (leaning to saving on battery), Fastest keeps them quick; Top speed caps them (Balanced's 75% leaves out their hottest quarter). A GPU's Cooler and Quieter caps its clocks (Custom: its own, on Graphics), an SSD's Cooler and Coolest the power it may draw (a SATA SSD's, how deeply its link may sleep between commands), the fans' Cool, Cooler and Coolest how early they speed up (Auto: the computer's own way). On battery, a row not As the Mode holds whatever the mode.
 Saving it with your settings…
 Saving stopped: what was saved before is kept.
 Saving the log as {}… {}
+Saving the video…
 Saving {} of {}: {}…
 Saving {}…
 Saving…
@@ -4943,6 +5138,7 @@ Screenshot of the screen
 Screenshot of the window
 Screenshots
 Scroll
+Scroll for more · Esc clears the search
 Scroll for more · Esc closes
 Scroll while the middle button is held
 Scroll with:
@@ -5256,6 +5452,7 @@ Signed out here
 Signing in as {} with a key from Olo Passwords
 Signing in as {}…
 Signing in to Fastmail…
+Signing in to {}…
 Signs In With
 Signs in directly on host {} without touching your active account until complete. Running {} agents restart when idle and resume their conversations.
 Signs in directly on this host without touching your active account until complete. Running {} agents restart when idle and resume their conversations.
@@ -5380,6 +5577,7 @@ Started {n} hours ago
 Started {n} minutes ago
 Starting Tailscale…
 Starting Up
+Starting a video. Press Escape to cancel.
 Starting over…
 Starting the agents on {}
 Starting the agent…
@@ -5537,6 +5735,7 @@ System Font
 Systemd Linger:
 TCP opened in
 TCP/IP
+Tab name
 TCP’s own, idle
 TCP’s round trip
 TLS couldn't be set up: {}
@@ -5573,6 +5772,7 @@ Take calls on this computer
 Take or give back control
 Taken
 Taking Control…
+Taking a photo. Press Escape to cancel.
 Tap
 Tap and drag
 Tap the Windows key on its own for the command palette
@@ -5641,6 +5841,7 @@ That passphrase didn’t open “{}”.
 That password isn’t right.
 That password isn’t right. Try again:
 That secret is empty in Passwords.
+That tab connects the account to Mail and Calendar with its own sign-in.
 That's all of them. Press {} to learn your hands.
 That's all this step needs.
 That’s too big to be a .repo file.
@@ -5656,6 +5857,7 @@ The GPU
 The Host’s Key Couldn’t Be Remembered
 The Look’s Own
 The MTU is a number of bytes.
+The name the tab “{}” goes by, whatever runs in it:
 The New Build
 The Rex server isn’t connected.
 The SSH agent has no keys to try for {}.
@@ -5709,8 +5911,10 @@ The backups have no version of it.
 The backups have only the version there now.
 The backups take {} there
 The bell's count in:
+The certificate of {} has changed since you trusted it. Trust the new one only if you know why it changed, for example because you renewed it yourself. Otherwise someone may be intercepting the connection.
 The change couldn’t be made: {}.
 The change’s result is unknown. Check the agent before trying again.
+The charge limit is no longer available.
 The clipboard holds no file or picture to attach.
 The clock service (systemd-timedated) isn't answering.
 The code from {}, at {}.
@@ -5722,7 +5926,7 @@ The connection to this host ended.
 The copy is no longer available. Copy the picture again.
 The copy is whole. What stayed is in “{}”.
 The daemon refused.
-The day before, at 9 AM
+The day before, at {}
 The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
 The default words, under a line that names no one.
 The destination changed during the upload. Check these names on the host: {}.
@@ -5868,6 +6072,7 @@ The process has quit.
 The processor
 The processor (OpenH264)
 The program in this pane is asking for a password.
+The program it runs isn’t on this computer: {}.
 The project’s folder wasn’t changed: {}
 The record reads again, so it was left as it is.
 The repository has a worktree called {} already.
@@ -5894,6 +6099,7 @@ The sign-in was declined — nothing imported.
 The sign-in was made, but {} didn’t confirm it has it ({}). If its account still reads signed out there, sign in again.
 The sign-in wasn’t finished
 The sky and temperature now, and what's coming.
+The sound stopped reaching the video: {}
 The store
 The store is over its {} limit
 The system power profiles service is unavailable.
@@ -5943,6 +6149,7 @@ There are no network interfaces.
 There is no journal for this user to read (in /var/log/journal or /run/log/journal).
 There is no limit “{}”.
 There is nothing to share.
+There isn’t enough free disk space for the update. Clean the package cache (Maintenance), then try again.
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 There's no Bluetooth adapter.
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
@@ -5967,6 +6174,7 @@ Thinking ({})…
 Thinking:
 Thinking…
 Third folder
+Thirds
 This Computer
 This Computer (local)
 This Computer Can’t Draw a Screen Yet
@@ -6115,6 +6323,7 @@ Tidying: letting go of old snapshots
 Tile
 Tile All
 Tile All Tabs
+Tile Edges and Splits
 Tile With
 Tile all windows on the display
 Tiling, zooming, Tile All, cascading and fanning out all leave this space.
@@ -6239,6 +6448,8 @@ Trust
 Trust & Connect
 Trust Folder
 Trust Folder and Repository
+Trust This Certificate
+Trust This Certificate?
 Trust This Host
 Trust this repository’s key?
 Trusting the key…
@@ -6251,6 +6462,7 @@ Try it
 Try the Phone Again
 Try the Vault again after the host’s service is running.
 Trying each setting on it: {} of {}…
+Trying the usual server names at {}…
 Tuned for {}
 Tuned for:
 Tuning
@@ -6290,14 +6502,22 @@ Type a to-do above, and press Return.
 Type here to try the settings
 Type in All Panes
 Type the PIN for “{}” (often 0000).
+Type the account’s password.
 Type the code “{}” shows on its screen.
 Type the go-ahead in its terminal
+Type the incoming server.
+Type the incoming server’s port.
 Type the key to press after {}. Esc leaves it as it is.
 Type the keys. Esc cancels; ⌫ removes them.
 Type the keys…
+Type the outgoing server.
+Type the outgoing server’s port.
 Type the passkey shown by “{}”.
 Type the password it’s to be opened with.
 Type the repository’s address.
+Type the user name the incoming server takes.
+Type the whole address.
+Type them below. Your provider’s help pages list them.
 Type this
 Type to filter…
 Type with your palms down
@@ -6356,6 +6576,7 @@ Unknown Senders
 Unknown caller
 Unless the app says; kept while the pointer is over it.
 Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Unlock Passwords and try again.
 Unlock Terminal
 Unlock Terminal…
 Unlock {}’s terminal?
@@ -6373,6 +6594,7 @@ Unsafe shutdowns
 Unsupported CPU architecture ({})
 Until Tomorrow
 Until Turned Off
+Until it does, Mail can’t read this account.
 Until this finishes, {} stays stopped.
 Until {}
 Until:
@@ -6514,12 +6736,15 @@ Use an admin account on this host’s SSH address.
 Use any account with sudo access (e.g. admin@build-server or ubuntu@203.0.113.7).
 Use as:
 Use login user in place
+Use port 993, where servers take IMAP over TLS from the start.
 Use the Usual Order
 Use the kyber I/O scheduler on NVMe drives
 Use the pool
 Use this account
+Use {}
 Use:
 User
+User name:
 User {}, over SSH
 Username
 Username or Site
@@ -6533,6 +6758,7 @@ Using too much memory
 Usual round trip
 VPN
 VT engine:
+Valid until
 Validate Fully…
 Validate fully? Every byte {}{} is read back from {} and checked, as a restore would: it can take a while, at the download limit. The usual Validate compares checksums and reads only a sample back.
 Validated
@@ -6661,7 +6887,6 @@ What Each Mode Sets
 What You Did
 What agents and others on the host know you by
 What belongs to another user can’t be removed.
-What changes the project, and replies from its agents, still go to {}. Making this fork the lead gives it the project and makes {} read-only.
 What does my week look like?
 What follows them is from an older Olo: Apply to bring it up to date (an administrator's password is asked).
 What is in use can’t be removed yet.
@@ -6722,11 +6947,13 @@ When Olo starts Claude Code for a task (DiskBackup’s Agent Setup), in a Termin
 When a Frame Drops
 When am I free today?
 When am I free tomorrow?
+When another program asks for a photo or a video, Camera names the camera, the microphone and where the file goes, and waits for your OK before its countdown.
 When does the sun rise tomorrow?
 When held for:
 When no large piece is free, Intel’s driver takes smaller ones and windows keep drawing (Olo’s module, olo_gpu_pages).
 When on, programs on this host, its agents included, can sign in with your keys through the terminals you type in, while you’re connected. Passwords on this computer asks you first; once you allow it, they can use your keys until Passwords locks, or for 10 minutes after their last use. Off for a new host.
 When pressed:
+When this is off, Camera saves what the camera sees, so text reads the right way round. When it is on, photos and videos are mirrored whenever the preview is.
 When to Back Up
 When will the rain stop?
 When {} stops with work left, it is sent this after 20 seconds.
@@ -6788,6 +7015,7 @@ Window to workspace 9
 Windowing Mode
 Windows
 Windows stay where you put them.
+Windows to Workspaces
 Wireless Router
 With AirPods:
 With Another Window
@@ -6895,6 +7123,8 @@ Your palm over the right edge
 Your password couldn’t be checked ({}).
 Your password store has no items, or isn’t unlocked.
 Your phone’s calls, messages and one-time codes.
+Your provider’s help pages name it. It often starts with “imap.”
+Your provider’s help pages name it. It often starts with “smtp.”
 Your repositories
 Your services, timers, crontab and the Rex server on {} are running again.
 Your settings as they were are in “{}”.
@@ -6919,6 +7149,7 @@ Zoom In
 Zoom Out
 Zoom Pane
 Zoom Vertically
+Zoom and Size
 Zoom horizontally
 Zoom on Clicks
 Zoom or unzoom
@@ -6959,6 +7190,8 @@ and the {n} items in it
 and {n} more
 and {n} more panes
 and {} more
+another action replaced the quit
+another program set the fans’ curves
 answered
 answered by Auto Approve
 answered by an allow rule
@@ -7005,6 +7238,7 @@ can’t be read: {}
 ceiling {}%
 changed by {} {}
 changed {}
+charging
 charging, full in {}
 command
 compact
@@ -7047,6 +7281,8 @@ every hour
 every {n} minutes
 exit code {}
 exited
+fan {} refused Olo’s curve
+fans {} refused Olo’s curve
 fields
 files
 filtered
@@ -7120,6 +7356,7 @@ its session has ended.
 its shells have all ended
 its turn
 its updates are failing
+it’s a link, and its name comes from the launcher it leads to
 just now
 kache is stopped
 kache is stopped: builds go on uncached
@@ -7142,6 +7379,7 @@ key file not found at {}
 last resort
 last seen recently
 left to the firmware for now
+left to the firmware: {}
 less than a minute
 less than a minute left
 level {} of 7
@@ -7218,6 +7456,7 @@ olo-complete didn't answer while learning.
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
 olo-termd is running (process {}, up {}).
 on
+on Olo’s fan curve
 on a fast core at a high clock
 on battery
 on battery: it waits for power
@@ -7239,6 +7478,8 @@ only folder and Find windows move
 only terminal windows move
 op added “{}” to {}.
 op allowed without asking
+op can change your passwords.
+op can use your passwords.
 op changed Passwords without asking
 op changed “{}”.
 op deleted “{}”.
@@ -7315,6 +7556,7 @@ that test no longer holds slots
 the DiskBackup service isn’t running
 the account signed in
 the account’s
+the account’s password or an app password
 the agent didn’t start: {}
 the backup isn't open
 the backups' folder in Google Drive was made again elsewhere: following it there
@@ -7380,6 +7622,7 @@ this computer
 this connection still uses it
 this event
 this host
+this kernel can’t give the fans back to the firmware
 this site
 through QUIC
 through SSH
@@ -7405,6 +7648,7 @@ turned off for every host
 typing in {}’s message bar
 typing in {}’s terminal
 unassigned
+unchanged: the one in the keyring
 under a minute
 under a second
 unknown
@@ -7434,6 +7678,7 @@ visibility down to {}
 waiting for checks
 waiting for lead
 waiting for {}
+web app
 website
 what came isn’t what was sent (its SHA-256 differs)
 what holds it back
@@ -7645,6 +7890,7 @@ your own picture
 {} a minute
 {} a second
 {} accounts
+{} accounts are set up on the {} tab.
 {} added a reminder for {}: {}
 {} ago
 {} ago · click a graph for another moment
@@ -7699,6 +7945,7 @@ your own picture
 {} couldn’t all be put back: {}
 {} couldn’t all be started again: {}
 {} couldn’t be cloned: {}
+{} couldn’t be found. Check the server’s name.
 {} couldn’t be put back in the Trash. Look in “{}”.
 {} couldn’t be read: {}
 {} couldn’t be unpacked.
@@ -7717,11 +7964,14 @@ your own picture
 {} didn’t accept your keys for root
 {} didn’t accept your keys for {}
 {} didn’t answer
+{} didn’t answer. Check the port, or try again later.
 {} didn’t download: {}
 {} didn’t say how its limits stand.
+{} didn’t take the user name and password ({}).
 {} different commands, of {} run
 {} does not have sudo on this host
 {} doesn’t hold a JSON object.
+{} doesn’t offer STARTTLS on this port. Use TLS on port 465 if it has it.
 {} dpi as it comes
 {} effort
 {} extents
@@ -7814,6 +8064,10 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is signed out of the Token Pool: sign in to it again ({}).
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
+Turn on another display before switching off {}.
+Olo couldn’t switch off {}. It’s still on.
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+{} is switched off.
 {} is the host’s own address: it isn’t opened here.
 {} is there already.
 {} is told it’s from {}, sent from this tab: typed in now if it’s waiting, after its step if it’s working, kept in its inbox if it isn’t running. What you write here is yours alone: nothing arriving in the terminal changes it. Shift+Return starts a new line.
@@ -7849,6 +8103,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} isn’t text (line {}, column {}).
 {} items in it, {} unpacked
 {} joined the pool; {} still isn’t signed in.
+{} keeps its mail at {}. These are that provider’s servers.
 {} kept in {}{}.
 {} kept of {}
 {} kept, still shared with builds' target folders
@@ -7869,6 +8124,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} minutes before
 {} ms
 {} need you
+{} needs a {} sign-in, which Olo doesn’t have yet.
+{} needs an app password for Olo. Make an App Password opens the page where you create one.
 {} needs full access.
 {} needs signing in again
 {} needs your answer
@@ -7924,10 +8181,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} pressed in the last minute
 {} pressed {}
 {} profile · not in force: {}
+{} profile · {}
 {} put “{}” under {} on the Status Board
 {} ran out of quota ({})
 {} ran out of quota ({}). Choose an option in the terminal.
 {} read back
+{} remaining
 {} renamed the project “{}” to “{}”
 {} repeats. Change only this one, or every one of them?
 {} repositories, {} on. Packages come from those that are on.
@@ -7946,6 +8205,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} sent “{}”
 {} sessions with {} are back on {}.
 {} shared with this screen
+{} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
 {} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
 {} signs in with:
@@ -7997,6 +8257,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} wants your attention
 {} was added.
 {} was already removed.
+{} was disconnected.
+{} was disconnected. The video was saved up to then.
+{} was kept as you changed it; the package’s new version is beside it, as {}.pacnew.
 {} was made again since you were asked.
 {} was moved, but part of the original stayed behind.
 {} was removed.
@@ -8012,6 +8275,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} words a minute · {}% right
 {} {}, {}
 {} {}, {}, {}
+{} · the fan service is stopped
 {}, {} there
 {} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
 {} µs a report typically, the longest {} µs
@@ -8112,7 +8376,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {}: {} applications. Click to show them.
 {}: {} examples, {} steps, {} ms on the {}
 {}: {}. {}. {}
-{}:00 {} hits, {} misses, {} built incrementally, {} not cacheable
+{} · {} hits, {} misses, {} built incrementally, {} not cacheable
 {}; not allowed {} (sign in again)
 {}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
 {}a heading {}
@@ -8123,6 +8387,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {}’s Screens Can’t Be Reached
 {}’s Token Pool is from an older Olo. Update it to see and manage it here.
 {}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{}’s certificate isn’t one your system trusts.
 {}’s command is taken off:
 {}’s command, not a job
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
@@ -8169,10 +8434,13 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 “{}” already has a lead, {}: a project has one. For another lead, make another project.
 “{}” and {n} more are still running in them, and stop.
 “{}” and {n} other programs are still running in this window. Close it anyway?
+“{}” can sign in with your SSH keys.
+“{}” can use the requested item.
 “{}” can't be found.
 “{}” can't be imported. {}
 “{}” can't go inside itself.
 “{}” can’t be deleted: 1Password keeps it for every account.
+“{}” can’t be opened.
 “{}” can’t be read: it wasn’t attached.
 “{}” changed while it was read. Start the upload again.
 “{}” couldn't be imported. {}
@@ -8442,3 +8710,1542 @@ Style:
 Loading font styles…
 Couldn’t load font styles: {}
 Style missing; using {}.
+Mixed {}
+Window {}
+Unknown app
+Show Selected
+Show All {}
+Show Last Tab
+Application
+Filter tabs
+No matching tabs
+Click a row to show its tab.
+Olo approved an unlock request without asking.
+The saved password was rejected. Olo will ask for approval again.
+Tab Bundle
+Bundle Tabs
+{} stayed outside the bundle.
+At least two tabs must be available.
+Answer the prompt first.
+Release input first.
+This window must stay visible.
+This window is being shared.
+Bundle {n} Tabs
+The tabs changed. Open the menu again.
+Undo Bundle
+Put in Bundle
+Put Back in Bundle
+Show in Separate Window
+Hide Group
+In Tab Order
+Sort by Name
+Group by App
+Use App Names Only
+OpenSSH client
+OpenSSH server
+Doctor couldn’t verify ML-KEM support. Check the OpenSSH settings manually.
+Doctor left the file unchanged because it contains local edits.
+Prefer ML-KEM for SSH connections.
+Replace the old settings with algorithms this computer supports.
+Remove the old settings so OpenSSH uses the system policy.
+Check the OpenSSH settings again before applying this change.
+OpenSSH rejected the settings. Doctor restored the previous configuration.
+Doctor couldn’t restore the OpenSSH settings. Check the file before restarting SSH.
+OpenSSH prefers ML-KEM.
+Choose the system upgrades to apply now.
+Doctor needs administrator rights to read /etc/ssh/sshd_config.d. It can’t tell whether its file is there. Ask an administrator to check the folder.
+• {} (not applied)
+Check in step 2
+SSH failed to restart. Doctor restored the previous settings and started the server again.
+The SSH server is stopped. Doctor restored the previous settings but couldn’t start the server. Ask an administrator to start it.
+Rename Bundle…
+Toggle Selection
+Selected conversations: {}
+Choose an action from the Message menu.
+Choose a folder in the same account as the selected conversations.
+Star
+Unstar
+Mark as Unread
+Unsnooze
+Move to Inbox
+Taken back: {}.
+Redone: {}.
+{}. ⌘Z takes it back.
+A security problem
+Arch news
+Architecture
+Arch’s security tracker lists {} as affected and {} as the fix.
+Asking for permission…
+CachyOS’s updater
+CachyOS’s updater’s checks couldn’t be turned off: {}
+Changing the packages…
+Checked after each update
+Checks once a day
+Clean Package Cache
+Clean Package Cache…
+Cleaning the cache…
+Couldn’t be read
+Downloading {}
+Downloading: {} of {}
+Error: {}
+Fetched
+Fetching Arch’s security advisories…
+Fetching the repositories’ lists…
+It now also changes: {}.
+It now also removes: {}.
+It only installed packages: nothing older to put back.
+Its checks are off
+Its packaging’s whole history
+Its page on archlinux.org
+Maintenance
+Mirror List
+Needs
+No longer in it: {}.
+None now.
+None since the last update
+None to merge
+Not needed
+Nothing read yet.
+Nothing to clean
+Nothing to do: everything is up to date.
+OS Updates reads what’s installed and what each repository has.
+Open OS Updates to review them.
+Order
+Package cache
+Packages nothing needs
+Read Arch’s news first: it says when an update needs something done by hand.
+Reading Arch’s news…
+Reading its packaging’s history…
+Remove Packages Nothing Needs…
+Remove These Packages…
+Remove {n} Packages Nothing Needs
+Restart Services
+Restart These Services
+Restarting the services…
+Select a repository to see where its packages come from.
+Select a row to see what it is and what can be done.
+Settings files
+Since the review
+The cache was cleaned: {} freed.
+The cache wasn’t cleaned: {}
+The installed packages can’t be read: {}
+The kernel was updated: restart to use it
+The mirrors have newer lists than when you reviewed it.
+The news couldn’t be read: {}
+The update has changed since you reviewed it
+These services still run libraries the update replaced: {}. Restart them from Maintenance, or restart the computer.
+Trust this packager’s key?
+Turn Off Its Checks
+Turning off CachyOS’s updater’s checks…
+Waiting for your answer
+Warning: {}
+What Changed
+cache
+fetched {}
+pacman asks this before changing anything.
+pacman couldn’t be asked: {}
+pacman keeps every package it downloads, to go back to an older version without downloading it. Cleaning keeps the newest {} versions of each installed package.
+pacman.conf names no repositories.
+pacman’s settings (/etc/pacman.conf) can’t be read: {}
+{n} More Advisories
+{n} Packages
+{n} files to merge
+{n} of them fix security problems. Open OS Updates to review them.
+{n} run replaced libraries
+{n} services restarted.
+{n} since the last update
+{n} updates are waiting
+{} can go
+{} couldn’t be restarted: {}
+{} of {} (a package in two repositories comes from the earlier one)
+{} repositories, searched in this order, as /etc/pacman.conf lists them.
+{} {} isn’t in pacman’s cache any more.
+{} {} isn’t in pacman’s cache, so it can’t be reinstalled.
+Replaced by another
+Nothing to change.
+Setup kept your login screen because it can only restore GDM or SDDM.
+Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
+It can’t be worked out
+It didn’t finish
+Check for system updates automatically
+cachy-update checks daily. If OS Updates also checks automatically, you may get two notices. You can still run cachy-update in Terminal if you turn off its checks.
+Automatic checks are off for cachy-update. You can still run it in Terminal.
+Couldn’t install {}. {}
+Couldn’t remove {}. {}
+“{}” isn’t a valid package name.
+pacman.conf excludes {}.
+The configured repositories have no package named {}.
+On Arch, update the whole system in OS Updates.
+On Arch, manage repositories in pacman.conf and update the system in OS Updates.
+These packages need a system update. Update the system in OS Updates first.
+{} If the lists are stale, update the whole system in OS Updates.
+Screen Lock
+Password Manager
+Codes & Secrets
+Screen Lock…
+Screen Saver…
+Power…
+The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
+Turn on the screen saver to use its password lock.
+Display timeout on battery: {}. Plugged in: {}.
+Display timeout: {}.
+Checking for a presence sensor…
+Olo found no presence sensor.
+Change wake and dim settings in Power.
+Olo Passwords
+Olo Passwords Settings…
+{} Choose where to look for codes in Security ▸ Codes & Secrets.
+Auto Approve’s countdown
+CLI default
+Keep It Going’s most in a row
+Keep It Going’s wait
+denied tools
+effort
+environment
+flags
+kept prompt
+model
+the account’s MCP servers
+the section “{}” of “{}”
+use of the Token Pool
+{n} sections
+{} answered {}’s approval
+{} answered {}’s approval: {}
+{} answered {}’s question
+{} asked {} to wind down and save its work
+{} changed Keep It Going’s words for {}
+{} changed a reminder of {}’s: {}
+{} changed the project “{}” from a manifest
+{} changed {} from {} to {}
+{} changed {}’s {}
+{} chose a new conversation for {}
+{} collapsed {}
+{} elevated {} for {}, until {}
+{} ended {}’s elevation
+{} expanded {}
+{} gave {} its own command: {}
+{} gave {} its reminder: {}
+{} let fold as its view suggests {}
+{} made the fork {} the project’s lead
+{} made {} the project’s lead
+{} of “{}”
+{} paused {}
+{} pressed “{}” on the pin “{}”
+{} removed a reminder of {}’s: {}
+{} removed {}
+{} reset {}’s elevation until {}
+{} resumed {}
+{} said Got It to “{}”
+{} sent {} a message
+{} stopped Auto Approve’s countdown on {}
+{} stopped {}
+{} took “{}” off the Status Board, from {}
+{} turned {} off for {}
+{} turned {} on for {}
+Can’t open your passwords
+Close all other copies of Passwords, then try again.
+Enter your password.
+Enter your previous login password to open the vault and use your current password from now on.
+Files Kept
+Have you closed all other copies of Passwords? Passwords can now recover the unfinished save.
+Keep Saved Vault
+Open the last saved vault? Passwords will keep the other save in a separate file.
+Opening your passwords…
+Passwords can’t read the first save. Start a new vault and keep the file, or cancel to restore a backup.
+Passwords couldn’t move the unfinished save. Both files are unchanged.
+Passwords is already open
+Passwords kept the original file at “{}”.
+Start New Vault
+The old key is still in your login keyring. Passwords will try to remove it next time.
+The vault changed. Enter your password again.
+To open “{}”, quit Passwords, move “passwords.vault” aside and copy this file to “passwords.vault” in the same folder.
+Two saves found
+Unfinished first save
+Unfinished save
+Unlock
+Unlock your login keyring and try again.
+Yes, Continue
+Your login password changed
+A newer version of Olo saved “{}”. Quit Passwords and update Olo, then open Passwords again.
+Passwords can’t read “{}”. Quit Passwords and restore “passwords.vault” from a backup. To start a new vault, move the file aside and open Passwords again.
+Passwords couldn’t record the last sync. Review the changes at the next sync.
+Update Olo to open this vault
+Site
+Tooltips show after:
+Both are for every program, and for the touchpad too.
+Arch’s news says when an update needs something done by hand. Read what’s new before updating.
+An update replaced the running kernel. Until the computer restarts, drivers that aren’t loaded yet (a USB device plugged in) can’t load.
+The computer runs the newest kernel installed.
+Installed only because another package needed them, and nothing installed needs them now.
+After an update, a service that was running still uses the libraries it started with until it restarts. OS Updates finds them as each update ends.
+Each package’s is checked
+Not checked: its packages could be anyone’s
+Its signature is checked
+Everything waits
+{} (built {})
+When a package brings a new version of a settings file that was changed here, the change is kept and the package’s version is put beside it (.pacnew). Compare the two, merge what’s new, then remove the .pacnew file. A .pacsave file is a changed one kept aside when its package was removed, or when the package’s version took its place.
+Where From
+Metalink
+Mirror list
+Made
+Checked every
+Signatures
+Metadata
+Cost
+If it’s down
+Leaves out
+Only
+Proxy
+Came with
+Settings file
+Disk space
+Versions
+Installed as
+Licence
+Home page
+Issued
+Fixes
+Security Advisory
+Advisory
+Replaces
+Conflicts With
+Since the Last Update
+Earlier
+Can go
+pacman’s list
+Said In
+Servers, in the order tried
+Everything is up to date
+Checked {}. Check again with {}.
+{} more
+{} less
+New Version
+Other Update
+Security Update
+All Inboxes
+Unread
+Starred
+Snoozed
+Drafts
+All caught up
+Nothing's in any inbox. New mail shows here as it comes.
+Reply All
+Delete for Good…
+Nothing to read
+No message selected
+Mailboxes
+Mail Archive
+Anywhere
+In
+Subject
+Mail From
+Mail To
+nothing found
+Found on this computer
+Search on Server
+Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+{} cannot start because pool.accounts is missing. Restore the file from backup.
+{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
+{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
+{} cannot start because an account change is unfinished. Resume the change in Providers.
+Account Pool manages {}. Use Providers to manage sign-ins.
+Item Archive
+Conversation Archive
+Archive {n} Conversations
+Unarchive {n} Conversations
+This item is in the Archive.
+Modified {}
+Created {}
+{n} items selected
+in {} and {}
+across {n} locations
+Merge Items…
+Move to
+Merge Items
+Merge into “{}”
+Merging…
+Merge {n} items into one. Passwords keeps each distinct field, website, tag and note.
+Primary item:
+Move to Archive (recommended)
+Delete permanently
+Other items:
+Loading item details…
+Added fields:
+Added websites:
+Added tags:
+Notes appended from:
+Attachments carried over:
+Kept differing “{}” from “{}” under {}
+Deleting other items with attached files can’t be undone.
+{n} identical fields kept once.
+All fields match.
+Merge {n} Items
+Preview
+“{}” is a {} (merged into {}).
+“{}” has an attached document (“{}”). Keep the other items in the Archive if you still need that file.
+API Credentials
+Bank Accounts
+Categories
+Credit Cards
+Crypto Wallets
+Databases
+Driver Licenses
+Identities
+Logins
+Medical Records
+Memberships
+Outdoor Licenses
+Passports
+Password Items
+Reward Programs
+SSH Keys
+Secure Notes
+Servers
+Social Security Numbers
+Software Licenses
+Wireless Routers
+{} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
+{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
+{} cannot start because the pool host cannot report ownership. Update the pool host.
+Restore pool.accounts
+Restore the record and key
+Unknown format. Update Olo.
+Resume change in Providers
+{} cannot start. Armada’s settings in config.toml changed. Restore the previous tui.status_line list with five-hour-limit and weekly-limit first.
+{} cannot start. Armada’s settings in settings.json changed. Restore statusLine.type and statusLine.command to the values Armada set.
+{} cannot start. Armada’s settings in .gemini/antigravity-cli/settings.json changed. Restore statusLine.command and usageIndicators to the values Armada set.
+Restore status line
+Update Armada for Account Pool
+Pool offline. Restart it.
+Update the pool host
+Passwords couldn’t reopen the vault after the update.
+This version cannot run Account Pool. Install the matching Olo version.
+Host Port
+Local Address
+Forward Port…
+No Ports Forwarded
+Forward a port to use an app on the host from this computer.
+Update Armada on both computers to forward ports.
+Cannot open this port
+1024 to 65535
+{} forwarded port {} for {}.
+{} changed the forward to port {} for {}.
+{} stopped forwarding port {} for {}.
+Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
+This project already forwards that port to that person.
+The app has disconnected.
+No such forward in this project.
+Connect to the host first.
+Agent Details
+Agent Details…
+Content filtered
+Context
+Entry model
+Needs approval
+Session
+Slow response
+Startup settings
+Viewing
+Changes and replies go to {}
+Changes at next start
+Full Permissions lets the program skip its own approval prompts. It does not grant sudo or change Auto Approve.
+Full Permissions updated.
+Full Permissions…
+Keep It Going paused
+Make {} the lead instead of {}?
+Make {} the lead?
+Passwordless sudo
+Read-only fork
+The agent restarts when idle to apply this change.
+This change applies the next time the agent starts.
+Turn off Full Permissions for {}?
+Turn on Full Permissions for {}?
+ends {}
+{} min left
+Update Olo to choose a password manager and unlock with the screen.
+Default Manager
+1Password
+Use this manager for SSH and Git
+Change how Olo Passwords syncs with 1Password, clears the clipboard and answers the op command.
+Olo Passwords stays locked when you unlock the screen. It keeps your settings for when you switch back.
+Locking and Unlocking
+Locking your screen always locks Olo Passwords.
+Unlock with the screen
+Enter your password once to unlock both. If you chose Lock in the File menu, Passwords stays locked.
+Face and Fingerprint
+After you use your password once this session, your face or fingerprint can unlock both if Passwords allows it.
+1Password decides when to lock. Unlocking your screen won’t unlock 1Password.
+In 1Password, open Settings, then Security to choose when it locks and how to unlock it.
+Open 1Password
+Olo couldn’t open 1Password. Check that it’s installed.
+Approve Without Asking
+During approval, Olo can say yes when 1Password asks to unlock for you. You’ll see a notice each time. Other requests still ask. Locking your screen ends approval.
+At your next sign-in, Olo will leave your SSH agent alone.
+Your SSH configuration names another agent, {}. Check IdentityAgent in ~/.ssh/config.
+Sign in again to use this manager for SSH. If your login provides an agent, Olo keeps it.
+SSH uses Olo Passwords in this session.
+SSH uses 1Password in this session.
+Focus Request
+Provider busy
+Refusals ({})…
+Review Request
+Review Request…
+Unlock Passwords to update the forecast
+Update Passwords to use the Weather widget
+Open Weather to allow access to the key
+Weather is waiting for its API key.
+{} is waiting for Passwords.
+Apps are waiting for Passwords.
+Unlock Passwords
+Date {0} {1}
+Date {0} {1} {2}
+Month {0} {1}
+Short weekday {0} {1}
+Long weekday {0} {1}
+Date and time {0} {1}
+{} AM
+{} PM
+January in a date
+February in a date
+March in a date
+April in a date
+May in a date
+June in a date
+July in a date
+August in a date
+September in a date
+October in a date
+November in a date
+December in a date
+May as a month
+Connecting to the login service…
+Enter your password
+Signing in
+No account added
+Account added
+This account is already active.
+A running program is using this account.
+Replace the sign-in for this standby account?
+The sign-in terminal disconnected.
+Add {} Account
+Save Account
+Sign-in ended
+Reconnect before the sign-in expires to continue.
+Account Pool couldn’t save this sign-in.
+Cancel discards the unsaved sign-in.
+Account Pool will discard the old sign-in. The account will stay on standby.
+Account Pool kept the existing sign-in.
+The program keeps its account and continues working.
+Running programs keep their current accounts.
+Try Again opens a new sign-in terminal.
+Incorrect password
+Welcome
+There's no session to start
+The login service isn't answering ({})
+its connection ended
+Can’t check passwords ({})
+Swipe your finger or enter your password
+Touch ID or enter your password
+Fingerprint not recognised
+Your face wasn’t recognised.
+This computer is locked.
+until {}
+now, until {}
+Then {} · {}
+Calendar: {}.
+Calendar: {}. {}{}
+Weekday {0} day {1}
+Later today at {}
+Tomorrow at {}
+Back {}
+Back {} {}
+Later Today
+This Weekend
+Starting at {}
+Nothing in the {0} weeks from {1}.
+Snoozed until {}
+Whole hour {} AM
+Whole hour {} PM
+The pin “{}” was changed {} times, last by {}
+{} removed the pin “{}”
+{} gave the pin “{}” to {} and removed the command set by {}
+{} removed the source of the pin “{}”
+{} set the pin “{}” to run “{}” every {} s in {}
+{} waits for your answer on the pin “{}”
+{} waits for your approval of the pin “{}”
+{} asks you to look at the pin “{}”
+{} asks to use a tool
+The hook sent no request. Armada read this from the screen.
+{}’s conversation may have changed. Choose which one to resume.
+Delivery attempts: {}
+Oldest message from {}
+{} via agent {} (no approval)
+Inspect with {}
+{} sent a file
+{} changed a pin
+{} asked for your attention
+{} stopped running
+A job ended
+{} did something
+Someone
+The prompt is too tall to read here. Answer in the agent’s terminal.
+Use --trash with absolute local paths or --empty-trash alone.
+Tracker is running from before this update. Quit it and try again.
+Tracker didn’t confirm the request. Check the Trash before trying again.
+Tracker needs file names in UTF-8.
+Choose separate items outside the Trash. Leave your home folder and folders that contain the Trash in place.
+Undoing…
+No items.
+No item selected
+Sync with 1Password?
+Checking this computer
+Getting what Olo needs
+Downloading Olo
+Unpacking Olo
+Copying files
+Adding Olo to the login screen
+Adding RPM Fusion
+Installing Olo's login screen
+Installing Olo's boot splash
+{}, {}; {} GB free.
+Installing {} first, which Olo installs software through.
+{} MB of {} MB
+Part {} of {}: {}
+{}% unpacked
+Olo is your session from your next login.
+{}…
+{}: done.
+the network is unreachable
+Check your network connection and try again. The Installer keeps what it downloaded.
+“{}” failed. {}
+Installation completed. Olo {} is on this computer.
+Restart the computer. Olo starts when you sign in on Olo’s login screen.
+Log out. Before you log in again, choose “Olo Desktop” from the session menu. Your other desktop is still there.
+Log out. Before you log in again, choose “Olo Desktop” from the gear menu beside Sign In. You can still choose GNOME.
+Installation stopped. Click “Begin” to continue where you left off.
+Installation completed
+Olo’s newest release
+{} on this computer, for {}
+Fewer Options
+More Options
+Installer
+The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
+Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+Olo is made for x86_64 and aarch64 computers; this is {}.
+Olo needs about 9 GB free in your home folder; there are {} GB.
+The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and CachyOS.
+Check the network connection, then try again.
+Check the network connection, then try again. If the system's software was updating, let it finish first.
+RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+Finding Olo
+Check the network connection, then try again: what has come so far is kept.
+Try again: if the archive was damaged, it's downloaded again.
+Make some room in your home folder, then try again.
+The archive is missing a part: try again.
+Try again.
+The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+Try again: this computer has no other login screen, so Olo needs its own.
+Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out.
+Olo's boot splash couldn't be drawn
+Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Read Olo’s licence. To install Olo, you must agree to it.
+Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
+Olo installs in your home folder (~/.local). Choose Olo or GNOME each time you log in.
+The new version will replace Olo {}.
+Save your work and close other programs. Click “Begin”. The Installer asks for the administrator’s password once. You can stop and resume at any time.
+{} The Installer will update the existing copy.
+Olo needs about 9 GB. Your home folder has {} GB free.
+Sign in with Olo to unlock its keyring too. Your current login screen stays installed.
+Sign in with Olo to unlock its keyring too. GNOME’s login screen (GDM) stays installed.
+Show Olo’s picture instead of the usual one when the computer starts.
+These repositories are already available for NVIDIA drivers and more video formats.
+Add repositories for NVIDIA drivers and more video formats. This computer has an NVIDIA card.
+Add repositories for NVIDIA drivers and more video formats.
+Version {}
+Olo is a desktop in the spirit of BeOS. It’s fast, light and easy to understand for people and the agents working alongside them.
+About Installer
+Fixing…
+Fixed.
+Applied.
+Fix {} {}
+Fix {}
+Apply {} {}
+Apply {}
+Sharing expired for Vault item {}.
+Vault item {} is no longer shared. The service refused a request from {}.
+{} signed {} {} with the {} key ({}).
+Host updated to {} · {}
+Connect to the host once with Olo Agent Armada to update Agent Screens to {}.
+Agent Screens will update to {} when the running screens stop.
+Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
+Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
+Agent Screens is newer than {}. Keep the installed release.
+this release
+{} started · {}
+Olo settings before an import ({})
+This account's processes
+Asking for the password…
+Full: every process, every setting
+{n} cores
+I/O
+Resource Pressure
+some: {}
+all: {}
+Set {}
+Double-click one to change it (with full access)
+Double-click one to change it
+How readily memory is swapped out (0 to 200)
+How readily file metadata caches are freed
+Memory that may wait to be written before writers wait (%)
+Memory that may wait before writing starts (%)
+Memory overcommit (0 guess, 1 always, 2 never)
+Pages read from swap at once (2ⁿ)
+Memory kept free (KB)
+Group a session's tasks for fairness
+The highest process ID
+The most threads at once
+The most open files at once
+Files a user may watch for changes
+Connections waiting to be accepted, at most
+TCP congestion control
+Process {} · {} · {}
+Process {}
+{n} dropped
+{n} gaps
+{}{} · load {}
+Busy
+I/O wait
+Used
+Cached
+Network In
+Network Out
+Charge
+{} taken
+under 1 µs
+without SIMD
+Yes ({} before)
+Each suggestion, from the question to the answer sent
+Slower than brush waits: some hints are brush’s own
+Disk Read
+Disk Written
+Electrical Power
+Charging
+Discharging
+Full
+Not charging
+Hottest: {}
+Hit
+Hit (remote)
+Miss
+Not cacheable
+Miss: {}
+not supported by kache
+not a compile
+kache's own reason
+not recorded
+flags or features
+first build here
+a new compiler
+the environment
+a dependency changed
+its source changed
+build settings
+evicted from the store
+{n} builds
+{}, {}% hits
+Its provider refused the sign-in.
+`{}` is running: stop it first (oa stop {} {})
+`{}` is starting: stop it first (oa stop {} {})
+one of its jobs hasn’t ended: {}: cancel it (oa job cancel {}) or wait for its end
+the host said no more
+{} of its jobs haven’t ended: {}: cancel them (oa job cancel ID) or wait for their end
+Restored from {}
+Signature {} · {}
+GNOME Shell ({})
+Mutter ({})
+KWin ({})
+GNOME's keyboard settings daemon ({})
+GNOME's media keys daemon ({})
+GNOME's power daemon ({})
+GNOME's XSettings daemon ({})
+GNOME's colour daemon ({})
+GNOME's dconf service ({}), where olo-dconf answers
+GNOME's portal backend ({}), where olo-portal is the backend
+GTK's portal backend ({}), where olo-portal is the backend
+GNOME Keyring ({}), where Olo's keyring answers
+gvfs ({}), where programs Olo starts use GIO's own files
+gvfs's FUSE folder ({})
+gvfs's metadata ({})
+gvfs's disk monitor ({})
+gvfs's phone monitor ({})
+gvfs's camera monitor ({})
+gvfs's iPhone monitor ({})
+gvfs's online accounts monitor ({})
+GNOME Online Accounts ({})
+for {n} days
+for {n} hours
+for over an hour
+“{}” has run {}
+“{}” {}
+and {n} more for over an hour
+A test desktop is still running
+It is a whole desktop of its own, started by Olo's development tools to try something and never stopped. It still draws and holds memory with no one watching: {}. Ending it leaves your own desktop as it is.
+{n} test desktops are still running
+Each is a whole desktop of its own, started by Olo's development tools to try something and never stopped. They still draw and hold memory with no one watching: {}. Ending them leaves your own desktop as it is.
+Nothing is backed up
+DiskBackup isn't set up. Open DiskBackup and choose where backups go (a disk of its own, or your Google Drive): from then on your home folder is backed up every hour, at the computer's idle priority, encrypted, its key kept in Passwords.
+DiskBackup isn't running
+Its service (olo-diskbackup --service) starts with your session and isn't running: nothing is backed up to {} until it does.
+Start It
+Backups are paused
+DiskBackup is set up to back up to {}, but turned off: what changes now isn't backed up.
+Not backed up for {n} days
+DiskBackup backs up to {} when you ask it to, and hasn't for a while.
+Nothing backed up for {n} days
+Nothing backed up yet
+yet
+DiskBackup backs up to {} {}, and nothing has finished {}.
+The last didn't finish: {}.
+Your files are backed up
+DiskBackup last backed up to {} {}.
+DiskBackup's key is only on this computer
+The backups are encrypted with a key kept in this computer's keyring alone: if this computer is lost, they can't be read. Keep it in Passwords too (and so in 1Password), and any computer can restore them.
+The last backup isn't whole
+Checked once it was made, it was missing what some files need ({}): those can't be restored as they were. The damaged parts are let go of, and the next backup sends again what it can.
+a key remapping daemon
+a key remapper
+Input Remapper's daemon
+Input Remapper's reader
+a keyboard remapper
+Interception Tools' daemon
+No input remapper is running
+Olo reads the keyboards and mice itself.
+{} is running and starts at boot
+{} is running
+{} starts at boot
+Stop and Uninstall {}
+It was installed by hand (/usr/local/bin/{}): the fix stops it, takes it off the boot and removes it; its configuration under /etc is left for you.
+Stop {}
+The fix stops it and takes it off the boot.
+{} is {}: it grabs the keyboards (and any mouse with keys on its motion node, such as a Logitech G309) and types through a virtual one{}. Olo maps the Mac keys and Caps Lock itself (Preferences ▸ Keyboard), and a mouse it can't reach ignores Olo's speed and acceleration settings. {}
+No other desktop's daemons run in this session
+Nothing fights Olo for the keys or the power settings.
+A program of another desktop runs in this session
+{n} programs of another desktop run in this session
+{}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
+Quit Them
+{}, process {}
+{}, processes {} and {}
+Nothing of GNOME's runs
+Olo answers for dconf, the portals and the keyring itself, and programs it starts use GIO's own files.
+One of GNOME's services runs
+{n} of GNOME's services run
+{}. Olo has its own in their place; something started these before Olo's took over (the start of the session, or a program started before an upgrade), and they aren't needed. Quitting them is safe: what asks for dconf, a portal or the keyring reaches Olo's.
+Programs started before keep asking gvfs for network folders until they're started again.
+Names: {}, {}
+Descriptions: {}; {}
+Sentences: {} {}
+{} (host time)
+This power mode is unavailable.
+The power service has stopped.
+Display {} is no longer available.
+{} doesn’t support the resolution {}.
+You can’t change the brightness of {} here.
+{} doesn’t support variable refresh rates.
+You can’t change the resolution of {}.
+{} doesn’t support that display mode.
+This connection to {} doesn’t support HDR.
+Olo couldn’t set HDR on {}.
+Olo couldn’t apply the change. {}
+Olo can’t control display {} directly.
+Show Olo's start-up screen as the computer starts
+From the moment the computer starts until you log in, it shows the system's own logos. Olo's start-up screen (its wordmark and the row of icons lit as it starts) can show instead, at your screen's scale ({}), and asks a disk's password in Olo's field. It's made into the start-up image, which takes a minute or two; Olo Doctor can go back to the one before.
+Use Olo's Start-Up Screen
+Olo's start-up screen is out of date
+It was drawn at {}, and the computer's own screen is at {} in Olo now: drawn again, it's sharp at that scale.
+It was drawn by an older version of Olo: drawn again as this one draws it.
+Update It
+Olo's start-up screen isn't in the start-up image yet
+It's installed, but the start-up image (initramfs) the computer starts from was made before it, so the computer starts with what was there. Making the image again takes a minute or two.
+Make It Again
+Olo's start-up screen shows as the computer starts
+Drawn at {}, in the start-up image.
+Use the One Before
+Play Olo's chime as the computer starts
+Olo's chime plays as you log in. It can play as the computer starts instead, as a Mac's does: from its own speakers while the start-up screen shows, at the volume they were last set to (none while they're muted). It plays the chime chosen in {}, and none if anyone on this computer turned the start-up sound off.
+Play It as the Computer Starts
+and this one's is newer
+and its service isn't set up as this version sets it up
+It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date.
+Olo's start-up chime is an older version
+Olo's chime plays as the computer starts
+From the computer's own speakers, while the start-up screen shows.
+Play It as You Log In
+{} isn't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without it).
+{} aren't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without them).
+Olo needs {}
+Olo needs {n} packages that aren't installed
+Open Kache
+The build cache isn't running
+kache's daemon (kache.service) isn't running: builds go on, but compile everything again, and nothing keeps kache's store under its limit until it starts.
+The build cache is running
+kache's daemon is running.
+The build cache can't keep under its limit
+Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders.
+kache's daemon is running, and its store can keep under its {} limit.
+kache skips syncing its index to disk
+cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.
+its default (auto / SQLite synchronous=NORMAL)
+The fix updates {} and restarts kache.
+The fix updates {}.
+kache's cache.index_mode is {}, so SQLite checkpoints call fsync(), forcing full filesystem commits on every build (especially costly on Btrfs + LUKS). Because index.db is a rebuildable cache index, setting cache.index_mode = {} eliminates those sync stalls with low risk on a laptop.
+kache syncs its SQLite index on every build
+Skip Index Sync
+kache's index avoids Btrfs fragmentation
+index.db has copy-on-write disabled (NOCOW), while kache's store stays copy-on-write for reflinks.
+{} ({}, 1 extent)
+{} ({}, {} extents)
+The fix briefly stops kache, rewrites index.db with NOCOW, and starts kache again.
+The fix rewrites index.db with NOCOW.
+kache's SQLite index at {} uses copy-on-write on Btrfs: random 4 KB page writes fragment it into tens of thousands of extents and slow clean-ups. Disabling copy-on-write on index.db alone, leaving kache's store copy-on-write so zero-copy reflinks keep working, stops that fragmentation.
+kache's index uses copy-on-write on Btrfs
+Disable Copy-on-Write
+Programs' “Show in folder” opens Tracker
+While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).
+D-Bus starts Tracker when a program asks for the file manager and none is running yet ({}).
+Programs may open GNOME's Files instead of Tracker
+D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out
+Programs may open {} instead of Tracker
+D-Bus starts {} for it
+Programs' “Show in folder” can go nowhere
+nothing answers it
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
+Always Use Tracker
+Temporary files are kept on disk
+Programs keep them in {} (TMPDIR), not in memory.
+/tmp is on disk here.
+TMPDIR is {}, in memory too
+TMPDIR isn't set, so they go to /tmp
+/tmp is held in memory here, and programs keep their temporary files there ({}): a build, a download, a copy of something big all take RAM until they're removed. The fix tells programs to use {} instead (TMPDIR, TMP and TEMP), on disk: for everything started from now on (programs already running keep theirs until they start again), and from each login after, through {}. Removing that file undoes it.
+Temporary files take memory
+Keep Temporary Files on Disk
+Olo's input rule is installed
+USB mice, keyboards, receivers and security keys are never put to sleep (95-olo-input.rules).
+1 USB input device stays awake
+{n} USB input devices stay awake
+The fix keeps it on.
+The fix keeps it on and installs Olo's input rule so it stays on.
+USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment.
+{} may be put to sleep
+Keep It Awake
+Olo's display rule is installed
+The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).
+Olo's healer does this by itself; this one it couldn't, or not yet.
+Olo's healer, once installed, prevents this and recovers it automatically.
+Olo's healer, once installed, does it by itself the moment it happens.
+Its controller ({}, {}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be).
+Restart Bluetooth
+Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver.
+Its controller ({}) isn't attached to a driver, so Bluetooth is unavailable. Restarting the computer or loading its kernel driver brings it back.
+Bluetooth's hardware has no driver
+Olo's healer watches {} and Bluetooth
+Olo's healer watches {}
+Olo's healer watches Bluetooth
+A Wi-Fi chip whose firmware stops joining, or a Bluetooth controller that stops answering, is started again by itself.
+Olo's Wi-Fi and Bluetooth healer isn't installed
+Install the Healer
+Olo's Wi-Fi and Bluetooth healer is out of date
+Update the Healer
+Olo's Wi-Fi and Bluetooth healer isn't running
+Start the Healer
+This Mac's Wi-Fi chip ({}, {}) can get stuck in its firmware after failed joins: every join then fails, as if the password were wrong, until the chip is started again.
+A Bluetooth controller can stop answering (its driver failing everything it's asked), and nothing connects until its hardware starts again.
+Olo's healer, a small system service, notices, starts it again (and joins the network again) and tells you.
+The fix installs it as a program only the administrator can change ({}), and has NetworkManager keep the chip's own address while it scans.
+The fix installs it as a program only the administrator can change ({}).
+rtkit isn't installed
+The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
+rtkit isn't running
+The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit; while it's down they run at the normal priority. The fix starts it and has it start at boot.
+Start rtkit
+rtkit is running
+The Performance supervisor can raise Olo's threads.
+Doctor summary: {}.
+{} and {}.
+It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine): {}. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
+Programs know their language
+They start with {}.
+Programs started on demand don't know their language
+The programs you open here start with {}, but what the session starts on demand (services other programs ask for) has no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. The fix gives it to them from now on, until you log out; from the next login the session sets it itself.
+Set the Language
+Programs here don't know their language
+Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer's is set ({}, /etc/locale.conf), but this session is from before Olo took it, and the Deskbar running is from before an upgrade: upgrade Olo from Deskbar's tray (or log out and in), and what's started from then on has it.
+Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer has none set (no LANG in /etc/locale.conf). The fix sets {} for the computer: what you open from now on has it, and so does what's started on demand.
+The Deskbar running is from before an upgrade: what it starts has it once Olo is upgraded from its tray.
+The window server may keep any number open, and has some.
+The window server may keep any number open, and has {}.
+The window server may keep {} open, and has some.
+The window server may keep {} open, and has {}.
+Olo's programs may keep the files they need open
+Raise the Limit raises it now for those already running, and for what they start from now on. {} is read after Olo's own settings and allows this account fewer open files, so each login and each service started after it has fewer again. Olo Doctor doesn't change that file.
+Raise the Limit makes it {} for every program: at once for Olo's programs and what they start from now on; for the account's services and the system's as each next starts; and for every login from the next.
+Raise the Limit raises it now for those already running, and for what they start from now on.
+Olo keeps how many files every program may keep open in /{} and in systemd's settings, which are read at each login and as services start. Those here give fewer than Olo gives now, so the next login would have fewer again.
+Olo's limits on open files are an older Olo's
+Raise the Limit
+Olo's window server may keep only {} files open
+{} may keep only {} files open
+Every window's pictures, every program's connection and every buffer shared with the screen is an open file to the window server, and a terminal's shells and a folder's files are to their programs.
+It has {} open now.
+Past the limit, programs lose their windows (what they send is dropped on the way), or can't open what they're asked to.
+One other Olo program is held the same.
+{n} other Olo programs are held the same.
+Olo's programs raise this limit themselves as they start, as far as this computer lets them.
+Programs may follow as many files as they need as they change, with up to {} changes waiting for each.
+Programs may follow as many files as they need as they change.
+Programs may follow the files they need
+Only {} programs may follow files at once
+Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) takes one of this account's {}, and {} are taken. With none left, a program that starts can't follow its files and doesn't see them change.
+Programs may follow only {} files and folders at once
+Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) follows each file and folder with one of this account's {}. With none left, a program doesn't see what changes in those it couldn't follow.
+Only {} changes may wait for a program that follows files
+A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again.
+Only {} files may be open at once on this computer
+Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Olo's limits on following files are an older Olo's
+Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again.
+Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed).
+The desktop's core can be moved out of memory
+When memory fills (a build's files are enough), the kernel may move part of any program to swap, or drop its code to read it back from disk later: app_server's own, Deskbar's, the sound server's. Each such page is a wait for whoever is typing, watching or listening. Olo's core programs keep their memory in RAM themselves where the account may lock memory without limit; a login's limit is 8 MB. The fix lets it (now, and at every login), and keeps the sound server (PipeWire, WirePlumber) out of swap. Olo's core keeps its memory from its next start: an upgrade from Deskbar's tray, or a login.
+Keep the Core in Memory
+The desktop's core keeps its memory from Olo's next start
+The account may lock memory without limit now, but app_server was started before (or is an Olo from before it locked its own): upgrade Olo from Deskbar's tray, or log out and in, and it, Deskbar and the session keep their memory in RAM.
+The desktop's core stays in memory
+app_server, the session and Deskbar keep their own memory in RAM (no page of theirs is moved to swap, or read back from disk, while someone waits), and the sound server is never swapped.
+Programs stay in memory while there's cache to drop
+vm.swappiness is {}: files' cache goes first, and swap is used when memory is truly short.
+Programs' memory is moved to swap while files' cache could go
+vm.swappiness is {}: when memory fills with files' cache (a build, a big copy), the kernel moves part of programs' own memory to swap to keep more of the cache, and a program waits for it when it's next used. The fix sets it to 1, now and at every start: cache goes first, and swap is used when memory is truly short.
+Keep Programs in Memory
+More swap, for what should be swapped
+Swap is {} in compressed memory, and the computer has {} of memory. With swap as large as memory, what truly should be moved out when memory is short has room, where now the largest program is stopped once {} are full. Empty, it takes about {} for the kernel's own tables; beyond that, only what's in it, compressed. The fix sets its size to the computer's memory, now and at every start (what's in swap comes back into memory while it's made again).
+Make Swap as Large as Memory
+Olo's threads are realtime, with no time limit
+app_server's loop and input, the window with the keyboard and sound run before anything else wanting the processor, for as long as they have work: only a thread stuck for 30 s ends its program, with a report.
+Realtime for Olo's threads starts at your next login
+The account may make its threads realtime now, but this session was started before: log out and in, and app_server, the window with the keyboard and sound run realtime, with no time limit.
+Bluetooth listens for the AirPods
+BlueZ's advertisement monitor is on: they can connect and switch by themselves.
+Let Bluetooth Listen
+Bluetooth doesn't listen for the AirPods
+Connecting automatically when you put them in, and switching between this computer and a phone, need their broadcasts heard: BlueZ's advertisement monitor, among its experimental interfaces. The fix starts Bluetooth with them; restarting it disconnects Bluetooth devices for a moment.
+Olo now speaks to your phone itself ({}). BlueFerry’s backend would hold the phone’s messages and contacts where Olo’s own can’t reach them. The fix removes BlueFerry and what was installed only for it, and starts Bluetooth as it was before (what’s connected comes back by itself). What BlueFerry kept (its history in ~/.local/state/blueferry and its settings in ~/.config/blueferry) is left for you to keep or delete.
+BlueFerry is installed, and Olo no longer uses it
+Remove BlueFerry
+The phone service isn’t running
+A phone is paired, but Olo’s phone service, which its messages, contacts and one-time codes come through, isn’t running: it ended again and again, and the session left it stopped. Logging out and in starts it again; Log Viewer (olo-phone) says why it ended.
+Olo’s phone service couldn’t register its profiles (the phone’s messages, its contacts, and the server it tells of new messages) with Bluetooth: {} It tries again every minute, and as soon as Bluetooth starts again.
+The phone’s messages can’t reach Olo
+The phone
+{} is connected over Bluetooth, and for {} minutes Olo’s phone service hasn’t been able to open its messages, though it keeps asking.
+The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from {}.
+The phone is connected, but its messages aren’t reaching Olo
+Start the Phone Service Again
+The phone’s messages can reach Olo
+Olo’s phone service is running, its profiles registered with Bluetooth. {}: {}.
+Bluetooth presents this computer as an iPhone expects
+As a hands-free device: an iPhone offers its messages and contacts to it.
+Bluetooth doesn’t present this computer as an iPhone expects
+For an iPhone: have Bluetooth present this computer as one expects
+An iPhone offers its messages and contacts to a computer (Show Notifications and Sync Contacts, under it in the iPhone’s Bluetooth settings) by what the computer says it is as they pair, and it offers its contacts to one that says it’s a hands-free device; this one says it’s a laptop. The fix has Bluetooth say so from now on (Class in /etc/bluetooth/main.conf, and Bluetooth started without its hostname plugin, which would put a laptop’s class over it; the computer’s name kept) and starts it again. An iPhone paired before: forget this computer on the iPhone, remove the iPhone in {}, and pair again ({}). The iPhone may then also offer this computer for calls’ sound, and other devices see it as a headset.
+Present as Hands-Free
+Voice processing's sound is realtime
+The voice services' sound threads are realtime.
+{} started before the account could make threads realtime itself, and their sound runs at its nice: under load, a frame of a voice can wait behind other work, a click in a call. The fix makes their sound threads realtime now, with no time limit.
+Voice processing's sound isn't realtime
+Make It Realtime
+This kernel can't keep frames on the fast cores
+It's built without utilization clamping (CONFIG_UCLAMP_TASK): on a computer of fast and slow cores, a frame after a pause may run on a slow core at a low clock, three or four times as long.
+Frames' threads can't ask for the fast cores
+kernel.sched_util_clamp_min is {} (of 1024): app_server and every window ask the scheduler for a fast core at a high clock while they draw, and get no more than that, so a frame after a pause can run on a slow core at a low clock, three or four times as long. The fix sets it to 1024, now and at every boot.
+Allow Fast Cores
+Frames run on the fast cores
+app_server and every window can ask the scheduler for a fast core at a high clock while they draw.
+The desktop's share of the processor is the account's services'
+Olo's session weighs {} beside your own services' {}: under load, a browser or a build run as a service can't take more of the processor than the desktop has.
+Your own services get five times the desktop's share of the processor
+The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {}. Under load the desktop then gets {}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.
+Give the Desktop Its Share
+The desktop and background work are kept apart
+This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
+The session delegation setting is installed
+This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
+Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Builds can't be kept apart from the desktop
+Let Olo Divide Sessions
+Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
+From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back. This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it.
+From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back.
+The desktop can come first on the GPU
+Put the Desktop First
+An older switch still lets every account set priorities
+{} gave every account's Olo session the permission to set scheduling priorities, with the login screen of 2026-11-20. Olo's login screen goes by a file for each account now and doesn't read this one; a login screen of that day still installed would. Removing it changes nothing for a session that is running.
+Remove the Older Switch
+The desktop comes first on the GPU
+Intel's driver gives the window server's drawing its high priority (the driver's own answer to it): this account was given the permission to set priorities at login, and the window server alone holds it.
+The window server may set priorities, yet the GPU doesn't put it first
+This account was given the permission at login and the window server holds it, but Intel's driver answers that its drawing gets the ordinary priority. The kernel's security policy can refuse what the permission allows, and says so in the journal (journalctl -b -g sys_nice). Nothing here mends that.
+The window server may set priorities
+This account was given the permission at login, for the GPU's high priority, and the window server alone holds it. Whether the driver gives it that priority isn't known here: this driver doesn't say, or the window server is one from before it asked.
+The desktop comes first on the GPU from the next login
+This account has the permission to set priorities, and this session was started without it. Log out and in again through Olo's login screen. If it is the same after that, the login screen is an older one (Doctor says so above) or says why in the journal (journalctl -t olo-login).
+The desktop is set to come first on the GPU
+This account has the permission to set priorities for its next logins. Whether this display's window server holds it now couldn't be told: it wasn't found among this session's programs.
+The window server still holds the permission to set priorities
+From an earlier login, until you log out. Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it).
+From an earlier login, until you log out.
+Processor {} is kept for the window server
+Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
+Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+The system's services can run on the window server's core
+No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
+The system's services are kept off processor {}
+Let Them Back
+The system's services are still kept off it.
+Now: {} is scheduling.
+The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first.
+Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel.
+The {} graphics card's power management failed
+NVIDIA's graphics driver is stuck
+Linux began shutting down NVIDIA's graphics driver and hasn't finished. Until the computer restarts, the graphics card can't be used, one of the processors may stay busy with it, and putting the computer to sleep may fail or hang. Save your work, then restart. (The part that is stuck is called {}.)
+NVIDIA's driver takes no console
+The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).
+NVIDIA's driver takes no console from the next start
+The option is kept (olo-nvidia-console.conf); the driver read its options before it was, and reads them again as the computer starts.
+NVIDIA's console option isn't in force
+The option that turns the console off is kept (olo-nvidia-console.conf) and the computer has started since, yet the running driver still has its console. Another setting says otherwise (the kernel's command line, another file in /etc/modprobe.d), or the driver is loaded from the start-up image, which was made before the option was there.
+NVIDIA's driver keeps a console no one can see
+NVIDIA's driver keeps a text console on its graphics card, though no screen is connected to the card to show it. Handing that console back is one of the steps where the driver can get stuck when it is shut down. This turns the console off on every NVIDIA card; drawing and computing on a card don't need it. It takes effect the next time the computer starts.
+Turn Off the Console
+The power button can restart and shut down at once
+Olo's helper is installed (olo-power-now@.service).
+Held, the power button can restart or shut the computer down immediately ({}: by default, held ten seconds): every program ended and the disks written out, without waiting for the orderly stop. That takes a small system helper, which only the administrator can install; without it, Immediately does what Restart and Shut Down do. The fix installs olo-power-now@.service and a polkit rule that lets the person at the computer start it, nothing else.
+Olo's power button helper is out of date
+The power button can't restart or shut down at once
+Update the Helper
+Install the Helper
+Olo applies Battery Saver, Adaptive Performance and Low Latency to the processors, graphics and cooling. It restores the CPU floor and lets an unused discrete GPU sleep.
+The running version predates adaptive power modes. The fix brings it up to date and starts it again.
+Olo's power mode follower is out of date
+It isn't installed, so the system power profiles daemon is managing the hardware. The fix installs it: olo-gpu-follow.service, running {} as root.
+The power modes aren't set as Olo plans them
+It's installed but not running, so the mode's settings are the daemon's own. The fix starts it.
+It's installed but not running, so the mode's settings are the daemon's own. The fix starts it, from the installed version of Olo.
+Olo's power mode follower isn't running
+{} on battery
+Setting what {} plans, Olo's power mode follower was refused: {}. The fix tries again.
+Some of the power mode's settings couldn't be set
+the governor {} (Olo set {})
+the energy preference {} (Olo set {})
+the turbo {} (Olo set {})
+off
+the platform profile {} (Olo set {})
+the minimum performance {} (Olo set {})
+the top speed {} (Olo set {})
+For {}, the processors now have {}: another program (a tuning tool, a script) changed them, so they aren't as {} plans. The fix sets them again.
+Something changed the processors' settings since Olo set them
+Set Them Again
+The power modes are set as Olo plans them
+Now {}: the processors {}, at up to {}% of their top speed (olo-gpu-follow).
+Olo's login screen didn't show {} times in a row; the login screen was handed to another for this boot.
+Olo draws with the GPU: a computer (or virtual machine) without one it can render on, or a graphics driver that failed to load, keeps its login screen from showing. It tries again at the next start; tools/install-login.sh --revert makes GDM the login screen for good.
+Olo's login screen couldn't show this time
+Press a button to send
+{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.
+Restore sign-in file
+Armada can’t check quota for {} yet.
+Armada couldn’t identify the Antigravity version, so quota checks are off.
+Quota checks need Antigravity 1.5.30 or later. This host has {}.
+Armada can’t read the usage output from Antigravity {} yet.
+Antigravity took more than 30 seconds on both quota checks.
+Armada couldn’t tell how much quota {} has left.
+Now: another scheduler is loaded ({}), not by Olo.
+Now: another scheduler is loaded ({}) where LAVD would be.
+Now: the kernel's own is scheduling.
+LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+{} KB/s
+{} MB/min
+The {} graphics card sleeps when unused
+Runtime power management is on for it (72-olo-idle-gpu.rules).
+No driver has it. Runtime power management is off, so the card stays powered.
+The card can sleep now. Its rule needs updating for the next start.
+Runtime power management is off, so the card stays powered.
+The computer started on the other graphics.
+The computer started on the {} graphics.
+The fix lets it sleep now and keeps the setting at startup while the same GPU shows the boot screen.
+The fix lets it sleep for this boot.
+An app or display using the second card wakes it.
+The {} graphics card's sleep isn't kept at boot
+The {} graphics card never sleeps
+Let It Sleep
+The other graphics card's power management failed
+Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
+No driver is installed for it.
+Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo and its apps run on the other graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
+Install NVIDIA's Driver
+NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.
+NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
+The NVIDIA graphics card has no working driver
+Intel graphics decodes every video
+Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
+Intel graphics can't decode videos
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Install the Video Driver
+RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
+Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core.
+Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
+The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+Install the Full Video Driver
+Intel graphics can't decode H.264 and HEVC
+Windows' graphics memory stays in memory
+Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
+Olo's kernel patch (olo_gpu_memory) is in: Intel's graphics driver (xe) is told there's no swap for windows' buffers, and the computer keeps its swap for everything else.
+Olo's kernel patch (olo_gpu_memory) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.
+The fix puts it in place.
+This Olo has no olo-gpu-memory beside it to install it from.
+Windows' graphics memory is kept out of swap only until the next start
+Keep It at Every Start
+Swap is on ({} in compressed memory), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+Swap is on ({} on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+Swap is on ({} in compressed memory and on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+A window's next frame then waits in the kernel while its buffers come back, and everything on screen waits with it: windows stop drawing and keys arrive late (a letter typed twice), for up to seconds.
+Without swap, a computer that runs out of memory has its largest program stopped rather than slowing down.
+Olo's kernel patch would keep them in memory and leave swap on, but with Secure Boot this kernel loads only signed modules.
+Olo's kernel patch would keep them in memory and leave swap on, but this kernel can't be patched while it runs.
+The fix turns swap off, now and at every start; the driver then keeps every buffer in memory.
+Turn Swap Off
+Olo's kernel patch, which keeps them in memory and leaves swap on, couldn't be put in: {}.
+The fix turns swap off instead, now and at every start.
+The fix puts Olo's kernel patch in (olo_gpu_memory: one function of the running kernel replaced, no restart): the driver is told there's no swap for its buffers, and the computer keeps its swap for everything else.
+A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start; what building it needs (the kernel's headers, the compiler, make) is installed first.
+A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start.
+Keep Graphics Memory in Memory
+Windows' graphics memory is moved out to swap
+No program waits for large pieces of graphics memory
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one.
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one; it was put in by hand, and is out again at the next start.
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for).
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo's kernel module (olo_gpu_pages) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.
+This Olo has no olo-gpu-pages beside it to install it from.
+Programs are kept from waiting for large pieces of graphics memory only until the next start
+Olo's kernel module, which has the driver take a large piece that is free and smaller ones when none is, is loaded only into a kernel it was checked on, and this one ({}) isn't yet: an update of Olo brings the check, and the module is in again from the start after.
+Olo's kernel module would have the driver take a large piece that is free and smaller ones when none is, but with Secure Boot this kernel loads only signed modules.
+This Olo has no olo-gpu-pages beside it to install Olo's kernel module from.
+Drawing waits for large pieces of graphics memory
+With memory in small pieces (a build running, a computer on for days), a window can stop drawing for up to half a second, with memory to spare. Intel's graphics driver (xe) wants each buffer's memory in 2 MB pieces, and where none is free the kernel puts one together on the thread that asked.
+Olo's kernel module, which has the driver take smaller pieces meanwhile, checks the kernel as it loads, and it stayed out of this one.
+In its words: {}.
+The fix loads Olo's kernel module, olo_gpu_pages, with no restart: the driver takes smaller pieces while the kernel gathers large ones.
+The module stays out of a kernel it hasn't been checked on; what building it needs (the kernel's headers, the compiler, make) is installed first.
+The module stays out of a kernel it hasn't been checked on.
+To turn it off: {}.
+Never Wait for Large Pieces
+Linux finds its sound chips but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux finds its sound chips ({}; {}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+{n} amplifiers
+Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
+A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
+A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
+Open OS Updates
+A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
+A newer firmware is waiting, which may know it: the fix installs {}.
+Install Driver Updates
+Sound plays through Bluetooth, USB and HDMI meanwhile.
+The built-in speakers and microphones have no driver
+Waiting for Codex to confirm. Don’t send again.
+Answer not sent. Check the question in the terminal.
+Answer unconfirmed. Check the terminal for a draft before typing.
+Review Answer
+Answer…
+Later
+Write…
+Choose an answer to send it now.
+{} asks a question
+Your answer
+Discard your written answer?
+Keep Open
+Keep Editing
+The question changed. This draft cannot be sent.
+Send Answer
+{} of {} cells, {} of {} bytes
+Use one line within both limits, without spaces at either end.
+Review
+Start “{}”?
+To resume paused or draining agents, choose “{}”.
+The list of stopped agents changed. Choose “{}” again.
+This starts {n} stopped agents.
+Automatic Locking
+Lock on sleep and follow the settings below
+Olo keeps the settings below but pauses automatic locks.
+Update Olo to turn off automatic locking.
+Choose Lock Screen in Deskbar to lock the screen now.
+Olo gives sudo your password in Terminal and lets people and agents unlock Passwords and use op without asking. A quiet notification shows each use. Approval ends when time runs out, the screen locks or the computer sleeps.
+Rename Window
+Rename Window…
+No Emoji
+Choose Emoji…
+Change Emoji…
+Leave the name empty to use the app’s title.
+Couldn’t rename this window.
+Add a Google, Fastmail or IMAP account to read its mail here.
+TLS
+STARTTLS
+None, this computer only
+{} didn’t take the user name and password.
+The user name or password has a line break or another control character in it. Type it again.
+{} isn’t on this computer. Olo uses no security only for a server on this computer.
+Type the address, then click Continue.
+Olo asks the address’s domain for its mail settings, never the whole address. Nothing is sent to the servers until you add the account.
+These servers are at {}, not at your address’s domain.
+Add the account only if this is your mail provider. Nothing has been sent to them yet.
+{} isn’t on this computer.
+Choose TLS for a server elsewhere. “None” is only for one on this computer.
+Choose TLS or STARTTLS for a server elsewhere. “None” is only for one on this computer.
+Type the password again.
+The address, a server or a user name changed, so Olo doesn’t send the saved password there.
+{} is set up already.
+Edit that account on the IMAP tab, or type another address.
+Olo couldn’t remove the account. {}
+The account was changed elsewhere while you edited it.
+Close this window and edit the account again.
+The account was changed elsewhere, so Olo didn’t remove it.
+The account is removed, but Olo couldn’t take its password out of the keyring. {}
+the account was moved to another server since it was sent
+A message sent couldn’t be put in Sent: the account was moved to another server since it was sent.
+The account is removed, but Olo couldn’t make sure of it on disk. {}
+the account was moved to another server
+the account of the message forwarded was saved again since: its attachments can’t go with it
+the account was saved again since this was suggested: nothing was sent
+Nothing was deleted: the account was saved again while you were asked.
+This account changed. Mail didn’t apply the suggestion.
+Back from snooze
+Swiping
+Three fingers:
+Go back and forward
+Switch workspaces
+Four fingers sideways go back and forward.
+Four fingers sideways switch workspaces.
+Three fingers up open the Overview, and down close it.
+With no Overview open, three fingers down open the Overview of the application's windows, and up close it.
+Dragging with three fingers is on, so three-finger swipes do nothing.
+Dragging with four fingers is on, so four-finger swipes do nothing.
+Natural swiping
+Workspaces and pages follow your fingers.
+Fingers to the right bring in the next workspace and go forward.
+MCPs & Skills
+MCP Servers
+Add MCP Server
+Edit MCP Server
+Add Server
+Remove Server
+Add Variable
+Variable
+Arguments
+Header
+Affected projects
+Project and Host
+Scope
+Host only
+No projects
+No matches
+No MCP servers
+No skills
+Antigravity · Read only
+Built in
+Missing
+Conflict
+Disable
+Enable
+Needs Sign-In
+No sign-in
+Timed out
+Unavailable
+Unsupported
+Untested
+Test Connection
+Sign in with
+Sign-in expired.
+Callback URL
+Finish
+Vault item
+Vault field
+Go to Vault
+Skill
+Import Skill
+Remove Skill
+Update Skill
+Revision
+Installed Files
+Reload in Running Agents
+Armada will ask for the tool list without running any tools.
+Changes apply when agents next start.
+Choose a shared Vault field.
+Choose the folder on the host that contains SKILL.md.
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+Enter arguments as a JSON array of strings.
+Give each variable a different name.
+Remove the installed copies and keep the source folder?
+Remove this server and keep its Vault item?
+Running agents keep their current skills until they restart.
+Sign in to the server for Codex in your browser, then paste the return URL here.
+The server changed. Read it again.
+HTTP
+OAuth
+stdio
+Add Server…
+Import Skill…
+Details…
+Reload…
+Files…
+Skills…
+Armada won’t overwrite local changes. Check the marked folder.
+ASUS Display Key
+Fn+F7 opens Display Preferences
+This keyboard sends Super, then P a millisecond later, for its display key. With this on, those two keys that close together open Preferences ▸ Display. A very quick Super+P you press yourself can open it too.
+Waiting for Passwords…
+Waiting for 1Password…
+That secret is empty in 1Password.
+Sign in to 1Password on this computer, then try again.
+1Password closed the connection. If it asked whether to allow Weather, choose Allow, then try again.
+Open Weather to read its key from 1Password
+A reference looks like op://vault/item/field (1Password’s Copy Secret Reference gives one).
+Now: {}, in 1Password.
+Use a key already in 1Password
+Its secret reference, as 1Password’s Copy Secret Reference gives it. 1Password asks whether to allow Weather.
+Weather couldn’t find out which password manager is chosen. It tries again in a minute.
+That secret wasn’t found in 1Password. Check the reference in File ▸ Data Provider…
+Commands
+Add Command…
+Keys:
+Program:
+Olo couldn’t read command shortcuts. Check that the desktop is up to date.
+Olo couldn’t save the change. Check the program and its arguments.
+The commands changed. Cancel and open the shortcut again.
+Olo can’t run this program. Check the name and permissions.
+Enter a program and its arguments. Put quotes around names with spaces.
+Olo keeps these keys for typing or desktop shortcuts. Choose other keys.
+“{}” already uses these keys. Choose other keys.
+These keys will run this command instead of “{}”.
+Command shortcuts work in every keyboard profile.
+Replace Shortcut
+Account Pool
+Stopping
+Saving sign-in
+Changing sign-in mode
+Changing account
+Starting fresh sessions
+No accounts yet
+No account ready
+Couldn’t save sign-in
+Transcript needs repair
+Couldn’t verify accounts
+Couldn’t verify the account change. Refresh Providers and try again.
+Another change is in progress. Check Providers before trying again.
+Check the required sign-ins and resolve any conflicts before continuing.
+Only a verified operator can manage accounts.
+Active
+Disabled
+Sign in again
+Limited
+Needs check
+Standby
+Conflicting readings
+Last session
+Current
+Next check for {} at {}
+Next check at {}
+Add an account to sign in on this host.
+Close other clients to let the change finish.
+Armada will resume work when quota returns.
+The original files are still on this host. Retry the save.
+Refresh Providers to check the active account.
+Check Activity for the transcript to restore.
+Couldn’t load accounts.
+Checking accounts…
+Checking change…
+Remaining
+Quota
+Stop Now…
+Retry
+Change Account…
+Rollout
+Footer
+Status line
+Transcript
+Stop failure
+Program screen
+Usage check
+Reset unknown
+Resets {}
+Waiting for handoff
+Expected reset at {}
+Change how {} signs in?
+{} will use {} in every project on this host. Running agents will pause and start fresh sessions.
+Change the account for {}?
+Running agents will pause and start fresh sessions with {}.
+Stop {} now?
+{}. Armada will stop the agents and their jobs without waiting for the remaining handoffs.
+Missing handoff
+Pinned account
+Pool disabled for this agent
+Check program settings and API keys
+Verify the current session
+Job for {}
+Clear the pin for {}/{}? Other pins will stay in place.
+Clear Pin
+Resolve the listed conflicts before changing the sign-in mode.
+Share these agents’ transcripts across accounts
+Stop Now
+Change Account
+Armada started the account change.
+Waiting for agents to finish their handoffs.
+Armada changed the sign-in mode to {}.
+Armada couldn’t finish the mode change. Check Providers.
+Account added.
+No account added.
+Armada couldn’t verify the account after sign-in. Check Providers.
+Armada asked {} to write a handoff and pause.
+Armada is stopping {} and its jobs.
+Armada is stopping {} and its jobs. {}.
+Armada saved the sign-in and transcript for {}.
+{} stopped without a handoff. The next session will use the saved transcript.
+Restore the transcript for {} in its original workspace, then retry the account change.
+Armada couldn’t confirm the save for {}. The original files are still on this host.
+Armada couldn’t save the pause for {}. Check the database and retry.
+Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.
+Armada couldn’t change accounts for {}. Check Providers.
+{} is waiting for quota. Expected reset at {}. Next check at {}.
+{} is waiting for quota. Expected reset at {}.
+{} is waiting for quota. Next check at {}.
+Armada changed the active account.
+{} couldn’t resume. Check Providers.
+Armada finished the account handoff.
+{n} Account Pool faults
+{} of {} paused
+{n} handoffs are missing
+5 hours
+{} is waiting for quota.
+{} resumed in a fresh session with the saved transcript.

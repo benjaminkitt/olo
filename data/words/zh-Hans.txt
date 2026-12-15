@@ -1,4 +1,4 @@
-# Olo 简体中文. The format: crates/kit-base/src/words.rs.
+# Olo 简体中文. The format: crates/kit-base/src/words.rs. “Mail Archive” names the mailbox. “Archive” is the command. “Password Items” names the category. “Passwords” names the app.
 # Every word of en.txt; those the same as in English (names, paths) as themselves.
 
 ! needs a whole number
@@ -178,6 +178,9 @@ other: 另有 {n} 项
 10 Minutes Before
 10 分钟前
 
+10 Seconds
+10 秒
+
 10 minutes
 10 分钟
 
@@ -283,6 +286,9 @@ other: 另有 {n} 项
 26 weeks
 26 周
 
+3 Seconds
+3 秒
+
 3 days
 3 天
 
@@ -333,6 +339,9 @@ other: 另有 {n} 项
 
 4 weeks
 4 周
+
+465 with TLS, or 587 with STARTTLS.
+TLS 用 465，STARTTLS 用 587。
 
 48 hours
 48 小时
@@ -532,8 +541,8 @@ A look at the infrared camera can stand for your password: sudo in Terminal, adm
 A lot of room
 较多留白
 
-A message won’t let it go on: type the go-ahead in its terminal, below.
-发消息不能让它继续：请在下方它的终端里输入你的许可。
+A message won’t let it go on. Type the go-ahead in its terminal.
+发消息不能让它继续：请在它的终端里输入你的许可。
 
 A mirror failed ({}): {}
 镜像源出错（{}）：{}
@@ -591,6 +600,9 @@ A newer version was installed after {} started. Restart it to use the new one.
 
 A notch scrolls as far in Chrome and other programs as in Olo’s apps.
 在 Chrome 和其他程序中，滚轮每滚动一格的距离与 Olo 应用一致。
+
+A package’s signing key wasn’t trusted, so nothing was changed.
+某个软件包的签名密钥不受信任，所以没有做任何更改。
 
 A palm, ignored ({} so far)
 已忽略的手掌（目前 {} 次）
@@ -703,8 +715,8 @@ A vault needs a name.
 A week
 一周
 
-A week before, at 9 AM
-提前一周，上午 9 点
+A week before, at {}
+提前一周，{}
 
 A word back or on
 前移或后移一个词
@@ -943,6 +955,12 @@ Add a repository: its packages and updates come with Fedora’s. Add only ones y
 Add an App…
 添加应用…
 
+Add an IMAP Account
+添加 IMAP 账户
+
+Add an IMAP Account…
+添加 IMAP 账户…
+
 Add an account in Preferences
 在偏好设置中添加账户
 
@@ -1020,6 +1038,9 @@ Adjust Size
 
 Adjust Size…
 调整大小…
+
+Adjust brightness automatically
+自动调节亮度
 
 Admin SSH Key for This Computer
 这台电脑的管理员 SSH 密钥
@@ -1384,6 +1405,9 @@ Already clean
 Already saved as “{}”.
 已保存为“{}”。
 
+Also applies to floating windows.
+也适用于浮动窗口。
+
 Also copy your folder in /var/tmp ({})
 同时复制 /var/tmp 中您的文件夹（{}）
 
@@ -1612,11 +1636,44 @@ Another Window
 Another account
 其他账户
 
+Another program asked Camera for a photo with {}. It will be saved to {}.
+另一个程序请求“相机”用 {} 拍照。照片将存储到 {}。
+
+Another program asked Camera for a video with {} and {}. It will be saved to {}.
+另一个程序请求“相机”用 {} 和 {} 录制视频。视频将存储到 {}。
+
+Another program asked Camera for a video with {} and {}. The microphone is recorded without voice processing. It will be saved to {}.
+另一个程序请求“相机”用 {} 和 {} 录制视频。麦克风的声音不经语音处理直接录制。视频将存储到 {}。
+
+Another program asked Camera for a video with {}, without sound. It will be saved to {}.
+另一个程序请求“相机”用 {} 录制无声视频。视频将存储到 {}。
+
+Another program asked for a photo. Press Escape to cancel.
+另一个程序请求拍照。按 Escape 取消。
+
+Another program asked for a video. Press Escape to cancel.
+另一个程序请求录制视频。按 Escape 取消。
+
 Another program has the phone
 手机正被其他程序使用
 
 Another program has the phone’s message profiles (BlueFerry’s or GNOME’s obexd). Olo Doctor removes BlueFerry.
 手机的消息服务已被其他程序占用（BlueFerry 或 GNOME 的 obexd）。可用 Olo Doctor 移除 BlueFerry。
+
+Another program is changing packages (pacman, perhaps in a terminal). Try again once it’s done.
+另一个程序正在更改软件包（pacman，可能在终端里）。等它完成后再试。
+
+Another program is using {}.
+另一个程序正在使用 {}。
+
+Another program set the fans’ curves
+另一个程序设置了风扇曲线
+
+Another program’s photo was cancelled because Camera’s window was out of sight.
+由于“相机”的窗口不可见，另一个程序请求的照片已取消。
+
+Another program’s video was cancelled because Camera’s window was out of sight.
+由于“相机”的窗口不可见，另一个程序请求的视频已取消。
 
 Another skill of this name is there
 那里已有同名的其他技能
@@ -1747,6 +1804,9 @@ tailnet 上的任何人
 Anyone who is identified
 任何已验证身份的用户
 
+Anyone who picks up this computer can use it while it’s on.
+任何人拿起这台电脑，在它开着时都能使用。
+
 App
 应用
 
@@ -1767,6 +1827,9 @@ Apple {} GPU
 
 Applications
 应用程序
+
+Applications with no windows under “Running”
+将没有窗口的应用列在“运行中”下
 
 Applied: kept for this computer, and set again at every start.
 已应用。此设置保存在这台电脑上，每次启动时都会重新应用。
@@ -2086,6 +2149,9 @@ Asking the host…
 Asking whether {} can use sudo
 正在确认 {} 能否使用 sudo
 
+Asking {} for its mail settings…
+正在向 {} 询问邮件设置…
+
 Asking…
 正在询问…
 
@@ -2157,6 +2223,9 @@ At the time it's due
 
 At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
 在此像素密度下，字体微调会将笔画和基线对齐到整像素位置。文字清晰，没有彩边。
+
+At {}
+{} 时的记录
 
 At {} pixels per inch, each pixel's red, green and blue stripes are drawn separately, as ClearType does: a third of a pixel's sharpness across.
 每英寸 {} 像素时，像 ClearType 一样分别绘制每个像素的红、绿、蓝色条，横向精度达到三分之一个像素。
@@ -2274,6 +2343,9 @@ Auto Approve {}’s boxes
 
 Auto Approve: Yes in {} s
 自动批准：{} 秒后同意
+
+Auto approved
+已自动批准
 
 Auto mode refused {n} actions: {}
 other: 自动模式拒绝了 {n} 项操作：{}
@@ -2707,6 +2779,9 @@ Bring It Into Olo…
 Bring the olo-agent-armada account up to date
 将 olo-agent-armada 账户更新到最新
 
+Broken Launcher
+损坏的启动器
+
 Brown
 棕色
 
@@ -2884,6 +2959,12 @@ Came from:
 Camera
 相机
 
+Camera can’t read the picture {} sends.
+相机无法读取 {} 发送的画面。
+
+Camera couldn’t open {}.
+相机无法打开 {}。
+
 Can't make {}: {}
 无法创建 {}：{}
 
@@ -2968,11 +3049,26 @@ Can’t move {} to {}
 Can’t reach {}
 无法连接 {}
 
+Can’t sign in
+无法登录
+
 Cap unwritten data in memory
 限制内存中未写入的数据
 
 Caps Lock is another Control key
 将 Caps Lock 用作额外的 Control 键
+
+Turn on another display before switching off {}.
+请先打开另一台显示器，再关闭 {}。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo 无法关闭 {}。显示器仍处于开启状态。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo 无法恢复 {} 之前的设置。请检查显示器设置。
+
+{} is switched off.
+{} 已关闭。
 
 Capture Client Requests Again
 重新捕获客户端请求
@@ -2997,6 +3093,9 @@ Cascade all windows on the display
 
 Cascade the other windows, leaving this one
 层叠其他窗口，保留此窗口
+
+Cascaded from the top left
+从左上角层叠
 
 Case
 大小写
@@ -3057,6 +3156,9 @@ Change Port…
 
 Change them in Preferences ▸ Keyboard ▸ Shortcuts.
 可在“偏好设置 ▸ 键盘 ▸ 快捷键”中更改。
+
+Change what you need, then save.
+修改需要的内容，然后存储。
 
 Change {} to {}?
 将 {} 切换到 {}？
@@ -3153,6 +3255,9 @@ Check the account name, and that one of your keys is in ~{}/.ssh/authorized_keys
 
 Check the backups chosen are whole, quickly: everything they need there, the store’s checksums compared with what was sent, and a few samples read back (as after each backup). What’s damaged is repaired as far as it can be.
 快速检查所选备份是否完整：确认数据齐全、核对存储中的校验和与发送时是否一致，再抽样读回检查，步骤与每次备份完成后的检查相同。发现损坏时会尽量修复。
+
+Check them, then add the account. Nothing has been sent to them yet.
+请检查它们，然后添加账户。尚未向它们发送任何内容。
 
 Checked
 已检查
@@ -3595,6 +3700,9 @@ Close Tab
 Close Window
 关闭窗口
 
+Close the camera there, then try again.
+请在那个程序中关闭相机，然后重试。
+
 Close the window
 关闭窗口
 
@@ -3639,6 +3747,9 @@ Codes texted to this phone aren’t looked for.
 
 Codex
 Codex
+
+Codex daemon menu
+Codex 后台服务菜单
 
 Codex update offer
 Codex 更新提示
@@ -3799,6 +3910,9 @@ Configured Hosts
 Confirm
 确认
 
+Confirm on Screen
+在屏幕上确认
+
 Confirm the Code
 确认配对码
 
@@ -3829,8 +3943,26 @@ Connect Google Drive…
 Connect Remote Host…
 连接远程主机…
 
+Connect a camera, and it shows here.
+连接一台相机后，它会显示在这里。
+
 Connect automatically when you put them in near this computer
 在此电脑附近戴上时自动连接
+
+Connect it again, or choose another in the Camera menu.
+请重新连接，或在“相机”菜单中选择另一台。
+
+Connect it again, or use another camera.
+请重新连接，或使用另一台相机。
+
+Connect it again.
+请重新连接。
+
+Connect it to a port on the computer itself, or disconnect another camera on the same hub.
+请把它连接到电脑本身的端口，或断开同一集线器上的另一台相机。
+
+Connect it, or choose another in the Camera menu.
+请连接它，或在“相机”菜单中选择另一台。
 
 Connect to a host before adding to its Vault.
 请先连接到主机，再向其保险库添加内容。
@@ -3885,6 +4017,9 @@ Connected {}
 
 Connected {}, but its sign-in wasn’t allowed {}: Sign In Again and allow everything it asks.
 已连接 {}，但登录时未授予{}权限。请重新登录并允许所请求的全部权限。
+
+Connected, {n} mailboxes
+other: 已连接，{n} 个邮箱
 
 Connected, {}%
 已连接，{}%
@@ -3963,6 +4098,9 @@ Contents
 
 Context switches
 上下文切换
+
+Continue
+继续
 
 Control
 Control
@@ -4281,6 +4419,9 @@ Couldn’t keep the key: {}
 
 Couldn’t keep the repositories
 无法保存仓库
+
+Couldn’t launch “{}”: {}
+无法启动“{}”：{}
 
 Couldn’t list its items. {}
 无法列出其中的项目。{}
@@ -5449,6 +5590,9 @@ Each account
 Each agent screen keeps what was done on it and the frames it drew, to replay or export as a video. The oldest goes first.
 每个智能体屏幕都会保存操作记录和绘制的画面，以便回放或导出为视频。最早的记录会最先清除。
 
+Each battery uses its own charge settings.
+每块电池都有各自的充电设置。
+
 Each box {} shows that Auto Approve may answer counts down {} over it, then is answered Yes. Stop, or a key typed in its terminal, leaves that box to you.
 {} 显示的、自动批准可以回答的每个框会倒计时 {}，然后回答“是”。点“停止”或在其终端中按任意键，该框就交给你。
 
@@ -5544,6 +5688,9 @@ Edit Host Connection
 
 Edit Host…
 编辑主机…
+
+Edit IMAP Account
+编辑 IMAP 账户
 
 Edit Location
 编辑位置
@@ -5817,6 +5964,9 @@ Errors Only
 
 Esc cancels
 按 Esc 取消
+
+Esc clears the search
+按 Esc 清空搜索
 
 Esc closes
 按 Esc 关闭
@@ -6148,6 +6298,9 @@ Fan Out
 Fan Out Others
 扇形排列其他窗口
 
+Fan control unknown
+风扇控制状态未知
+
 Fan level {}
 风扇档位 {}
 
@@ -6159,6 +6312,12 @@ Fan out all windows, tabs side by side
 
 Fan out the other windows, leaving this one
 扇形排列其他窗口，保留此窗口
+
+Fan reset paused to protect other curves ({})
+为保护其他曲线，已暂停重置（{}）
+
+Fan reset pending ({})
+风扇等待重置（{}）
 
 Fans
 风扇
@@ -6298,6 +6457,9 @@ Fill It In
 Fill Password…
 填写密码…
 
+Fill the chosen tab with its group’s colour
+用所在组的颜色填充选中的标签页
+
 Filter
 筛选
 
@@ -6397,6 +6559,9 @@ Firmer
 Firmware curve
 固件曲线
 
+Firmware curve · {}
+固件曲线 · {}
+
 First Page
 第一页
 
@@ -6469,11 +6634,17 @@ Float out of its group, or tile
 Float over the tiles, or tile
 浮动于平铺之上，或平铺
 
+Floating and Main Window
+浮动和主窗口
+
 Flurries
 零星小雪
 
 Focus
 专注
+
+Focus and Swap
+激活和交换
 
 Focus follows the pointer
 焦点跟随指针
@@ -6672,6 +6843,18 @@ Forward…
 
 Found as {}. Leave it empty for that name.
 检测到名称“{}”。留空即可使用此名称。
+
+Found by trying the usual server names.
+通过尝试常用服务器名称找到。
+
+Found in Olo’s list of providers.
+在 Olo 的服务商列表中找到。
+
+Found in {}’s DNS.
+在 {} 的 DNS 中找到。
+
+Found in {}’s own mail settings.
+在 {} 自己的邮件设置中找到。
 
 Four fingers
 四指
@@ -7108,6 +7291,9 @@ Haiku 5.5
 Halves
 二等分
 
+Halves and Quarters
+二分之一和四分之一区域
+
 Handle
 用户名
 
@@ -7423,6 +7609,12 @@ I/O 压力
 ID
 ID
 
+IMAP
+IMAP
+
+IMAP over TLS is on port 993.
+基于 TLS 的 IMAP 使用端口 993。
+
 INI
 INI
 
@@ -7543,6 +7735,9 @@ Importing {} of {}…
 Import…
 导入…
 
+In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+使用调暗的色调，让选中的标签页在深色配色中更醒目。不在任何组中的标签页保留终端的颜色。
+
 In Downloads ▸ Rex ▸ {}.
 在“下载 ▸ Rex ▸ {}”中。
 
@@ -7624,6 +7819,9 @@ In the emoji picker ({}), describe what you want to say and press ⌘↩ for fiv
 In the emoji picker, describe what you want to say and press ⌘↩ for five emoji that say it.
 在表情符号选取器中描述想表达的意思，按 ⌘↩ 即可获得五个合适的表情。
 
+In the middle of the screen
+屏幕中央
+
 In the tray it's an icon's size; its name and value are in its tip.
 在托盘中仅占一个图标的位置，悬停即可查看名称和值。
 
@@ -7693,8 +7891,20 @@ Includes {}. Installing it restarts the window server. Olo's windows stay open, 
 Includes {}. Your windows stay open.
 包含 {}。打开的窗口会保留。
 
+Incoming (IMAP)
+收件（IMAP）
+
 Incoming call
 来电
+
+Incoming port
+收件端口
+
+Incoming server
+收件服务器
+
+Incoming user name
+收件用户名
 
 Incomplete expression
 表达式不完整
@@ -7798,6 +8008,9 @@ Install just
 Install olo-armadad and the “oa” command
 安装 olo-armadad 和“oa”命令
 
+Install the Fan Service
+安装风扇服务
+
 Install the Helper…
 安装辅助程序…
 
@@ -7839,6 +8052,9 @@ Installed, but its service isn’t running.
 
 Installing
 正在安装
+
+Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
+安装服务后，风扇会更早启动。默认情况下，“自适应性能”使用“凉爽”，“低延迟”使用“更凉爽”。“省电模式”和设为“自动”的模式使用固件设置。
 
 Installing {} ({}, {}%). Click to open Software Update.
 正在安装 {}（{}，{}%）。点击打开软件更新。
@@ -7905,6 +8121,12 @@ Invite:
 
 Is waiting for me
 等待我响应时
+
+Issued by
+颁发者
+
+Issued to
+颁发给
 
 It Matches
 号码一致
@@ -7978,6 +8200,9 @@ It is deleted from the host for everyone who uses it; what you saved on this com
 It isn't a WireGuard configuration: {}.
 这不是 WireGuard 配置：{}。
 
+It isn’t one of your installed applications, and it runs:
+它不是你已安装的应用程序，它会运行：
+
 It isn’t there any more.
 它已不在那里。
 
@@ -7991,7 +8216,10 @@ It leaves:
 保留：
 
 It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine); none is connected now. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
-这条规则让 Olo 能通过 USB 调整 Apple Studio Display、Pro Display XDR 和 LG UltraFine 等显示器的亮度。当前没有连接相应的显示器。修复操作会安装 /etc/udev/rules.d/70-olo-displays.rules。
+在电脑前操作的用户可以通过 USB 调节 Apple Studio Display、Pro Display XDR 和 LG UltraFine 等显示器的亮度。当前未连接此类显示器。修复时会安装 /etc/udev/rules.d/70-olo-displays.rules。
+
+It looks like name@example.org.
+格式如 name@example.org。
 
 It may be in another conversation than the one recorded, and that couldn’t be proven: {}.
 它可能在记录之外的另一个对话中，但无法证明：{}。
@@ -8010,6 +8238,9 @@ It runs this computer’s Rex server. Open it to let your other devices reach th
 
 It runs with no terminal: nothing reads what is typed.
 它在没有终端的情况下运行：输入的内容无人读取。
+
+It sends {}. Camera reads MJPEG, YUYV and NV12.
+它发送 {}。相机可读取 MJPEG、YUYV 和 NV12。
 
 It sits across the whole tab now.
 现在横跨整个标签页。
@@ -8137,17 +8368,62 @@ Its harness says it is in this one
 Launch options to remove · {}
 要移除的启动选项 · {}
 
+Mail closes its window once the message being sent has gone.
+正在发送的邮件发出后，Mail 会关闭其窗口。
+
+Mail didn’t close: a reply wasn’t sent (its card says why).
+Mail 没有关闭：有一封回复未发送（卡片上写明了原因）。
+
+Mail didn’t quit: a reply wasn’t sent (its card says why).
+Mail 没有退出：有一封回复未发送（卡片上写明了原因）。
+
+Mail didn’t quit: the service couldn’t be told ({}).
+Mail 没有退出：无法通知服务（{}）。
+
+Mirror Preview
+镜像预览
+
 Moving the Vault
 正在迁移保险库
 
 New items are shared with this project’s agents.
 新条目会与项目智能体共享。
 
+Next Camera
+下一台相机
+
+No Camera
+没有相机
+
+Olo can’t verify the fan record
+Olo 无法验证风扇记录
+
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo 无法保存你选择的 Chrome 版本。请重试，或选择“下载 Olo 自己的副本”。
 
+Olo found no camera on this computer.
+Olo 在这台电脑上没有找到相机。
+
+Olo isn’t allowed to open {}.
+Olo 无权打开 {}。
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo 已保存你的选择，但无法启动已安装的 Chrome。
+
+Olo’s fan curve
+Olo 的风扇曲线
+
+Open Pictures Folder
+打开图片文件夹
+
+Open Videos Folder
+打开视频文件夹
+
+Photo
+照片
+
+Recording {}
+正在录制 {}
 
 Remove Items
 移除条目
@@ -8167,6 +8443,9 @@ Removed the selected Vault items.
 Removing this account permanently deletes the Vault’s passwords and keys on this host.
 移除此账户会永久删除此主机保险库中的密码和密钥。
 
+Rotate automatically in tablet mode
+在平板模式下自动旋转
+
 Saving which Chrome to start…
 正在保存要启动的 Chrome 版本…
 
@@ -8179,11 +8458,173 @@ Share For
 Share with project’s agents
 与项目智能体共享
 
+Start Recording
+开始录制
+
+Take Photo
+拍照
+
+That camera isn’t connected.
+那台相机没有连接。
+
 The Vault service and its passwords and keys stay on this host.
 保险库服务及其中的密码和密钥将保留在此主机上。
 
+The camera stopped as the video started.
+视频开始时相机停止了。
+
+The photo couldn’t be saved: {}
+无法保存照片：{}
+
+The power modes can't set the fans
+电源模式无法设置风扇
+
 The provider account selection will be cleared.
 将取消选择提供商账户。
+
+Some packages couldn’t be downloaded: the mirrors couldn’t be reached, or are behind. Try again later.
+有些软件包无法下载：镜像无法连接，或者落后了。请稍后再试。
+
+Stopped before anything was changed.
+在做任何更改之前已停止。
+
+Install {}, which is held back?
+要安装被保留的 {} 吗？
+
+The update needs {}, which pacman.conf (IgnorePkg or IgnoreGroup) or this review holds back. Without it, the update can’t be done.
+更新需要 {}，但 pacman.conf（IgnorePkg 或 IgnoreGroup）或此审核保留了它。没有它，更新无法完成。
+
+Don’t Install
+不安装
+
+Replace {} with {}?
+要将 {} 替换为 {} 吗？
+
+The video couldn’t be saved: {}
+无法保存视频：{}
+
+The video couldn’t be started: {}
+无法开始录制视频：{}
+
+There isn’t enough USB bandwidth for {}.
+USB 带宽不足，无法使用 {}。
+
+Timer
+定时器
+
+Timer:
+定时器：
+
+Video
+视频
+
+Your account can’t read {}.
+你的账户无法读取 {}。
+
+can't reach the sound server
+无法连接声音服务器
+
+can't record
+无法录制
+
+no windows open
+没有打开的窗口
+
+the camera gave no picture before the video ended
+视频结束前相机没有给出画面
+
+the camera stopped before it gave the picture
+相机在给出画面之前停止了
+
+the microphone the person agreed to couldn't be opened
+无法打开已同意的麦克风
+
+the microphone the person agreed to isn't connected any more
+已同意的麦克风已不再连接
+
+the microphone was disconnected
+麦克风已断开连接
+
+the recorder stopped
+录制程序停止了
+
+the sound server can't be asked about the microphone
+无法向声音服务器询问麦克风
+
+the sound server moved the recording to another microphone
+声音服务器把录音转到了另一个麦克风
+
+no sound server
+没有声音服务器
+
+the sound server did not answer
+声音服务器未响应
+
+the sound server could not confirm the microphone
+声音服务器无法确认麦克风
+
+the sound server opened the microphone “{}”, not “{}”
+声音服务器打开了麦克风“{}”，而非“{}”
+
+the sound server didn't say which microphone it opened for “{}”
+声音服务器未说明为“{}”打开了哪个麦克风
+
+the sound server stopped
+声音服务器停止了
+
+there was no microphone
+没有麦克风
+
+{} from {} replaces {}, which is removed.
+来自 {1} 的 {0} 替换 {2}，被替换的软件包将被移除。
+
+Don’t Replace
+不替换
+
+Remove {}?
+要移除 {} 吗？
+
+{} conflicts with {}, which is installed. If {} stays, the update can’t be done.
+{} 与已安装的 {} 冲突。如果保留 {}，更新无法完成。
+
+Don’t Remove
+不移除
+
+Delete a damaged download?
+要删除损坏的下载吗？
+
+{} is damaged ({}), so the update stopped before changing anything. If it’s deleted, the next update downloads it again.
+{} 已损坏（{}），因此更新在做出任何更改前已停止。删除后，下次更新会重新下载它。
+
+Update Passwords and try again.
+请更新 Passwords 后重试。
+
+Update without these packages?
+不带这些软件包更新吗？
+
+These packages need something that can’t be found: {}. The rest can be updated without them, which Arch calls a partial upgrade.
+这些软件包需要的内容找不到：{}。其余部分可以不带它们更新，Arch 称之为部分升级。
+
+Don’t Update
+不更新
+
+Update the Rest
+更新其余部分
+
+Which package should provide {}?
+由哪个软件包提供 {}？
+
+The update needs {}, and several packages provide it. Choose the one to install.
+更新需要 {}，而有多个软件包提供它。请选择要安装的那个。
+
+Once begun, an update on Arch can’t be stopped.
+Arch 上的更新一旦开始就无法停止。
+
+Replaced by {}
+被 {} 替换
+
+Conflicts with {}
+与 {} 冲突
 
 The screen’s history and pictures will be deleted. Its Chrome profile and other files will go to Trash on the host.
 屏幕的历史记录和截图将被删除。Chrome 配置文件和其他文件将移到主机的回收站。
@@ -8241,6 +8682,9 @@ Its packager wrote nothing.
 
 Its packages’ signatures aren’t checked.
 不检查此软件源的软件包签名。
+
+Its password isn’t in the keyring. Edit the account and type it again.
+它的密码不在钥匙环中。请编辑账户并重新输入。
 
 Its password isn’t in the keyring: remove it and add it again.
 密钥环中没有此账户的密码，请移除账户后重新添加。
@@ -8419,6 +8863,9 @@ Kache
 Kache: Build Cache
 Kache：构建缓存
 
+Keep
+保留
+
 Keep Both
 保留两者
 
@@ -8474,7 +8921,7 @@ Keep Only on This Computer
 仅在本机保留
 
 Keep Them Off
-保持关闭
+排除此核心
 
 Keep a busy program’s turn short
 缩短繁忙程序的每轮运行时间
@@ -8797,20 +9244,35 @@ Latest
 Latest:
 最新操作：
 
+Launch
+启动
+
 Launch Lead Agent
 启动主导代理
 
 Launch Lead Agent…
 启动主导代理…
 
+Launch it only if you know where it came from. After that it opens without asking, until what it runs changes.
+只有在你知道它的来源时才启动它。之后它会直接打开而不再询问，直到它运行的内容发生变化。
+
 Launch the project’s lead or open a terminal, and its fleet is charted here: who works on what, and what passes between them.
 启动项目的主导代理或打开一个终端，这里就会绘出它的舰队：谁在做什么，以及它们之间传递了什么。
+
+Launch “{}”?
+启动“{}”？
+
+Launch “{}” from “{}”?
+启动“{1}”中的“{0}”？
 
 Launched lead agent {} (full permissions).
 已启动主导代理 {}（完全权限）。
 
 Launched lead agent {}.
 已启动主导代理 {}。
+
+Launcher
+启动器
 
 Launches with --approve (trusts project tools without prompts).
 以 --approve 启动（无需询问即信任项目工具）。
@@ -8883,6 +9345,9 @@ Left Alt
 
 Left Arrow
 左箭头
+
+Left empty, the tab shows what runs in it again: its program’s or coding agent’s title.
+留空时，标签页重新显示其中运行的内容：程序或编程智能体的标题。
 
 Left Half
 左半部分
@@ -9036,6 +9501,9 @@ Like:
 
 Limit
 限制
+
+Limit charging
+限制充电
 
 Limit charging to {}%
 将充电上限设为 {}%
@@ -9310,8 +9778,14 @@ Looking for the phone…
 Looking for volumes…
 正在查找卷…
 
+Looking for {}’s mail servers…
+正在查找 {} 的邮件服务器…
+
 Looking this computer over…
 正在检查这台电脑…
+
+Looking up {}’s mail servers…
+正在查询 {} 的邮件服务器…
 
 Looking…
 正在查找…
@@ -9423,6 +9897,12 @@ Mail is read only while a page waits for a code, for up to a minute.
 
 Mail is read only while a page waits for a code, for up to a minute. A phone, set up in Phone, is looked in too.
 仅当页面等待验证码时才读取邮件，最多一分钟。也会检查“电话”中设置的手机。
+
+Mail reads and sends mail for your accounts on other IMAP servers, such as mailbox.org, Posteo, iCloud or a domain of your own.
+Mail 读取和发送你在其他 IMAP 服务器上的账户邮件，例如 mailbox.org、Posteo、iCloud 或你自己的域名。
+
+Mail stops reading this account. Its mail stays on the server.
+Mail 将不再读取此账户。它的邮件会保留在服务器上。
 
 Mail to {} ({})
 发往 {} 的邮件（{}）
@@ -9537,6 +10017,9 @@ Manage…
 
 Manually
 手动
+
+Many providers need an app password for Olo instead of your account password. Olo keeps the password in your login keyring.
+许多服务商要求使用 Olo 专用的应用密码，而不是你的账户密码。Olo 将密码保存在你的登录钥匙环中。
 
 Mapped
 已映射
@@ -9783,6 +10266,9 @@ More noise
 
 More space between windows
 增大窗口间距
+
+Most take the whole address.
+大多数使用完整地址。
 
 Mostly clear
 大部晴朗
@@ -10153,6 +10639,9 @@ Names:
 Narrower than sRGB ({}% of it)
 色域小于 sRGB（覆盖 {}%）
 
+Natural scrolling (content follows the wheel)
+自然滚动（内容随滚轮移动）
+
 Natural scrolling (content follows your fingers)
 自然滚动（内容随手指移动）
 
@@ -10218,6 +10707,9 @@ Never Warned About
 
 Never fade
 不淡出
+
+Never lock by itself
+从不自动锁定
 
 Never since the computer started
 开机以来从未发生
@@ -10338,6 +10830,9 @@ New Window
 
 New Windows Open In
 新窗口打开位置
+
+New Windows in Standard Mode
+标准模式下的新窗口
 
 New Worktree…
 新建工作树…
@@ -10500,6 +10995,9 @@ No Groups
 
 No Guesses Found
 无拼写建议
+
+No IMAP accounts yet
+还没有 IMAP 账户
 
 No Item Selected
 未选择项目
@@ -10852,6 +11350,9 @@ No sessions
 No sessions running
 没有正在运行的会话
 
+No sound
+无声音
+
 No space around an auto-tiled window alone
 只有一个自动平铺窗口时不留边距
 
@@ -11025,6 +11526,9 @@ Not asked yet
 
 Not at their prompts in time, so the move’s message isn’t typed in: {}.
 未及时回到提示符，因此未输入迁移消息：{}。
+
+Not authorized
+未获授权
 
 Not backed up yet
 尚未备份
@@ -11317,6 +11821,9 @@ Nothing is saved until then.
 Nothing is saved while Armada can’t read its settings.
 在 Armada 无法读取其设置期间，不会保存任何内容。
 
+Nothing is sent to them yet.
+尚未向它们发送任何内容。
+
 Nothing matches “{}”.
 没有与“{}”匹配的内容。
 
@@ -11427,6 +11934,9 @@ Nothing was removed from {}’s folder: another host is connected now.
 
 Nothing was removed: another host is connected now.
 没有移除任何内容：现在连接的是另一台主机。
+
+Nothing was sent to it.
+没有向它发送任何内容。
 
 Nothing was sent. {}
 未发送任何内容。{}
@@ -11734,6 +12244,21 @@ Olo Rex Client：智能体与会话
 Olo Rex:
 Olo Rex:
 
+Olo couldn’t find this address’s servers.
+Olo 找不到此地址的服务器。
+
+Olo couldn’t make a secure connection to {}. Check the port and security.
+Olo 无法与 {} 建立安全连接。请检查端口和安全设置。
+
+Olo couldn’t save the account.
+Olo 无法保存账户。
+
+Olo couldn’t sign in to the incoming server.
+Olo 无法登录收件服务器。
+
+Olo couldn’t sign in to the outgoing server.
+Olo 无法登录发件服务器。
+
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 这台电脑上没有 {} 的专属应用。请填入客户端 ID 和密钥（Google Cloud ▸ 对应的 Olo 项目 ▸ 客户端），或取消并选择“添加 Google 账户…”，让智能体代为设置。
 
@@ -11811,6 +12336,15 @@ Olo 就在本机上运行：无需在本机安装任何内容。
 
 Olo saying its name
 Olo 读出自己的名字
+
+Olo signs in to both servers again before it keeps the change.
+保存更改前，Olo 会重新登录两台服务器。
+
+Olo signs in to both servers and signs out again. No mail is sent.
+Olo 登录两台服务器后再退出。不会发送邮件。
+
+Olo signs in with it to check the servers.
+Olo 用它登录以检查服务器。
 
 Olo updates its skills for agents at each agent’s start, or now.
 Olo 会在每个智能体启动时更新其智能体技能，也可以现在更新。
@@ -11983,8 +12517,8 @@ On hold
 On it now
 当前使用
 
-On the day, at 9 AM
-当天上午 9 点
+On the day, at {}
+当天{}
 
 On the host
 在主机上
@@ -12087,6 +12621,15 @@ Only github.com repositories are supported.
 
 Only on battery power
 仅在电池供电时
+
+Only some batteries may have changed.
+可能只有部分电池已更改。
+
+Only some batteries may have changed. {}
+可能只有部分电池已更改。{}
+
+Only some of the batteries are limited. Turn on to limit them all.
+只有部分电池设了充电上限。开启后将全部设置。
 
 Only the active window shows, zoomed, with its dialogs over it.
 只显示活动窗口，并放大铺满，其对话框显示在上方。
@@ -12259,6 +12802,9 @@ Open the sign-in page on this computer, or scan the code with your phone. After 
 Open the website
 打开网站
 
+Open the {} Tab
+打开“{}”标签页
+
 Open with {}
 使用 {} 打开
 
@@ -12352,6 +12898,9 @@ Other Applications
 Other Mice
 其他鼠标
 
+Other Programs
+其他程序
+
 Other Updates
 其他更新
 
@@ -12403,6 +12952,18 @@ Out of the list and the tab’s count, for you alone: under Archived.
 Outdoor License
 户外许可证
 
+Outgoing (SMTP)
+发件（SMTP）
+
+Outgoing port
+发件端口
+
+Outgoing server
+发件服务器
+
+Outgoing user name
+发件用户名
+
 Output
 输出
 
@@ -12414,6 +12975,9 @@ Overview
 
 Overview of every window
 所有窗口概览
+
+Overview of the application's windows
+应用程序窗口概览
 
 Overwrite the old data with zeros (slow)
 用零覆盖旧数据（较慢）
@@ -12676,6 +13240,9 @@ Passwords 已锁定
 Passwords is locked.
 Passwords 已锁定。
 
+Passwords isn’t connected. Reopen Passwords and try again.
+Passwords 未连接。请重新打开 Passwords 后重试。
+
 Passwords isn’t running.
 Passwords 未运行。
 
@@ -12696,6 +13263,9 @@ Passwords 会在本机加密保存项目，也可以与 1Password 账户双向�
 
 Passwords keeps your items on this computer, encrypted, and can keep them in step with your 1Password accounts both ways. To sync, turn on Settings ▸ Developer ▸ Integrate with other apps in 1Password, then name the accounts.
 Passwords 会在本机加密保存项目，也可以与 1Password 账户双向同步。要启用同步，请在 1Password 的“设置 ▸ 开发者”中开启“与其他应用集成”，然后输入账户名称。
+
+Passwords lost its connection. Olo will ask for approval again.
+Passwords 已断开连接。Olo 将重新请求你的批准。
 
 Passwords on this screen has no SSH keys shared with it.
 此屏幕上的 Passwords 没有与其共享的 SSH 密钥。
@@ -12819,6 +13389,9 @@ Phone Settings…
 
 Phone number:
 电话号码：
+
+Pi
+Pi
 
 Pi uses the endpoints its own settings name.
 Pi 使用其自身设置中指定的端点。
@@ -12951,6 +13524,9 @@ Pool
 
 Port
 端口
+
+Port 143 wants STARTTLS, which Olo doesn’t use for IMAP.
+端口 143 需要 STARTTLS，而 Olo 不在 IMAP 中使用它。
 
 Port {} is in use by another app.
 端口 {} 正被其他应用使用。
@@ -13108,6 +13684,9 @@ Previous auto-tiling layout
 Previous day, week or month
 上一天、上一周或上个月
 
+Previous fingerprint: {}
+之前的指纹：{}
+
 Previous tab in the window
 窗口中的上一个标签页
 
@@ -13228,8 +13807,8 @@ Project draining.
 Project paused.
 项目已暂停。
 
-Project restored.
-项目已恢复。
+Project resumed.
+已继续项目。
 
 Project started.
 项目已启动。
@@ -13356,6 +13935,9 @@ Quit, dropping the touches
 
 Quota Left
 剩余配额
+
+Quota unavailable
+配额不可用
 
 Quotas:
 额度：
@@ -13540,6 +14122,9 @@ Real-time priority
 Real-time timeout
 实时运行超时
 
+Rearranging Tiles
+重新排列平铺块
+
 Received
 已接收
 
@@ -13632,6 +14217,9 @@ Recording a voice message, {}
 
 Recording a voice message, {}: Send Voice Message or Cancel Recording
 正在录制语音消息，{}。请选择“发送语音消息”或“取消录制”
+
+Recording without sound: {}
+正在无声录制：{}
 
 Recording {} since {}
 从 {1} 开始录制{0}
@@ -13999,6 +14587,9 @@ Rename Section
 Rename Session…
 重命名会话…
 
+Rename Tab
+重命名标签页
+
 Rename Tab…
 重命名标签页…
 
@@ -14212,8 +14803,8 @@ Restore Defaults
 Restore Files…
 恢复文件…
 
-Restore Project
-恢复项目
+Resume Project
+继续项目
 
 Restore To…
 恢复到…
@@ -14668,6 +15259,9 @@ Save in:
 Save it first: it is opened from this computer.
 请先保存：它会从这台电脑打开。
 
+Save photos and videos as the preview shows them
+按预览所示存储照片和视频
+
 Save the {n} files of this list not saved yet.
 other: 保存此列表中尚未保存的 {n} 个文件。
 
@@ -14716,6 +15310,9 @@ Saves Olo's settings and what apps keep between runs in one file, to bring back 
 Save…
 保存…
 
+Saving
+存储
+
 Saving Power
 节能
 
@@ -14730,6 +15327,9 @@ Saving stopped: what was saved before is kept.
 
 Saving the log as {}… {}
 正在将日志存储为 {}… {}
+
+Saving the video…
+正在存储视频…
 
 Saving {} of {}: {}…
 正在保存第 {} 个（共 {} 个）：{}…
@@ -14832,6 +15432,9 @@ Screenshots
 
 Scroll
 滚动
+
+Scroll for more · Esc clears the search
+滚动查看更多 · 按 Esc 清空搜索
 
 Scroll for more · Esc closes
 滚动查看更多 · 按 Esc 关闭
@@ -15772,6 +16375,9 @@ Signing in as {}…
 Signing in to Fastmail…
 正在登录 Fastmail…
 
+Signing in to {}…
+正在登录 {}…
+
 Signs In With
 登录方式
 
@@ -16143,6 +16749,9 @@ Starting Tailscale…
 
 Starting Up
 正在启动
+
+Starting a video. Press Escape to cancel.
+即将开始录制视频。按 Escape 取消。
 
 Starting over…
 正在重新开始…
@@ -16615,6 +17224,9 @@ TCP 建连用时
 TCP/IP
 TCP/IP
 
+Tab name
+标签页名称
+
 TCP’s own, idle
 TCP 自测值（空闲时）
 
@@ -16722,6 +17334,9 @@ Taken
 
 Taking Control…
 正在接管操作…
+
+Taking a photo. Press Escape to cancel.
+即将拍照。按 Escape 取消。
 
 Tap
 轻点
@@ -16927,6 +17542,9 @@ That password isn’t right. Try again:
 That secret is empty in Passwords.
 Passwords 中的机密值为空。
 
+That tab connects the account to Mail and Calendar with its own sign-in.
+该标签页会通过其自己的登录方式，将账户连接到 Mail 和 Calendar。
+
 That's all of them. Press {} to learn your hands.
 触摸已收集完毕。按 {} 学习您的手部特征。
 
@@ -16971,6 +17589,9 @@ The Look’s Own
 
 The MTU is a number of bytes.
 MTU 必须是以字节为单位的数值。
+
+The name the tab “{}” goes by, whatever runs in it:
+无论其中运行什么，标签页“{}”都显示的名称：
 
 The New Build
 新构建版本
@@ -17131,11 +17752,17 @@ The backups take {} there
 The bell's count in:
 铃铛上的计数显示：
 
+The certificate of {} has changed since you trusted it. Trust the new one only if you know why it changed, for example because you renewed it yourself. Otherwise someone may be intercepting the connection.
+自你信任 {} 的证书以来，它已经改变。只有在你知道它为何改变时（例如你自己续期了它）才信任新证书。否则可能有人在截获连接。
+
 The change couldn’t be made: {}.
 未能完成更改：{}。
 
 The change’s result is unknown. Check the agent before trying again.
 无法确认更改结果。请先检查代理，再重试。
+
+The charge limit is no longer available.
+充电上限已不可用。
 
 The clipboard holds no file or picture to attach.
 剪贴板中没有可附加的文件或图片。
@@ -17170,8 +17797,8 @@ The copy is whole. What stayed is in “{}”.
 The daemon refused.
 守护进程拒绝了。
 
-The day before, at 9 AM
-前一天上午 9 点
+The day before, at {}
+前一天{}
 
 The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
 当天的命中率、池中已用插槽，以及最近几小时的构建与命中次数。
@@ -17608,6 +18235,9 @@ CPU（OpenH264）
 The program in this pane is asking for a password.
 此窗格中的程序正在请求密码。
 
+The program it runs isn’t on this computer: {}.
+它运行的程序不在这台电脑上：{}。
+
 The project’s folder wasn’t changed: {}
 项目文件夹未更改：{}
 
@@ -17685,6 +18315,9 @@ The sign-in wasn’t finished
 
 The sky and temperature now, and what's coming.
 当前天气和气温，以及接下来的预报。
+
+The sound stopped reaching the video: {}
+声音已不再录入视频：{}
 
 The store
 存储区
@@ -17833,6 +18466,9 @@ There is no limit “{}”.
 There is nothing to share.
 没有可共享的内容。
 
+There isn’t enough free disk space for the update. Clean the package cache (Maintenance), then try again.
+磁盘可用空间不足，无法更新。请清理软件包缓存（维护），然后再试。
+
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 {} 上空间不足。请选择更短的时间范围，或清理空间。
 
@@ -17904,6 +18540,9 @@ Thinking…
 
 Third folder
 第 3 个文件夹
+
+Thirds
+三分之一区域
 
 This Computer
 这台电脑
@@ -18349,6 +18988,9 @@ Tile All
 Tile All Tabs
 平铺所有标签页
 
+Tile Edges and Splits
+平铺块边缘和分割
+
 Tile With
 与其他窗口平铺
 
@@ -18721,6 +19363,12 @@ Trust Folder
 Trust Folder and Repository
 信任文件夹和仓库
 
+Trust This Certificate
+信任此证书
+
+Trust This Certificate?
+信任此证书？
+
 Trust This Host
 信任此主机
 
@@ -18756,6 +19404,9 @@ Try the Vault again after the host’s service is running.
 
 Trying each setting on it: {} of {}…
 正在逐项试用设置：{} / {}…
+
+Trying the usual server names at {}…
+正在尝试 {} 的常用服务器名称…
 
 Tuned for {}
 已针对 {} 调整
@@ -18874,11 +19525,20 @@ Type in All Panes
 Type the PIN for “{}” (often 0000).
 请输入“{}”的 PIN（通常为 0000）。
 
+Type the account’s password.
+请输入账户密码。
+
 Type the code “{}” shows on its screen.
 输入“{}”屏幕上显示的代码。
 
 Type the go-ahead in its terminal
 请在它的终端里输入你的许可
+
+Type the incoming server.
+请输入收件服务器。
+
+Type the incoming server’s port.
+请输入收件服务器的端口。
 
 Type the key to press after {}. Esc leaves it as it is.
 请按下要在 {} 之后按的键。按 Esc 保持不变。
@@ -18889,6 +19549,12 @@ Type the keys. Esc cancels; ⌫ removes them.
 Type the keys…
 请按下按键…
 
+Type the outgoing server.
+请输入发件服务器。
+
+Type the outgoing server’s port.
+请输入发件服务器的端口。
+
 Type the passkey shown by “{}”.
 输入“{}”上显示的配对码。
 
@@ -18897,6 +19563,15 @@ Type the password it’s to be opened with.
 
 Type the repository’s address.
 请输入仓库地址。
+
+Type the user name the incoming server takes.
+请输入收件服务器接受的用户名。
+
+Type the whole address.
+请输入完整地址。
+
+Type them below. Your provider’s help pages list them.
+请在下方输入。服务商的帮助页面会列出它们。
 
 Type this
 输入以下内容
@@ -19072,6 +19747,9 @@ Unless the app says; kept while the pointer is over it.
 Unlock Olo Passwords, or add a key to it that root on {} accepts.
 请解锁 Olo Passwords，或在其中添加 {} 的 root 接受的密钥。
 
+Unlock Passwords and try again.
+请解锁 Passwords 后重试。
+
 Unlock Terminal
 解锁终端
 
@@ -19122,6 +19800,9 @@ Until Tomorrow
 
 Until Turned Off
 直到手动关闭
+
+Until it does, Mail can’t read this account.
+在此之前，Mail 无法读取此账户。
 
 Until this finishes, {} stays stopped.
 完成之前，{} 将保持停止。
@@ -19546,6 +20227,9 @@ Use as:
 Use login user in place
 直接使用登录用户
 
+Use port 993, where servers take IMAP over TLS from the start.
+请使用端口 993，服务器在该端口从一开始就通过 TLS 接受 IMAP。
+
 Use the Usual Order
 恢复常用顺序
 
@@ -19558,11 +20242,17 @@ Use the pool
 Use this account
 使用此账户
 
+Use {}
+使用 {}
+
 Use:
 使用：
 
 User
 用户
+
+User name:
+用户名：
 
 User {}, over SSH
 用户 {}，通过 SSH
@@ -19602,6 +20292,9 @@ VPN
 
 VT engine:
 VT 引擎：
+
+Valid until
+有效期至
 
 Validate Fully…
 完整验证…
@@ -19987,9 +20680,6 @@ What agents and others on the host know you by
 What belongs to another user can’t be removed.
 属于其他用户的内容无法移除。
 
-What changes the project, and replies from its agents, still go to {}. Making this fork the lead gives it the project and makes {} read-only.
-更改项目的操作及其代理的回复仍会发给 {}。将此分叉设为主导代理会把项目交给它，并使 {} 变为只读。
-
 What does my week look like?
 这周有什么安排？
 
@@ -20170,6 +20860,9 @@ When am I free today?
 When am I free tomorrow?
 我明天什么时候有空？
 
+When another program asks for a photo or a video, Camera names the camera, the microphone and where the file goes, and waits for your OK before its countdown.
+当另一个程序请求拍照或录制视频时，“相机”会说明将使用的相机、麦克风以及文件的存储位置，并在倒计时前等待你点按 OK。
+
 When does the sun rise tomorrow?
 明天几点日出？
 
@@ -20184,6 +20877,9 @@ When on, programs on this host, its agents included, can sign in with your keys 
 
 When pressed:
 按下时：
+
+When this is off, Camera saves what the camera sees, so text reads the right way round. When it is on, photos and videos are mirrored whenever the preview is.
+关闭时，“相机”按相机所见存储，文字方向正确。打开时，只要预览是镜像的，照片和视频也会镜像。
 
 When to Back Up
 备份时机
@@ -20367,6 +21063,9 @@ Windows
 
 Windows stay where you put them.
 窗口停留在您放置的位置。
+
+Windows to Workspaces
+窗口移到工作区
 
 Wireless Router
 无线路由器
@@ -20689,6 +21388,12 @@ Your password store has no items, or isn’t unlocked.
 Your phone’s calls, messages and one-time codes.
 手机的通话、消息和一次性验证码。
 
+Your provider’s help pages name it. It often starts with “imap.”
+服务商的帮助页面会写明。它通常以“imap.”开头。
+
+Your provider’s help pages name it. It often starts with “smtp.”
+服务商的帮助页面会写明。它通常以“smtp.”开头。
+
 Your repositories
 您的仓库
 
@@ -20760,6 +21465,9 @@ Zoom Pane
 
 Zoom Vertically
 垂直缩放
+
+Zoom and Size
+缩放和大小
 
 Zoom horizontally
 水平缩放
@@ -20880,6 +21588,9 @@ other: 以及另外 {n} 个窗格
 
 and {} more
 以及另外 {} 项
+
+another program set the fans’ curves
+另一个程序设置了风扇曲线
 
 answered
 已答复
@@ -21019,6 +21730,9 @@ changed by {} {}
 changed {}
 {}更改
 
+charging
+正在充电
+
 charging, full in {}
 正在充电，{} 后充满
 
@@ -21144,6 +21858,12 @@ exit code {}
 
 exited
 已退出
+
+fan {} refused Olo’s curve
+风扇 {} 拒绝了 Olo 的曲线
+
+fans {} refused Olo’s curve
+风扇 {} 拒绝了 Olo 的曲线
 
 fields
 字段
@@ -21364,6 +22084,9 @@ its turn
 its updates are failing
 更新一直失败
 
+it’s a link, and its name comes from the launcher it leads to
+它是链接，名称来自它指向的启动器
+
 just now
 刚刚
 
@@ -21429,6 +22152,9 @@ last seen recently
 
 left to the firmware for now
 暂由固件控制
+
+left to the firmware: {}
+由固件控制：{}
 
 less than a minute
 不足 1 分钟
@@ -21658,6 +22384,9 @@ olo-termd 正在运行（进程 {}，已运行 {}）。
 on
 开
 
+on Olo’s fan curve
+使用 Olo 的风扇曲线
+
 on a fast core at a high clock
 在高频率的高性能核心上
 
@@ -21720,6 +22449,12 @@ op 已将“{}”添加到{}。
 
 op allowed without asking
 已未经询问允许 op
+
+op can change your passwords.
+op 可以更改你的密码。
+
+op can use your passwords.
+op 可以使用你的密码。
 
 op changed Passwords without asking
 op 未经询问更改了 Passwords
@@ -21949,6 +22684,9 @@ the account signed in
 the account’s
 此账户的
 
+the account’s password or an app password
+账户密码或应用密码
+
 the agent didn’t start: {}
 智能体未能启动：{}
 
@@ -22144,6 +22882,9 @@ this event
 this host
 此主机
 
+this kernel can’t give the fans back to the firmware
+此内核无法把风扇交还给固件
+
 this site
 此网站
 
@@ -22218,6 +22959,9 @@ typing in {}’s terminal
 
 unassigned
 未分配
+
+unchanged: the one in the keyring
+不变：使用钥匙环中的密码
 
 under a minute
 不到一分钟
@@ -22305,6 +23049,9 @@ waiting for lead
 
 waiting for {}
 等待 {}
+
+web app
+网页应用
 
 website
 网站
@@ -22939,6 +23686,9 @@ other: {n} 个工作中
 {} accounts
 {} 个账户
 
+{} accounts are set up on the {} tab.
+{} 账户在“{}”标签页中设置。
+
 {} added a reminder for {}: {}
 {} 为 {} 添加了提醒：{}
 
@@ -23101,6 +23851,9 @@ other: {n} 个工作中
 {} couldn’t be cloned: {}
 无法克隆 {}：{}
 
+{} couldn’t be found. Check the server’s name.
+找不到 {}。请检查服务器名称。
+
 {} couldn’t be put back in the Trash. Look in “{}”.
 无法放回废纸篓：{}。请查看“{}”。
 
@@ -23155,11 +23908,17 @@ other: {n} 个工作中
 {} didn’t answer
 {} 没有应答
 
+{} didn’t answer. Check the port, or try again later.
+{} 没有响应。请检查端口，或稍后再试。
+
 {} didn’t download: {}
 {} 下载失败：{}
 
 {} didn’t say how its limits stand.
 {} 未报告其限制状态。
+
+{} didn’t take the user name and password ({}).
+{} 不接受该用户名和密码（{}）。
 
 {} different commands, of {} run
 共运行 {1} 次，涉及 {0} 条不同的命令
@@ -23169,6 +23928,9 @@ other: {n} 个工作中
 
 {} doesn’t hold a JSON object.
 {} 不包含 JSON 对象。
+
+{} doesn’t offer STARTTLS on this port. Use TLS on port 465 if it has it.
+{} 在此端口上不提供 STARTTLS。如果它支持，请在端口 465 上使用 TLS。
 
 {} dpi as it comes
 默认 {} dpi
@@ -23551,6 +24313,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} joined the pool; {} still isn’t signed in.
 {} 已加入池；{} 仍未登录。
 
+{} keeps its mail at {}. These are that provider’s servers.
+{} 的邮件托管在 {}。这些是该服务商的服务器。
+
 {} kept in {}{}.
 {} 保存在 {} 中{}。
 
@@ -23610,6 +24375,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} need you
 {} 个需要你处理
+
+{} needs a {} sign-in, which Olo doesn’t have yet.
+{} 需要 {} 登录，而 Olo 尚不支持。
+
+{} needs an app password for Olo. Make an App Password opens the page where you create one.
+{} 要求使用 Olo 专用的应用密码。“创建应用密码”会打开创建页面。
 
 {} needs full access.
 {} 需要完全访问权限。
@@ -23776,6 +24547,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {} profile · not in force: {}
 {} 配置 · 未生效：{}
 
+{} profile · {}
+{} 配置 · {}
+
 {} put “{}” under {} on the Status Board
 {} 将“{}”添加到了状态板的“{}”中
 
@@ -23787,6 +24561,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 
 {} read back
 已读回 {}
+
+{} remaining
+剩余 {}
 
 {} renamed the project “{}” to “{}”
 {} 将项目“{}”重命名为“{}”
@@ -23841,6 +24618,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 
 {} shared with this screen
 与此屏幕共享的有 {}
+
+{} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
+{} 出示了一个你的系统不信任的证书。只有在你确定该证书属于这台服务器时（例如服务器由你自己运行）才信任它。
 
 {} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
 {} 通过 Token Pool 登录，但其中没有 {} 账户：请添加一个（“{}”），或选择“其自己的登录”。
@@ -23995,6 +24775,15 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {} was already removed.
 {} 已被移除。
 
+{} was disconnected.
+{} 已断开连接。
+
+{} was disconnected. The video was saved up to then.
+{} 已断开连接。视频已保存到断开时为止。
+
+{} was kept as you changed it; the package’s new version is beside it, as {}.pacnew.
+{} 保留了你修改后的样子；软件包的新版本放在旁边，名为 {}.pacnew。
+
 {} was made again since you were asked.
 询问你之后，{} 又被重新创建了。
 
@@ -24039,6 +24828,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 
 {} {}, {}, {}
 {2}年{0}{1}日 {3}
+
+{} · the fan service is stopped
+{} · 风扇服务已停止
 
 {}, {} there
 当地时间：{} {}
@@ -24340,8 +25132,8 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {}: {}. {}. {}
 {}：{}。{}。{}
 
-{}:00 {} hits, {} misses, {} built incrementally, {} not cacheable
-{}:00 命中 {} 次，未命中 {} 次，增量构建 {} 次，不可缓存 {} 次
+{} · {} hits, {} misses, {} built incrementally, {} not cacheable
+{} · 命中 {} 次，未命中 {} 次，增量构建 {} 次，不可缓存 {} 次
 
 {}; not allowed {} (sign in again)
 {}；未获准使用{}（请重新登录）
@@ -24372,6 +25164,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 
 {}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
 {} 的 Token Pool 来自较旧的 Olo。请更新它，以便在这里查看和管理：它的账户会保留，正在应答的请求不会中断。
+
+{}’s certificate isn’t one your system trusts.
+你的系统不信任 {} 的证书。
 
 {}’s command is taken off:
 {} 的命令将被移除：
@@ -24511,6 +25306,12 @@ other: “{}”和另外 {n} 个程序仍在运行，关闭后将停止。
 “{}” and {n} other programs are still running in this window. Close it anyway?
 other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗？
 
+“{}” can sign in with your SSH keys.
+“{}”可以使用你的 SSH 密钥登录。
+
+“{}” can use the requested item.
+“{}”可以使用请求的项目。
+
 “{}” can't be found.
 找不到“{}”。
 
@@ -24522,6 +25323,9 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 
 “{}” can’t be deleted: 1Password keeps it for every account.
 无法删除“{}”：1Password 的每个账户都会保留此项。
+
+“{}” can’t be opened.
+无法打开“{}”。
 
 “{}” can’t be read: it wasn’t attached.
 无法读取“{}”：未附加。
@@ -24986,10 +25790,10 @@ Sun
 {0}日 {1} {2}年
 
 {0} – {1} {2}
-{0}日至{1}日 {2}
+{2}{0}日至{1}日
 
 {0} – {1} {2} {3}
-{0}日至{1}日 {2} {3}年
+{3}年{2}{0}日至{1}日
 
 {2} {0} – {1}
 {2}{0}日至{1}日
@@ -25329,3 +26133,4623 @@ Couldn’t load font styles: {}
 
 Style missing; using {}.
 样式缺失；使用{}。
+
+Mixed {}
+混合 {}
+
+Window {}
+窗口 {}
+
+Unknown app
+未知应用
+
+Show Selected
+显示所选项
+
+Show All {}
+全部显示（{}）
+
+Show Last Tab
+显示最后一个标签页
+
+Application
+应用
+
+Filter tabs
+筛选标签页
+
+No matching tabs
+没有匹配的标签页
+
+Click a row to show its tab.
+点按一行即可显示对应的标签页。
+
+Olo approved an unlock request without asking.
+Olo 已自动批准解锁请求。
+
+The saved password was rejected. Olo will ask for approval again.
+保存的密码被拒绝。Olo 将重新请求你的批准。
+
+Tab Bundle
+标签页束
+
+Bundle Tabs
+捆绑标签页
+
+{} stayed outside the bundle.
+{} 未加入标签页束。
+
+At least two tabs must be available.
+至少需要两个可用的标签页。
+
+Answer the prompt first.
+请先响应提示。
+
+Release input first.
+请先释放输入控制。
+
+This window must stay visible.
+此窗口必须保持可见。
+
+This window is being shared.
+正在共享此窗口。
+
+Bundle {n} Tabs
+other: 捆绑 {n} 个标签页
+
+The tabs changed. Open the menu again.
+标签页已更改。请重新打开菜单。
+
+Undo Bundle
+撤销捆绑
+
+Put in Bundle
+加入标签页束
+
+Put Back in Bundle
+放回标签页束
+
+Show in Separate Window
+在单独的窗口中显示
+
+Hide Group
+隐藏组
+
+In Tab Order
+按标签页顺序排列
+
+Sort by Name
+按名称排序
+
+Group by App
+按应用分组
+
+Use App Names Only
+仅使用应用名称
+
+OpenSSH client
+OpenSSH 客户端
+
+OpenSSH server
+OpenSSH 服务器
+
+Doctor couldn’t verify ML-KEM support. Check the OpenSSH settings manually.
+Doctor 无法确认是否支持 ML-KEM。请手动检查 OpenSSH 设置。
+
+Doctor left the file unchanged because it contains local edits.
+文件包含本地修改，Doctor 保留了原文件。
+
+Prefer ML-KEM for SSH connections.
+SSH 连接优先使用 ML-KEM。
+
+Replace the old settings with algorithms this computer supports.
+用此计算机支持的算法替换旧设置。
+
+Remove the old settings so OpenSSH uses the system policy.
+移除旧设置，让 OpenSSH 使用系统策略。
+
+Check the OpenSSH settings again before applying this change.
+应用更改前，请再次检查 OpenSSH 设置。
+
+OpenSSH rejected the settings. Doctor restored the previous configuration.
+OpenSSH 拒绝了这些设置。Doctor 已恢复之前的配置。
+
+Doctor couldn’t restore the OpenSSH settings. Check the file before restarting SSH.
+Doctor 无法恢复 OpenSSH 设置。请在重启 SSH 前检查文件。
+
+OpenSSH prefers ML-KEM.
+OpenSSH 优先使用 ML-KEM。
+
+Choose the system upgrades to apply now.
+选择现在要应用的系统改进。
+
+Doctor needs administrator rights to read /etc/ssh/sshd_config.d. It can’t tell whether its file is there. Ask an administrator to check the folder.
+Doctor 需要管理员权限才能读取 /etc/ssh/sshd_config.d，无法确定自己的文件是否在其中。请让管理员检查此文件夹。
+
+• {} (not applied)
+• {}（未应用）
+
+Check in step 2
+在第 2 步中检查
+
+SSH failed to restart. Doctor restored the previous settings and started the server again.
+SSH 重启失败。Doctor 已恢复之前的设置并重新启动了服务器。
+
+The SSH server is stopped. Doctor restored the previous settings but couldn’t start the server. Ask an administrator to start it.
+SSH 服务器已停止。Doctor 已恢复之前的设置，但无法启动服务器。请联系管理员启动服务器。
+
+Rename Bundle…
+重命名标签页束…
+
+Toggle Selection
+切换选择
+
+Selected conversations: {}
+已选对话：{}
+
+Choose an action from the Message menu.
+请从“消息”菜单中选择操作。
+
+Choose a folder in the same account as the selected conversations.
+请选择与所选对话属于同一账户的文件夹。
+
+Star
+添加星标
+
+Unstar
+移除星标
+
+Mark as Unread
+标为未读
+
+Unsnooze
+取消稍后提醒
+
+Move to Inbox
+移到收件箱
+
+Taken back: {}.
+已撤销：{}。
+
+Redone: {}.
+已重做：{}。
+
+{}. ⌘Z takes it back.
+{}。按 ⌘Z 撤销。
+
+A security problem
+一个安全问题
+
+Arch news
+Arch 新闻
+
+Architecture
+架构
+
+Arch’s security tracker lists {} as affected and {} as the fix.
+Arch 的安全跟踪器将 {} 列为受影响版本，将 {} 列为修复版本。
+
+Asking for permission…
+正在请求权限…
+
+CachyOS’s updater
+CachyOS 更新程序
+
+CachyOS’s updater’s checks couldn’t be turned off: {}
+无法关闭 CachyOS 更新程序的检查：{}
+
+Changing the packages…
+正在更改软件包…
+
+Checked after each update
+每次更新后检查
+
+Checks once a day
+每天检查一次
+
+Clean Package Cache
+清理软件包缓存
+
+Clean Package Cache…
+清理软件包缓存…
+
+Cleaning the cache…
+正在清理缓存…
+
+Couldn’t be read
+无法读取
+
+Downloading {}
+正在下载 {}
+
+Downloading: {} of {}
+正在下载：{} / {}
+
+Error: {}
+错误：{}
+
+Fetched
+获取时间
+
+Fetching Arch’s security advisories…
+正在获取 Arch 的安全公告…
+
+Fetching the repositories’ lists…
+正在获取软件源列表…
+
+It now also changes: {}.
+现在还会更改：{}。
+
+It now also removes: {}.
+现在还会移除：{}。
+
+It only installed packages: nothing older to put back.
+它只安装了软件包：没有可恢复的旧版本。
+
+Its checks are off
+它的检查已关闭
+
+Its packaging’s whole history
+其打包的完整历史
+
+Its page on archlinux.org
+它在 archlinux.org 上的页面
+
+Maintenance
+维护
+
+Mirror List
+镜像列表
+
+Needs
+依赖
+
+No longer in it: {}.
+不再包含：{}。
+
+None now.
+目前没有。
+
+None since the last update
+自上次更新以来没有
+
+None to merge
+没有需要合并的
+
+Not needed
+不需要
+
+Nothing read yet.
+尚未读取任何内容。
+
+Nothing to clean
+没有可清理的
+
+Nothing to do: everything is up to date.
+无需操作：一切都是最新的。
+
+OS Updates reads what’s installed and what each repository has.
+系统更新会读取已安装的内容和每个软件源提供的内容。
+
+Open OS Updates to review them.
+打开系统更新查看它们。
+
+Order
+顺序
+
+Package cache
+软件包缓存
+
+Packages nothing needs
+无任何依赖的软件包
+
+Read Arch’s news first: it says when an update needs something done by hand.
+请先阅读 Arch 新闻：其中会说明更新何时需要手动操作。
+
+Reading Arch’s news…
+正在读取 Arch 新闻…
+
+Reading its packaging’s history…
+正在读取其打包历史…
+
+Remove Packages Nothing Needs…
+移除无任何依赖的软件包…
+
+Remove These Packages…
+移除这些软件包…
+
+Remove {n} Packages Nothing Needs
+other: 移除 {n} 个无任何依赖的软件包
+
+Restart Services
+重启服务
+
+Restart These Services
+重启这些服务
+
+Restarting the services…
+正在重启服务…
+
+Select a repository to see where its packages come from.
+选择一个软件源，查看其软件包的来源。
+
+Select a row to see what it is and what can be done.
+选择一行，查看它是什么以及可以做什么。
+
+Settings files
+设置文件
+
+Since the review
+自审阅以来
+
+The cache was cleaned: {} freed.
+缓存已清理：释放了 {}。
+
+The cache wasn’t cleaned: {}
+缓存未清理：{}
+
+The installed packages can’t be read: {}
+无法读取已安装的软件包：{}
+
+The kernel was updated: restart to use it
+内核已更新：重启以使用新内核
+
+The mirrors have newer lists than when you reviewed it.
+镜像上的列表比你审阅时更新。
+
+The news couldn’t be read: {}
+无法读取新闻：{}
+
+The update has changed since you reviewed it
+自你审阅以来，更新内容已更改
+
+These services still run libraries the update replaced: {}. Restart them from Maintenance, or restart the computer.
+这些服务仍在使用已被更新替换的库：{}。请在“维护”中重启它们，或重启电脑。
+
+Trust this packager’s key?
+信任此打包者的密钥吗？
+
+Turn Off Its Checks
+关闭它的检查
+
+Turning off CachyOS’s updater’s checks…
+正在关闭 CachyOS 更新程序的检查…
+
+Waiting for your answer
+等待你的回答
+
+Warning: {}
+警告：{}
+
+What Changed
+更改内容
+
+cache
+缓存
+
+fetched {}
+获取于 {}
+
+pacman asks this before changing anything.
+pacman 在更改任何内容之前都会询问这个问题。
+
+pacman couldn’t be asked: {}
+无法询问 pacman：{}
+
+pacman keeps every package it downloads, to go back to an older version without downloading it. Cleaning keeps the newest {} versions of each installed package.
+pacman 会保留它下载的每个软件包，以便无需重新下载即可回到旧版本。清理会保留每个已安装软件包的最新 {} 个版本。
+
+pacman.conf names no repositories.
+pacman.conf 中没有列出任何软件源。
+
+pacman’s settings (/etc/pacman.conf) can’t be read: {}
+无法读取 pacman 的设置（/etc/pacman.conf）：{}
+
+{n} More Advisories
+other: 另外 {n} 条公告
+
+{n} Packages
+other: {n} 个软件包
+
+{n} files to merge
+other: {n} 个待合并的文件
+
+{n} of them fix security problems. Open OS Updates to review them.
+other: 其中 {n} 个修复了安全问题。打开系统更新查看它们。
+
+{n} run replaced libraries
+other: {n} 个仍在使用被替换的库
+
+{n} services restarted.
+other: 已重启 {n} 个服务。
+
+{n} since the last update
+other: 自上次更新以来 {n} 条
+
+{n} updates are waiting
+other: {n} 个更新等待安装
+
+{} can go
+可释放 {}
+
+{} couldn’t be restarted: {}
+无法重启 {}：{}
+
+{} of {} (a package in two repositories comes from the earlier one)
+第 {} 个，共 {} 个（同时出现在两个软件源中的软件包取自靠前的那个）
+
+{} repositories, searched in this order, as /etc/pacman.conf lists them.
+{} 个软件源，按 /etc/pacman.conf 列出的顺序搜索。
+
+{} {} isn’t in pacman’s cache any more.
+{} {} 已不在 pacman 的缓存中。
+
+{} {} isn’t in pacman’s cache, so it can’t be reinstalled.
+{} {} 不在 pacman 的缓存中，因此无法重新安装。
+
+Replaced by another
+由其他软件包替代
+
+Nothing to change.
+没有需要更改的内容。
+
+Setup kept your login screen because it can only restore GDM or SDDM.
+安装程序只能恢复 GDM 或 SDDM，因此保留了当前登录界面。
+
+Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
+Olo 无法添加 plymouth 钩子。请在 mkinitcpio 当前生效的 HOOKS 列表中将 plymouth 添加到 systemd 或 udev 之后，然后重试。
+
+It can’t be worked out
+无法确定更改内容
+
+It didn’t finish
+操作未完成
+
+Check for system updates automatically
+自动检查系统更新
+
+cachy-update checks daily. If OS Updates also checks automatically, you may get two notices. You can still run cachy-update in Terminal if you turn off its checks.
+cachy-update 每天检查更新。如果“系统更新”也自动检查，你可能会收到两条通知。关闭自动检查后，你仍可在终端中运行 cachy-update。
+
+Automatic checks are off for cachy-update. You can still run it in Terminal.
+cachy-update 的自动检查已关闭。你仍可在终端中运行它。
+
+Couldn’t install {}. {}
+无法安装 {}。{}
+
+Couldn’t remove {}. {}
+无法移除 {}。{}
+
+“{}” isn’t a valid package name.
+“{}”不是有效的软件包名称。
+
+pacman.conf excludes {}.
+pacman.conf 排除了 {}。
+
+The configured repositories have no package named {}.
+已配置的软件仓库中没有名为 {} 的软件包。
+
+On Arch, update the whole system in OS Updates.
+在 Arch 上，请在“系统更新”中更新整个系统。
+
+On Arch, manage repositories in pacman.conf and update the system in OS Updates.
+在 Arch 上，请在 pacman.conf 中管理软件仓库，并在“系统更新”中更新系统。
+
+These packages need a system update. Update the system in OS Updates first.
+这些软件包需要更新系统。请先在“系统更新”中更新系统。
+
+{} If the lists are stale, update the whole system in OS Updates.
+{}如果列表已过时，请在“系统更新”中更新整个系统。
+
+Screen Lock
+屏幕锁定
+
+Password Manager
+密码管理器
+
+Codes & Secrets
+验证码与机密
+
+Screen Lock…
+屏幕锁定…
+
+Screen Saver…
+屏幕保护程序…
+
+Power…
+电源…
+
+The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.
+闲置 {} 后启动屏幕保护程序。它只能在运行期间锁定屏幕。两个计时器同时开始计时。
+
+Turn on the screen saver to use its password lock.
+请启用屏幕保护程序以使用密码锁定。
+
+Display timeout on battery: {}. Plugged in: {}.
+显示屏关闭时间：使用电池时为 {}，接通电源时为 {}。
+
+Display timeout: {}.
+显示屏关闭时间：{}。
+
+Checking for a presence sensor…
+正在查找存在传感器…
+
+Olo found no presence sensor.
+Olo 未找到存在传感器。
+
+Change wake and dim settings in Power.
+在“电源”中更改唤醒和调暗设置。
+
+Olo Passwords
+Olo Passwords
+
+Olo Passwords Settings…
+Olo Passwords 设置…
+
+{} Choose where to look for codes in Security ▸ Codes & Secrets.
+{} 在“安全性 ▸ 验证码与机密”中选择查找验证码的位置。
+
+Auto Approve’s countdown
+自动批准倒计时
+
+CLI default
+CLI 的默认值
+
+Keep It Going’s most in a row
+自动继续工作的次数上限
+
+Keep It Going’s wait
+继续工作前的等待时间
+
+denied tools
+已屏蔽的工具
+
+effort
+推理强度
+
+environment
+环境变量
+
+flags
+命令行选项
+
+kept prompt
+已保存的提示词
+
+model
+型号
+
+the account’s MCP servers
+账户的 MCP 服务器
+
+the section “{}” of “{}”
+“{1}”中的“{0}”
+
+use of the Token Pool
+使用 Token Pool
+
+{n} sections
+other: {n} 个分区
+
+{} answered {}’s approval
+{} 答复了 {} 的批准请求
+
+{} answered {}’s approval: {}
+{} 答复了 {} 的批准请求：{}
+
+{} answered {}’s question
+{} 回答了 {} 的问题
+
+{} asked {} to wind down and save its work
+{} 让 {} 完成并保存工作
+
+{} changed Keep It Going’s words for {}
+{} 更改了 {} 的“继续工作”文字
+
+{} changed a reminder of {}’s: {}
+{} 编辑了 {} 的提醒：{}
+
+{} changed the project “{}” from a manifest
+{} 根据清单更改了项目“{}”
+
+{} changed {} from {} to {}
+{} 将 {} 从 {} 改为 {}
+
+{} changed {}’s {}
+{} 更改了 {} 的设置：{}
+
+{} chose a new conversation for {}
+{} 为 {} 选择了新对话
+
+{} collapsed {}
+{} 折叠了{}
+
+{} elevated {} for {}, until {}
+{} 授予 {} 为期 {} 的 sudo 权限，截止到 {}
+
+{} ended {}’s elevation
+{} 撤销了 {} 的 sudo 权限
+
+{} expanded {}
+{} 展开了{}
+
+{} gave {} its own command: {}
+{} 向 {} 发送了命令：{}
+
+{} gave {} its reminder: {}
+{} 向 {} 发送了提醒：{}
+
+{} let fold as its view suggests {}
+{} 恢复了{}的默认视图
+
+{} made the fork {} the project’s lead
+{} 将分支 {} 设为项目负责人
+
+{} made {} the project’s lead
+{} 将 {} 设为项目负责人
+
+{} of “{}”
+“{1}”中的{0}
+
+{} paused {}
+{} 暂停了 {}
+
+{} pressed “{}” on the pin “{}”
+{0} 按下了置顶项“{2}”中的“{1}”
+
+{} removed a reminder of {}’s: {}
+{} 移除了 {} 的提醒：{}
+
+{} removed {}
+{} 移除了 {}
+
+{} reset {}’s elevation until {}
+{} 将 {} 的 sudo 权限到期时间改为 {}
+
+{} resumed {}
+{} 恢复了 {} 的工作
+
+{} said Got It to “{}”
+{} 确认了“{}”
+
+{} sent {} a message
+{} 向 {} 发送了一条消息
+
+{} stopped Auto Approve’s countdown on {}
+{} 停止了 {} 的自动批准倒计时
+
+{} stopped {}
+{} 停止了 {}
+
+{} took “{}” off the Status Board, from {}
+{0} 从状态看板的“{2}”中移除了“{1}”
+
+{} turned {} off for {}
+{0} 为 {2} 停用了“{1}”
+
+{} turned {} on for {}
+{0} 为 {2} 启用了“{1}”
+
+Can’t open your passwords
+无法打开密码
+
+Close all other copies of Passwords, then try again.
+请关闭其他所有正在运行的 Passwords，然后重试。
+
+Enter your password.
+请输入密码。
+
+Enter your previous login password to open the vault and use your current password from now on.
+请输入之前的登录密码以打开保险库。今后请使用当前密码。
+
+Files Kept
+保留的文件
+
+Have you closed all other copies of Passwords? Passwords can now recover the unfinished save.
+你已关闭其他所有正在运行的 Passwords 吗？现在可以恢复未保存完毕的文件。
+
+Keep Saved Vault
+保留已保存的保险库
+
+Open the last saved vault? Passwords will keep the other save in a separate file.
+打开上次保存的保险库吗？Passwords 会将另一个版本保留在单独的文件中。
+
+Opening your passwords…
+正在打开密码…
+
+Passwords can’t read the first save. Start a new vault and keep the file, or cancel to restore a backup.
+Passwords 无法读取首次保存的文件。你可以新建保险库并保留文件，也可以取消并从备份恢复。
+
+Passwords couldn’t move the unfinished save. Both files are unchanged.
+Passwords 无法移动尚未保存完毕的文件。两个文件都没有改动。
+
+Passwords is already open
+Passwords 已打开
+
+Passwords kept the original file at “{}”.
+Passwords 已将原始文件保留在“{}”。
+
+Start New Vault
+新建保险库
+
+The old key is still in your login keyring. Passwords will try to remove it next time.
+旧密钥仍在登录密钥环中。下次打开保险库时，Passwords 会再次尝试将其移除。
+
+The vault changed. Enter your password again.
+保险库已更改。请重新输入密码。
+
+To open “{}”, quit Passwords, move “passwords.vault” aside and copy this file to “passwords.vault” in the same folder.
+若要打开“{}”，请退出 Passwords，将“passwords.vault”改名，然后将此文件复制到同一文件夹并命名为“passwords.vault”。
+
+Two saves found
+找到两个版本
+
+Unfinished first save
+首次保存中断
+
+Unfinished save
+保存中断
+
+Unlock
+解锁
+
+Unlock your login keyring and try again.
+请解锁登录密钥环后重试。
+
+Yes, Continue
+是，继续
+
+Your login password changed
+登录密码已更改
+
+A newer version of Olo saved “{}”. Quit Passwords and update Olo, then open Passwords again.
+“{}”由较新版本的 Olo 保存。请退出 Passwords，更新 Olo，然后重新打开 Passwords。
+
+Passwords can’t read “{}”. Quit Passwords and restore “passwords.vault” from a backup. To start a new vault, move the file aside and open Passwords again.
+Passwords 无法读取“{}”。请退出 Passwords，从备份中恢复“passwords.vault”。如需新建保险库，请将文件移至其他文件夹，然后重新打开 Passwords。
+
+Passwords couldn’t record the last sync. Review the changes at the next sync.
+Passwords 未能保存上次同步的结果。请在下次同步时检查更改。
+
+Update Olo to open this vault
+更新 Olo 以打开此保险库
+
+Site
+网站
+
+Tooltips show after:
+提示显示延迟：
+
+Both are for every program, and for the touchpad too.
+两项设置对所有程序生效，也适用于触控板。
+
+Arch’s news says when an update needs something done by hand. Read what’s new before updating.
+如果更新需要手动操作，Arch 新闻会说明具体步骤。更新前请阅读最新消息。
+
+An update replaced the running kernel. Until the computer restarts, drivers that aren’t loaded yet (a USB device plugged in) can’t load.
+更新替换了正在运行的内核。在重启电脑前，系统无法加载尚未加载的驱动程序，例如新接入的 USB 设备所需的驱动程序。
+
+The computer runs the newest kernel installed.
+电脑正在运行已安装的最新内核。
+
+Installed only because another package needed them, and nothing installed needs them now.
+这些软件包是作为依赖项安装的。现在已安装的软件包都不再需要它们。
+
+After an update, a service that was running still uses the libraries it started with until it restarts. OS Updates finds them as each update ends.
+运行中的服务会继续使用更新前的库，直到服务重启。每次更新结束时，系统更新都会查找这些服务。
+
+Each package’s is checked
+验证每个软件包的签名
+
+Not checked: its packages could be anyone’s
+不验证。任何人都可能是软件包的提供者。
+
+Its signature is checked
+验证签名
+
+Everything waits
+所有操作等待
+
+{} (built {})
+{}（构建于 {}）
+
+When a package brings a new version of a settings file that was changed here, the change is kept and the package’s version is put beside it (.pacnew). Compare the two, merge what’s new, then remove the .pacnew file. A .pacsave file is a changed one kept aside when its package was removed, or when the package’s version took its place.
+如果你修改过配置文件，系统会保留你的版本，将软件包中的新版本以 .pacnew 为后缀放在同一目录。请比较两个文件，合并新内容，然后删除 .pacnew 文件。移除软件包或用包中的版本替换你的文件时，修改过的文件会另存为 .pacsave。
+
+Where From
+来源
+
+Metalink
+Metalink
+
+Mirror list
+镜像列表
+
+Made
+创建时间
+
+Checked every
+检查间隔
+
+Signatures
+签名
+
+Metadata
+元数据
+
+Cost
+开销
+
+If it’s down
+不可用时
+
+Leaves out
+排除
+
+Only
+仅包含
+
+Proxy
+代理
+
+Came with
+来自
+
+Settings file
+配置文件
+
+Disk space
+磁盘空间
+
+Versions
+版本
+
+Installed as
+安装原因
+
+Licence
+许可证
+
+Home page
+主页
+
+Issued
+发布日期
+
+Fixes
+修复
+
+Security Advisory
+安全公告
+
+Advisory
+公告
+
+Replaces
+替换
+
+Conflicts With
+冲突项
+
+Since the Last Update
+自上次更新以来
+
+Earlier
+更早
+
+Can go
+可释放
+
+pacman’s list
+pacman 列表
+
+Said In
+定义位置
+
+Servers, in the order tried
+服务器（按尝试顺序）
+
+Everything is up to date
+所有软件均为最新版本
+
+Checked {}. Check again with {}.
+上次检查时间为{}。选择“{}”可再次检查。
+
+{} more
+增加 {}
+
+{} less
+减少 {}
+
+New Version
+新版本
+
+Other Update
+其他更新
+
+Security Update
+安全更新
+
+All Inboxes
+所有收件箱
+
+Unread
+未读
+
+Starred
+已加星标
+
+Snoozed
+已延后
+
+Drafts
+草稿
+
+All caught up
+没有新邮件
+
+Nothing's in any inbox. New mail shows here as it comes.
+所有收件箱均为空。新邮件到达后会显示在这里。
+
+Reply All
+全部回复
+
+Delete for Good…
+永久删除…
+
+Nothing to read
+没有可读邮件
+
+No message selected
+未选择邮件
+
+Mailboxes
+邮箱
+
+Mail Archive
+归档邮件
+
+Anywhere
+所有位置
+
+In
+位置
+
+Subject
+主题
+
+Mail From
+发件人
+
+Mail To
+收件人
+
+nothing found
+未找到结果
+
+Found on this computer
+本机搜索结果
+
+Search on Server
+在服务器上搜索
+
+Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+本机只保存每个邮箱中最新的邮件。要查找更早的邮件，请在服务器上搜索。输入“in:anywhere”可搜索本机保存的所有邮件。
+
+{} cannot start because pool.accounts is missing. Restore the file from backup.
+缺少 pool.accounts，无法启动 {}。请从备份中恢复此文件。
+
+{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
+池无法读取归属记录，无法启动 {}。请从备份中恢复记录及其密钥。
+
+{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
+此池无法识别归属记录，无法启动 {}。请安装匹配的 Olo 版本。
+
+{} cannot start because an account change is unfinished. Resume the change in Providers.
+账号切换尚未完成，无法启动 {}。请在“提供商”中继续切换。
+
+Account Pool manages {}. Use Providers to manage sign-ins.
+Account Pool 管理 {}。请在“提供商”中管理登录。
+
+Item Archive
+归档项目
+
+Conversation Archive
+已归档的对话
+
+Archive {n} Conversations
+other: 归档 {n} 个对话
+
+Unarchive {n} Conversations
+other: 取消归档 {n} 个对话
+
+This item is in the Archive.
+此项目已归档。
+
+Modified {}
+修改时间 {}
+
+Created {}
+创建时间 {}
+
+{n} items selected
+other: 已选择 {n} 项
+
+in {} and {}
+位于“{}”和“{}”
+
+across {n} locations
+other: 分布在 {n} 个位置
+
+Merge Items…
+合并项目…
+
+Move to
+移至
+
+Merge Items
+合并项目
+
+Merge into “{}”
+合并到“{}”
+
+Merging…
+正在合并…
+
+Merge {n} items into one. Passwords keeps each distinct field, website, tag and note.
+other: 将 {n} 个项目合并为一项。Passwords 会保留所有不重复的字段、网站、标签和备注。
+
+Primary item:
+主项目：
+
+Move to Archive (recommended)
+移至归档（推荐）
+
+Delete permanently
+永久删除
+
+Other items:
+其他项目：
+
+Loading item details…
+正在载入项目详情…
+
+Added fields:
+新增字段：
+
+Added websites:
+新增网站：
+
+Added tags:
+新增标签：
+
+Notes appended from:
+备注来源：
+
+Attachments carried over:
+保留的附件：
+
+Kept differing “{}” from “{}” under {}
+“{}”字段的值不同，已将“{}”中的值保存在“{}”下
+
+Deleting other items with attached files can’t be undone.
+删除带有附件的其他项目后，无法撤销此操作。
+
+{n} identical fields kept once.
+other: {n} 个重复字段各保留了一份。
+
+All fields match.
+所有字段均相同。
+
+Merge {n} Items
+other: 合并 {n} 个项目
+
+Preview
+预览
+
+“{}” is a {} (merged into {}).
+“{}”的类型为“{}”，将合并到类型为“{}”的项目中。
+
+“{}” has an attached document (“{}”). Keep the other items in the Archive if you still need that file.
+“{}”附有文稿“{}”。如果仍需使用此文件，请将其他项目保留在归档中。
+
+API Credentials
+API 凭据
+
+Bank Accounts
+银行账户
+
+Categories
+类别
+
+Credit Cards
+信用卡
+
+Crypto Wallets
+加密货币钱包
+
+Databases
+数据库
+
+Driver Licenses
+驾驶执照
+
+Identities
+身份
+
+Logins
+登录
+
+Medical Records
+医疗记录
+
+Memberships
+会员信息
+
+Outdoor Licenses
+户外许可证
+
+Passports
+护照
+
+Password Items
+密码
+
+Reward Programs
+奖励计划
+
+SSH Keys
+SSH 密钥
+
+Secure Notes
+安全备注
+
+Servers
+服务器
+
+Social Security Numbers
+社会保障号码
+
+Software Licenses
+软件许可证
+
+Wireless Routers
+无线路由器
+
+{} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
+此服务无法启动 Account Pool 智能体，因此无法启动 {}。请更新主机上的 Olo Agent Armada。
+
+{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
+池服务无法确认归属，因此无法启动 {}。请重启池服务。
+
+{} cannot start because the pool host cannot report ownership. Update the pool host.
+池服务无法报告归属，因此无法启动 {}。请更新池服务。
+
+Restore pool.accounts
+恢复 pool.accounts
+
+Restore the record and key
+恢复记录和密钥
+
+Unknown format. Update Olo.
+格式未知。请更新 Olo。
+
+Resume change in Providers
+在“提供商”中继续更改
+
+{} cannot start. Armada’s settings in config.toml changed. Restore the previous tui.status_line list with five-hour-limit and weekly-limit first.
+无法启动 {}。config.toml 中的 Armada 设置已更改。请恢复原来的 tui.status_line 列表，将 five-hour-limit 和 weekly-limit 放在最前面。
+
+{} cannot start. Armada’s settings in settings.json changed. Restore statusLine.type and statusLine.command to the values Armada set.
+无法启动 {}。settings.json 中的 Armada 设置已更改。请将 statusLine.type 和 statusLine.command 恢复为 Armada 设置的值。
+
+{} cannot start. Armada’s settings in .gemini/antigravity-cli/settings.json changed. Restore statusLine.command and usageIndicators to the values Armada set.
+无法启动 {}。.gemini/antigravity-cli/settings.json 中的 Armada 设置已更改。请将 statusLine.command 和 usageIndicators 恢复为 Armada 设置的值。
+
+Restore status line
+恢复状态行
+
+Update Armada for Account Pool
+更新 Armada 以支持 Account Pool
+
+Pool offline. Restart it.
+池已离线。请重启。
+
+Update the pool host
+更新池服务
+
+Passwords couldn’t reopen the vault after the update.
+更新后，Passwords 无法重新打开保险库。
+
+This version cannot run Account Pool. Install the matching Olo version.
+此版本不支持 Account Pool。请安装匹配的 Olo 版本。
+
+Host Port
+主机端口
+
+Local Address
+本地地址
+
+Forward Port…
+转发端口…
+
+No Ports Forwarded
+没有转发的端口
+
+Forward a port to use an app on the host from this computer.
+转发端口后，即可在这台电脑上使用主机上的应用。
+
+Update Armada on both computers to forward ports.
+要转发端口，请在两台电脑上更新 Armada。
+
+Cannot open this port
+无法打开此端口
+
+1024 to 65535
+1024 到 65535
+
+{} forwarded port {} for {}.
+{0} 为 {2} 转发了端口 {1}。
+
+{} changed the forward to port {} for {}.
+{0} 将 {2} 的转发端口改为 {1}。
+
+{} stopped forwarding port {} for {}.
+{0} 停止了为 {2} 转发端口 {1}。
+
+Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
+请在 1024 到 65535 之间选择 SSH、Armada 和 Token Pool 都未使用的端口。
+
+This project already forwards that port to that person.
+此项目已为该用户转发了该端口。
+
+The app has disconnected.
+应用已断开连接。
+
+No such forward in this project.
+此项目中没有该转发设置。
+
+Connect to the host first.
+请先连接到主机。
+
+Agent Details
+智能体详情
+
+Agent Details…
+智能体详情…
+
+Content filtered
+内容已过滤
+
+Context
+上下文
+
+Entry model
+启动模型
+
+Needs approval
+需要批准
+
+Session
+会话
+
+Slow response
+响应缓慢
+
+Startup settings
+启动设置
+
+Viewing
+查看者
+
+Changes and replies go to {}
+更改和回复发给 {}
+
+Changes at next start
+下次启动时应用更改
+
+Full Permissions lets the program skip its own approval prompts. It does not grant sudo or change Auto Approve.
+开启完全权限后，程序可以跳过自身的批准提示。此设置不会授予 sudo 权限，也不会更改“自动批准”。
+
+Full Permissions updated.
+已更新完全权限。
+
+Full Permissions…
+完全权限…
+
+Keep It Going paused
+已暂停继续工作
+
+Make {} the lead instead of {}?
+要将 {} 设为主导代理，取代 {} 吗？
+
+Make {} the lead?
+要将 {} 设为主导代理吗？
+
+Passwordless sudo
+免密码 sudo
+
+Read-only fork
+只读分支
+
+The agent restarts when idle to apply this change.
+代理空闲时会重新启动以应用此更改。
+
+This change applies the next time the agent starts.
+此更改将在代理下次启动时生效。
+
+Turn off Full Permissions for {}?
+要为 {} 关闭完全权限吗？
+
+Turn on Full Permissions for {}?
+要为 {} 开启完全权限吗？
+
+ends {}
+{} 结束
+
+{} min left
+还剩 {} 分钟
+
+Update Olo to choose a password manager and unlock with the screen.
+更新 Olo 后，即可选择密码管理器并在解锁屏幕时一并解锁。
+
+Default Manager
+默认管理器
+
+1Password
+1Password
+
+Use this manager for SSH and Git
+让 SSH 和 Git 使用此管理器
+
+Change how Olo Passwords syncs with 1Password, clears the clipboard and answers the op command.
+设置 Olo Passwords 如何与 1Password 同步、清空剪贴板并响应 op 命令。
+
+Olo Passwords stays locked when you unlock the screen. It keeps your settings for when you switch back.
+解锁屏幕时，Olo Passwords 仍会保持锁定。切换回来时，你的设置会保留。
+
+Locking and Unlocking
+锁定与解锁
+
+Locking your screen always locks Olo Passwords.
+锁定屏幕时，Olo Passwords 也会锁定。
+
+Unlock with the screen
+随屏幕一起解锁
+
+Enter your password once to unlock both. If you chose Lock in the File menu, Passwords stays locked.
+输入一次密码即可同时解锁两者。如果你在“文件”菜单中选择了“锁定”，Passwords 将保持锁定。
+
+Face and Fingerprint
+面容与指纹
+
+After you use your password once this session, your face or fingerprint can unlock both if Passwords allows it.
+在本次会话中输入一次密码后，如果 Passwords 允许，即可通过面容或指纹同时解锁两者。
+
+1Password decides when to lock. Unlocking your screen won’t unlock 1Password.
+1Password 自行决定何时锁定。解锁屏幕不会解锁 1Password。
+
+In 1Password, open Settings, then Security to choose when it locks and how to unlock it.
+在 1Password 的“设置”中打开“安全性”，选择锁定时间和解锁方式。
+
+Open 1Password
+打开 1Password
+
+Olo couldn’t open 1Password. Check that it’s installed.
+Olo 无法打开 1Password。请检查是否已安装。
+
+Approve Without Asking
+直接批准
+
+During approval, Olo can say yes when 1Password asks to unlock for you. You’ll see a notice each time. Other requests still ask. Locking your screen ends approval.
+授权期间，Olo 可代你同意 1Password 的解锁请求，每次都会通知你。其他请求仍需确认。锁定屏幕即结束授权。
+
+At your next sign-in, Olo will leave your SSH agent alone.
+下次登录时，Olo 不会更改你的 SSH 代理。
+
+Your SSH configuration names another agent, {}. Check IdentityAgent in ~/.ssh/config.
+SSH 配置指定了另一个代理 {}。请检查 ~/.ssh/config 中的 IdentityAgent。
+
+Sign in again to use this manager for SSH. If your login provides an agent, Olo keeps it.
+请重新登录以让 SSH 使用此管理器。如果登录时已有代理，Olo 将保留该代理。
+
+SSH uses Olo Passwords in this session.
+本次会话中 SSH 使用 Olo Passwords。
+
+SSH uses 1Password in this session.
+本次会话中 SSH 使用 1Password。
+
+Focus Request
+聚焦请求
+
+Provider busy
+提供商繁忙
+
+Refusals ({})…
+拒绝（{}）…
+
+Review Request
+查看请求
+
+Review Request…
+查看请求…
+
+Unlock Passwords to update the forecast
+解锁 Passwords 以更新天气预报
+
+Update Passwords to use the Weather widget
+更新 Passwords 以使用 Weather 小组件
+
+Open Weather to allow access to the key
+打开 Weather 以允许访问密钥
+
+Weather is waiting for its API key.
+Weather 正在等待 API 密钥。
+
+{} is waiting for Passwords.
+{} 正在等待 Passwords。
+
+Apps are waiting for Passwords.
+多个应用正在等待 Passwords。
+
+Unlock Passwords
+解锁 Passwords
+
+Date {0} {1}
+{0}{1}日
+
+Date {0} {1} {2}
+{2}年{0}{1}日
+
+Month {0} {1}
+{1}年{0}
+
+Short weekday {0} {1}
+{1} 周{0}
+
+Long weekday {0} {1}
+{1} {0}
+
+Date and time {0} {1}
+{0} {1}
+
+{} AM
+上午{}
+
+{} PM
+下午{}
+
+January in a date
+1月
+
+February in a date
+2月
+
+March in a date
+3月
+
+April in a date
+4月
+
+May in a date
+5月
+
+June in a date
+6月
+
+July in a date
+7月
+
+August in a date
+8月
+
+September in a date
+9月
+
+October in a date
+10月
+
+November in a date
+11月
+
+December in a date
+12月
+
+May as a month
+五月
+
+Connecting to the login service…
+正在连接登录服务…
+
+Enter your password
+请输入密码
+
+Signing in
+正在登录
+
+No account added
+未添加账号
+
+Account added
+已添加账号
+
+This account is already active.
+此账号已启用。
+
+A running program is using this account.
+正在运行的程序正在使用此账号。
+
+Replace the sign-in for this standby account?
+要替换此备用账号的登录信息吗？
+
+The sign-in terminal disconnected.
+登录终端已断开连接。
+
+Add {} Account
+添加 {} 账号
+
+Save Account
+保存账号
+
+Sign-in ended
+登录已结束
+
+Reconnect before the sign-in expires to continue.
+请在登录超时前重新连接以继续。
+
+Account Pool couldn’t save this sign-in.
+Account Pool 无法保存此次登录信息。
+
+Cancel discards the unsaved sign-in.
+取消将丢弃未保存的登录信息。
+
+Account Pool will discard the old sign-in. The account will stay on standby.
+Account Pool 将丢弃原来的登录信息。此账号仍为备用账号。
+
+Account Pool kept the existing sign-in.
+Account Pool 保留了现有的登录信息。
+
+The program keeps its account and continues working.
+该程序将继续使用原账号工作。
+
+Running programs keep their current accounts.
+正在运行的程序会继续使用当前账号。
+
+Try Again opens a new sign-in terminal.
+选择“重试”会打开新的登录终端。
+
+Incorrect password
+密码错误
+
+Welcome
+欢迎
+
+There's no session to start
+没有可启动的会话
+
+The login service isn't answering ({})
+登录服务无响应（{}）
+
+its connection ended
+连接已断开
+
+Can’t check passwords ({})
+无法验证密码（{}）
+
+Swipe your finger or enter your password
+滑动手指或输入密码
+
+Touch ID or enter your password
+使用触控 ID 或输入密码
+
+Fingerprint not recognised
+未能识别指纹
+
+Your face wasn’t recognised.
+未能识别你的面容。
+
+This computer is locked.
+此电脑已锁定。
+
+until {}
+至 {}
+
+now, until {}
+进行中，至 {}
+
+Then {} · {}
+接下来 {} · {}
+
+Calendar: {}.
+日历：{}。
+
+Calendar: {}. {}{}
+日历：{}。{}{}
+
+Weekday {0} day {1}
+{1}日{0}
+
+Later today at {}
+今天 {}
+
+Tomorrow at {}
+明天 {}
+
+Back {}
+返回 {}
+
+Back {} {}
+返回 {} {}
+
+Later Today
+今天晚些时候
+
+This Weekend
+本周末
+
+Starting at {}
+{} 起
+
+Nothing in the {0} weeks from {1}.
+从{1}起的 {0} 周内没有日程。
+
+Snoozed until {}
+推迟至{}
+
+Whole hour {} AM
+上午{}点
+
+Whole hour {} PM
+下午{}点
+
+The pin “{}” was changed {} times, last by {}
+置顶项“{}”已更改 {} 次，最后由 {} 更改
+
+{} removed the pin “{}”
+{} 移除了置顶项“{}”
+
+{} gave the pin “{}” to {} and removed the command set by {}
+{} 将置顶项“{}”交给了 {}，并移除了 {} 设置的命令
+
+{} removed the source of the pin “{}”
+{} 移除了置顶项“{}”的来源
+
+{} set the pin “{}” to run “{}” every {} s in {}
+{0} 已将置顶项“{1}”设为每 {3} 秒在 {4} 中运行一次“{2}”
+
+{} waits for your answer on the pin “{}”
+{} 正在等待您回复置顶项“{}”
+
+{} waits for your approval of the pin “{}”
+{} 正在等待您批准置顶项“{}”
+
+{} asks you to look at the pin “{}”
+{} 请您查看置顶项“{}”
+
+{} asks to use a tool
+{} 请求使用工具
+
+The hook sent no request. Armada read this from the screen.
+钩子未发送请求。Armada 从屏幕上读取了请求。
+
+{}’s conversation may have changed. Choose which one to resume.
+{} 的对话可能已更改。请选择要继续的对话。
+
+Delivery attempts: {}
+尝试投递次数：{}
+
+Oldest message from {}
+最早的消息来自 {}
+
+{} via agent {} (no approval)
+{} 通过智能体 {} 转达（不代表批准）
+
+Inspect with {}
+使用 {} 查看
+
+{} sent a file
+{} 发送了文件
+
+{} changed a pin
+{} 更改了置顶项
+
+{} asked for your attention
+{} 请求您关注
+
+{} stopped running
+{} 已停止运行
+
+A job ended
+一项作业已结束
+
+{} did something
+{} 执行了操作
+
+Someone
+某人
+
+The prompt is too tall to read here. Answer in the agent’s terminal.
+这里显示不下完整的请求。请在智能体的终端中回答。
+
+Use --trash with absolute local paths or --empty-trash alone.
+请在 --trash 后指定本地绝对路径，或单独使用 --empty-trash。
+
+Tracker is running from before this update. Quit it and try again.
+更新前的 Tracker 仍在运行。请退出后重试。
+
+Tracker didn’t confirm the request. Check the Trash before trying again.
+Tracker 未确认请求。请先检查废纸篓再重试。
+
+Tracker needs file names in UTF-8.
+Tracker 需要使用 UTF-8 编码的文件名。
+
+Choose separate items outside the Trash. Leave your home folder and folders that contain the Trash in place.
+请选择废纸篓外互不包含的项目。请勿移动个人文件夹和包含废纸篓的文件夹。
+
+Undoing…
+正在撤销…
+
+No items.
+没有项目。
+
+No item selected
+未选择项目
+
+Sync with 1Password?
+与 1Password 同步吗？
+
+Checking this computer
+正在检查此计算机
+
+Getting what Olo needs
+正在获取所需的软件包
+
+Downloading Olo
+正在下载 Olo
+
+Unpacking Olo
+正在解压 Olo
+
+Copying files
+正在复制文件
+
+Adding Olo to the login screen
+正在将 Olo 添加到登录屏幕
+
+Adding RPM Fusion
+正在添加 RPM Fusion
+
+Installing Olo's login screen
+正在安装 Olo 登录屏幕
+
+Installing Olo's boot splash
+正在安装 Olo 启动画面
+
+{}, {}; {} GB free.
+{}，{}。可用空间为 {} GB。
+
+Installing {} first, which Olo installs software through.
+正在安装 Olo 安装软件所需的 {}。
+
+{} MB of {} MB
+已下载 {} MB，共 {} MB
+
+Part {} of {}: {}
+第 {} 部分，共 {} 部分：{}
+
+{}% unpacked
+已解压 {}%
+
+Olo is your session from your next login.
+下次登录时将启动 Olo。
+
+{}…
+{}…
+
+{}: done.
+{}：已完成。
+
+the network is unreachable
+无法访问网络。
+
+Check your network connection and try again. The Installer keeps what it downloaded.
+请检查网络连接后重试。安装程序会保留已下载的文件。
+
+“{}” failed. {}
+“{}”失败。{}
+
+Installation completed. Olo {} is on this computer.
+安装完成。此计算机已安装 Olo {}。
+
+Restart the computer. Olo starts when you sign in on Olo’s login screen.
+请重启计算机。在 Olo 登录屏幕上登录后，Olo 将启动。
+
+Log out. Before you log in again, choose “Olo Desktop” from the session menu. Your other desktop is still there.
+请注销。再次登录前，在会话菜单中选择“Olo Desktop”。原来的桌面仍可在此选择。
+
+Log out. Before you log in again, choose “Olo Desktop” from the gear menu beside Sign In. You can still choose GNOME.
+请注销。再次登录前，点击“登录”旁的齿轮，选择“Olo Desktop”。您仍可选择 GNOME。
+
+Installation stopped. Click “Begin” to continue where you left off.
+安装已停止。点击“开始”可继续安装。
+
+Installation completed
+安装完成
+
+Olo’s newest release
+Olo 最新版本
+
+{} on this computer, for {}
+本机上的 {}，用户 {}
+
+Fewer Options
+收起选项
+
+More Options
+更多选项
+
+Installer
+安装程序
+
+The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+请使用普通用户账号运行安装程序。需要时，它会要求输入管理员密码。
+
+Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
+不支持此系统。Olo 需要 Fedora 44 或更高版本、Arch Linux 或其衍生系统（如 CachyOS、EndeavourOS）。
+
+Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
+Olo 需要 Fedora 44 或更高版本。请先升级 Fedora {}。
+
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+当前系统是 Fedora Atomic（Silverblue、Kinoite）。安装程序适用于 Fedora Workstation。在 Fedora Atomic 上请使用 Olo 仓库中的 tools/setup.sh。
+
+Olo is made for x86_64 and aarch64 computers; this is {}.
+Olo 支持 x86_64 和 aarch64。此计算机使用 {}。
+
+Olo needs about 9 GB free in your home folder; there are {} GB.
+Olo 需要主文件夹中有约 9 GB 可用空间，目前有 {} GB。
+
+The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and CachyOS.
+安装程序支持 Fedora Workstation 44 或更高版本、Arch Linux 和 CachyOS。
+
+Check the network connection, then try again.
+请检查网络连接后重试。
+
+Check the network connection, then try again. If the system's software was updating, let it finish first.
+请检查网络连接。如果系统正在更新，请在完成后重试。
+
+RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion 服务器可能正忙。请稍后重试，或跳过 RPM Fusion 继续安装。Olo 仍可正常运行。
+
+Finding Olo
+正在查找 Olo
+
+Check the network connection, then try again: what has come so far is kept.
+请检查网络连接后重试。已下载的数据将保留。
+
+Try again: if the archive was damaged, it's downloaded again.
+请重试。如果压缩包损坏，将重新下载。
+
+Make some room in your home folder, then try again.
+请释放主文件夹中的空间后重试。
+
+The archive is missing a part: try again.
+压缩包缺少一部分。请重试。
+
+Try again.
+请重试。
+
+The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+无法提高打开文件数上限（{}）。您可以使用 Olo Doctor 提高此上限。
+
+Try again: this computer has no other login screen, so Olo needs its own.
+请重试。此计算机没有其他登录屏幕，必须安装 Olo 登录屏幕。
+
+Try again, or leave it out: Olo is on the login screen's session menu either way.
+请重试或跳过此步骤。无论如何，Olo 都会显示在登录屏幕的会话菜单中。
+
+Try again, or leave it out.
+请重试或跳过此步骤。
+
+Olo's boot splash couldn't be drawn
+无法绘制 Olo 启动画面。
+
+Olo couldn't be made your session ({}): choose it from the login screen's gear.
+无法将 Olo 设为您的会话（{}）。请从登录屏幕的齿轮菜单中选择 Olo。
+
+Read Olo’s licence. To install Olo, you must agree to it.
+请阅读 Olo 许可协议。您必须同意此协议才能安装 Olo。
+
+Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
+Olo 将安装到您的主文件夹 (~/.local) 中。每次登录时都可选择 Olo 或当前桌面。
+
+Olo installs in your home folder (~/.local). Choose Olo or GNOME each time you log in.
+Olo 将安装到您的主文件夹 (~/.local) 中。每次登录时都可选择 Olo 或 GNOME。
+
+The new version will replace Olo {}.
+新版本将替换 Olo {}。
+
+Save your work and close other programs. Click “Begin”. The Installer asks for the administrator’s password once. You can stop and resume at any time.
+请保存工作并关闭其他程序，然后点击“开始”。安装程序只会要求输入一次管理员密码。您可以随时停止并继续安装。
+
+{} The Installer will update the existing copy.
+{}安装程序将更新现有版本。
+
+Olo needs about 9 GB. Your home folder has {} GB free.
+Olo 需要约 9 GB。您的主文件夹有 {} GB 可用空间。
+
+Sign in with Olo to unlock its keyring too. Your current login screen stays installed.
+通过 Olo 登录时也会解锁其密钥环。当前登录屏幕将保留。
+
+Sign in with Olo to unlock its keyring too. GNOME’s login screen (GDM) stays installed.
+通过 Olo 登录时也会解锁其密钥环。GNOME 登录屏幕 (GDM) 将保留。
+
+Show Olo’s picture instead of the usual one when the computer starts.
+计算机启动时显示 Olo 的图片，替换原有图片。
+
+These repositories are already available for NVIDIA drivers and more video formats.
+用于获取 NVIDIA 驱动程序和更多视频格式支持的软件源已可用。
+
+Add repositories for NVIDIA drivers and more video formats. This computer has an NVIDIA card.
+添加软件源以获取 NVIDIA 驱动程序和更多视频格式支持。此计算机配有 NVIDIA 显卡。
+
+Add repositories for NVIDIA drivers and more video formats.
+添加软件源以获取 NVIDIA 驱动程序和更多视频格式支持。
+
+Version {}
+版本 {}
+
+Olo is a desktop in the spirit of BeOS. It’s fast, light and easy to understand for people and the agents working alongside them.
+Olo 是一款秉承 BeOS 精神的桌面，快速、轻量，便于用户和与其协作的智能体理解。
+
+About Installer
+关于安装程序
+
+Fixing…
+正在修复…
+
+Fixed.
+已修复。
+
+Applied.
+已应用。
+
+Fix {} {}
+修复 {} 个{}
+
+Fix {}
+修复 {} 项
+
+Apply {} {}
+应用 {} 条{}
+
+Apply {}
+应用 {} 项
+
+Sharing expired for Vault item {}.
+保险库项目 {} 的共享已过期。
+
+Vault item {} is no longer shared. The service refused a request from {}.
+保险库项目 {} 已停止共享。服务拒绝了来自 {} 的请求。
+
+{} signed {} {} with the {} key ({}).
+{0} 已使用 {3} 密钥（{4}）为 {1} {2} 签名。
+
+Host updated to {} · {}
+主机已更新到 {} · {}
+
+Connect to the host once with Olo Agent Armada to update Agent Screens to {}.
+请用 Olo Agent Armada 连接一次主机，以便将智能体屏幕更新到 {}。
+
+Agent Screens will update to {} when the running screens stop.
+正在运行的屏幕停止后，智能体屏幕将更新到 {}。
+
+Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
+无法将智能体屏幕更新到 {}（{}）。请在 Olo Agent Armada 中按“更新”重试。
+
+Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
+更新到 {} 后找不到智能体屏幕。请在 Olo Agent Armada 中选择“设置代理屏幕”。
+
+Agent Screens is newer than {}. Keep the installed release.
+智能体屏幕的版本比 {} 新。请保留已安装的版本。
+
+this release
+此版本
+
+{} started · {}
+{} 启动时 · {}
+
+Olo settings before an import ({})
+导入前的 Olo 设置（{}）
+
+This account's processes
+此账户的进程
+
+Asking for the password…
+正在请求密码…
+
+Full: every process, every setting
+可访问所有进程和设置
+
+{n} cores
+other: {n} 核
+
+I/O
+输入/输出
+
+Resource Pressure
+资源压力
+
+some: {}
+部分：{}
+
+all: {}
+全部：{}
+
+Set {}
+设置{}
+
+Double-click one to change it (with full access)
+有完全访问权限时，双击即可更改
+
+Double-click one to change it
+双击即可更改
+
+How readily memory is swapped out (0 to 200)
+内存换出倾向（0 至 200）
+
+How readily file metadata caches are freed
+文件元数据缓存释放倾向
+
+Memory that may wait to be written before writers wait (%)
+阻塞写入前待写内存占比（%）
+
+Memory that may wait before writing starts (%)
+开始写入前待写内存占比（%）
+
+Memory overcommit (0 guess, 1 always, 2 never)
+内存超量分配（0 自动，1 总是，2 从不）
+
+Pages read from swap at once (2ⁿ)
+每次读入的交换页数（2ⁿ）
+
+Memory kept free (KB)
+保留的空闲内存（KB）
+
+Group a session's tasks for fairness
+按会话分组任务以公平分配资源
+
+The highest process ID
+最大进程 ID
+
+The most threads at once
+最大并发线程数
+
+The most open files at once
+同时打开的文件数上限
+
+Files a user may watch for changes
+每位用户可监视的文件数
+
+Connections waiting to be accepted, at most
+待接受的连接数上限
+
+TCP congestion control
+TCP 拥塞控制
+
+Process {} · {} · {}
+进程 {} · {} · {}
+
+Process {}
+进程 {}
+
+{n} dropped
+other: 丢 {n} 帧
+
+{n} gaps
+other: 中断 {n} 次
+
+{}{} · load {}
+{}{} · 负载 {}
+
+Busy
+忙碌
+
+I/O wait
+I/O 等待
+
+Used
+已用
+
+Cached
+已缓存
+
+Network In
+接收
+
+Network Out
+发送
+
+Charge
+电量
+
+{} taken
+已采纳 {}
+
+under 1 µs
+不到 1 微秒
+
+without SIMD
+无 SIMD
+
+Yes ({} before)
+是（之前为 {}）
+
+Each suggestion, from the question to the answer sent
+每条建议从请求到发出回复所需的时间
+
+Slower than brush waits: some hints are brush’s own
+回复超时，部分提示由 brush 自行提供
+
+Disk Read
+读取
+
+Disk Written
+写入
+
+Electrical Power
+功率
+
+Charging
+正在充电
+
+Discharging
+正在放电
+
+Full
+已充满
+
+Not charging
+未充电
+
+Hottest: {}
+温度最高：{}
+
+Hit
+命中
+
+Hit (remote)
+命中（远程）
+
+Miss
+未命中
+
+Not cacheable
+无法缓存
+
+Miss: {}
+未命中：{}
+
+not supported by kache
+kache 不支持
+
+not a compile
+非编译任务
+
+kache's own reason
+kache 自身原因
+
+not recorded
+未记录
+
+flags or features
+标志或功能
+
+first build here
+首次在此构建
+
+a new compiler
+新编译器
+
+the environment
+环境
+
+a dependency changed
+依赖项已更改
+
+its source changed
+源代码已更改
+
+build settings
+构建设置
+
+evicted from the store
+已从缓存中移除
+
+{n} builds
+other: {n} 次构建
+
+{}, {}% hits
+{}，命中率 {}%
+
+Its provider refused the sign-in.
+提供商拒绝了登录请求。
+
+`{}` is running: stop it first (oa stop {} {})
+`{}` 正在运行。请先停止此智能体（oa stop {} {}）。
+
+`{}` is starting: stop it first (oa stop {} {})
+`{}` 正在启动。请先停止此智能体（oa stop {} {}）。
+
+one of its jobs hasn’t ended: {}: cancel it (oa job cancel {}) or wait for its end
+还有一项作业未结束（{}）。请用 oa job cancel {} 取消该作业，或等待作业结束。
+
+the host said no more
+主机未提供更多信息
+
+{} of its jobs haven’t ended: {}: cancel them (oa job cancel ID) or wait for their end
+还有 {} 项作业未结束（{}）。请用 oa job cancel ID 逐一取消，或等待作业结束。
+
+Restored from {}
+已恢复 {} 的内容
+
+Signature {} · {}
+签名 {} · {}
+
+GNOME Shell ({})
+GNOME Shell（{}）
+
+Mutter ({})
+Mutter（{}）
+
+KWin ({})
+KWin（{}）
+
+GNOME's keyboard settings daemon ({})
+GNOME 键盘设置服务（{}）
+
+GNOME's media keys daemon ({})
+GNOME 媒体键服务（{}）
+
+GNOME's power daemon ({})
+GNOME 电源服务（{}）
+
+GNOME's XSettings daemon ({})
+GNOME XSettings 服务（{}）
+
+GNOME's colour daemon ({})
+GNOME 色彩服务（{}）
+
+GNOME's dconf service ({}), where olo-dconf answers
+GNOME 的 dconf 服务（{}），由 olo-dconf 响应
+
+GNOME's portal backend ({}), where olo-portal is the backend
+GNOME 门户后端（{}），由 olo-portal 接管
+
+GTK's portal backend ({}), where olo-portal is the backend
+GTK 门户后端（{}），由 olo-portal 接管
+
+GNOME Keyring ({}), where Olo's keyring answers
+GNOME 密钥环（{}），由 Olo 密钥环响应
+
+gvfs ({}), where programs Olo starts use GIO's own files
+gvfs（{}），Olo 启动的程序使用 GIO 自己的文件
+
+gvfs's FUSE folder ({})
+gvfs 的 FUSE 文件夹（{}）
+
+gvfs's metadata ({})
+gvfs 元数据（{}）
+
+gvfs's disk monitor ({})
+gvfs 磁盘监视器（{}）
+
+gvfs's phone monitor ({})
+gvfs 手机监视器（{}）
+
+gvfs's camera monitor ({})
+gvfs 相机监视器（{}）
+
+gvfs's iPhone monitor ({})
+gvfs iPhone 监视器（{}）
+
+gvfs's online accounts monitor ({})
+gvfs 在线账户监视器（{}）
+
+GNOME Online Accounts ({})
+GNOME 在线账户（{}）
+
+for {n} days
+other: {n} 天
+
+for {n} hours
+other: {n} 小时
+
+for over an hour
+超过一小时
+
+“{}” has run {}
+“{}”已运行{}
+
+“{}” {}
+“{}”已运行{}
+
+and {n} more for over an hour
+other: 另有 {n} 个也已运行超过一小时
+
+A test desktop is still running
+一个测试桌面仍在运行
+
+It is a whole desktop of its own, started by Olo's development tools to try something and never stopped. It still draws and holds memory with no one watching: {}. Ending it leaves your own desktop as it is.
+Olo 开发工具启动了独立的测试桌面，测试后没有关闭。即使无人查看，仍在绘图并占用内存。{}。结束测试桌面不会影响您自己的桌面。
+
+{n} test desktops are still running
+other: 仍有 {n} 个测试桌面在运行
+
+Each is a whole desktop of its own, started by Olo's development tools to try something and never stopped. They still draw and hold memory with no one watching: {}. Ending them leaves your own desktop as it is.
+Olo 开发工具启动了独立的测试桌面，测试后没有关闭。即使无人查看，仍在绘图并占用内存。{}。结束测试桌面不会影响您自己的桌面。
+
+Nothing is backed up
+尚未备份任何内容
+
+DiskBackup isn't set up. Open DiskBackup and choose where backups go (a disk of its own, or your Google Drive): from then on your home folder is backed up every hour, at the computer's idle priority, encrypted, its key kept in Passwords.
+尚未设置 DiskBackup。请打开 DiskBackup，选择专用磁盘或 Google 云端硬盘。此后，每小时都会以空闲优先级加密备份主文件夹，密钥保存在 Passwords 中。
+
+DiskBackup isn't running
+DiskBackup 未运行
+
+Its service (olo-diskbackup --service) starts with your session and isn't running: nothing is backed up to {} until it does.
+随会话启动的服务（olo-diskbackup --service）未运行。启动前不会备份到{}。
+
+Start It
+启动
+
+Backups are paused
+备份已暂停
+
+DiskBackup is set up to back up to {}, but turned off: what changes now isn't backed up.
+DiskBackup 的备份目标是{}，但备份已关闭。当前的更改不会备份。
+
+Not backed up for {n} days
+other: 已有 {n} 天未备份
+
+DiskBackup backs up to {} when you ask it to, and hasn't for a while.
+DiskBackup 仅在您要求时备份到{}，距上次备份已有一段时间。
+
+Nothing backed up for {n} days
+other: 已有 {n} 天未完成备份
+
+Nothing backed up yet
+尚未完成过备份
+
+yet
+至今
+
+DiskBackup backs up to {} {}, and nothing has finished {}.
+DiskBackup {1}备份到{0}，但{2}没有完成备份。
+
+The last didn't finish: {}.
+上次备份未完成（{}）。
+
+Your files are backed up
+文件已备份
+
+DiskBackup last backed up to {} {}.
+DiskBackup 上次备份到{0}是在{1}。
+
+DiskBackup's key is only on this computer
+DiskBackup 的密钥仅保存在此计算机上
+
+The backups are encrypted with a key kept in this computer's keyring alone: if this computer is lost, they can't be read. Keep it in Passwords too (and so in 1Password), and any computer can restore them.
+加密备份的密钥只在本机密钥环中。如果计算机丢失，将无法读取备份。请将密钥也保存到 Passwords 中，这样 1Password 也会保存密钥，您就可以从任意计算机恢复备份。
+
+The last backup isn't whole
+上次备份不完整
+
+Checked once it was made, it was missing what some files need ({}): those can't be restored as they were. The damaged parts are let go of, and the next backup sends again what it can.
+备份后检查发现缺少数据（{}），部分文件无法按原样恢复。损坏的部分会被丢弃，下次备份会尽可能重新发送。
+
+a key remapping daemon
+按键映射服务
+
+a key remapper
+按键映射程序
+
+Input Remapper's daemon
+Input Remapper 的后台服务
+
+Input Remapper's reader
+Input Remapper 的读取程序
+
+a keyboard remapper
+键盘映射程序
+
+Interception Tools' daemon
+Interception Tools 的后台服务
+
+No input remapper is running
+没有运行输入映射程序
+
+Olo reads the keyboards and mice itself.
+Olo 直接读取键盘和鼠标输入。
+
+{} is running and starts at boot
+{} 正在运行且开机自启
+
+{} is running
+{} 正在运行
+
+{} starts at boot
+{} 开机自启
+
+Stop and Uninstall {}
+停止并卸载 {}
+
+It was installed by hand (/usr/local/bin/{}): the fix stops it, takes it off the boot and removes it; its configuration under /etc is left for you.
+程序是手动安装的（/usr/local/bin/{}）。修复会停止程序、取消开机自启并移除程序，保留 /etc 下的配置。
+
+Stop {}
+停止 {}
+
+The fix stops it and takes it off the boot.
+修复会停止程序并取消开机自启。
+
+{} is {}: it grabs the keyboards (and any mouse with keys on its motion node, such as a Logitech G309) and types through a virtual one{}. Olo maps the Mac keys and Caps Lock itself (Preferences ▸ Keyboard), and a mouse it can't reach ignores Olo's speed and acceleration settings. {}
+{} 是{}。它独占所有键盘及通过同一设备节点报告按键和移动的鼠标（如 Logitech G309），通过虚拟键盘{}输入。Olo 自行映射 Mac 键和大写锁定键（偏好设置 ▸ 键盘）。如果无法直接访问鼠标，Olo 的速度和加速度设置就不会生效。{}
+
+No other desktop's daemons run in this session
+此会话没有运行其他桌面的服务
+
+Nothing fights Olo for the keys or the power settings.
+没有其他服务与 Olo 争用按键或电源设置。
+
+A program of another desktop runs in this session
+此会话中有一个其他桌面的程序在运行
+
+{n} programs of another desktop run in this session
+other: 此会话中有 {n} 个其他桌面的程序在运行
+
+{}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
+{}。这些程序响应本应由 Olo 处理的按键和电源事件，有些还会独占设备。Olo 自行处理这些事件，将退出多余的程序。
+
+Quit Them
+全部退出
+
+{}, process {}
+{}，进程 {}
+
+{}, processes {} and {}
+{}，进程 {} 和 {}
+
+Nothing of GNOME's runs
+没有运行 GNOME 服务
+
+Olo answers for dconf, the portals and the keyring itself, and programs it starts use GIO's own files.
+Olo 自行响应 dconf、门户和密钥环请求，启动的程序使用 GIO 自己的文件。
+
+One of GNOME's services runs
+一个 GNOME 服务正在运行
+
+{n} of GNOME's services run
+other: {n} 个 GNOME 服务正在运行
+
+{}. Olo has its own in their place; something started these before Olo's took over (the start of the session, or a program started before an upgrade), and they aren't needed. Quitting them is safe: what asks for dconf, a portal or the keyring reaches Olo's.
+{}。会话启动时或更新前启动的程序在 Olo 接管前启动了这些服务。现在 dconf、门户和密钥环请求都由 Olo 处理，可以安全退出这些服务。
+
+Programs started before keep asking gvfs for network folders until they're started again.
+已启动的程序在重启前仍会通过 gvfs 访问网络文件夹。
+
+Names: {}, {}
+{}、{}
+
+Descriptions: {}; {}
+{}；{}
+
+Sentences: {} {}
+{}{}
+
+{} (host time)
+{}（主机时间）
+
+This power mode is unavailable.
+此电源模式不可用。
+
+The power service has stopped.
+电源服务已停止。
+
+Display {} is no longer available.
+显示器 {} 已不可用。
+
+{} doesn’t support the resolution {}.
+{} 不支持 {} 分辨率。
+
+You can’t change the brightness of {} here.
+无法在此处更改 {} 的亮度。
+
+{} doesn’t support variable refresh rates.
+{} 不支持可变刷新率。
+
+You can’t change the resolution of {}.
+无法更改 {} 的分辨率。
+
+{} doesn’t support that display mode.
+{} 不支持该显示模式。
+
+This connection to {} doesn’t support HDR.
+当前与 {} 的连接不支持 HDR。
+
+Olo couldn’t set HDR on {}.
+Olo 无法为 {} 设置 HDR。
+
+Olo couldn’t apply the change. {}
+Olo 无法应用更改。{}
+
+Olo can’t control display {} directly.
+Olo 无法直接控制显示器 {}。
+
+Show Olo's start-up screen as the computer starts
+开机时显示 Olo 启动画面
+
+From the moment the computer starts until you log in, it shows the system's own logos. Olo's start-up screen (its wordmark and the row of icons lit as it starts) can show instead, at your screen's scale ({}), and asks a disk's password in Olo's field. It's made into the start-up image, which takes a minute or two; Olo Doctor can go back to the one before.
+从开机到登录，屏幕上显示系统标志。你可以改为按屏幕比例（{}）显示 Olo 字样和依次点亮的图标，并在 Olo 的输入框中输入磁盘密码。将画面加入启动映像需要一两分钟。Olo Doctor 可以恢复原来的映像。
+
+Use Olo's Start-Up Screen
+使用 Olo 启动画面
+
+Olo's start-up screen is out of date
+Olo 启动画面已过时
+
+It was drawn at {}, and the computer's own screen is at {} in Olo now: drawn again, it's sharp at that scale.
+绘制时的比例是 {}，目前内置屏幕在 Olo 中的比例是 {}。重新绘制即可恢复清晰度。
+
+It was drawn by an older version of Olo: drawn again as this one draws it.
+画面由旧版 Olo 绘制。可用当前版本重新绘制。
+
+Update It
+更新
+
+Olo's start-up screen isn't in the start-up image yet
+启动映像中还没有 Olo 启动画面
+
+It's installed, but the start-up image (initramfs) the computer starts from was made before it, so the computer starts with what was there. Making the image again takes a minute or two.
+画面已安装，但启动映像（initramfs）生成得更早，开机时仍显示旧画面。重新生成映像需要一两分钟。
+
+Make It Again
+重新生成
+
+Olo's start-up screen shows as the computer starts
+开机时显示 Olo 启动画面
+
+Drawn at {}, in the start-up image.
+已按 {} 绘制并加入启动映像。
+
+Use the One Before
+恢复原画面
+
+Play Olo's chime as the computer starts
+开机时播放 Olo 提示音
+
+Olo's chime plays as you log in. It can play as the computer starts instead, as a Mac's does: from its own speakers while the start-up screen shows, at the volume they were last set to (none while they're muted). It plays the chime chosen in {}, and none if anyone on this computer turned the start-up sound off.
+目前在登录时播放。也可以像 Mac 一样，在显示启动画面时通过内置扬声器按上次的音量播放。静音时不播放。可在“{}”中选取提示音。如果这台电脑上有人关闭了开机声音，就不会播放。
+
+Play It as the Computer Starts
+开机时播放
+
+and this one's is newer
+当前版本的副本较新
+
+and its service isn't set up as this version sets it up
+服务配置与当前版本不同
+
+It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date.
+开机时使用独立副本（{}），升级时不会替换。{}。修复后将使用最新版本。
+
+Olo's start-up chime is an older version
+Olo 开机提示音使用旧版程序
+
+Olo's chime plays as the computer starts
+开机时会播放 Olo 提示音
+
+From the computer's own speakers, while the start-up screen shows.
+在显示启动画面时通过内置扬声器播放。
+
+Play It as You Log In
+登录时播放
+
+{} isn't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without it).
+尚未安装系统软件源中的 {}。Olo 程序需要这个软件包，不带桌面的系统默认不安装它。
+
+{} aren't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without them).
+尚未安装系统软件源中的 {}。Olo 程序需要这些软件包，不带桌面的系统默认不安装它们。
+
+Olo needs {}
+Olo 需要 {}
+
+Olo needs {n} packages that aren't installed
+other: 缺少 Olo 所需的 {n} 个软件包
+
+Open Kache
+打开 Kache
+
+The build cache isn't running
+构建缓存未运行
+
+kache's daemon (kache.service) isn't running: builds go on, but compile everything again, and nothing keeps kache's store under its limit until it starts.
+kache 守护进程（kache.service）未运行。在它启动前，仍可构建，但每次都要重新编译全部内容，缓存也可能超过容量限制。
+
+The build cache is running
+构建缓存正在运行
+
+kache's daemon is running.
+kache 守护进程正在运行。
+
+The build cache can't keep under its limit
+构建缓存超出上限
+
+Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders.
+构建目标文件夹仍与 kache 共享 {}（{} 项），超过了 {} 的上限。只有移除这些文件夹才能释放空间。请在“{}”中提前清理，或删除旧项目的目标文件夹。
+
+kache's daemon is running, and its store can keep under its {} limit.
+kache 守护进程正在运行，缓存可以保持在 {} 以内。
+
+kache skips syncing its index to disk
+kache 跳过索引写盘同步
+
+cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.
+cache.index_mode 已关闭（SQLite synchronous=OFF），无需每次构建都同步文件系统。
+
+its default (auto / SQLite synchronous=NORMAL)
+默认值（auto / SQLite synchronous=NORMAL）
+
+The fix updates {} and restarts kache.
+修复将更新 {} 并重启 kache。
+
+The fix updates {}.
+修复将更新 {}。
+
+kache's cache.index_mode is {}, so SQLite checkpoints call fsync(), forcing full filesystem commits on every build (especially costly on Btrfs + LUKS). Because index.db is a rebuildable cache index, setting cache.index_mode = {} eliminates those sync stalls with low risk on a laptop.
+cache.index_mode 为 {}，因此 SQLite 在检查点调用 fsync()，每次构建都要提交整个文件系统的更改，尤其在 Btrfs 配合 LUKS 时较慢。设置 cache.index_mode = {} 可避免等待。由于 index.db 可以重建，在笔记本电脑上风险也很小。
+
+kache syncs its SQLite index on every build
+kache 每次构建都同步 SQLite 索引
+
+Skip Index Sync
+跳过索引同步
+
+kache's index avoids Btrfs fragmentation
+kache 的索引可避免 Btrfs 碎片
+
+index.db has copy-on-write disabled (NOCOW), while kache's store stays copy-on-write for reflinks.
+index.db 已关闭写时复制（NOCOW），kache 存储区仍启用写时复制以支持 reflink。
+
+{} ({}, 1 extent)
+{}（{}，1 个区段）
+
+{} ({}, {} extents)
+{}（{}，{} 个区段）
+
+The fix briefly stops kache, rewrites index.db with NOCOW, and starts kache again.
+修复将暂停 kache，以 NOCOW 重写 index.db，然后重新启动 kache。
+
+The fix rewrites index.db with NOCOW.
+修复将以 NOCOW 重写 index.db。
+
+kache's SQLite index at {} uses copy-on-write on Btrfs: random 4 KB page writes fragment it into tens of thousands of extents and slow clean-ups. Disabling copy-on-write on index.db alone, leaving kache's store copy-on-write so zero-copy reflinks keep working, stops that fragmentation.
+kache 的 SQLite 索引 {} 在 Btrfs 上启用了写时复制。随机写入 4 KB 的页面会将索引分成数万个区段，拖慢清理速度。只对 index.db 关闭写时复制即可避免碎片，存储区仍可使用无需复制数据的 reflink。
+
+kache's index uses copy-on-write on Btrfs
+kache 的索引在 Btrfs 上使用写时复制
+
+Disable Copy-on-Write
+关闭写时复制
+
+Programs' “Show in folder” opens Tracker
+“在文件夹中显示”会打开 Tracker
+
+While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).
+在 Olo 中，程序请求文件管理器且尚无文件管理器运行时，D-Bus 会按 Olo 会话在 {} 中的指定启动 Tracker。
+
+D-Bus starts Tracker when a program asks for the file manager and none is running yet ({}).
+程序请求文件管理器且尚无文件管理器运行时，D-Bus 会启动 Tracker（{}）。
+
+Programs may open GNOME's Files instead of Tracker
+程序可能打开 GNOME 文件而非 Tracker
+
+D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out
+D-Bus 会启动 GNOME 文件（Nautilus），它会占用服务名，让 Tracker 等待
+
+Programs may open {} instead of Tracker
+程序可能打开 {} 而非 Tracker
+
+D-Bus starts {} for it
+D-Bus 会启动 {}
+
+Programs' “Show in folder” can go nowhere
+“在文件夹中显示”可能没有反应
+
+nothing answers it
+没有程序响应
+
+When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.
+在 Tracker 尚未响应时（例如升级重启后），如果程序请求显示文件所在的文件夹（如 Chrome 的“在文件夹中显示”），{}。修复将安装 {}，让 D-Bus 始终启动 Tracker。仅适用于你的账户，在其他桌面会话中也生效。删除该文件即可撤销。
+
+Always Use Tracker
+始终使用 Tracker
+
+Temporary files are kept on disk
+临时文件保存在磁盘上
+
+Programs keep them in {} (TMPDIR), not in memory.
+程序将临时文件保存在 {}（TMPDIR），不占用内存。
+
+/tmp is on disk here.
+这里的 /tmp 位于磁盘上。
+
+TMPDIR is {}, in memory too
+TMPDIR 指向的 {} 也在内存中
+
+TMPDIR isn't set, so they go to /tmp
+未设置 TMPDIR，程序使用 /tmp
+
+/tmp is held in memory here, and programs keep their temporary files there ({}): a build, a download, a copy of something big all take RAM until they're removed. The fix tells programs to use {} instead (TMPDIR, TMP and TEMP), on disk: for everything started from now on (programs already running keep theirs until they start again), and from each login after, through {}. Removing that file undoes it.
+/tmp 位于内存中，程序在此保存临时文件（{}）。构建、下载和复制大文件都会占用内存，直到删除文件。修复会将新启动程序的 TMPDIR、TMP 和 TEMP 指向磁盘上的 {}。已运行的程序需重启。每次登录时通过 {} 应用设置，删除该文件即可撤销。
+
+Temporary files take memory
+临时文件占用内存
+
+Keep Temporary Files on Disk
+将临时文件保存在磁盘上
+
+Olo's input rule is installed
+已安装 Olo 输入规则
+
+USB mice, keyboards, receivers and security keys are never put to sleep (95-olo-input.rules).
+USB 鼠标、键盘、接收器和安全密钥不会休眠（95-olo-input.rules）。
+
+1 USB input device stays awake
+1 台 USB 输入设备保持唤醒
+
+{n} USB input devices stay awake
+other: {n} 台 USB 输入设备保持唤醒
+
+The fix keeps it on.
+修复将让设备保持唤醒。
+
+The fix keeps it on and installs Olo's input rule so it stays on.
+修复将唤醒设备并安装 Olo 输入规则，使其保持唤醒。
+
+USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment.
+USB 电源管理会自动挂起设备（USB 端口 {1} 的 power/control 为“{0}”）。接收器在休眠时会漏掉最初的移动信号，指针会短暂停顿。
+
+{} may be put to sleep
+{} 可能会休眠
+
+Keep It Awake
+保持唤醒
+
+Olo's display rule is installed
+已安装 Olo 显示规则
+
+The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).
+本机用户可以调节 USB 控制的显示器亮度（70-olo-displays.rules）。
+
+Olo's healer does this by itself; this one it couldn't, or not yet.
+Olo 的恢复服务通常会自动处理，但这次尚未成功。
+
+Olo's healer, once installed, prevents this and recovers it automatically.
+安装 Olo 恢复服务后，可预防此故障并自动恢复。
+
+Olo's healer, once installed, does it by itself the moment it happens.
+安装 Olo 恢复服务后，故障一出现就会自动处理。
+
+Its controller ({}, {}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be).
+控制器（{}、{}）无法处理任何请求，AirPods 等设备停在“正在连接…”状态。开关蓝牙无效。重启硬件后，驱动程序会释放设备，尽可能将其重置，然后重新绑定。
+
+Restart Bluetooth
+重启蓝牙
+
+Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver.
+控制器（{}、{}）未绑定驱动程序，蓝牙不可用。常见原因是重置硬件时无法分配连续内存。重启时会按需整理内存并绑定驱动程序。
+
+Its controller ({}) isn't attached to a driver, so Bluetooth is unavailable. Restarting the computer or loading its kernel driver brings it back.
+控制器（{}）未绑定驱动程序。重启电脑或加载内核驱动程序即可恢复蓝牙。
+
+Bluetooth's hardware has no driver
+蓝牙硬件缺少驱动程序
+
+Olo's healer watches {} and Bluetooth
+Olo 恢复服务正在监控 {} 和蓝牙
+
+Olo's healer watches {}
+Olo 恢复服务正在监控 {}
+
+Olo's healer watches Bluetooth
+Olo 恢复服务正在监控蓝牙
+
+A Wi-Fi chip whose firmware stops joining, or a Bluetooth controller that stops answering, is started again by itself.
+Wi-Fi 芯片固件无法连接网络或蓝牙控制器停止响应时，服务会自动重启相应硬件。
+
+Olo's Wi-Fi and Bluetooth healer isn't installed
+未安装 Olo 的 Wi-Fi 和蓝牙恢复服务
+
+Install the Healer
+安装恢复服务
+
+Olo's Wi-Fi and Bluetooth healer is out of date
+Olo 的 Wi-Fi 和蓝牙恢复服务已过时
+
+Update the Healer
+更新恢复服务
+
+Olo's Wi-Fi and Bluetooth healer isn't running
+Olo 的 Wi-Fi 和蓝牙恢复服务未运行
+
+Start the Healer
+启动恢复服务
+
+This Mac's Wi-Fi chip ({}, {}) can get stuck in its firmware after failed joins: every join then fails, as if the password were wrong, until the chip is started again.
+连接失败后，这台 Mac 的 Wi-Fi 芯片（{}、{}）固件可能卡住。在重启芯片前，每次连接都会失败，看起来像是密码错误。
+
+A Bluetooth controller can stop answering (its driver failing everything it's asked), and nothing connects until its hardware starts again.
+蓝牙控制器可能停止响应，驱动程序的所有请求都会失败，重启硬件前无法连接任何设备。
+
+Olo's healer, a small system service, notices, starts it again (and joins the network again) and tells you.
+Olo 的恢复服务检测到故障后会重启硬件、重新连接网络并通知你。
+
+The fix installs it as a program only the administrator can change ({}), and has NetworkManager keep the chip's own address while it scans.
+修复将把服务安装到只有管理员能修改的位置（{}），并让 NetworkManager 在搜索网络时保留芯片原有的地址。
+
+The fix installs it as a program only the administrator can change ({}).
+修复将把服务安装到只有管理员能修改的位置（{}）。
+
+rtkit isn't installed
+未安装 rtkit
+
+The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
+性能监控程序通过 rtkit 提高 app_server、会话和 Deskbar 的优先级。没有该软件包（在 Fedora、Debian 和 Ubuntu 上均为 rtkit）时，它们以普通优先级运行。
+
+rtkit isn't running
+rtkit 未运行
+
+The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit; while it's down they run at the normal priority. The fix starts it and has it start at boot.
+性能监控程序通过 rtkit 提高 app_server、会话和 Deskbar 的优先级。服务停止时，它们以普通优先级运行。修复将立即启动服务并设置开机自启。
+
+Start rtkit
+启动 rtkit
+
+rtkit is running
+rtkit 正在运行
+
+The Performance supervisor can raise Olo's threads.
+性能监控程序可以提高 Olo 线程的优先级。
+
+Doctor summary: {}.
+{}。
+
+{} and {}.
+{}和{}。
+
+It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine): {}. The fix installs /etc/udev/rules.d/70-olo-displays.rules.
+在电脑前操作的用户可以通过 USB 调节 Apple Studio Display、Pro Display XDR 和 LG UltraFine 等显示器的亮度。当前连接的显示器：{}。修复时会安装 /etc/udev/rules.d/70-olo-displays.rules。
+
+Programs know their language
+程序的语言已设置
+
+They start with {}.
+程序使用 {} 启动。
+
+Programs started on demand don't know their language
+按需启动的程序未设置语言
+
+The programs you open here start with {}, but what the session starts on demand (services other programs ask for) has no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. The fix gives it to them from now on, until you log out; from the next login the session sets it itself.
+在这里打开的程序使用 {} 启动，但会话应其他程序要求启动的服务没有设置 LANG。它们按 {} 区域设置排序、显示日期和数字。根据区域设置确定文本编码的程序会使用 ASCII。修复后，LANG 会一直生效到注销。下次登录起，会话会自动设置 LANG。
+
+Set the Language
+设置语言
+
+Programs here don't know their language
+当前会话的程序未设置语言
+
+Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer's is set ({}, /etc/locale.conf), but this session is from before Olo took it, and the Deskbar running is from before an upgrade: upgrade Olo from Deskbar's tray (or log out and in), and what's started from then on has it.
+当前会话中的程序启动时没有 LANG。它们按 {} 区域设置排序、显示日期和数字。根据区域设置确定文本编码的程序会使用 ASCII。电脑已在 /etc/locale.conf 中设置语言（{}），但当前会话开始时 Olo 还不会读取这项设置，Deskbar 也还是旧版。请从 Deskbar 托盘升级 Olo 或重新登录，之后启动的程序就能使用这项设置。
+
+Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer has none set (no LANG in /etc/locale.conf). The fix sets {} for the computer: what you open from now on has it, and so does what's started on demand.
+当前会话中的程序启动时没有 LANG。它们按 {} 区域设置排序、显示日期和数字。根据区域设置确定文本编码的程序会使用 ASCII。/etc/locale.conf 中没有 LANG。修复时会将电脑的语言设为 {}，之后打开的程序和按需启动的服务都会使用这项设置。
+
+The Deskbar running is from before an upgrade: what it starts has it once Olo is upgraded from its tray.
+Deskbar 仍是旧版。从托盘升级 Olo 后，Deskbar 会将语言设置传给它启动的程序。
+
+The window server may keep any number open, and has some.
+窗口服务器打开文件的数量不限，目前已打开一些文件。
+
+The window server may keep any number open, and has {}.
+窗口服务器打开文件的数量不限，目前已打开 {} 个。
+
+The window server may keep {} open, and has some.
+窗口服务器最多可以打开 {} 个文件，目前已打开一些文件。
+
+The window server may keep {} open, and has {}.
+窗口服务器最多可以打开 {} 个文件，目前已打开 {} 个。
+
+Olo's programs may keep the files they need open
+Olo 程序可以打开所需的全部文件
+
+Raise the Limit raises it now for those already running, and for what they start from now on. {} is read after Olo's own settings and allows this account fewer open files, so each login and each service started after it has fewer again. Olo Doctor doesn't change that file.
+“提高上限”立即对正在运行的程序及其之后启动的程序生效。系统在读取 Olo 设置后还会读取 {}，该文件为此账户设置了更低的上限。每次登录和启动服务时都会恢复较低的上限。Olo Doctor 不会修改该文件。
+
+Raise the Limit makes it {} for every program: at once for Olo's programs and what they start from now on; for the account's services and the system's as each next starts; and for every login from the next.
+“提高上限”让每个程序最多可以打开 {} 个文件。对 Olo 程序及其之后启动的程序立即生效，对账户服务和系统服务在各自下次启动时生效，对新会话从下次登录起生效。
+
+Raise the Limit raises it now for those already running, and for what they start from now on.
+“提高上限”立即对正在运行的程序及其之后启动的程序生效。
+
+Olo keeps how many files every program may keep open in /{} and in systemd's settings, which are read at each login and as services start. Those here give fewer than Olo gives now, so the next login would have fewer again.
+Olo 将每个程序可打开的文件数上限保存在 /{} 和 systemd 设置中。登录和启动服务时会读取这些设置。此处的上限低于当前版本的 Olo，下次登录时又会恢复较低的上限。
+
+Olo's limits on open files are an older Olo's
+打开文件数上限沿用了旧版 Olo 的设置
+
+Raise the Limit
+提高上限
+
+Olo's window server may keep only {} files open
+Olo 的窗口服务器只能同时打开 {} 个文件
+
+{} may keep only {} files open
+{} 只能同时打开 {} 个文件
+
+Every window's pictures, every program's connection and every buffer shared with the screen is an open file to the window server, and a terminal's shells and a folder's files are to their programs.
+对窗口服务器来说，每幅窗口图像、每个程序连接和每块与屏幕共享的缓冲区都算一个打开的文件。终端的 shell 和文件夹中的文件在各自的程序中也这样计算。
+
+It has {} open now.
+目前已打开 {} 个。
+
+Past the limit, programs lose their windows (what they send is dropped on the way), or can't open what they're asked to.
+超过上限后，程序发送的消息可能丢失，导致窗口消失，或程序无法打开指定的文件。
+
+One other Olo program is held the same.
+另有一个 Olo 程序受同样的限制。
+
+{n} other Olo programs are held the same.
+other: 另有 {n} 个 Olo 程序受同样的限制。
+
+Olo's programs raise this limit themselves as they start, as far as this computer lets them.
+Olo 程序启动时会自行将上限提高到电脑允许的最大值。
+
+Programs may follow as many files as they need as they change, with up to {} changes waiting for each.
+程序可以监视所需的全部文件，每个程序最多可以积压 {} 条更改通知。
+
+Programs may follow as many files as they need as they change.
+程序可以监视所需的全部文件。
+
+Programs may follow the files they need
+程序可以监视所需的文件
+
+Only {} programs may follow files at once
+只能有 {} 个程序同时监视文件
+
+Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) takes one of this account's {}, and {} are taken. With none left, a program that starts can't follow its files and doesn't see them change.
+监视文件更改的每个程序（包括 Tracker、偏好设置、日历、DiskBackup、Chrome 以及各智能体屏幕上的程序）会占用此账户的一个监视名额。共有 {} 个名额，已用 {} 个。名额用完后，新启动的程序无法监视文件，也就无法察觉文件更改。
+
+Programs may follow only {} files and folders at once
+只能同时监视 {} 个文件和文件夹
+
+Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) follows each file and folder with one of this account's {}. With none left, a program doesn't see what changes in those it couldn't follow.
+Tracker、偏好设置、日历、DiskBackup、Chrome 以及各智能体屏幕上的程序每监视一个文件或文件夹，就会占用此账户的 {} 个名额之一。名额用完后，程序无法察觉其他文件和文件夹的更改。
+
+Only {} changes may wait for a program that follows files
+每个程序只能积压 {} 条更改通知
+
+A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again.
+程序监视的文件每次发生更改时，程序都会收到通知。未读通知超过 {} 条后，程序就得重新检查所有文件。
+
+Only {} files may be open at once on this computer
+此电脑只能同时打开 {} 个文件
+
+Every program's open files count towards this computer's {}. With none left, no program can open a file.
+所有程序打开的文件都计入此电脑的 {} 个文件上限。达到上限后，任何程序都无法再打开文件。
+
+Olo's limits on following files are an older Olo's
+文件监视上限沿用了旧版 Olo 的设置
+
+Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again.
+Olo 在 /{} 中指定可以监视文件的程序数和可以监视的文件数。电脑启动时会读取该文件。其中的上限低于当前版本的 Olo，下次启动时又会恢复较低的上限。
+
+Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed).
+“提高上限”让程序从现在起和每次启动后都能监视所需的全部文件，每个程序最多可以积压 {} 条更改通知。只有在监视文件时，每个文件才会占用少量内核内存。
+
+The desktop's core can be moved out of memory
+桌面核心程序可能被移出内存
+
+When memory fills (a build's files are enough), the kernel may move part of any program to swap, or drop its code to read it back from disk later: app_server's own, Deskbar's, the sound server's. Each such page is a wait for whoever is typing, watching or listening. Olo's core programs keep their memory in RAM themselves where the account may lock memory without limit; a login's limit is 8 MB. The fix lets it (now, and at every login), and keeps the sound server (PipeWire, WirePlumber) out of swap. Olo's core keeps its memory from its next start: an upgrade from Deskbar's tray, or a login.
+构建产生的文件就可能占满内存。这时内核可以把任何程序的部分内存移到交换区，或丢弃代码，稍后从磁盘重读。app_server、Deskbar 和声音服务器也不例外。每读回一页，输入、画面或声音就要等一等。如果账户能无限制地锁定内存，Olo 的核心程序就能常驻内存。登录时上限是 8 MB。修复会立即解除此限制，此后每次登录也一样，并防止声音服务器（PipeWire、WirePlumber）被换出。请从 Deskbar 的托盘升级 Olo 或重新登录，让核心程序从下次启动起常驻内存。
+
+Keep the Core in Memory
+让核心程序常驻内存
+
+The desktop's core keeps its memory from Olo's next start
+下次启动 Olo 时桌面核心程序将常驻内存
+
+The account may lock memory without limit now, but app_server was started before (or is an Olo from before it locked its own): upgrade Olo from Deskbar's tray, or log out and in, and it, Deskbar and the session keep their memory in RAM.
+账户现在可以无限制地锁定内存，但 app_server 已经启动，或版本较旧，尚不支持锁定内存。请从 Deskbar 的托盘升级 Olo 或重新登录，让 app_server、Deskbar 和会话常驻内存。
+
+The desktop's core stays in memory
+桌面核心程序常驻内存
+
+app_server, the session and Deskbar keep their own memory in RAM (no page of theirs is moved to swap, or read back from disk, while someone waits), and the sound server is never swapped.
+app_server、会话和 Deskbar 把自己的数据留在内存中，无需等待从交换区或磁盘读回页面。声音服务器也不会被换出。
+
+Programs stay in memory while there's cache to drop
+只要还能缩减缓存，程序就会留在内存中
+
+vm.swappiness is {}: files' cache goes first, and swap is used when memory is truly short.
+vm.swappiness 为 {}。内核先缩减文件缓存，确实缺少内存时才使用交换区。
+
+Programs' memory is moved to swap while files' cache could go
+可以缩减文件缓存时，内核却在换出程序
+
+vm.swappiness is {}: when memory fills with files' cache (a build, a big copy), the kernel moves part of programs' own memory to swap to keep more of the cache, and a program waits for it when it's next used. The fix sets it to 1, now and at every start: cache goes first, and swap is used when memory is truly short.
+vm.swappiness 为 {}。构建或大量复制文件时，文件缓存会占满内存。内核为了保留更多缓存，会把程序的部分内存移到交换区，下次访问时程序就得等。修复会立即将此值设为 1，此后每次启动也一样。这样会先缩减缓存，确实缺少内存时才使用交换区。
+
+Keep Programs in Memory
+让程序留在内存中
+
+More swap, for what should be swapped
+扩大交换区以备内存不足
+
+Swap is {} in compressed memory, and the computer has {} of memory. With swap as large as memory, what truly should be moved out when memory is short has room, where now the largest program is stopped once {} are full. Empty, it takes about {} for the kernel's own tables; beyond that, only what's in it, compressed. The fix sets its size to the computer's memory, now and at every start (what's in swap comes back into memory while it's made again).
+压缩内存中的交换区为 {}，计算机有 {} 内存。将交换区扩大到与内存一样大，内存不足时就有足够的空间换出数据。现在只要 {} 用完，最大的程序就会被终止。空交换区的内核表约占 {}，其余只占用压缩后数据的实际大小。修复会立即调整大小，此后每次启动也一样。重建期间数据会先回到内存。
+
+Make Swap as Large as Memory
+将交换区设为与内存一样大
+
+Olo's threads are realtime, with no time limit
+Olo 的线程可实时运行，没有时限
+
+app_server's loop and input, the window with the keyboard and sound run before anything else wanting the processor, for as long as they have work: only a thread stuck for 30 s ends its program, with a report.
+只要有工作，app_server 的主循环和输入线程、接收键盘输入的窗口以及声音处理就会优先运行。只有线程卡住 30 秒才会终止程序并生成报告。
+
+Realtime for Olo's threads starts at your next login
+Olo 的线程将在下次登录时开始实时运行
+
+The account may make its threads realtime now, but this session was started before: log out and in, and app_server, the window with the keyboard and sound run realtime, with no time limit.
+账户现在可以让自己的线程实时运行，但此会话开始得更早。请重新登录，让 app_server、接收键盘输入的窗口和声音处理实时运行，不受时间限制。
+
+Bluetooth listens for the AirPods
+蓝牙正在接收 AirPods 的广播
+
+BlueZ's advertisement monitor is on: they can connect and switch by themselves.
+BlueZ 已开启广播监视，AirPods 可以自动连接和切换设备。
+
+Let Bluetooth Listen
+开启广播接收
+
+Bluetooth doesn't listen for the AirPods
+蓝牙没有接收 AirPods 的广播
+
+Connecting automatically when you put them in, and switching between this computer and a phone, need their broadcasts heard: BlueZ's advertisement monitor, among its experimental interfaces. The fix starts Bluetooth with them; restarting it disconnects Bluetooth devices for a moment.
+戴上 AirPods 时要自动连接，或在此计算机和手机之间切换，都需要接收 AirPods 的广播。修复会启用 BlueZ 的实验性接口（包括广播监视）并重启蓝牙。蓝牙设备将短暂断开。
+
+Olo now speaks to your phone itself ({}). BlueFerry’s backend would hold the phone’s messages and contacts where Olo’s own can’t reach them. The fix removes BlueFerry and what was installed only for it, and starts Bluetooth as it was before (what’s connected comes back by itself). What BlueFerry kept (its history in ~/.local/state/blueferry and its settings in ~/.config/blueferry) is left for you to keep or delete.
+Olo 现在直接与手机通信（{}）。BlueFerry 的后台服务会独占短信和联系人的访问权，让 Olo 无法读取。修复会移除 BlueFerry 和仅为它安装的软件包，按原配置重启蓝牙。设备会自动重新连接。您可以自行保留或删除 ~/.local/state/blueferry 中的历史记录和 ~/.config/blueferry 中的设置。
+
+BlueFerry is installed, and Olo no longer uses it
+已安装 BlueFerry，但 Olo 已不再使用它
+
+Remove BlueFerry
+移除 BlueFerry
+
+The phone service isn’t running
+手机服务未运行
+
+A phone is paired, but Olo’s phone service, which its messages, contacts and one-time codes come through, isn’t running: it ended again and again, and the session left it stopped. Logging out and in starts it again; Log Viewer (olo-phone) says why it ended.
+已配对手机，但负责接收短信、联系人和一次性验证码的 Olo 手机服务反复退出，会话已停止重启该服务。重新登录即可启动。请在日志查看器中查看 olo-phone 的退出原因。
+
+Olo’s phone service couldn’t register its profiles (the phone’s messages, its contacts, and the server it tells of new messages) with Bluetooth: {} It tries again every minute, and as soon as Bluetooth starts again.
+Olo 手机服务无法向蓝牙注册短信、联系人和新短信通知所需的配置文件（{}）。服务会每分钟重试一次，蓝牙重启时也会立即重试。
+
+The phone’s messages can’t reach Olo
+Olo 收不到手机短信
+
+The phone
+手机
+
+{} is connected over Bluetooth, and for {} minutes Olo’s phone service hasn’t been able to open its messages, though it keeps asking.
+{}已通过蓝牙连接，但 Olo 手机服务已反复尝试读取短信 {} 分钟，仍未成功。
+
+The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from {}.
+修复会重启手机服务。如果问题依旧，请在手机的蓝牙设置中关闭再打开此计算机的各项开关，或在{}中重新配对。
+
+The phone is connected, but its messages aren’t reaching Olo
+手机已连接，但 Olo 收不到短信
+
+Start the Phone Service Again
+重启手机服务
+
+The phone’s messages can reach Olo
+Olo 可以接收手机短信
+
+Olo’s phone service is running, its profiles registered with Bluetooth. {}: {}.
+Olo 手机服务正在运行，已向蓝牙注册配置文件。{}的状态为“{}”。
+
+Bluetooth presents this computer as an iPhone expects
+蓝牙向 iPhone 报告了预期的设备类型
+
+As a hands-free device: an iPhone offers its messages and contacts to it.
+这台计算机被识别为免提设备，iPhone 会向它提供短信和联系人。
+
+Bluetooth doesn’t present this computer as an iPhone expects
+蓝牙报告的设备类型与 iPhone 的预期不符
+
+For an iPhone: have Bluetooth present this computer as one expects
+让蓝牙向 iPhone 报告此计算机是免提设备
+
+An iPhone offers its messages and contacts to a computer (Show Notifications and Sync Contacts, under it in the iPhone’s Bluetooth settings) by what the computer says it is as they pair, and it offers its contacts to one that says it’s a hands-free device; this one says it’s a laptop. The fix has Bluetooth say so from now on (Class in /etc/bluetooth/main.conf, and Bluetooth started without its hostname plugin, which would put a laptop’s class over it; the computer’s name kept) and starts it again. An iPhone paired before: forget this computer on the iPhone, remove the iPhone in {}, and pair again ({}). The iPhone may then also offer this computer for calls’ sound, and other devices see it as a headset.
+配对时计算机报告的类型决定 iPhone 的蓝牙设置中是否有“显示通知”和“同步联系人”。iPhone 会与免提设备共享联系人，但这台计算机自称笔记本电脑。修复会修改 /etc/bluetooth/main.conf 中的 Class，保留计算机名称，并在重启蓝牙时禁用会把类型改回笔记本电脑的主机名插件。如果先前已配对，请在 iPhone 上忽略此计算机，在{}中移除 iPhone，再在{}中配对。iPhone 也可能提供通过此计算机接听通话的选项。其他设备会把它识别为耳麦。
+
+Present as Hands-Free
+报告为免提设备
+
+Voice processing's sound is realtime
+语音处理的音频线程正在实时运行
+
+The voice services' sound threads are realtime.
+语音服务的音频线程正在实时运行。
+
+{} started before the account could make threads realtime itself, and their sound runs at its nice: under load, a frame of a voice can wait behind other work, a click in a call. The fix makes their sound threads realtime now, with no time limit.
+{}启动时，账户还不能自行让线程实时运行。音频线程沿用普通的 nice 值。负载较高时，一帧语音的延迟就可能让通话中出现咔哒声。修复会立即让音频线程实时运行，不设时限。
+
+Voice processing's sound isn't realtime
+语音处理的音频线程未实时运行
+
+Make It Realtime
+改为实时运行
+
+This kernel can't keep frames on the fast cores
+此内核无法保证在高速核心上绘制画面
+
+It's built without utilization clamping (CONFIG_UCLAMP_TASK): on a computer of fast and slow cores, a frame after a pause may run on a slow core at a low clock, three or four times as long.
+编译内核时未启用 CONFIG_UCLAMP_TASK。如果处理器核心速度不同，暂停后的第一帧可能在低频的慢速核心上绘制，耗时达到平时的三到四倍。
+
+Frames' threads can't ask for the fast cores
+绘图线程无法请求高速核心
+
+kernel.sched_util_clamp_min is {} (of 1024): app_server and every window ask the scheduler for a fast core at a high clock while they draw, and get no more than that, so a frame after a pause can run on a slow core at a low clock, three or four times as long. The fix sets it to 1024, now and at every boot.
+kernel.sched_util_clamp_min 为 {}，满值为 1024。app_server 和各个窗口绘图时请求高频的高速核心，最多只能获得这个值。暂停后的画面可能在低频的慢速核心上绘制，耗时达到平时的三到四倍。修复会立即将该值设为 1024，此后每次启动也一样。
+
+Allow Fast Cores
+允许使用高速核心
+
+Frames run on the fast cores
+画面在高速核心上绘制
+
+app_server and every window can ask the scheduler for a fast core at a high clock while they draw.
+app_server 和每个窗口绘图时都能向调度器请求高频的高速核心。
+
+The desktop's share of the processor is the account's services'
+桌面和账户服务分到的处理器时间相同
+
+Olo's session weighs {} beside your own services' {}: under load, a browser or a build run as a service can't take more of the processor than the desktop has.
+Olo 会话的权重为 {}，您的服务为 {}。负载较高时，以服务运行的浏览器或构建分到的处理器时间不会超过桌面。
+
+Your own services get five times the desktop's share of the processor
+您的服务分到的处理器时间是桌面的五倍
+
+The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {}. Under load the desktop then gets {}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.
+处理器时间先按程序组分配，再考虑程序的优先级。uresourced 为账户的服务（浏览器、构建或缓存服务）设置了权重 {}，适用于桌面界面也作为服务运行的系统。运行 app_server、各应用和终端任务的 Olo 会话权重为 {}。负载较高时，桌面分到的时间只有服务的 {}%。降低构建优先级也无济于事。修复会立即将登录会话的权重调到与服务相同，此后每次登录也一样。
+
+Give the Desktop Its Share
+平分处理器时间
+
+The desktop and background work are kept apart
+桌面和后台工作已分开
+
+This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {}).
+此会话已分为两组。您可以限制编译器和链接器只使用桌面空出的处理器和内存（{}中的“{}”）。
+
+The session delegation setting is installed
+已安装会话委派设置
+
+This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
+此会话开始时还没有这项设置，或登录界面跳过了分组。请从 Olo 登录界面重新登录。如果仍未分组，请查看日志中的原因（journalctl -t olo-login）。
+
+Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo 登录界面可以将会话分为桌面和后台工作两组。编译器和链接器只在处理器空闲时运行，内存不足时最先释放内存（{}中的“{}”）。修复会写入登录会话设置，让 systemd 保留分组。新会话才会生效，请重新登录或重启。
+
+Builds can't be kept apart from the desktop
+无法将构建与桌面分开
+
+Let Olo Divide Sessions
+允许 Olo 对会话分组
+
+Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.
+Olo 窗口服务器与其他使用 Intel GPU 绘图的程序一起排队。获得优先权后，它会先绘图。
+
+From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back. This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it.
+从下次登录起，只有此账户的窗口服务器会获得 Intel 驱动要求的权限，可以更改此计算机上任意进程的调度优先级。Olo Doctor 可以撤销此权限。当前会话在先前登录时获得了权限，直到注销才失效。如果不更改，下次会话将没有此权限。
+
+From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back.
+从下次登录起，只有此账户的窗口服务器会获得 Intel 驱动要求的权限，可以更改此计算机上任意进程的调度优先级。Olo Doctor 可以撤销此权限。
+
+The desktop can come first on the GPU
+桌面可以优先使用 GPU
+
+Put the Desktop First
+优先处理桌面
+
+An older switch still lets every account set priorities
+旧开关仍允许所有账户设置优先级
+
+{} gave every account's Olo session the permission to set scheduling priorities, with the login screen of 2026-11-20. Olo's login screen goes by a file for each account now and doesn't read this one; a login screen of that day still installed would. Removing it changes nothing for a session that is running.
+使用 2026 年 11 月 20 日版的登录界面时，{}允许每个账户的 Olo 会话设置调度优先级。现在 Olo 为每个账户读取单独的文件。只有旧登录界面仍会读取此文件。移除它不会影响正在运行的会话。
+
+Remove the Older Switch
+移除旧开关
+
+The desktop comes first on the GPU
+桌面优先使用 GPU
+
+Intel's driver gives the window server's drawing its high priority (the driver's own answer to it): this account was given the permission to set priorities at login, and the window server alone holds it.
+Intel 驱动确认窗口服务器的绘图获得高优先级。此账户登录时获得的优先级设置权限只有窗口服务器持有。
+
+The window server may set priorities, yet the GPU doesn't put it first
+窗口服务器可以设置优先级，但 GPU 未优先处理它
+
+This account was given the permission at login and the window server holds it, but Intel's driver answers that its drawing gets the ordinary priority. The kernel's security policy can refuse what the permission allows, and says so in the journal (journalctl -b -g sys_nice). Nothing here mends that.
+登录时此账户获得了权限，窗口服务器也持有权限，但 Intel 驱动报告绘图优先级为普通。内核的安全策略可能拒绝使用这项权限并记录在日志中（journalctl -b -g sys_nice）。Doctor 无法修复此问题。
+
+The window server may set priorities
+窗口服务器可以设置优先级
+
+This account was given the permission at login, for the GPU's high priority, and the window server alone holds it. Whether the driver gives it that priority isn't known here: this driver doesn't say, or the window server is one from before it asked.
+只有窗口服务器持有此账户登录时为优先使用 GPU 获得的权限。不清楚驱动是否给予优先权，因为驱动不报告或窗口服务器版本太旧，尚不会查询。
+
+The desktop comes first on the GPU from the next login
+下次登录时桌面将优先使用 GPU
+
+This account has the permission to set priorities, and this session was started without it. Log out and in again through Olo's login screen. If it is the same after that, the login screen is an older one (Doctor says so above) or says why in the journal (journalctl -t olo-login).
+此账户可以设置优先级，但会话启动时没有这项权限。请从 Olo 登录界面重新登录。如果仍然如此，登录界面版本过旧（见上文），或日志中有原因（journalctl -t olo-login）。
+
+The desktop is set to come first on the GPU
+已设置桌面优先使用 GPU
+
+This account has the permission to set priorities for its next logins. Whether this display's window server holds it now couldn't be told: it wasn't found among this session's programs.
+此账户从下次登录起可以设置优先级。在会话的程序中找不到此屏幕的窗口服务器，无法确认它现在是否持有权限。
+
+The window server still holds the permission to set priorities
+窗口服务器仍有权设置优先级
+
+From an earlier login, until you log out. Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it).
+先前登录时获得的权限持续到注销。Intel 驱动确认在此期间优先处理它的绘图。
+
+From an earlier login, until you log out.
+先前登录时获得的权限持续到注销。
+
+Processor {} is kept for the window server
+处理器 {} 已为窗口服务器保留
+
+Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.
+每次按键和每一帧都由 app_server 的主循环和输入线程处理。它们独占此核心。您的程序和系统服务在其他核心上运行。
+
+Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.
+处理器 {} 为 app_server 的主循环和输入线程保留（{}）。您的程序在其他处理器上运行，但更新、索引和构建等系统服务仍可在此运行。修复会移走现有服务，并让 systemd 以后在其余 {} 个处理器上启动服务。
+
+The system's services can run on the window server's core
+系统服务可以在窗口服务器的核心上运行
+
+No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one.
+窗口服务器已不再保留核心（{}），但 systemd 仍只在其他处理器上启动系统服务。修复会允许它们使用全部处理器。
+
+The system's services are kept off processor {}
+系统服务不能使用处理器 {}
+
+Let Them Back
+允许使用此核心
+
+The system's services are still kept off it.
+系统服务仍不能使用此核心。
+
+Now: {} is scheduling.
+当前调度器为 {}。
+
+The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first.
+内核未能完成显卡电源状态切换，已将显卡标为出错。解码视频、编码屏幕录像或向连接的显示器输出画面时，驱动程序可能不响应。请先保存工作，再重新启动计算机以恢复显卡。
+
+Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel.
+在这种状态下卸载驱动程序可能会卡在内核中，因此Olo不会尝试单独重启显卡。
+
+The {} graphics card's power management failed
+{}显卡的电源管理出错
+
+NVIDIA's graphics driver is stuck
+NVIDIA显卡驱动程序卡住了
+
+Linux began shutting down NVIDIA's graphics driver and hasn't finished. Until the computer restarts, the graphics card can't be used, one of the processors may stay busy with it, and putting the computer to sleep may fail or hang. Save your work, then restart. (The part that is stuck is called {}.)
+Linux已开始关闭NVIDIA显卡驱动程序，但一直未能完成。重启前显卡无法使用，某个处理器可能一直被占用，计算机也可能无法睡眠或在进入睡眠时卡住。请保存工作，然后重新启动。卡住的模块是{}。
+
+NVIDIA's driver takes no console
+NVIDIA驱动程序未占用控制台
+
+The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).
+当前驱动程序报告fbdev已关闭。该选项已保存在olo-nvidia-console.conf中。
+
+NVIDIA's driver takes no console from the next start
+下次启动时NVIDIA驱动程序将不再占用控制台
+
+The option is kept (olo-nvidia-console.conf); the driver read its options before it was, and reads them again as the computer starts.
+驱动程序读取选项后，设置才保存到olo-nvidia-console.conf中。下次启动时驱动程序会重新读取。
+
+NVIDIA's console option isn't in force
+NVIDIA控制台选项未生效
+
+The option that turns the console off is kept (olo-nvidia-console.conf) and the computer has started since, yet the running driver still has its console. Another setting says otherwise (the kernel's command line, another file in /etc/modprobe.d), or the driver is loaded from the start-up image, which was made before the option was there.
+在olo-nvidia-console.conf中关闭控制台并重启后，驱动程序仍在使用控制台。内核命令行或/etc/modprobe.d中的其他设置可能覆盖了此选项，也可能是从更改前生成的启动映像中加载了驱动程序。
+
+NVIDIA's driver keeps a console no one can see
+NVIDIA驱动程序占用了无法显示的控制台
+
+NVIDIA's driver keeps a text console on its graphics card, though no screen is connected to the card to show it. Handing that console back is one of the steps where the driver can get stuck when it is shut down. This turns the console off on every NVIDIA card; drawing and computing on a card don't need it. It takes effect the next time the computer starts.
+NVIDIA驱动程序在显卡上保留了文本控制台，但显卡没有连接显示器。驱动程序关闭时可能会在释放控制台这一步卡住。修复后，从下次启动起所有NVIDIA显卡都会关闭控制台。显卡绘图和计算都不需要控制台。
+
+Turn Off the Console
+关闭控制台
+
+The power button can restart and shut down at once
+电源按钮可以立即强制重启或关机
+
+Olo's helper is installed (olo-power-now@.service).
+已安装Olo辅助程序（olo-power-now@.service）。
+
+Held, the power button can restart or shut the computer down immediately ({}: by default, held ten seconds): every program ended and the disks written out, without waiting for the orderly stop. That takes a small system helper, which only the administrator can install; without it, Immediately does what Restart and Shut Down do. The fix installs olo-power-now@.service and a polkit rule that lets the person at the computer start it, nothing else.
+长按电源按钮（{}中默认为10秒）可以立即强制重启或关机。系统会结束所有程序并将数据写入磁盘，无需等待正常关机流程。这需要由管理员安装辅助程序。未安装时，立即强制操作与普通重启和关机相同。修复会安装olo-power-now@.service和一条polkit规则，仅授予正在操作这台计算机的人启动此服务的权限。
+
+Olo's power button helper is out of date
+Olo的电源按钮辅助程序已过时
+
+The power button can't restart or shut down at once
+电源按钮无法立即强制重启或关机
+
+Update the Helper
+更新辅助程序
+
+Install the Helper
+安装辅助程序
+
+Olo applies Battery Saver, Adaptive Performance and Low Latency to the processors, graphics and cooling. It restores the CPU floor and lets an unused discrete GPU sleep.
+Olo按“省电模式”“自适应性能”和“低延迟”设置处理器、显卡和散热，恢复CPU性能下限，并允许闲置的独立显卡进入睡眠。
+
+The running version predates adaptive power modes. The fix brings it up to date and starts it again.
+当前版本尚不支持自适应电源模式。修复会更新并重启服务。
+
+Olo's power mode follower is out of date
+Olo的电源模式切换服务已过时
+
+It isn't installed, so the system power profiles daemon is managing the hardware. The fix installs it: olo-gpu-follow.service, running {} as root.
+未安装此服务，因此硬件由系统电源配置守护进程管理。修复会安装olo-gpu-follow.service，以root身份运行{}。
+
+The power modes aren't set as Olo plans them
+电源模式与Olo的设置不符
+
+It's installed but not running, so the mode's settings are the daemon's own. The fix starts it.
+服务已安装但未运行，因此使用的是电源配置守护进程自己的设置。修复会启动此服务。
+
+It's installed but not running, so the mode's settings are the daemon's own. The fix starts it, from the installed version of Olo.
+服务已安装但未运行，因此使用的是电源配置守护进程自己的设置。修复会启动已安装的Olo版本所带的服务。
+
+Olo's power mode follower isn't running
+Olo的电源模式切换服务未运行
+
+{} on battery
+使用电池时的“{}”
+
+Setting what {} plans, Olo's power mode follower was refused: {}. The fix tries again.
+Olo的电源模式切换服务尝试应用{}的设置时被拒绝（{}）。修复时会重试。
+
+Some of the power mode's settings couldn't be set
+部分电源模式设置无法应用
+
+the governor {} (Olo set {})
+调速器为{}（Olo设置为{}）
+
+the energy preference {} (Olo set {})
+能耗偏好为{}（Olo设置为{}）
+
+the turbo {} (Olo set {})
+睿频为{}（Olo设置为{}）
+
+off
+关
+
+the platform profile {} (Olo set {})
+平台配置为{}（Olo设置为{}）
+
+the minimum performance {} (Olo set {})
+最低性能为{}（Olo设置为{}）
+
+the top speed {} (Olo set {})
+最高速度为{}（Olo设置为{}）
+
+For {}, the processors now have {}: another program (a tuning tool, a script) changed them, so they aren't as {} plans. The fix sets them again.
+{}模式下，处理器的当前设置为{}。其他程序（如调优工具或脚本）更改了这些设置。修复会重新应用{}中的设置。
+
+Something changed the processors' settings since Olo set them
+其他程序更改了Olo的处理器设置
+
+Set Them Again
+重新应用
+
+The power modes are set as Olo plans them
+电源模式与Olo的设置一致
+
+Now {}: the processors {}, at up to {}% of their top speed (olo-gpu-follow).
+当前为{}，处理器使用“{}”，速度上限为最高速度的{}%（olo-gpu-follow）。
+
+Olo's login screen didn't show {} times in a row; the login screen was handed to another for this boot.
+Olo登录界面连续{}次未能显示，本次启动已改用其他登录界面。
+
+Olo draws with the GPU: a computer (or virtual machine) without one it can render on, or a graphics driver that failed to load, keeps its login screen from showing. It tries again at the next start; tools/install-login.sh --revert makes GDM the login screen for good.
+Olo使用GPU绘图。无论是实体机还是虚拟机，如果没有可用的GPU或显卡驱动程序加载失败，Olo就无法显示登录界面。下次启动时会重试。如要一直使用GDM，请运行tools/install-login.sh --revert。
+
+Olo's login screen couldn't show this time
+此次无法显示Olo登录界面
+
+Press a button to send
+请按按钮发送
+
+{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.
+无法启动 {}。检查配额时，账户 {account} 的 {file} 已更改。请从同一文件夹中的 {file}.before-check 恢复 {file}，然后重试。
+
+Restore sign-in file
+恢复登录文件
+
+Armada can’t check quota for {} yet.
+Armada 暂时无法检查 {} 的配额。
+
+Armada couldn’t identify the Antigravity version, so quota checks are off.
+Armada 无法识别 Antigravity 版本，已停用配额检查。
+
+Quota checks need Antigravity 1.5.30 or later. This host has {}.
+配额检查需要 Antigravity 1.5.30 或更高版本。此主机上的版本为 {}。
+
+Armada can’t read the usage output from Antigravity {} yet.
+Armada 暂时无法读取 Antigravity {} 的用量数据。
+
+Antigravity took more than 30 seconds on both quota checks.
+Antigravity 的两次配额检查均超过了 30 秒。
+
+Armada couldn’t tell how much quota {} has left.
+Armada 无法确定 {} 的剩余配额。
+
+Now: another scheduler is loaded ({}), not by Olo.
+当前运行的是另一个调度器（{}），它并非由 Olo 加载。
+
+Now: another scheduler is loaded ({}) where LAVD would be.
+当前运行的是另一个调度器（{}），取代了 LAVD。
+
+Now: the kernel's own is scheduling.
+当前运行的是内核自带的调度器。
+
+LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+已选择 LAVD，但当前运行的是内核自带的调度器。LAVD 已停止运行或被内核停用。请在 Logs 的 olo-scheduler 条目中查看原因。
+
+{} KB/s
+{} KB/秒
+
+{} MB/min
+{} MB/分钟
+
+The {} graphics card sleeps when unused
+{} 显卡在空闲时会休眠
+
+Runtime power management is on for it (72-olo-idle-gpu.rules).
+这张显卡已启用运行时电源管理（72-olo-idle-gpu.rules）。
+
+No driver has it. Runtime power management is off, so the card stays powered.
+没有驱动程序接管这张显卡。运行时电源管理已关闭，因此显卡会一直通电。
+
+The card can sleep now. Its rule needs updating for the next start.
+显卡现在可以休眠。需要在下次启动前更新规则。
+
+Runtime power management is off, so the card stays powered.
+运行时电源管理已关闭，因此显卡会一直通电。
+
+The computer started on the other graphics.
+电脑使用另一张显卡启动。
+
+The computer started on the {} graphics.
+电脑使用 {} 显卡启动。
+
+The fix lets it sleep now and keeps the setting at startup while the same GPU shows the boot screen.
+修复后，显卡现在就可以休眠。只要仍由同一块 GPU 显示启动画面，启动时就会保留该设置。
+
+The fix lets it sleep for this boot.
+修复后，显卡可以休眠，直到电脑下次启动。
+
+An app or display using the second card wakes it.
+应用或显示器使用第二张显卡时会将其唤醒。
+
+The {} graphics card's sleep isn't kept at boot
+启动时未保留 {} 显卡的休眠设置
+
+The {} graphics card never sleeps
+{} 显卡从不休眠
+
+Let It Sleep
+允许休眠
+
+The other graphics card's power management failed
+另一张显卡的电源管理失败
+
+Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
+Linux 自带的驱动程序（nouveau）无法启动这张显卡。显卡太新，该驱动程序还不支持。
+
+No driver is installed for it.
+这张显卡没有安装驱动程序。
+
+Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo 及其应用使用集成显卡，不影响日常使用。但需要 NVIDIA 显卡的应用（如游戏或 CUDA 应用）找不到它，连接到其端口的显示器也无法使用。
+
+Olo and its apps run on the other graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo 及其应用使用另一张显卡，不影响日常使用。但需要 NVIDIA 显卡的应用（如游戏或 CUDA 应用）找不到它，连接到其端口的显示器也无法使用。
+
+Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
+Olo 及其应用使用 {} 显卡，不影响日常使用。但需要 NVIDIA 显卡的应用（如游戏或 CUDA 应用）找不到它，连接到其端口的显示器也无法使用。
+
+NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
+已安装 NVIDIA 驱动程序。请重启电脑，以便为当前内核编译并启动驱动程序。首次启动会多花几分钟。
+
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+修复时会从系统软件仓库安装 NVIDIA 驱动程序（{}）和内核头文件，并为当前内核编译驱动程序。完成后请重启电脑。请按提示登记驱动程序的签名密钥（安全启动）。
+
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
+修复时会从系统软件仓库安装 NVIDIA 驱动程序（{}）和内核头文件，并为当前内核编译驱动程序。完成后请重启电脑。
+
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+修复时会从系统的 NVIDIA 软件仓库安装为当前内核编译的 NVIDIA 驱动程序（{}）。完成后请重启电脑。请按提示登记驱动程序的签名密钥（安全启动）。
+
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
+修复时会从系统的 NVIDIA 软件仓库安装为当前内核编译的 NVIDIA 驱动程序（{}）。完成后请重启电脑。
+
+Install NVIDIA's Driver
+安装 NVIDIA 驱动程序
+
+NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.
+当前启用的软件仓库都没有 NVIDIA 驱动程序。在 /etc/pacman.conf 中启用 Arch 的 extra 仓库后，Olo Doctor 即可安装。
+
+NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
+当前启用的软件仓库都没有 NVIDIA 驱动程序。在 Fedora 中启用 NVIDIA 第三方仓库或添加 RPM Fusion 的仓库后，Olo Doctor 即可安装。
+
+The NVIDIA graphics card has no working driver
+NVIDIA 显卡没有可正常工作的驱动程序
+
+Intel graphics decodes every video
+Intel 显卡可以解码所有视频
+
+Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
+已安装 Intel 视频驱动程序。Intel GPU 可以播放 H.264、HEVC、VP9 和 AV1 视频。
+
+Intel graphics can't decode videos
+Intel 显卡无法解码视频
+
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+未安装 Intel 视频驱动程序（{}）。因此，解码视频需要使用处理器（每秒 60 帧的 4K 视频会占满一个核心）或唤醒 NVIDIA 显卡。修复时会从系统软件仓库安装驱动程序。之后打开的视频将由 Intel GPU 解码，只需四分之一个核心。
+
+Install the Video Driver
+安装视频驱动程序
+
+RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
+已安装 RPM Fusion 的完整驱动程序。Intel GPU 可以播放 H.264、HEVC、VP9 和 AV1 视频。
+
+Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core.
+由于专利限制，Fedora 提供的 Intel 显卡驱动程序不支持 H.264 和 HEVC。解码这些视频需要使用处理器（每秒 60 帧的 4K 视频会占满一个核心）或唤醒 NVIDIA 显卡。使用 RPM Fusion 的完整驱动程序后，Intel GPU 解码这些视频只需四分之一个核心。
+
+Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
+请按照 rpmfusion.org 的说明添加 RPM Fusion 的 free 和 nonfree 仓库并安装 {}。
+
+The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+修复时会安装 RPM Fusion 的驱动程序（{}）。之后打开的视频会使用此驱动程序。
+
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+修复时会按照 rpmfusion.org 的说明，用发行包添加 RPM Fusion 的软件仓库并安装驱动程序（{}）。之后打开的视频会使用此驱动程序。
+
+Install the Full Video Driver
+安装完整视频驱动程序
+
+Intel graphics can't decode H.264 and HEVC
+Intel 显卡无法解码 H.264 和 HEVC 视频
+
+Windows' graphics memory stays in memory
+窗口的图形数据保留在内存中
+
+Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.
+交换空间已关闭，Intel 图形驱动程序（xe）无法将窗口缓冲区移到交换空间。
+
+Olo's kernel patch (olo_gpu_memory) is in: Intel's graphics driver (xe) is told there's no swap for windows' buffers, and the computer keeps its swap for everything else.
+Olo 内核补丁（olo_gpu_memory）已生效。Intel 图形驱动程序（xe）不能将窗口缓冲区移到交换空间，其他数据仍可使用交换空间。
+
+Olo's kernel patch (olo_gpu_memory) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.
+当前内核已应用 Olo 补丁（olo_gpu_memory）。负责为每个内核编译补丁并在每次启动时加载它的服务未安装，或版本不符。
+
+The fix puts it in place.
+修复时会安装匹配的服务。
+
+This Olo has no olo-gpu-memory beside it to install it from.
+此版本的 Olo 缺少安装该服务所需的 olo-gpu-memory。
+
+Windows' graphics memory is kept out of swap only until the next start
+只有在下次启动前，窗口的图形数据才不会移到交换空间
+
+Keep It at Every Start
+每次启动时都保留
+
+Swap is on ({} in compressed memory), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+交换空间已开启（{}，位于压缩内存中）。内核回收内存时，Intel 图形驱动程序（xe）会将窗口缓冲区移到交换空间，哪怕占用内存的只是编译或复制时用到的文件。
+
+Swap is on ({} on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+交换空间已开启（{}，位于磁盘上）。内核回收内存时，Intel 图形驱动程序（xe）会将窗口缓冲区移到交换空间，哪怕占用内存的只是编译或复制时用到的文件。
+
+Swap is on ({} in compressed memory and on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it.
+交换空间已开启（{}，位于压缩内存和磁盘上）。内核回收内存时，Intel 图形驱动程序（xe）会将窗口缓冲区移到交换空间，哪怕占用内存的只是编译或复制时用到的文件。
+
+A window's next frame then waits in the kernel while its buffers come back, and everything on screen waits with it: windows stop drawing and keys arrive late (a letter typed twice), for up to seconds.
+窗口必须等内核取回缓冲区才能绘制下一帧。整个屏幕可能停顿几秒，按键也会延迟响应，让人误以为没按到而重复输入同一个字母。
+
+Without swap, a computer that runs out of memory has its largest program stopped rather than slowing down.
+关闭交换空间后，如果内存耗尽，计算机会结束占用内存最多的程序，以免系统变慢。
+
+Olo's kernel patch would keep them in memory and leave swap on, but with Secure Boot this kernel loads only signed modules.
+Olo 内核补丁可以在保持交换空间开启的同时让缓冲区留在内存中，但启用安全启动后，此内核只加载已签名的模块。
+
+Olo's kernel patch would keep them in memory and leave swap on, but this kernel can't be patched while it runs.
+Olo 内核补丁可以在保持交换空间开启的同时让缓冲区留在内存中，但此内核不支持在运行时应用补丁。
+
+The fix turns swap off, now and at every start; the driver then keeps every buffer in memory.
+修复会立即关闭交换空间，以后每次启动时也会关闭。驱动程序会将所有缓冲区保留在内存中。
+
+Turn Swap Off
+关闭交换空间
+
+Olo's kernel patch, which keeps them in memory and leaves swap on, couldn't be put in: {}.
+Olo 内核补丁可在保持交换空间开启的同时让缓冲区留在内存中，但未能应用。返回的消息为“{}”。
+
+The fix turns swap off instead, now and at every start.
+修复会改为立即关闭交换空间，以后每次启动时也会关闭。
+
+The fix puts Olo's kernel patch in (olo_gpu_memory: one function of the running kernel replaced, no restart): the driver is told there's no swap for its buffers, and the computer keeps its swap for everything else.
+修复会应用 Olo 内核补丁（olo_gpu_memory），替换运行中内核的一个函数，无需重启。驱动程序无法将缓冲区移到交换空间，其他数据仍可使用交换空间。
+
+A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start; what building it needs (the kernel's headers, the compiler, make) is installed first.
+每个新内核首次启动时，服务会用几秒钟编译补丁，以后每次启动时都会加载它。编译前会安装内核头文件、编译器和 make。
+
+A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start.
+每个新内核首次启动时，服务会用几秒钟编译补丁，以后每次启动时都会加载它。
+
+Keep Graphics Memory in Memory
+将图形数据保留在内存中
+
+Windows' graphics memory is moved out to swap
+窗口的图形数据会移到交换空间
+
+No program waits for large pieces of graphics memory
+没有程序需要等待大块图形内存
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one.
+Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）会使用空闲的 2 MB 内存块，如果没有就改用小块，程序绘制时无需等待。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one; it was put in by hand, and is out again at the next start.
+Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）会使用空闲的 2 MB 内存块，如果没有就改用小块，程序绘制时无需等待。此模块是手动加载的，下次启动时将不再生效。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for).
+Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）会使用空闲的 2 MB 内存块，如果没有就改用小块，程序绘制时无需等待。模块加载后，驱动程序共请求了 {} 次大块内存，从未等待。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）会使用空闲的 2 MB 内存块，如果没有就改用小块，程序绘制时无需等待。模块加载后，驱动程序共请求了 {} 次大块内存，从未等待。此模块是手动加载的，下次启动时将不再生效。
+
+Olo's kernel module (olo_gpu_pages) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.
+当前内核已加载 Olo 模块（olo_gpu_pages）。负责为每个内核编译模块并在每次启动时加载它的服务未安装，或版本不符。
+
+This Olo has no olo-gpu-pages beside it to install it from.
+此版本的 Olo 缺少安装该服务所需的 olo-gpu-pages。
+
+Programs are kept from waiting for large pieces of graphics memory only until the next start
+只有在下次启动前，程序才无需等待大块图形内存
+
+Olo's kernel module, which has the driver take a large piece that is free and smaller ones when none is, is loaded only into a kernel it was checked on, and this one ({}) isn't yet: an update of Olo brings the check, and the module is in again from the start after.
+使用 Olo 内核模块时，驱动程序会使用空闲的大块内存，如果没有就改用小块。模块只在经过验证的内核上加载，此内核（{}）尚未验证。Olo 更新带来验证结果后，下次启动时会重新加载模块。
+
+Olo's kernel module would have the driver take a large piece that is free and smaller ones when none is, but with Secure Boot this kernel loads only signed modules.
+Olo 内核模块能让驱动程序在没有空闲大块内存时改用小块，但启用安全启动后，此内核只加载已签名的模块。
+
+This Olo has no olo-gpu-pages beside it to install Olo's kernel module from.
+此版本的 Olo 缺少安装内核模块所需的 olo-gpu-pages。
+
+Drawing waits for large pieces of graphics memory
+绘制时需要等待大块图形内存
+
+With memory in small pieces (a build running, a computer on for days), a window can stop drawing for up to half a second, with memory to spare. Intel's graphics driver (xe) wants each buffer's memory in 2 MB pieces, and where none is free the kernel puts one together on the thread that asked.
+编译期间或计算机连续运行几天后，内存可能分散成小块。即使空闲内存充足，窗口也可能暂停绘制长达半秒。Intel 图形驱动程序（xe）会为每个缓冲区请求 2 MB 的内存块。如果没有空闲块，内核会在发出请求的线程上凑出一块。
+
+Olo's kernel module, which has the driver take smaller pieces meanwhile, checks the kernel as it loads, and it stayed out of this one.
+Olo 内核模块能让驱动程序在此期间改用小块内存。模块在加载时检查了内核，决定不在此内核上启用。
+
+In its words: {}.
+返回的消息为“{}”。
+
+The fix loads Olo's kernel module, olo_gpu_pages, with no restart: the driver takes smaller pieces while the kernel gathers large ones.
+修复会加载 Olo 内核模块 olo_gpu_pages，无需重启。内核整理出大块内存时，驱动程序可先用小块。
+
+The module stays out of a kernel it hasn't been checked on; what building it needs (the kernel's headers, the compiler, make) is installed first.
+模块只在经过验证的内核上加载。编译前会安装内核头文件、编译器和 make。
+
+The module stays out of a kernel it hasn't been checked on.
+模块只在经过验证的内核上加载。
+
+To turn it off: {}.
+可在“{}”中关闭。
+
+Never Wait for Large Pieces
+不等待大块内存
+
+Linux finds its sound chips but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux 检测到了音频芯片，但不知道这台计算机的接线方式，因此没有配置声卡。扬声器、麦克风和耳机插孔都无法使用。
+
+Linux finds its sound chips ({}; {}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux 检测到了音频芯片（{}，{}），但不知道这台计算机的接线方式，因此没有配置声卡。扬声器、麦克风和耳机插孔都无法使用。
+
+{n} amplifiers
+other: {n} 个放大器
+
+Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
+Linux 检测到了音频芯片（{}），但不知道这台计算机的接线方式，因此没有配置声卡。扬声器、麦克风和耳机插孔都无法使用。
+
+It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
+需要更新的内核和包含本机扬声器调校数据的 linux-firmware。更新发布后，Olo Doctor 会提供更新选项。
+
+A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
+已有新内核和固件（{}），可能解决此问题。请在“系统更新”中更新整个系统，然后重启以使用新内核。
+
+A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
+已有新固件（{}），可能解决此问题。请在“系统更新”中更新整个系统。
+
+Open OS Updates
+打开系统更新
+
+A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
+新内核和固件可能解决此问题。修复会安装 {}。安装后请重启以使用新内核。
+
+A newer firmware is waiting, which may know it: the fix installs {}.
+新固件可能解决此问题。修复会安装 {}。
+
+Install Driver Updates
+安装驱动程序更新
+
+Sound plays through Bluetooth, USB and HDMI meanwhile.
+在此期间仍可通过蓝牙、USB 和 HDMI 播放声音。
+
+The built-in speakers and microphones have no driver
+内置扬声器和麦克风缺少驱动程序
+
+Waiting for Codex to confirm. Don’t send again.
+正在等待 Codex 确认。请勿重复发送。
+
+Answer not sent. Check the question in the terminal.
+回答未发送。请在终端中查看问题。
+
+Answer unconfirmed. Check the terminal for a draft before typing.
+回答尚未确认。输入前请检查终端中是否有草稿。
+
+Review Answer
+检查回答
+
+Answer…
+回答…
+
+Later
+稍后
+
+Write…
+自行填写…
+
+Choose an answer to send it now.
+选择回答后会立即发送。
+
+{} asks a question
+{} 提出一个问题
+
+Your answer
+你的回答
+
+Discard your written answer?
+丢弃你填写的回答吗？
+
+Keep Open
+保持打开
+
+Keep Editing
+继续编辑
+
+The question changed. This draft cannot be sent.
+问题已更改，无法发送此草稿。
+
+Send Answer
+发送回答
+
+{} of {} cells, {} of {} bytes
+{} / {} 格，{} / {} 字节
+
+Use one line within both limits, without spaces at either end.
+请在两项限制内输入一行文字，首尾不要留空格。
+
+Review
+检查
+
+Start “{}”?
+要启动“{}”吗？
+
+To resume paused or draining agents, choose “{}”.
+要让已暂停或正在完成手头任务的智能体继续工作，请选择“{}”。
+
+The list of stopped agents changed. Choose “{}” again.
+已停止的智能体列表已更改。请再次选择“{}”。
+
+This starts {n} stopped agents.
+other: 将启动 {n} 个已停止的智能体。
+
+Automatic Locking
+自动锁定
+
+Lock on sleep and follow the settings below
+睡眠时锁定，并遵循下方设置
+
+Olo keeps the settings below but pauses automatic locks.
+Olo 会保留下方设置，并暂停自动锁定。
+
+Update Olo to turn off automatic locking.
+请更新 Olo 以关闭自动锁定。
+
+Choose Lock Screen in Deskbar to lock the screen now.
+要立即锁定，请在 Deskbar 中选择“锁定屏幕”。
+
+Olo gives sudo your password in Terminal and lets people and agents unlock Passwords and use op without asking. A quiet notification shows each use. Approval ends when time runs out, the screen locks or the computer sleeps.
+Olo 会在终端中将密码提供给 sudo，并允许用户和智能体无需确认即可解锁“密码”和使用 op。每次使用都会显示静默通知。时间到、屏幕锁定或电脑进入睡眠时，授权就会结束。
+
+Rename Window
+重命名窗口
+
+Rename Window…
+重命名窗口…
+
+No Emoji
+无表情符号
+
+Choose Emoji…
+选择表情符号…
+
+Change Emoji…
+更换表情符号…
+
+Leave the name empty to use the app’s title.
+将名称留空即可使用应用的窗口标题。
+
+Couldn’t rename this window.
+无法重命名此窗口。
+
+Add a Google, Fastmail or IMAP account to read its mail here.
+添加 Google、Fastmail 或 IMAP 账户，即可在此阅读其邮件。
+
+TLS
+TLS
+
+STARTTLS
+STARTTLS
+
+None, this computer only
+无，仅限本机
+
+{} didn’t take the user name and password.
+{} 未接受用户名和密码。
+
+The user name or password has a line break or another control character in it. Type it again.
+用户名或密码中有换行符或其他控制字符。请重新输入。
+
+{} isn’t on this computer. Olo uses no security only for a server on this computer.
+{} 不在本机上。Olo 只对本机上的服务器不使用加密。
+
+Type the address, then click Continue.
+输入地址，然后点按“继续”。
+
+Olo asks the address’s domain for its mail settings, never the whole address. Nothing is sent to the servers until you add the account.
+Olo 只向地址所在的域名查询邮件设置，从不发送完整地址。添加账户之前，不会向服务器发送任何内容。
+
+These servers are at {}, not at your address’s domain.
+这些服务器位于 {}，不在你地址所在的域名。
+
+Add the account only if this is your mail provider. Nothing has been sent to them yet.
+只有当这是你的邮件服务商时才添加账户。目前尚未向它们发送任何内容。
+
+{} isn’t on this computer.
+{} 不在本机上。
+
+Choose TLS for a server elsewhere. “None” is only for one on this computer.
+其他地方的服务器请选择 TLS。“无”仅用于本机上的服务器。
+
+Choose TLS or STARTTLS for a server elsewhere. “None” is only for one on this computer.
+其他地方的服务器请选择 TLS 或 STARTTLS。“无”仅用于本机上的服务器。
+
+Type the password again.
+请重新输入密码。
+
+The address, a server or a user name changed, so Olo doesn’t send the saved password there.
+地址、服务器或用户名已更改，因此 Olo 不会把已保存的密码发送到那里。
+
+{} is set up already.
+{} 已设置。
+
+Edit that account on the IMAP tab, or type another address.
+请在 IMAP 标签页中编辑该账户，或输入其他地址。
+
+Olo couldn’t remove the account. {}
+Olo 无法移除该账户。{}
+
+The account was changed elsewhere while you edited it.
+你编辑时，该账户已在别处被更改。
+
+Close this window and edit the account again.
+请关闭此窗口，然后重新编辑该账户。
+
+The account was changed elsewhere, so Olo didn’t remove it.
+该账户已在别处被更改，因此 Olo 没有移除它。
+
+The account is removed, but Olo couldn’t take its password out of the keyring. {}
+账户已移除，但 Olo 无法从钥匙串中删除其密码。{}
+
+the account was moved to another server since it was sent
+发送后该账户已移至另一台服务器
+
+A message sent couldn’t be put in Sent: the account was moved to another server since it was sent.
+已发送的邮件无法放入“已发送”：发送后该账户已移至另一台服务器。
+
+The account is removed, but Olo couldn’t make sure of it on disk. {}
+账户已移除，但 Olo 无法确认已写入磁盘。{}
+
+the account was moved to another server
+该账户已移至另一台服务器
+
+the account of the message forwarded was saved again since: its attachments can’t go with it
+所转发邮件的账户之后已重新保存：无法附带其附件
+
+the account was saved again since this was suggested: nothing was sent
+提出此建议后账户已重新保存：未发送任何内容
+
+Nothing was deleted: the account was saved again while you were asked.
+未删除任何内容：询问期间账户已重新保存。
+
+This account changed. Mail didn’t apply the suggestion.
+此账户已更改。邮件未应用该建议。
+
+Back from snooze
+稍后提醒的对话
+
+Swiping
+轻扫
+
+Three fingers:
+三指：
+
+Go back and forward
+后退和前进
+
+Switch workspaces
+切换工作区
+
+Four fingers sideways go back and forward.
+四指左右轻扫可后退和前进。
+
+Four fingers sideways switch workspaces.
+四指左右轻扫可切换工作区。
+
+Three fingers up open the Overview, and down close it.
+三指向上轻扫打开概览，向下轻扫关闭概览。
+
+With no Overview open, three fingers down open the Overview of the application's windows, and up close it.
+未打开概览时，三指向下轻扫打开应用程序窗口概览，向上轻扫关闭。
+
+Dragging with three fingers is on, so three-finger swipes do nothing.
+三指拖移已开启，因此三指轻扫不起作用。
+
+Dragging with four fingers is on, so four-finger swipes do nothing.
+四指拖移已开启，因此四指轻扫不起作用。
+
+Natural swiping
+自然轻扫
+
+Workspaces and pages follow your fingers.
+工作区和页面随手指移动。
+
+Fingers to the right bring in the next workspace and go forward.
+手指向右移动会显示下一个工作区，并前进一页。
+
+MCPs & Skills
+MCP 与技能
+
+MCP Servers
+MCP 服务器
+
+Add MCP Server
+添加 MCP 服务器
+
+Edit MCP Server
+编辑 MCP 服务器
+
+Add Server
+添加服务器
+
+Remove Server
+移除服务器
+
+Add Variable
+添加变量
+
+Variable
+变量
+
+Arguments
+参数
+
+Header
+请求头
+
+Affected projects
+受影响的项目
+
+Project and Host
+项目和主机
+
+Scope
+范围
+
+Host only
+仅主机
+
+No projects
+无项目
+
+No matches
+无匹配项
+
+No MCP servers
+没有 MCP 服务器
+
+No skills
+没有技能
+
+Antigravity · Read only
+Antigravity · 只读
+
+Built in
+内置
+
+Missing
+缺失
+
+Conflict
+冲突
+
+Disable
+禁用
+
+Enable
+启用
+
+Needs Sign-In
+需要登录
+
+No sign-in
+无法登录
+
+Timed out
+已超时
+
+Unavailable
+不可用
+
+Unsupported
+不支持
+
+Untested
+未测试
+
+Test Connection
+测试连接
+
+Sign in with
+登录方式
+
+Sign-in expired.
+登录已过期。
+
+Callback URL
+回调网址
+
+Finish
+完成
+
+Vault item
+保险库项目
+
+Vault field
+保险库字段
+
+Go to Vault
+前往保险库
+
+Skill
+技能
+
+Import Skill
+导入技能
+
+Remove Skill
+移除技能
+
+Update Skill
+更新技能
+
+Revision
+修订版
+
+Installed Files
+已安装的文件
+
+Reload in Running Agents
+在运行中的代理中重新加载
+
+Armada will ask for the tool list without running any tools.
+Armada 将请求工具列表，不会运行任何工具。
+
+Changes apply when agents next start.
+更改将在代理下次启动时生效。
+
+Choose a shared Vault field.
+请选择共享的保险库字段。
+
+Choose the folder on the host that contains SKILL.md.
+请选择主机上包含 SKILL.md 的文件夹。
+
+Claude Code can’t sign in here. Test OAuth in the signed-in program.
+无法在此登录 Claude Code。请在已登录的程序中测试 OAuth。
+
+Enter arguments as a JSON array of strings.
+请以 JSON 字符串数组的形式输入参数。
+
+Give each variable a different name.
+请为每个变量指定不同的名称。
+
+Remove the installed copies and keep the source folder?
+移除已安装的副本并保留源文件夹？
+
+Remove this server and keep its Vault item?
+移除此服务器并保留保险库项目？
+
+Running agents keep their current skills until they restart.
+运行中的代理会保留当前技能，直到重新启动。
+
+Sign in to the server for Codex in your browser, then paste the return URL here.
+请在浏览器中为 Codex 登录，然后在此粘贴返回网址。
+
+The server changed. Read it again.
+服务器已更改。请重新加载。
+
+HTTP
+HTTP
+
+OAuth
+OAuth
+
+stdio
+stdio
+
+Add Server…
+添加服务器…
+
+Import Skill…
+导入技能…
+
+Details…
+详细信息…
+
+Reload…
+重新加载…
+
+Files…
+文件…
+
+Skills…
+技能…
+
+Armada won’t overwrite local changes. Check the marked folder.
+Armada 不会覆盖本地更改。请检查标记的文件夹。
+
+ASUS Display Key
+ASUS 显示器键
+
+Fn+F7 opens Display Preferences
+Fn+F7 打开显示器偏好设置
+
+This keyboard sends Super, then P a millisecond later, for its display key. With this on, those two keys that close together open Preferences ▸ Display. A very quick Super+P you press yourself can open it too.
+这个键盘的显示器键会先发送 Super，一毫秒后再发送 P。开启后，间隔这么近的这两个键会打开偏好设置 ▸ 显示器。你自己按得非常快的 Super+P 也可能打开它。
+
+Waiting for Passwords…
+正在等待 Passwords…
+
+Waiting for 1Password…
+正在等待 1Password…
+
+That secret is empty in 1Password.
+1Password 中的机密值为空。
+
+Sign in to 1Password on this computer, then try again.
+请在这台电脑上登录 1Password，然后重试。
+
+1Password closed the connection. If it asked whether to allow Weather, choose Allow, then try again.
+1Password 已断开连接。如果它询问是否允许 Weather 访问，请选择“允许”，然后重试。
+
+Open Weather to read its key from 1Password
+打开 Weather 以从 1Password 读取密钥
+
+A reference looks like op://vault/item/field (1Password’s Copy Secret Reference gives one).
+引用格式为 op://vault/item/field。可在 1Password 中选择“复制密钥引用”获取。
+
+Now: {}, in 1Password.
+当前：{}，存放在 1Password 中。
+
+Use a key already in 1Password
+使用已存入 1Password 的密钥
+
+Its secret reference, as 1Password’s Copy Secret Reference gives it. 1Password asks whether to allow Weather.
+在 1Password 中选择“复制密钥引用”获取此引用。1Password 会询问是否允许 Weather 访问。
+
+Weather couldn’t find out which password manager is chosen. It tries again in a minute.
+Weather 无法确定所选的密码管理器，将在一分钟后重试。
+
+That secret wasn’t found in 1Password. Check the reference in File ▸ Data Provider…
+1Password 中未找到该机密值。请在“文件 ▸ 数据提供方…”中核对引用
+
+Commands
+命令
+
+Add Command…
+添加命令…
+
+Keys:
+按键：
+
+Program:
+程序：
+
+Olo couldn’t read command shortcuts. Check that the desktop is up to date.
+Olo 无法读取命令快捷键。请检查桌面是否已更新到最新版本。
+
+Olo couldn’t save the change. Check the program and its arguments.
+Olo 无法保存更改。请检查程序及其参数。
+
+The commands changed. Cancel and open the shortcut again.
+命令已更改。请取消并重新打开快捷键。
+
+Olo can’t run this program. Check the name and permissions.
+Olo 无法运行此程序。请检查名称和权限。
+
+Enter a program and its arguments. Put quotes around names with spaces.
+请输入程序及其参数。含空格的名称请用引号括起来。
+
+Olo keeps these keys for typing or desktop shortcuts. Choose other keys.
+Olo 将这些键留给文字输入或桌面快捷键。请选择其他键。
+
+“{}” already uses these keys. Choose other keys.
+“{}”已使用这些键。请选择其他键。
+
+These keys will run this command instead of “{}”.
+按这些键将运行此命令，取代“{}”。
+
+Command shortcuts work in every keyboard profile.
+命令快捷键在所有键盘配置中都有效。
+
+Replace Shortcut
+替换快捷键
+
+another action replaced the quit
+另一项操作取代了退出。
+
+Account Pool
+账户池
+
+Stopping
+正在停止
+
+Saving sign-in
+正在保存登录信息
+
+Changing sign-in mode
+正在更改登录方式
+
+Changing account
+正在切换账户
+
+Starting fresh sessions
+正在启动新会话
+
+No accounts yet
+尚无账户
+
+No account ready
+没有就绪的账户
+
+Couldn’t save sign-in
+无法保存登录信息
+
+Transcript needs repair
+需要修复会话记录
+
+Couldn’t verify accounts
+无法验证账户
+
+Couldn’t verify the account change. Refresh Providers and try again.
+无法验证账户切换结果。请刷新“提供商”后重试。
+
+Another change is in progress. Check Providers before trying again.
+正在进行另一项更改。请先查看“提供商”再重试。
+
+Check the required sign-ins and resolve any conflicts before continuing.
+请先检查所需的登录信息并解决冲突，再继续。
+
+Only a verified operator can manage accounts.
+只有通过验证的操作员才能管理账户。
+
+Active
+使用中
+
+Disabled
+已停用
+
+Sign in again
+重新登录
+
+Limited
+受限
+
+Needs check
+待检查
+
+Standby
+备用
+
+Conflicting readings
+读数不一致
+
+Last session
+上次会话
+
+Current
+当前
+
+Next check for {} at {}
+下次检查 {} 的时间为 {}
+
+Next check at {}
+下次检查时间为 {}
+
+Add an account to sign in on this host.
+添加账户以登录此主机。
+
+Close other clients to let the change finish.
+请关闭其他客户端以完成更改。
+
+Armada will resume work when quota returns.
+额度恢复后，Armada 将继续工作。
+
+The original files are still on this host. Retry the save.
+原始文件仍在此主机上。请重试保存。
+
+Refresh Providers to check the active account.
+请刷新“提供商”以检查当前账户。
+
+Check Activity for the transcript to restore.
+请在“活动”中查看需要恢复的会话记录。
+
+Couldn’t load accounts.
+无法加载账户。
+
+Checking accounts…
+正在检查账户…
+
+Checking change…
+正在检查更改…
+
+Remaining
+剩余
+
+Quota
+额度
+
+Stop Now…
+立即停止…
+
+Retry
+重试
+
+Change Account…
+切换账户…
+
+Rollout
+会话日志
+
+Footer
+页脚
+
+Status line
+状态行
+
+Transcript
+会话记录
+
+Stop failure
+停止失败
+
+Program screen
+程序屏幕
+
+Usage check
+用量检查
+
+Reset unknown
+重置时间未知
+
+Resets {}
+重置时间为 {}
+
+Waiting for handoff
+正在等待交接
+
+Expected reset at {}
+预计重置时间为 {}
+
+Change how {} signs in?
+更改 {} 的登录方式？
+
+{} will use {} in every project on this host. Running agents will pause and start fresh sessions.
+{} 将在此主机的所有项目中使用 {}。运行中的智能体将暂停并启动新会话。
+
+Change the account for {}?
+切换 {} 的账户？
+
+Running agents will pause and start fresh sessions with {}.
+运行中的智能体将暂停，并使用 {} 启动新会话。
+
+Stop {} now?
+立即停止 {}？
+
+{}. Armada will stop the agents and their jobs without waiting for the remaining handoffs.
+{}。Armada 将停止智能体及其任务，不再等待剩余的交接。
+
+Missing handoff
+缺少交接说明
+
+Pinned account
+已固定的账户
+
+Pool disabled for this agent
+此智能体已停用账户池
+
+Check program settings and API keys
+检查程序设置和 API 密钥
+
+Verify the current session
+验证当前会话
+
+Job for {}
+{} 的任务
+
+Clear the pin for {}/{}? Other pins will stay in place.
+取消固定 {}/{} 的账户？其他固定设置将保持不变。
+
+Clear Pin
+取消固定
+
+Resolve the listed conflicts before changing the sign-in mode.
+请先解决列出的冲突，再更改登录方式。
+
+Share these agents’ transcripts across accounts
+在账户间共享这些智能体的会话记录
+
+Stop Now
+立即停止
+
+Change Account
+切换账户
+
+Armada started the account change.
+Armada 已开始切换账户。
+
+Waiting for agents to finish their handoffs.
+正在等待智能体完成交接。
+
+Armada changed the sign-in mode to {}.
+Armada 已将登录方式更改为 {}。
+
+Armada couldn’t finish the mode change. Check Providers.
+Armada 无法完成登录方式的更改。请查看“提供商”。
+
+Account added.
+已添加账户。
+
+No account added.
+未添加账户。
+
+Armada couldn’t verify the account after sign-in. Check Providers.
+登录后 Armada 无法验证账户。请查看“提供商”。
+
+Armada asked {} to write a handoff and pause.
+Armada 已要求 {} 写下交接说明并暂停。
+
+Armada is stopping {} and its jobs.
+Armada 正在停止 {} 及其任务。
+
+Armada is stopping {} and its jobs. {}.
+Armada 正在停止 {} 及其任务。{}。
+
+Armada saved the sign-in and transcript for {}.
+Armada 已保存 {} 的登录信息和会话记录。
+
+{} stopped without a handoff. The next session will use the saved transcript.
+{} 已停止，未留下交接说明。下次会话将使用已保存的会话记录。
+
+Restore the transcript for {} in its original workspace, then retry the account change.
+请在原工作区恢复 {} 的会话记录，然后重试切换账户。
+
+Armada couldn’t confirm the save for {}. The original files are still on this host.
+Armada 无法确认是否已保存 {} 的数据。原始文件仍在此主机上。
+
+Armada couldn’t save the pause for {}. Check the database and retry.
+Armada 无法保存 {} 的暂停状态。请检查数据库后重试。
+
+Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.
+请检查 {} 的任务、固定项和锁。Armada 无法确认所有工作均已停止。
+
+Armada couldn’t change accounts for {}. Check Providers.
+Armada 无法为 {} 切换账户。请查看“提供商”。
+
+{} is waiting for quota. Expected reset at {}. Next check at {}.
+{} 正在等待额度恢复。预计重置时间为 {}。下次检查时间为 {}。
+
+{} is waiting for quota. Expected reset at {}.
+{} 正在等待额度恢复。预计重置时间为 {}。
+
+{} is waiting for quota. Next check at {}.
+{} 正在等待额度恢复。下次检查时间为 {}。
+
+Armada changed the active account.
+Armada 已切换当前账户。
+
+{} couldn’t resume. Check Providers.
+{} 无法继续工作。请查看“提供商”。
+
+Armada finished the account handoff.
+Armada 已完成账户交接。
+
+{n} Account Pool faults
+other: 账户池有 {n} 个故障
+
+{} of {} paused
+已暂停 {}/{}
+
+{n} handoffs are missing
+other: 缺少 {n} 份交接说明
+
+5 hours
+5 小时
+
+{} is waiting for quota.
+{} 正在等待额度恢复。
+
+{} resumed in a fresh session with the saved transcript.
+{} 已在新会话中使用保存的会话记录继续工作。

@@ -78,7 +78,11 @@ const PRESET: f32 = 130.0;
 const UP_TO: f32 = 48.0;
 const TOP: f32 = 80.0;
 
-fn demo() -> bool {
+pub fn presence_sensor() -> Option<bool> {
+    olo_system::presence::sensor().map(|s| olo_system::presence::readable(&s))
+}
+
+pub fn demo() -> bool {
     cfg!(test) || std::env::var_os("OLO_POWER_DEMO").is_some()
 }
 
@@ -89,7 +93,8 @@ impl Facts {
         self.plan = gpu_tuning::Tuning::load().plan;
         self.gpus = olo_system::gpus::list().into_iter().filter(|g| matches!(g.driver.as_str(), "xe" | "nvidia")).map(|g| (g.pci.clone(), g.maker().to_owned(), g.vendor == 0x10de)).collect();
         self.drives = olo_system::nvme_power::drives().into_iter().map(|d| (d.serial, d.model)).collect();
-        self.fans = fans::look(&fans::Places::here()).is_some_and(|f| f.installed);
+        let places = fans::Places::here();
+        self.fans = places.available() && fans::look(&places).is_some_and(|f| f.installed);
         self.nvidia_idle = gpu_tuning::NvidiaIdle::read();
     }
 
@@ -115,9 +120,28 @@ impl Facts {
 
     fn read(details: bool) -> Self {
         if demo() {
+            // The Power demo can show a partial change, lost readings or
+            // batteries with different thresholds. State supplies the error.
+            let limit = std::env::var("OLO_POWER_DEMO_LIMIT").unwrap_or_default();
+            let different = limit == "different";
             let mut demo = Self {
-                battery: Some(Battery { percent: 79, state: Charge::NotCharging, time_to_empty: None, time_to_full: None, cycle_count: None, health: None, charge_limit: Some(80), power_watts: None }),
-                limit: Some(battery::ChargeLimit { enabled: true, start: 75, end: 80, path: String::new() }),
+                battery: (limit != "gone").then_some(Battery {
+                    percent: 79,
+                    state: Charge::NotCharging,
+                    time_to_empty: None,
+                    time_to_full: None,
+                    cycle_count: None,
+                    health: None,
+                    charge_limit: None,
+                    power_watts: None,
+                }),
+                limit: (!matches!(limit.as_str(), "unread" | "gone")).then_some(battery::ChargeLimit {
+                    enabled: limit.is_empty() || different,
+                    mixed: matches!(limit.as_str(), "mixed" | "partial"),
+                    different,
+                    start: (!different).then_some(75),
+                    end: (!different).then_some(80),
+                }),
                 charge_writable: true,
                 presence: Some(true),
                 hardware: vec![
@@ -134,13 +158,7 @@ impl Facts {
             demo.demo_nvidia();
             return demo;
         }
-        let mut f = Self {
-            battery: battery::battery(),
-            limit: battery::charge_limit(),
-            charge_writable: olo_xdg::session::real(),
-            presence: olo_system::presence::sensor().map(|s| olo_system::presence::readable(&s)),
-            ..Default::default()
-        };
+        let mut f = Self { battery: battery::battery(), limit: battery::charge_limit(), charge_writable: olo_xdg::session::real(), presence: presence_sensor(), ..Default::default() };
         if let Some(followed) = gpu_tuning::Followed::load(Path::new("/")) {
             if followed.version < gpu_tuning::FOLLOWER_VERSION {
                 f.issue = Some("Update the power service in Olo Doctor to use these policies.".into());
@@ -209,7 +227,16 @@ impl Facts {
         let cooling = fans::look(&fans::Places::here())
             .and_then(|f| {
                 f.level().map(|(l, w)| {
-                    if l == "auto" {
+                    let fault = fans::CurveFault::parse(w);
+                    if l == fans::STUCK && !f.running {
+                        olo_kit::tr!("{} · the fan service is stopped", warning(w))
+                    } else if l == fans::STUCK {
+                        warning(w)
+                    } else if l == "curve" {
+                        olo_kit::words::tr("Olo’s fan curve").to_owned()
+                    } else if let (Some(fault), "auto") = (&fault, l) {
+                        olo_kit::tr!("Firmware curve · {}", curve_fault(fault))
+                    } else if l == "auto" {
                         olo_kit::words::tr("Firmware curve").to_owned()
                     } else if w.is_empty() {
                         olo_kit::tr!("Fan level {}", l)
@@ -219,7 +246,7 @@ impl Facts {
                 })
             })
             .unwrap_or_else(|| olo_kit::words::tr("Firmware curve").to_owned());
-        let pressure = std::fs::read_to_string("/run/olo-fans/pressure").unwrap_or_default();
+        let pressure = std::fs::read_to_string(fans::Places::here().running().join("pressure")).unwrap_or_default();
         let cooling = match pressure.trim() {
             "background" => olo_kit::tr!("{} · easing background work", cooling),
             "hot" => olo_kit::tr!("{} · limiting sustained power", cooling),
@@ -234,13 +261,13 @@ impl Facts {
 pub struct Saved {
     tab: usize,
     hardware: bool,
+    // Older builds expect this field when restoring the Power window.
     idle_options: bool,
 }
 
 pub struct State {
     pub tab: usize,
     pub details: bool,
-    more_idle: bool,
     facts: Arc<Mutex<Option<Facts>>>,
     refresh: SyncSender<()>,
     expanded: Arc<std::sync::atomic::AtomicBool>,
@@ -250,37 +277,65 @@ pub struct State {
     /// the computer keeps it).
     edited: Option<gpu_tuning::Plan>,
     applying: Arc<Mutex<Applying>>,
+    /// Why the charge limit last turned on or off here didn't change
+    /// every battery (`limit_failure`), until the next change.
+    limit_failed: Arc<Mutex<Option<String>>>,
+    /// A change to the charge limit under way: its box waits for it.
+    limit_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl State {
     pub fn saved(&self) -> Saved {
-        Saved { tab: self.tab, hardware: self.details, idle_options: self.more_idle }
+        Saved { tab: self.tab, hardware: self.details, idle_options: false }
     }
     pub fn restore(&mut self, saved: Saved) {
         self.tab = saved.tab.min(1);
-        self.more_idle = saved.idle_options;
         self.set_details(saved.hardware);
     }
     pub fn new(_cx: &mut Cx<PanelView>) -> Self {
         let facts = Arc::new(Mutex::new(demo().then(|| Facts::read(false))));
         let (refresh, jobs) = sync_channel(1);
         let expanded = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (out, details, proxy) = (facts.clone(), expanded.clone(), olo_kit::proxy());
-        std::thread::spawn(move || {
-            while jobs.recv().is_ok() {
-                *out.lock().unwrap() = Some(Facts::read(details.load(std::sync::atomic::Ordering::Relaxed)));
-                proxy.send(Msg::Redraw);
-            }
-        });
-        let _ = refresh.try_send(());
-        Self { tab: 0, details: false, more_idle: false, facts, refresh, expanded, watch: None, observed: None, edited: None, applying: Arc::default() }
+        // A refresh from the demo fixture would undo the last click.
+        if !demo() {
+            let (out, details, proxy) = (facts.clone(), expanded.clone(), olo_kit::proxy());
+            std::thread::spawn(move || {
+                while jobs.recv().is_ok() {
+                    *out.lock().unwrap() = Some(Facts::read(details.load(std::sync::atomic::Ordering::Relaxed)));
+                    proxy.send(Msg::Redraw);
+                }
+            });
+            let _ = refresh.try_send(());
+        }
+        // (The demo's failed changes, `OLO_POWER_DEMO_LIMIT` in `Facts::read`,
+        // as polkit's refusal words them.)
+        let why = olo_kit::words::tr("Not authorized");
+        let failed = match std::env::var("OLO_POWER_DEMO_LIMIT").ok().filter(|_| demo()).as_deref() {
+            Some("refused") => Some(olo_kit::tr!("Not changed. {}", why)),
+            Some("partial" | "unread" | "gone") => Some(olo_kit::tr!("Only some batteries may have changed. {}", why)),
+            _ => None,
+        };
+        Self {
+            tab: 0,
+            details: false,
+            facts,
+            refresh,
+            expanded,
+            watch: None,
+            observed: None,
+            edited: None,
+            applying: Arc::default(),
+            limit_failed: Arc::new(Mutex::new(failed)),
+            limit_busy: Arc::default(),
+        }
     }
     pub fn set_details(&mut self, open: bool) {
         self.details = open;
         self.expanded.store(open, std::sync::atomic::Ordering::Relaxed);
         self.watch = if open && !demo() {
             let tx = self.refresh.clone();
-            olo_kit::watch::watch(["/run/olo-gpu-follow.json", "/run/olo-fans/status", "/run/olo-fans/pressure"].map(PathBuf::from), move |_| {
+            let p = fans::Places::here();
+            olo_kit::watch::watch([PathBuf::from("/run/olo-gpu-follow.json"), p.status(), p.running().join("pressure"), p.pid(), p.marker()], move |_| {
                 let _ = tx.try_send(());
             })
         } else {
@@ -292,7 +347,7 @@ impl State {
     }
 }
 
-fn minutes_text(m: u32) -> String {
+pub fn minutes_text(m: u32) -> String {
     match m {
         0 => olo_kit::tr!("Never").into(),
         m if m % 60 == 0 => olo_kit::words::count((m / 60).into(), "1 hour", "{n} hours"),
@@ -315,10 +370,11 @@ pub fn summary(b: &Battery) -> String {
         Charge::Full => olo_kit::words::tr("fully charged").to_owned(),
         Charge::Charging => match b.time_to_full {
             Some(t) => olo_kit::tr!("charging, full in {}", duration_text(t)),
-            None => "charging".to_owned(),
+            // (Two batteries together have no estimate: battery.rs.)
+            None => olo_kit::words::tr("charging").to_owned(),
         },
         Charge::Discharging => match b.time_to_empty {
-            Some(t) => format!("{} remaining", duration_text(t)),
+            Some(t) => olo_kit::tr!("{} remaining", duration_text(t)),
             None => olo_kit::words::tr("on battery").to_owned(),
         },
         Charge::NotCharging => match b.charge_limit {
@@ -328,6 +384,23 @@ pub fn summary(b: &Battery) -> String {
         Charge::Unknown => String::new(),
     };
     if detail.is_empty() { format!("{}%", b.percent) } else { format!("{}% — {detail}", b.percent) }
+}
+
+/// What the charge limit's box says when a change to it didn't go
+/// through: "Not changed" only where every battery was read back as it
+/// was.
+fn limit_failure(e: &battery::LimitError) -> String {
+    // (The system's own words, UPower's refusal, not the error's name.)
+    let words = |e: &olo_system::Error| match e {
+        olo_system::Error::MethodError(_, Some(detail), _) => detail.clone(),
+        e => e.to_string(),
+    };
+    match e {
+        battery::LimitError::Unavailable => olo_kit::words::tr("The charge limit is no longer available.").to_owned(),
+        battery::LimitError::Unchanged(e) => olo_kit::tr!("Not changed. {}", words(e)),
+        battery::LimitError::Partial(Some(e)) => olo_kit::tr!("Only some batteries may have changed. {}", words(e)),
+        battery::LimitError::Partial(None) => olo_kit::words::tr("Only some batteries may have changed.").to_owned(),
+    }
 }
 
 /// A pop-up menu of `choices` (minutes; 0 is never) setting `value`.
@@ -340,7 +413,7 @@ pub fn minutes_menu(ui: &mut Ui, id: &str, label: &str, divider: f32, choices: &
             names.len() - 1
         }
     };
-    let label = SharedString::from(label.to_owned());
+    let label = olo_kit::words::of_text(label);
     ui.menu(
         id,
         names,
@@ -745,41 +818,72 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
     ui.bbox("Battery", |ui| match facts {
         None => ui.label("Reading battery…"),
         Some(f) => {
-            let Some(b) = &f.battery else {
+            let failure = st.limit_failed.lock().unwrap().clone();
+            let limit = f.limit.as_ref().filter(|_| f.battery.is_some());
+            if let Some(b) = &f.battery {
+                if b.state == Charge::NotCharging && limit.is_some_and(|l| l.enabled && l.end.is_some_and(|end| b.percent + 2 >= end)) {
+                    ui.label(format!("{}% — {}", b.percent, olo_kit::words::tr("Plugged in")));
+                } else {
+                    ui.label(summary(b));
+                }
+            } else if failure.is_none() {
                 ui.label("This computer has no battery.");
-                return;
-            };
-            if b.state == Charge::NotCharging && f.limit.as_ref().is_some_and(|limit| limit.enabled && b.percent + 2 >= limit.end) {
-                ui.label(format!("{}% — {}", b.percent, olo_kit::words::tr("Plugged in")));
-            } else {
-                ui.label(summary(b));
             }
-            if let Some(l) = &f.limit {
-                let (l, tx, facts) = (l.clone(), st.refresh.clone(), st.facts.clone());
-                let label = olo_kit::tr!("Limit charging to {}%", l.end);
-                let resume = if l.enabled { olo_kit::tr!("Charging resumes below {}%.", l.start) } else { olo_kit::words::tr("Turn on for a laptop usually plugged in.").to_owned() };
-                ui.add(
-                    CheckBox::new(label, l.enabled)
-                        .id("charge-limit")
-                        .enabled(f.charge_writable)
-                        .on_toggle(move |on, _: &mut WindowCx| {
-                            if demo() {
-                                if let Some(l) = facts.lock().unwrap().as_mut().and_then(|f| f.limit.as_mut()) {
-                                    l.enabled = *on;
-                                }
-                                olo_kit::proxy().send(Msg::Redraw);
-                                return;
+            if let Some(l) = limit {
+                let (tx, facts, failed, busy) = (st.refresh.clone(), st.facts.clone(), st.limit_failed.clone(), st.limit_busy.clone());
+                let label = l.end.map_or_else(|| olo_kit::words::tr("Limit charging").to_owned(), |end| olo_kit::tr!("Limit charging to {}%", end));
+                let resume = if l.mixed {
+                    Some(olo_kit::words::tr("Only some of the batteries are limited. Turn on to limit them all.").to_owned())
+                } else if !l.enabled {
+                    Some(olo_kit::words::tr("Turn on for a laptop usually plugged in.").to_owned())
+                } else if l.different {
+                    Some(olo_kit::words::tr("Each battery uses its own charge settings.").to_owned())
+                } else {
+                    l.start.map(|start| olo_kit::tr!("Charging resumes below {}%.", start))
+                };
+                let check = CheckBox::new(label, l.enabled)
+                    .mixed(l.mixed)
+                    .id("charge-limit")
+                    // (One change at a time: the box waits for the one
+                    // under way.)
+                    .enabled(f.charge_writable && !st.limit_busy.load(std::sync::atomic::Ordering::SeqCst))
+                    .on_toggle(move |on, cx: &mut WindowCx| {
+                        if demo() {
+                            if let Some(l) = facts.lock().unwrap().as_mut().and_then(|f| f.limit.as_mut()) {
+                                l.enabled = *on;
+                                l.mixed = false;
+                                *failed.lock().unwrap() = None;
                             }
-                            let (l, on, tx) = (l.clone(), *on, tx.clone());
-                            std::thread::spawn(move || {
-                                if let Err(e) = battery::set_charge_limit(&l, on) {
-                                    tracing::warn!(?e, "charge limit");
-                                }
-                                let _ = tx.try_send(());
-                            });
-                        })
-                        .description(resume),
-                );
+                            cx.invalidate_owner();
+                            return;
+                        }
+                        if busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            return;
+                        }
+                        let (on, tx, failed, busy) = (*on, tx.clone(), failed.clone(), busy.clone());
+                        std::thread::spawn(move || {
+                            let result = battery::set_charge_limit(on);
+                            if let Err(e) = &result {
+                                tracing::warn!(?e, "charge limit");
+                            }
+                            *failed.lock().unwrap() = result.err().map(|e| limit_failure(&e));
+                            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+                            // (Read again: what each battery has now.)
+                            let _ = tx.try_send(());
+                        });
+                        olo_kit::proxy().send(Msg::Redraw);
+                    });
+                if let Some(text) = resume {
+                    ui.add(check.description(text));
+                } else {
+                    ui.add(check);
+                }
+            }
+            // (Said where the box is gone too, its batteries not read back;
+            // under the box's words where it shows.)
+            if let Some(why) = failure {
+                let indent = if limit.is_some() { m::MARK_SIZE + m::MARK_GAP } else { 0.0 };
+                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure))));
             }
         }
     });
@@ -827,20 +931,8 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
         }
         ui.add(div().flex().flex_col().child(head).child(rows));
     });
-    let toggle = ui.on_view(|v, open: &bool, cx| {
-        if let crate::panel::State::Power(st) = &mut v.state {
-            st.more_idle = *open;
-        }
-        cx.notify();
-    });
-    ui.add(PaneSwitch::new("Lock & presence", st.more_idle).id("idle-options").on_toggle(toggle));
-    if st.more_idle {
-        let controls = ui.collect(|ui| {
-            ui.check("Lock when the displays turn off", ui.s.power.lock_on_display_off, |s, v| s.power.lock_on_display_off = v);
-            presence_box(ui, facts.and_then(|f| f.presence));
-        });
-        ui.add(div().pl(px(m::MARK_SIZE + m::MARK_GAP)).flex().flex_col().gap(px(m::SPACING)).children(controls));
-    }
+    crate::security::open_lock_settings(ui);
+    presence_box(ui, facts.and_then(|f| f.presence));
 }
 
 /// Seconds after the person walks away before the screen locks.
@@ -856,25 +948,51 @@ fn away_text(seconds: u32) -> String {
     }
 }
 
-/// A presence sensor (a ThinkPad's): lock when the person walks away,
-/// wake when they come back. Only on a computer that has one.
+pub fn away_menu(ui: &mut Ui) {
+    let p = &ui.s.power;
+    const LOCK: &str = "Lock when you walk away:";
+    let divider = divider_for(&[LOCK]);
+    let mut choices: Vec<u32> = AWAY.to_vec();
+    if !choices.contains(&p.lock_when_away_seconds) {
+        choices.push(p.lock_when_away_seconds);
+    }
+    let names: Vec<SharedString> = choices.iter().map(|&s| away_text(s).into()).collect();
+    let selected = choices.iter().position(|&s| s == p.lock_when_away_seconds).unwrap_or(0);
+    ui.menu("lock-away", names, selected, |f| f.label(SharedString::from(LOCK)).divider(divider), move |s, i| s.power.lock_when_away_seconds = choices.get(i).copied().unwrap_or(0));
+}
+
 fn presence_box(ui: &mut Ui, sensor: Option<bool>) {
     let Some(readable) = sensor else { return };
     let p = ui.s.power.clone();
     ui.bbox("Presence", |ui| {
-        const LOCK: &str = "Lock when you walk away:";
-        let divider = divider_for(&[LOCK]);
-        let mut choices: Vec<u32> = AWAY.to_vec();
-        if !choices.contains(&p.lock_when_away_seconds) {
-            choices.push(p.lock_when_away_seconds);
-        }
-        let names: Vec<SharedString> = choices.iter().map(|&s| away_text(s).into()).collect();
-        let selected = choices.iter().position(|&s| s == p.lock_when_away_seconds).unwrap_or(0);
-        ui.menu("lock-away", names, selected, |f| f.label(SharedString::from(LOCK)).divider(divider), move |s, i| s.power.lock_when_away_seconds = choices.get(i).copied().unwrap_or(0));
         ui.check("Wake the display when you come back", p.wake_on_return, |s, v| s.power.wake_on_return = v);
         ui.check("Dim the display while you look away", p.dim_when_looking_away, |s, v| s.power.dim_when_looking_away = v);
         ui.note(if readable { "This computer's sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
     });
+}
+
+/// A failed reset may outlive the service and even the driver.
+fn warning(why: &str) -> String {
+    use olo_system::fans::CurveFault;
+    match CurveFault::parse(why) {
+        Some(CurveFault::Others) => olo_kit::words::tr("Another program set the fans’ curves").to_owned(),
+        fault => curve_fault(&fault.unwrap_or(CurveFault::Unknown)),
+    }
+}
+
+fn curve_fault(fault: &olo_system::fans::CurveFault) -> String {
+    use olo_system::fans::CurveFault;
+    let list = |fans: &[u8]| fans.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+    match fault {
+        CurveFault::Others => olo_kit::words::tr("another program set the fans’ curves").to_owned(),
+        CurveFault::Kernel => olo_kit::words::tr("this kernel can’t give the fans back to the firmware").to_owned(),
+        CurveFault::Failed(f) if f.len() == 1 => olo_kit::tr!("fan {} refused Olo’s curve", list(f)),
+        CurveFault::Failed(f) => olo_kit::tr!("fans {} refused Olo’s curve", list(f)),
+        CurveFault::NotBack(f) => olo_kit::tr!("Fan reset pending ({})", list(f)),
+        CurveFault::Deferred(f) => olo_kit::tr!("Fan reset paused to protect other curves ({})", list(f)),
+        CurveFault::Record => olo_kit::words::tr("Olo can’t verify the fan record").to_owned(),
+        CurveFault::Unknown => olo_kit::words::tr("Fan control unknown").to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -891,6 +1009,87 @@ mod tests {
         f.read_what_modes_set();
         println!("graphics: {:?}; drives: {}; fans: {}; chosen for modes: {:?}", f.gpus.iter().map(|g| &g.1).collect::<Vec<_>>(), f.drives.len(), f.fans, f.plan.chosen.keys().collect::<Vec<_>>());
         assert!(!f.gpus.is_empty());
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn charge_limit_failure_survives_missing_battery_readings() {
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::Panel::Power;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, Settings::default(), cx),
+            |view, cx| {
+                let crate::panel::State::Power(st) = &mut view.state else { unreachable!() };
+                st.tab = 1;
+                st.facts = Arc::new(Mutex::new(Some(Facts::default())));
+                *st.limit_failed.lock().unwrap() = Some("Battery refused".into());
+                cx.notify();
+            },
+        );
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Battery refused")), "lost the charge limit error");
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn charge_limit_without_a_start_threshold_does_not_imply_two_batteries() {
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::Panel::Power;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, Settings::default(), cx),
+            |view, cx| {
+                let crate::panel::State::Power(st) = &mut view.state else { unreachable!() };
+                st.tab = 1;
+                let mut facts = Facts::read(false);
+                facts.limit.as_mut().unwrap().start = None;
+                st.facts = Arc::new(Mutex::new(Some(facts)));
+                cx.notify();
+            },
+        );
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(&olo_kit::tr!("Limit charging to {}%", 80)) && n.checked == Some(true)));
+        assert!(!nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::words::tr("Each battery uses its own charge settings."))), "an unknown start threshold does not mean batteries disagree");
+    }
+
+    #[test]
+    #[ignore = "live: rendering, headless windows"]
+    fn charge_limit_click_clears_the_partial_change() {
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::Panel::Power;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let label = olo_kit::tr!("Limit charging to {}%", 80);
+        let name = label.clone();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| {
+                let mut view = PanelView::new(panel, Settings::default(), cx);
+                let crate::panel::State::Power(st) = &mut view.state else { unreachable!() };
+                st.tab = 1;
+                let mut facts = Facts::read(false);
+                let limit = facts.limit.as_mut().unwrap();
+                limit.enabled = false;
+                limit.mixed = true;
+                st.facts = Arc::new(Mutex::new(Some(facts)));
+                *st.limit_failed.lock().unwrap() = Some("Battery refused".into());
+                view
+            },
+            move |_, cx| {
+                let limit = cx.agent_nodes().into_iter().find(|n| n.role == "CheckBox" && n.name.as_ref().is_some_and(|s| s.as_ref() == name)).expect("charge limit");
+                assert_eq!(limit.checked, Some(false));
+                cx.click_at(limit.bounds.center());
+            },
+        );
+        let limit = nodes.iter().find(|n| n.name.as_deref() == Some(label.as_str())).unwrap();
+        assert_eq!(limit.checked, Some(true), "the batteries still appear mixed");
+        assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Battery refused")));
     }
 
     fn b(percent: u32, state: Charge) -> Battery {

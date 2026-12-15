@@ -103,6 +103,8 @@ pub fn agent_rules(state: &std::path::Path, agent_id: &str, cli: CliKind, lead: 
         rules
     }
 }
+pub(super) const ACCOUNT_RULE: &str = "\nWhen Account Pool asks you to pause, run `oa ack-drain`. Finish the turn with three lines. Put Handoff on the first line. Start the next two lines with Work so far: and Next steps: and describe each in your own words. If the work is complete, write Nothing remains. as the next step.";
+
 /// What a project's lead is told with its rules, by every harness's road: another
 /// project's lead may write to it, and it to that one (`access::may_tell_across`), a peer
 /// and never its lead.
@@ -186,6 +188,7 @@ pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bo
         [] => {
             let mut settings = serde_json::Map::new();
             settings.insert("hooks".into(), ours);
+            settings.insert("spinnerTipsEnabled".into(), Value::Bool(false));
             connectors(&mut settings);
             out.push("--settings".into());
             out.push(Value::Object(settings).to_string());
@@ -204,6 +207,7 @@ pub fn claude_flags_with_hooks(flags: &[String], hook_cmd: &str, account_mcp: bo
             // (The hooks added to a copy: where they can't be, its settings go with the
             // connectors' setting alone.)
             let mut with_hooks = theirs.clone();
+            with_hooks.insert("spinnerTipsEnabled".into(), Value::Bool(false));
             let why = if with_hooks.get("disableAllHooks").is_some_and(|v| v == &Value::Bool(true)) {
                 Some("its --settings turns every hook off")
             } else {
@@ -696,7 +700,9 @@ impl ArmadaEngine {
                 // (One answer, joined: where its messages come from, then its rules, there
                 // being no sandbox. Both inside Claude Code's 10,000 characters: see
                 // `session_start_words`.)
-                Some(json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": session_start_words(&me.manifest, &self.state_dir, &me.agent_id, self.is_handle_tree_lead(&me.manifest.tree_id, &me.manifest.handle)) } }).to_string())
+                let mut words = session_start_words(&me.manifest, &self.state_dir, &me.agent_id, self.is_handle_tree_lead(&me.manifest.tree_id, &me.manifest.handle));
+                if self.managed_launch(me.manifest.cli) { words.push_str(ACCOUNT_RULE); }
+                Some(json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": words } }).to_string())
             }
             "PostToolUse" if subagent => {
                 if let Err(error) = self.db.note_inbox_deferral(&key.0, &key.1, olo_armada_proto::KeptBecause::SubagentHook) {
@@ -851,10 +857,18 @@ impl ArmadaEngine {
     /// every request's locals.)
     #[inline(never)]
     pub(super) fn hook_answer(&self, caller: &CallerContext, harness: CliKind, report: &Value) -> Result<ResponseData, (String, String)> {
+        if harness == CliKind::Command {
+            return Ok(self.status_answer(caller, report));
+        }
         let Some(me) = self.resolve_caller_agent(caller)? else {
             return Err(("forbidden".into(), "a hook speaks for the agent whose run it is in: a person sends none".into()));
         };
-        Ok(ResponseData::HookAnswer { stdout: self.agent_hook(&me, harness, report, super::follow::sender_of(caller)) })
+        let sender = super::follow::sender_of(caller);
+        let stdout = self.agent_hook(&me, harness, report, sender);
+        if harness == CliKind::Claude && report["hook_event_name"] == "StopFailure" && self.ownership.programs.get().is_some() {
+            self.account_failure(caller, &me, report);
+        }
+        Ok(ResponseData::HookAnswer { stdout })
     }
 
     /// The answer to Claude Code's waiting hook, `Request::AgentHookWait`, once it is no
@@ -1023,23 +1037,14 @@ impl ArmadaEngine {
         if self.db.find_agent_by_session(id).ok().flatten().is_some_and(|other| other.agent_id != me.agent_id) {
             return;
         }
-        let mut took = false;
         let _ = self.db.update_agent(&me.manifest.tree_id, &me.manifest.handle, |now| {
             if now.lineage.conversation_id.is_none() {
                 now.lineage.conversation_id = Some(id.to_owned());
                 now.lineage.cli_session_id = Some(id.to_owned());
                 now.lineage.transcript_path = Some(record.clone());
-                took = true;
             }
         });
-        // (Made by the prompt this hook begins, whose turn may end before the watch's next
-        // look: what its record holds is this run's and untold, as where the watch finds it
-        // itself. Taken here first, as every Codex start is hooked (H1), it was read as told,
-        // and a first answer within one look was never told: a lead's `oa wait` for it waited
-        // its whole time, live, 2026-12-09.)
-        if took {
-            self.with_run(&(me.manifest.tree_id.clone(), me.manifest.handle.clone()), |marks| marks.record_news = !marks.taken_up && !marks.turn_end_told);
-        }
+        self.account_conversation(me);
     }
 
     /// `text`, a prompt the daemon is about to type into run `key`, agent `agent_id`'s (what
@@ -1054,7 +1059,9 @@ impl ArmadaEngine {
         if !self.with_run(key, |m| std::mem::take(&mut m.rules_due)) {
             return (text, false);
         }
-        (format!("{}\n\n{text}", rules_given(&self.state_dir, agent, self.is_handle_tree_lead(&key.0, &key.1))), true)
+        let mut rules = rules_given(&self.state_dir, agent, self.is_handle_tree_lead(&key.0, &key.1));
+        if self.managed_launch(agent.manifest.cli) { rules.push_str(ACCOUNT_RULE); }
+        (format!("{rules}\n\n{text}"), true)
     }
 
     /// The rules taken by [`Self::with_rules_due`] are due again in run `key`: what carried
@@ -1075,7 +1082,7 @@ impl ArmadaEngine {
         let transcript = report
             .get("transcript_path")
             .and_then(Value::as_str)
-            .filter(|p| p.len() <= 4096 && std::path::Path::new(p).starts_with(self.home_dir.join(".claude/projects")) && p.ends_with(&format!("/{id}.jsonl")) && !p.contains("/../"));
+            .filter(|p| p.len() <= 4096 && std::path::Path::new(p).starts_with(self.store_of(&me.manifest).claude_projects()) && p.ends_with(&format!("/{id}.jsonl")) && !p.contains("/../"));
         let new_path = me.lineage.transcript_path.is_none() && transcript.is_some();
         // (Begun: a turn's hook, or a transcript on disk. Claude Code's `SessionStart` comes
         // before it has written one, which it does at its first turn: a run stopped before
@@ -1093,6 +1100,7 @@ impl ArmadaEngine {
                 }
             }
         });
+        self.account_conversation(me);
     }
 
     /// Whether `input` (a Read's) names exactly the whole text of one of `me`'s messages,
@@ -1260,6 +1268,7 @@ mod tests {
         assert_eq!(why, None);
         let given = settings(&flags);
         assert_eq!(given.len(), 1);
+        assert_eq!(given[0]["spinnerTipsEnabled"], false);
         assert_eq!(given[0]["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], cmd);
         assert_eq!(given[0]["hooks"]["PermissionDenied"][0]["hooks"][0]["command"], cmd, "what auto mode refuses wouldn't be heard of");
         // Its own JSON, as Olo's agents pass it: one flag, both in it, its hooks first.
@@ -1271,6 +1280,7 @@ mod tests {
             let given = settings(&out);
             assert_eq!(given.len(), 1, "never two --settings");
             assert_eq!(given[0]["autoMemoryEnabled"], false);
+            assert_eq!(given[0]["spinnerTipsEnabled"], false);
             assert_eq!(given[0]["hooks"]["Stop"][0]["hooks"][0]["command"], "theirs");
             assert_eq!(given[0]["hooks"]["Stop"][1]["hooks"][0]["command"], cmd);
             assert!(given[0]["hooks"]["SessionStart"].is_array());

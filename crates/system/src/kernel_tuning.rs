@@ -261,15 +261,60 @@ fn argument(line: &str, key: &str) -> Option<String> {
 
 /// The command line the next start gets, where it's kept for anyone to
 /// read, and the file it's in: /etc/kernel/cmdline (what new kernels'
-/// entries get), else GRUB's defaults.
+/// entries get), else GRUB's defaults, else Limine's.
 fn kept_command_line(places: &Places) -> Option<(String, PathBuf)> {
     let file = places.at("/etc/kernel/cmdline");
     if let Some(line) = read(&file) {
         return Some((line, file));
     }
-    let file = places.at("/etc/default/grub");
-    let grub = read(&file)?;
-    grub.lines().find_map(|l| l.strip_prefix("GRUB_CMDLINE_LINUX=\"")?.strip_suffix('"')).map(|line| (line.to_owned(), file.clone()))
+    let root = places.at("/");
+    let line = kept_in_boot_files(&root)?;
+    let file = ["etc/default/grub", "etc/default/limine"].into_iter().map(|f| root.join(f)).find(|f| f.exists())?;
+    Some((line, file))
+}
+
+/// A quoted command line in /etc/default/grub. Keep the original line
+/// for editing so indentation and the choice of quotes survive.
+pub fn grub_assignment(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.trim().split_once('=')?;
+    if !matches!(key, "GRUB_CMDLINE_LINUX" | "GRUB_CMDLINE_LINUX_DEFAULT") {
+        return None;
+    }
+    let quote = value.chars().next()?;
+    if !matches!(quote, '"' | '\'') {
+        return None;
+    }
+    Some((key, value.strip_prefix(quote)?.strip_suffix(quote)?))
+}
+
+/// The command line the boot loader's settings under `root` give every
+/// entry: GRUB's defaults (GRUB_CMDLINE_LINUX, then _DEFAULT: Arch keeps
+/// its own arguments in the second), else Limine's (CachyOS's
+/// /etc/default/limine: `KERNEL_CMDLINE[default]="…"`, and `+=` adding
+/// to it).
+pub fn kept_in_boot_files(root: &Path) -> Option<String> {
+    if let Ok(grub) = std::fs::read_to_string(root.join("etc/default/grub")) {
+        let value = |name: &str| grub.lines().rev().filter_map(grub_assignment).find_map(|(key, value)| (key == name).then(|| value.to_owned()));
+        let parts: Vec<String> = [value("GRUB_CMDLINE_LINUX"), value("GRUB_CMDLINE_LINUX_DEFAULT")].into_iter().flatten().filter(|v| !v.trim().is_empty()).collect();
+        if value("GRUB_CMDLINE_LINUX").is_some() || !parts.is_empty() {
+            return Some(parts.join(" "));
+        }
+    }
+    let limine = std::fs::read_to_string(root.join("etc/default/limine")).ok()?;
+    let mut line: Option<String> = None;
+    for l in limine.lines() {
+        let Some((lhs, rhs)) = l.split_once('=') else { continue };
+        let add = lhs.ends_with('+');
+        if lhs.trim_end_matches('+').trim() != "KERNEL_CMDLINE[default]" {
+            continue;
+        }
+        let v = rhs.trim().trim_matches('"').to_owned();
+        line = Some(match (add, line) {
+            (true, Some(before)) => format!("{before} {v}"),
+            _ => v,
+        });
+    }
+    line
 }
 
 /// When the computer started, in seconds since 1970 (/proc/stat's
@@ -976,12 +1021,6 @@ mod tests {
         println!("a look at the live patch's, beside it: {:.1} µs", started.elapsed().as_secs_f64() * 1e6 / f64::from(TIMES));
     }
 
-    fn tree(name: &str) -> (PathBuf, Places) {
-        let root = PathBuf::from(format!("/var/tmp/olo-kernel-tuning-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        (root.clone(), Places::under(&root))
-    }
-
     fn put(places: &Places, path: &str, text: &str) {
         let path = places.at(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -990,7 +1029,8 @@ mod tests {
 
     #[test]
     fn preemption_is_what_was_built_started_and_switched() {
-        let (root, places) = tree("preempt");
+        let scratch = crate::test_dir::new("kernel-");
+        let places = Places::under(scratch.path());
         assert_eq!(preemption(&places), None, "no build options to go by");
         put(&places, "proc/sys/kernel/osrelease", "7.2.15-300.fc45.x86_64\n");
         put(&places, "lib/modules/7.2.15-300.fc45.x86_64/config", "CONFIG_PREEMPT_BUILD=y\nCONFIG_PREEMPT_LAZY=y\nCONFIG_PREEMPTION=y\n# CONFIG_PREEMPT is not set\n");
@@ -1009,12 +1049,12 @@ mod tests {
         // Kept since before this start, and yet started without it: this
         // start's boot entry lacks it. (Kept after the start: only a
         // restart away.)
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        put(&places, "proc/stat", &format!("cpu  1 2 3\nbtime {}\n", now - 3600));
+        let saved = std::fs::metadata(places.at("etc/kernel/cmdline")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        put(&places, "proc/stat", &format!("cpu  1 2 3\nbtime {}\n", saved - 1));
         assert!(!preemption(&places).unwrap().lost);
-        put(&places, "proc/stat", &format!("cpu  1 2 3\nbtime {}\n", now + 3600));
+        put(&places, "proc/stat", &format!("cpu  1 2 3\nbtime {}\n", saved + 1));
         assert!(preemption(&places).unwrap().lost);
-        put(&places, "proc/stat", &format!("cpu  1 2 3\nbtime {}\n", now - 3600));
+        put(&places, "proc/stat", &format!("cpu  1 2 3\nbtime {}\n", saved - 1));
         // Started with it: on with no note.
         std::fs::remove_file(places.preempt_note()).unwrap();
         put(&places, "proc/cmdline", "ro rhgb quiet preempt=full\n");
@@ -1035,12 +1075,12 @@ mod tests {
         // A kernel built full has nothing to gain.
         put(&places, "lib/modules/7.2.15-300.fc45.x86_64/config", "CONFIG_PREEMPT=y\nCONFIG_PREEMPT_DYNAMIC=y\n");
         assert_eq!(preemption(&places).unwrap().built, "full");
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn turns_are_as_long_as_the_processors_make_them_until_kept_short() {
-        let (root, places) = tree("turns");
+        let scratch = crate::test_dir::new("kernel-");
+        let places = Places::under(scratch.path());
         assert_eq!(turns(&places), None, "no processors to count");
         put(&places, "sys/devices/system/cpu/online", "0\n");
         assert_eq!(turns(&places), None, "one processor: the kernel's own turn is the short one");
@@ -1070,12 +1110,12 @@ mod tests {
         // What the unit applies is what the note says, and nothing but the two.
         assert!(SHORT_TURNS_LINES.contains("w /sys/kernel/debug/sched/base_slice_ns - - - - 700000\n") && SHORT_TURNS_LINES.contains("/run/olo-kernel/turns"));
         assert!(SHORT_TURNS_UNIT.contains("After=sys-kernel-debug.mount") && SHORT_TURNS_UNIT.contains("systemd-tmpfiles --create /etc/olo/short-turns.conf"));
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn slow_disks_are_the_removable_ones_with_their_limits() {
-        let (root, places) = tree("disks");
+        let scratch = crate::test_dir::new("kernel-");
+        let places = Places::under(scratch.path());
         put(&places, "proc/vmstat", "nr_dirty 100\nnr_writeback 28\nnr_dirty_threshold 3748981\n");
         // The computer's own disk, a stick, an empty card reader, an SD card.
         for (name, removable, size) in [("nvme0n1", "0", "1000"), ("sdb", "1", "60000"), ("sdc", "1", "0"), ("mmcblk0", "0", "5000")] {
@@ -1117,12 +1157,12 @@ mod tests {
             std::os::unix::fs::symlink(places.at(&block), places.at(&format!("sys/block/{name}"))).unwrap();
         }
         assert_eq!(slow_disks(&places).disks.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["sdb", "sdd"]);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn olos_pieces_are_read_from_the_kernel_and_their_services() {
-        let (root, places) = tree("pieces");
+        let scratch = crate::test_dir::new("kernel-");
+        let places = Places::under(scratch.path());
         assert_eq!((bbr3(&places), graphics_memory(&places), graphics_pages_where(&places, true)), (None, None, None));
         put(&places, "proc/sys/net/ipv4/tcp_congestion_control", "cubic\n");
         let b = bbr3(&places).unwrap();
@@ -1206,12 +1246,12 @@ mod tests {
         assert_eq!(Setting::parse("dirty-writeback"), Some(Setting::DirtyWriteback));
         assert_eq!(Setting::parse("nvme-scheduler"), Some(Setting::NvmeScheduler));
         assert!(Setting::ALL.iter().all(|s| Setting::parse(s.word()) == Some(*s)));
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn dirty_writeback_scales_by_ram_and_respects_custom_settings() {
-        let (root, places) = tree("dirty");
+        let scratch = crate::test_dir::new("kernel-");
+        let places = Places::under(scratch.path());
         assert_eq!(dirty_writeback(&places), None, "no proc sysctls");
         put(&places, "proc/sys/vm/dirty_bytes", "0\n");
         put(&places, "proc/sys/vm/dirty_background_bytes", "0\n");
@@ -1238,12 +1278,12 @@ mod tests {
         put(&places, "etc/sysctl.d/85-olo-dirty-writeback.conf", DIRTY_WRITEBACK_CONF);
         let d = dirty_writeback(&places).unwrap();
         assert!(d.on() && !d.chosen_otherwise());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn nvme_scheduler_reads_nvme_namespaces_and_kyber_availability() {
-        let (root, places) = tree("nvme");
+        let scratch = crate::test_dir::new("kernel-");
+        let places = Places::under(scratch.path());
         assert_eq!(nvme_scheduler(&places), None, "no NVMe drives");
         assert!(is_nvme_disk_name("nvme0n1") && is_nvme_disk_name("nvme12n3"));
         assert!(!is_nvme_disk_name("nvme0n1p1") && !is_nvme_disk_name("sda") && !is_nvme_disk_name("nvme0c0n1"));
@@ -1271,6 +1311,5 @@ mod tests {
         let n = nvme_scheduler(&places).unwrap();
         assert!(n.on() && !n.chosen_otherwise());
         assert!(NVME_SCHEDULER_RULE.contains("ATTR{queue/scheduler}=\"kyber\""));
-        let _ = std::fs::remove_dir_all(root);
     }
 }

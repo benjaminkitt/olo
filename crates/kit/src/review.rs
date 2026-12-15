@@ -289,18 +289,42 @@ pub fn drawn_lines(cx: &mut WindowCx) -> Vec<(String, f32, f32)> {
 pub(crate) fn drawn_parts(cx: &mut WindowCx) -> Parts {
     let before = cx.set_paint_ext(Some(Box::new(Parts::default())));
     cx.refresh();
-    cx.flush_now();
-    cx.set_paint_ext(before).and_then(|p| p.downcast::<Parts>().ok()).map(|p| *p).unwrap_or_default()
+    let drawn = cx.flush_now();
+    let parts = finish_recording(cx, before);
+    debug_assert!(drawn, "a settled test or offscreen window can draw immediately");
+    parts
 }
 
-/// Reviews a window, on its looper: everything is drawn once more,
-/// recorded, and checked. How far its content ran out of its boxes and
-/// the empty space at its bottom come too (the lint's fit check).
-pub(crate) fn review_window(cx: &mut WindowCx, dark: bool) -> (WindowReview, (f32, f32)) {
+fn finish_recording(cx: &mut WindowCx, before: Option<Box<dyn std::any::Any>>) -> Parts {
+    // A release build returns an empty review if the recorder is missing.
+    let recorded = cx.set_paint_ext(before).and_then(|p| p.downcast::<Parts>().ok());
+    debug_assert!(recorded.is_some(), "missing review recorder");
+    recorded.map(|parts| *parts).unwrap_or_default()
+}
+
+/// Keep recording until the window actually draws. A second review
+/// must leave the first one's recorder in place until then.
+pub(crate) fn when_drawn(cx: &mut WindowCx, read: impl FnOnce(&mut WindowCx, Parts) + 'static) {
     let before = cx.set_paint_ext(Some(Box::new(Parts::default())));
+    if before.as_ref().is_some_and(|p| p.is::<Parts>()) {
+        cx.set_paint_ext(before);
+        cx.after_flush(move |cx| when_drawn(cx, read));
+        return;
+    }
     cx.refresh();
-    cx.flush_now();
-    let mut parts = cx.set_paint_ext(before).and_then(|p| p.downcast::<Parts>().ok()).map(|p| *p).unwrap_or_default();
+    cx.flush_then(move |cx| {
+        let parts = finish_recording(cx, before);
+        read(cx, parts);
+    });
+}
+
+/// Review a settled test window or an offscreen drawing.
+pub(crate) fn review_window(cx: &mut WindowCx, dark: bool) -> (WindowReview, (f32, f32)) {
+    let parts = drawn_parts(cx);
+    review_parts(cx, dark, parts)
+}
+
+pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, mut parts: Parts) -> (WindowReview, (f32, f32)) {
     // (What was drawn for the review is as good as any: nothing more
     // to draw.)
     let size = cx.viewport_size();
@@ -405,6 +429,60 @@ pub(crate) fn review_window(cx: &mut WindowCx, dark: bool) -> (WindowReview, (f3
 mod tests {
     use super::*;
     use crate::{Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, open_window, widgets::{Button, TextField}};
+
+    #[test]
+    fn review_waits_for_a_queued_press_and_records_the_moved_rows() {
+        use crate::{InteractiveElement as _, MouseButton, point, px, widgets::StringView};
+        use std::{sync::mpsc, time::Duration};
+
+        struct Projects([&'static str; 2]);
+        impl View for Projects {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let mut list = div().size_full().flex().flex_col();
+                for name in self.0 {
+                    let row = div().h(px(32.)).child(StringView::new(name)).on_mouse_down(MouseButton::Left, move |_, cx| {
+                        *cx.window_state::<Option<&'static str>>() = Some(name);
+                    });
+                    list = list.child(row);
+                }
+                list
+            }
+        }
+
+        const GUARD: Duration = Duration::from_secs(10);
+        let _lint = crate::lint::Lint::new();
+        let window = open_window(WindowOptions::new("Projects", 200., 120.), |_| Projects(["Amber", "Blue"]));
+        let names = |mut parts: Parts| {
+            // A repaint can visit the bottom row first.
+            parts.texts.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+            parts.texts.into_iter().map(|t| t.label).collect::<Vec<_>>()
+        };
+        let old = crate::lint::on(&window, move |cx| names(drawn_parts(cx))).expect("first drawing");
+        assert_eq!(old, ["Amber", "Blue"]);
+        let (tx, rx) = mpsc::channel();
+        window.update(move |projects, cx| {
+            cx.headless_button(point(px(12.), px(12.)), MouseButton::Left, true).recv_timeout(GUARD).expect("press queued");
+            projects.0.swap(0, 1);
+            cx.invalidate();
+            let id = cx.window_id();
+            cx.looper().defer(move |looper| {
+                crate::with_window_on(looper, id, |cx| {
+                    for reply in [tx.clone(), tx] {
+                        when_drawn(cx, move |cx, parts| {
+                            reply.send((names(parts), *cx.window_state::<Option<&'static str>>())).unwrap();
+                        });
+                    }
+                });
+            });
+        });
+        for _ in 0..2 {
+            let (drawn, pressed) = rx.recv_timeout(GUARD).expect("the review answered");
+            assert_eq!(drawn, ["Blue", "Amber"]);
+            assert_eq!(pressed, Some("Amber"));
+        }
+        window.close();
+    }
 
     #[test]
     fn ui_lint_words_checks_shown_copy_and_leaves_field_data_alone() {

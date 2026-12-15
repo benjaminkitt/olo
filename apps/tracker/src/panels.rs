@@ -37,13 +37,8 @@ const INFO_ICON: f32 = 64.0;
 /// Width of the right-aligned key column.
 const INFO_KEY_WIDTH: f32 = 84.0;
 
-/// Rows in a Get Info window, for sizing it to fit.
-pub fn info_rows(e: &Entry) -> usize {
-    5 + usize::from(e.is_link && !fs::is_remote(&e.path))
-}
-
 /// Height of a Get Info window's content for `rows` rows.
-pub fn info_height(rows: usize) -> f32 {
+fn info_height(rows: usize) -> f32 {
     2.0 * m::WINDOW_INSET + INFO_ICON + 2.0 * m::SPACING + 2.0 + rows as f32 * (m::LABEL_ROW + m::TIGHT) - m::TIGHT
 }
 
@@ -144,12 +139,19 @@ impl View for InfoWin {
         match message {
             InfoMsg::DirSize(b, n) => self.size = Some((b, n)),
             InfoMsg::Trashed(from, when) => self.trashed = Some((from, when)),
-            InfoMsg::Changed(changes) => match crate::now_on_disk(&changes, &self.entry.path) {
-                // Gone: its Info goes too, as on BeOS.
-                Some(None) => return cx.close_window(),
-                Some(Some(e)) => self.entry = e,
-                None => return,
-            },
+            InfoMsg::Changed(changes) => {
+                let mut reread = Vec::new();
+                match crate::now_on_disk(&changes, &self.entry.path, &mut reread) {
+                    Some(None) => return cx.close_window(),
+                    Some(Some(e)) => self.entry = e,
+                    None => {
+                        if !reread.is_empty() {
+                            to_hub(FolderAsk::Reread(reread));
+                        }
+                        return;
+                    }
+                }
+            }
             InfoMsg::DragOver => self.press = None,
         }
         cx.invalidate();
@@ -176,6 +178,8 @@ impl View for InfoWin {
             );
         }
         let (e, rows) = (self.entry.clone(), self.rows());
+        // The original folder and deletion date arrive after the window opens.
+        let height = info_height(rows.len()).ceil();
         let content = canvas(move |g, b| {
             let p = theme::palette();
             let area = Bounds::from_corners(point(b.left() + px(m::WINDOW_INSET), b.top() + px(m::WINDOW_INSET)), point(b.right() - px(m::WINDOW_INSET), b.bottom() - px(m::WINDOW_INSET)));
@@ -226,10 +230,10 @@ impl View for InfoWin {
                 let icon = cx.listener_bounds();
                 let e = i.entry.clone();
                 let hotspot = point((at.x - icon.left()).clamp(px(0.0), px(INFO_ICON)), (at.y - icon.top()).clamp(px(0.0), px(INFO_ICON)));
-                let d = items::Drag { paths: vec![e.path.clone()], icon: items::icon_of(&e), size: INFO_ICON, hotspot, ask: false, name: e.name.clone() };
+                let d = items::Drag { paths: vec![e.path.clone()], icon: items::icon_of(&e).to_owned(), size: INFO_ICON, hotspot, ask: false, name: e.label().to_owned() };
                 items::start(cx, i.id, d, || InfoMsg::DragOver);
             }));
-        div().size_full().relative().child(content).child(grab).into_any_element()
+        div().w_full().h(px(height)).relative().child(content).child(grab).into_any_element()
     }
 }
 
@@ -353,7 +357,7 @@ impl FindWin {
         self.shown_mode = find::Mode::from_index(self.mode);
         let query = find::Query { root: if self.root == 0 { fs::home() } else { PathBuf::from("/") }, text, mode: self.shown_mode, everything: self.everything };
         let (to, generation) = (cx.messenger(), self.generation);
-        find::spawn(query, self.cancel.clone(), self.progress.clone(), fs::entry, move |hits, done| {
+        find::spawn(query, self.cancel.clone(), self.progress.clone(), fs::worker_reader(), move |hits, done| {
             to.send(FindMsg::Found(generation, hits, done));
         });
         cx.invalidate();
@@ -386,7 +390,7 @@ impl FindWin {
     }
 
     /// Items changed on disk (`now` says how each is: None, gone).
-    pub fn changed(&mut self, now: impl Fn(&Path) -> Option<Option<Entry>>, cx: &mut Cx<Self>) {
+    pub fn changed(&mut self, mut now: impl FnMut(&Path) -> Option<Option<Entry>>, cx: &mut Cx<Self>) {
         let before = self.results.len();
         let mut changed = false;
         self.results.retain_mut(|h| match now(&h.entry.path) {
@@ -462,7 +466,13 @@ impl View for FindWin {
     fn message(&mut self, message: FindMsg, cx: &mut Cx<Self>) {
         match message {
             FindMsg::Found(generation, hits, done) => self.found(generation, hits, done, cx),
-            FindMsg::Changed(changes) => self.changed(|path| crate::now_on_disk(&changes, path), cx),
+            FindMsg::Changed(changes) => {
+                let mut reread = Vec::new();
+                self.changed(|path| crate::now_on_disk(&changes, path, &mut reread), cx);
+                if !reread.is_empty() {
+                    to_hub(FolderAsk::Reread(reread));
+                }
+            }
             FindMsg::Step(d) => {
                 if let Some(e) = self.step_selection(d, cx) {
                     to_hub(FolderAsk::Look(self.id, e));
@@ -497,7 +507,7 @@ impl View for FindWin {
             cols.push(Column::new("Match", 300.0));
         } else {
             cols.push(Column::new("Size", 70.0).right());
-            cols.push(Column::new("Modified", 170.0));
+            cols.push(Column::new("Modified", olo_kit::file_panel::modified_width().max(170.0)));
         }
         let list = ColumnListView::new(cx, "find-results", &self.list, cols, self.results.len(), move |f: &FindWin, cell, g| {
             let Some(h) = f.results.get(cell.row) else { return };
@@ -508,13 +518,13 @@ impl View for FindWin {
                 (2, true) => cell.text(g, h.line.as_ref().map(|(n, _)| n.to_string()).unwrap_or_default()),
                 (_, true) => cell.text(g, h.line.as_ref().map(|(_, t)| t.clone()).unwrap_or_default()),
                 (2, false) => cell.text(g, e.shown().size.clone()),
-                _ => cell.text(g, e.shown().modified.clone()),
+                _ => cell.text(g, e.modified_text()),
             }
         })
         // (Results come in while it's drawn: a row already found isn't
         // drawn again for them.)
-        .row_key(move |f: &FindWin, row| f.results.get(row).map_or(0, |h| style::key((folder::row_key(&h.entry), &h.line, contents))))
-        .type_select(|f: &FindWin, i| f.results.get(i).map(|h| SharedString::from(h.entry.name.clone())).unwrap_or_default())
+        .row_key(move |f: &FindWin, row| f.results.get(row).map_or(0, |h| style::key((if contents { folder::row_key(&h.entry) } else { folder::dated_row_key(&h.entry) }, &h.line, contents))))
+        .type_select(|f: &FindWin, i| f.results.get(i).map(|h| SharedString::from(h.entry.label().to_owned())).unwrap_or_default())
         .on_select(cx.listener(|_: &mut FindWin, _: &(), cx| cx.invalidate()))
         .on_open(cx.listener(|f: &mut FindWin, _: &usize, cx| f.run("open", cx)))
         .on_context(cx.listener(|_: &mut FindWin, (_, at): &(usize, Point<Pixels>), cx| {

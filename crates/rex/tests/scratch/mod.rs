@@ -1,5 +1,5 @@
 //! A Rex server of a test's own: its socket, process tree, home and
-//! network namespace (bwrap), under `OLO_REX_TEST_DIR` or `/var/tmp`.
+//! network namespace (bwrap), under `OLO_REX_TEST_DIR` or the test scratch root.
 //! Shared by the tests that need the real server: this crate's
 //! `live.rs`, and the helper's (`crates/rex-link/tests/server.rs`, which
 //! runs Olo's helper in front of it).
@@ -19,7 +19,9 @@ use tokio::{
     sync::mpsc,
     time::{sleep, timeout},
 };
-use uuid::Uuid;
+
+#[path = "../../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub type Events = mpsc::UnboundedReceiver<ControlEventEnvelope>;
@@ -43,13 +45,13 @@ pub struct Scratch {
     pub child: Child,
     pub dir: PathBuf,
     pub sock: PathBuf,
+    _scratch: tempfile::TempDir,
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -64,12 +66,15 @@ impl Scratch {
             eprintln!("skipping live Rex contract test: bwrap is not installed");
             return Ok(None);
         }
-        let root = std::env::var_os("OLO_REX_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/tmp"));
-        let dir = root.join(format!("rex-{}", &Uuid::new_v4().simple().to_string()[..12]));
+        let scratch = match std::env::var_os("OLO_REX_TEST_DIR") {
+            Some(root) => test_dir::create(std::path::Path::new(&root), "rex-", 6),
+            None => test_dir::with_limit("rex-", 107 - "/new-listener".len()),
+        };
+        let dir = scratch.path().to_owned();
+        assert!(dir.join("new-listener").as_os_str().len() <= 107, "OLO_REX_TEST_DIR leaves no room for the Glance socket");
         let home = dir.join("home");
         let runtime = dir.join("run");
         let sock = dir.join("rex.sock");
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
         for sub in [&home, &runtime, &dir.join("tmp")] {
             fs::DirBuilder::new().mode(0o700).create(sub)?;
         }
@@ -138,7 +143,7 @@ impl Scratch {
             .stdout(Stdio::null())
             .stderr(fs::File::create(dir.join("server.log"))?)
             .spawn()?;
-        let mut server = Self { child, dir, sock };
+        let mut server = Self { child, dir, sock, _scratch: scratch };
         timeout(Duration::from_secs(5), async {
             loop {
                 if tokio::net::UnixStream::connect(&server.sock).await.is_ok() {

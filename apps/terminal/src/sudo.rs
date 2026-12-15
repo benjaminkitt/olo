@@ -216,21 +216,7 @@ fn touch_first() -> bool {
     if std::env::var_os("OLO_NO_FINGERPRINT").is_some() || cfg!(debug_assertions) && std::env::var_os("OLO_SUDO_REAL").is_some() {
         return false;
     }
-    pam_fprintd("sudo", 0) && olo_system::auth::current_user().is_some_and(|u| olo_system::fingerprint::enrolled(&u).unwrap_or(false))
-}
-
-/// Whether PAM `service`'s auth has pam_fprintd, following includes.
-fn pam_fprintd(service: &str, depth: u8) -> bool {
-    let Ok(text) = std::fs::read_to_string(Path::new("/etc/pam.d").join(service)) else { return false };
-    text.lines().map(|l| l.split('#').next().unwrap_or_default()).any(|l| {
-        let w: Vec<&str> = l.split_whitespace().collect();
-        match w.as_slice() {
-            [kind, ..] if kind.trim_start_matches('-') == "auth" && l.contains("pam_fprintd") => true,
-            [kind, "include" | "substack", s, ..] if kind.trim_start_matches('-') == "auth" && depth < 4 => pam_fprintd(s, depth + 1),
-            ["@include", s] if depth < 4 => pam_fprintd(s, depth + 1),
-            _ => false,
-        }
-    })
+    olo_system::fingerprint::pam_uses_reader("sudo") && olo_system::auth::current_user().is_some_and(|u| olo_system::fingerprint::enrolled(&u).unwrap_or(false))
 }
 
 /// `pid`'s parents, nearest first.

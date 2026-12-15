@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use olo_kit::words::{count, tr, tr_keyed};
 use olo_kit::{
     Bounds, Cx, Element, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, Menu, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, ViewRef, agent, canvas, div,
     files::format_size,
@@ -239,27 +240,19 @@ fn mini_grid(cells: Vec<Element>, width: f32) -> Element {
 }
 
 fn clock(secs: f64) -> String {
-    let t = secs as libc::time_t;
-    // SAFETY: localtime_r fills the zeroed tm we own.
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut tm);
-        tm
-    };
-    let h = tm.tm_hour % 12;
-    format!("{}:{:02}:{:02} {}", if h == 0 { 12 } else { h }, tm.tm_min, tm.tm_sec, if tm.tm_hour < 12 { "AM" } else { "PM" })
+    let t = olo_kit::clock::local(secs as i64);
+    olo_kit::clock::time(t.hour as u32, t.minute as u32, Some(t.second as u32), olo_kit::clock::twenty_four_hour())
 }
 
 /// How long `secs` is, for people ("3 days, 4 hours").
 pub fn duration(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     let (d, h, mi) = (s / 86400, s % 86400 / 3600, s % 3600 / 60);
-    let unit = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match (d, h, mi) {
-        (0, 0, 0) => unit(s, "second"),
-        (0, 0, m) => unit(m, "minute"),
-        (0, h, m) => format!("{}, {}", unit(h, "hour"), unit(m, "minute")),
-        (d, h, _) => format!("{}, {}", unit(d, "day"), unit(h, "hour")),
+        (0, 0, 0) => count(s, "1 second", "{n} seconds"),
+        (0, 0, m) => count(m, "1 minute", "{n} minutes"),
+        (0, h, m) => olo_kit::tr!("{}, {}", count(h, "1 hour", "{n} hours"), count(m, "1 minute", "{n} minutes")),
+        (d, h, _) => olo_kit::tr!("{}, {}", count(d, "1 day", "{n} days"), count(h, "1 hour", "{n} hours")),
     }
 }
 
@@ -288,25 +281,24 @@ pub fn sidebar_value(app: &Activity, s: Section) -> String {
             None => hottest(app).map(|(_, v)| Unit::Celsius.format(v)).unwrap_or_default(),
         },
         Section::Supervisor => match (app.supervisor.running, app.supervisor.findings.len()) {
-            (false, _) => "Off".to_owned(),
-            (true, 0) => "On".to_owned(),
+            (false, _) => tr("Off").to_owned(),
+            (true, 0) => tr("On").to_owned(),
             (true, n) => n.to_string(),
         },
         // Dropped frames in the last minute, if any.
         Section::Displays => match app.displays.iter().map(|d| d.late_minute).sum::<u32>() {
             0 => String::new(),
-            n => format!("{n} dropped"),
+            n => count(n as u64, "1 dropped", "{n} dropped"),
         },
         // The pointer's reports going missing, if they are.
         Section::Inputs => match app.pointer_health.gaps_minute {
             0 => String::new(),
-            1 => "1 gap".to_owned(),
-            n => format!("{n} gaps"),
+            n => count(n as u64, "1 gap", "{n} gaps"),
         },
         // Of the suggestions shown, how many were taken.
         Section::Ai => match &app.model {
             Some(s) if s.offered > 0 => percent(s.accepted as f64 / s.offered as f64),
-            _ if app.model_known && !app.model_on => "Off".to_owned(),
+            _ if app.model_known && !app.model_on => tr("Off").to_owned(),
             _ => String::new(),
         },
         _ => String::new(),
@@ -354,6 +346,17 @@ pub fn view(app: &mut Activity, s: Section, width: f32, cx: &mut Cx<Activity>) -
 
 // ---- Overview --------------------------------------------------------
 
+fn battery_status(status: &str) -> &str {
+    match status {
+        "Charging" => tr("Charging"),
+        "Discharging" => tr("Discharging"),
+        "Full" => tr("Full"),
+        "Not charging" => tr("Not charging"),
+        "Unknown" => tr("Unknown"),
+        other => other,
+    }
+}
+
 fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let sys = &app.system;
@@ -373,9 +376,14 @@ fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Elemen
             Section::Cpu => (
                 "CPU",
                 value(app, "cpu"),
-                format!("{} cores{} · load {:.2}", sys.cores, app.latest("cpu-freq").map(|f| format!(" · {}", ghz(f))).unwrap_or_default(), sys.load[0]),
+                olo_kit::tr!(
+                    "{}{} · load {}",
+                    count(sys.cores as u64, "1 core", "{n} cores"),
+                    app.latest("cpu-freq").map(|f| format!(" · {}", ghz(f))).unwrap_or_default(),
+                    format!("{:.2}", sys.load[0])
+                ),
                 vec!["cpu", "cpu-system", "cpu-iowait"],
-                vec!["Busy", "System", "I/O wait"],
+                vec![tr("Busy"), tr("System"), tr("I/O wait")],
                 Some(100.0),
             ),
             Section::Memory => (
@@ -383,7 +391,7 @@ fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Elemen
                 value(app, "memory"),
                 olo_kit::tr!("of {} · {} swap used", format_size(mem_total), value(app, "swap")),
                 vec!["memory", "cached"],
-                vec!["Used", "Cached"],
+                vec![tr("Used"), tr("Cached")],
                 Some(mem_total as f64),
             ),
             Section::Network => (
@@ -391,7 +399,7 @@ fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Elemen
                 Unit::Rate.format(app.latest("net-rx").unwrap_or(0.0) + app.latest("net-tx").unwrap_or(0.0)),
                 sys.interfaces.iter().filter(|i| i.up).map(|i| i.name.clone()).collect::<Vec<_>>().join(", "),
                 vec!["net-rx", "net-tx"],
-                vec!["In", "Out"],
+                vec![tr_keyed("Network In", "In"), tr_keyed("Network Out", "Out")],
                 None,
             ),
             Section::Disks => (
@@ -399,29 +407,29 @@ fn overview(app: &Activity, me: &Me, area: f32, cx: &Cx<Activity>) -> Vec<Elemen
                 Unit::Rate.format(app.latest("disk-read").unwrap_or(0.0) + app.latest("disk-write").unwrap_or(0.0)),
                 sys.volumes.first().and_then(|v| Some(olo_kit::tr!("{} free on {}", format_size(v.free?), v.mount.split(", ").next().unwrap_or(&v.mount)))).unwrap_or_default(),
                 vec!["disk-read", "disk-write"],
-                vec!["Read", "Written"],
+                vec![tr_keyed("Disk Read", "Read"), tr_keyed("Disk Written", "Written")],
                 None,
             ),
             Section::Gpu => {
                 // (The one the computer started on; the others in the GPU section.)
                 let more = sys.gpus.len().saturating_sub(1);
                 let first = sys.gpus.first().map(|g| format!("{} · {}", g.name, g.driver)).unwrap_or_default();
-                ("GPU", value(app, "gpu-busy"), if more > 0 { olo_kit::tr!("{} · and {} more", first, more) } else { first }, vec!["gpu-busy"], vec!["Busy"], Some(100.0))
+                ("GPU", value(app, "gpu-busy"), if more > 0 { olo_kit::tr!("{} · and {} more", first, more) } else { first }, vec!["gpu-busy"], vec![tr("Busy")], Some(100.0))
             }
             _ => match &sys.battery {
-                Some(b) => ("Battery", value(app, "battery"), format!("{} · {}", b.status, Unit::Watts.format(b.watts.abs())), vec!["battery"], vec!["Charge"], Some(100.0)),
+                Some(b) => ("Battery", value(app, "battery"), format!("{} · {}", battery_status(&b.status), Unit::Watts.format(b.watts.abs())), vec!["battery"], vec![tr("Charge")], Some(100.0)),
                 None => {
                     let (name, v) = hottest(app).unwrap_or_default();
-                    ("Temperature", Unit::Celsius.format(v), format!("Hottest: {name}"), vec![], vec![], None)
+                    ("Temperature", Unit::Celsius.format(v), olo_kit::tr!("Hottest: {}", name), vec![], vec![], None)
                 }
             },
         };
         let mut items = legend_items(app, &p, &keys, &names);
         if *s == Section::Gpu {
-            items.extend(legend_items(app, &p, &["gpu-power"], &["Power"]));
+            items.extend(legend_items(app, &p, &["gpu-power"], &[tr_keyed("Electrical Power", "Power")]));
         }
         if *s == Section::Sensors && sys.battery.is_some() {
-            items.extend(legend_items(app, &p, &["battery-power"], &["Power"]));
+            items.extend(legend_items(app, &p, &["battery-power"], &[tr_keyed("Electrical Power", "Power")]));
         }
         let lh = legend_height(card_inner, &items);
         let head = dashboard::Card::height(0.0, !caption.is_empty());
@@ -455,7 +463,7 @@ fn busiest(app: &Activity, me: &Me, inner: f32) -> Element {
     let (title, caption) = match moment {
         Some(m) => {
             let ago = app.t() - m.at;
-            (format!("At {}", clock(wall(app, m.at))), olo_kit::tr!("{} ago · click a graph for another moment", duration(ago)))
+            (olo_kit::tr!("At {}", clock(wall(app, m.at))), olo_kit::tr!("{} ago · click a graph for another moment", duration(ago)))
         }
         None => (olo_kit::words::tr("Busiest Now").to_owned(), olo_kit::words::tr("Click a graph to see what was busy then").to_owned()),
     };
@@ -502,8 +510,8 @@ fn busiest(app: &Activity, me: &Me, inner: f32) -> Element {
 /// A small list of processes (name and a figure) under a quiet head,
 /// each a way to it in Processes. Single-line rows are drawn as one,
 /// each `FACT_ROW` from the last as facts are.
-fn process_rows(me: &Me, head: &str, rows: Vec<Busy>, width: f32) -> Element {
-    let head = SharedString::from(head.to_owned());
+fn process_rows(me: &Me, key: &'static str, rows: Vec<Busy>, width: f32) -> Element {
+    let head = olo_kit::words::of(key);
     let n = rows.len();
     let button = |pid: i32| {
         let me = *me;
@@ -512,7 +520,7 @@ fn process_rows(me: &Me, head: &str, rows: Vec<Busy>, width: f32) -> Element {
                 g.paint_quad(olo_kit::fill(style::snap(g, b), style::card_ink(&theme::palette()).hover).corner_radii(px(3.0)));
             }
         })
-        .id(format!("busy-{head}-{pid}"))
+        .id(format!("busy-{key}-{pid}"))
         .paint_key(0)
         .on_mouse_down(MouseButton::Left, move |_, cx| me.update(cx, move |a, cx| a.run(&format!("select:{pid}"), cx)))
         .absolute()
@@ -583,7 +591,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // Everything.
     let keys = ["cpu", "cpu-user", "cpu-system", "cpu-iowait"];
     let items = legend_items(app, &p, &keys, &["Busy", "User", "System", "I/O wait"]);
-    let caption = if sys.cpu_model.is_empty() { format!("{} cores", sys.cores) } else { sys.cpu_model.clone() };
+    let caption = if sys.cpu_model.is_empty() { count(sys.cores as u64, "1 core", "{n} cores") } else { sys.cpu_model.clone() };
     out.push(
         Card::new("cpu", "CPU")
             .figure(value(app, "cpu"))
@@ -1191,17 +1199,41 @@ fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Eleme
 
 // ---- AI -------------------------------------------------------------
 
+// Counts and percentages on the AI page, including the model’s score
+// in the sidebar. Hindi groups the digits above a thousand in pairs.
+fn model_count(n: usize) -> String {
+    let separator = match olo_kit::words::current().code {
+        "de" | "it" | "nl" | "pt-BR" | "es" => '.',
+        "fr" => '\u{202f}',
+        "ru" => '\u{a0}',
+        "hi" => ',',
+        _ => return style::thousands(n),
+    };
+    let mut digits = n.to_string();
+    let step = if separator == ',' { 2 } else { 3 };
+    let mut at = digits.len().saturating_sub(3);
+    while at > 0 {
+        digits.insert(at, separator);
+        at = at.saturating_sub(step);
+    }
+    digits
+}
+
 /// "98.8%", "100%".
 fn percent(v: f64) -> String {
     let p = v * 100.0;
-    if !(0.05..99.95).contains(&p) { format!("{p:.0}%") } else { format!("{p:.1}%") }
+    let number = if (0.05..99.95).contains(&p) { style::decimal(p) } else { format!("{p:.0}") };
+    match olo_kit::words::current().code {
+        "de" | "es" | "fr" | "ru" => format!("{number}\u{a0}%"),
+        _ => format!("{number}%"),
+    }
 }
 
 fn us_text(us: u32) -> String {
     match us {
-        0 => "under 1 µs".into(),
+        0 => tr("under 1 µs").into(),
         1..1000 => format!("{us} µs"),
-        _ => format!("{:.1} ms", us as f64 / 1000.0),
+        _ => format!("{} ms", style::decimal(us as f64 / 1000.0)),
     }
 }
 
@@ -1211,6 +1243,12 @@ fn terminal_preferences() -> Button {
         let args = ["olo-preferences", "terminal", "--show", olo_complete::protocol::OPTION].map(std::ffi::OsString::from);
         let _ = olo_xdg::open::spawn_app(&args, "olo.preferences");
     })
+}
+
+// olo-complete gives the processor and, in parentheses, its instruction set.
+fn backend(name: &str) -> String {
+    let Some(kind) = name.strip_prefix("processor (").and_then(|s| s.strip_suffix(')')) else { return name.to_owned() };
+    olo_kit::tr!("{} ({})", tr("Processor"), if kind == "plain" { tr("without SIMD") } else { kind })
 }
 
 /// The models on this computer: brush's command suggestions, what they
@@ -1237,12 +1275,12 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     };
     let share = |n: u64| if s.offered > 0 { format!(" ({})", percent(n as f64 / s.offered as f64)) } else { String::new() };
     let rows: Vec<(String, String)> = vec![
-        ("Offered".into(), olo_kit::tr!("{} suggestions since it started", style::thousands(s.offered as usize))),
-        ("Taken".into(), olo_kit::tr!("{} whole{}, and {} a word at a time", style::thousands(s.accepted as usize), share(s.accepted), style::thousands(s.accepted_words as usize))),
-        ("Knows".into(), olo_kit::tr!("{} different commands, of {} run", style::thousands(s.known), style::thousands(s.seen as usize))),
-        (olo_kit::words::tr("Computes with").into(), format!("The {}", s.backend)),
+        (tr("Offered").into(), olo_kit::tr!("{} suggestions since it started", model_count(s.offered as usize))),
+        (tr("Taken").into(), olo_kit::tr!("{} whole{}, and {} a word at a time", model_count(s.accepted as usize), share(s.accepted), model_count(s.accepted_words as usize))),
+        (tr("Knows").into(), olo_kit::tr!("{} different commands, of {} run", model_count(s.known), model_count(s.seen as usize))),
+        (olo_kit::words::tr("Computes with").into(), backend(&s.backend)),
     ];
-    let figure = if s.offered > 0 { format!("{} taken", percent(s.accepted as f64 / s.offered as f64)) } else { olo_kit::words::tr("nothing yet").into() };
+    let figure = if s.offered > 0 { olo_kit::tr!("{} taken", percent(s.accepted as f64 / s.offered as f64)) } else { olo_kit::words::tr("nothing yet").into() };
     let mut out = vec![
         Card::new("ai-commands", "Command Suggestions")
             .figure(figure)
@@ -1256,12 +1294,12 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // most, then shows its own hint).
     let none = s.latency_count == 0;
     let rows: Vec<(String, String)> = if none {
-        vec![("Suggestions".into(), olo_kit::words::tr("None asked for yet: type in brush").into())]
+        vec![(tr("Suggestions").into(), olo_kit::words::tr("None asked for yet: type in brush").into())]
     } else {
         vec![
-            ("Typically".into(), us_text(s.latency_p50_us)),
+            (tr("Typically").into(), us_text(s.latency_p50_us)),
             (olo_kit::words::tr("95th percentile").into(), us_text(s.latency_p95_us)),
-            ("Slowest".into(), olo_kit::tr!("{} (of the last {})", us_text(s.latency_worst_us), style::thousands(s.latency_count))),
+            (tr("Slowest").into(), olo_kit::tr!("{} (of the last {})", us_text(s.latency_worst_us), model_count(s.latency_count))),
         ]
     };
     let slow = s.latency_p95_us > 8_000;
@@ -1271,36 +1309,38 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     if slow {
         card = card.figure_ink(c(p.failure));
     }
-    let graph = history_graph(app, "ai-latency", &[("ai.p50", "Typically", olo_theme::Hue::Green), ("ai.p95", "95th percentile", olo_theme::Hue::Orange)], ms_value, None, inner, cx);
+    let graph = history_graph(app, "ai-latency", &[("ai.p50", tr("Typically"), olo_theme::Hue::Green), ("ai.p95", tr("95th percentile"), olo_theme::Hue::Orange)], ms_value, None, inner, cx);
     out.push(card.child(facts(rows, inner)).children(graph).into_any_element());
     // How it learns.
     let mut rows: Vec<(String, String)> = vec![(
-        "Weights".into(),
+        tr("Weights").into(),
         match (s.tuned, s.fine_tunes) {
             (false, _) => olo_kit::words::tr("The hand-written ones: not fine-tuned yet").into(),
             (true, 0) => olo_kit::words::tr("Yours, as last learned").into(),
             (true, 1) => olo_kit::words::tr("Yours: fine-tuned once since it started").into(),
-            (true, n) => olo_kit::tr!("Yours: fine-tuned {} times since it started", style::thousands(n as usize)),
+            (true, n) => olo_kit::tr!("Yours: fine-tuned {} times since it started", model_count(n as usize)),
         },
     )];
     let mut figure = "—".to_owned();
     if let Some(t) = &s.last_tune {
-        let when = jiff::Timestamp::from_second(s.last_tune_at).ok().map(|w| w.to_zoned(jiff::tz::TimeZone::system()).strftime("%-d %B at %H:%M").to_string()).unwrap_or_default();
+        let when = jiff::Timestamp::from_second(s.last_tune_at).ok().map(|w| {
+            let t = w.to_zoned(jiff::tz::TimeZone::system());
+            let day = olo_kit::clock::written_date(t.year() as i32, t.month() as u8, t.day() as u8, false, false);
+            let at = olo_kit::clock::time(t.hour() as u32, t.minute() as u32, None, olo_kit::clock::twenty_four_hour());
+            olo_kit::tr!("{} at {}", day, at)
+        }).unwrap_or_default();
         let ms = t.micros as f64 / 1000.0;
-        rows.push(("Last".into(), olo_kit::tr!("{}: {} examples, {} steps, {} ms on the {}", when, style::thousands(t.examples), style::thousands(t.steps), format!("{:.1}", ms), t.backend)));
+        rows.push((tr("Last").into(), olo_kit::tr!("{}: {} examples, {} steps, {} ms on the {}", when, model_count(t.examples), model_count(t.steps), style::decimal(ms), backend(&t.backend))));
         // (What's in use: the new weights if kept, else those before.)
         let in_use = if t.kept { t.after.top1 } else { t.before.top1 } as f64;
         rows.push((olo_kit::words::tr("Right first").into(), olo_kit::tr!("{} of your newest commands, kept back to test it ({} hand-written)", percent(in_use), percent(t.baseline.top1 as f64))));
         rows.push((
-            "Kept".into(),
-            if t.kept { format!("Yes ({} before)", percent(t.before.top1 as f64)) } else { olo_kit::tr!("No: it did no better ({}), so the weights before stay", percent(t.after.top1 as f64)) },
+            tr("Kept").into(),
+            if t.kept { olo_kit::tr!("Yes ({} before)", percent(t.before.top1 as f64)) } else { olo_kit::tr!("No: it did no better ({}), so the weights before stay", percent(t.after.top1 as f64)) },
         ));
         figure = olo_kit::tr!("{} right first", percent(in_use));
     }
-    rows.push((
-        "Waiting".into(),
-        if s.pending > 0 { olo_kit::tr!("{} new examples, learned within a second", style::thousands(s.pending)) } else { olo_kit::words::tr("Nothing new to learn").into() },
-    ));
+    rows.push((tr("Waiting").into(), if s.pending > 0 { olo_kit::tr!("{} new examples, learned within a second", model_count(s.pending)) } else { olo_kit::words::tr("Nothing new to learn").into() }));
     out.push(Card::new("ai-learning", "Learning").figure(figure).caption_within("Fine-tuned on your newest commands a minute after you type them", inner).child(facts(rows, inner)).into_any_element());
     out
 }
@@ -1352,7 +1392,10 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         let palms = if t.model && t.trained == 0 {
             olo_kit::tr!("Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)", t.contacts)
         } else if t.model {
-            let when = jiff::Timestamp::from_second(t.trained as i64).ok().map(|w| w.to_zoned(jiff::tz::TimeZone::system()).strftime("%-d %B %Y").to_string()).unwrap_or_default();
+            let when = jiff::Timestamp::from_second(t.trained as i64).ok().map(|w| {
+                let t = w.to_zoned(jiff::tz::TimeZone::system());
+                olo_kit::clock::written_date(t.year() as i32, t.month() as u8, t.day() as u8, false, true)
+            }).unwrap_or_default();
             olo_kit::tr!("Your palm model, trained {} on {} touches", when, t.contacts)
         } else if t.filter {
             olo_kit::words::tr("By their size alone: the palm model is off (Preferences ▸ Touchpad & Mouse ▸ Touch)").into()
@@ -1541,6 +1584,30 @@ fn times(n: u64) -> String {
     if n == 1 { "1 time".into() } else { format!("{} times", grouped(n)) }
 }
 
+/// A failed reset may outlive the service and even the driver.
+fn warning(why: &str) -> String {
+    use olo_system::fans::CurveFault;
+    match CurveFault::parse(why) {
+        Some(CurveFault::Others) => olo_kit::words::tr("Another program set the fans’ curves").to_owned(),
+        fault => curve_fault(&fault.unwrap_or(CurveFault::Unknown)),
+    }
+}
+
+fn curve_fault(fault: &olo_system::fans::CurveFault) -> String {
+    use olo_system::fans::CurveFault;
+    let list = |fans: &[u8]| fans.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+    match fault {
+        CurveFault::Others => olo_kit::words::tr("another program set the fans’ curves").to_owned(),
+        CurveFault::Kernel => olo_kit::words::tr("this kernel can’t give the fans back to the firmware").to_owned(),
+        CurveFault::Failed(f) if f.len() == 1 => olo_kit::tr!("fan {} refused Olo’s curve", list(f)),
+        CurveFault::Failed(f) => olo_kit::tr!("fans {} refused Olo’s curve", list(f)),
+        CurveFault::NotBack(f) => olo_kit::tr!("Fan reset pending ({})", list(f)),
+        CurveFault::Deferred(f) => olo_kit::tr!("Fan reset paused to protect other curves ({})", list(f)),
+        CurveFault::Record => olo_kit::words::tr("Olo can’t verify the fan record").to_owned(),
+        CurveFault::Unknown => olo_kit::words::tr("Fan control unknown").to_owned(),
+    }
+}
+
 /// What the fan profile and the service's level say, for people: the
 /// card's caption, and the Profile and Level facts.
 fn fan_words(cool: &crate::sample::Cooling) -> (String, Option<&'static str>, Option<String>) {
@@ -1553,15 +1620,23 @@ fn fan_words(cool: &crate::sample::Cooling) -> (String, Option<&'static str>, Op
         _ => "Coolest: at the first sign of work, the loudest",
     };
     match (ours, cool.profile.as_str()) {
+        (_, _) if cool.level == olo_system::fans::STUCK => {
+            let still = if cool.amiss.is_empty() { warning(&cool.why) } else { olo_kit::tr!("{} · the fan service is stopped", warning(&cool.why)) };
+            (still, ours.map(fact).or(Some("Auto")), None)
+        }
         // Chosen and not what the fans are doing: said, with why.
         (Some(p), _) if !cool.amiss.is_empty() => (olo_kit::tr!("{} profile · not in force: {}", p.label(), cool.amiss), Some(fact(p)), Some(olo_kit::tr!("Not in force: {}", cool.amiss))),
         (Some(p), _) => {
             let (short, level) = match cool.level.as_str() {
+                "auto" if let Some(fault) = olo_system::fans::CurveFault::parse(&cool.why) => {
+                    (olo_kit::tr!("left to the firmware: {}", curve_fault(&fault)), olo_kit::words::tr("Left to the firmware for now").to_owned())
+                }
                 "" | "auto" => (olo_kit::words::tr("left to the firmware for now").to_owned(), olo_kit::words::tr("Left to the firmware for now").to_owned()),
+                "curve" => (olo_kit::words::tr("on Olo’s fan curve").to_owned(), olo_kit::words::tr("Olo’s fan curve").to_owned()),
                 "full-speed" => (olo_kit::words::tr("full speed").to_owned(), olo_kit::words::tr("Full speed").to_owned()),
                 n => (olo_kit::tr!("level {} of 7", n), format!("{n} of 7")),
             };
-            (format!("{} profile · {short}", p.label()), Some(fact(p)), Some(level))
+            (olo_kit::tr!("{} profile · {}", p.label(), short), Some(fact(p)), Some(level))
         }
         (None, "") => (String::new(), None, None),
         (None, _) => (olo_kit::words::tr("Auto profile · the firmware's own curve").to_owned(), Some("Auto: the firmware's own curve"), None),
@@ -1578,7 +1653,8 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     let p = theme::palette();
     let fans: Vec<usize> = app.sources.iter().enumerate().filter(|(_, s)| s.group == Group::Sensors && s.unit == Unit::Rpm).map(|(i, _)| i).collect();
     if fans.is_empty() {
-        return None;
+        let cool = &app.system.cooling;
+        return (cool.level == olo_system::fans::STUCK).then(|| Card::new("fans", "Fans").caption_within(fan_words(cool).0, inner).into_any_element());
     }
     // (One that has never turned isn't a fan to watch, beside ones
     // that do: ACPI's `fan1` on a ThinkPad, whose own two say.)
@@ -1632,8 +1708,14 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     if let Some(level) = level {
         rows.push(("Level".into(), level));
     }
-    if olo_system::fans::Profile::parse(&cool.profile).is_some_and(|p| p.ours()) && !cool.why.is_empty() {
-        rows.push(("Because".into(), cool.why.clone()));
+    if cool.level != olo_system::fans::STUCK && olo_system::fans::Profile::parse(&cool.profile).is_some_and(|p| p.ours()) && !cool.why.is_empty() {
+        // (An ASUS laptop's: why its curve isn't in force, said in words;
+        // the curve's own points are the service's log's.)
+        match (cool.level.as_str(), olo_system::fans::CurveFault::parse(&cool.why)) {
+            ("curve", _) => {}
+            (_, Some(fault)) => rows.push(("Because".into(), curve_fault(&fault))),
+            _ => rows.push(("Because".into(), cool.why.clone())),
+        }
     }
     if let Some(n) = cool.throttled {
         let long = cool.throttled_ms.filter(|ms| *ms >= 1000).map(|ms| format!(", {}", olo_kit::tr!("{} in all", duration(ms as f64 / 1000.0)))).unwrap_or_default();
@@ -1666,19 +1748,22 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
     let sys = &app.system;
     let mem = sys.memory.iter().find(|(k, _)| k == "MemTotal").map_or(0, |(_, v)| *v);
     let access = match app.access {
-        Access::Full => "Full: every process, every setting",
-        Access::Asking => "Asking for the password…",
-        Access::Mine => "This account's processes",
+        Access::Full => tr("Full: every process, every setting"),
+        Access::Asking => tr("Asking for the password…"),
+        Access::Mine => tr("This account's processes"),
     };
     let rows: Vec<(String, String)> = vec![
-        ("Model".into(), sys.model.clone()),
-        ("Name".into(), sys.host.clone()),
-        ("Kernel".into(), sys.kernel.clone()),
+        (tr("Model").into(), sys.model.clone()),
+        (tr("Name").into(), sys.host.clone()),
+        (tr("Kernel").into(), sys.kernel.clone()),
         (olo_kit::words::tr("Up for").into(), duration(sys.uptime)),
-        ("Processor".into(), if sys.cpu_model.is_empty() { format!("{} cores", sys.cores) } else { sys.cpu_model.clone() }),
-        ("Memory".into(), format_size(mem)),
-        (olo_kit::words::tr("Open files").into(), if sys.open_files.1 >= 1 << 62 { olo_kit::tr!("{}, no limit", sys.open_files.0) } else { format!("{} of {}", sys.open_files.0, sys.open_files.1) }),
-        ("Access".into(), access.to_owned()),
+        (tr("Processor").into(), if sys.cpu_model.is_empty() { count(sys.cores as u64, "1 core", "{n} cores") } else { sys.cpu_model.clone() }),
+        (tr("Memory").into(), format_size(mem)),
+        (
+            olo_kit::words::tr("Open files").into(),
+            if sys.open_files.1 >= 1 << 62 { olo_kit::tr!("{}, no limit", sys.open_files.0) } else { olo_kit::tr!("{} of {}", sys.open_files.0, sys.open_files.1) },
+        ),
+        (tr("Access").into(), access.to_owned()),
     ];
     let mut card = Card::new("this-computer", "This Computer").child(facts_two(rows, inner));
     if app.access == Access::Mine && crate::helper::way() != crate::helper::Way::Off {
@@ -1693,20 +1778,25 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
         .iter()
         .map(|pr| {
             let name = match pr.resource.as_str() {
-                "cpu" => "CPU",
-                "memory" => "Memory",
-                "io" => "I/O",
-                "irq" => "Interrupts",
+                "cpu" => tr("CPU"),
+                "memory" => tr("Memory"),
+                "io" => tr("I/O"),
+                "irq" => tr("Interrupts"),
                 other => other,
             };
-            let full = pr.full.map(|f| format!(" · all: {:.1}%, {:.1}%, {:.1}%", f[0], f[1], f[2])).unwrap_or_default();
-            (name.to_owned(), format!("some: {:.1}%, {:.1}%, {:.1}%{full}", pr.some[0], pr.some[1], pr.some[2]))
+            let values = |a: [f64; 3]| format!("{:.1}%, {:.1}%, {:.1}%", a[0], a[1], a[2]);
+            let mut times = olo_kit::tr!("some: {}", values(pr.some));
+            if let Some(full) = pr.full {
+                times.push_str(" · ");
+                times.push_str(&olo_kit::tr!("all: {}", values(full)));
+            }
+            (name.to_owned(), times)
         })
         .collect();
     let keys = ["psi-cpu", "psi-memory", "psi-io"];
-    let items = legend_items(app, &p, &keys, &["CPU", "Memory", "I/O"]);
+    let items = legend_items(app, &p, &keys, &[tr("CPU"), tr("Memory"), tr("I/O")]);
     out.push(
-        Card::new("pressure", "Pressure")
+        Card::new("pressure", tr_keyed("Resource Pressure", "Pressure").to_owned())
             .caption_within("Time tasks waited for each, over 10 s, 1 min and 5 min", inner)
             .child(facts(rows, inner))
             .child(div().h(px(m::SPACING)))
@@ -1719,8 +1809,7 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
     // Tuning: the kernel's knobs.
     let list_h = (sys.tunables.len() as f32 * m::LIST_ROW + HEADER_HEIGHT + 6.0).min(360.0);
     let caption = if app.access == Access::Full { "Double-click one to change it" } else { "Double-click one to change it (with full access)" };
-    let cells: Rc<Vec<[String; 3]>> =
-        Rc::new(sys.tunables.iter().map(|(k, v)| [k.clone(), v.clone(), crate::sample::TUNABLES.iter().find(|(n, _)| n == k).map_or("", |(_, d)| *d).to_owned()]).collect());
+    let cells: Rc<Vec<[String; 3]>> = Rc::new(sys.tunables.iter().map(|(k, v)| [k.clone(), v.clone(), crate::sample::tunable_description(k).to_owned()]).collect());
     let columns = vec![Column::new("Setting", 230.0), Column::new("Value", 100.0), Column::new("What it does", 320.0)];
     let (list_cells, open_cells, menu_cells) = (cells.clone(), cells.clone(), cells.clone());
     let (opened, menued) = (*me, *me);
@@ -1989,6 +2078,25 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_clock_activity_keeps_seconds_at_noon() {
+        crate::test_language::in_language("ja", || {
+            let moment = 12.0 * 3600.0 + 9.0;
+            olo_kit::clock::set_twenty_four_hour(true);
+            assert_eq!(clock(moment), "12:00:09");
+            olo_kit::clock::set_twenty_four_hour(false);
+            assert_eq!(clock(moment), "午後12:00:09");
+        });
+    }
+
+    #[test]
+    fn durations_use_the_language_of_the_window() {
+        crate::test_language::in_language("ja", || {
+            assert_eq!(olo_kit::tr!("{} ago", duration(0.0)), "0秒前");
+            assert_eq!(duration(90_000.0), "1日 1時間");
+        });
+    }
 
     #[test]
     fn durations() {

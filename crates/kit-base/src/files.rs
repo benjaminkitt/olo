@@ -150,6 +150,20 @@ pub fn in_handing_order(paths: &mut [std::path::PathBuf]) {
     }
 }
 
+/// Make one comparator for a list in the chosen language. A stable sort
+/// preserves the order of equal names, including “2” and “02”.
+#[cfg(feature = "collation")]
+pub fn name_comparison(language: &str) -> impl Fn(&str, &str) -> std::cmp::Ordering {
+    use icu_collator::{Collator, CollatorPreferences, preferences::CollationNumericOrdering};
+    let mut prefs = language.parse::<icu_locale_core::Locale>().map(CollatorPreferences::from).unwrap_or_default();
+    prefs.numeric_ordering = Some(CollationNumericOrdering::True);
+    let collator = Collator::try_new(prefs, Default::default()).ok();
+    move |a, b| match &collator {
+        Some(c) => c.compare(a, b),
+        None => natural_cmp(a, b),
+    }
+}
+
 /// Names in the order people expect: ignoring case, and runs of digits
 /// by their value ("file-2" before "file-10", "cpuhp/9" before
 /// "cpuhp/10"), as Finder and modern file managers sort. Equal names
@@ -255,23 +269,33 @@ pub fn format_size(n: u64) -> String {
     if v >= 100.0 { format!("{v:.0} {}", UNITS[u]) } else { format!("{v:.1} {}", UNITS[u]) }
 }
 
+/// Include this in a cached row that shows a file date. The clock
+/// preference changes the text, the passage of time does not.
+pub fn time_format() -> (&'static str, bool) {
+    (crate::words::current().code, crate::clock::twenty_four_hour())
+}
+
 pub fn format_time(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return String::new() };
-    let secs = t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    // SAFETY: localtime_r fills the zeroed tm we own.
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let t = secs as libc::time_t;
-        libc::localtime_r(&t, &mut tm);
-        tm
-    };
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let h = tm.tm_hour % 12;
-    format!("{} {}, {}, {}:{:02} {}", MONTHS[tm.tm_mon as usize % 12], tm.tm_mday, tm.tm_year + 1900, if h == 0 { 12 } else { h }, tm.tm_min, if tm.tm_hour < 12 { "AM" } else { "PM" })
+    let secs = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    crate::clock::full(secs, crate::clock::twenty_four_hour())
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "collation")]
+    #[test]
+    fn name_comparison_follows_the_language_and_keeps_numeric_ties_in_place() {
+        let sorted = |language, mut names: [&'static str; 4]| {
+            let compare = super::name_comparison(language);
+            names.sort_by(|a, b| compare(a, b));
+            names
+        };
+        let letters = ["Ö", "Z", "Ä", "Å"];
+        assert_eq!([sorted("de", letters), sorted("sv", letters), sorted("ja", ["い", "ア", "う", "え"])], [["Å", "Ä", "Ö", "Z"], ["Z", "Å", "Ä", "Ö"], ["ア", "い", "う", "え"]]);
+        assert_eq!(sorted("de", ["A10", "A2", "A02", "A1"]), ["A1", "A2", "A02", "A10"]);
+    }
+
     #[test]
     fn progress_and_expected_sizes() {
         assert_eq!(super::format_progress(3 * 1024 * 1024 + 100_000, 10 * 1024 * 1024), "3.1 of 10 MB");

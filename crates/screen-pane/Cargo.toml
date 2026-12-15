@@ -28,3 +28,4 @@ fontdb = "0.23"
 
 [dev-dependencies]
 olo-preview.workspace = true
+tempfile = "3"

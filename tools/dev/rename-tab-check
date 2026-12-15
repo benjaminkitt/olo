@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""Check Rename Tab and Terminal's upgrade handoff in a private test desktop.
+
+Build app_server, olo-bus and olo-terminal in dev first. Set TMPDIR to a
+short private folder. The test changes only its own copies of the programs.
+"""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import tty
+
+GUARD = 75
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def fixture(path):
+    """The shell's program. Wait for Terminal to read each title before replying."""
+    tty.setraw(0)
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.connect(path)
+        for line in channel.makefile("rb"):
+            # Ask for the cursor position after the title, in the same PTY write.
+            os.write(1, b"\033]2;" + line.rstrip() + b"\007\033[6n")
+            answer = b""
+            while not answer.endswith(b"R"):
+                part = os.read(0, 128)
+                if not part:
+                    raise EOFError("Terminal closed the PTY")
+                answer += part
+            channel.sendall(line)
+
+
+def ask(path, request):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(GUARD)
+        s.connect(str(path))
+        s.sendall((json.dumps(request) + "\n").encode())
+        return json.loads(s.makefile().readline())
+
+
+def check(base, listener):
+    home = base / "h"
+    home.mkdir(mode=0o700)
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+    for name in ("olo-terminal", "olo-termd"):
+        shutil.copy2(target / "debug" / name, base / name)
+    exe = base / "olo-terminal"
+    env = dict(TSESSION_DIR=str(base), HOME=str(home), TMPDIR=str(base), LANG="C.UTF-8",
+               XDG_RUNTIME_DIR=str(base / "run"), XDG_DATA_HOME=str(home / "data"),
+               XDG_CONFIG_HOME=str(home / "config"), XDG_STATE_HOME=str(home / "state"),
+               XDG_CACHE_HOME=str(home / "cache"), DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={base}/no-system",
+               OLO_REX_AGENTS_DIR=str(base / "agents"), OLO_REX_MANAGE_SOCK=str(base / "rex.sock"),
+               OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", OLO_DATA=str(ROOT / "data"),
+               PATH="/usr/bin:/bin", CARGO_TARGET_DIR=str(target), TSESSION_TREE_ONLY="1")
+
+    def ts(command, *args):
+        return subprocess.check_output(["/usr/bin/python3", "-I", ROOT / "tools/dev/tsession",
+                                        command, "t", *map(str, args)], env=env, text=True, timeout=GUARD)
+
+    def until(what, condition):
+        # Subscribe before the first snapshot so a title change cannot
+        # slip between checking the windows and waiting for a change.
+        # A window can finish settling on a paint with no title change.
+        end = time.monotonic() + GUARD
+        with socket.socket(socket.AF_UNIX) as events:
+            events.settimeout(GUARD)
+            events.connect(server)
+            events.sendall(b'{"type":"subscribe_to","events":["windows","painted"]}\n')
+            with events.makefile() as replies:
+                if json.loads(replies.readline())["type"] != "ok":
+                    raise RuntimeError("Could not subscribe to window changes")
+                while True:
+                    value = condition()
+                    if value:
+                        return value
+                    remaining = end - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    events.settimeout(remaining)
+                    try:
+                        if not replies.readline():
+                            raise EOFError("The desktop closed the subscription")
+                    except TimeoutError:
+                        break
+        raise TimeoutError(f"Hit the hang guard waiting for {what}")
+
+    def window(title, *, settled=True):
+        return next((w for w in ask(server, {"type": "list_windows"})["windows"]
+                     if w.get("pid") == pid and w["title"] == title and (not settled or not w.get("settling"))), None)
+
+    def rename():
+        item = next(e for e in ask(menu, {"menus": True})["entries"]
+                    if e["label"] == "Rename Tab…" and e["path"][:1] == ["Tabs"])
+        if not ask(menu, {"invoke": item["command"]})["ok"]:
+            raise RuntimeError("Terminal refused Rename Tab")
+        until("the rename field", lambda: (window("Rename Tab") or {}).get("focused"))
+
+    def submit():
+        ts("key", 28)
+        until("the dialog closing", lambda: not window("Rename Tab", settled=False))
+
+    def title(text):
+        channel.sendall(text.encode() + b"\n")
+        if replies.readline() != text + "\n":
+            raise RuntimeError("The program did not confirm its title")
+
+    listener.bind(str(base / "titles"))
+    listener.settimeout(GUARD)
+    listener.listen(1)
+    ts("start", "1280x800", "--scale", 1, "--home", home, "--owner", os.getpid())
+    try:
+        server = json.loads((base / "desks/t/env.json").read_text())["OLO_SOCKET"]
+        started = ts("run", "OLO_SESSION=1", exe, "-w", home, "-e", "/usr/bin/python3", "-I",
+                     Path(__file__).resolve(), "--fixture", base / "titles")
+        pid = int(started.split()[-1])
+        menu = base / "run" / f"olo-menus-{pid}.sock"
+        with ExitStack() as stack:
+            process = os.pidfd_open(pid)
+            stack.callback(os.close, process)
+            channel = stack.enter_context(listener.accept()[0])
+            channel.settimeout(GUARD)
+            replies = channel.makefile()
+            title("build")
+            until("the initial title", lambda: window("build"))
+            rename()
+            title("test")
+            until("the program title changing behind the dialog", lambda: window("test"))
+            submit()
+            title("package")
+            until("the unchanged name following the program", lambda: window("package"))
+            rename()
+            ts("type", "api server")
+            submit()
+            before = until("the chosen name", lambda: window("api server"))["id"]
+            title("deploy")
+            if not window("api server"):
+                raise RuntimeError("The program replaced the chosen name")
+            if not exe.samefile(f"/proc/{pid}/exe"):
+                raise RuntimeError("The launched process is not our Terminal")
+            exe.touch()
+            signal.pidfd_send_signal(process, signal.SIGURG)
+            until("the restored tab", lambda: (w := window("api server")) and w["id"] != before)
+            title("publish")
+            rename()
+            ts("key", 14)
+            submit()
+            until("the program title after clearing", lambda: window("publish"))
+            print("Rename Tab followed the program, kept a custom name across upgrade and cleared it.")
+    finally:
+        ts("stop")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--fixture":
+        fixture(sys.argv[2])
+    else:
+        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="r") as folder, socket.socket(socket.AF_UNIX) as listener:
+            check(Path(folder), listener)

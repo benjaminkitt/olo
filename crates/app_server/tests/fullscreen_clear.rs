@@ -78,7 +78,7 @@ impl TestServer {
         Self::start_in(size, false)
     }
 
-    fn start_in(size: &str, agent_screen: bool) -> Self {
+    fn launch(size: &str, agent_screen: bool, prepare: impl FnOnce(&mut Command, &Path)) -> ServerGuard {
         static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
         let scratch = std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/tmp"));
         let mut dir = None;
@@ -122,9 +122,15 @@ impl TestServer {
         if agent_screen {
             cmd.env("OLO_SCREEN", "samples");
         }
+        prepare(&mut cmd, &runtime);
         let child = cmd.spawn().expect("spawn headless olo-app-server");
-        let mut guard = ServerGuard { child, dir };
+        ServerGuard { child, dir }
+    }
 
+    fn start_in(size: &str, agent_screen: bool) -> Self {
+        let mut guard = Self::launch(size, agent_screen, |_, _| {});
+        let runtime = guard.dir.join("r");
+        let stderr_path = guard.dir.join("stderr.log");
         let deadline = Instant::now() + HANG_GUARD;
         let (wayland_socket, ipc_socket) = loop {
             if let Ok(Some(status)) = guard.child.try_wait() {
@@ -208,9 +214,9 @@ impl TestServer {
         }
     }
 
-    fn screenshot_pixel(&self, tag: &str, x: u32, y: u32) -> [u8; 3] {
+    fn screenshot_pixel(&self, tag: &str, x: u32, y: u32, as_shown: bool) -> [u8; 3] {
         let path = self.guard.dir.join(format!("shot-{tag}.png"));
-        match self.request(&Request::Screenshot { path: path.to_string_lossy().into_owned(), output: None, window: None, border: true, pointer: false, format: ImageFormat::Png, as_shown: true }) {
+        match self.request(&Request::Screenshot { path: path.to_string_lossy().into_owned(), output: None, window: None, border: true, pointer: false, format: ImageFormat::Png, as_shown }) {
             Reply::Ok => {}
             other => panic!("screenshot({tag}) failed: {other:?}"),
         }
@@ -446,7 +452,7 @@ fn wait_for(server: &TestServer, conn: &Connection, app: &mut ClientState, queue
 fn assert_background_not_fullscreen_black(server: &TestServer, tag: &str) {
     let deadline = Instant::now() + HANG_GUARD;
     loop {
-        let px = server.screenshot_pixel(tag, 1270, 790);
+        let px = server.screenshot_pixel(tag, 1270, 790, true);
         if px != [0, 0, 0] {
             return;
         }
@@ -460,7 +466,7 @@ fn assert_background_not_fullscreen_black(server: &TestServer, tag: &str) {
 fn assert_background_is_fullscreen_black(server: &TestServer, tag: &str) {
     let deadline = Instant::now() + HANG_GUARD;
     loop {
-        let px = server.screenshot_pixel(tag, 1270, 790);
+        let px = server.screenshot_pixel(tag, 1270, 790, true);
         if px == [0, 0, 0] {
             return;
         }
@@ -745,4 +751,95 @@ fn bound_output_takeover_destroy_and_single_display_unplug_replug() {
     server.ping();
 
     win_a.destroy(&conn, &mut app, &mut queue);
+}
+
+// On a second reload the session can ask app_server to stop while it is
+// still reading the previous layout. Keep that read open until the signal
+// has been sent. No client has had a chance to reclaim its window yet.
+#[test]
+fn a_stop_during_startup_saves_the_returning_windows() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let file = "olo-layout-reload.json";
+        let mut guard = TestServer::launch("1280x800", false, |cmd, runtime| {
+            cmd.env("WAYLAND_DISPLAY", "reload");
+            mkfifoat(CWD, runtime.join(file), Mode::RUSR | Mode::WUSR).unwrap();
+        });
+        let layout = guard.dir.join("r").join(file);
+        let deadline = Instant::now() + HANG_GUARD;
+        let mut writer = loop {
+            match OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&layout) {
+                Ok(writer) => break writer,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) => (),
+                Err(e) => panic!("opening the layout pipe: {e}"),
+            }
+            assert_eq!(guard.child.try_wait().unwrap(), None, "app_server quit before reading the layout");
+            assert!(Instant::now() < deadline, "app_server never opened its layout");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let places = serde_json::json!([{"app_id":"olo.tracker","title":"Home","x":200,"y":100,"workspace":2,"minimized":false,"focused":true,"at":at}]);
+        writer.write_all(places.to_string().as_bytes()).unwrap();
+        // SAFETY: our child cannot have its PID reused until we reap it.
+        assert_eq!(unsafe { libc::kill(guard.child.id() as i32, signal) }, 0);
+        drop(writer);
+        loop {
+            if let Some(status) = guard.child.try_wait().unwrap() {
+                assert!(status.success(), "signal {signal} during reload: {status}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "app_server ignored signal {signal}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(layout.is_file(), "app_server did not replace the layout pipe");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(layout).unwrap()).unwrap();
+        assert_eq!(saved[0]["title"], "Home");
+        assert_eq!(saved[0]["workspace"], 2);
+    }
+}
+
+/// The worker finishes the first display's picture while it is away.
+/// Once the second display shows its own copy, both loads have finished.
+#[test]
+fn wallpaper_finishes_while_its_display_is_unplugged() {
+    use rustix::fs::{CWD, FileType, Mode, OFlags, mknodat, open};
+
+    // One strip per display, so the first frame can show the whole picture.
+    let server = TestServer::start("1280x800,1280x800");
+    server.plug_display("HEADLESS-2", false);
+    let picture = server.guard.dir.join("picture.png");
+    let ready = server.guard.dir.join("ready.png");
+    let color = [213, 33, 97];
+    image::RgbImage::from_pixel(8, 8, image::Rgb(color)).save(&ready).unwrap();
+    // Hold the first read at the file boundary until the display leaves.
+    mknodat(CWD, &picture, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.wallpaper = Some(picture.to_string_lossy().into_owned());
+    assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+    let deadline = Instant::now() + HANG_GUARD;
+    let mut writer = loop {
+        match open(&picture, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()) {
+            Ok(fd) => break File::from(fd),
+            Err(rustix::io::Errno::NXIO) => {
+                assert!(Instant::now() < deadline, "hang waiting for the wallpaper reader");
+                std::thread::yield_now();
+            }
+            Err(e) => panic!("open wallpaper pipe: {e}"),
+        }
+    };
+    server.plug_display("HEADLESS-1", false);
+    std::fs::rename(&ready, &picture).unwrap();
+    writer.write_all(&std::fs::read(&picture).unwrap()).unwrap();
+    drop(writer);
+
+    server.plug_display("HEADLESS-2", true);
+    while server.screenshot_pixel("second", 640, 400, false) != color {
+        assert!(Instant::now() < deadline, "hang waiting for the second display's wallpaper");
+    }
+    server.plug_display("HEADLESS-2", false);
+    server.plug_display("HEADLESS-1", true);
+    // Render on request. The last scanout buffer may predate the unplug.
+    assert_eq!(server.screenshot_pixel("returned", 640, 400, false), color);
 }

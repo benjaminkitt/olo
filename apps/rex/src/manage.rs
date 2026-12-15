@@ -631,9 +631,8 @@ mod tests {
     #[test]
     fn a_pane_is_told_how_the_hosts_stand_and_what_it_asks_is_done() {
         let _account = crate::account::tests::turn();
-        let dir = PathBuf::from(format!("/var/tmp/olo-manage-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/manage.sock.4294967295".len());
+        let dir = scratch.path().to_owned();
         let sock = dir.join("manage.sock");
         let hub = RexHub::test_offline(|_| {});
         {
@@ -956,6 +955,5 @@ mod tests {
         assert_eq!(hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts["far"].conn_state, HostConnState::Disconnected);
 
         drop(client);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

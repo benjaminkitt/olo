@@ -262,7 +262,8 @@ mod tests {
         };
 
         const HANG_GUARD: Duration = Duration::from_secs(60);
-        let path = std::env::temp_dir().join(format!("olo-fill-chunks-{}.sock", std::process::id()));
+        let dir = crate::test_dir::with_limit("olo-fill-", 107 - "/chunks.sock".len());
+        let path = dir.path().join("chunks.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let screen =
             Screen { name: "qa".into(), wayland_display: "wayland-qa".into(), olo_socket: path.clone(), pid: 1, width: 800, height: 600, scale: 1.0, sound: false, started: 0, bus: None, a11y: None };
@@ -288,7 +289,6 @@ mod tests {
         let report = type_input(&screen, "test-pin", "ΩЖA".as_bytes());
         let chunks = received.recv_timeout(HANG_GUARD).expect("fixture answered each expected socket request");
         fake.join().unwrap();
-        std::fs::remove_file(path).unwrap();
         assert_eq!(report, Report { confirmed: 1, reason: Some(Refusal::FocusChanged), focused_name: None });
         assert_eq!(chunks, ['Ω', 'Ж']);
     }

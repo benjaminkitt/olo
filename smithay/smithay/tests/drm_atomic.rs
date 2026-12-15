@@ -72,6 +72,25 @@ fn atomic_modeset_can_flip_and_clear() {
             .any(|event| matches!(event, Event::PageFlip(flip) if flip.crtc == crtc))
     );
 
+    // Read back the kernel state. VKMS also accepts a redundant reset, so
+    // the request test checks which idle controllers Smithay leaves out.
+    let state = |device: &DrmDevice| {
+        let props = device.get_properties(crtc).unwrap();
+        let names = props.as_hashmap(device).unwrap();
+        let value = |name: &str| {
+            let handle = names[name].handle();
+            *props.iter().find(|&(id, _)| *id == handle).unwrap().1
+        };
+        (value("ACTIVE"), value("MODE_ID"))
+    };
+    assert!(matches!(state(&device), (1, 1..)));
+    device.reset_state().expect("reset after the page flip");
+    assert_eq!(state(&device), (0, 0));
+    surface
+        .commit([frame(first_fb)], false)
+        .expect("modeset after reset");
+    assert!(matches!(state(&device), (1, 1..)));
+
     surface.clear().expect("disable scanout");
     surface
         .clear_plane(surface.plane())

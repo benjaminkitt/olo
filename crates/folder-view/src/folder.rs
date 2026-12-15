@@ -338,6 +338,9 @@ pub enum FolderMsg {
     /// Goes to a folder in this window (a link opened here found one:
     /// `fs::open_files`).
     GoTo(PathBuf),
+    /// Empty Trash asked here, as its File menu asks it, for another
+    /// program (`olo-tracker --empty-trash`).
+    AskEmptyTrash,
     /// Something it shows that isn't its own changed (Undo's name, the
     /// places, a backup's marks, a thumbnail): shown again.
     Refresh,
@@ -1200,7 +1203,7 @@ impl FolderWin {
         let selected = self.selected_entries();
 
         // Group 1: Open family (Opus, 2026-11-25: keep all Open… items together).
-        let mut menu = Menu::new("").item("Open", "open").key("o");
+        let mut menu = crate::launchers::action_items(Menu::new("").item("Open", "open").key("o"), &selected);
         if selected.iter().any(|e| e.is_dir) {
             menu = menu.item("Open in New Window", "open-new-window");
         }
@@ -1643,7 +1646,7 @@ impl FolderWin {
             None => match k.key_char.as_deref().filter(|c| !c.chars().any(char::is_control)) {
                 Some(typed) => {
                     let entries = &self.entries;
-                    (self.typing.typed(typed, n, self.list.cursor(), |i| entries[i].name.as_str()), false)
+                    (self.typing.typed(typed, n, self.list.cursor(), |i| entries[i].label()), false)
                 }
                 None => (None, false),
             },
@@ -1729,7 +1732,7 @@ impl FolderWin {
             // (A picture's icon is the picture, a video's a frame of it:
             // the big icons; the small ones are their kinds'.)
             let small = if look == Look::Icons { items::small(g, e) } else { None };
-            items::paint_item(g, &l, items::icon_of(e), small.as_ref(), selected || drop_on == Some(i), false, !editing, e.broken, &p);
+            items::paint_item(g, &l, items::icon_of(e), small.as_ref(), selected || drop_on == Some(i), false, !editing, e.faded(), &p);
             if let Some(done) = e.progress() {
                 items::paint_progress(g, l.icon, done, &p);
             }
@@ -1838,11 +1841,11 @@ impl FolderWin {
                 let icon = self.icon_layout(i).map(|l| l.icon).unwrap_or_default();
                 let d = items::Drag {
                     paths: self.selected_paths(),
-                    icon: items::icon_of(entry),
+                    icon: items::icon_of(entry).to_owned(),
                     size: f32::from(icon.size.width).max(items::MINI),
                     hotspot: point((at.x - icon.left()).clamp(px(0.0), icon.size.width), (at.y - icon.top()).clamp(px(0.0), icon.size.height)),
                     ask,
-                    name: entry.name.clone(),
+                    name: entry.label().to_owned(),
                 };
                 items::start(cx, self.id, d, || FolderMsg::DragOver);
                 cx.invalidate();
@@ -2076,7 +2079,7 @@ impl FolderWin {
         let cols = list_columns();
         // Names for typing to select, made again only when the items change.
         if self.names.0 != self.stamp {
-            self.names = (self.stamp, self.entries.iter().map(|e| SharedString::from(e.name.clone())).collect());
+            self.names = (self.stamp, self.entries.iter().map(|e| SharedString::from(e.label().to_owned())).collect());
         }
         let names = self.names.1.clone();
         if self.editing.as_ref().is_some_and(|r| !self.entries.iter().any(|e| e.path == r.path)) {
@@ -2103,13 +2106,13 @@ impl FolderWin {
             match cell.column {
                 0 => name_cell(cell, g, e, !editing),
                 1 => cell.text(g, e.size_text_within(f32::from(cell.bounds.size.width) - 2.0 * m::CELL_INSET)),
-                2 => cell.text(g, e.shown().modified.clone()),
+                2 => cell.text(g, e.modified_text()),
                 _ => cell.text(g, e.shown().kind.clone()),
             }
         })
         // (A row is drawn again only when what it shows changes: a step
         // of the selection draws two rows, not every one showing.)
-        .row_key(|f: &FolderWin, row| f.entries.get(row).map_or(0, |e| style::key((row_key(e), f.editing.as_ref().is_some_and(|r| r.path == e.path)))))
+        .row_key(|f: &FolderWin, row| f.entries.get(row).map_or(0, |e| style::key((dated_row_key(e), f.editing.as_ref().is_some_and(|r| r.path == e.path)))))
         .type_select(move |_, i| names.get(i).cloned().unwrap_or_default())
         .on_select(cx.listener(|f: &mut FolderWin, _: &(), cx| {
             let s = f.list_model.state().clone();
@@ -2150,7 +2153,7 @@ impl FolderWin {
             list.on_drag(cx.listener(|f: &mut FolderWin, row: &usize, cx| {
                 let paths: Vec<PathBuf> = f.list_model.state().selected.iter().filter_map(|&i| f.entries.get(i)).map(|e| e.path.clone()).collect();
                 let Some(e) = f.entries.get(*row).cloned() else { return };
-                let d = items::Drag { paths, icon: items::icon_of(&e), size: items::MINI, hotspot: point(px(items::MINI / 2.0), px(items::MINI / 2.0)), ask: false, name: e.name.clone() };
+                let d = items::Drag { paths, icon: items::icon_of(&e).to_owned(), size: items::MINI, hotspot: point(px(items::MINI / 2.0), px(items::MINI / 2.0)), ask: false, name: e.label().to_owned() };
                 items::start(cx, f.id, d, || FolderMsg::DragOver);
             }))
         } else {
@@ -2983,6 +2986,13 @@ impl FolderWin {
         if (cmd.starts_with("compress") || cmd.starts_with("extract")) && crate::archives::command(cmd, selected.clone(), dir.clone(), self.id) {
             return;
         }
+        // One of a launcher's actions (a web app's page), from its menu.
+        if let Some(action) = cmd.strip_prefix(crate::launchers::ACTION) {
+            if let [one] = entries.as_slice() {
+                crate::launchers::run_action(&one.path, action);
+            }
+            return;
+        }
         match cmd {
             "quick-look" => ask(FolderAsk::QuickLook(self.id)),
             // (One folder: there, in this window. Several: a window each, as
@@ -3374,7 +3384,7 @@ pub fn name_cell(cell: &mut Cell, g: &mut Painter, e: &Entry, text: bool) {
     let icon = Bounds { origin: point(b.left() + px(m::CELL_INSET), b.center().y - px(items::MINI / 2.0)), size: size(px(items::MINI), px(items::MINI)) };
     let name = items::icon_of(e);
     olo_kit::dnd::prepare_picture(name, items::MINI, g.scale_factor());
-    if e.broken {
+    if e.faded() {
         olo_kit::icons::paint_faded(g, icon, name, 0.5);
         items::paint_broken(g, icon);
     } else {
@@ -3400,6 +3410,11 @@ pub fn name_cell(cell: &mut Cell, g: &mut Painter, e: &Entry, text: bool) {
 /// columns.
 pub fn row_key(e: &Entry) -> u64 {
     style::key((e.look(), items::icon_of(e), crate::backups::backed_up(&e.path)))
+}
+
+/// For rows and previews with a Modified field.
+pub fn dated_row_key(e: &Entry) -> u64 {
+    style::key((row_key(e), olo_kit_base::files::time_format()))
 }
 
 /// Delete and F2 trash and rename in a view as well as the menus' keys,
@@ -3515,6 +3530,7 @@ impl View for FolderWin {
             FolderMsg::Leftovers(left) => crate::say_leftovers(cx, left),
             FolderMsg::CameFrom(from) => self.came_from(from),
             FolderMsg::GoTo(path) => self.go_to(path, None, cx),
+            FolderMsg::AskEmptyTrash => crate::confirm_empty_trash(cx, self.id),
             FolderMsg::Refresh => {}
             FolderMsg::Step(d) => {
                 if let Some(e) = self.step_selection(d) {
@@ -4054,7 +4070,8 @@ pub fn open_with_kind(entries: &[Entry]) -> Option<String> {
 /// 99%" the widest (at 106, a review found them cut;
 /// `list_columns_fit_a_new_window`).
 pub fn list_columns() -> [Column; 4] {
-    [Column::new("Name", 196.0), Column::new("Size", 74.0).right(), Column::new("Modified", 146.0), Column::new("Kind", 122.0)]
+    let modified = olo_kit::file_panel::modified_width();
+    [Column::new("Name", 342.0 - modified), Column::new("Size", 74.0).right(), Column::new("Modified", modified), Column::new("Kind", 122.0)]
 }
 
 #[cfg(test)]
@@ -4133,6 +4150,7 @@ mod tests {
             app_icon: None,
             downloading: Some(Some(total)),
             leads_out: None,
+            launcher: None,
             shown: Default::default(),
         };
         for (done, total) in [(3_250_000, 10_485_760), (1023, 1023), (999 << 20, 1023 << 20), (5 << 30, 9 << 30)] {

@@ -33,7 +33,7 @@ fn noted(mark: impl IntoElement, width: f32, text: impl Into<SharedString>, enab
 }
 
 /// A small button's height (`Button::small`).
-pub const SMALL_BUTTON_HEIGHT: f32 = 20.0;
+pub const SMALL_BUTTON_HEIGHT: f32 = m::SMALL_BUTTON_HEIGHT;
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut WindowCx)>;
 
@@ -48,9 +48,16 @@ type Handler = Rc<dyn Fn(&ClickEvent, &mut WindowCx)>;
 /// room for (`alert`'s).
 pub const DEFAULT_RING: f32 = 3.0;
 
+#[derive(Clone, Hash, PartialEq)]
+enum ButtonMark {
+    Check,
+    Emoji(SharedString),
+}
+
 /// BButton: a bevelled push button. The default one sits in a recessed
 /// ring (drawn outside its bounds, so a row of buttons stays aligned).
 pub struct Button {
+    mark: Option<ButtonMark>,
     id: SharedString,
     label: SharedString,
     default: bool,
@@ -109,6 +116,7 @@ impl Button {
         Button {
             id: label.clone(),
             label,
+            mark: None,
             default: false,
             pushed: false,
             small: false,
@@ -212,6 +220,25 @@ impl Button {
         self
     }
 
+    /// Preview the mark chosen for a window on the button's own face.
+    pub fn window_emoji(mut self, sequence: impl Into<SharedString>) -> Self {
+        self.mark = Some(ButtonMark::Emoji(sequence.into()));
+        self
+    }
+
+    /// A check before the label, as on the selected menu item.
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.mark = checked.then_some(ButtonMark::Check);
+        self
+    }
+
+    /// Width of the button with its whole label, including a menu mark.
+    /// This excludes the default ring and ignores any cap from `max_width`.
+    pub fn natural_width(&self) -> f32 {
+        let mark = self.mark.as_ref().map_or(0., |_| crate::window_emoji::ADVANCE);
+        measured_width(self.label.clone(), self.small, self.min_width - mark, self.menu) + mark
+    }
+
     /// Working on the job it started, its progress shown on itself while
     /// it can't be pressed again: its face the status bar's sunken well,
     /// filled to `done` (0–1) as the job goes, its label over it (light on
@@ -250,11 +277,15 @@ pub fn button_width_of(words: impl Into<SharedString>, small: bool) -> f32 {
 }
 
 fn button_width_shown(label: SharedString, small: bool) -> f32 {
+    measured_width(label, small, if small { 48.0 } else { m::BUTTON_MIN_WIDTH }, false)
+}
+
+fn measured_width(label: SharedString, small: bool, min: f32, menu: bool) -> f32 {
     let size = if small { style::DETAIL_SIZE } else { style::PLAIN_SIZE };
     let pad = if small { m::CONTROL_PAD * 0.6 } else { m::CONTROL_PAD };
-    let min = if small { 48.0 } else { m::BUTTON_MIN_WIDTH };
+    let mark = if menu { MENU_MARK_ROOM } else { 0.0 };
     let tw = f32::from(style::text_width(label, size, style::ui_font(FontWeight::NORMAL)));
-    (((tw + 2.0 * pad).max(min)) / 2.0).ceil() * 2.0
+    (((tw + 2.0 * pad + mark).max(min)) / 2.0).ceil() * 2.0
 }
 
 /// A check box's width for `label`, its mark and its words on one line, in
@@ -273,14 +304,13 @@ impl IntoElement for Button {
     fn into_element(self) -> Element {
         let font_size = if self.small { style::DETAIL_SIZE } else { style::PLAIN_SIZE };
         let pad = if self.small { m::CONTROL_PAD * 0.6 } else { m::CONTROL_PAD };
-        let tw = f32::from(style::text_width(self.label.clone(), font_size, style::ui_font(FontWeight::NORMAL)));
-        let mark = if self.menu { MENU_MARK_ROOM } else { 0.0 };
-        let natural = (((tw + 2.0 * pad + mark).max(self.min_width)) / 2.0).ceil() * 2.0;
+        let natural = self.natural_width();
         // (Held to its room on the two-point grid, its label cut where it then doesn't fit.)
         let w = self.max_width.map_or(natural, |most| natural.min(((most / 2.0).floor() * 2.0).max(2.0 * pad + 12.0)));
         let cut = w < natural && !self.menu;
         let h = self.height.unwrap_or(if self.small { SMALL_BUTTON_HEIGHT } else { m::CONTROL_HEIGHT });
         let (label, default, pushed, working, menu, beside) = (self.label.clone(), self.default, self.pushed, self.working, self.menu, self.beside);
+        let mark = self.mark.clone();
         let mut c = control(self.id.clone(), w, h, move |g, r, s| {
             // (The box moved by the difference between two baselines on the pixels: whole
             // device pixels, so it is still on them, its label lifted as much there.)
@@ -301,13 +331,13 @@ impl IntoElement for Button {
                     let held = menu && g.node_state::<MenuHeld>().0.get();
                     // (Cut, its label is fitted to the room inside its insets.)
                     let room = cut.then(|| r.size.width - px(2.0 * pad));
-                    paint_button(g, r, ControlState { pressed: s.pressed || held, ..s }, &label, default, pushed, font_size, menu, room);
+                    paint_button(g, r, ControlState { pressed: s.pressed || held, ..s }, &label, default, pushed, font_size, menu, room, mark.as_ref());
                 }
             }
         })
         // (How far, to a thousandth: drawn again as it moves, not for
         // each tick of a job's count.)
-        .look((&self.label, default, pushed, self.small, menu, working.map(|d| d.map(|f| (f.clamp(0.0, 1.0) * 1000.0).round() as u32)), beside.map(f32::to_bits), cut))
+        .look((&self.label, default, pushed, self.small, menu, working.map(|d| d.map(|f| (f.clamp(0.0, 1.0) * 1000.0).round() as u32)), beside.map(f32::to_bits), cut, &self.mark))
         .enabled(self.enabled)
         .focusable();
         // (Its meter says it can't be pressed now: not faded too. Dimmed in
@@ -318,7 +348,14 @@ impl IntoElement for Button {
         c = match working {
             Some(Some(f)) => c.agent_value("Button", self.label.clone(), format!("{:.0}%", f.clamp(0.0, 1.0) * 100.0)),
             Some(None) => c.agent_value("Button", self.label.clone(), "Working"),
-            None => c.agent("Button", self.label.clone(), None),
+            None => match &self.mark {
+                Some(ButtonMark::Check) => c.agent("Button", self.label.clone(), Some(true)),
+                Some(ButtonMark::Emoji(e)) => match emojis::get(e) {
+                    Some(mark) => c.agent_value("Button", self.label.clone(), mark.name()),
+                    None => c.agent("Button", self.label.clone(), None),
+                },
+                _ => c.agent("Button", self.label.clone(), None),
+            },
         };
         if default {
             c = c.default_key();
@@ -385,7 +422,7 @@ impl IntoElement for ArrowButton {
     fn into_element(self) -> Element {
         let back = self.back;
         let mut c = control(self.id.clone(), m::CONTROL_HEIGHT, m::CONTROL_HEIGHT, move |g, r, s| {
-            paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None);
+            paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None, None);
             let p = theme::palette();
             let off = if s.pressed { style::hairline(g) } else { px(0.0) };
             let at = Bounds { origin: point(r.left() + off, r.top() + off), size: r.size };
@@ -400,6 +437,53 @@ impl IntoElement for ArrowButton {
         }
         crate::tip::on(c.into_element(), self.id, self.name)
     }
+}
+
+/// Width of the small lock button. Both positions use the same frame.
+pub const LOCK_BUTTON_WIDTH: f32 = 22.0;
+
+/// A framed lock beside small buttons aligned with plain text. Give it the
+/// action as its name and tip, and the current state as its accessible value.
+pub fn lock_button(id: impl Into<olo_interface::ElementId>, locked: bool) -> super::Control {
+    control(id, LOCK_BUTTON_WIDTH, SMALL_BUTTON_HEIGHT, move |g, mut r, state| {
+        let mid = r.center().y;
+        r.origin.y += style::baseline_at(g, mid, style::PLAIN_SIZE) - style::baseline_at(g, mid, style::DETAIL_SIZE) + small_lift(g, mid, style::DETAIL_SIZE);
+        button_face(g, r, state);
+        let p = theme::palette();
+        let ink = if !state.enabled {
+            style::disabled_text(&p)
+        } else if locked {
+            style::c(p.control_text)
+        } else {
+            style::c(olo_theme::readable(p.warning, p.control_background, 4.5))
+        };
+        // Measure in device pixels. The body and keyhole have matching
+        // parity so the keyhole stays centred at fractional scales.
+        let scale = g.scale_factor();
+        let t = scale.round() as i32;
+        let width = 2 * (4.0 * scale).round() as i32 + t;
+        let arch = (5.0 * scale).round() as i32;
+        let body = (7.0 * scale).round() as i32;
+        let centre = r.center();
+        let off = i32::from(state.pressed);
+        let x = (f32::from(centre.x) * scale - width as f32 / 2.0).round() as i32 + off;
+        let y = (f32::from(centre.y) * scale - (arch + body) as f32 / 2.0).round() as i32 + off;
+        let unit = |v: i32| px(v as f32 / scale);
+        let mut bar = |left, top, w, h, color| style::fill_rect(g, Bounds::new(point(unit(x + left), unit(y + top)), size(unit(w), unit(h))), color);
+        let inset = (1.5 * scale).round() as i32;
+        bar(inset, 0, width - 2 * inset, t, ink);
+        bar(inset, t, t, arch - t, ink);
+        let gap = if locked { 0 } else { (2.5 * scale).round() as i32 };
+        bar(width - inset - t, t, t, arch - t - gap, ink);
+        bar(0, arch, width, body, ink);
+        let hole = (3.0 * scale).round() as i32;
+        bar((width - t) / 2, arch + (body - hole) / 2, t, hole, style::c(p.control_background));
+        if state.focused {
+            style::frame_rect(g, style::snap(g, r), style::c(p.keyboard_navigation));
+        }
+    })
+    .look(locked)
+    .focusable()
 }
 
 /// What a [`GlyphButton`] has on it.
@@ -502,7 +586,7 @@ impl IntoElement for GlyphButton {
             let p = theme::palette();
             let over = s.enabled && (s.hovered || s.pressed);
             if over {
-                paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None);
+                paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None, None);
             }
             let ink = match (s.enabled, over) {
                 (false, _) => style::disabled_text(&p),
@@ -711,7 +795,7 @@ impl IntoElement for TextButton {
                     style::bevel(g, r, style::shade(&p, p.panel_background, 1.3), style::c(p.shine));
                 }
             } else if s.enabled && s.hovered {
-                paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None);
+                paint_button(g, r, s, "", false, false, style::PLAIN_SIZE, false, None, None);
             }
             // (Held, a deeper tint: darker by day; by night brighter, the
             // blue a darker shade was hard to read in the dark well.)
@@ -896,7 +980,7 @@ fn dims_itself() -> bool {
 /// button while the pointer is on it, as a [`GlyphButton`] is (Rex's
 /// put-away floating pane). Never a flat tint of its own for that.
 pub fn button_face(g: &mut Painter, r: Bounds<Pixels>, s: ControlState) {
-    paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None);
+    paint_button(g, r, s, "", false, false, style::DETAIL_SIZE, false, None, None);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -916,7 +1000,7 @@ fn small_lift(g: &Painter, middle: Pixels, font_size: f32) -> Pixels {
 /// A button's face and its label (`room`: cut with "…" to that width, where it is held to
 /// less than its label needs, `Button::max_width`).
 #[allow(clippy::too_many_arguments)]
-fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str, default: bool, pushed: bool, font_size: f32, menu: bool, room: Option<Pixels>) {
+fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str, default: bool, pushed: bool, font_size: f32, menu: bool, room: Option<Pixels>, mark: Option<&ButtonMark>) {
     let p = theme::palette();
     let bg = p.panel_background;
     // (Dimmed in a dark look: its face, groove and bevel as faded as a
@@ -940,22 +1024,8 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
         style::bevel(g, outer, fade(near), fade(style::c(p.shine)));
     }
     let pressed = s.pressed || pushed;
-    let dark = p.mode == olo_theme::ThemeMode::Dark;
-    let base = p.control_background;
-    let (top, bottom) = if pressed {
-        if dark {
-            // Genuine recessed dark fill so pushed toggles read unmistakably against raised buttons.
-            let hole = p.document_background;
-            (style::c(hole), style::c(olo_theme::mix(hole, base, 0.25)))
-        } else {
-            (style::shade(&p, base, 1.24), style::shade(&p, base, 1.14))
-        }
-    } else if s.hovered {
-        (style::tint(base, 0.7), style::shade(&p, base, 1.02))
-    } else {
-        (style::tint(base, 0.85), style::shade(&p, base, 1.06))
-    };
-    let border = if s.enabled || own_dim { style::shade(&p, bg, 1.6) } else { style::shade(&p, bg, 1.3) };
+    let colors = p.button_face(pressed, s.hovered);
+    let border = if s.enabled || own_dim { style::c(colors.border) } else { style::shade(&p, bg, 1.3) };
     let inner = style::inset(g, r, 1.0);
     if own_dim {
         // Dimmed in a dark look: flat, a shade lighter than the panel,
@@ -966,24 +1036,16 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
         // bevel and dim only the label"; "Drop the bevel's light and dark
         // edges and draw the frame at about half contrast against the
         // panel": Opus 5.5's looks, 2026-11-24 and 25).
-        let face = olo_theme::mix(bg, base, 0.5);
+        let face = olo_theme::mix(bg, p.control_background, 0.5);
         style::fill_rect(g, inner, style::c(face));
-        style::frame_rect(g, r, style::c(olo_theme::mix(bg, p.shade(bg, 1.6), 0.5)));
+        style::frame_rect(g, r, style::c(olo_theme::mix(bg, colors.border, 0.5)));
         let lit = style::c(olo_theme::mix(face, p.shine, 0.35));
         style::hline(g, inner.left(), inner.right(), inner.top(), lit);
         style::vline(g, inner.left(), inner.top(), inner.bottom(), lit);
     } else {
-        style::vgradient(g, inner, fade(top), fade(bottom));
+        style::vgradient(g, inner, style::c(colors.gradient.0), style::c(colors.gradient.1));
         style::frame_rect(g, r, border);
-        if pressed {
-            if dark {
-                style::bevel(g, inner, fade(style::c([0, 0, 0, 180])), fade(style::c(olo_theme::mix(base, p.panel_text, 0.22))));
-            } else {
-                style::bevel(g, inner, fade(style::shade(&p, base, 1.38)), fade(style::c(p.shine)));
-            }
-        } else {
-            style::bevel(g, inner, fade(style::c(p.shine)), fade(style::shade(&p, base, 1.2)));
-        }
+        style::bevel(g, inner, style::c(colors.bevel.0), style::c(colors.bevel.1));
     }
     // Held by the pointer, the label gives a device pixel; one that
     // stays down (a chosen tool) keeps it level with its row, in semibold.
@@ -997,9 +1059,23 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
     const GAP: f32 = 7.0;
     const MARK: f32 = 8.0;
     let weight = if pushed { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-    let tw = if menu { style::text_width_app(label, font_size, &style::ui_font(weight)) } else { 0.0 };
+    let tw = if menu || mark.is_some() { style::text_width_app(label, font_size, &style::ui_font(weight)) } else { 0.0 };
     let unit_left = c.x - px((tw + GAP + MARK) / 2.0);
-    let label_x = if menu { unit_left + px(tw / 2.0) } else { c.x };
+    let mut label_x = if menu { unit_left + px(tw / 2.0) } else { c.x };
+    if let Some(mark) = mark.filter(|_| room.is_none() && !menu) {
+        use crate::window_emoji::{ADVANCE, Drawn, SIDE, paint};
+        let centre = point(c.x + off - px((tw + ADVANCE - SIDE) / 2.), c.y + off);
+        let drawn = match mark {
+            ButtonMark::Check => {
+                crate::menu::menu_check(g, centre, color);
+                true
+            }
+            ButtonMark::Emoji(e) => paint(g, centre, e, SIDE, colors.gradient.0) != Drawn::Missing,
+        };
+        if drawn {
+            label_x += px(ADVANCE / 2.);
+        }
+    }
     // (A small one's words raised over its middle: centred in its 20
     // points, a "Copy"'s p and y sat a pixel or two off its bottom bevel.
     // By whole device pixels, as many as keep their capitals' middle
@@ -1151,18 +1227,8 @@ fn mark_well(g: &mut Painter, r: Bounds<Pixels>, p: &olo_theme::Palette, pressed
         style::c(p.panel_background)
     };
     style::fill_rect(g, r, fill);
-    style::bevel(g, r, style::shade(p, p.panel_background, 1.18), style::c(p.shine));
-    let inner = style::inset(g, r, 1.0);
-    if p.mode == olo_theme::ThemeMode::Dark {
-        // (By night the rim all round, lighter than the panel: see
-        // `style::well_rim`; one that can't be used, in the disabled
-        // words' grey, its label's: a dark look's check box dims itself,
-        // `CheckBox`.)
-        let rim = if enabled { style::well_rim(p, 1.6) } else { style::disabled_text(p) };
-        style::bevel(g, inner, rim, rim);
-    } else {
-        style::bevel(g, inner, style::shade(p, p.panel_background, 1.6), style::shade(p, p.panel_background, 1.08));
-    }
+    let ring = (!enabled && p.is_dark()).then(|| style::disabled_text(p));
+    style::well(g, r, p.check_well(), ring);
 }
 
 /// BCheckBox.

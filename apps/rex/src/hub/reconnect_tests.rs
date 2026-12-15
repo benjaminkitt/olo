@@ -70,6 +70,8 @@ struct Steer {
     resizes: std::sync::Mutex<Vec<(u64, u64, bool)>>,
     /// Terminal streams through the link now, and those a cut ended.
     terminals_live: AtomicUsize,
+    controls_live: AtomicUsize,
+    changed: tokio::sync::Notify,
     terminals_cut: AtomicUsize,
     /// Claims of panes' sizes the app sent (`session.own_block`).
     owns: AtomicUsize,
@@ -281,6 +283,7 @@ impl Link {
                     };
                     // Only the server's unmasked control messages are inspected. Data streams
                     // and requests pass unchanged until the test cuts this connection.
+                    let mut control = false;
                     let replies = async {
                         let mut header = Vec::new();
                         while !header.ends_with(b"\r\n\r\n") {
@@ -290,7 +293,11 @@ impl Link {
                             header.push(sr.read_u8().await?);
                         }
                         aw.write_all(&header).await?;
-                        if !String::from_utf8_lossy(&header).contains("rex.control.v1") {
+                        control = String::from_utf8_lossy(&header).contains("rex.control.v1");
+                        if control {
+                            steer.controls_live.fetch_add(1, Ordering::SeqCst);
+                            steer.changed.notify_one();
+                        } else {
                             let terminal = String::from_utf8_lossy(&header).contains("rex.data.terminal.v1");
                             if terminal && refuse.load(Ordering::SeqCst) {
                                 return Err(io::Error::other("streams refused"));
@@ -298,6 +305,7 @@ impl Link {
                             stream.store(terminal, Ordering::SeqCst);
                             if terminal {
                                 steer.terminals_live.fetch_add(1, Ordering::SeqCst);
+                                steer.changed.notify_one();
                                 steer.terminals_opened.fetch_add(1, Ordering::SeqCst);
                                 // (A welcome, then nothing: a way that stopped.)
                                 if one_of(&steer.stall_streams) {
@@ -416,12 +424,16 @@ impl Link {
                         drop((sr, sw));
                     }
                     drop((ar, aw));
+                    if control {
+                        steer.controls_live.fetch_sub(1, Ordering::SeqCst);
+                    }
                     if terminal {
                         steer.terminals_live.fetch_sub(1, Ordering::SeqCst);
                         if by_streams_cut {
                             steer.terminals_cut.fetch_add(1, Ordering::SeqCst);
                         }
                     }
+                    steer.changed.notify_one();
                 });
             }
         });
@@ -965,16 +977,14 @@ async fn claimed_once(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     eprintln!("Thirty steps of a drag sent one claim of the pane.");
 }
 
-/// This process's open descriptors and threads (the hub runs in it).
-fn held_now() -> (usize, usize) {
-    let count = |dir: &str| std::fs::read_dir(dir).map(Iterator::count).unwrap_or(0);
-    (count("/proc/self/fd"), count("/proc/self/task"))
+/// Count descriptors only. Process-wide workers outlive both runtimes,
+/// and a Tokio thread can still appear in /proc after shutdown.
+fn descriptors() -> usize {
+    std::fs::read_dir("/proc/self/fd").unwrap().count()
 }
 
-/// Five networks left in a row, each pane's held stream taken over and
-/// had again each time (its first try cut, three times of the five):
-/// nothing is left behind of any of it, descriptors or threads
-/// (LEAKS=0).
+/// Two panes lose their connection five times. After each cut the app
+/// must let go of the old streams, even when the first resume fails.
 async fn nothing_left_behind(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     let ctrl = until("first connection", || control(hub)).await;
     let key = session(hub, &ctrl).await;
@@ -987,9 +997,24 @@ async fn nothing_left_behind(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     let keys: Vec<BlockKey> = hub.state.lock().unwrap().blocks.keys().filter(|k| k.session_id == key.session_id).cloned().collect();
     assert_eq!(keys.len(), 2, "both panes");
     let observer = observer(server, &key.session_id).await;
-    let settled = |hub: &RexHub, link: &Link| panes(hub) == 2 && link.steer.terminals_live.load(Ordering::SeqCst) == 2 && link.held.lock().unwrap().is_empty();
-    until("settled before: two streams, nothing held", || settled(hub, link).then_some(())).await;
-    let before = held_now();
+    // The agents service connects to Rex through the relay too. Its
+    // follower opens pipes and a pidfd. Count them on both sides of
+    // the cut, once the app has the snapshot for this connection.
+    let settled = async || {
+        loop {
+            if panes(hub) == 2
+                && link.steer.terminals_live.load(Ordering::SeqCst) == 2
+                && link.steer.controls_live.load(Ordering::SeqCst) == 2
+                && link.held.lock().unwrap().is_empty()
+                && hub.state.lock().unwrap().agents_told.contains("local")
+            {
+                return;
+            }
+            link.steer.changed.notified().await;
+        }
+    };
+    settled().await;
+    let before = descriptors();
     for round in 0..5 {
         link.half_open.store(true, Ordering::SeqCst);
         link.steer.cut_resumes.store(usize::from(round % 2 == 0), Ordering::SeqCst);
@@ -1010,19 +1035,11 @@ async fn nothing_left_behind(hub: &Arc<RexHub>, link: &Link, server: &Server) {
         }
         link.half_open.store(false, Ordering::SeqCst);
         link.release();
-        until("settled: two streams, nothing held", || settled(hub, link).then_some(())).await;
+        settled().await;
     }
-    // (Until they are back where they were: a thread of tokio's blocking
-    // pool, if one was started meanwhile, ends 10 s after its last work.)
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let mut after = held_now();
-    while (after.0 > before.0 || after.1 > before.1) && Instant::now() < deadline {
-        sleep(Duration::from_millis(50)).await;
-        after = held_now();
-    }
-    eprintln!("Descriptors and threads before five networks left: {before:?}; after: {after:?}.");
-    assert!(after.0 <= before.0, "no descriptor left behind: {before:?} then {after:?}");
-    assert!(after.1 <= before.1, "no thread left behind: {before:?} then {after:?}");
+    let after = descriptors();
+    eprintln!("Descriptors before five network changes: {before}, after: {after}.");
+    assert!(after <= before, "descriptors left open: {before} then {after}");
 }
 
 /// A pane whose stream goes on pouring what its terminal wrote long ago,
@@ -1186,17 +1203,52 @@ async fn network_gone(hub: &Arc<RexHub>, server: &Server) {
     eprintln!("A silent host was found gone after the network went.");
 }
 
+const HANG_GUARD: Duration = Duration::from_secs(75);
+
+/// The agents service detaches from its launcher and saves its registry
+/// when Rex exits. This child runs exactly one test. Have it adopt its
+/// descendants so the parent can keep their home until the last save.
+pub(super) struct Children;
+
+impl Children {
+    pub(super) fn adopt() -> Self {
+        // SAFETY: prctl sets a flag on this test process alone.
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) }, 0);
+        Self
+    }
+}
+
+impl Drop for Children {
+    fn drop(&mut self) {
+        // SAFETY: wait takes a null status pointer and reaps only our
+        // children. The alarm bounds a hang in this isolated process.
+        unsafe {
+            libc::alarm(HANG_GUARD.as_secs() as u32);
+            loop {
+                if libc::wait(std::ptr::null_mut()) >= 0 {
+                    continue;
+                }
+                match io::Error::last_os_error().raw_os_error() {
+                    Some(libc::ECHILD) => break,
+                    Some(libc::EINTR) => continue,
+                    error => panic!("waiting for the fixture's children failed with {error:?}"),
+                }
+            }
+            libc::alarm(0);
+        }
+    }
+}
+
 fn fixture(case: &str) {
     if !Path::new("/usr/bin/rex").is_file() {
-        eprintln!("skipping live app reconnect test: /usr/bin/rex unavailable");
+        eprintln!("not tried: /usr/bin/rex is missing");
         return;
     }
     if std::env::var("OLO_REX_RECONNECT_CASE").as_deref() != Ok(case) {
-        let tmp = std::env::var_os("TMPDIR").map(PathBuf::from).filter(|p| p.starts_with("/var/tmp")).unwrap_or_else(|| "/var/tmp".into());
-        let dir = tmp.join(format!("rx-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir(&dir).unwrap();
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/agents/0000000000000000/sock".len());
+        let dir = scratch.path().to_owned();
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", &format!("hub::reconnect_tests::{case}"), "--nocapture"])
+        cmd.args(["--ignored", "--exact", &format!("hub::reconnect_tests::{case}"), "--nocapture"])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("SHELL", "/bin/sh")
@@ -1206,11 +1258,13 @@ fn fixture(case: &str) {
             .env("XDG_CACHE_HOME", dir.join("cache"))
             .env("XDG_STATE_HOME", dir.join("state-home"))
             .env("TMPDIR", &dir)
+            .env("OLO_REX_AGENTS_DIR", dir.join("agents"))
             .env("REX_SERVER_SOCKET", dir.join("rex.sock"))
             // (These cases are about the states a cut and a return leave,
             // not about the seconds a retry waits: 1 s, 2 s, 4 s, 8 s.)
             .env("OLO_REX_RETRY_MS", "50")
             .env("OLO_REX_RECONNECT_CASE", case)
+            .env("OLO_REX_RECONNECT_DIR", &dir)
             .current_dir(&dir);
         if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
             cmd.env("LD_LIBRARY_PATH", path);
@@ -1232,27 +1286,36 @@ fn fixture(case: &str) {
             _ => {}
         }
         let output = cmd.output().unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("test result: ok. 1 passed;"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
         eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        scratch.close().unwrap();
+        assert!(!dir.exists(), "the fixture recreated its home");
         return;
     }
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap());
-    assert!(dir.starts_with("/var/tmp") && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.strip_prefix("rx-").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())));
+    assert_eq!(std::env::var_os("OLO_REX_RECONNECT_DIR").as_deref(), Some(dir.as_os_str()));
+    assert_eq!(std::env::current_dir().unwrap(), dir);
+    assert!(dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.strip_prefix("rx-").is_some_and(|id| id.len() == 6 && id.bytes().all(|b| b.is_ascii_alphanumeric()))));
     assert_eq!(std::env::var_os("REX_SERVER_SOCKET"), Some(dir.join("rex.sock").into_os_string()));
     assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(dir.as_os_str()));
+    let _children = Children::adopt();
     let mut server = Server::start(&dir);
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let link = rt.block_on(Link::start(&dir));
     let clips = Arc::new(AtomicUsize::new(0));
     let seen = clips.clone();
+    let steer = link.steer.clone();
     let hub = RexHub::start(Settings::default(), TerminalTheme::default(), None, None, move |n| {
+        if matches!(n, HubNotice::StateChanged) {
+            steer.changed.notify_one();
+        }
         if matches!(n, HubNotice::SetClipboard(_)) {
             seen.fetch_add(1, Ordering::SeqCst);
         }
     });
     rt.block_on(async {
-        timeout(Duration::from_secs(48), async {
+        timeout(HANG_GUARD, async {
             match case {
                 "forward_restoration" => forwards(&hub, &link, &mut server).await,
                 "event_recovery" => events(&hub, &link, &mut server, &clips).await,

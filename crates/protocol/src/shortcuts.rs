@@ -492,6 +492,10 @@ pub enum Shortcut {
     /// The overview: every display's workspaces and windows at once
     /// (app_server's overview.rs).
     Overview,
+    /// The app Overview: the overview with only the focused app's
+    /// windows, on every workspace (macOS's App Exposé, ⌃↓ beside
+    /// Mission Control's ⌃↑).
+    AppOverview,
     /// The command palette (apps/palette).
     Palette,
     /// The emoji picker (apps/emoji-picker): the emoji chosen goes into
@@ -533,6 +537,27 @@ pub enum Shortcut {
     RestoreOrHide,
     /// Close the focused window, whatever the app (Windows' Alt+F4).
     CloseWindow,
+    /// Start a program of the person's own: the `n`th of their command shortcuts
+    /// ([`CommandShortcut`]), as Cinnamon's and GNOME's custom shortcuts do.
+    Command(u16),
+}
+
+/// A program of the person's own started by keys, whatever the keyboard profile (kept in
+/// app_server's `commands.json`, apart from the settings): a
+/// text-to-speech client reading the selection, a script. app_server
+/// starts it in the session, with the session's environment, without a
+/// shell.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommandShortcut {
+    /// What it is called where it is listed: "Speak Selection".
+    pub name: String,
+    /// The program and its arguments, split as a shell splits them
+    /// (quotes and backslashes; no variables, pipes or globs):
+    /// `/opt/tts-server/venv/bin/python3 /opt/tts-server/tts_client.py`.
+    pub command: String,
+    /// Its keys, written as every shortcut's are ("Cmd+Q").
+    pub keys: Vec<String>,
 }
 
 /// A part of a display a window can be tiled into.
@@ -841,6 +866,21 @@ pub struct ShortcutInfo {
 }
 
 impl ShortcutInfo {
+    /// With no focused window, use the display where the Palette opened.
+    pub fn uses_opening_output(&self) -> bool {
+        matches!(self.action, Shortcut::Focus(_) | Shortcut::FocusInOrder(_) | Shortcut::SwapMain)
+    }
+
+    /// Whether it acts on the focused window, so does nothing without one
+    /// (the palette offers it only with a window in front). The app
+    /// Overview is of that window's app.
+    pub fn acts_on_window(&self) -> bool {
+        if self.uses_opening_output() {
+            return false;
+        }
+        [HALVES, THIRDS, ZOOM, FOCUS, EDGES, FLOATING, WINDOWS, TO_WORKSPACES].contains(&self.group) || matches!(self.action, Shortcut::AllWorkspaces | Shortcut::AppOverview)
+    }
+
     /// Its keys on `platform`, as it comes.
     pub fn default_keys(&self, platform: Platform) -> Vec<Keys> {
         self.keys[platform.index()].iter().filter_map(|k| k.parse().ok()).collect()
@@ -859,9 +899,23 @@ const fn s(
     ShortcutInfo { action, id, group, title, keys: [mac, windows, beos] }
 }
 
+// The groups Preferences and the shortcuts sheet show them in, each a
+// card on the sheet: small enough to read at a glance (a dozen at most,
+// `defaults_never_clash` checks), tiling first, then what's done to one
+// window, the whole display, workspaces and the desktop. Settings keep
+// a shortcut by its id, so one can move to another group freely.
+pub const HALVES: &str = "Halves and Quarters";
+pub const THIRDS: &str = "Thirds";
+pub const ZOOM: &str = "Zoom and Size";
+pub const FOCUS: &str = "Focus and Swap";
+pub const EDGES: &str = "Tile Edges and Splits";
+pub const FLOATING: &str = "Floating and Main Window";
 pub const WINDOWS: &str = "Windows";
+pub const AUTO_TILING: &str = "Auto-Tiling";
+pub const REARRANGE: &str = "Rearranging Tiles";
 pub const ARRANGE: &str = "Arranging";
 pub const WORKSPACES: &str = "Workspaces";
+pub const TO_WORKSPACES: &str = "Windows to Workspaces";
 pub const SWITCHING: &str = "Switching";
 pub const DESKTOP: &str = "Desktop";
 pub const SCREENSHOTS: &str = "Screenshots";
@@ -874,29 +928,29 @@ pub const SCREENSHOTS: &str = "Screenshots";
 /// Haiku's (Ctrl+Alt for windows, Alt+F1… workspaces, Ctrl+Tab
 /// Twitcher, Opt+Tab a window's tabs), Olo's extras on Ctrl+Opt.
 pub const SHORTCUTS: &[ShortcutInfo] = &[
-    s(Shortcut::Tile(Tile::Left), "tile-left", WINDOWS, "Left half", &["Ctrl+Alt+Left"], &["Cmd+Left"], &["Ctrl+Cmd+Left"]),
-    s(Shortcut::Tile(Tile::Right), "tile-right", WINDOWS, "Right half", &["Ctrl+Alt+Right"], &["Cmd+Right"], &["Ctrl+Cmd+Right"]),
-    s(Shortcut::Tile(Tile::Top), "tile-top", WINDOWS, "Top half", &["Ctrl+Alt+Up"], &["Alt+Cmd+Up"], &["Ctrl+Cmd+Up"]),
-    s(Shortcut::Tile(Tile::Bottom), "tile-bottom", WINDOWS, "Bottom half", &["Ctrl+Alt+Down"], &["Alt+Cmd+Down"], &["Ctrl+Cmd+Down"]),
-    s(Shortcut::Tile(Tile::TopLeft), "tile-top-left", WINDOWS, "Top left quarter", &["Ctrl+Alt+U"], &["Alt+Cmd+U"], &["Ctrl+Cmd+U"]),
-    s(Shortcut::Tile(Tile::TopRight), "tile-top-right", WINDOWS, "Top right quarter", &["Ctrl+Alt+I"], &["Alt+Cmd+I"], &["Ctrl+Cmd+I"]),
-    s(Shortcut::Tile(Tile::BottomLeft), "tile-bottom-left", WINDOWS, "Bottom left quarter", &["Ctrl+Alt+J"], &["Alt+Cmd+J"], &["Ctrl+Cmd+J"]),
-    s(Shortcut::Tile(Tile::BottomRight), "tile-bottom-right", WINDOWS, "Bottom right quarter", &["Ctrl+Alt+K"], &["Alt+Cmd+K"], &["Ctrl+Cmd+K"]),
-    s(Shortcut::Tile(Tile::LeftThird), "tile-left-third", WINDOWS, "Left third", &["Ctrl+Alt+D"], &["Alt+Cmd+D"], &["Ctrl+Cmd+D"]),
-    s(Shortcut::Tile(Tile::CenterThird), "tile-center-third", WINDOWS, "Center third", &["Ctrl+Alt+F"], &["Alt+Cmd+F"], &["Ctrl+Cmd+F"]),
-    s(Shortcut::Tile(Tile::RightThird), "tile-right-third", WINDOWS, "Right third", &["Ctrl+Alt+G"], &["Alt+Cmd+G"], &["Ctrl+Cmd+G"]),
-    s(Shortcut::Tile(Tile::LeftTwoThirds), "tile-left-two-thirds", WINDOWS, "Left two thirds", &["Ctrl+Alt+E"], &["Alt+Cmd+E"], &["Ctrl+Cmd+E"]),
-    s(Shortcut::Tile(Tile::CenterTwoThirds), "tile-center-two-thirds", WINDOWS, "Center two thirds", &["Ctrl+Alt+R"], &["Alt+Cmd+W"], &["Ctrl+Cmd+R"]),
-    s(Shortcut::Tile(Tile::RightTwoThirds), "tile-right-two-thirds", WINDOWS, "Right two thirds", &["Ctrl+Alt+T"], &["Alt+Cmd+R"], &["Ctrl+Cmd+T"]),
-    s(Shortcut::Tile(Tile::TopTwoThirds), "tile-top-two-thirds", WINDOWS, "Top two thirds", &["Ctrl+Alt+Y"], &["Alt+Cmd+Y"], &["Ctrl+Cmd+Y"]),
-    s(Shortcut::Tile(Tile::BottomTwoThirds), "tile-bottom-two-thirds", WINDOWS, "Bottom two thirds", &["Ctrl+Alt+B"], &["Alt+Cmd+B"], &["Ctrl+Cmd+B"]),
+    s(Shortcut::Tile(Tile::Left), "tile-left", HALVES, "Left half", &["Ctrl+Alt+Left"], &["Cmd+Left"], &["Ctrl+Cmd+Left"]),
+    s(Shortcut::Tile(Tile::Right), "tile-right", HALVES, "Right half", &["Ctrl+Alt+Right"], &["Cmd+Right"], &["Ctrl+Cmd+Right"]),
+    s(Shortcut::Tile(Tile::Top), "tile-top", HALVES, "Top half", &["Ctrl+Alt+Up"], &["Alt+Cmd+Up"], &["Ctrl+Cmd+Up"]),
+    s(Shortcut::Tile(Tile::Bottom), "tile-bottom", HALVES, "Bottom half", &["Ctrl+Alt+Down"], &["Alt+Cmd+Down"], &["Ctrl+Cmd+Down"]),
+    s(Shortcut::Tile(Tile::TopLeft), "tile-top-left", HALVES, "Top left quarter", &["Ctrl+Alt+U"], &["Alt+Cmd+U"], &["Ctrl+Cmd+U"]),
+    s(Shortcut::Tile(Tile::TopRight), "tile-top-right", HALVES, "Top right quarter", &["Ctrl+Alt+I"], &["Alt+Cmd+I"], &["Ctrl+Cmd+I"]),
+    s(Shortcut::Tile(Tile::BottomLeft), "tile-bottom-left", HALVES, "Bottom left quarter", &["Ctrl+Alt+J"], &["Alt+Cmd+J"], &["Ctrl+Cmd+J"]),
+    s(Shortcut::Tile(Tile::BottomRight), "tile-bottom-right", HALVES, "Bottom right quarter", &["Ctrl+Alt+K"], &["Alt+Cmd+K"], &["Ctrl+Cmd+K"]),
+    s(Shortcut::Tile(Tile::LeftThird), "tile-left-third", THIRDS, "Left third", &["Ctrl+Alt+D"], &["Alt+Cmd+D"], &["Ctrl+Cmd+D"]),
+    s(Shortcut::Tile(Tile::CenterThird), "tile-center-third", THIRDS, "Center third", &["Ctrl+Alt+F"], &["Alt+Cmd+F"], &["Ctrl+Cmd+F"]),
+    s(Shortcut::Tile(Tile::RightThird), "tile-right-third", THIRDS, "Right third", &["Ctrl+Alt+G"], &["Alt+Cmd+G"], &["Ctrl+Cmd+G"]),
+    s(Shortcut::Tile(Tile::LeftTwoThirds), "tile-left-two-thirds", THIRDS, "Left two thirds", &["Ctrl+Alt+E"], &["Alt+Cmd+E"], &["Ctrl+Cmd+E"]),
+    s(Shortcut::Tile(Tile::CenterTwoThirds), "tile-center-two-thirds", THIRDS, "Center two thirds", &["Ctrl+Alt+R"], &["Alt+Cmd+W"], &["Ctrl+Cmd+R"]),
+    s(Shortcut::Tile(Tile::RightTwoThirds), "tile-right-two-thirds", THIRDS, "Right two thirds", &["Ctrl+Alt+T"], &["Alt+Cmd+R"], &["Ctrl+Cmd+T"]),
+    s(Shortcut::Tile(Tile::TopTwoThirds), "tile-top-two-thirds", THIRDS, "Top two thirds", &["Ctrl+Alt+Y"], &["Alt+Cmd+Y"], &["Ctrl+Cmd+Y"]),
+    s(Shortcut::Tile(Tile::BottomTwoThirds), "tile-bottom-two-thirds", THIRDS, "Bottom two thirds", &["Ctrl+Alt+B"], &["Alt+Cmd+B"], &["Ctrl+Cmd+B"]),
     // Zoom's four are a group besides, begun by ⌃⌥⌘Z in every profile
     // (as Float's by ⌃⌥⌘F and Move's by ⌃⌥⌘V: `Keys`, `menu_of`).
-    s(Shortcut::Zoom, "zoom", WINDOWS, "Zoom or unzoom", &["Ctrl+Alt+Return", "Ctrl+Alt+Cmd+Z Z"], &["Cmd+Up", "Ctrl+Alt+Cmd+Z Z"], &["Ctrl+Alt+Z", "Ctrl+Alt+Cmd+Z Z"]),
+    s(Shortcut::Zoom, "zoom", ZOOM, "Zoom or unzoom", &["Ctrl+Alt+Return", "Ctrl+Alt+Cmd+Z Z"], &["Cmd+Up", "Ctrl+Alt+Cmd+Z Z"], &["Ctrl+Alt+Z", "Ctrl+Alt+Cmd+Z Z"]),
     s(
         Shortcut::ZoomVertical,
         "zoom-vertical",
-        WINDOWS,
+        ZOOM,
         "Zoom vertically",
         &["Ctrl+Alt+Shift+Up", "Ctrl+Alt+Shift+Down", "Ctrl+Alt+Cmd+Z V"],
         &["Shift+Cmd+Up", "Ctrl+Alt+Cmd+Z V"],
@@ -905,7 +959,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::ZoomHorizontal,
         "zoom-horizontal",
-        WINDOWS,
+        ZOOM,
         "Zoom horizontally",
         &["Ctrl+Alt+Shift+Left", "Ctrl+Alt+Shift+Right", "Ctrl+Alt+Cmd+Z H"],
         &["Ctrl+Alt+Cmd+Z H"],
@@ -914,60 +968,60 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     // Zoom to 75% and 50% (Ben, 2026-11-20: "under the Zoom menu for a
     // window let's have an option to Zoom to 75% and Zoom to 50%"): the
     // group's number keys, 7 and 5, in every profile.
-    s(Shortcut::ZoomTo75, "zoom-75", WINDOWS, "Zoom to 75%", &["Ctrl+Alt+Cmd+Z 7"], &["Ctrl+Alt+Cmd+Z 7"], &["Ctrl+Alt+Cmd+Z 7"]),
-    s(Shortcut::ZoomTo50, "zoom-50", WINDOWS, "Zoom to 50%", &["Ctrl+Alt+Cmd+Z 5"], &["Ctrl+Alt+Cmd+Z 5"], &["Ctrl+Alt+Cmd+Z 5"]),
-    s(Shortcut::Restore, "restore", WINDOWS, "Back to its own size", &["Ctrl+Alt+Backspace", "Ctrl+Alt+Cmd+Z B"], &["Ctrl+Alt+Cmd+Z B"], &["Ctrl+Cmd+Backspace", "Ctrl+Alt+Cmd+Z B"]),
-    s(Shortcut::RestoreOrHide, "restore-or-hide", WINDOWS, "Back to its own size, or hide", &[], &["Cmd+Down"], &[]),
-    s(Shortcut::Center, "center", WINDOWS, "Center", &["Ctrl+Alt+C"], &["Alt+Cmd+C"], &["Ctrl+Cmd+C"]),
+    s(Shortcut::ZoomTo75, "zoom-75", ZOOM, "Zoom to 75%", &["Ctrl+Alt+Cmd+Z 7"], &["Ctrl+Alt+Cmd+Z 7"], &["Ctrl+Alt+Cmd+Z 7"]),
+    s(Shortcut::ZoomTo50, "zoom-50", ZOOM, "Zoom to 50%", &["Ctrl+Alt+Cmd+Z 5"], &["Ctrl+Alt+Cmd+Z 5"], &["Ctrl+Alt+Cmd+Z 5"]),
+    s(Shortcut::Restore, "restore", ZOOM, "Back to its own size", &["Ctrl+Alt+Backspace", "Ctrl+Alt+Cmd+Z B"], &["Ctrl+Alt+Cmd+Z B"], &["Ctrl+Cmd+Backspace", "Ctrl+Alt+Cmd+Z B"]),
+    s(Shortcut::RestoreOrHide, "restore-or-hide", ZOOM, "Back to its own size, or hide", &[], &["Cmd+Down"], &[]),
+    s(Shortcut::Center, "center", ZOOM, "Center", &["Ctrl+Alt+C"], &["Alt+Cmd+C"], &["Ctrl+Cmd+C"]),
     // (⌃⌥⌘F by itself floated a window, until Float was a group: F again
     // does what it did.)
-    s(Shortcut::Float, "float-window", WINDOWS, "Float over the tiles, or tile", &["Ctrl+Alt+Cmd+F F"], &["Ctrl+Alt+Cmd+F F"], &["Ctrl+Alt+Cmd+F F"]),
-    s(Shortcut::FloatAlone, "float-alone", WINDOWS, "Float out of its group, or tile", &["Ctrl+Alt+Cmd+F W"], &["Ctrl+Alt+Cmd+F W"], &["Ctrl+Alt+Cmd+F W"]),
-    s(Shortcut::FloatApp, "float-app", WINDOWS, "Always float the application, or not", &["Ctrl+Alt+Cmd+F A"], &["Ctrl+Alt+Cmd+F A"], &["Ctrl+Alt+Cmd+F A"]),
-    s(Shortcut::MakeMain, "make-main", WINDOWS, "Make it the main window", &["Ctrl+Alt+Cmd+M"], &["Ctrl+Alt+Cmd+M"], &["Ctrl+Alt+Cmd+M"]),
-    s(Shortcut::PinMain, "pin-main", WINDOWS, "Pin it as the main window, or let it go", &["Ctrl+Alt+Shift+Cmd+M"], &["Ctrl+Alt+Shift+Cmd+M"], &["Ctrl+Alt+Shift+Cmd+M"]),
-    s(Shortcut::SwapMain, "swap-main", WINDOWS, "Swap with the previous main window", &["Ctrl+Alt+Cmd+Backspace"], &["Ctrl+Alt+Cmd+Backspace"], &["Ctrl+Alt+Cmd+Backspace"]),
+    s(Shortcut::Float, "float-window", FLOATING, "Float over the tiles, or tile", &["Ctrl+Alt+Cmd+F F"], &["Ctrl+Alt+Cmd+F F"], &["Ctrl+Alt+Cmd+F F"]),
+    s(Shortcut::FloatAlone, "float-alone", FLOATING, "Float out of its group, or tile", &["Ctrl+Alt+Cmd+F W"], &["Ctrl+Alt+Cmd+F W"], &["Ctrl+Alt+Cmd+F W"]),
+    s(Shortcut::FloatApp, "float-app", FLOATING, "Always float the application, or not", &["Ctrl+Alt+Cmd+F A"], &["Ctrl+Alt+Cmd+F A"], &["Ctrl+Alt+Cmd+F A"]),
+    s(Shortcut::MakeMain, "make-main", FLOATING, "Make it the main window", &["Ctrl+Alt+Cmd+M"], &["Ctrl+Alt+Cmd+M"], &["Ctrl+Alt+Cmd+M"]),
+    s(Shortcut::PinMain, "pin-main", FLOATING, "Pin it as the main window, or let it go", &["Ctrl+Alt+Shift+Cmd+M"], &["Ctrl+Alt+Shift+Cmd+M"], &["Ctrl+Alt+Shift+Cmd+M"]),
+    s(Shortcut::SwapMain, "swap-main", FLOATING, "Swap with the previous main window", &["Ctrl+Alt+Cmd+Backspace"], &["Ctrl+Alt+Cmd+Backspace"], &["Ctrl+Alt+Cmd+Backspace"]),
     // By direction, as tiling window managers do it (vim's H J K L: i3,
     // sway, bspwm, Hyprland, Amethyst), the same keys in every profile.
-    s(Shortcut::Focus(Dir::Left), "focus-left", WINDOWS, "Focus the window to the left", &["Ctrl+Alt+Cmd+H"], &["Ctrl+Alt+Cmd+H"], &["Ctrl+Alt+Cmd+H"]),
-    s(Shortcut::Focus(Dir::Down), "focus-down", WINDOWS, "Focus the window below", &["Ctrl+Alt+Cmd+J"], &["Ctrl+Alt+Cmd+J"], &["Ctrl+Alt+Cmd+J"]),
-    s(Shortcut::Focus(Dir::Up), "focus-up", WINDOWS, "Focus the window above", &["Ctrl+Alt+Cmd+K"], &["Ctrl+Alt+Cmd+K"], &["Ctrl+Alt+Cmd+K"]),
-    s(Shortcut::Focus(Dir::Right), "focus-right", WINDOWS, "Focus the window to the right", &["Ctrl+Alt+Cmd+L"], &["Ctrl+Alt+Cmd+L"], &["Ctrl+Alt+Cmd+L"]),
-    s(Shortcut::Swap(Dir::Left), "swap-left", WINDOWS, "Swap with the tile to the left", &["Ctrl+Alt+Shift+Cmd+H"], &["Ctrl+Alt+Shift+Cmd+H"], &["Ctrl+Alt+Shift+Cmd+H"]),
-    s(Shortcut::Swap(Dir::Down), "swap-down", WINDOWS, "Swap with the tile below", &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"]),
-    s(Shortcut::Swap(Dir::Up), "swap-up", WINDOWS, "Swap with the tile above", &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"]),
-    s(Shortcut::Swap(Dir::Right), "swap-right", WINDOWS, "Swap with the tile to the right", &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"]),
-    s(Shortcut::Resize(Dir::Left), "resize-left", WINDOWS, "Move the tile's edge left", &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"]),
-    s(Shortcut::Resize(Dir::Right), "resize-right", WINDOWS, "Move the tile's edge right", &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"]),
-    s(Shortcut::Resize(Dir::Up), "resize-up", WINDOWS, "Move the tile's edge up", &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"]),
-    s(Shortcut::Resize(Dir::Down), "resize-down", WINDOWS, "Move the tile's edge down", &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"]),
-    s(Shortcut::NextLayout, "next-layout", ARRANGE, "Next auto-tiling layout", &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"]),
-    s(Shortcut::PreviousLayout, "previous-layout", ARRANGE, "Previous auto-tiling layout", &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"]),
-    s(Shortcut::RotateTiles(true), "rotate-tiles", ARRANGE, "Rotate the tiles", &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"]),
-    s(Shortcut::RotateTiles(false), "rotate-tiles-back", ARRANGE, "Rotate the tiles back", &["Ctrl+Alt+Shift+Cmd+R"], &["Ctrl+Alt+Shift+Cmd+R"], &["Ctrl+Alt+Shift+Cmd+R"]),
-    s(Shortcut::FlipTiles(true), "flip-tiles-across", ARRANGE, "Flip the tiles left and right", &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"]),
-    s(Shortcut::FlipTiles(false), "flip-tiles-up-down", ARRANGE, "Flip the tiles top and bottom", &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"]),
-    s(Shortcut::EvenOutTiles, "even-out-tiles", ARRANGE, "Even out the tiles", &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"]),
-    s(Shortcut::ToggleSplit, "toggle-split", WINDOWS, "Turn the tile's split", &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"]),
-    s(Shortcut::MoreGap, "more-gap", ARRANGE, "More space between windows", &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"]),
-    s(Shortcut::LessGap, "less-gap", ARRANGE, "Less space between windows", &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"]),
-    s(Shortcut::MoreMains, "more-main-windows", ARRANGE, "More main windows", &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"]),
-    s(Shortcut::FewerMains, "fewer-main-windows", ARRANGE, "Fewer main windows", &["Ctrl+Alt+Cmd+D"], &["Ctrl+Alt+Cmd+D"], &["Ctrl+Alt+Cmd+D"]),
-    s(Shortcut::BiggerMain, "bigger-main", ARRANGE, "Make the main windows bigger", &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"]),
-    s(Shortcut::SmallerMain, "smaller-main", ARRANGE, "Make the main windows smaller", &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"]),
-    s(Shortcut::AllWorkspaces, "all-workspaces", WINDOWS, "Show on all workspaces", &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"]),
-    s(Shortcut::Preselect(Dir::Left), "preselect-left", WINDOWS, "Next window to the tile's left", &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"]),
-    s(Shortcut::Preselect(Dir::Down), "preselect-down", WINDOWS, "Next window below the tile", &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"]),
-    s(Shortcut::Preselect(Dir::Up), "preselect-up", WINDOWS, "Next window above the tile", &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"]),
-    s(Shortcut::Preselect(Dir::Right), "preselect-right", WINDOWS, "Next window to the tile's right", &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"]),
-    s(Shortcut::FocusInOrder(true), "focus-next-tile", WINDOWS, "Focus the next tile", &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"]),
-    s(Shortcut::FocusInOrder(false), "focus-previous-tile", WINDOWS, "Focus the previous tile", &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"]),
-    s(Shortcut::SwapInOrder(true), "swap-next-tile", WINDOWS, "Swap with the next tile", &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"]),
-    s(Shortcut::SwapInOrder(false), "swap-previous-tile", WINDOWS, "Swap with the previous tile", &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"]),
-    s(Shortcut::ColumnWidth, "column-width", WINDOWS, "Next column width (Scrolling)", &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"]),
-    s(Shortcut::RotateWindows(true), "rotate-windows", ARRANGE, "Move every tile's window on one", &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"]),
-    s(Shortcut::RotateWindows(false), "rotate-windows-back", ARRANGE, "Move every tile's window back one", &["Ctrl+Alt+Shift+Cmd+Comma"], &["Ctrl+Alt+Shift+Cmd+Comma"], &["Ctrl+Alt+Shift+Cmd+Comma"]),
-    s(Shortcut::ToScratchpad, "to-scratchpad", WINDOWS, "Move to the scratchpad", &["Ctrl+Alt+Shift+Cmd+Minus"], &["Ctrl+Alt+Shift+Cmd+Minus"], &["Ctrl+Alt+Shift+Cmd+Minus"]),
+    s(Shortcut::Focus(Dir::Left), "focus-left", FOCUS, "Focus the window to the left", &["Ctrl+Alt+Cmd+H"], &["Ctrl+Alt+Cmd+H"], &["Ctrl+Alt+Cmd+H"]),
+    s(Shortcut::Focus(Dir::Down), "focus-down", FOCUS, "Focus the window below", &["Ctrl+Alt+Cmd+J"], &["Ctrl+Alt+Cmd+J"], &["Ctrl+Alt+Cmd+J"]),
+    s(Shortcut::Focus(Dir::Up), "focus-up", FOCUS, "Focus the window above", &["Ctrl+Alt+Cmd+K"], &["Ctrl+Alt+Cmd+K"], &["Ctrl+Alt+Cmd+K"]),
+    s(Shortcut::Focus(Dir::Right), "focus-right", FOCUS, "Focus the window to the right", &["Ctrl+Alt+Cmd+L"], &["Ctrl+Alt+Cmd+L"], &["Ctrl+Alt+Cmd+L"]),
+    s(Shortcut::Swap(Dir::Left), "swap-left", FOCUS, "Swap with the tile to the left", &["Ctrl+Alt+Shift+Cmd+H"], &["Ctrl+Alt+Shift+Cmd+H"], &["Ctrl+Alt+Shift+Cmd+H"]),
+    s(Shortcut::Swap(Dir::Down), "swap-down", FOCUS, "Swap with the tile below", &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"]),
+    s(Shortcut::Swap(Dir::Up), "swap-up", FOCUS, "Swap with the tile above", &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"]),
+    s(Shortcut::Swap(Dir::Right), "swap-right", FOCUS, "Swap with the tile to the right", &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"]),
+    s(Shortcut::Resize(Dir::Left), "resize-left", EDGES, "Move the tile's edge left", &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"]),
+    s(Shortcut::Resize(Dir::Right), "resize-right", EDGES, "Move the tile's edge right", &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"]),
+    s(Shortcut::Resize(Dir::Up), "resize-up", EDGES, "Move the tile's edge up", &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"]),
+    s(Shortcut::Resize(Dir::Down), "resize-down", EDGES, "Move the tile's edge down", &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"]),
+    s(Shortcut::NextLayout, "next-layout", AUTO_TILING, "Next auto-tiling layout", &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"]),
+    s(Shortcut::PreviousLayout, "previous-layout", AUTO_TILING, "Previous auto-tiling layout", &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"]),
+    s(Shortcut::RotateTiles(true), "rotate-tiles", REARRANGE, "Rotate the tiles", &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"]),
+    s(Shortcut::RotateTiles(false), "rotate-tiles-back", REARRANGE, "Rotate the tiles back", &["Ctrl+Alt+Shift+Cmd+R"], &["Ctrl+Alt+Shift+Cmd+R"], &["Ctrl+Alt+Shift+Cmd+R"]),
+    s(Shortcut::FlipTiles(true), "flip-tiles-across", REARRANGE, "Flip the tiles left and right", &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"]),
+    s(Shortcut::FlipTiles(false), "flip-tiles-up-down", REARRANGE, "Flip the tiles top and bottom", &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"]),
+    s(Shortcut::EvenOutTiles, "even-out-tiles", REARRANGE, "Even out the tiles", &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"]),
+    s(Shortcut::ToggleSplit, "toggle-split", EDGES, "Turn the tile's split", &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"]),
+    s(Shortcut::MoreGap, "more-gap", AUTO_TILING, "More space between windows", &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"]),
+    s(Shortcut::LessGap, "less-gap", AUTO_TILING, "Less space between windows", &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"]),
+    s(Shortcut::MoreMains, "more-main-windows", AUTO_TILING, "More main windows", &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"]),
+    s(Shortcut::FewerMains, "fewer-main-windows", AUTO_TILING, "Fewer main windows", &["Ctrl+Alt+Cmd+D"], &["Ctrl+Alt+Cmd+D"], &["Ctrl+Alt+Cmd+D"]),
+    s(Shortcut::BiggerMain, "bigger-main", AUTO_TILING, "Make the main windows bigger", &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"]),
+    s(Shortcut::SmallerMain, "smaller-main", AUTO_TILING, "Make the main windows smaller", &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"]),
+    s(Shortcut::AllWorkspaces, "all-workspaces", WORKSPACES, "Show on all workspaces", &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"]),
+    s(Shortcut::Preselect(Dir::Left), "preselect-left", EDGES, "Next window to the tile's left", &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"]),
+    s(Shortcut::Preselect(Dir::Down), "preselect-down", EDGES, "Next window below the tile", &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"]),
+    s(Shortcut::Preselect(Dir::Up), "preselect-up", EDGES, "Next window above the tile", &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"]),
+    s(Shortcut::Preselect(Dir::Right), "preselect-right", EDGES, "Next window to the tile's right", &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"]),
+    s(Shortcut::FocusInOrder(true), "focus-next-tile", FOCUS, "Focus the next tile", &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"]),
+    s(Shortcut::FocusInOrder(false), "focus-previous-tile", FOCUS, "Focus the previous tile", &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"]),
+    s(Shortcut::SwapInOrder(true), "swap-next-tile", FOCUS, "Swap with the next tile", &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"]),
+    s(Shortcut::SwapInOrder(false), "swap-previous-tile", FOCUS, "Swap with the previous tile", &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"]),
+    s(Shortcut::ColumnWidth, "column-width", EDGES, "Next column width (Scrolling)", &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"]),
+    s(Shortcut::RotateWindows(true), "rotate-windows", REARRANGE, "Move every tile's window on one", &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"]),
+    s(Shortcut::RotateWindows(false), "rotate-windows-back", REARRANGE, "Move every tile's window back one", &["Ctrl+Alt+Shift+Cmd+Comma"], &["Ctrl+Alt+Shift+Cmd+Comma"], &["Ctrl+Alt+Shift+Cmd+Comma"]),
+    s(Shortcut::ToScratchpad, "to-scratchpad", FLOATING, "Move to the scratchpad", &["Ctrl+Alt+Shift+Cmd+Minus"], &["Ctrl+Alt+Shift+Cmd+Minus"], &["Ctrl+Alt+Shift+Cmd+Minus"]),
     s(Shortcut::Scratchpad, "scratchpad", ARRANGE, "Show or hide the scratchpad", &["Ctrl+Alt+Cmd+Minus"], &["Ctrl+Alt+Cmd+Minus"], &["Ctrl+Alt+Cmd+Minus"]),
     s(Shortcut::Hide, "hide-window", WINDOWS, "Hide window", &["Cmd+M"], &[], &["Ctrl+Alt+M"]),
     s(Shortcut::HideApp, "hide-app", WINDOWS, "Hide the application", &["Cmd+H"], &[], &["Ctrl+Alt+H"]),
@@ -995,8 +1049,8 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
         &["Ctrl+Alt+Cmd+Left", "Ctrl+Alt+Cmd+V P"],
     ),
     s(Shortcut::TileAll, "tile-all", ARRANGE, "Tile all windows on the display", &["Ctrl+Cmd+Return"], &["Alt+Cmd+Return"], &["Ctrl+Cmd+Return"]),
-    s(Shortcut::AutoTile, "auto-tiling", ARRANGE, "Auto-tiling on or off", &["Ctrl+Alt+Cmd+T"], &["Alt+Cmd+T"], &["Ctrl+Alt+Cmd+T"]),
-    s(Shortcut::FocusMode, "focus-mode", ARRANGE, "Focus mode on or off", &["Ctrl+Alt+Cmd+O"], &["Alt+Cmd+O"], &["Ctrl+Alt+Cmd+O"]),
+    s(Shortcut::AutoTile, "auto-tiling", AUTO_TILING, "Auto-tiling on or off", &["Ctrl+Alt+Cmd+T"], &["Alt+Cmd+T"], &["Ctrl+Alt+Cmd+T"]),
+    s(Shortcut::FocusMode, "focus-mode", AUTO_TILING, "Focus mode on or off", &["Ctrl+Alt+Cmd+O"], &["Alt+Cmd+O"], &["Ctrl+Alt+Cmd+O"]),
     s(Shortcut::ZoomAll, "zoom-all", ARRANGE, "Zoom or unzoom all windows on the display", &["Ctrl+Alt+Cmd+Return"], &["Ctrl+Alt+Cmd+Return"], &["Ctrl+Alt+Cmd+Return"]),
     s(Shortcut::CascadeAll, "cascade-all", ARRANGE, "Cascade all windows on the display", &["Ctrl+Cmd+Backslash"], &["Alt+Cmd+Backslash"], &["Ctrl+Cmd+Backslash"]),
     s(Shortcut::FanOut, "fan-out", ARRANGE, "Fan out all windows, tabs side by side", &["Ctrl+Cmd+Slash"], &["Alt+Cmd+Slash"], &["Ctrl+Cmd+Slash"]),
@@ -1010,7 +1064,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToNextWorkspace,
         "window-to-next-workspace",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to the next workspace",
         &["Ctrl+Shift+Right", "Ctrl+Alt+Cmd+V Right"],
         &["Ctrl+Shift+Cmd+Right", "Ctrl+Alt+Cmd+V Right"],
@@ -1019,7 +1073,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToPreviousWorkspace,
         "window-to-previous-workspace",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to the previous workspace",
         &["Ctrl+Shift+Left", "Ctrl+Alt+Cmd+V Left"],
         &["Ctrl+Shift+Cmd+Left", "Ctrl+Alt+Cmd+V Left"],
@@ -1037,7 +1091,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(0),
         "window-to-workspace-1",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 1",
         &["Ctrl+Shift+1", "Ctrl+Alt+Cmd+V 1"],
         &["Ctrl+Shift+Cmd+1", "Ctrl+Alt+Cmd+V 1"],
@@ -1046,7 +1100,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(1),
         "window-to-workspace-2",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 2",
         &["Ctrl+Shift+2", "Ctrl+Alt+Cmd+V 2"],
         &["Ctrl+Shift+Cmd+2", "Ctrl+Alt+Cmd+V 2"],
@@ -1055,7 +1109,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(2),
         "window-to-workspace-3",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 3",
         &["Ctrl+Shift+3", "Ctrl+Alt+Cmd+V 3"],
         &["Ctrl+Shift+Cmd+3", "Ctrl+Alt+Cmd+V 3"],
@@ -1064,7 +1118,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(3),
         "window-to-workspace-4",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 4",
         &["Ctrl+Shift+4", "Ctrl+Alt+Cmd+V 4"],
         &["Ctrl+Shift+Cmd+4", "Ctrl+Alt+Cmd+V 4"],
@@ -1073,7 +1127,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(4),
         "window-to-workspace-5",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 5",
         &["Ctrl+Shift+5", "Ctrl+Alt+Cmd+V 5"],
         &["Ctrl+Shift+Cmd+5", "Ctrl+Alt+Cmd+V 5"],
@@ -1082,7 +1136,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(5),
         "window-to-workspace-6",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 6",
         &["Ctrl+Shift+6", "Ctrl+Alt+Cmd+V 6"],
         &["Ctrl+Shift+Cmd+6", "Ctrl+Alt+Cmd+V 6"],
@@ -1091,7 +1145,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(6),
         "window-to-workspace-7",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 7",
         &["Ctrl+Shift+7", "Ctrl+Alt+Cmd+V 7"],
         &["Ctrl+Shift+Cmd+7", "Ctrl+Alt+Cmd+V 7"],
@@ -1100,7 +1154,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(7),
         "window-to-workspace-8",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 8",
         &["Ctrl+Shift+8", "Ctrl+Alt+Cmd+V 8"],
         &["Ctrl+Shift+Cmd+8", "Ctrl+Alt+Cmd+V 8"],
@@ -1109,7 +1163,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(
         Shortcut::WindowToWorkspace(8),
         "window-to-workspace-9",
-        WORKSPACES,
+        TO_WORKSPACES,
         "Window to workspace 9",
         &["Ctrl+Shift+9", "Ctrl+Alt+Cmd+V 9"],
         &["Ctrl+Shift+Cmd+9", "Ctrl+Alt+Cmd+V 9"],
@@ -1119,6 +1173,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::SwitchAppsHere, "switch-apps-here", SWITCHING, "Switch applications on the workspaces showing", &["Alt+Tab"], &[], &[]),
     s(Shortcut::SwitchWindows, "switch-windows", SWITCHING, "Switch windows of the application", &["Cmd+Grave"], &["Alt+Grave"], &["Ctrl+Grave"]),
     s(Shortcut::Overview, "overview", SWITCHING, "Overview of every window", &["Ctrl+Up"], &["Cmd+Tab"], &["Cmd+Space"]),
+    s(Shortcut::AppOverview, "app-overview", SWITCHING, "Overview of the application's windows", &["Ctrl+Down"], &["Ctrl+Down"], &["Ctrl+Down"]),
     s(Shortcut::Palette, "palette", DESKTOP, "Command palette", &["Cmd+Space"], &["Cmd+S"], &["Alt+Space"]),
     s(Shortcut::Find, "find", DESKTOP, "Find", &["Alt+Cmd+Space"], &["Cmd+F"], &["Ctrl+Alt+F"]),
     s(Shortcut::EmojiPicker, "emoji-picker", DESKTOP, "Emoji & symbols", &["Ctrl+Cmd+Space"], &["Cmd+Period"], &["Ctrl+Cmd+Space"]),
@@ -1141,7 +1196,7 @@ pub fn by_id(id: &str) -> Option<&'static ShortcutInfo> {
 }
 
 /// The groups, in order.
-pub const GROUPS: &[&str] = &[WINDOWS, ARRANGE, WORKSPACES, SWITCHING, DESKTOP, SCREENSHOTS];
+pub const GROUPS: &[&str] = &[HALVES, THIRDS, ZOOM, FOCUS, EDGES, FLOATING, WINDOWS, AUTO_TILING, REARRANGE, ARRANGE, WORKSPACES, TO_WORKSPACES, SWITCHING, DESKTOP, SCREENSHOTS];
 
 /// Keys changed from a platform's, by shortcut id; an empty list turns a
 /// shortcut off. Ids not listed keep their platform's keys.
@@ -1158,7 +1213,121 @@ pub fn keys_for(info: &ShortcutInfo, profile: &KeyboardProfile) -> Vec<Keys> {
 /// Every shortcut's keys and what they do in `profile` (the first
 /// shortcut wins a clash).
 pub fn bindings(profile: &KeyboardProfile) -> Vec<(Keys, Shortcut)> {
+    bindings_with(profile, &[])
+}
+
+/// The shortcuts a command shortcut can never take: what gets the person
+/// out of trouble or into the desktop's own tools.
+pub const KEPT_FROM_COMMANDS: [Shortcut; 3] = [Shortcut::Lock, Shortcut::Palette, Shortcut::ActivityMonitor];
+
+/// Why a command shortcut can't have `keys` in `profile`, or `None` when
+/// it can. Kept are: the keys of [`KEPT_FROM_COMMANDS`] in this profile,
+/// Olo Rescue (Ctrl+Shift+Cmd+Delete or Backspace), the emergency quit
+/// (Ctrl+Alt+Backspace), switching to a text console (Ctrl+Alt+F1 to
+/// F12), Escape, a modifier alone, and keys that type: a first part needs
+/// Ctrl, Alt or Cmd unless it's a key meant for shortcuts (F1 to F24,
+/// Print, the spare launch keys). A second part is checked both as
+/// written and as pressed with the first's modifiers still held. The reason is for the person and never
+/// names the program.
+pub fn refuse_command_keys(keys: &Keys, profile: &KeyboardProfile) -> Option<String> {
+    // Every chord the keys are pressed as: the first, and a second part
+    // both as written and with the first's modifiers still held (the
+    // keymap takes either: `Keys::picked_by`).
+    let mut pressed = vec![(true, keys.first)];
+    if let Some(then) = keys.then {
+        let f = keys.first;
+        let held = Chord { ctrl: then.ctrl || f.ctrl, alt: then.alt || f.alt, shift: then.shift || f.shift, cmd: then.cmd || f.cmd, key: then.key };
+        pressed.push((false, then));
+        pressed.push((false, held));
+    }
+    for (first, chord) in pressed {
+        if let Some(why) = kept_chord(chord) {
+            return Some(why.into());
+        }
+        let plain = !(chord.ctrl || chord.alt || chord.cmd);
+        // (The second part of two may be a plain key: "Ctrl+Alt+Cmd+Z V".)
+        if first && plain && !assignable_alone(chord.key) {
+            return Some("Keys that type are kept for typing. Add Ctrl, Alt or Cmd.".into());
+        }
+        for info in SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action)) {
+            let theirs = keys_for(info, profile);
+            let taken = if first { theirs.iter().any(|k| k.clashes(keys)) } else { theirs.iter().any(|k| k.first == chord) };
+            if taken {
+                let what = match info.action {
+                    Shortcut::Lock => "locking the screen",
+                    Shortcut::Palette => "the Palette",
+                    _ => "Activity Monitor",
+                };
+                return Some(format!("These keys are kept for {what} in this keyboard profile."));
+            }
+        }
+    }
+    None
+}
+
+/// A key that types nothing and is meant for shortcuts, so it may start
+/// a command alone: F1 to F24, Print, and the spare launch keys
+/// (Prog1 to Prog4). Not media, brightness or other keys with jobs of
+/// their own.
+fn assignable_alone(key: u32) -> bool {
+    const PRINT: u32 = 99;
+    matches!(key, 59..=68 | 87 | 88 | 183..=194 | PRINT | 148 | 149 | 202 | 203)
+}
+
+/// Why `chord` is kept whatever the profile, if it is: a modifier alone,
+/// Escape, Olo Rescue, the emergency quit, a switch to a text console.
+fn kept_chord(chord: Chord) -> Option<&'static str> {
+    const ESC: u32 = 1;
+    const BACKSPACE: u32 = 14;
+    const DELETE: u32 = 111;
+    let f1_to_f12 = (59..=68).contains(&chord.key) || chord.key == 87 || chord.key == 88;
+    if MODIFIER_KEYS.contains(&chord.key) {
+        Some("A modifier key alone can't start a command.")
+    } else if chord.key == ESC {
+        Some("Escape is kept for cancelling.")
+    } else if chord.ctrl && chord.shift && chord.cmd && matches!(chord.key, DELETE | BACKSPACE) {
+        Some("These keys are kept for Olo Rescue.")
+    } else if chord.ctrl && chord.alt && chord.key == BACKSPACE {
+        Some("Ctrl+Alt+Backspace is kept for quitting Olo in an emergency.")
+    } else if chord.ctrl && chord.alt && f1_to_f12 {
+        Some("Ctrl+Alt and a function key are kept for switching to a text console.")
+    } else {
+        None
+    }
+}
+
+/// Whether `chord` must reach the desktop even in the middle of a group
+/// of shortcuts waiting for its second key: Lock, the Palette or
+/// Activity Monitor in `bindings`, or a key kept whatever the profile.
+pub fn desktop_keeps(chord: Chord, bindings: &[(Keys, Shortcut)]) -> bool {
+    (!MODIFIER_KEYS.contains(&chord.key) && chord.key != 1 && kept_chord(chord).is_some())
+        || bindings.iter().any(|(k, s)| KEPT_FROM_COMMANDS.contains(s) && k.first == chord)
+}
+
+/// [`bindings`], with the person's own programs ([`CommandShortcut`])
+/// before every shortcut but those kept from them
+/// ([`refuse_command_keys`]): keys they gave a program are the
+/// program's, unless a change of profile gave them to Lock, the Palette
+/// or Activity Monitor since.
+pub fn bindings_with(profile: &KeyboardProfile, commands: &[CommandShortcut]) -> Vec<(Keys, Shortcut)> {
     let mut out: Vec<(Keys, Shortcut)> = Vec::new();
+    for info in SHORTCUTS.iter().filter(|i| KEPT_FROM_COMMANDS.contains(&i.action)) {
+        for c in keys_for(info, profile) {
+            if !out.iter().any(|(o, _)| o.clashes(&c)) {
+                out.push((c, info.action));
+            }
+        }
+    }
+    for (n, command) in commands.iter().enumerate().take(usize::from(u16::MAX)) {
+        if command.command.trim().is_empty() {
+            continue;
+        }
+        for c in command.keys.iter().filter_map(|k| k.parse::<Keys>().ok()) {
+            if refuse_command_keys(&c, profile).is_none() && !out.iter().any(|(o, _)| o.clashes(&c)) {
+                out.push((c, Shortcut::Command(n as u16)));
+            }
+        }
+    }
     // What the person chose before what comes with the platform: a chord
     // they gave a shortcut isn't taken from it by a group that begins
     // with that chord in a newer Olo.
@@ -1589,6 +1758,15 @@ pub struct TilingSettings {
     /// A window dragged by its tab snaps into the places shown while it's
     /// dragged (app_server's `shell::snap`; Preferences ▸ Windows).
     pub snap: bool,
+    /// Preferences ▸ Windows ▸ New Windows in Standard Mode. Also applies
+    /// to floating windows. When an older client omits this field,
+    /// app_server keeps the current setting.
+    #[serde(default = "omitted_new_window_place", skip_serializing_if = "Option::is_none")]
+    pub new_window_place: Option<NewWindowPlace>,
+}
+
+fn omitted_new_window_place() -> Option<NewWindowPlace> {
+    None
 }
 
 /// What [`TilingSettings`] are written as today (`version`).
@@ -1616,6 +1794,7 @@ impl Default for TilingSettings {
             modes: Vec::new(),
             auto: Vec::new(),
             snap: true,
+            new_window_place: Some(NewWindowPlace::Cascade),
         }
     }
 }
@@ -1713,6 +1892,30 @@ impl NewWindows {
     }
 }
 
+/// Where a new window of its own size opens
+/// ([`TilingSettings::new_window_place`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewWindowPlace {
+    /// Start at the top left and take the first free cascade step.
+    #[default]
+    Cascade,
+    /// Start in the middle and step down and right if it is taken.
+    Center,
+}
+
+impl NewWindowPlace {
+    pub const ALL: [NewWindowPlace; 2] = [NewWindowPlace::Cascade, NewWindowPlace::Center];
+
+    /// Its name where it's chosen.
+    pub fn title(self) -> &'static str {
+        match self {
+            NewWindowPlace::Cascade => "Cascaded from the top left",
+            NewWindowPlace::Center => "In the middle of the screen",
+        }
+    }
+}
+
 /// How many main windows Main and Stack has on a display's (`display`,
 /// its `display_key`) workspace (counting from 0).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1756,6 +1959,12 @@ pub struct AutoTiling {
 }
 
 impl TilingSettings {
+    /// Where a new window of its own size opens: cascaded from the top
+    /// left unless another place was chosen.
+    pub fn new_window_place(&self) -> NewWindowPlace {
+        self.new_window_place.unwrap_or_default()
+    }
+
     /// Settings from before windowing modes: auto-tiling's ons and offs
     /// as modes.
     pub fn upgrade(&mut self) {
@@ -1892,6 +2101,47 @@ impl TilingSettings {
 
 #[cfg(test)]
 mod tests {
+    /// Keys that get the person out of trouble, or
+    /// type, can't start a command, and a change of profile that gives a
+    /// command's keys to Lock gives them to Lock.
+    #[test]
+    fn command_keys_kept_for_the_desktop() {
+        use super::*;
+        let mac = KeyboardProfile::builtin(Platform::Mac);
+        let refused = |keys: &str, p: &KeyboardProfile| refuse_command_keys(&keys.parse().unwrap(), p);
+        for keys in ["Ctrl+Cmd+Q", "Cmd+Space", "Alt+Cmd+Escape", "Ctrl+Shift+Cmd+Delete", "Ctrl+Shift+Cmd+Backspace", "Ctrl+Alt+Backspace", "Ctrl+Alt+F2", "Escape", "Q", "Shift+Q", "Ctrl+Alt+Y Escape"] {
+            assert!(refused(keys, &mac).is_some(), "{keys} was let start a command");
+        }
+        // A modifier alone (Alt, written by its code), with or without others.
+        assert!(refused("Key56", &mac).is_some_and(|why| why.contains("modifier")) && refused("Ctrl+Key56", &mac).is_some());
+        for keys in ["Cmd+Q", "Ctrl+Alt+T", "F5", "Ctrl+Alt+Y U"] {
+            assert_eq!(refused(keys, &mac), None, "{keys}");
+        }
+        // A second part as pressed with the first's modifiers still held:
+        // Cmd+Y then L is Cmd+L (Lock on Windows), and the others likewise.
+        let windows = KeyboardProfile::builtin(Platform::Windows);
+        for keys in ["Cmd+Y L", "Cmd+Y Cmd+L", "Ctrl+Alt+Y Backspace", "Ctrl+Y Alt+F2", "Ctrl+Shift+Cmd+Y Delete"] {
+            assert!(refused(keys, &windows).is_some(), "{keys} was let start a command");
+        }
+        assert_eq!(refused("Cmd+Y K", &windows), None);
+        // Alone: F13 and the launch keys may; brightness (225) may not.
+        assert_eq!(refused("Key183", &mac), None);
+        assert!(refused("Key225", &mac).is_some());
+        let mut custom = windows.clone();
+        custom.shortcuts.insert("lock".into(), vec!["Cmd+K L".into()]);
+        for keys in ["Ctrl+Y Cmd+K", "Cmd+Y K"] {
+            assert!(refused(keys, &custom).is_some(), "{keys} would take the start of Lock");
+        }
+        assert!(refused("Cmd+K T", &custom).is_none(), "a different second key in the group still works");
+        // Cmd+L is free on the Mac profile and Lock's on Windows.
+        let lock_keys: Keys = "Cmd+L".parse().unwrap();
+        let mine = [CommandShortcut { name: "Mine".into(), command: "/bin/true".into(), keys: vec!["Cmd+L".into()] }];
+        assert!(bindings_with(&mac, &mine).contains(&(lock_keys, Shortcut::Command(0))));
+        assert!(refused("Cmd+L", &windows).is_some_and(|why| why.contains("locking")));
+        let after = bindings_with(&windows, &mine);
+        assert!(after.contains(&(lock_keys, Shortcut::Lock)) && !after.iter().any(|(_, s)| matches!(s, Shortcut::Command(_))));
+    }
+
     /// Each workspace's layout its own once chosen, else the default;
     /// the presets read back from the layout and place.
     /// An app's pin: kept, changed, taken away; the part a window's
@@ -1969,6 +2219,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_palette_can_focus_and_swap_main_without_a_front_window() {
+        let mut wrong = Vec::new();
+        if by_id("swap-main").unwrap().acts_on_window() {
+            wrong.push("swap-main".to_owned());
+        }
+        for side in ["left", "right", "up", "down", "next-tile", "previous-tile"] {
+            for (command, needs_window) in [("focus", false), ("swap", true)] {
+                let id = format!("{command}-{side}");
+                if by_id(&id).unwrap().acts_on_window() != needs_window {
+                    wrong.push(id);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
 
     #[test]
     fn a_chord_is_pressed_as_its_keys() {
@@ -2105,6 +2372,12 @@ mod tests {
         let ids: std::collections::HashSet<&str> = SHORTCUTS.iter().map(|i| i.id).collect();
         assert_eq!(ids.len(), SHORTCUTS.len());
         assert!(SHORTCUTS.iter().all(|i| GROUPS.contains(&i.group)));
+        // Each group a card on the shortcuts sheet that can be read at a
+        // glance: none empty, none past a dozen (split it instead).
+        for g in GROUPS {
+            let n = SHORTCUTS.iter().filter(|i| i.group == *g).count();
+            assert!((1..=12).contains(&n), "{g}: {n} shortcuts");
+        }
     }
 
     #[test]

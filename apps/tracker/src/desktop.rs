@@ -5,26 +5,26 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use olo_protocol::deskbar::Spot;
 use olo_kit::{
-    Bounds, Cx, DragAction, DropAccept, DropOffer, Dropped, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Keystroke, LayerKeyboard, LayerShellLayer, Menu,
+    Bounds, Cx, DragAction, DropAccept, DropOffer, Dropped, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Keystroke, LayerKeyboard, LayerShellLayer, Menu, Messenger,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Styled as _, View, WindowOptions, div, menu, metrics as m, point, px, size, style, theme,
     widgets::{TextFieldEvent, open_alert},
 };
 use olo_kit_base::list::SelectionBand;
+use olo_protocol::deskbar::Spot;
 
 use crate::{
     FolderAsk, JobKind, ToHub, WinInfo,
     folder::mods,
     fs::{self, Entry},
     items::{self, DropTarget, ICON_CELL, ItemLayout, Look, Rename, Spring},
-    to_hub, undo, watch,
+    launchers, to_hub, undo, watch,
 };
 
 /// Room left for the Deskbar in its corner (its width).
@@ -47,38 +47,48 @@ pub fn set_deskbar_spot(spot: Spot) -> bool {
     true
 }
 
-/// Default cell for the Trash: in the screen's bottom-right corner unless
-/// Deskbar occupies that corner (`BottomRight`: left of the column at the
-/// bottom; `Bottom`: above the row).
-fn trash_cell(screen: Bounds<Pixels>, spot: Spot) -> Bounds<Pixels> {
-    let cell = size(px(ICON_CELL.0), px(ICON_CELL.1));
-    let right = match spot {
-        Spot::BottomRight => screen.right() - px(DESKBAR_WIDTH),
-        _ => screen.right(),
-    };
-    let bottom = match spot {
-        Spot::Bottom => screen.bottom() - px(DESKBAR_ROW),
-        _ => screen.bottom(),
-    };
-    Bounds { origin: point(right - px(EDGE) - cell.width, bottom - px(EDGE) - cell.height), size: cell }
+/// Older servers report no free area. Allow for Deskbar's row here
+/// only in that case.
+fn free_part(screen: Bounds<Pixels>, free: Option<Bounds<Pixels>>, spot: Spot) -> Bounds<Pixels> {
+    if let Some(free) = free.map(|f| f.intersect(&screen)).filter(|f| !f.is_empty()) {
+        return free;
+    }
+    let mut r = screen;
+    match spot {
+        Spot::Top => {
+            r.origin.y += px(DESKBAR_ROW);
+            r.size.height -= px(DESKBAR_ROW);
+        }
+        Spot::Bottom => r.size.height -= px(DESKBAR_ROW),
+        _ => {}
+    }
+    r
 }
 
-/// The part of `screen` the icons are laid out in: all of it but
-/// Deskbar's room, a strip on its side in a corner, or its edge as a row.
-fn room(screen: Bounds<Pixels>, spot: Spot) -> Bounds<Pixels> {
-    let (w, h) = (px(DESKBAR_WIDTH), px(DESKBAR_ROW));
-    let mut r = screen;
+/// Trash sits at the bottom right unless Deskbar takes that corner.
+fn trash_cell(free: Bounds<Pixels>, spot: Spot) -> Bounds<Pixels> {
+    let cell = size(px(ICON_CELL.0), px(ICON_CELL.1));
+    let right = match spot {
+        Spot::BottomRight => free.right() - px(DESKBAR_WIDTH),
+        _ => free.right(),
+    };
+    let x = (right - px(EDGE) - cell.width).max(free.left());
+    let y = (free.bottom() - px(EDGE) - cell.height).max(free.top());
+    Bounds { origin: point(x, y), size: cell }
+}
+
+/// Keep the grid beside Deskbar's column, even when a panel moves
+/// the column away from the screen edge.
+fn room(free: Bounds<Pixels>, spot: Spot) -> Bounds<Pixels> {
+    let w = px(DESKBAR_WIDTH).min((free.size.width - px(ICON_CELL.0 + 2.0 * EDGE)).max(px(0.0)));
+    let mut r = free;
     match spot {
         Spot::TopRight | Spot::BottomRight => r.size.width -= w,
         Spot::TopLeft | Spot::BottomLeft => {
             r.origin.x += w;
             r.size.width -= w;
         }
-        Spot::Top => {
-            r.origin.y += h;
-            r.size.height -= h;
-        }
-        Spot::Bottom => r.size.height -= h,
+        Spot::Top | Spot::Bottom => {}
     }
     r
 }
@@ -118,7 +128,7 @@ fn grid_slot(k: usize, screen: Bounds<Pixels>) -> Bounds<Pixels> {
     };
     let (col, row) = (k / rows, k % rows);
     let right = screen.right() - px(EDGE + (col as f32 + half.0) * ICON_CELL.0);
-    Bounds { origin: point(right - px(ICON_CELL.0), screen.top() + px(EDGE + (row as f32 + half.1) * ICON_CELL.1)), size: size(px(ICON_CELL.0), px(ICON_CELL.1)) }
+    Bounds { origin: point((right - px(ICON_CELL.0)).max(screen.left()), screen.top() + px(EDGE + (row as f32 + half.1) * ICON_CELL.1)), size: size(px(ICON_CELL.0), px(ICON_CELL.1)) }
 }
 
 /// Icons being moved, by [`place_key`], and where each cell was.
@@ -127,7 +137,7 @@ type Dragged = Vec<(String, Point<Pixels>)>;
 struct Item {
     entry: Entry,
     label: String,
-    icon: &'static str,
+    icon: String,
 }
 
 /// What the desktop is told: by the app, by itself later.
@@ -144,6 +154,8 @@ pub enum DesktopMsg {
     PutPlaces(Placed),
     /// Something it shows that isn't its own changed (a backup's marks).
     Refresh,
+    /// Launchers read on a worker, by path (None: gone).
+    Launchers(Vec<(PathBuf, Option<Entry>)>),
     /// A drag out of it is over.
     DragOver,
 }
@@ -155,6 +167,8 @@ pub struct Desktop {
     /// The Trash, pinned to the bottom-right corner.
     trash: Item,
     selected: BTreeSet<usize>,
+    /// Selected paths temporarily missing from the grid during a launcher read.
+    waiting: BTreeSet<PathBuf>,
     /// A band: where it began, what was selected, where it reaches now.
     band: Option<(Point<Pixels>, SelectionBand, Point<Pixels>)>,
     /// A ~/Desktop item whose name is being edited in place.
@@ -180,6 +194,15 @@ pub struct Desktop {
     focus: FocusHandle,
     /// What the app was last told of it.
     told: Option<WinInfo>,
+    /// This desktop, for its workers to answer.
+    me: Messenger<DesktopMsg>,
+    /// Its `.desktop` files as a worker last read them, by path (a
+    /// launcher's name, icon and program): what a listing shows while the
+    /// file is as it was then. The desktop's own listing, made on its
+    /// thread, reads none (`fs::list_quick`).
+    launchers: HashMap<PathBuf, Entry>,
+    /// Those a worker is reading now.
+    reading: BTreeSet<PathBuf>,
 }
 
 struct Press {
@@ -211,6 +234,58 @@ fn places_path() -> PathBuf {
 }
 
 impl Places {
+    /// One cell per desktop item, with Trash last. Use the saved positions
+    /// whenever the display has room for them.
+    fn cells<'a>(&self, screen: Bounds<Pixels>, free: Option<Bounds<Pixels>>, spot: Spot, paths: impl Iterator<Item = &'a Path>) -> Vec<Bounds<Pixels>> {
+        let free = free_part(screen, free, spot);
+        let room = room(free, spot);
+        let cell = size(px(ICON_CELL.0), px(ICON_CELL.1));
+        let placed = |path: &Path| {
+            if self.icons.is_empty() {
+                return None;
+            }
+            let p = self.icons.get(&place_key(path))?;
+            let x = (screen.right() - px(p[0])).clamp(screen.left(), (screen.right() - cell.width).max(screen.left()));
+            let y = (screen.top() + px(p[1])).clamp(screen.top(), (screen.bottom() - cell.height).max(screen.top()));
+            let bounds = Bounds { origin: point(x, y), size: cell };
+            // Clamping each icon to a panel's edge piles them on top
+            // of one another. Let the grid find a temporary slot for
+            // each one the panel or the shifted column now covers.
+            let left = if free.left() > screen.left() { room.left() } else { free.left() };
+            let right = if free.right() < screen.right() { room.right() } else { free.right() };
+            (x >= left && bounds.right() <= right && y >= free.top() && bounds.bottom() <= free.bottom()).then_some(bounds)
+        };
+        let mut cells: Vec<Option<Bounds<Pixels>>> = paths.map(placed).collect();
+        let (trash, icons) = cells.split_last_mut().expect("the desktop always includes Trash");
+        let corner = trash.get_or_insert_with(|| trash_cell(free, spot));
+        if free != screen {
+            for icon in icons.iter_mut() {
+                if icon.is_some_and(|cell| cell.intersects(corner)) {
+                    *icon = None;
+                }
+            }
+        }
+        // (What the grid goes round: the icons placed by hand and the
+        // Trash, not the grid's own, which past the last column that
+        // shows are stacked over the first round.)
+        let fixed: Vec<_> = icons.iter().flatten().copied().chain([*corner]).collect();
+        let shrink = |b: Bounds<Pixels>| Bounds { origin: point(b.left() + px(4.0), b.top() + px(4.0)), size: size(b.size.width - px(8.0), b.size.height - px(8.0)) };
+        let mut k = 0;
+        for slot in icons {
+            if slot.is_some() {
+                continue;
+            }
+            // The next grid slot no placed icon covers (a few thousand
+            // slots at most).
+            while k < 4096 && fixed.iter().any(|c| shrink(*c).intersects(&grid_slot(k, room))) {
+                k += 1;
+            }
+            *slot = Some(grid_slot(k, room));
+            k += 1;
+        }
+        cells.into_iter().map(|c| c.unwrap_or_default()).collect()
+    }
+
     fn load() -> Places {
         olo_kit::store::load(&places_path()).unwrap_or_default()
     }
@@ -266,8 +341,21 @@ fn pressed(k: &Keystroke, command: &str) -> bool {
     olo_kit_base::keys::shortcut(command).is_some_and(|s| olo_kit::keys::pressed(&s, k))
 }
 
+// A reload can hide a changed launcher before either the watch or the
+// worker supplies its new label. Keep its path until it has an index again.
+fn desktop_selection<'a>(visible: impl Iterator<Item = &'a PathBuf>, selected: &[PathBuf], reading: &BTreeSet<PathBuf>, waiting: &mut BTreeSet<PathBuf>) -> BTreeSet<usize> {
+    waiting.extend(selected.iter().filter(|p| reading.contains(*p)).cloned());
+    let mut indices = BTreeSet::new();
+    for (i, path) in visible.enumerate() {
+        if waiting.remove(path) || selected.contains(path) {
+            indices.insert(i);
+        }
+    }
+    indices
+}
+
 impl Desktop {
-    pub fn new(id: u64, selected: Vec<PathBuf>) -> Self {
+    pub fn new(id: u64, selected: Vec<PathBuf>, cx: &mut Cx<Self>) -> Self {
         // Made up front so it can be watched from the start.
         let _ = std::fs::create_dir_all(desktop_dir());
         let mut d = Desktop {
@@ -275,6 +363,7 @@ impl Desktop {
             items: Vec::new(),
             trash: trash_item(),
             selected: BTreeSet::new(),
+            waiting: BTreeSet::new(),
             band: None,
             editing: None,
             focus_after_edit: false,
@@ -288,6 +377,9 @@ impl Desktop {
             drop_on: None,
             focus: FocusHandle::new(),
             told: None,
+            me: cx.messenger(),
+            launchers: HashMap::new(),
+            reading: BTreeSet::new(),
         };
         d.reload();
         d.select_paths(&selected);
@@ -299,17 +391,23 @@ impl Desktop {
         let mut items = Vec::new();
         for (label, path, icon) in fs::volumes() {
             if let Some(entry) = fs::entry(&path) {
-                items.push(Item { entry, label, icon });
+                items.push(Item { entry, label, icon: icon.into() });
             }
         }
         if let Some(entry) = fs::entry(&fs::home()) {
-            items.push(Item { entry, label: "Home".into(), icon: "home" });
+            items.push(Item { entry, label: "Home".into(), icon: "home".into() });
         }
-        if let Ok(list) = fs::list(&desktop_dir(), false) {
+        if let Ok(list) = fs::list_quick(&desktop_dir(), false) {
+            let mut unread = Vec::new();
+            let present: std::collections::HashSet<_> = list.iter().map(|e| &e.path).collect();
+            self.launchers.retain(|p, _| present.contains(p));
+            self.waiting.retain(|p| present.contains(p));
             for entry in list {
-                let icon = items::icon_of(&entry);
-                items.push(Item { label: entry.name.clone(), entry, icon });
+                let Some(entry) = self.as_read(entry, &mut unread) else { continue };
+                let icon = items::icon_of(&entry).to_owned();
+                items.push(Item { label: entry.label().to_owned(), entry, icon });
             }
+            self.read_launchers(unread);
         }
         // What Open With offers for the kinds here, worked out off the
         // UI thread so a menu finds it at once.
@@ -317,7 +415,71 @@ impl Desktop {
         std::thread::spawn(move || olo_xdg::open::warm(kinds));
         self.items = items;
         self.trash = trash_item();
-        self.select_paths(&selected);
+        self.restore_selection(&selected);
+    }
+
+    /// `listed` as the desktop shows it. A `.desktop` file is shown as a
+    /// worker last read it. Wait for a fresh read if it changed so the
+    /// old command cannot lend its name or icon to a new one.
+    fn as_read(&self, listed: Entry, unread: &mut Vec<PathBuf>) -> Option<Entry> {
+        if listed.is_dir || listed.broken || !launchers::may_be(&listed.path) {
+            return Some(listed);
+        }
+        let read = self.launchers.get(&listed.path);
+        if !read.is_some_and(|r| (r.modified, r.size, r.is_link) == (listed.modified, listed.size, listed.is_link)) {
+            unread.push(listed.path);
+            return None;
+        }
+        read.cloned()
+    }
+
+    /// Reads the launchers at `paths` on a worker, which tells the desktop
+    /// (`DesktopMsg::Launchers`).
+    fn read_launchers(&mut self, paths: Vec<PathBuf>) {
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| self.reading.insert(p.clone())).collect();
+        if paths.is_empty() {
+            return;
+        }
+        let me = self.me.clone();
+        std::thread::spawn(move || {
+            let read = fs::worker_reader();
+            me.send(DesktopMsg::Launchers(
+                paths
+                    .into_iter()
+                    .map(|p| {
+                        let entry = read(&p);
+                        (p, entry)
+                    })
+                    .collect(),
+            ));
+        });
+    }
+
+    /// Launchers a worker read: kept, and the desktop listed again when
+    /// one differs from what it shows (or wasn't shown yet). Returns
+    /// whether it was.
+    fn launchers_read(&mut self, read: Vec<(PathBuf, Option<Entry>)>) -> bool {
+        let mut differs = false;
+        let shown: std::collections::HashMap<_, _> = self.items.iter().map(|it| (&it.entry.path, &it.entry)).collect();
+        for (path, entry) in read {
+            self.reading.remove(&path);
+            let shown = shown.get(&path);
+            match entry {
+                Some(e) => {
+                    differs |= shown.is_none_or(|s| s.launcher != e.launcher);
+                    self.launchers.insert(path, e);
+                }
+                // (Gone: the watch says so.)
+                None => {
+                    self.waiting.remove(&path);
+                    self.launchers.remove(&path);
+                }
+            }
+        }
+        if differs {
+            self.reload();
+        }
+        differs
     }
 
     /// Splice in changes seen on disk: ~/Desktop items that came or went,
@@ -345,15 +507,31 @@ impl Desktop {
                     }
                 }
                 watch::Change::Item { dir, path, entry } if *dir == desk => {
+                    // (Read on the watch's thread, a launcher's file too:
+                    // what a listing shows of it from now.)
+                    match entry {
+                        Some(e) if launchers::may_be(path) => {
+                            self.launchers.insert(path.clone(), e.clone());
+                        }
+                        _ => {
+                            self.launchers.remove(path);
+                        }
+                    }
+                    if entry.is_none() {
+                        self.waiting.remove(path);
+                    }
                     let at = self.items.iter().position(|it| it.entry.path == *path);
                     match (at, entry) {
                         (Some(i), Some(e)) => {
-                            self.items[i].icon = items::icon_of(e);
+                            // (An edited launcher name comes from its
+                            // file, so the label is read again.)
+                            self.items[i].icon = items::icon_of(e).to_owned();
+                            self.items[i].label = e.label().to_owned();
                             self.items[i].entry = e.clone();
                         }
                         (None, Some(e)) if !e.name.starts_with('.') => {
-                            let icon = items::icon_of(e);
-                            self.items.push(Item { label: e.name.clone(), entry: e.clone(), icon });
+                            let icon = items::icon_of(e).to_owned();
+                            self.items.push(Item { label: e.label().to_owned(), entry: e.clone(), icon });
                         }
                         (Some(i), None) => {
                             self.items.remove(i);
@@ -366,7 +544,7 @@ impl Desktop {
             }
         }
         if changed {
-            self.select_paths(&selected);
+            self.restore_selection(&selected);
         }
         changed
     }
@@ -383,21 +561,30 @@ impl Desktop {
         let (Some(it), Some(l)) = (self.item(i), layouts.get(i)) else { return };
         let p = theme::palette();
         let small = items::small(g, &it.entry);
-        items::paint_item(g, l, it.icon, small.as_ref(), self.selected.contains(&i) || self.drop_on == Some(i), true, label, it.entry.broken, &p);
+        items::paint_item(g, l, &it.icon, small.as_ref(), self.selected.contains(&i) || self.drop_on == Some(i), true, label, it.entry.faded(), &p);
         if crate::backups::backed_up(&it.entry.path) {
             items::paint_mark(g, l.icon, &l.name, &p);
         }
     }
 
     pub fn select_paths(&mut self, paths: &[PathBuf]) {
-        self.selected = (0..=self.items.len()).filter(|&i| self.item(i).is_some_and(|it| paths.contains(&it.entry.path))).collect();
+        self.waiting.clear();
+        self.restore_selection(paths);
+    }
+
+    fn restore_selection(&mut self, paths: &[PathBuf]) {
+        let visible = self.items.iter().chain([&self.trash]).map(|it| &it.entry.path);
+        self.selected = desktop_selection(visible, paths, &self.reading, &mut self.waiting);
     }
 
     /// Select `p` and start editing its name in place.
     pub fn edit_name(&mut self, p: &Path, cx: &mut Cx<Self>) {
         if let Some(i) = self.items.iter().position(|it| it.entry.path == p) {
+            self.waiting.clear();
             self.selected = BTreeSet::from([i]);
-            let rename = Rename::new(p.to_owned(), self.items[i].entry.is_link, cx);
+            let e = &self.items[i].entry;
+            let shown = e.launcher.as_ref().and_then(|l| l.application_name());
+            let rename = Rename::new(p.to_owned(), e.is_link, shown, cx);
             cx.subscribe(&rename.field, |d: &mut Desktop, e: &TextFieldEvent, cx| {
                 if matches!(e, TextFieldEvent::Entered) {
                     d.end_rename(true, cx);
@@ -423,52 +610,6 @@ impl Desktop {
     pub fn movable(&self) -> Vec<PathBuf> {
         let dir = desktop_dir();
         self.selected_paths().into_iter().filter(|p| p.parent() == Some(dir.as_path())).collect()
-    }
-
-    /// Where each item's cell is (the Trash last). Icons placed by hand
-    /// stay where they were put (kept on screen); the others fill the
-    /// grid around them as on BeOS: columns downward from the top right,
-    /// beside the Deskbar, wrapping leftward, with the Trash in the
-    /// bottom-right corner unless it was moved.
-    fn cells(&self, screen: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
-        // (The grid and the Trash out of Deskbar's room; icons placed
-        // by hand stay where they were put.)
-        let spot = *DESKBAR.lock().unwrap_or_else(|e| e.into_inner());
-        let room = room(screen, spot);
-        let n = self.items.len() + 1;
-        let cell = size(px(ICON_CELL.0), px(ICON_CELL.1));
-        let placed = |i: usize| {
-            if self.places.icons.is_empty() {
-                return None;
-            }
-            let p = self.places.icons.get(&place_key(&self.item(i)?.entry.path))?;
-            let x = (screen.right() - px(p[0])).clamp(screen.left(), (screen.right() - cell.width).max(screen.left()));
-            let y = (screen.top() + px(p[1])).clamp(screen.top(), (screen.bottom() - cell.height).max(screen.top()));
-            Some(Bounds { origin: point(x, y), size: cell })
-        };
-        let mut cells: Vec<Option<Bounds<Pixels>>> = (0..n).map(placed).collect();
-        if cells[n - 1].is_none() {
-            cells[n - 1] = Some(trash_cell(screen, spot));
-        }
-        // (What the grid goes round: the icons placed by hand and the
-        // Trash, not the grid's own, which past the last column that
-        // shows are stacked over the first round.)
-        let fixed: Vec<Bounds<Pixels>> = cells.iter().flatten().copied().collect();
-        let shrink = |b: Bounds<Pixels>| Bounds { origin: point(b.left() + px(4.0), b.top() + px(4.0)), size: size(b.size.width - px(8.0), b.size.height - px(8.0)) };
-        let mut k = 0;
-        for i in 0..n - 1 {
-            if cells[i].is_some() {
-                continue;
-            }
-            // The next grid slot no placed icon covers (a few thousand
-            // slots at most).
-            while k < 4096 && fixed.iter().any(|c| shrink(*c).intersects(&grid_slot(k, room))) {
-                k += 1;
-            }
-            cells[i] = Some(grid_slot(k, room));
-            k += 1;
-        }
-        cells.into_iter().map(|c| c.unwrap_or_default()).collect()
     }
 
     /// Put the icons that were dragged from here where they were dropped
@@ -550,6 +691,13 @@ impl Desktop {
 
     /// The desktop's commands (its menus' and its keys').
     pub fn command(&mut self, cmd: &str, cx: &mut Cx<Self>) {
+        // One of a launcher's actions (a web app's page), from its menu.
+        if let Some(action) = cmd.strip_prefix(launchers::ACTION) {
+            if let [one] = self.selected_entries().as_slice() {
+                launchers::run_action(&one.path, action);
+            }
+            return;
+        }
         match cmd {
             "clean-up" => {
                 let moved = self.clean_up();
@@ -623,7 +771,7 @@ impl Desktop {
         match hit {
             Some(i) if i == self.items.len() => Menu::new("").item("Open", "open").key("o").item("Empty Trash", "empty-trash").enabled(!fs::trash_is_empty()),
             Some(i) => {
-                let mut m = Menu::new("").item("Open", "open").key("o");
+                let mut m = launchers::action_items(Menu::new("").item("Open", "open").key("o"), &self.selected_entries());
                 // A running app of ours can open another window.
                 if self.selected.len() <= 1 && self.item(i).and_then(|it| fs::running_app(&it.entry)).is_some() {
                     m = m.item("New Window", "new-window");
@@ -681,6 +829,7 @@ impl Desktop {
             // adds it (icons placed anywhere have no order for a range).
             Some(i) if !was_selected => {
                 if !(ctrl || shift) {
+                    self.waiting.clear();
                     self.selected.clear();
                 }
                 self.selected.insert(i);
@@ -694,6 +843,7 @@ impl Desktop {
                     self.band = Some((pos, SelectionBand { base, flip: ctrl }, pos));
                 }
                 if !(ctrl || shift) {
+                    self.waiting.clear();
                     self.selected.clear();
                 }
             }
@@ -728,7 +878,7 @@ impl Desktop {
                 let Some(it) = self.item(i) else { return };
                 let d = items::Drag {
                     paths,
-                    icon: it.icon,
+                    icon: it.icon.clone(),
                     size: f32::from(icon.size.width),
                     hotspot: point((at.x - icon.left()).clamp(px(0.0), icon.size.width), (at.y - icon.top()).clamp(px(0.0), icon.size.height)),
                     ask,
@@ -769,6 +919,7 @@ impl Desktop {
         match (press.button, press.item) {
             (MouseButton::Left, Some(i)) if press.was_selected => {
                 if !(press.ctrl || press.shift) {
+                    self.waiting.clear();
                     self.selected = BTreeSet::from([i]);
                 } else {
                     self.selected.remove(&i);
@@ -859,6 +1010,11 @@ impl View for Desktop {
             }
             DesktopMsg::PutPlaces(moved) => self.put_places(&moved),
             DesktopMsg::Refresh => {}
+            DesktopMsg::Launchers(read) => {
+                if !self.launchers_read(read) {
+                    return;
+                }
+            }
             DesktopMsg::DragOver => {
                 self.press = None;
                 self.dragging = None;
@@ -972,7 +1128,10 @@ impl View for Desktop {
         self.tell_app(cx.surface_id());
         let screen = Bounds { origin: point(px(0.0), px(0.0)), size: cx.viewport_size() };
         self.screen = screen;
-        let cells = self.cells(screen);
+        let free = cx.display_bounds().and_then(olo_kit::theme::free_area_in);
+        let spot = *DESKBAR.lock().unwrap_or_else(|e| e.into_inner());
+        let paths = self.items.iter().chain([&self.trash]).map(|item| item.entry.path.as_path());
+        let cells = self.places.cells(screen, free, spot, paths);
         let n = self.items.len() + 1;
         let bits = |r: Bounds<Pixels>| [r.origin.x, r.origin.y, r.size.width, r.size.height].map(|v| f32::from(v).to_bits());
         let scale = olo_kit::scale_factor().to_bits();
@@ -1008,7 +1167,7 @@ impl View for Desktop {
                 let lit = selected || self.drop_on == Some(i);
                 // (A picture's icon is drawn again as pictures are made small.)
                 let made = items::small_of(&it.entry).map(|_| crate::thumbs::made());
-                let key = style::key((it.entry.look(), &it.label, it.icon, selected, lit, editing == Some(i), crate::backups::backed_up(&it.entry.path), made));
+                let key = style::key((it.entry.look(), &it.label, &it.icon, selected, lit, editing == Some(i), crate::backups::backed_up(&it.entry.path), made));
                 let c = cells[i];
                 cx.canvas(move |d: &Desktop, g, _| d.paint_icon(g, i, editing != Some(i)))
                     .paint_key(key)
@@ -1068,14 +1227,36 @@ fn trash_item() -> Item {
         app_icon: None,
         downloading: None,
         leads_out: None,
+        launcher: None,
         shown: Default::default(),
     });
-    Item { entry, label: "Trash".into(), icon }
+    Item { entry, label: "Trash".into(), icon: icon.into() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_launcher_selection_survives_a_reread() {
+        let launcher = PathBuf::from("Calendar.desktop");
+        let other = PathBuf::from("notes");
+        for watch_first in [true, false] {
+            let mut reading = BTreeSet::from([launcher.clone()]);
+            let mut waiting = BTreeSet::new();
+            let paths = [launcher.clone(), other.clone()];
+            let visible = desktop_selection([&other].into_iter(), &paths, &reading, &mut waiting);
+            assert_eq!(visible, BTreeSet::from([0]));
+            if !watch_first {
+                reading.clear();
+            }
+            let visible = desktop_selection([&other, &launcher].into_iter(), &paths[1..], &reading, &mut waiting);
+            assert_eq!(visible, BTreeSet::from([0, 1]));
+            // A later worker reply cannot select it again after a click elsewhere.
+            let visible = desktop_selection([&launcher, &other].into_iter(), &paths[1..], &BTreeSet::new(), &mut waiting);
+            assert_eq!(visible, BTreeSet::from([1]));
+        }
+    }
 
     /// On the smallest screen the review measured (720 × 450 points) the
     /// grid has its four rows again, its twentieth slot (the last whole
@@ -1124,18 +1305,47 @@ mod tests {
         let screen = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(1280.0), px(800.0)) };
         let corner = Bounds { origin: point(px(1280.0 - EDGE - ICON_CELL.0), px(800.0 - EDGE - ICON_CELL.1)), size: size(px(ICON_CELL.0), px(ICON_CELL.1)) };
 
+        // An older server omits the free area.
+        let trash = |spot| trash_cell(free_part(screen, None, spot), spot);
+
         // Wherever Deskbar isn't in the bottom-right corner, Trash stays put.
         for spot in [Spot::TopRight, Spot::TopLeft, Spot::BottomLeft, Spot::Top] {
-            assert_eq!(trash_cell(screen, spot), corner, "Trash should stay in bottom-right for {spot:?}");
+            assert_eq!(trash(spot), corner, "Trash should stay in bottom-right for {spot:?}");
         }
         // BottomRight: left of Deskbar's column, at the bottom.
-        let br = trash_cell(screen, Spot::BottomRight);
+        let br = trash(Spot::BottomRight);
         assert_eq!(br.right(), px(1280.0 - DESKBAR_WIDTH - EDGE));
         assert_eq!(br.bottom(), px(800.0 - EDGE));
         // Bottom: above Deskbar's row, at the right.
-        let b = trash_cell(screen, Spot::Bottom);
+        let b = trash(Spot::Bottom);
         assert_eq!(b.right(), px(1280.0 - EDGE));
         assert_eq!(b.bottom(), px(800.0 - DESKBAR_ROW - EDGE));
+        let above = room(free_part(screen, None, Spot::Bottom), Spot::Bottom);
+        assert_eq!(trash_cell(free_part(screen, Some(above), Spot::Bottom), Spot::Bottom), b);
+    }
+
+    #[test]
+    fn a_panel_moves_icons_apart_until_it_leaves() {
+        let screen = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)));
+        let mut places = Places::default();
+        let amber = desktop_dir().join("Amber");
+        let blue = desktop_dir().join("Blue");
+        let trash = fs::trash_files();
+        places.icons.insert("Amber".into(), [104.0, 280.0]);
+        places.icons.insert("Blue".into(), [206.0, 280.0]);
+        let layout = |free| places.cells(screen, Some(free), Spot::TopRight, [&amber, &blue, &trash].into_iter().map(PathBuf::as_path));
+        let before = layout(screen);
+        assert_eq!((before[0].left(), before[1].left()), (px(1176.0), px(1074.0)));
+
+        let mut free = screen;
+        free.size.width -= px(160.0);
+        let during = layout(free);
+        assert_eq!(during[2].right(), free.right() - px(EDGE));
+        for (i, icon) in during[..2].iter().enumerate() {
+            assert!(icon.right() <= free.right() - px(DESKBAR_WIDTH));
+            assert!(during[i + 1..].iter().all(|other| !icon.intersects(other)));
+        }
+        assert_eq!(layout(screen), before);
     }
 
     #[test]

@@ -413,9 +413,8 @@ mod handshake_tests {
     /// A connection over a Unix socket says which socket it was made on.
     #[test]
     fn a_unix_connection_says_its_socket() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-transport-sock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/server.sock".len());
+        let dir = scratch.path().to_owned();
         let sock = dir.join("server.sock");
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
@@ -423,7 +422,6 @@ mod handshake_tests {
             let (_, host, on) = RexEndpoint::Unix(sock.clone()).connect_control_stream_on().await.expect("connected");
             assert_eq!((host.as_str(), on.as_deref()), ("localhost", Some(sock.as_path())));
         });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

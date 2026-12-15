@@ -7,7 +7,8 @@
 //!   a repository's worktrees; brush's suggestions from Olo's model
 //!   (complete.rs); sudo's password asked for in a window.
 //! - **Appearance**: the text and its colours, where a window's tabs
-//!   are (`term_look`; Terminal's Settings menu, until then).
+//!   are and whether the chosen one takes its group's colour
+//!   (`term_look`; Terminal's Settings menu, until then).
 //! - **Coding Agents**: whether they are told about the repositories in
 //!   their tab's group, keep their tab's title current, are told to use
 //!   Agent Screens, and what Keep It Going types to one that has stopped.
@@ -31,7 +32,7 @@ pub enum Page {
 /// Every page of the pane, one size (nothing moves from one section to
 /// the next): as wide as Coding Agents' notes read well at, as tall as
 /// its tallest (Appearance, including the installed font selector).
-pub const SIZE: (u32, u32) = (600, 564);
+pub const SIZE: (u32, u32) = (600, 614);
 
 pub fn ui(ui: &mut Ui, page: Page) {
     // (What they say of each setting in the small size, on its 15-point
@@ -49,7 +50,7 @@ pub fn ui(ui: &mut Ui, page: Page) {
             });
             crate::complete::ui(ui);
         }
-        Page::Appearance => crate::term_look::ui_with_text(ui, olo_protocol::TERMINAL_TEXT_SIZE, &olo_protocol::TERMINAL_TEXT_SIZES, |s| &mut s.terminal.look, Some(font)),
+        Page::Appearance => crate::term_look::ui_with_text(ui, olo_protocol::TERMINAL_TEXT_SIZE, &olo_protocol::TERMINAL_TEXT_SIZES, |s| &mut s.terminal.look, Some(font), Some(tint_chosen_tab)),
         Page::Agents => coding_agents(ui),
     }
 }
@@ -68,6 +69,7 @@ pub fn reset(page: Page, settings: &mut Settings, from: &Settings) {
             t.font_family.clone_from(&f.font_family);
             t.font_weight = f.font_weight;
             t.font_style.clone_from(&f.font_style);
+            t.tint_chosen_tab = f.tint_chosen_tab;
         }
         Page::Agents => {
             (t.agent_context, t.agent_titles, t.agent_screens) = (f.agent_context, f.agent_titles, f.agent_screens);
@@ -185,6 +187,12 @@ fn font_style(ui: &mut Ui, divider: f32, family: &str, fonts_loaded: bool) {
     });
 }
 
+/// Under where the tabs go: the chosen tab in its group's colour.
+fn tint_chosen_tab(ui: &mut Ui) {
+    ui.check("Fill the chosen tab with its group’s colour", ui.s.terminal.tint_chosen_tab(), |s, v| s.terminal.tint_chosen_tab = Some(v));
+    ui.note("In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.");
+}
+
 fn worktrees(ui: &mut Ui) {
     let t = ui.s.terminal.clone();
     ui.bbox("Git Worktrees", |ui| {
@@ -287,12 +295,14 @@ mod tests {
         settings.terminal.font_family = "DejaVu Sans Mono".into();
         settings.terminal.font_weight = olo_protocol::TermFontWeight::Medium;
         settings.terminal.font_style = "Medium".into();
+        settings.terminal.tint_chosen_tab = Some(false);
         settings.terminal.look.text_size = 18.0;
         settings.terminal.worktrees = "/work/trees".into();
         super::reset(super::Page::Appearance, &mut settings, &defaults);
         assert_eq!(settings.terminal.font_family, defaults.terminal.font_family);
         assert_eq!(settings.terminal.font_weight, defaults.terminal.font_weight);
         assert_eq!(settings.terminal.font_style, defaults.terminal.font_style);
+        assert_eq!(settings.terminal.tint_chosen_tab, Some(true));
         assert_eq!(settings.terminal.look, defaults.terminal.look);
         assert_eq!(settings.terminal.worktrees, "/work/trees");
     }

@@ -159,6 +159,10 @@ const ACCELS: [(&str, &str); 2] = [("adaptive", "Adaptive"), ("flat", "None (fla
 const SCROLL_METHODS: [(&str, &str); 2] = [("two-finger", "Two fingers"), ("edge", "The right edge")];
 const BUTTON_MAPS: [(&str, &str); 2] = [("lrm", "Secondary click (three: middle)"), ("lmr", "Middle click (three: secondary)")];
 const DRAGS: [(u8, &str); 3] = [(0, "Click and hold"), (3, "Three fingers"), (4, "Four fingers")];
+/// What three fingers swiped sideways do, by the fingers that switch
+/// workspaces (`TouchpadSettings::workspace_swipe`): four leave three
+/// going Back and Forward.
+const SWIPES: [(u8, &str); 2] = [(4, "Go back and forward"), (3, "Switch workspaces")];
 const DRAG_LOCKS: [(&str, &str); 3] = [("off", "Drop on lift"), ("timeout", "Keep briefly"), ("sticky", "Keep until tapped")];
 const WHILE_TYPING: [(u32, &str); 5] = [(0, "libinput's default"), (300, "0.3 seconds"), (500, "0.5 seconds"), (1000, "1 second"), (2000, "2 seconds")];
 const MOUSE_SETTINGS: [(&str, &str); 3] = [("recommended", "Recommended for it"), ("others", "As the other mice"), ("custom", "Its own")];
@@ -177,6 +181,7 @@ fn menus() -> Vec<(&'static str, Vec<&'static str>)> {
         ("Scroll with:", names(&SCROLL_METHODS)),
         ("Two fingers:", names(&BUTTON_MAPS)),
         ("Drag with:", DRAGS.iter().map(|(_, n)| *n).collect()),
+        ("Three fingers:", SWIPES.iter().map(|(_, n)| *n).collect()),
         ("After tap and drag:", names(&DRAG_LOCKS)),
         ("Acceleration:", names(&ACCELS)),
         ("Settings:", names(&MOUSE_SETTINGS)),
@@ -475,6 +480,29 @@ fn gestures(ui: &mut Ui, t: &TouchpadSettings) {
                 });
                 strings(ui, "accel", "Acceleration:", &ACCELS, &t.accel_profile, |s, v| tuned(s, |t| t.accel_profile = v));
             });
+            // Swipes app_server keeps (its `swipe.rs`): workspaces on
+            // three fingers or four, both overviews on three. A personal
+            // choice: no profile sets it.
+            ui.bbox("Swiping", |ui| {
+                let three = t.workspace_fingers();
+                let swipes = SWIPES;
+                let width = popup_width(ui);
+                ui.choose("three-finger-swipe", &swipes, &three, |f| f.label("Three fingers:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.workspace_swipe = Some(v)));
+                ui.note(if three == 3 { "Four fingers sideways go back and forward." } else { "Four fingers sideways switch workspaces." });
+                ui.note("Three fingers up open the Overview, and down close it.");
+                ui.note("With no Overview open, three fingers down open the Overview of the application's windows, and up close it.");
+                // (libinput makes a drag of what the fingers dragging take
+                // would swipe: none of it reaches app_server or a window.)
+                match t.three_finger_drag {
+                    3 => ui.note("Dragging with three fingers is on, so three-finger swipes do nothing."),
+                    4 => ui.note("Dragging with four fingers is on, so four-finger swipes do nothing."),
+                    _ => {}
+                }
+                // (Which way the workspaces and Back and Forward go; the
+                // note says what it does now, wrapping in any language.)
+                ui.check("Natural swiping", t.natural_swiping(), |s, v| tuned(s, |t| t.natural_swipe = Some(v)));
+                ui.note(if t.natural_swiping() { "Workspaces and pages follow your fingers." } else { "Fingers to the right bring in the next workspace and go forward." });
+            });
         },
     );
 }
@@ -561,9 +589,13 @@ fn every_mouse(ui: &mut Ui, devices: Option<&[InputDeviceInfo]>, none: bool) {
 /// How far a wheel's notch scrolls, every program alike.
 fn wheel(ui: &mut Ui) {
     let speed = ui.s.wheel_speed as f32;
+    let natural = ui.s.touchpad.mouse_natural();
     ui.bbox("Wheel", |ui| {
         ui.slider("wheel-speed", speed, 0.25..=3.0, |sl| sl.step(0.05).label("Scrolling speed").value_text(format!("{speed:.2}×")).limits("Slow", "Fast"), |s, v| s.wheel_speed = v as f64);
         ui.note("A notch scrolls as far in Chrome and other programs as in Olo’s apps.");
+        // Apart from the touchpad's: a pad scrolled naturally and a wheel
+        // the usual way is a common pairing.
+        ui.check("Natural scrolling (content follows the wheel)", natural, |s, v| s.touchpad.mouse_natural_scroll = Some(v));
     });
 }
 
@@ -710,7 +742,7 @@ fn model_status(trained: Option<&olo_protocol::touchpad::PalmModel>, on: bool, k
             )
         }
         Some(m) => {
-            let when = jiff::Timestamp::from_second(m.trained as i64).ok().map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%-d %B %Y").to_string()).unwrap_or_default();
+            let when = jiff::Timestamp::from_second(m.trained as i64).ok().map(|t| olo_kit::when::local_day(t.as_second()).written(false, true)).unwrap_or_default();
             olo_kit::tr!(
                 "In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.",
                 when,
@@ -756,7 +788,7 @@ mod width_tests {
         assert!(width >= 784.0 && width % 2.0 == 0.0, "{width}");
         let room = ((width - 4.0 * m::WINDOW_INSET - crate::form::COLUMN_GAP) / 2.0 - 2.0 * m::BOX_INSET).floor();
         let menus = menus();
-        assert_eq!(menus.len(), 10 + crate::fork::touchpad_menus().len());
+        assert_eq!(menus.len(), 11 + crate::fork::touchpad_menus().len());
         let font = style::ui_font(olo_kit::FontWeight::NORMAL);
         for (label, choices) in &menus {
             for choice in choices {

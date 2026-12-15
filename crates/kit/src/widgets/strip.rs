@@ -330,6 +330,9 @@ pub struct TabStrip {
     content: Option<(Hsla, Hsla)>,
     /// The chosen tab doesn't open onto what's under the strip.
     closed: bool,
+    /// A chosen tab in a group is filled with a dimmed shade of the
+    /// group's colour ([`TabStrip::tint_chosen`]).
+    tint: bool,
     /// Tab index whose child-tab tree popover is currently open (drawn sunken).
     tree_open: Option<usize>,
     /// The window it's in, as app_server knows it (its surface).
@@ -350,6 +353,7 @@ impl TabStrip {
             side: false,
             content: None,
             closed: false,
+            tint: false,
             tree_open: None,
             window: None,
             on_action: None,
@@ -375,6 +379,13 @@ impl TabStrip {
     /// along the strip's foot (or down its edge) running under it.
     pub fn closed(mut self) -> Self {
         self.closed = true;
+        self
+    }
+
+    /// Mix the selected tab's group colour into the content colour.
+    /// Ungrouped tabs and the tab being dragged keep their usual colours.
+    pub fn tint_chosen(mut self, on: bool) -> Self {
+        self.tint = on;
         self
     }
 
@@ -1340,6 +1351,60 @@ impl Folder {
     }
 }
 
+/// How much of a group's colour goes into a chosen tab's fill
+/// ([`TabStrip::tint_chosen`]): enough to stand out from a dark
+/// terminal's ground, little enough that the text on it reads.
+const TINT_DARK: f32 = 0.32;
+const TINT_LIGHT: f32 = 0.2;
+/// How far off the content's colour the tinted tab stands at least, and
+/// the most of the group's colour it takes to.
+const TINT_OFF: f32 = 1.15;
+const TINT_MOST: f32 = 0.6;
+
+impl TabStrip {
+    /// The group colour tab `i` is tinted with when chosen, if it is.
+    fn tint_of(&self, i: usize) -> Option<Hsla> {
+        self.tint.then(|| self.tabs.get(i).and_then(|t| t.group)).flatten().and_then(|g| self.groups.get(g)).map(|g| g.color)
+    }
+
+    /// Tab `i` chosen is tinted ([`TabStrip::tint_chosen`]).
+    fn tinted(&self, i: usize) -> bool {
+        self.tint_of(i).is_some()
+    }
+
+    /// The folder tab `i` is drawn as when chosen: in the content's
+    /// colours, or with [`TabStrip::tint_chosen`] and a group, those
+    /// mixed with its colour (the ink kept where it reads on that, else
+    /// moved toward white or black until it does).
+    fn chosen_folder(&self, f: Folder, i: usize) -> Folder {
+        let Some(color) = self.tint_of(i) else { return f };
+        // (More of a pale colour on a light ground, yellow's on white,
+        // until it stands off the ground.)
+        let base = if luminance(f.front) < 0.2 { TINT_DARK } else { TINT_LIGHT };
+        let fill = (0..=10).map(|k| lerp(f.front, color, (base + k as f32 * 0.04).min(TINT_MOST))).find(|c| contrast(*c, f.front) >= TINT_OFF).unwrap_or_else(|| lerp(f.front, color, TINT_MOST));
+        // (The content's ink where it reads, else toward white or black
+        // until it does.)
+        let toward = if contrast(fill, white()) >= contrast(fill, black()) { white() } else { black() };
+        let ink = (0..=10).map(|k| lerp(f.front_ink, toward, k as f32 * 0.1)).find(|c| contrast(*c, fill) >= 4.5).unwrap_or(toward);
+        Folder::of(Some((fill, ink)))
+    }
+}
+
+// A group can have the same colour as the content. Mark the edge facing
+// the content in the same ink as the title.
+fn selection_mark(g: &mut Painter, r: Bounds<Pixels>, side: bool, ink: Hsla) {
+    let scale = g.scale_factor();
+    let snap = |v| px(dev(g, v) / scale);
+    let x = r.right() - px(1.);
+    let y = r.bottom() - px(1.);
+    let (a, b) = if side {
+        (point(snap(x - px(2.)), snap(r.top() + px(4.))), point(snap(x), snap(r.bottom() - px(4.))))
+    } else {
+        (point(snap(r.left() + px(4.)), snap(y - px(2.))), point(snap(r.right() - px(4.)), snap(y)))
+    };
+    style::fill_rect(g, Bounds::from_corners(a, b), ink);
+}
+
 /// Device pixels, for shapes drawn on them.
 pub(crate) fn dev(g: &Painter, v: Pixels) -> f32 {
     (f32::from(v) * g.scale_factor()).round()
@@ -1546,7 +1611,10 @@ fn paint_top(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, un
         }
     };
     let chosen = (s.active < n && !lifted(s.active)).then(|| l.slots[s.active]);
-    match chosen.filter(|_| !s.closed) {
+    // (A tinted tab isn't the content's colour, so it doesn't open onto
+    // it: the line runs under it, as when closed.)
+    let open = !s.closed && !s.tinted(s.active);
+    match chosen.filter(|_| open) {
         Some(r) => {
             foot(g, dev(g, full.left()), dev(g, r.left()) + hair);
             foot(g, dev(g, r.right()) - hair, dev(g, full.right()));
@@ -1554,13 +1622,17 @@ fn paint_top(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, un
         None => foot(g, dev(g, full.left()), dev(g, full.right())),
     }
     if let Some(r) = chosen {
-        folder(g, r, f.front, f.front_light, f.front_shadow, f.outline, sh);
-        if s.closed {
+        let c = s.chosen_folder(Folder::of(s.content), s.active);
+        folder(g, r, c.front, c.front_light, c.front_shadow, f.outline, sh);
+        if !open {
             foot(g, dev(g, r.left()), dev(g, r.right()));
+            if s.tinted(s.active) && contrast(c.front, f.front) < TINT_OFF {
+                selection_mark(g, r, false, c.front_ink);
+            }
         }
         crate::review::own_grid(g, r);
         let tree = l.trees[s.active].map(|tr| (tr, under == Some(Part::Tree(s.active)), s.tree_open == Some(s.active) || pressed == Some(Part::Tree(s.active))));
-        tab_face(g, &s.tabs[s.active], true, (pointed(s.active), under == Some(Part::Close(s.active))), (r.left() + px(sh.pad), l.cy, l.closes[s.active], tree), icons(r), f.front_ink, f.front);
+        tab_face(g, &s.tabs[s.active], true, (pointed(s.active), under == Some(Part::Close(s.active))), (r.left() + px(sh.pad), l.cy, l.closes[s.active], tree), icons(r), c.front_ink, c.front);
     }
     if let Some(plus) = l.new {
         let hov = under == Some(Part::New);
@@ -1601,13 +1673,14 @@ fn paint_side(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, u
     let icons = |r: Bounds<Pixels>| r.size.width >= px(72.0);
     // The edge along its right, but beside the chosen row.
     let chosen = (s.active < n && !lifted(s.active)).then(|| l.slots[s.active]);
+    let open = !s.closed && !s.tinted(s.active);
     let edge = |g: &mut Painter, y0: f32, y1: f32| {
         if y1 > y0 {
             let x = dev(g, rx);
             style::fill_rect(g, Bounds::from_corners(point(px((x - hair) / sc), px(y0 / sc)), point(px(x / sc), px(y1 / sc))), f.outline);
         }
     };
-    match chosen.filter(|_| !s.closed) {
+    match chosen.filter(|_| open) {
         Some(r) => {
             edge(g, dev(g, full.top()), dev(g, r.top()));
             edge(g, dev(g, r.bottom()), dev(g, full.bottom()));
@@ -1635,12 +1708,16 @@ fn paint_side(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, u
         let (back, ink) = if i == s.active {
             // (To the edge's outer side, its outlines meeting the edge's
             // ends: it opens onto the content.)
-            let open = Bounds::from_corners(row.origin, point(px(dev(g, rx) / sc), row.bottom()));
-            side_folder(g, open, f.front, f.front_light, f.front_shadow, f.outline, false, sh);
-            if s.closed {
+            let c = s.chosen_folder(Folder::of(s.content), i);
+            let room = Bounds::from_corners(row.origin, point(px(dev(g, rx) / sc), row.bottom()));
+            side_folder(g, room, c.front, c.front_light, c.front_shadow, f.outline, false, sh);
+            if !open {
                 edge(g, dev(g, row.top()), dev(g, row.bottom()));
+                if s.tinted(i) && contrast(c.front, f.front) < TINT_OFF {
+                    selection_mark(g, room, true, c.front_ink);
+                }
             }
-            (f.front, f.front_ink)
+            (c.front, c.front_ink)
         } else if pointed {
             let b = (dev(g, lx), dev(g, row.top()) + hair, dev(g, rx - px(8.0)), dev(g, row.bottom()) - hair);
             let q = if sh.rounded { (5.0 * sc).round() } else { 0.0 };
@@ -1700,6 +1777,44 @@ mod tests {
         assert_eq!(dropped_into(&g, 3, 2, true), Some(0));
         // Tab 1 dragged past the group's end, over the tab after: out.
         assert_eq!(dropped_into(&g, 1, 3, false), None);
+    }
+
+    /// The chosen tab of a group, tinted: in every terminal's colours and
+    /// every group colour, light and dark, it stands off the terminal's
+    /// ground and its title reads; a tab in no group, or the option off,
+    /// keeps the terminal's colours.
+    #[test]
+    fn a_tinted_chosen_tab_stands_out_and_reads() {
+        let theme = theme::palette().theme.clone();
+        for mode in [olo_theme::ThemeMode::Light, olo_theme::ThemeMode::Dark] {
+            let groups: Vec<StripGroup> = olo_theme::looks::palette(&theme, mode).group_colors().iter().map(|g| StripGroup { name: g.name.into(), color: style::c(g.fill) }).collect();
+            for term in olo_theme::looks::terminals(&theme, mode) {
+                let (ground, text) = (style::c(term.background), style::c(term.foreground));
+                for g in 0..groups.len() {
+                    let tabs = vec![StripTab { group: Some(g), ..Default::default() }, StripTab::default()];
+                    let strip = TabStrip::new("t", tabs, 0).groups(groups.clone()).content(ground, text);
+                    let plain = strip.chosen_folder(Folder::of(strip.content), 0);
+                    assert_eq!((plain.front, plain.front_ink), (ground, text), "off: the terminal's colours");
+                    let strip = strip.tint_chosen(true);
+                    let c = strip.chosen_folder(Folder::of(strip.content), 0);
+                    assert!(contrast(c.front, ground) >= TINT_OFF, "{} {}: the tab is hardly off the ground ({:.2})", term.id, groups[g].name, contrast(c.front, ground));
+                    assert!(contrast(c.front_ink, c.front) >= 4.5, "{} {}: its title doesn't read ({:.2})", term.id, groups[g].name, contrast(c.front_ink, c.front));
+                    assert_eq!(strip.chosen_folder(Folder::of(strip.content), 1).front, ground, "no group: the terminal's colours");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_custom_grey_tab_has_readable_ink() {
+        let grey = |v| style::c([v, v, v, 255]);
+        let tabs = vec![StripTab { group: Some(0), ..Default::default() }];
+        let strip = TabStrip::new("t", tabs, 0)
+            .groups(vec![StripGroup { name: "Garden".into(), color: grey(171) }])
+            .content(grey(96), grey(226))
+            .tint_chosen(true);
+        let tab = strip.chosen_folder(Folder::of(strip.content), 0);
+        assert!(contrast(tab.front_ink, tab.front) >= 4.5);
     }
 
     #[test]

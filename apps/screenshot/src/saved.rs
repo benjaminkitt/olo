@@ -880,23 +880,20 @@ mod tests {
     use super::*;
 
     /// A folder of a test's own, gone when it's done.
-    struct Scratch(PathBuf);
+    struct Scratch(tempfile::TempDir);
 
     impl Scratch {
         fn new(what: &str) -> Scratch {
-            let dir = PathBuf::from(format!("/var/tmp/olo-shot-saved-{what}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Scratch(dir)
+            Scratch(crate::test_dir::new(&format!("olo-shot-saved-{what}-")))
         }
 
         fn record(&self) -> (PathBuf, PathBuf) {
-            (self.0.join("state").join("saved.jsonl"), self.0.join("state").join("saved.lock"))
+            (self.0.path().join("state").join("saved.jsonl"), self.0.path().join("state").join("saved.lock"))
         }
 
         /// A trash of its own (a reserved Trash entry): a file for it and its record.
         fn slot(&self) -> impl FnOnce(&Path) -> std::io::Result<(PathBuf, PathBuf)> + use<> {
-            let dir = self.0.join("trash");
+            let dir = self.0.path().join("trash");
             move |p: &Path| {
                 std::fs::create_dir_all(&dir)?;
                 let name = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -911,12 +908,6 @@ mod tests {
             let mut v: Vec<String> = std::fs::read_dir(&self.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "state" && n != "trash").collect();
             v.sort();
             v
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -1000,10 +991,10 @@ mod tests {
     fn only_the_file_a_save_made_is_acted_on() {
         let s = Scratch::new("acted");
         let rec = s.record();
-        let shot = s.0.join("screenshot1.png");
+        let shot = s.0.path().join("screenshot1.png");
         std::fs::write(&shot, b"one").unwrap();
         let a = FileId::of(&shot).unwrap();
-        let other = s.0.join("notes.txt");
+        let other = s.0.path().join("notes.txt");
         std::fs::write(&other, b"mine").unwrap();
         assert_eq!(kept(&rec.0, &shot, a), None, "nothing kept yet");
         assert!(act_in(&rec.0, "delete", &shot, a, s.slot()).is_err() && shot.exists());
@@ -1013,7 +1004,7 @@ mod tests {
         assert!(act_in(&rec.0, "delete", &other, theirs, s.slot()).is_err() && other.exists(), "never Screenshot's");
         assert!(act_in(&rec.0, "delete", &shot, theirs, s.slot()).is_err() && shot.exists(), "a receipt for another file");
         // A deleted (to the Trash), and B saved under its name.
-        std::fs::rename(&shot, s.0.join("trashed.png")).unwrap();
+        std::fs::rename(&shot, s.0.path().join("trashed.png")).unwrap();
         std::fs::write(&shot, b"two").unwrap();
         let b = FileId::of(&shot).unwrap();
         assert_ne!(a, b);
@@ -1027,7 +1018,7 @@ mod tests {
         assert_eq!(s.names(), ["notes.txt", "screenshot1.png", "trashed.png"], "nothing left aside");
         // …and B's own Delete takes B to the Trash.
         act_in(&rec.0, "delete", &shot, b, s.slot()).unwrap();
-        assert!(!shot.exists() && std::fs::read(s.0.join("trash").join("screenshot1.png")).unwrap() == b"two");
+        assert!(!shot.exists() && std::fs::read(s.0.path().join("trash").join("screenshot1.png")).unwrap() == b"two");
         assert_eq!(s.names(), ["notes.txt", "trashed.png"]);
         // Not a whole path, or not something it does.
         assert!(act_in(&rec.0, "delete", Path::new("screenshot1.png"), b, s.slot()).is_err());
@@ -1040,10 +1031,10 @@ mod tests {
     #[test]
     fn delete_and_copy_take_only_the_file_saved() {
         let s = Scratch::new("aside");
-        let shot = s.0.join("screenshot2.png");
+        let shot = s.0.path().join("screenshot2.png");
         std::fs::write(&shot, b"saved").unwrap();
         let saved = FileId::of(&shot).unwrap();
-        std::fs::rename(&shot, s.0.join("elsewhere.png")).unwrap();
+        std::fs::rename(&shot, s.0.path().join("elsewhere.png")).unwrap();
         std::fs::write(&shot, b"another").unwrap();
         // (Never moved at all, not even for a moment: its inode's change time is as it was.)
         let ctime = |p: &Path| {
@@ -1056,9 +1047,9 @@ mod tests {
         assert_eq!(std::fs::read(&shot).unwrap(), b"another");
         assert_eq!(ctime(&shot), before, "the newer file was moved, if only for a moment");
         assert_eq!(s.names(), ["elsewhere.png", "screenshot2.png"]);
-        assert!(!s.0.join("trash").exists());
+        assert!(!s.0.path().join("trash").exists());
         // Copy: the file saved, by its descriptor; another of its name, a link or a pipe, refused.
-        let back = s.0.join("screenshot3.png");
+        let back = s.0.path().join("screenshot3.png");
         std::fs::write(&back, b"\x89PNG three").unwrap();
         let three = FileId::of(&back).unwrap();
         let clip = copied(&back, three, Kind::Picture).unwrap();
@@ -1067,10 +1058,10 @@ mod tests {
         let video = copied(&back, three, Kind::Recording).unwrap();
         assert!(!video.iter().any(|(m, _)| m == "image/png"), "a recording goes as its file alone");
         assert!(copied(&back, saved, Kind::Picture).is_err());
-        let link = s.0.join("link.png");
+        let link = s.0.path().join("link.png");
         std::os::unix::fs::symlink(&back, &link).unwrap();
         assert!(copied(&link, three, Kind::Picture).is_err(), "a link isn't the file saved");
-        let fifo = s.0.join("pipe.png");
+        let fifo = s.0.path().join("pipe.png");
         let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
         // SAFETY: a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
@@ -1083,10 +1074,10 @@ mod tests {
     #[test]
     fn delete_never_takes_a_taken_place_in_the_trash() {
         let s = Scratch::new("taken");
-        let shot = s.0.join("screenshot5.png");
+        let shot = s.0.path().join("screenshot5.png");
         std::fs::write(&shot, b"mine").unwrap();
         let mine = FileId::of(&shot).unwrap();
-        let trash = s.0.join("trash");
+        let trash = s.0.path().join("trash");
         std::fs::create_dir_all(&trash).unwrap();
         let taken = trash.join("screenshot5.png");
         std::fs::write(&taken, b"theirs").unwrap();
@@ -1103,7 +1094,7 @@ mod tests {
         assert!(!record.exists(), "its own record is let go of");
         assert_eq!(s.names(), ["screenshot5.png"]);
         // A reservation: each its own place and record; a place taken without a record passed over too.
-        let at = s.0.join("Trash");
+        let at = s.0.path().join("Trash");
         let first = reserve_slot_in(&at, &shot).unwrap();
         let second = reserve_slot_in(&at, &shot).unwrap();
         assert_ne!(first, second);
@@ -1116,7 +1107,7 @@ mod tests {
         assert!(said.starts_with("[Trash Info]\nPath=/") && said.contains("screenshot5.png\nDeletionDate="), "{said}");
         // A name near the longest a file system takes: its place's name cut short on a character's edge, so
         // that its record's name fits too; the whole path in the record.
-        let long = s.0.join(format!("{}.png", "é".repeat(125)));
+        let long = s.0.path().join(format!("{}.png", "é".repeat(125)));
         std::fs::write(&long, b"x").unwrap();
         let (place, record) = reserve_slot_in(&at, &long).unwrap();
         let record_name = record.file_name().unwrap().len();
@@ -1126,7 +1117,7 @@ mod tests {
         assert_eq!(clamp_on_char("aé", 2), "a");
         // A copy across file systems whose original can't be removed: the copy goes too, nothing left in the
         // Trash without a record.
-        let ro = s.0.join("ro");
+        let ro = s.0.path().join("ro");
         std::fs::create_dir_all(&ro).unwrap();
         let held = ro.join("held.png");
         std::fs::write(&held, b"held").unwrap();
@@ -1151,14 +1142,14 @@ mod tests {
     fn what_screenshot_keeps_survives_a_damaged_line() {
         let s = Scratch::new("kept");
         let rec = s.record();
-        let one = s.0.join("one.png");
+        let one = s.0.path().join("one.png");
         std::fs::write(&one, b"1").unwrap();
         let id1 = FileId::of(&one).unwrap();
         remember_in(&rec, &one, id1, Kind::Picture).unwrap();
         let mut text = std::fs::read(&rec.0).unwrap();
         text.extend_from_slice(b"\xff\xfe not text\n{\"path\":\"/cut");
         std::fs::write(&rec.0, &text).unwrap();
-        let two = s.0.join("two.mp4");
+        let two = s.0.path().join("two.mp4");
         std::fs::write(&two, b"2").unwrap();
         let id2 = FileId::of(&two).unwrap();
         remember_in(&rec, &two, id2, Kind::Recording).unwrap();
@@ -1168,19 +1159,32 @@ mod tests {
         assert!(written.ends_with('\n'));
         assert_eq!(kept_now(&rec.0, &two), Some((id2, Kind::Recording)));
         assert!(posters_kept(&rec.0).contains(&poster_name(id2)));
-        // Past KEPT, those gone go (those kept since stay until it's past KEPT again); what's still
-        // there stays, however old.
+        // Keep the two repaired rows and write rows 3 through 999 together.
+        // Saving at the limit must keep even missing files. The next save
+        // drops them, except for the file whose receipt it issued.
         std::fs::remove_file(&two).unwrap();
-        for i in 0..KEPT {
-            let p = s.0.join(format!("gone{i}.png"));
-            remember_in(&rec, &p, FileId(1, i as u64, 0), Kind::Picture).unwrap();
+        let gone = |i: usize| Kept { path: s.0.path().join(format!("gone{i}.png")), id: FileId(1, i as u64, 0), kind: Kind::Picture };
+        let mut rows = written.into_bytes();
+        for i in 3..1000 {
+            serde_json::to_writer(&mut rows, &gone(i)).unwrap();
+            rows.push(b'\n');
         }
-        let last = s.0.join("last.png");
+        std::fs::write(&rec.0, rows).unwrap();
+        let save_missing = |i| {
+            let row = gone(i);
+            remember_in(&rec, &row.path, row.id, row.kind).unwrap();
+        };
+        save_missing(1000);
+        assert_eq!(read_kept(&rec.0).unwrap().len(), 1000);
+        save_missing(1001);
+        assert_eq!(read_kept(&rec.0).unwrap().len(), 2);
+        save_missing(1002);
+        let last = s.0.path().join("last.png");
         std::fs::write(&last, b"3").unwrap();
         let id3 = FileId::of(&last).unwrap();
         remember_in(&rec, &last, id3, Kind::Picture).unwrap();
         let left: Vec<PathBuf> = read_kept(&rec.0).unwrap().into_iter().map(|k| k.path).collect();
-        assert_eq!(left, [one.clone(), s.0.join(format!("gone{}.png", KEPT - 2)), s.0.join(format!("gone{}.png", KEPT - 1)), last.clone()]);
+        assert_eq!(left, [one, gone(1001).path, gone(1002).path, last]);
     }
 
     /// A GIF's picture is the frame that shows the moment asked for (a recording's first frames may be
@@ -1188,7 +1192,7 @@ mod tests {
     #[test]
     fn a_gifs_picture_is_taken_a_moment_in() {
         let s = Scratch::new("gif");
-        let path = s.0.join("rec.gif");
+        let path = s.0.path().join("rec.gif");
         {
             let mut enc = image::codecs::gif::GifEncoder::new(std::fs::File::create(&path).unwrap());
             for (shade, ms) in [(0u8, 300), (128, 300), (255, 300)] {
@@ -1201,7 +1205,7 @@ mod tests {
         // A GIF by what it holds (for one its recorder didn't say), whatever its name; a video isn't one.
         let opened = std::fs::File::open(&path).unwrap();
         assert!(gif_by_its_bytes(&opened));
-        let video = s.0.join("rec.mp4");
+        let video = s.0.path().join("rec.mp4");
         std::fs::write(&video, b"\0\0\0\x20ftypisom").unwrap();
         assert!(!gif_by_its_bytes(&std::fs::File::open(&video).unwrap()));
     }
@@ -1212,20 +1216,25 @@ mod tests {
     #[test]
     fn what_a_note_says_is_read_from_the_file_as_opened() {
         let s = Scratch::new("opened");
-        let fifo = s.0.join("screenshot9.png");
+        let fifo = s.0.path().join("screenshot9.png");
         let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
         // SAFETY: a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        let started = std::time::Instant::now();
-        assert!(open_plain(&fifo).is_none() && open_saved(&fifo, FileId(1, 2, 3)).is_err());
-        assert!(started.elapsed() < std::time::Duration::from_secs(2), "a pipe was waited on");
-        let shot = s.0.join("screenshot10.png");
+        // Neither open can wait for a writer. Nobody ever opens the other end.
+        const FIFO_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            tx.send((open_plain(&fifo).is_none(), open_saved(&fifo, FileId(1, 2, 3)).is_err())).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(FIFO_HANG_GUARD).expect("opening a writerless FIFO hung"), (true, true));
+        reader.join().unwrap();
+        let shot = s.0.path().join("screenshot10.png");
         image::RgbaImage::from_pixel(8, 5, image::Rgba([1, 2, 3, 255])).save(&shot).unwrap();
         let opened = std::sync::Arc::new(open_saved(&shot, FileId::of(&shot).unwrap()).unwrap());
-        std::fs::rename(&shot, s.0.join("moved.png")).unwrap();
+        std::fs::rename(&shot, s.0.path().join("moved.png")).unwrap();
         image::RgbaImage::from_pixel(30, 20, image::Rgba([1, 2, 3, 255])).save(&shot).unwrap();
         assert_eq!(dimensions_of(&opened), Some((8, 5)), "the size of what has its name since");
-        let link = s.0.join("link.png");
+        let link = s.0.path().join("link.png");
         std::os::unix::fs::symlink(&shot, &link).unwrap();
         assert!(open_plain(&link).is_none(), "a link isn't a file of its own");
     }

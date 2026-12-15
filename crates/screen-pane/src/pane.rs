@@ -108,6 +108,29 @@ fn plan_pane_chrome(pane_w: f32, pane_h: f32, is_live_running: bool, live_only_w
     PaneChromeLayout { outer_py, outer_gap, hide_subtitle, hide_footer_caption: false, compact_inline_tabs: false, wrap_buttons, live_only: false }
 }
 
+impl PaneChromeLayout {
+    fn tab_content_height(self, height: f32, hide_header_actions: bool) -> f32 {
+        let header = if hide_header_actions {
+            HEADER_H
+        } else if self.wrap_buttons {
+            HEADER_H + HEADER_BTN_GAP + m::CONTROL_HEIGHT
+        } else if self.hide_subtitle {
+            COMPACT_HEADER_H
+        } else {
+            HEADER_H
+        };
+        height - 2.0 * self.outer_py - header - self.outer_gap - olo_kit::widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET
+    }
+}
+
+/// Can History, Stats and Passwords show a title and the first line below it?
+/// A narrow pane puts the header buttons on a row of their own.
+pub fn fits_tab_rows(width: f32, height: f32) -> bool {
+    let layout = plan_pane_chrome(width, height, false, false);
+    let rows = (style::PLAIN_SIZE + style::DETAIL_SIZE) * style::LINE_HEIGHT + 3.0 * m::TIGHT;
+    layout.tab_content_height(height, false) >= rows
+}
+
 /// A compact status as room allows (`fits`). For running screens the green dot
 /// can stand for the state, leaving room for the owner. For stopped or
 /// disconnected screens keep the state word first. If no whole part fits, the
@@ -2838,7 +2861,7 @@ impl ScreenPane {
 
     /// The chosen screen's name, how it's doing, and what can be done
     /// with it.
-    fn header(&mut self, layout: PaneChromeLayout, cx: &mut Cx<Self>) -> Element {
+    fn header(&mut self, layout: PaneChromeLayout, width: f32, cx: &mut Cx<Self>) -> Element {
         let Some(info) = self.state.info().cloned() else { return div().into_any_element() };
         let now = history::now_ms();
         let (actions, last, started) = match &self.replay {
@@ -2858,13 +2881,18 @@ impl ScreenPane {
         let renaming_now = self.renaming.is_some();
         let hide_sub = layout.hide_subtitle;
         let icon_sz = if hide_sub { 24.0_f32 } else { 32.0_f32 };
+        let icon_gap = if hide_sub { 8.0 } else { m::SPACING };
         let title_at = self.title_at.clone();
         let face = canvas(move |g, r| {
+            title_at.set(Default::default());
+            if r.size.width < px(icon_sz) {
+                return;
+            }
             olo_kit::review::own_grid(g, r);
             let p = theme::palette();
             let icon = style::snap(g, Bounds { origin: point(r.left(), r.center().y - px(icon_sz / 2.0)), size: size(px(icon_sz), px(icon_sz)) });
             icons::paint(g, icon, "agent-screens");
-            let x = icon.right() + px(if hide_sub { 8.0 } else { m::SPACING });
+            let x = icon.right() + px(icon_gap);
             let w = (r.right() - x).max(px(0.0));
             // (No room for even a few letters, in a window made narrow:
             // none, rather than an "…" over the buttons beside it.)
@@ -2967,8 +2995,9 @@ impl ScreenPane {
             Some(field) => face.child(
                 div()
                     .absolute()
-                    .left(px(icon_sz + if hide_sub { 8.0 } else { m::SPACING }))
+                    .left(px(icon_sz + icon_gap))
                     .right_0()
+                    .max_w(px(RENAME_W))
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -2979,14 +3008,16 @@ impl ScreenPane {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(TextControl::new(cx, field).width(RENAME_W)),
+                    .child(TextControl::new(cx, field)),
             ),
             None => face,
         };
         // Opus Minor / Neon-look #6: use `Button::new("Screen").menu()` so its
         // downward chevron matches `All types ▾` and `Kind: All Actions ▾` identically.
+        let overflow = Button::new("Screen").menu().id("screen-overflow").min_width(0.0);
+        let menu_width = overflow.natural_width();
         let make_overflow_btn = |inc_export: bool, inc_shot: bool, inc_life: bool, inc_move: bool, cx: &mut Cx<Self>| {
-            Button::new("Screen").menu().id("screen-overflow").min_width(0.0).on_click(cx.listener(move |p: &mut ScreenPane, _, cx| {
+            overflow.on_click(cx.listener(move |p: &mut ScreenPane, _, cx| {
                 if inc_move {
                     p.learn_spaces();
                 }
@@ -3027,10 +3058,11 @@ impl ScreenPane {
             return div().w_full().h(px(HEADER_H)).flex_shrink_0().flex().flex_row().items_center().child(face).into_any_element();
         }
 
-        let shot = Button::new("Take Screenshot…").min_width(96.0).enabled(self.can_shoot(cx)).on_click(cx.listener(|p: &mut ScreenPane, _, cx| p.ask_screenshot(cx)));
+        const ACTION_MIN: f32 = 96.0;
+        let shot = Button::new("Take Screenshot…").min_width(ACTION_MIN).enabled(self.can_shoot(cx)).on_click(cx.listener(|p: &mut ScreenPane, _, cx| p.ask_screenshot(cx)));
         let start_btn = (!running).then(|| {
             let busy = self.state.busy();
-            Button::new(if busy { "Starting…" } else { "Start Screen" }).id("start-screen").min_width(96.0).enabled(!busy && !disconnected).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
+            Button::new(if busy { "Starting…" } else { "Start Screen" }).id("start-screen").min_width(ACTION_MIN).enabled(!busy && !disconnected).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
                 if p.host_lifecycle {
                     if let Some(id) = p.state.screen_id().cloned() {
                         cx.emit(ScreenPaneEvent::StartRequested(id));
@@ -3041,32 +3073,28 @@ impl ScreenPane {
             }))
         });
 
-        // 3. Narrow standalone pane (`pane_w < 460 pt`, e.g. standalone Agent Screens):
-        //    full-width title/subtitle on row 1, right-aligned `[Take Screenshot…] [Screen ▾]` on row 2.
+        // On a shared row, reserve one button's width for the name.
+        // Otherwise a name like “Review notes” can shrink to “R…”.
+        let face_width = if layout.wrap_buttons { 0.0 } else { icon_sz + icon_gap + ACTION_MIN + m::SPACING };
+        let room = width - face_width - menu_width;
+        let start_width = start_btn.as_ref().map_or(0.0, |start| start.natural_width() + HEADER_BTN_GAP);
+        let show_shot = (!layout.wrap_buttons || running) && start_width + shot.natural_width() + HEADER_BTN_GAP <= room;
+        let mut buttons: Vec<Element> = Vec::new();
+        if show_shot {
+            buttons.push(shot.into_any_element());
+        }
+        if let Some(start) = start_btn
+            && start_width <= room
+        {
+            buttons.push(start.into_any_element());
+        }
+        buttons.push(make_overflow_btn(true, !show_shot, true, false, cx).into_any_element());
         if layout.wrap_buttons {
-            let mut buttons: Vec<Element> = Vec::new();
-            if running {
-                buttons.push(shot.into_any_element());
-            } else if let Some(sb) = start_btn {
-                buttons.push(sb.into_any_element());
-            }
-            // `Screen ▾` always rightmost (Opus #3).
-            buttons.push(make_overflow_btn(true, !running, true, false, cx).into_any_element());
             let row1 = div().w_full().h(px(HEADER_H)).flex().flex_row().items_center().child(face);
             let row2 = div().w_full().mt(px(HEADER_BTN_GAP)).flex().flex_row().items_center().justify_end().gap(px(HEADER_BTN_GAP)).children(buttons);
             return div().w_full().flex_shrink_0().flex().flex_col().child(row1).child(row2).into_any_element();
         }
 
-        // 4. Standard / quarter / h-half / v-half (`pane_w >= 460 pt`, Opus #3):
-        //    consistent `[Take Screenshot…] [Screen ▾]` (running) or
-        //    `[Take Screenshot…] [Start Screen] [Screen ▾]` (stopped), with
-        //    `Export Video…` and destructive `Stop Screen…` / `Clear History…`
-        //    cleanly tucked inside `Screen ▾` (always rightmost!).
-        let mut buttons: Vec<Element> = vec![shot.into_any_element()];
-        if let Some(sb) = start_btn {
-            buttons.push(sb.into_any_element());
-        }
-        buttons.push(make_overflow_btn(true, false, true, false, cx).into_any_element());
         if hide_sub {
             let btn_row = div().flex_shrink_0().flex().flex_row().items_center().gap(px(HEADER_BTN_GAP)).children(buttons);
             div().flex().flex_row().items_center().gap(px(m::SPACING)).h(px(COMPACT_HEADER_H)).flex_shrink_0().child(face).child(btn_row).into_any_element()
@@ -3805,7 +3833,7 @@ impl View for ScreenPane {
                 )
                 .into_any_element();
         }
-        let header = self.header(layout, cx);
+        let header = self.header(layout, pane_w - 2.0 * inset, cx);
         let tab_body = if layout.hide_footer_caption && shown == Tab::Live {
             let mut pages: Vec<Element> = Vec::with_capacity(tab_count);
             let mut live_el = Some(div().size_full().p(px(COMPACT_WELL_PAD)).child(content).into_any_element());
@@ -3929,18 +3957,9 @@ fn analytical_live_fit_scale(pane_w: f32, pane_h: f32, hide_header_actions: bool
         let h = (tab_outer_h - tab_h - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         (w, h)
     } else {
-        let header_h = if hide_header_actions {
-            HEADER_H
-        } else if layout.wrap_buttons {
-            HEADER_H + HEADER_BTN_GAP + m::CONTROL_HEIGHT
-        } else if layout.hide_subtitle {
-            COMPACT_HEADER_H
-        } else {
-            HEADER_H
-        };
         let live_gap = if layout.outer_gap < m::SPACING { layout.outer_gap } else { m::SPACING };
         let w = (pane_w - 4.0 * m::WINDOW_INSET).max(1.0);
-        let tab_content_h = (pane_h - 2.0 * layout.outer_py - header_h - layout.outer_gap - tab_h - 2.0 * m::WINDOW_INSET).max(1.0);
+        let tab_content_h = layout.tab_content_height(pane_h, hide_header_actions).max(1.0);
         let h = (tab_content_h - live_gap - m::CONTROL_HEIGHT).max(1.0);
         (w, h)
     };

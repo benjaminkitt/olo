@@ -12,6 +12,10 @@
 //!    leaves an untouched window on the left completely unmoved.
 //! 4. When a row Deskbar first takes its edge on a display with an already-open
 //!    floating window at that edge, the window lifts clear at once.
+//! 5. When the last display leaves, the desktop waits for the next display
+//!    and the old bar gives up its place to a new one.
+//! 6. A panel moving to a new edge clears the windows under it. A restart
+//!    at the same edge leaves them in place.
 
 use std::{
     fs::{File, OpenOptions},
@@ -22,7 +26,11 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -40,15 +48,18 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_surface_v1::{self, Anchor},
 };
 
+const HANG_GUARD: Duration = Duration::from_secs(75);
+
 struct ServerGuard {
-    child: Child,
+    child: Mutex<Child>,
     dir: PathBuf,
 }
 
 impl Drop for ServerGuard {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child.get_mut().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -110,8 +121,8 @@ impl TestServer {
             cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", manifest);
         }
         let child = cmd.spawn().expect("spawn olo-app-server");
-        let guard = ServerGuard { child, dir: dir.clone() };
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let guard = ServerGuard { child: Mutex::new(child), dir: dir.clone() };
+        let deadline = Instant::now() + HANG_GUARD;
         let (wayland_socket, ipc_socket) = loop {
             if let Ok(entries) = std::fs::read_dir(&runtime) {
                 let mut wl = None;
@@ -139,13 +150,25 @@ impl TestServer {
 
     fn request(&self, req: &Request) -> Reply {
         let mut stream = UnixStream::connect(&self.ipc_socket).expect("connect ipc");
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        stream.set_write_timeout(Some(HANG_GUARD)).unwrap();
         let line = serde_json::to_string(req).unwrap();
         writeln!(stream, "{line}").unwrap();
         stream.flush().unwrap();
         let mut buf = String::new();
         BufReader::new(stream).read_line(&mut buf).unwrap();
         serde_json::from_str(&buf).unwrap()
+    }
+
+    fn plug_display(&self, name: &str, plugged: bool) {
+        assert!(matches!(self.request(&Request::PlugDisplay { name: name.to_owned(), plugged }), Reply::Ok));
+    }
+
+    fn layers(&self) -> Vec<String> {
+        let Reply::LayerClients { clients } = self.request(&Request::LayerClients) else { panic!("missing layer clients") };
+        let mut names: Vec<_> = clients.into_iter().map(|(_, name)| name).collect();
+        names.sort();
+        names
     }
 
     fn list_windows(&self) -> Vec<WindowInfo> {
@@ -179,6 +202,7 @@ struct ClientState {
     commit_size: Option<(i32, i32)>,
     configured: bool,
     layer_configured: Option<(u32, u32)>,
+    layer_closes: usize,
     presses: usize,
 }
 
@@ -240,9 +264,13 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ClientState {
 
 impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for ClientState {
     fn event(state: &mut Self, ls: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, event: zwlr_layer_surface_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let zwlr_layer_surface_v1::Event::Configure { serial, width, height } = event {
-            ls.ack_configure(serial);
-            state.layer_configured = Some((width, height));
+        match event {
+            zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
+                ls.ack_configure(serial);
+                state.layer_configured = Some((width, height));
+            }
+            zwlr_layer_surface_v1::Event::Closed => state.layer_closes += 1,
+            _ => {}
         }
     }
 }
@@ -257,12 +285,16 @@ delegate_noop!(ClientState: ignore zxdg_decoration_manager_v1::ZxdgDecorationMan
 delegate_noop!(ClientState: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
 delegate_noop!(ClientState: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 
-fn make_buffer(dir: &Path, tag: &str, seq: u32, w: i32, h: i32, shm: &wl_shm::WlShm, qh: &QueueHandle<ClientState>) -> (File, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer) {
+fn make_buffer(dir: &Path, w: i32, h: i32, shm: &wl_shm::WlShm, qh: &QueueHandle<ClientState>) -> (File, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer) {
     let stride = w * 4;
     let len = (stride * h) as usize;
-    let path = dir.join(format!("shm-{tag}-{seq}.bin"));
-    let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
-    file.write_all(&vec![0xd8u8; len]).unwrap();
+    // A restarted client can reuse its title while the compositor
+    // still holds the old buffer.
+    static NEXT_BUFFER: AtomicU32 = AtomicU32::new(0);
+    let seq = NEXT_BUFFER.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("shm-{seq}.bin"));
+    let mut file = OpenOptions::new().read(true).write(true).create_new(true).open(&path).unwrap();
+    file.write_all(&vec![0xff; len]).unwrap();
     let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
     let buffer = pool.create_buffer(0, w, h, stride, wl_shm::Format::Argb8888, qh, ());
     (file, pool, buffer)
@@ -273,10 +305,8 @@ struct FloatWindow {
     queue: EventQueue<ClientState>,
     app: ClientState,
     dir: PathBuf,
-    title: String,
     default_size: (i32, i32),
     current_size: (i32, i32),
-    seq: u32,
     surface: wl_surface::WlSurface,
     _xdg_surface: xdg_surface::XdgSurface,
     _toplevel: xdg_toplevel::XdgToplevel,
@@ -310,18 +340,18 @@ impl FloatWindow {
             d
         });
         surface.commit();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + HANG_GUARD;
         while !app.configured {
             assert!(Instant::now() < deadline, "xdg configure timeout for {title}");
             queue.roundtrip(&mut app).unwrap();
         }
         let dir = server.guard.dir.clone();
-        let (file, pool, buffer) = make_buffer(&dir, title, 0, w, h, &shm, &qh);
+        let (file, pool, buffer) = make_buffer(&dir, w, h, &shm, &qh);
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         queue.roundtrip(&mut app).unwrap();
         app.commit_size = None;
-        Self { conn, queue, app, dir, title: title.into(), default_size: (w, h), current_size: (w, h), seq: 1, surface, _xdg_surface: xdg_surface, _toplevel: toplevel, _deco: deco, _pool: pool, buffer, _file: file }
+        Self { conn, queue, app, dir, default_size: (w, h), current_size: (w, h), surface, _xdg_surface: xdg_surface, _toplevel: toplevel, _deco: deco, _pool: pool, buffer, _file: file }
     }
 
     fn pump(&mut self) {
@@ -339,8 +369,7 @@ impl FloatWindow {
             let (w, h) = if cw > 0 && ch > 0 { (cw, ch) } else { self.default_size };
             if (w, h) != self.current_size {
                 let qh = self.queue.handle();
-                let (file, pool, buffer) = make_buffer(&self.dir, &self.title, self.seq, w, h, self.app.shm.as_ref().unwrap(), &qh);
-                self.seq += 1;
+                let (file, pool, buffer) = make_buffer(&self.dir, w, h, self.app.shm.as_ref().unwrap(), &qh);
                 self._file = file;
                 self._pool = pool;
                 self.buffer = buffer;
@@ -354,12 +383,11 @@ impl FloatWindow {
     }
 }
 
-struct FakeDeskbar {
+struct FakeLayer {
     conn: Connection,
     queue: EventQueue<ClientState>,
     app: ClientState,
     dir: PathBuf,
-    seq: u32,
     surface: wl_surface::WlSurface,
     layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     _pool: Option<wl_shm_pool::WlShmPool>,
@@ -367,8 +395,20 @@ struct FakeDeskbar {
     _file: Option<File>,
 }
 
-impl FakeDeskbar {
+impl FakeLayer {
     fn open(server: &TestServer, anchor: Anchor, exclusive_zone: i32, w: u32, h: u32) -> Self {
+        Self::connect(server, Layer::Top, "deskbar", anchor, exclusive_zone, (w, h), true)
+    }
+
+    fn desktop(server: &TestServer) -> Self {
+        Self::open_layer(server, Layer::Background, "desktop", Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right, -1, 0, 0)
+    }
+
+    fn open_layer(server: &TestServer, plane: Layer, name: &str, anchor: Anchor, exclusive_zone: i32, w: u32, h: u32) -> Self {
+        Self::connect(server, plane, name, anchor, exclusive_zone, (w, h), false)
+    }
+
+    fn connect(server: &TestServer, plane: Layer, name: &str, anchor: Anchor, exclusive_zone: i32, (w, h): (u32, u32), bind_output: bool) -> Self {
         let stream = UnixStream::connect(&server.wayland_socket).expect("connect wayland");
         let conn = Connection::from_socket(stream).unwrap();
         let mut queue = conn.new_event_queue::<ClientState>();
@@ -379,10 +419,11 @@ impl FakeDeskbar {
 
         let compositor = app.compositor.as_ref().unwrap().clone();
         let layer_shell = app.layer_shell.as_ref().unwrap().clone();
-        let output = app.output.clone();
+        // An unbound layer follows the main display.
+        let output = bind_output.then(|| app.output.as_ref().expect("Deskbar needs an output"));
         let surface = compositor.create_surface(&qh, ());
-        let layer = layer_shell.get_layer_surface(&surface, output.as_ref(), Layer::Top, "deskbar".into(), &qh, ());
-        let mut bar = Self { conn, queue, app, dir: server.guard.dir.clone(), seq: 0, surface, layer, _pool: None, _buffer: None, _file: None };
+        let layer = layer_shell.get_layer_surface(&surface, output, plane, name.into(), &qh, ());
+        let mut bar = Self { conn, queue, app, dir: server.guard.dir.clone(), surface, layer, _pool: None, _buffer: None, _file: None };
         bar.set_place(anchor, exclusive_zone, w, h);
         bar
     }
@@ -402,8 +443,7 @@ impl FakeDeskbar {
         let bh = if ch > 0 { ch as i32 } else { req_h as i32 };
         let qh = self.queue.handle();
         let shm = self.app.shm.as_ref().unwrap().clone();
-        let (file, pool, buffer) = make_buffer(&self.dir, "deskbar", self.seq, bw, bh, &shm, &qh);
-        self.seq += 1;
+        let (file, pool, buffer) = make_buffer(&self.dir, bw, bh, &shm, &qh);
         self.surface.attach(Some(&buffer), 0, 0);
         self.surface.commit();
         self.queue.roundtrip(&mut self.app).unwrap();
@@ -413,10 +453,19 @@ impl FakeDeskbar {
         let _ = &self.conn;
     }
 
+    fn click(&mut self, server: &TestServer, x: f64, y: f64) {
+        use olo_protocol::SyntheticEvent::{Button, Move};
+
+        let events = vec![Move { x, y }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }];
+        assert!(matches!(server.request(&Request::Synthetic { events }), Reply::Ok));
+        self.queue.roundtrip(&mut self.app).unwrap();
+        assert_eq!(std::mem::take(&mut self.app.presses), 1, "Deskbar click at ({x}, {y})");
+    }
+
     fn destroy(mut self) {
         self.layer.destroy();
         self.surface.destroy();
-        let _ = self.queue.roundtrip(&mut self.app);
+        self.queue.roundtrip(&mut self.app).unwrap();
     }
 }
 
@@ -441,24 +490,45 @@ fn wait_until<T>(server: &TestServer, wins: &mut [&mut FloatWindow], desc: &str,
 #[test]
 #[ignore = "live: app_server routes clicks at the screen edge to Deskbar"]
 fn bottom_row_gets_clicks_against_the_screen_edges() {
-    use olo_protocol::SyntheticEvent::{Button, Move};
-
     let server = TestServer::start("2560x1600");
-    let mut bar = FakeDeskbar::open(&server, Anchor::Bottom | Anchor::Left | Anchor::Right, 30, 1280, 30);
+    let mut bar = FakeLayer::open(&server, Anchor::Bottom | Anchor::Left | Anchor::Right, 30, 1280, 30);
     // A mouse pushed past the bottom stops at 799.999. At 2× the last
     // device pixel on the right starts at 1279.5 points.
     for (x, y) in [(640.0, 799.999), (1279.5, 785.0)] {
-        let events = vec![Move { x, y }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }];
-        assert!(matches!(server.request(&Request::Synthetic { events }), Reply::Ok));
-        bar.queue.roundtrip(&mut bar.app).unwrap();
-        assert_eq!(std::mem::take(&mut bar.app.presses), 1, "Deskbar click at ({x}, {y})");
+        bar.click(&server, x, y);
+    }
+}
+
+/// Measure both edges and click the first and last pixels of the layer.
+/// A 1600-pixel display at 1.5× rounds to 1067 points, which put its last row off screen.
+#[test]
+fn deskbar_reaches_the_last_pixel_without_losing_a_row() {
+    for (width, height, scale) in [(2560, 1600, 1.5), (2559, 1599, 1.25), (2561, 1601, 1.75), (2559, 1599, 2.0)] {
+        let server = TestServer::start(&format!("{width}x{height}"));
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.display.scale = scale;
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+        let mut bar = FakeLayer::open(&server, Anchor::Bottom | Anchor::Right, 0, 172, 110);
+        let path = server.guard.dir.join("bar.png");
+        let shot = Request::Screenshot { path: path.to_string_lossy().into_owned(), format: olo_protocol::ImageFormat::Png, output: None, window: None, border: true, pointer: false, as_shown: false };
+        assert!(matches!(server.request(&shot), Reply::Ok));
+        let frame = image::open(path).unwrap().to_rgb8();
+        // The test layer is opaque white. Count through the middle of each edge.
+        let white = |x, y| frame.get_pixel(x, y).0.iter().all(|&channel| channel >= 250);
+        let rows = (0..height).rev().take_while(|&y| white(width - 100, y)).count();
+        let cols = (0..width).rev().take_while(|&x| white(x, height - 80)).count();
+        assert_eq!((cols, rows), ((172.0 * scale).round() as usize, (110.0 * scale).round() as usize), "{width}×{height} at {scale}×");
+        let (w, h) = (width as f64, height as f64);
+        bar.click(&server, (w - cols as f64 + 0.1) / scale, (h - rows as f64 + 0.1) / scale);
+        bar.click(&server, (w - 0.1) / scale, (h - 0.1) / scale);
+        bar.click(&server, (w / scale).ceil() - 0.001, (h / scale).ceil() - 0.001);
     }
 }
 
 #[test]
 fn moving_deskbar_clears_covered_floating_windows_and_leaves_untouched_alone() {
     let server = TestServer::start("2560x1600");
-    let mut deskbar = FakeDeskbar::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
+    let mut deskbar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
     let mut alpha = FloatWindow::open(&server, "Alpha", "olo.test.alpha", 560, 360);
     let mut beta = FloatWindow::open(&server, "Beta", "olo.test.beta", 460, 340);
 
@@ -564,7 +634,7 @@ fn bottom_row_first_taking_edge_lifts_covered_window_and_shrinks_tall_window() {
     });
 
     // Bottom row Deskbar appears for the first time and takes the bottom 30 pt edge.
-    let _deskbar = FakeDeskbar::open(&server, Anchor::Bottom | Anchor::Left | Anchor::Right, 30, 1280, 30);
+    let _deskbar = FakeLayer::open(&server, Anchor::Bottom | Anchor::Left | Anchor::Right, 30, 1280, 30);
 
     let (ff_after, ft_after) = wait_until(&server, &mut [&mut foot, &mut tall], "Foot lifted and Tall shrunk", |s| {
         let ff = find_win(s, "Foot").frame?;
@@ -579,7 +649,7 @@ fn bottom_row_first_taking_edge_lifts_covered_window_and_shrinks_tall_window() {
 #[test]
 fn fold_unfold_leaves_window_alone_and_subsequent_move_still_clears() {
     let server = TestServer::start("2560x1600");
-    let mut deskbar = FakeDeskbar::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
+    let mut deskbar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
     let mut right_win = FloatWindow::open(&server, "RightWin", "olo.test.right", 440, 320);
     let mut left_win = FloatWindow::open(&server, "LeftWin", "olo.test.left", 440, 320);
 
@@ -626,7 +696,7 @@ fn fold_unfold_leaves_window_alone_and_subsequent_move_still_clears() {
 #[test]
 fn deskbar_restart_at_same_spot_leaves_covered_window_alone() {
     let server = TestServer::start("2560x1600");
-    let deskbar = FakeDeskbar::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
+    let deskbar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
     let mut win = FloatWindow::open(&server, "UnderBar", "olo.test.under", 440, 320);
 
     let id = wait_until(&server, &mut [&mut win], "mapped", |s| s.list_windows().into_iter().find(|w| w.title == "UnderBar" && w.frame.is_some()).map(|w| w.id));
@@ -645,8 +715,284 @@ fn deskbar_restart_at_same_spot_leaves_covered_window_alone() {
     deskbar.destroy();
     wait_until(&server, &mut [&mut win], "Deskbar layer gone", |s| (s.usable_area().width == 1280).then_some(()));
 
-    let _deskbar_restarted = FakeDeskbar::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
+    let _deskbar_restarted = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200);
     wait_until(&server, &mut [&mut win], "Deskbar layer back at TopRight", |s| (s.usable_area().width == 1104).then_some(()));
 
     assert_eq!(find_win(&server, "UnderBar").frame.unwrap(), before, "Deskbar restarting at the same spot must not move a window placed under it");
+}
+
+fn with_server(size: &str, check: impl FnOnce(&TestServer)) {
+    let server = TestServer::start(size);
+    std::thread::scope(|scope| {
+        // A Wayland round trip blocks if the compositor stops answering.
+        let (done, wait) = mpsc::channel::<()>();
+        let child = &server.guard.child;
+        scope.spawn(move || {
+            if let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(HANG_GUARD) {
+                let _ = child.lock().unwrap().kill();
+                panic!("app_server stopped answering");
+            }
+        });
+
+        check(&server);
+        drop(done);
+    });
+}
+
+/// A real connector returns with a fresh layer map. Use a second headless
+/// output for that case, then reuse it to check for a stale reservation.
+#[test]
+fn desktop_and_deskbar_return_after_the_last_display_leaves() {
+    with_server("2560x1600,2880x1800", |server| {
+        server.plug_display("HEADLESS-2", false);
+        let mut desktop = FakeLayer::desktop(server);
+        let mut bar = FakeLayer::open(server, Anchor::Top | Anchor::Right, 0, 172, 200);
+        assert_eq!(desktop.app.layer_configured, Some((1280, 800)));
+        assert_eq!(server.usable_area().width, 1104);
+
+        for (leaving, width) in [("HEADLESS-1", 172), ("HEADLESS-2", 144)] {
+            server.plug_display(leaving, false);
+            bar.queue.roundtrip(&mut bar.app).unwrap();
+            desktop.queue.roundtrip(&mut desktop.app).unwrap();
+            let Reply::Outputs { outputs } = server.request(&Request::Outputs) else { panic!("missing outputs") };
+            let waiting = server.layers();
+            desktop.app.layer_configured = None;
+
+            // Keep the old client alive until after the new bar draws.
+            server.plug_display("HEADLESS-2", true);
+            desktop.queue.roundtrip(&mut desktop.app).unwrap();
+            let before = server.usable_area().width;
+            let mut replacement = FakeLayer::open(server, Anchor::Top | Anchor::Right, 0, width, 200);
+            bar.queue.roundtrip(&mut bar.app).unwrap();
+            let layers = server.layers();
+            let after = server.usable_area().width;
+            use olo_protocol::SyntheticEvent::{Button, Move};
+            for x in [640.0, 1400.0] {
+                let events = vec![Move { x, y: 100.0 }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }];
+                assert!(matches!(server.request(&Request::Synthetic { events }), Reply::Ok));
+            }
+            desktop.queue.roundtrip(&mut desktop.app).unwrap();
+            replacement.queue.roundtrip(&mut replacement.app).unwrap();
+            let desktop_clicks = std::mem::take(&mut desktop.app.presses);
+            let bar_clicks = replacement.app.presses;
+
+            assert!(outputs.is_empty());
+            assert_eq!(waiting, ["desktop"]);
+            assert_eq!(bar.app.layer_closes, 1);
+            assert_eq!(desktop.app.layer_closes, 0);
+            assert_eq!(desktop.app.layer_configured, Some((1440, 900)));
+            assert_eq!(before, 1440, "the closed bar still reserves space");
+            assert_eq!(layers, ["deskbar", "desktop"]);
+            assert_eq!(after, 1440 - width as i32 - 4);
+            assert_eq!((desktop_clicks, bar_clicks), (1, 1));
+            bar.destroy();
+            bar = replacement;
+        }
+    });
+}
+
+#[test]
+fn a_panel_clears_only_the_edge_it_newly_reserves() {
+    with_server("2560x1600", |server| {
+        let _bar = FakeLayer::open(server, Anchor::Top | Anchor::Right, 0, 172, 200);
+        let _low = FloatWindow::open(server, "Low", "olo.test.low", 400, 300);
+        let _side = FloatWindow::open(server, "Side", "olo.test.side", 400, 300);
+        let low = find_win(server, "Low");
+        let side = find_win(server, "Side");
+        let foot = low.frame.unwrap();
+        let edge = side.frame.unwrap();
+        let foot = Frame { x: 400, y: 800 - foot.height, ..foot };
+        let edge = Frame { x: 1280 - edge.width, y: 260, ..edge };
+        let place = |id, frame| assert!(matches!(server.request(&Request::Place { id, frame }), Reply::Ok));
+        place(low.id, foot);
+        place(side.id, edge);
+        let frames = || (find_win(server, "Low").frame.unwrap(), find_win(server, "Side").frame.unwrap());
+        assert_eq!(frames(), (foot, edge));
+
+        // Each layer commit has made a Wayland round trip before we ask for
+        // the frames. Neither window needs a resize to clear the panel.
+        let mut panel = FakeLayer::open_layer(server, Layer::Top, "panel", Anchor::Bottom, 80, 600, 80);
+        let lifted = Frame { y: foot.y - 80, ..foot };
+        assert_eq!(frames(), (lifted, edge));
+
+        // Side is below Deskbar. It clears the strip but stays in the column.
+        panel.set_place(Anchor::Right, 80, 80, 600);
+        let clear = Frame { x: edge.x - 80, ..edge };
+        assert_eq!(frames(), (lifted, clear));
+        assert_eq!(server.usable_area().width, 1024);
+
+        panel.destroy();
+        assert_eq!(server.usable_area().width, 1104);
+        place(side.id, edge);
+        let mut panel = FakeLayer::open_layer(server, Layer::Top, "panel", Anchor::Right, 80, 80, 600);
+        assert_eq!(server.usable_area().width, 1024);
+        assert_eq!(frames(), (lifted, edge), "a restart moved a window left there by hand");
+
+        panel.set_place(Anchor::Right, 96, 96, 600);
+        assert_eq!(frames(), (lifted, Frame { x: edge.x - 96, ..edge }));
+
+        panel.set_place(Anchor::Right, 40, 40, 600);
+        assert_eq!(frames(), (lifted, Frame { x: edge.x - 96, ..edge }), "a shrink moved a window");
+        place(side.id, edge);
+        let second = FakeLayer::open_layer(server, Layer::Top, "second", Anchor::Right, 40, 40, 600);
+        assert_eq!(frames(), (lifted, clear));
+        second.destroy();
+        place(side.id, edge);
+        let again = FakeLayer::open_layer(server, Layer::Top, "second", Anchor::Right, 40, 40, 600);
+        assert_eq!(frames(), (lifted, edge), "the second panel restarted beside the first");
+        again.destroy();
+        // A different panel can take the same space as the one that quit.
+        panel.destroy();
+        place(side.id, edge);
+        let replacement = FakeLayer::open_layer(server, Layer::Top, "replacement", Anchor::Right, 40, 40, 600);
+        assert_eq!(frames(), (lifted, Frame { x: edge.x - 40, ..edge }), "another panel took the edge");
+        replacement.destroy();
+    });
+}
+
+#[test]
+fn a_window_opens_between_panels_and_clears_a_returning_one() {
+    with_server("2560x1600", |server| {
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.tiling.new_window_place = Some(olo_protocol::NewWindowPlace::Center);
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+        let first = FakeLayer::open_layer(server, Layer::Top, "panel", Anchor::Right, 80, 80, 600);
+        let _window = FloatWindow::open(server, "Side", "olo.test.side", 400, 300);
+        let side = find_win(server, "Side");
+        let frame = side.frame.unwrap();
+        assert_eq!(server.usable_area().width, 1200);
+        assert_eq!((frame.x, frame.y), ((1200 - frame.width) / 2, (800 - frame.height) / 2));
+        first.destroy();
+
+        // A wider panel now covers the window's right edge.
+        let replacement = FakeLayer::open_layer(server, Layer::Top, "replacement", Anchor::Right, 520, 520, 600);
+        let clear = Frame { x: 760 - frame.width, ..frame };
+        assert_eq!(find_win(server, "Side").frame, Some(clear));
+        replacement.destroy();
+
+        // The connector returns at twice the logical size. Move the
+        // window to its edge before the same panel starts there.
+        server.plug_display("HEADLESS-1", false);
+        server.plug_display("HEADLESS-1", true);
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.display.scale = 1.0;
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+        assert_eq!(server.usable_area().width, 2560);
+        let at = Frame { x: 2560 - frame.width, ..frame };
+        server.place(side.id, at);
+        assert_eq!(find_win(server, "Side").frame, Some(at));
+        let _panel = FakeLayer::open_layer(server, Layer::Top, "replacement", Anchor::Right, 520, 520, 600);
+        assert_eq!(find_win(server, "Side").frame, Some(Frame { x: at.x - 520, ..at }));
+    });
+}
+
+#[test]
+fn panel_margins_cannot_extend_the_display() {
+    with_server("2560x1600", |server| {
+        let mut panel = FakeLayer::open_layer(server, Layer::Top, "panel", Anchor::Right, 80, 80, 600);
+        let mut widths = Vec::new();
+        for margin in [1, i32::MIN, -40] {
+            panel.layer.set_margin(0, margin, 0, 0);
+            panel.set_place(Anchor::Right, if margin == 1 { i32::MAX } else { 80 }, 80, 600);
+            let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!("no areas") };
+            widths.push((areas[0].area.width, areas[0].free.unwrap().width));
+        }
+        assert_eq!(widths, [(0, 0), (1280, 1280), (1240, 1240)]);
+    });
+}
+
+#[test]
+fn opposing_panels_can_leave_no_room_for_windows() {
+    with_server("2560x1600", |server| {
+        let mut window = FloatWindow::open(server, "Amber", "olo.test.amber", 300, 180);
+        let amber = find_win(server, "Amber");
+        // The window fits beside either first panel. The second covers it.
+        let frame = Frame { x: 864, y: 540, ..amber.frame.unwrap() };
+        server.place(amber.id, frame);
+        let mut check = |expected: Frame| {
+            let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!("no areas") };
+            assert_eq!((areas[0].area, areas[0].free), (expected, Some(expected)));
+            // Commit any resize the server asked for before checking the frame.
+            window.queue.roundtrip(&mut window.app).unwrap();
+            window.pump();
+            window.queue.roundtrip(&mut window.app).unwrap();
+            assert_eq!(find_win(server, "Amber").frame, Some(frame));
+        };
+        let full = Frame { x: 0, y: 0, width: 1280, height: 800 };
+        let right = Frame { x: 800, width: 480, ..full };
+        let bottom = Frame { y: 500, height: 300, ..full };
+        check(full);
+        for (first, second, depth, remaining, empty) in [
+            (Anchor::Left, Anchor::Right, 800, right, Frame { width: 0, ..right }),
+            (Anchor::Top, Anchor::Bottom, 500, bottom, Frame { height: 0, ..bottom }),
+        ] {
+            let a = FakeLayer::open_layer(server, Layer::Top, "first", first, depth, 80, 80);
+            check(remaining);
+            let b = FakeLayer::open_layer(server, Layer::Top, "second", second, depth, 80, 80);
+            check(empty);
+            b.destroy();
+            check(remaining);
+            a.destroy();
+            check(full);
+        }
+    });
+}
+
+#[test]
+fn moving_a_display_keeps_windows_left_under_its_panels() {
+    with_server("2560x1600,2560x1600", |server| {
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.display.main = Some("HEADLESS-2".into());
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+        let mut bar = FakeLayer::open_layer(server, Layer::Top, "deskbar", Anchor::Top | Anchor::Left, 0, 172, 200);
+        let mut panel = FakeLayer::open_layer(server, Layer::Top, "panel", Anchor::Bottom, 80, 600, 80);
+        let _top = FloatWindow::open(server, "Top", "olo.test.top", 400, 300);
+        let _low = FloatWindow::open(server, "Low", "olo.test.low", 400, 300);
+        let top = find_win(server, "Top");
+        let low = find_win(server, "Low");
+        let a = Frame { x: 24, y: 40, ..top.frame.unwrap() };
+        let b = Frame { x: 400, y: 800 - low.frame.unwrap().height, ..low.frame.unwrap() };
+        let on_second = |f: Frame| Frame { x: 1280 + f.x, ..f };
+        server.place(top.id, on_second(a));
+        server.place(low.id, on_second(b));
+        let frames = || (find_win(server, "Top").frame.unwrap(), find_win(server, "Low").frame.unwrap());
+        assert_eq!(frames(), (on_second(a), on_second(b)));
+
+        // Neither a change of origin nor a change of scale means
+        // Deskbar or the bottom panel has taken a new edge.
+        let mut redraw = || {
+            bar.set_place(Anchor::Top | Anchor::Left, 0, 172, 200);
+            panel.set_place(Anchor::Bottom, 80, 600, 80);
+            frames()
+        };
+        server.plug_display("HEADLESS-1", false);
+        let moved = redraw();
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.display.scale = 2.25;
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+        let scaled = redraw();
+        assert!(server.usable_area().height < 720);
+        assert_eq!((moved, scaled), ((a, b), (a, b)));
+    });
+}
+
+#[test]
+fn new_windows_open_in_the_middle_of_the_space_between_panels() {
+    let mut positions = Vec::new();
+    let mut centres = Vec::new();
+    for (deskbar, panel, width) in [(true, false, 1104), (false, true, 1200), (true, true, 1024)] {
+        let server = TestServer::start("2560x1600");
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.tiling.new_window_place = Some(olo_protocol::NewWindowPlace::Center);
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+        let _bar = deskbar.then(|| FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 200));
+        let _panel = panel.then(|| FakeLayer::open_layer(&server, Layer::Top, "panel", Anchor::Right, 80, 80, 600));
+        let area = server.usable_area();
+        assert_eq!(area.width, width);
+        let _window = FloatWindow::open(&server, "Amber", "olo.test.amber", 400, 300);
+        let frame = find_win(&server, "Amber").frame.unwrap();
+        positions.push((frame.x, frame.y));
+        centres.push((area.x + (width - frame.width) / 2, area.y + (area.height - frame.height) / 2));
+    }
+    assert_eq!(positions, centres);
 }

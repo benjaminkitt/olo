@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use olo_armada_core::ArmadaEngine;
 use olo_armada_core::endpoints::EndpointHandoff;
-use olo_armada_core::engine::OpenTurns;
+use olo_armada_core::engine::{CodexSubmissions, OpenTurns};
 use olo_armada_core::jobs::AgentChildren;
 use olo_armada_pty::{HandoffEntry, JobHandoff};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ pub const JOBS_FILE: &str = "handoff-jobs.json";
 
 #[derive(Serialize, Deserialize)]
 struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_runs: Option<serde_json::Value>,
     version: u32,
     token: String,
     endpoints: Vec<EndpointHandoff>,
@@ -74,6 +76,8 @@ struct Plan {
     codex_turns: OpenTurns,
     #[serde(default, skip_serializing_if = "OpenTurns::is_empty")]
     agy_turns: OpenTurns,
+    #[serde(default, skip_serializing_if = "CodexSubmissions::is_empty")]
+    codex_submissions: CodexSubmissions,
 }
 
 /// Which file it is: its device, inode and change time (a file put in its place by rename,
@@ -133,12 +137,13 @@ fn token() -> String {
 /// Writes what the next build takes up, with the terminals file written for it just before
 /// (`terminals`), the people's socket where it is handed over (`people`, its descriptor),
 /// and the jobs' terminals file where one was (`jobs`); the token it is to be given.
-pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: Option<(RawFd, FileId)>, jobs: Option<&Path>) -> std::io::Result<String> {
+pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: Option<(RawFd, FileId)>, jobs: Option<&Path>, account_runs: Option<serde_json::Value>) -> std::io::Result<String> {
     let token = token();
     let terminals_file = Some(file_id(terminals).ok_or_else(|| std::io::Error::other("the terminals file isn't there"))?);
     let jobs_file = jobs.map(|jobs| file_id(jobs).ok_or_else(|| std::io::Error::other("the jobs' terminals file isn't there"))).transpose()?;
     let (codex_turns, agy_turns) = engine.open_turns();
     let plan = Plan {
+        account_runs,
         version: 2,
         token: token.clone(),
         endpoints: engine.endpoints.handoff(),
@@ -149,6 +154,7 @@ pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: 
         agent_children: engine.jobs.agent_children(),
         codex_turns,
         agy_turns,
+        codex_submissions: engine.codex_submissions(),
     };
     let path = state_dir.join(PLAN_FILE);
     let tmp = path.with_extension("tmp");
@@ -184,12 +190,14 @@ pub fn token_env() -> &'static str {
 /// What a start takes up, and whether it came from a build of this kind (else the
 /// terminals are a build from before's, to be ended by the sweep).
 pub struct TakenUp {
+    pub account_runs: Option<serde_json::Value>,
     pub terminals: Vec<HandoffEntry>,
     /// The jobs' terminals ([`JOBS_FILE`]).
     pub jobs: Vec<JobHandoff>,
     pub agent_children: AgentChildren,
     pub codex_turns: OpenTurns,
     pub agy_turns: OpenTurns,
+    pub codex_submissions: CodexSubmissions,
     pub endpoints: Vec<EndpointHandoff>,
     pub ours: bool,
 }
@@ -295,13 +303,22 @@ impl Next {
         Some(Next { file, path: path.to_owned(), takes_peoples_socket, takes_job_terminals })
     }
 
+    pub fn takes_account_runs(&self) -> bool {
+        olo_armada_proto::handover::takes_account_runs(&self.file)
+    }
+
+    pub fn takes_accounts(&self) -> bool {
+        use olo_armada_proto::handover;
+        handover::takes_accounts(&self.file, handover::ACCOUNT_DAEMON)
+    }
+
     /// Executes it in place of this process, with this process's arguments and environment
     /// and `env` set: by its descriptor (`fexecve`) where `handing` (it takes the people's
     /// socket or the jobs' terminals, open across the exec for it), else by its path, as every
     /// build was executed.
     /// Returns only where it couldn't be.
     pub fn exec(&self, handing: bool, env: &[(&str, std::ffi::OsString)]) -> std::io::Error {
-        if handing { exec_by_descriptor(&self.file, &self.path, env) } else { exec_by_path(&self.path, env) }
+        exec_next(handing.then_some(&self.file), &self.path, env)
     }
 }
 
@@ -309,16 +326,13 @@ impl Next {
 /// and environment and `env` set, as every build executed its next. Returns only where it
 /// couldn't be.
 pub fn exec_by_path(path: &Path, env: &[(&str, std::ffi::OsString)]) -> std::io::Error {
-    let mut next = std::process::Command::new(path);
-    next.args(std::env::args_os().skip(1)).envs(env.iter().map(|(k, v)| (k, v)));
-    std::os::unix::process::CommandExt::exec(&mut next)
+    exec_next(None, path, env)
 }
 
-/// `file` executed in place of this process, as `Command::exec` executes a program by its
-/// path: `argv[0]` its path, this process's arguments after it, its environment with `env`
-/// set, no signal blocked and `SIGPIPE` as the system leaves it (Rust's runtime ignores it).
-/// What went wrong where it couldn't be, everything as it was.
-fn exec_by_descriptor(file: &std::fs::File, path: &Path, env: &[(&str, std::ffi::OsString)]) -> std::io::Error {
+/// Keep SIGPIPE ignored through the exec. Resetting it even for the duration
+/// of fexecve lets a write to a closed pipe on any thread end the daemon.
+/// Command::exec resets it too and leaves it reset on failure.
+fn exec_next(file: Option<&std::fs::File>, path: &Path, env: &[(&str, std::ffi::OsString)]) -> std::io::Error {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt as _;
     let c = |bytes: &[u8]| CString::new(bytes).map_err(|_| std::io::Error::other("an argument or a variable of the environment holds a NUL"));
@@ -340,17 +354,19 @@ fn exec_by_descriptor(file: &std::fs::File, path: &Path, env: &[(&str, std::ffi:
     };
     let argv_ptrs: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).chain(std::iter::once(std::ptr::null())).collect();
     let envp_ptrs: Vec<*const libc::c_char> = envp.iter().map(|e| e.as_ptr()).chain(std::iter::once(std::ptr::null())).collect();
-    // SAFETY: the signal mask and one disposition of this thread and process, put back where
-    // the exec fails; the arrays are NUL-terminated strings ending in a null, alive here.
+    // SAFETY: both arrays of live C strings end in a null pointer. Only the
+    // calling thread changes its mask for the descriptor handoff.
     unsafe {
+        let Some(file) = file else {
+            libc::execve(argv_ptrs[0], argv_ptrs.as_ptr(), envp_ptrs.as_ptr());
+            return std::io::Error::last_os_error();
+        };
         let mut none: libc::sigset_t = std::mem::zeroed();
         let mut was: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut none);
         libc::pthread_sigmask(libc::SIG_SETMASK, &none, &mut was);
-        let pipe = libc::signal(libc::SIGPIPE, libc::SIG_DFL);
         libc::fexecve(file.as_raw_fd(), argv_ptrs.as_ptr(), envp_ptrs.as_ptr());
         let err = std::io::Error::last_os_error();
-        libc::signal(libc::SIGPIPE, pipe);
         libc::pthread_sigmask(libc::SIG_SETMASK, &was, std::ptr::null_mut());
         err
     }
@@ -383,7 +399,9 @@ pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Opti
                 agent_children: plan.agent_children,
                 codex_turns: plan.codex_turns,
                 agy_turns: plan.agy_turns,
+                codex_submissions: plan.codex_submissions,
                 endpoints: plan.endpoints,
+                account_runs: plan.account_runs,
                 ours: true,
             }
         }
@@ -399,7 +417,9 @@ pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Opti
             agent_children: AgentChildren::new(),
             codex_turns: OpenTurns::new(),
             agy_turns: OpenTurns::new(),
+            codex_submissions: CodexSubmissions::new(),
             endpoints: Vec::new(),
+            account_runs: None,
             ours: false,
         },
     }
@@ -593,8 +613,13 @@ pub fn remove_old_keys_link(home: &Path) {
     let kept = kept.trim_start_matches('\n');
     // (Written beside it under a name of its own, then put in its place whole.)
     let tmp = config.with_extension(format!("olo-armada-{}.tmp", olo_armada_proto::new_id()));
-    let written =
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(meta.permissions().mode() & 0o777).open(&tmp).and_then(|mut f| f.write_all(kept.as_bytes()).and_then(|()| f.sync_all()));
+    // The daemon's umask can remove bits at creation. Give the finished
+    // file the original permissions through its open descriptor.
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o000).open(&tmp).and_then(|mut f| {
+        f.write_all(kept.as_bytes())?;
+        f.set_permissions(std::fs::Permissions::from_mode(meta.permissions().mode() & 0o777))?;
+        f.sync_all()
+    });
     if written.is_err() || std::fs::rename(&tmp, &config).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -620,7 +645,20 @@ mod tests {
         // the file its path was then.)
         let handed = |fd: RawFd, file: Option<FileId>| {
             olo_armada_pty::set_cloexec(fd, false);
-            let plan = Plan { version: 2, token: "t0k".into(), endpoints: Vec::new(), terminals_file: None, people_fd: Some(fd), people_file: file, jobs_file: None, agent_children: AgentChildren::new(), codex_turns: OpenTurns::new(), agy_turns: OpenTurns::new() };
+            let plan = Plan {
+                account_runs: None,
+                version: 2,
+                token: "t0k".into(),
+                endpoints: Vec::new(),
+                terminals_file: None,
+                people_fd: Some(fd),
+                people_file: file,
+                jobs_file: None,
+                agent_children: AgentChildren::new(),
+                codex_turns: OpenTurns::new(),
+                agy_turns: OpenTurns::new(),
+                codex_submissions: CodexSubmissions::new(),
+            };
             std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&plan).unwrap()).unwrap();
             fd
         };
@@ -685,7 +723,20 @@ mod tests {
         assert_eq!(unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
         refused(handed(pipe[0], file_id(&sock)), "it isn't a Unix stream socket");
         // (Standard output is never taken, nor closed.)
-        let plan = Plan { version: 2, token: "t0k".into(), endpoints: Vec::new(), terminals_file: None, people_fd: Some(1), people_file: file_id(&sock), jobs_file: None, agent_children: AgentChildren::new(), codex_turns: OpenTurns::new(), agy_turns: OpenTurns::new() };
+        let plan = Plan {
+            account_runs: None,
+            version: 2,
+            token: "t0k".into(),
+            endpoints: Vec::new(),
+            terminals_file: None,
+            people_fd: Some(1),
+            people_file: file_id(&sock),
+            jobs_file: None,
+            agent_children: AgentChildren::new(),
+            codex_turns: OpenTurns::new(),
+            agy_turns: OpenTurns::new(),
+            codex_submissions: CodexSubmissions::new(),
+        };
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&plan).unwrap()).unwrap();
         refused(1, "isn't one handed over");
         // SAFETY: a look at standard output.
@@ -757,11 +808,14 @@ mod tests {
         let file = file_id(&dir);
         let turns = serde_json::json!({"pty": {"path": "rollout.jsonl", "turn": "one", "read_to": 128, "passing": false}});
         let plan = Plan {
+            account_runs: None,
             version: 2, token: "once".into(), endpoints: Vec::new(), terminals_file: file, people_fd: Some(7), people_file: file,
             jobs_file: None, agent_children: AgentChildren::new(), codex_turns: serde_json::from_value(turns.clone()).unwrap(),
+            codex_submissions: CodexSubmissions::new(),
             agy_turns: serde_json::from_value(serde_json::json!({"agy": {"path": "transcript.jsonl", "turn": "1", "read_to": 72, "passing": false}})).unwrap(),
         };
         let wire = serde_json::to_vec(&plan).unwrap();
+        assert!(serde_json::from_slice::<serde_json::Value>(&wire).unwrap().get("account_runs").is_none());
         let mut read: Plan = serde_json::from_slice(&wire).unwrap();
         assert_eq!(read.agy_turns.len(), 1);
         read.agy_turns.clear();
@@ -770,14 +824,14 @@ mod tests {
         assert_eq!(serde_json::to_value(&codex.codex_turns).unwrap(), turns);
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&codex).unwrap()).unwrap();
         let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.agy_turns.is_empty());
+        assert!(back.ours && back.agy_turns.is_empty() && back.account_runs.is_none());
         assert_eq!(serde_json::to_value(back.codex_turns).unwrap(), turns);
 
         let older: BeforeTurns = serde_json::from_slice(&wire).unwrap();
         assert_eq!((older.version, older.token.as_str(), older.people_fd, older.terminals_file), (2, "once", Some(7), file));
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&older).unwrap()).unwrap();
         let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.codex_turns.is_empty());
+        assert!(back.ours && back.codex_turns.is_empty() && back.codex_submissions.is_empty());
     }
 
     /// A plan is taken up only with the terminals file written with it and the token it
@@ -793,8 +847,28 @@ mod tests {
             std::fs::write(dir.join("handoff.tmp"), "[]").unwrap();
             std::fs::rename(dir.join("handoff.tmp"), &terminals).unwrap();
         };
-        let plan =
-            |file: Option<FileId>| std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&Plan { version: 2, token: "t0k".into(), endpoints: Vec::new(), terminals_file: file, people_fd: None, people_file: None, jobs_file: None, agent_children: AgentChildren::new(), codex_turns: OpenTurns::new(), agy_turns: OpenTurns::new() }).unwrap()).unwrap();
+        let runs = serde_json::json!({"version":1,"last":83,"programs":[]});
+        let plan = |file: Option<FileId>| {
+            std::fs::write(
+                dir.join(PLAN_FILE),
+                serde_json::to_vec(&Plan {
+                    account_runs: Some(runs.clone()),
+                    version: 2,
+                    token: "t0k".into(),
+                    endpoints: Vec::new(),
+                    terminals_file: file,
+                    people_fd: None,
+                    people_file: None,
+                    jobs_file: None,
+                    agent_children: AgentChildren::new(),
+                    codex_turns: OpenTurns::new(),
+                    agy_turns: OpenTurns::new(),
+                    codex_submissions: CodexSubmissions::new(),
+                })
+                .unwrap(),
+            )
+            .unwrap()
+        };
         write_terminals();
         let mine = file_id(&terminals);
         // (Held open, its inode isn't the next file's: the second case is a file of its own.)
@@ -819,13 +893,19 @@ mod tests {
         }
         plan(mine);
         let (_, read, there) = take_terminals::<HandoffEntry>(&terminals);
-        assert!(there && take(&dir, Vec::new(), read, Some("t0k".into())).ours, "the plan written with its terminals file wasn't taken up");
+        let taken = take(&dir, Vec::new(), read, Some("t0k".into()));
+        assert_eq!(taken.account_runs.as_ref(), Some(&runs));
+        assert!(there && taken.ours, "the plan written with its terminals file wasn't taken up");
         plan(mine);
         write_terminals();
         let (_, read, _) = take_terminals::<HandoffEntry>(&terminals);
-        assert!(!take(&dir, Vec::new(), read, Some("t0k".into())).ours, "a plan was taken up with another build's terminals file");
+        let taken = take(&dir, Vec::new(), read, Some("t0k".into()));
+        assert_eq!(taken.account_runs.as_ref(), None);
+        assert!(!taken.ours, "a plan was taken up with another build's terminals file");
         plan(mine);
-        assert!(!take(&dir, Vec::new(), mine, Some("other".into())).ours, "a plan was taken up with another token");
+        let taken = take(&dir, Vec::new(), mine, Some("other".into()));
+        assert_eq!(taken.account_runs.as_ref(), None);
+        assert!(!taken.ours, "a plan was taken up with another token");
     }
 
     /// A daemon on a state folder of its own (`older`: one a build before made, which never
@@ -904,12 +984,39 @@ mod tests {
 
     #[test]
     fn the_old_keys_link_and_its_include_go_and_the_rest_stays() {
+        use std::os::unix::process::CommandExt as _;
+        const TEST: &str = "handoff::tests::the_old_keys_link_and_its_include_go_and_the_rest_stays";
+        const CHILD: &str = "OLO_TEST_KEYS_MIGRATION";
+        if std::env::var(CHILD).as_deref() == Ok(TEST) {
+            for mode in [0o644, 0o600] {
+                migrate_config(mode);
+            }
+            return;
+        }
+        // The mask belongs to the process. Leave parallel tests' files alone.
+        for mask in [0o022, 0o077] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", TEST]).env(CHILD, TEST);
+            // SAFETY: umask is async-signal-safe and runs only in the child.
+            unsafe {
+                child.pre_exec(move || {
+                    libc::umask(mask);
+                    Ok(())
+                });
+            }
+            let out = child.output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && said.contains("1 passed"), "migration under umask {mask:03o}: {said}");
+        }
+    }
+
+    fn migrate_config(mode: u32) {
         let home = crate::test_dir::TestDir::new("keys");
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::create_dir_all(home.join(".local/state/olo-armada-keys")).unwrap();
         std::fs::write(home.join(".ssh/olo-armada-keys.conf"), "Host *\n  IdentityAgent x\n").unwrap();
         std::fs::write(home.join(".ssh/config"), "Include ~/.ssh/olo-armada-keys.conf\n\nInclude ~/.ssh/olo-rex.conf\n\nHost build\n  User sam\n  include ~/.ssh/work.conf ~/.ssh/olo-armada-keys.conf\n  # not olo-armada-keys.conf\nInclude ~/.ssh/team-olo-armada-keys.conf\n").unwrap();
-        std::fs::set_permissions(home.join(".ssh/config"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(home.join(".ssh/config"), std::fs::Permissions::from_mode(mode)).unwrap();
         remove_old_keys_link(&home);
         assert!(!home.join(".local/state/olo-armada-keys").exists() && !home.join(".ssh/olo-armada-keys.conf").exists());
         // (An Include naming another file as well keeps it; a comment naming it, and a file
@@ -918,6 +1025,6 @@ mod tests {
             std::fs::read_to_string(home.join(".ssh/config")).unwrap(),
             "Include ~/.ssh/olo-rex.conf\n\nHost build\n  User sam\n  Include ~/.ssh/work.conf\n  # not olo-armada-keys.conf\nInclude ~/.ssh/team-olo-armada-keys.conf\n"
         );
-        assert_eq!(std::fs::metadata(home.join(".ssh/config")).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(std::fs::metadata(home.join(".ssh/config")).unwrap().permissions().mode() & 0o777, mode);
     }
 }

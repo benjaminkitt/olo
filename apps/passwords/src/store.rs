@@ -7,9 +7,16 @@
 //! recorded. A reconnect starts a new generation; replies from an older
 //! one are dropped.
 
+mod session;
+pub use session::{Need, Open, OpenSource, Opened, PasswordKey};
+
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread,
 };
 
@@ -36,7 +43,10 @@ pub struct Tag {
 
 pub enum Job {
     /// Open the store (made the first time) and list it.
-    Open,
+    Open(Open),
+    AnnounceUnlock,
+    Cleanup,
+    End,
     /// File `file` attached to an item, as kept here, written to `to`
     /// (`name`: the file's, to say so), readable by its owner alone: a
     /// key's file is a secret.
@@ -45,8 +55,13 @@ pub enum Job {
         name: String,
         to: std::path::PathBuf,
     },
-    /// Let go of the store's secrets (locking); after a running sync.
-    Close,
+    Close {
+        forget: bool,
+        draft: Option<Box<crate::edit::Editor>>,
+    },
+    Carry(mpsc::Sender<crate::reload::Held>),
+    Resume(crate::reload::Held),
+    DraftTaken,
     Get {
         vault: String,
         item: String,
@@ -216,6 +231,10 @@ pub enum Reply {
         logins: Vec<OtpLogin>,
     },
     Connected,
+    Opened(Opened),
+    Draft(Box<crate::edit::Editor>),
+    Locked(OpenSource, Need),
+    Cleanup(bool),
     Failed(String),
     /// The vaults, and which account each synced one is in.
     Vaults {
@@ -322,6 +341,7 @@ pub struct FromStore {
 pub struct Store {
     tx: mpsc::Sender<(u64, Job)>,
     pub generation: u64,
+    current: Arc<AtomicU64>,
 }
 
 /// The 1Password app's socket, or a stand-in's (`onepassword-fake`) for tests.
@@ -343,26 +363,85 @@ pub fn describe(e: &Error) -> String {
     }
 }
 
+/// Only after the app accepts an open store. The worker serializes
+/// successive unlocks, including one from the screen password.
+fn announce_unlock() -> std::io::Result<()> {
+    use std::io::Write;
+    let path = olo_keychain::unlock_path();
+    let generation = olo_keychain::unlock_generation().wrapping_add(1);
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(|| std::io::Error::other("no socket folder"))?)?;
+    write!(file, "{generation}")?;
+    file.persist(path)?;
+    Ok(())
+}
+
 impl Store {
     pub fn new(proxy: Proxy) -> Store {
         let (tx, rx) = mpsc::channel::<(u64, Job)>();
+        let current = Arc::new(AtomicU64::new(0));
+        let live = current.clone();
         let back = tx.clone();
-        thread::Builder::new().name("passwords-store".into()).spawn(move || worker(rx, back, proxy)).expect("thread");
-        Store { tx, generation: 0 }
+        thread::Builder::new().name("passwords-store".into()).spawn(move || worker(rx, back, proxy, live)).expect("thread");
+        Store { tx, generation: 0, current }
     }
 
     pub fn send(&self, job: Job) {
         let _ = self.tx.send((self.generation, job));
     }
 
-    /// Drops everything in flight; then opens the store.
-    pub fn connect(&mut self) {
+    /// Publish the change before queuing it. The worker may still have
+    /// client requests ahead of Close in its own queue.
+    fn transition(&mut self, job: Job) {
         self.generation += 1;
-        self.send(Job::Open);
+        self.current.store(self.generation, Ordering::Release);
+        self.send(job);
+    }
+
+    pub fn connect(&mut self) {
+        self.open(Open::Copy);
+    }
+
+    pub fn open(&mut self, access: Open) {
+        self.transition(Job::Open(access));
+    }
+
+    pub fn close(&mut self, forget: bool) {
+        self.close_with_draft(forget, None);
+    }
+
+    pub fn close_with_draft(&mut self, forget: bool, draft: Option<Box<crate::edit::Editor>>) {
+        self.transition(Job::Close { forget, draft });
+    }
+
+    /// Enqueue after Close so local saves and the sealed edit come first.
+    pub(crate) fn carry(&self) -> mpsc::Receiver<crate::reload::Held> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Job::Carry(tx));
+        rx
+    }
+
+    pub(crate) fn resume(&mut self, held: crate::reload::Held) {
+        self.generation = self.generation.max(held.generation);
+        self.transition(Job::Resume(held));
+    }
+
+    pub fn reset(&mut self) {
+        self.transition(Job::Reset);
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // The worker holds a sender for sync replies.
+        self.transition(Job::End);
     }
 }
 
 fn refresh(v: &Vault, reply: &impl Fn(Reply)) {
+    load(v, reply, None);
+}
+
+fn load(v: &Vault, reply: &impl Fn(Reply), draft: Option<crate::edit::Editor>) {
     let vaults = v.vaults();
     reply(Reply::Vaults { vaults: vaults.clone(), accounts: v.data.vault_account.clone() });
     for vault in vaults {
@@ -370,6 +449,9 @@ fn refresh(v: &Vault, reply: &impl Fn(Reply)) {
     }
     reply(Reply::Index(index(v)));
     reply(Reply::Allowed(v.data.allowed.clone()));
+    if let Some(editor) = draft {
+        reply(Reply::Draft(Box::new(editor)));
+    }
     reply(Reply::Loaded);
 }
 
@@ -492,11 +574,13 @@ fn index(v: &Vault) -> HashMap<String, Searchable> {
         .collect()
 }
 
-fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy: Proxy) {
+fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy: Proxy, current: Arc<AtomicU64>) {
     let mut vault: Option<Vault> = None;
     let mut generation = 0;
     let mut syncing = false;
-    let mut close_after_sync = false;
+    let mut applying = false;
+    let mut reopen = None;
+    let mut session = session::Session::default();
     // A plan waiting for approval, and the last plan's id.
     let mut waiting: Option<Plan> = None;
     let mut plans = 0u64;
@@ -504,6 +588,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
     // What's shared with agent screens, written again after anything that
     // may have changed it (an unchanged copy isn't).
     let mut written: HashMap<std::path::PathBuf, u64> = HashMap::new();
+    let mut closed_open = false;
     let mut copies_due = false;
     loop {
         if std::mem::take(&mut copies_due)
@@ -519,15 +604,31 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         }
         queue.extend(rx.try_iter());
         let Some((gen_of_job, job)) = queue.pop_front() else { continue };
-        // A finished sync always lands: what it sent must be recorded.
-        if gen_of_job < generation && !matches!(job, Job::SyncDone(_) | Job::Planned(_)) {
+        // An approved send holds the file lock until it writes its
+        // receipt. Defer an open, never Close, and discard stale replies.
+        if matches!(job, Job::SyncDone(_)) {
+            applying = false;
+            if let Some(open) = reopen.take() {
+                queue.push_front(open);
+            }
+        }
+        if gen_of_job < generation {
             continue;
+        }
+        let fresh = || current.load(Ordering::Acquire) == gen_of_job;
+        // Finish edits the person saved. A later sync will compare any
+        // remote changes with those edits after a Close.
+        // A queued request, export or sync plan cannot cross a lock.
+        match &job {
+            Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } if !fresh() || incoming.gone() => continue,
+            Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow { .. } | Job::Sync { .. } | Job::Approve { .. } if !fresh() => continue,
+            _ => {}
         }
         // Only the latest selection's item is worth fetching.
         if matches!(job, Job::Get { .. }) && queue.iter().any(|(_, j)| matches!(j, Job::Get { .. })) {
             continue;
         }
-        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::Close | Job::Cli { .. } | Job::Sync { .. } | Job::Decline);
+        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::AnnounceUnlock | Job::DraftTaken | Job::Close { .. } | Job::Cli { .. } | Job::Sync { .. } | Job::Decline);
         // What's shared with an agent screen is read only.
         if vault.as_ref().is_some_and(Vault::is_shared)
             && matches!(
@@ -555,48 +656,112 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             proxy.send(FromStore { generation: gen_of_job, reply: Reply::Error(olo_kit::words::tr("Shared with this screen: change it in your own Passwords.").into()) });
             continue;
         }
-        let reply = |reply: Reply| proxy.send(FromStore { generation: gen_of_job, reply });
+        let reply = |reply: Reply| {
+            if fresh() {
+                proxy.send(FromStore { generation: gen_of_job, reply });
+            }
+        };
+        let answer = |incoming: Box<Incoming>, response| {
+            if fresh() && !incoming.gone() {
+                incoming.reply(response);
+            }
+        };
         match job {
-            Job::Open => {
-                generation = generation.max(gen_of_job);
-                close_after_sync = false;
-                if vault.is_none() {
+            Job::End => return,
+            Job::Cleanup => {
+                if let Some(v) = vault.as_mut() {
+                    reply(Reply::Cleanup(session.retry(v)));
+                }
+                continue;
+            }
+            Job::Open(access) => {
+                if applying {
+                    reopen = Some((gen_of_job, Job::Open(access)));
+                    continue;
+                }
+                generation = gen_of_job;
+                waiting = None;
+                syncing = false;
+                vault = None;
+                let opened = if matches!(access, Open::Copy) {
+                    // Only shared copies and explicit keyfile fixtures lack a password key.
+                    if !crate::on_screen() && std::env::var_os("OLO_PASSWORDS_KEYFILE").is_none() {
+                        reply(Reply::Locked(OpenSource::Prompt, Need::Password));
+                        continue;
+                    }
                     match Vault::open() {
-                        Ok(v) => vault = Some(v),
+                        Ok(v) => (v, Reply::Connected),
                         Err(e) => {
                             reply(Reply::Failed(e.to_string()));
                             continue;
                         }
                     }
+                } else {
+                    match session.open(access, generation, &fresh) {
+                        Ok((v, opened)) => (v, Reply::Opened(opened)),
+                        Err((source, need)) => {
+                            reply(Reply::Locked(source, need));
+                            continue;
+                        }
+                    }
+                };
+                if fresh() {
+                    let draft = if matches!(opened.1, Reply::Opened(_)) { session.draft.as_ref().and_then(|d| d.restore(&opened.0, generation)) } else { None };
+                    reply(opened.1);
+                    load(&opened.0, &reply, draft);
+                    vault = Some(opened.0);
                 }
-                reply(Reply::Connected);
-                refresh(vault.as_ref().expect("open"), &reply);
                 continue;
             }
-            Job::Close => {
-                waiting = None;
-                if syncing {
-                    close_after_sync = true;
-                } else {
-                    vault = None;
+            Job::DraftTaken => {
+                // A lock can overtake the reply. Keep the sealed copy
+                // until the app accepts it in the same generation.
+                session.draft = None;
+                continue;
+            }
+            Job::Carry(sender) => {
+                if applying {
+                    // The in-flight send owns the file lock until it writes
+                    // its receipt. Close has already dropped the working key.
+                    reopen = Some((gen_of_job, Job::Carry(sender)));
+                } else if fresh() && vault.is_none() {
+                    let _ = sender.send(session.carry(generation, closed_open));
                 }
+                continue;
+            }
+            Job::Resume(held) => {
+                if generation == 0 && vault.is_none() {
+                    session.resume(held);
+                    generation = gen_of_job;
+                }
+                continue;
+            }
+            Job::Close { forget, draft } => {
+                closed_open = vault.is_some() && !forget;
+                if let (Some(editor), Some(v)) = (draft, &vault) {
+                    session.draft = crate::vault::draft::Draft::seal(v, gen_of_job, &editor);
+                }
+                generation = gen_of_job;
+                waiting = None;
+                syncing = false;
+                reopen = None;
+                session.close(forget);
+                vault = None;
                 continue;
             }
             Job::Reset => {
+                generation = gen_of_job;
                 if syncing {
                     reply(Reply::Error(olo_kit::words::tr("Wait for the sync to finish, then reset.").into()));
                     continue;
                 }
                 waiting = None;
-                // Even a store that can't be opened (damaged, its key lost)
-                // can be erased.
-                let done = match vault.as_mut() {
-                    Some(v) => v.reset(),
-                    None => match std::fs::remove_file(crate::vault::path()) {
-                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::Core(e.to_string())),
-                        _ => Ok(()),
-                    },
-                };
+                let Some(v) = vault.as_mut() else { continue };
+                let done = v.reset();
+                if done.is_ok() {
+                    vault = None;
+                    session = session::Session::default();
+                }
                 match done {
                     Ok(()) => reply(Reply::Reset),
                     Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t reset: {}", describe(&e)))),
@@ -605,7 +770,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             }
             Job::Planned(result) => {
                 syncing = false;
-                let fresh = gen_of_job >= generation;
+                let fresh = fresh();
                 match vault.as_mut() {
                     Some(v) if fresh => match result {
                         Ok(plan) if plan.visible() => {
@@ -620,15 +785,12 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                         // looked at (and send any unchanged-looking edits).
                         Ok(plan) => {
                             syncing = true;
-                            apply_plan(plan, gen_of_job, &back);
+                            applying = true;
+                            apply_plan(plan, v, gen_of_job, &back);
                         }
                         Err(message) => reply(Reply::Sync(SyncState::Failed { message, pending: v.pending() })),
                     },
                     _ => {}
-                }
-                if close_after_sync && !syncing {
-                    close_after_sync = false;
-                    vault = None;
                 }
                 continue;
             }
@@ -651,17 +813,13 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     }
                     Err(message) => reply(Reply::Sync(SyncState::Failed { message, pending: v.pending() })),
                 }
-                if close_after_sync {
-                    close_after_sync = false;
-                    vault = None;
-                }
                 continue;
             }
             _ => {}
         }
         let Some(v) = vault.as_mut() else { continue };
         match job {
-            Job::Open | Job::Close | Job::SyncDone(_) | Job::Planned(_) | Job::Reset => unreachable!(),
+            Job::Open(_) | Job::End | Job::Cleanup | Job::Carry(_) | Job::Resume(_) | Job::DraftTaken | Job::Close { .. } | Job::SyncDone(_) | Job::Planned(_) | Job::Reset => unreachable!(),
             Job::Sync { accounts } => {
                 if syncing {
                     continue;
@@ -711,7 +869,8 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 let Some(plan) = waiting.take() else { continue };
                 syncing = true;
                 reply(Reply::Sync(SyncState::Running));
-                apply_plan(plan, gen_of_job, &back);
+                applying = true;
+                apply_plan(plan, v, gen_of_job, &back);
             }
             Job::Decline => {
                 if waiting.take().is_some() {
@@ -917,24 +1076,31 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t take the approval back: {}", describe(&e)))),
                 }
             }
+            Job::AnnounceUnlock => {
+                if fresh()
+                    && let Err(e) = announce_unlock()
+                {
+                    tracing::warn!("could not tell widgets that Passwords unlocked: {e}");
+                }
+            }
             Job::Keychain { incoming, candidates, vault } => {
                 let response = keychain(v, &incoming.request, &candidates, &vault, &reply);
                 // A login or passkey saved: searched and offered from now.
                 if matches!(response, Response::Saved { .. } | Response::PasskeyCreated { .. }) {
                     reply(Reply::Index(index(v)));
                 }
-                incoming.reply(response);
+                answer(incoming, response);
             }
             Job::OtpRead { incoming, candidates } => match otp_read(v, &incoming.request, &candidates) {
                 Ok((uri, logins)) => reply(Reply::OtpFound { incoming, uri, logins }),
-                Err(response) => incoming.reply(response),
+                Err(response) => answer(incoming, response),
             },
             Job::OtpSave { incoming, item, vault, uri } => {
                 let response = otp_save(v, &incoming.request, item.as_ref(), &vault, &uri, &reply);
                 if matches!(response, Response::Saved { .. }) {
                     reply(Reply::Index(index(v)));
                 }
-                incoming.reply(response);
+                answer(incoming, response);
             }
             Job::Cli { incoming } => {
                 let response = match &incoming.request {
@@ -948,7 +1114,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     Request::Cli { query } => crate::cli::answer(&v.data, query),
                     _ => Response::Error { message: "unexpected".into() },
                 };
-                incoming.reply(response);
+                answer(incoming, response);
             }
         }
     }
@@ -999,12 +1165,19 @@ fn op_change(v: &mut Vault, query: &CliQuery, reply: &impl Fn(Reply)) -> Respons
 }
 
 /// Make an approved plan's changes on a thread of its own.
-fn apply_plan(plan: Plan, generation: u64, back: &mpsc::Sender<(u64, Job)>) {
+fn apply_plan(plan: Plan, vault: &mut Vault, generation: u64, back: &mpsc::Sender<(u64, Job)>) {
+    let send = match plan.prepare(vault) {
+        Ok(send) => send,
+        Err(e) => {
+            let _ = back.send((generation, Job::SyncDone(Err(describe(&e)))));
+            return;
+        }
+    };
     let back = back.clone();
     thread::Builder::new()
         .name("onepassword-sync".into())
         .spawn(move || {
-            let _ = back.send((generation, Job::SyncDone(sync::apply(plan, &socket()))));
+            let _ = back.send((generation, Job::SyncDone(send.send(&socket()))));
         })
         .expect("thread");
 }
@@ -1145,12 +1318,12 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
                 Err(e) => error(&e),
             }
         }
-        Request::Secrets { .. } => {
+        Request::Secrets { .. } | Request::BackgroundSecrets { .. } => {
             let values = candidates.iter().filter_map(|(v, id)| c.get(v, id).ok()).filter_map(|item| login_fields(&item).1.map(|f| f.value.clone())).collect();
             Response::Secrets { values }
         }
         // A secret by its reference, for a program allowed it (main.rs).
-        Request::Reference { reference, .. } => match crate::cli::resolve(&c.data, reference) {
+        Request::Reference { reference, .. } | Request::BackgroundReference { reference } => match crate::cli::resolve(&c.data, reference) {
             Ok(value) => Response::Secrets { values: vec![value] },
             Err(message) => Response::Error { message },
         },

@@ -16,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use olo_kit::{en, words};
 use serde::{Deserialize, Serialize};
 
 use crate::fix::{Step, UnitAction, UnitState};
@@ -72,55 +73,46 @@ const UTIL_CLAMP_PATH: &str = "proc/sys/kernel/sched_util_clamp_min";
 const UTIL_CLAMP_CONF_PATH: &str = "etc/sysctl.d/80-olo-uclamp.conf";
 const UTIL_CLAMP_CONF: &str = "# Olo: frames' threads may ask for a fast core (olo_protocol::performance::CORE_UTIL_MIN).\nkernel.sched_util_clamp_min = 1024\n";
 
-/// Input remappers: they grab the real keyboards (and any mouse whose
-/// motion node has keys) and type through a virtual one, so Olo's own
-/// key mapping and its per-mouse settings don't reach them. Program
-/// name, system unit, what it is.
-const REMAPPERS: &[(&str, &str, &str)] = &[
-    ("keyd", "keyd.service", "a key remapping daemon"),
-    ("xremap", "xremap.service", "a key remapper"),
-    ("input-remapper-service", "input-remapper.service", "Input Remapper's daemon"),
-    ("input-remapper-reader-service", "input-remapper.service", "Input Remapper's reader"),
-    ("evremap", "evremap.service", "a key remapper"),
-    ("kmonad", "kmonad.service", "a keyboard remapper"),
-    ("udevmon", "udevmon.service", "Interception Tools' daemon"),
-];
-
 /// Another desktop's parts that fight Olo for the session when they run
 /// in it: GNOME's settings daemons (keys, power, the pointer), its shell,
 /// KDE's compositor, and their portals (Olo has its own).
-const FOREIGN: &[(&str, &str)] = &[
-    ("gnome-shell", "GNOME Shell"),
-    ("mutter", "Mutter"),
-    ("kwin_wayland", "KWin"),
-    ("gsd-keyboard", "GNOME's keyboard settings daemon"),
-    ("gsd-media-keys", "GNOME's media keys daemon"),
-    ("gsd-power", "GNOME's power daemon"),
-    ("gsd-xsettings", "GNOME's XSettings daemon"),
-    ("gsd-color", "GNOME's colour daemon"),
-];
+fn foreign_program(program: &str) -> Option<&'static str> {
+    Some(match program {
+        "gnome-shell" => en!("GNOME Shell ({})"),
+        "mutter" => en!("Mutter ({})"),
+        "kwin_wayland" => en!("KWin ({})"),
+        "gsd-keyboard" => en!("GNOME's keyboard settings daemon ({})"),
+        "gsd-media-keys" => en!("GNOME's media keys daemon ({})"),
+        "gsd-power" => en!("GNOME's power daemon ({})"),
+        "gsd-xsettings" => en!("GNOME's XSettings daemon ({})"),
+        "gsd-color" => en!("GNOME's colour daemon ({})"),
+        _ => return None,
+    })
+}
 
 /// GNOME's services Olo has its own in place of: one running in an Olo
 /// session was started by something before Olo's took over (the start of
 /// the session, a program started before an upgrade) and isn't needed;
 /// GNOME Keyring too (Olo's keyring always answers, and nothing of
-/// GNOME's is needed). (After a `|`: what follows its processes, as
-/// `by_program` says them.)
-const GNOME_SERVICES: &[(&str, &str)] = &[
-    ("dconf-service", "GNOME's dconf service|, where olo-dconf answers"),
-    ("xdg-desktop-portal-gnome", "GNOME's portal backend|, where olo-portal is the backend"),
-    ("xdg-desktop-portal-gtk", "GTK's portal backend|, where olo-portal is the backend"),
-    ("gnome-keyring-daemon", "GNOME Keyring|, where Olo's keyring answers"),
-    ("gvfsd", "gvfs|, where programs Olo starts use GIO's own files"),
-    ("gvfsd-fuse", "gvfs's FUSE folder"),
-    ("gvfsd-metadata", "gvfs's metadata"),
-    ("gvfs-udisks2-volume-monitor", "gvfs's disk monitor"),
-    ("gvfs-mtp-volume-monitor", "gvfs's phone monitor"),
-    ("gvfs-gphoto2-volume-monitor", "gvfs's camera monitor"),
-    ("gvfs-afc-volume-monitor", "gvfs's iPhone monitor"),
-    ("gvfs-goa-volume-monitor", "gvfs's online accounts monitor"),
-    ("goa-daemon", "GNOME Online Accounts"),
-];
+/// GNOME's is needed).
+fn gnome_program(program: &str) -> Option<&'static str> {
+    Some(match program {
+        "dconf-service" => en!("GNOME's dconf service ({}), where olo-dconf answers"),
+        "xdg-desktop-portal-gnome" => en!("GNOME's portal backend ({}), where olo-portal is the backend"),
+        "xdg-desktop-portal-gtk" => en!("GTK's portal backend ({}), where olo-portal is the backend"),
+        "gnome-keyring-daemon" => en!("GNOME Keyring ({}), where Olo's keyring answers"),
+        "gvfsd" => en!("gvfs ({}), where programs Olo starts use GIO's own files"),
+        "gvfsd-fuse" => en!("gvfs's FUSE folder ({})"),
+        "gvfsd-metadata" => en!("gvfs's metadata ({})"),
+        "gvfs-udisks2-volume-monitor" => en!("gvfs's disk monitor ({})"),
+        "gvfs-mtp-volume-monitor" => en!("gvfs's phone monitor ({})"),
+        "gvfs-gphoto2-volume-monitor" => en!("gvfs's camera monitor ({})"),
+        "gvfs-afc-volume-monitor" => en!("gvfs's iPhone monitor ({})"),
+        "gvfs-goa-volume-monitor" => en!("gvfs's online accounts monitor ({})"),
+        "goa-daemon" => en!("GNOME Online Accounts ({})"),
+        _ => return None,
+    })
+}
 
 /// The programs that are another desktop's session itself: one running
 /// in another login (another session's scope) means that desktop is
@@ -221,9 +213,81 @@ pub struct Report {
     /// still fixable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored: Vec<Finding>,
+    /// Only for details made of several messages. A change of language
+    /// redraws the window without another scan. The report stays English.
+    #[serde(skip)]
+    pub(crate) details: BTreeMap<String, Detail>,
+}
+
+/// Keep data such as a desktop name separate from words like “for 2 days”.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Detail {
+    Data(String),
+    Menu(&'static [&'static str]),
+    Phrase(&'static str, Vec<Detail>),
+    Count(&'static str, u64),
+    List(Join, Vec<Detail>),
+}
+
+use Detail::{Count, Data, List, Menu, Phrase};
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Join {
+    Names,
+    Descriptions,
+    Sentences,
+    Paragraphs,
+}
+
+impl Join {
+    pub(crate) fn separator(&self, window: bool) -> String {
+        let (key, english) = match self {
+            Self::Names => (en!("Names: {}, {}"), "{}, {}"),
+            Self::Descriptions => (en!("Descriptions: {}; {}"), "{}; {}"),
+            Self::Paragraphs => return "\n\n".into(),
+            Self::Sentences => (en!("Sentences: {} {}"), "{} {}"),
+        };
+        // Fill the two places once with empty strings so even a long list
+        // of processes needs only one pass through the names.
+        if window { words::fill(words::tr_keyed(key, english), &[&"", &""]) } else { words::en_with(english, &[&"", &""]) }
+    }
+}
+
+impl Detail {
+    fn text(&self, window: bool) -> String {
+        match self {
+            Data(s) => s.clone(),
+            Menu(path) if window => words::menu_path(path),
+            Menu(path) => path.join(" ▸ "),
+            Count(key, n) if window => words::count(*n, key, key),
+            Count(key, n) => key.replace("{n}", &n.to_string()),
+            List(join, items) => items.iter().map(|item| item.text(window)).collect::<Vec<_>>().join(&join.separator(window)),
+            Phrase(key, parts) => {
+                let values: Vec<_> = parts.iter().map(|p| p.text(window)).collect();
+                let args: Vec<_> = values.iter().map(|v| v as &dyn std::fmt::Display).collect();
+                if !window {
+                    words::en_with(key, &args)
+                } else if key.contains('\'') && words::current().code == "en" {
+                    words::fill(&crate::app::apostrophes(key), &args)
+                } else {
+                    words::fill(words::tr(key), &args)
+                }
+            }
+        }
+    }
 }
 
 impl Report {
+    fn describe(&mut self, id: &str, parts: Detail) -> String {
+        let english = parts.text(false);
+        self.details.insert(id.into(), parts);
+        english
+    }
+
+    pub(crate) fn shown_detail(&self, id: &str) -> Option<String> {
+        self.details.get(id).map(|detail| detail.text(true))
+    }
+
     /// How many findings are problems, critical ones too.
     pub fn problems(&self) -> usize {
         self.findings.iter().filter(|f| f.severity.is_problem()).count()
@@ -253,6 +317,7 @@ impl Report {
         self.fine.extend(other.fine);
         self.undo.extend(other.undo);
         self.ignored.extend(other.ignored);
+        self.details.extend(other.details);
     }
 
     /// The findings most pressing first (critical, problems, what's
@@ -324,11 +389,10 @@ pub struct Roots {
     /// Bluetooth controllers that don't answer (BlueZ's adapter powered
     /// and its power off, or the other way round), by name ("hci0").
     pub bluetooth_stuck: Vec<String>,
-    /// The system's packages (PackageKit's word): which of these names
-    /// there are, newest, and whether installed. None: no PackageKit.
+    /// The system's packages: which of these names
+    /// there are, newest, and whether installed. None if the list is unavailable.
     pub packages: Box<dyn Fn(&[&str]) -> Option<Vec<(String, bool)>> + Send + Sync>,
-    /// The names of the packages with an update waiting (None: no
-    /// PackageKit).
+    /// Names of packages with updates, if the list is available.
     pub updates: Box<dyn Fn() -> Option<Vec<String>> + Send + Sync>,
     /// The services software is installed through that aren't here
     /// (`olo_system::packages::missing_services`: PackageKit, dnf's), by
@@ -410,7 +474,7 @@ impl TempFiles {
     }
 }
 
-/// PackageKit's answers, for [`Roots::real`].
+/// The system's answers, for [`Roots::real`].
 fn real_packages(names: &[&str]) -> Option<Vec<(String, bool)>> {
     olo_system::packages::resolve(names).ok().map(|ps| ps.into_iter().map(|p| (p.name().to_owned(), p.installed)).collect())
 }
@@ -556,27 +620,6 @@ fn test_desktops(roots: &Roots, procs: &[Proc], r: &mut Report) {
         return;
     }
     old.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let for_how_long = |age: f64| {
-        if age >= 2.0 * 86400.0 {
-            format!("{:.0} days", age / 86400.0)
-        } else if age >= 5400.0 {
-            format!("{:.0} hours", age / 3600.0)
-        } else {
-            "over an hour".to_owned()
-        }
-    };
-    // "“lint-3” has run for 2 days, “shots” for 5 hours": the first four,
-    // and how many more.
-    const NAMED: usize = 4;
-    let mut each: Vec<String> = old
-        .iter()
-        .take(NAMED)
-        .enumerate()
-        .map(|(i, (name, age))| if i == 0 { format!("“{name}” has run for {}", for_how_long(*age)) } else { format!("“{name}” for {}", for_how_long(*age)) })
-        .collect();
-    if old.len() > NAMED {
-        each.push(format!("and {} more for over an hour", old.len() - NAMED));
-    }
     // Everything of theirs, the programs started in them too.
     let steps: Vec<Step> = procs
         .iter()
@@ -584,25 +627,49 @@ fn test_desktops(roots: &Roots, procs: &[Proc], r: &mut Report) {
         .filter(|p| test_desktop_of(&roots.fs, p.pid).is_some_and(|name| old.iter().any(|(n, _)| *n == name)))
         .map(|p| Step::Signal { pid: p.pid, signal: libc::SIGTERM })
         .collect();
-    r.findings.push(test_desktops_finding(old.len(), &each.join(", "), steps));
+    test_desktops_finding(r, old, steps);
 }
 
 /// The finding of test desktops still running ([`test_desktops`]; the
 /// made-up report shows one): what they are first, then which and for
 /// how long (both reviewers, 2026-11-21: it opened with bare names like a
 /// line of a log, and named the tool in brackets).
-pub(crate) fn test_desktops_finding(count: usize, each: &str, steps: Vec<Step>) -> Finding {
-    let one = count == 1;
-    let (each_is, they, them) = if one { ("It is", "It still draws and holds", "it") } else { ("Each is", "They still draw and hold", "them") };
-    Finding {
-        id: "test-desktops".into(),
-        severity: Severity::Advice,
-        title: if one { "A test desktop is still running".into() } else { format!("{count} test desktops are still running") },
-        detail: format!(
-            "{each_is} a whole desktop of its own, started by Olo's development tools to try something and never stopped. {they} memory with no one watching: {each}. Ending {them} leaves your own desktop as it is."
-        ),
-        fix: Some(Fix { label: if one { "End It".into() } else { "End Them".into() }, root: false, steps }),
+pub(crate) fn test_desktops_finding(r: &mut Report, old: Vec<(String, f64)>, steps: Vec<Step>) {
+    const NAMED: usize = 4;
+    let count = old.len();
+    let mut each = Vec::new();
+    for (i, (name, age)) in old.into_iter().take(NAMED).enumerate() {
+        let duration = if age >= 2.0 * 86400.0 {
+            Count(en!("for {n} days"), (age / 86400.0).round_ties_even() as u64)
+        } else if age >= 5400.0 {
+            Count(en!("for {n} hours"), (age / 3600.0).round_ties_even() as u64)
+        } else {
+            Phrase(en!("for over an hour"), vec![])
+        };
+        each.push(Phrase(if i == 0 { en!("“{}” has run {}") } else { en!("“{}” {}") }, vec![Data(name), duration]));
     }
+    if count > NAMED {
+        each.push(Count(en!("and {n} more for over an hour"), (count - NAMED) as u64));
+    }
+    let (title, explanation, label) = if count == 1 {
+        (
+            en!("A test desktop is still running").to_owned(),
+            en!(
+                "It is a whole desktop of its own, started by Olo's development tools to try something and never stopped. It still draws and holds memory with no one watching: {}. Ending it leaves your own desktop as it is."
+            ),
+            en!("End It"),
+        )
+    } else {
+        (
+            en!("{n} test desktops are still running").replace("{n}", &count.to_string()),
+            en!(
+                "Each is a whole desktop of its own, started by Olo's development tools to try something and never stopped. They still draw and hold memory with no one watching: {}. Ending them leaves your own desktop as it is."
+            ),
+            en!("End Them"),
+        )
+    };
+    let detail = r.describe("test-desktops", Phrase(explanation, vec![List(Join::Names, each)]));
+    r.findings.push(Finding { id: "test-desktops".into(), severity: Severity::Advice, title, detail, fix: Some(Fix { label: label.into(), root: false, steps }) });
 }
 
 /// A process's login session, from its cgroup.
@@ -776,12 +843,48 @@ pub fn look() -> Report {
     }
     let mut report = scan(&Roots::real());
     report.merge(crate::suggest::scan());
+    fixes_this_system_makes(&mut report, Path::new("/"));
     report.set_aside(&crate::ignored::all());
     // What was applied and can be undone (applied.rs).
     crate::applied::into_report(&mut report);
     report.sort();
     tell_tray(&report);
     report
+}
+
+/// Whether `step` needs a system's own tools: its package names and
+/// manager, its start-up images' maker, where it keeps the kernel's
+/// command line, or the PAM stacks the login screen's services include.
+/// Fedora's and Arch's are known (`crate::distro`); another's aren't.
+fn needs_the_systems_tools(step: &Step) -> bool {
+    match step {
+        Step::InstallPackages { .. }
+        | Step::InstallPackageServices
+        | Step::UpdatePackages { .. }
+        | Step::InstallRepository { .. }
+        | Step::RebuildInitramfs
+        | Step::AddKernelArgument { .. }
+        | Step::RemoveKernelArgument { .. } => true,
+        Step::WriteFile { path, .. } => path.parent() == Some(Path::new("/etc/pam.d")) && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("olo-login")),
+        _ => false,
+    }
+}
+
+/// Every fix is offered on Fedora and on Arch (and the systems made from
+/// it), each made with that system's tools (2026-12-11: "we need to
+/// maintain feature parity with the original"). On another system the
+/// fixes that need its own tools are taken away: the findings stay, to
+/// be mended with that system's tools.
+pub fn fixes_this_system_makes(report: &mut Report, fs: &Path) {
+    if crate::distro::of(fs) != crate::distro::System::Other {
+        return;
+    }
+    for f in &mut report.findings {
+        if f.fix.as_ref().is_some_and(|fix| fix.steps.iter().any(needs_the_systems_tools)) {
+            f.fix = None;
+            f.detail.push_str(" Olo Doctor makes this change on Fedora and Arch Linux only; on this system, make it with the system's own tools.");
+        }
+    }
 }
 
 /// What Deskbar's tray shows (its bag) from `report`: the problems, and
@@ -894,11 +997,23 @@ pub fn splash_drawn(cache: &Path) -> PathBuf {
 /// the system under `fs` (Olo Doctor's and Olo Setup's): its plugin if
 /// it's missing, the theme, Plymouth's settings (what was there kept the
 /// first time, for the way back) and the start-up images made again.
-pub fn splash_steps(fs: &Path, theme: &Path, packages: &dyn Fn(&[&str]) -> Option<Vec<(String, bool)>>) -> Vec<Step> {
+pub fn splash_steps(fs: &Path, theme: &Path, packages: &dyn Fn(&[&str]) -> Option<Vec<(String, bool)>>) -> Result<Vec<Step>, String> {
     use olo_system::splash;
     let mut steps = Vec::new();
-    if !fs.join(splash::PLUGIN).exists() && packages(&[splash::PLUGIN_PACKAGE]).is_some_and(|p| p.iter().any(|(n, _)| n == splash::PLUGIN_PACKAGE)) {
-        steps.push(Step::InstallPackages { names: vec![splash::PLUGIN_PACKAGE.into()] });
+    let plugin = crate::distro::package(fs, splash::PLUGIN_PACKAGE).unwrap_or_else(|| splash::PLUGIN_PACKAGE.to_owned());
+    if !fs.join(splash::PLUGIN).exists() && packages(&[plugin.as_str()]).is_some_and(|p| p.iter().any(|(n, _)| *n == plugin)) {
+        steps.push(Step::InstallPackages { names: vec![plugin] });
+    }
+    // On Arch, Plymouth shows only from a start-up image made with its
+    // hook (mkinitcpio's), and only when the kernel is told `splash`
+    // (Fedora's dracut and its `rhgb` do both already).
+    if crate::distro::of(fs) == crate::distro::System::Arch {
+        if let Some(conf) = with_plymouth_hook(fs)? {
+            steps.push(Step::WriteFile { path: PathBuf::from("/").join(MKINITCPIO_CONF), content: conf, mode: 0o644 });
+        }
+        if !read(&fs.join("proc/cmdline")).is_some_and(|l| l.split_whitespace().any(|a| a == "splash")) {
+            steps.push(Step::AddKernelArgument { arg: "splash".into(), root: "/".into() });
+        }
     }
     steps.push(Step::CopyTree { from: theme.to_owned(), to: PathBuf::from(splash::THEME_DIR), mode: 0o644 });
     let conf = fs.join(splash::CONF.trim_start_matches('/'));
@@ -907,7 +1022,62 @@ pub fn splash_steps(fs: &Path, theme: &Path, packages: &dyn Fn(&[&str]) -> Optio
     }
     steps.push(Step::WriteFile { path: PathBuf::from(splash::CONF), content: splash::OLO_CONF.into(), mode: 0o644 });
     steps.push(Step::RebuildInitramfs);
-    steps
+    Ok(steps)
+}
+
+/// mkinitcpio's settings, where Arch's start-up images are made from.
+const MKINITCPIO_CONF: &str = "etc/mkinitcpio.conf";
+
+/// Edit a literal HOOKS list in place. Leave shell expressions and local
+/// overrides to the administrator. A later assignment can undo our edit.
+fn with_plymouth_hook(fs: &Path) -> Result<Option<String>, String> {
+    let manual = || olo_kit::en!("Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.").to_owned();
+    let conf = fs.join(MKINITCPIO_CONF);
+    let mut files = vec![conf.clone()];
+    match std::fs::read_dir(fs.join("etc/mkinitcpio.conf.d")) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry.map_err(|_| manual())?.path();
+                if path.extension().is_some_and(|e| e == "conf") {
+                    files.push(path);
+                }
+            }
+            files[1..].sort();
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(manual()),
+    }
+    for file in files.iter().rev() {
+        let mut text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(e) if *file == conf && e.kind() == std::io::ErrorKind::NotFound && !fs.join("usr/bin/mkinitcpio").exists() => return Ok(None),
+            Err(_) => return Err(manual()),
+        };
+        let Some(line) = text.lines().rev().map(str::trim_start).find(|l| l.starts_with("HOOKS")) else { continue };
+        let start = line.as_ptr() as usize - text.as_ptr() as usize;
+        let value = text[start..].strip_prefix("HOOKS=").ok_or_else(manual)?;
+        let close = match value.as_bytes().first() {
+            Some(b'(') => ')',
+            Some(b'"') => '"',
+            _ => return Err(manual()),
+        };
+        let (hooks, rest) = value[1..].split_once(close).ok_or_else(manual)?;
+        let tail = rest.lines().next().unwrap_or("").trim();
+        if (!tail.is_empty() && !tail.starts_with('#')) || !hooks.chars().all(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || "_-.".contains(c)) {
+            return Err(manual());
+        }
+        if hooks.split_whitespace().any(|h| h == "plymouth") {
+            return Ok(None);
+        }
+        if file != &conf {
+            return Err(manual());
+        }
+        let after = ["systemd", "udev", "base"].iter().find_map(|name| hooks.split_whitespace().find(|h| h == name)).ok_or_else(manual)?;
+        let at = after.as_ptr() as usize - text.as_ptr() as usize + after.len();
+        text.insert_str(at, " plymouth");
+        return Ok(Some(text));
+    }
+    Err(manual())
 }
 
 /// Olo's start-up screen as the computer starts (Ben, 2026-11-13: "olo
@@ -928,39 +1098,54 @@ fn start_up_screen(roots: &Roots, r: &mut Report) {
     let scale = splash::boot_scale(&splash::display_settings(&roots.temp.config), &roots.fs.join("sys"));
     let release = read(&roots.fs.join("proc/sys/kernel/osrelease")).map(|s| s.trim().to_owned()).unwrap_or_default();
     let theme = splash_drawn(&roots.temp.cache);
-    let install = || splash_steps(&roots.fs, &theme, &*roots.packages);
+    let installed = splash::installed(&roots.fs, scale, &release);
+    let steps = if matches!(&installed, Installed::Current) {
+        Vec::new()
+    } else {
+        match splash_steps(&roots.fs, &theme, &*roots.packages) {
+            Ok(steps) if matches!(&installed, Installed::NotInImage) => steps.into_iter().filter(|step| {
+                matches!(step, Step::RebuildInitramfs | Step::AddKernelArgument { .. })
+                    || matches!(step, Step::WriteFile { path, .. } if path.ends_with("mkinitcpio.conf"))
+            }).collect(),
+            Ok(steps) => steps,
+            Err(detail) => {
+                r.findings.push(Finding { id: START_UP_SCREEN.into(), severity: Severity::Advice, title: en!("Show Olo's start-up screen as the computer starts").into(), detail, fix: None });
+                return;
+            }
+        }
+    };
     let pct = |s: f64| format!("{}%", (s * 100.0).round());
-    match splash::installed(&roots.fs, scale, &release) {
+    match installed {
         Installed::Not(_) => r.findings.push(Finding {
             id: START_UP_SCREEN.into(),
             severity: Severity::Suggestion,
-            title: "Show Olo's start-up screen as the computer starts".into(),
-            detail: format!(
+            title: en!("Show Olo's start-up screen as the computer starts").into(),
+            detail: en!(
                 "From the moment the computer starts until you log in, it shows the system's own logos. Olo's start-up screen (its wordmark and the row of icons lit as it starts) can show instead, at your screen's scale ({}), and asks a disk's password in Olo's field. It's made into the start-up image, which takes a minute or two; Olo Doctor can go back to the one before.",
                 pct(scale)
             ),
-            fix: Some(Fix { label: "Use Olo's Start-Up Screen".into(), root: true, steps: install() }),
+            fix: Some(Fix { label: en!("Use Olo's Start-Up Screen").into(), root: true, steps }),
         }),
         Installed::Old(made) => r.findings.push(Finding {
             id: START_UP_SCREEN_OLD.into(),
             severity: Severity::Advice,
-            title: "Olo's start-up screen is out of date".into(),
+            title: en!("Olo's start-up screen is out of date").into(),
             detail: match made {
-                Some(m) if m.format == splash::FORMAT => format!("It was drawn at {}, and the computer's own screen is at {} in Olo now: drawn again, it's sharp at that scale.", pct(m.scale), pct(scale)),
-                _ => "It was drawn by an older version of Olo: drawn again as this one draws it.".into(),
+                Some(m) if m.format == splash::FORMAT => en!("It was drawn at {}, and the computer's own screen is at {} in Olo now: drawn again, it's sharp at that scale.", pct(m.scale), pct(scale)),
+                _ => en!("It was drawn by an older version of Olo: drawn again as this one draws it.").into(),
             },
-            fix: Some(Fix { label: "Update It".into(), root: true, steps: install() }),
+            fix: Some(Fix { label: en!("Update It").into(), root: true, steps }),
         }),
         Installed::NotInImage => r.findings.push(Finding {
             id: "start-up-screen:image".into(),
             severity: Severity::Advice,
-            title: "Olo's start-up screen isn't in the start-up image yet".into(),
-            detail: "It's installed, but the start-up image (initramfs) the computer starts from was made before it, so the computer starts with what was there. Making the image again takes a minute or two.".into(),
-            fix: Some(Fix { label: "Make It Again".into(), root: true, steps: vec![Step::RebuildInitramfs] }),
+            title: en!("Olo's start-up screen isn't in the start-up image yet").into(),
+            detail: en!("It's installed, but the start-up image (initramfs) the computer starts from was made before it, so the computer starts with what was there. Making the image again takes a minute or two.").into(),
+            fix: Some(Fix { label: en!("Make It Again").into(), root: true, steps }),
         }),
         Installed::Current => {
-            let title = "Olo's start-up screen shows as the computer starts";
-            r.fine.push(Fine { title: title.into(), detail: format!("Drawn at {}, in the start-up image.", pct(scale)) });
+            let title = en!("Olo's start-up screen shows as the computer starts");
+            r.fine.push(Fine { title: title.into(), detail: en!("Drawn at {}, in the start-up image.", pct(scale)) });
             // The way back: Plymouth's settings as they were (or its
             // defaults), the image made again.
             let before = roots.fs.join(splash::CONF_BEFORE.trim_start_matches('/'));
@@ -970,7 +1155,7 @@ fn start_up_screen(roots: &Roots, r: &mut Report) {
                 vec![Step::RemoveFile { path: PathBuf::from(splash::CONF) }]
             };
             steps.push(Step::RebuildInitramfs);
-            r.undo.push(Undo { id: "start-up-screen:undo".into(), title: title.into(), fix: Fix { label: "Use the One Before".into(), root: true, steps } });
+            r.undo.push(Undo { id: "start-up-screen:undo".into(), title: title.into(), fix: Fix { label: en!("Use the One Before").into(), root: true, steps } });
         }
     }
 }
@@ -988,6 +1173,20 @@ const CHIME_WANTED: &str = "/etc/systemd/system/sound.target.wants/olo-chime.ser
 
 fn chime_program() -> PathBuf {
     Path::new(crate::login_screen::LIBEXEC).join("olo-chime")
+}
+
+pub(crate) fn offer_chime(r: &mut Report, steps: Vec<Step>) {
+    let detail = r.describe("start-up-chime", Phrase(
+        en!("Olo's chime plays as you log in. It can play as the computer starts instead, as a Mac's does: from its own speakers while the start-up screen shows, at the volume they were last set to (none while they're muted). It plays the chime chosen in {}, and none if anyone on this computer turned the start-up sound off."),
+        vec![Menu(&["Preferences", "Sound"])],
+    ));
+    r.findings.push(Finding {
+        id: "start-up-chime".into(),
+        severity: Severity::Suggestion,
+        title: en!("Play Olo's chime as the computer starts").into(),
+        detail,
+        fix: Some(Fix { label: en!("Play It as the Computer Starts").into(), root: true, steps }),
+    });
 }
 
 /// The chime: not installed, a suggestion (none where the person turned
@@ -1031,36 +1230,34 @@ fn start_up_chime(roots: &Roots, r: &mut Report) {
         if !settings.startup_sound || olo_chime::cards::built_in(&olo_chime::cards::cards(&roots.fs)).is_none() {
             return;
         }
-        r.findings.push(Finding {
-            id: "start-up-chime".into(),
-            severity: Severity::Suggestion,
-            title: "Play Olo's chime as the computer starts".into(),
-            detail: "Olo's chime plays as you log in. It can play as the computer starts instead, as a Mac's does: from its own speakers while the start-up screen shows, at the volume they were last set to (none while they're muted). It plays the chime chosen in Preferences ▸ Sound, and none if anyone on this computer turned the start-up sound off.".into(),
-            fix: Some(Fix { label: "Play It as the Computer Starts".into(), root: true, steps }),
-        });
+        offer_chime(r, steps);
         return;
     }
     if !steps.is_empty() {
+        let reason = if old_copy { en!("and this one's is newer") } else { en!("and its service isn't set up as this version sets it up") };
+        let detail = r.describe(
+            "start-up-chime:older",
+            Phrase(
+                en!("It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date."),
+                vec![Data(program.display().to_string()), Phrase(reason, vec![])],
+            ),
+        );
         r.findings.push(Finding {
             id: "start-up-chime:older".into(),
             severity: Severity::Advice,
-            title: "Olo's start-up chime is an older version".into(),
-            detail: format!(
-                "It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date.",
-                program.display(),
-                if old_copy { "and this one's is newer" } else { "and its service isn't set up as this version sets it up" }
-            ),
-            fix: Some(Fix { label: "Update It".into(), root: true, steps }),
+            title: en!("Olo's start-up chime is an older version").into(),
+            detail,
+            fix: Some(Fix { label: en!("Update It").into(), root: true, steps }),
         });
         return;
     }
-    let title = "Olo's chime plays as the computer starts";
-    r.fine.push(Fine { title: title.into(), detail: "From the computer's own speakers, while the start-up screen shows.".into() });
+    let title = en!("Olo's chime plays as the computer starts");
+    r.fine.push(Fine { title: title.into(), detail: en!("From the computer's own speakers, while the start-up screen shows.").into() });
     r.undo.push(Undo {
         id: "start-up-chime:undo".into(),
         title: title.into(),
         fix: Fix {
-            label: "Play It as You Log In".into(),
+            label: en!("Play It as You Log In").into(),
             root: true,
             steps: vec![
                 Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Disable },
@@ -1100,49 +1297,48 @@ pub fn prepare(id: &str) -> Result<(), String> {
 /// finished for days (Back Up Now), its key only on this computer (Keep
 /// Key in Passwords: without it, the backups can't be read elsewhere);
 /// else when it last backed up, as fine.
-/// What Olo needs from Fedora's repositories to run (`crate::needs`),
-/// where it's missing: on Fedora, Olo installed (its session there), and
-/// PackageKit answering.
+/// What Olo needs from the system's repositories to run (`crate::needs`:
+/// Fedora's names, or Arch's), where it's missing: on Fedora or Arch,
+/// Olo installed (its session there), and the package list available.
 fn needed_packages(roots: &Roots, r: &mut Report) {
-    let fedora = read(&roots.fs.join("etc/os-release")).is_some_and(|t| t.lines().any(|l| l.trim() == "ID=fedora"));
-    if !fedora || !roots.bin.join("olo-session").exists() {
+    let needs: Vec<&str> = match crate::distro::of(&roots.fs) {
+        crate::distro::System::Fedora => crate::needs::PACKAGES.to_vec(),
+        // (With a Vulkan driver where the system has none.)
+        crate::distro::System::Arch => [crate::needs::ARCH_PACKAGES, &crate::needs::arch_vulkan_drivers(&roots.fs)].concat(),
+        crate::distro::System::Other => return,
+    };
+    if !roots.bin.join("olo-session").exists() {
         return;
     }
-    let Some(found) = (roots.packages)(crate::needs::PACKAGES) else { return };
+    let Some(found) = (roots.packages)(&needs) else { return };
     if found.is_empty() {
-        // None of the 25 standard Fedora packages resolved as either
-        // installed or available in any repository: PackageKit's sack
-        // isn't loaded (e.g. libpk_backend_dnf5 after a mid-transaction
-        // start), and "Install Them" would fail with "not in any
-        // repository".
+        // If the package service found none of this system's requirements,
+        // it may still be loading its lists. Wait for a usable answer.
         return;
     }
-    let missing: Vec<String> = crate::needs::PACKAGES.iter().filter(|n| !found.iter().any(|(f, installed)| f == *n && *installed)).map(|n| (*n).to_owned()).collect();
+    let missing: Vec<String> = needs.iter().filter(|n| !found.iter().any(|(f, installed)| f == *n && *installed)).map(|n| (*n).to_owned()).collect();
     if missing.is_empty() {
         return;
     }
+    let explanation = if missing.len() == 1 {
+        en!("{} isn't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without it).")
+    } else {
+        en!("{} aren't installed from the system's repositories, which Olo's programs need to run (a computer set up without a desktop comes without them).")
+    };
+    let detail = r.describe("packages:needed", Phrase(explanation, vec![List(Join::Names, missing.iter().cloned().map(Data).collect())]));
     r.findings.push(Finding {
         id: "packages:needed".into(),
         severity: Severity::Problem,
-        title: if missing.len() == 1 { format!("Olo needs {}", missing[0]) } else { format!("Olo needs {} packages that aren't installed", missing.len()) },
-        detail: format!(
-            "{} {} from Fedora's repositories, which Olo's programs need to run (a computer set up without a desktop comes without {}).",
-            missing.join(", "),
-            if missing.len() == 1 { "isn't installed" } else { "aren't installed" },
-            if missing.len() == 1 { "it" } else { "them" }
-        ),
-        fix: Some(Fix { label: "Install Them".into(), root: true, steps: vec![Step::InstallPackages { names: missing }] }),
+        title: if missing.len() == 1 { en!("Olo needs {}", missing[0]) } else { en!("Olo needs {n} packages that aren't installed").replace("{n}", &missing.len().to_string()) },
+        detail,
+        fix: Some(Fix { label: en!("Install Them").into(), root: true, steps: vec![Step::InstallPackages { names: missing }] }),
     });
 }
 
-/// The services software is installed through (PackageKit, dnf's): a
-/// minimal Fedora has neither, so Olo's fixes that install packages, OS
-/// Updates and the Installer couldn't (Ben, 2026-11-15: "just have olo
-/// installer and olo doctor install the needed packagekit/dnf stuff").
-/// Only on Fedora, where they'd be.
+/// On minimal Fedora, offer to install the services before a package
+/// step needs one. Arch reads the databases directly.
 fn package_services(roots: &Roots, r: &mut Report) {
-    let fedora = read(&roots.fs.join("etc/os-release")).is_some_and(|t| t.lines().any(|l| l.trim() == "ID=fedora"));
-    if !fedora {
+    if crate::distro::of(&roots.fs) != crate::distro::System::Fedora {
         return;
     }
     let missing = (roots.package_services)();
@@ -1152,16 +1348,12 @@ fn package_services(roots: &Roots, r: &mut Report) {
     let detail = if others.is_empty() {
         olo_kit::en!("Olo Doctor and OS Updates need {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.", last)
     } else {
-        olo_kit::en!(
-            "Olo Doctor and OS Updates need {} and {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.",
-            others.join(", "),
-            last
-        )
+        olo_kit::en!("Olo Doctor and OS Updates need {} and {} to install software and updates. Olo Doctor uses Fedora’s dnf to install the missing packages.", others.join(", "), last)
     };
     r.findings.push(Finding {
         id: "packages:services".into(),
         severity: Severity::Problem,
-        title: "Software can't be installed here".into(),
+        title: en!("Software can't be installed here").into(),
         detail,
         fix: Some(Fix { label: if missing.len() == 1 { "Install It" } else { "Install Them" }.into(), root: true, steps: vec![Step::InstallPackageServices] }),
     });
@@ -1185,15 +1377,15 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
     // (`kache-engine daemon run`, as its service runs it; `kache daemon …`
     // before.)
     let running = procs.iter().any(|p| p.uid == roots.uid && p.name.starts_with("kache") && args(p.pid).iter().any(|a| a == "daemon"));
-    let open = || Some(Fix { label: "Open Kache".into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-kache".into()] }] });
+    let open = || Some(Fix { label: en!("Open Kache").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-kache".into()] }] });
     if !running {
         if roots.temp.config.join("systemd/user/kache.service").exists() {
             r.findings.push(Finding {
                 id: "kache:not-running".into(),
                 severity: Severity::Advice,
-                title: "The build cache isn't running".into(),
-                detail: "kache's daemon (kache.service) isn't running: builds go on, but compile everything again, and nothing keeps kache's store under its limit until it starts.".into(),
-                fix: Some(Fix { label: "Start It".into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-kache".into(), "--start".into()] }] }),
+                title: en!("The build cache isn't running").into(),
+                detail: en!("kache's daemon (kache.service) isn't running: builds go on, but compile everything again, and nothing keeps kache's store under its limit until it starts.").into(),
+                fix: Some(Fix { label: en!("Start It").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-kache".into(), "--start".into()] }] }),
             });
         }
         return;
@@ -1206,22 +1398,16 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
     // restart, says nothing of what's held.)
     let looked = n("entries_evicted") + n("entries_unreclaimable") + n("entries_pinned") + held > 0;
     if !looked {
-        r.fine.push(Fine { title: "The build cache is running".into(), detail: "kache's daemon is running.".into() });
+        r.fine.push(Fine { title: en!("The build cache is running").into(), detail: en!("kache's daemon is running.").into() });
     } else if held > limit {
         let n = gc["entries_unreclaimable"].as_u64().unwrap_or(0);
-        r.findings.push(Finding {
-            id: "kache:over-limit".into(),
-            severity: Severity::Advice,
-            title: "The build cache can't keep under its limit".into(),
-            detail: format!(
-                "Builds' target folders still share {} with kache's store ({n} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner (Kache ▸ Settings ▸ Idle targets), or remove old projects' target folders.",
-                gb(held),
-                gb(limit)
-            ),
-            fix: open(),
-        });
+        let detail = r.describe("kache:over-limit", Phrase(
+            en!("Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders."),
+            vec![Data(gb(held)), Data(n.to_string()), Data(gb(limit)), Menu(&["Kache", "Settings", "Idle target folders"])],
+        ));
+        r.findings.push(Finding { id: "kache:over-limit".into(), severity: Severity::Advice, title: en!("The build cache can't keep under its limit").into(), detail, fix: open() });
     } else {
-        r.fine.push(Fine { title: "The build cache is running".into(), detail: format!("kache's daemon is running, and its store can keep under its {} limit.", gb(limit)) });
+        r.fine.push(Fine { title: en!("The build cache is running").into(), detail: en!("kache's daemon is running, and its store can keep under its {} limit.", gb(limit)) });
     }
     kache_index_settings(roots, &store, r);
 }
@@ -1240,7 +1426,10 @@ fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
     let text = read(&config_path).unwrap_or_default();
     let mode = text.parse::<toml_edit::DocumentMut>().ok().and_then(|d| d.get("cache")?.get("index_mode")?.as_str().map(|s| s.trim().to_ascii_lowercase()));
     if mode.as_deref() == Some("off") {
-        r.fine.push(Fine { title: "kache skips syncing its index to disk".into(), detail: "cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.".into() });
+        r.fine.push(Fine {
+            title: en!("kache skips syncing its index to disk").into(),
+            detail: en!("cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.").into(),
+        });
     } else {
         let mut doc = text.parse::<toml_edit::DocumentMut>().unwrap_or_default();
         if !doc.contains_key("cache") {
@@ -1253,19 +1442,20 @@ fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
                 steps.push(Step::UserUnit { name: "kache.service".into(), action: UnitAction::Restart });
             }
             let now = match mode.as_deref() {
-                Some(m) => format!("“{m}”"),
-                None => "its default (auto / SQLite synchronous=NORMAL)".to_owned(),
+                Some(m) => Data(format!("“{m}”")),
+                None => Phrase(en!("its default (auto / SQLite synchronous=NORMAL)"), vec![]),
             };
+            let change = if has_service { en!("The fix updates {} and restarts kache.") } else { en!("The fix updates {}.") };
+            let detail = r.describe("kache:index-mode", List(Join::Sentences, vec![
+                Phrase(en!("kache's cache.index_mode is {}, so SQLite checkpoints call fsync(), forcing full filesystem commits on every build (especially costly on Btrfs + LUKS). Because index.db is a rebuildable cache index, setting cache.index_mode = {} eliminates those sync stalls with low risk on a laptop."), vec![now, Data("\"off\"".into())]),
+                Phrase(change, vec![Data(config_path.display().to_string())]),
+            ]));
             r.findings.push(Finding {
                 id: "kache:index-mode".into(),
                 severity: Severity::Suggestion,
-                title: "kache syncs its SQLite index on every build".into(),
-                detail: format!(
-                    "kache's cache.index_mode is {now}, so SQLite checkpoints call fsync() — forcing full filesystem commits on every build (especially costly on Btrfs + LUKS). Because index.db is a rebuildable cache index, setting cache.index_mode = \"off\" eliminates those sync stalls with low risk on a laptop. The fix updates {}{}.",
-                    config_path.display(),
-                    if has_service { " and restarts kache" } else { "" }
-                ),
-                fix: Some(Fix { label: "Skip Index Sync".into(), root: false, steps }),
+                title: en!("kache syncs its SQLite index on every build").into(),
+                detail,
+                fix: Some(Fix { label: en!("Skip Index Sync").into(), root: false, steps }),
             });
         }
     }
@@ -1275,31 +1465,32 @@ fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
         match olo_system::btrfs::is_nocow(&index_db) {
             Ok(true) => {
                 r.fine.push(Fine {
-                    title: "kache's index avoids Btrfs fragmentation".into(),
-                    detail: "index.db has copy-on-write disabled (NOCOW), while kache's store stays copy-on-write for reflinks.".into(),
+                    title: en!("kache's index avoids Btrfs fragmentation").into(),
+                    detail: en!("index.db has copy-on-write disabled (NOCOW), while kache's store stays copy-on-write for reflinks.").into(),
                 });
             }
             Ok(false) => {
                 let bytes = std::fs::metadata(&index_db).map(|m| m.len()).unwrap_or(0);
                 let exts = olo_system::btrfs::extents(&index_db).ok();
+                let path = Data(index_db.display().to_string());
                 let about_file = match (bytes, exts) {
-                    (b, Some(1)) if b > 0 => format!(" ({}, 1 extent)", gb(b)),
-                    (b, Some(e)) if b > 0 && e > 1 => format!(" ({}, {} extents)", gb(b), thousands(e)),
-                    (b, _) if b > 0 => format!(" ({})", gb(b)),
-                    _ => String::new(),
+                    (b, Some(1)) if b > 0 => Phrase(en!("{} ({}, 1 extent)"), vec![path, Data(gb(b))]),
+                    (b, Some(e)) if b > 0 && e > 1 => Phrase(en!("{} ({}, {} extents)"), vec![path, Data(gb(b)), Data(thousands(e))]),
+                    (b, _) if b > 0 => Data(format!("{} ({})", index_db.display(), gb(b))),
+                    _ => path,
                 };
+                let change = if has_service { en!("The fix briefly stops kache, rewrites index.db with NOCOW, and starts kache again.") } else { en!("The fix rewrites index.db with NOCOW.") };
+                let detail = r.describe("kache:index-nocow", List(Join::Sentences, vec![
+                    Phrase(en!("kache's SQLite index at {} uses copy-on-write on Btrfs: random 4 KB page writes fragment it into tens of thousands of extents and slow clean-ups. Disabling copy-on-write on index.db alone, leaving kache's store copy-on-write so zero-copy reflinks keep working, stops that fragmentation."), vec![about_file]),
+                    Phrase(change, vec![]),
+                ]));
                 r.findings.push(Finding {
                     id: "kache:index-nocow".into(),
                     severity: Severity::Suggestion,
-                    title: "kache's index uses copy-on-write on Btrfs".into(),
-                    detail: format!(
-                        "kache's SQLite index at {}{about_file} uses copy-on-write on Btrfs: random 4 KB page writes fragment it into tens of thousands of extents and slow clean-ups. Disabling copy-on-write on index.db alone — leaving kache's store copy-on-write so zero-copy reflinks keep working — stops that fragmentation. The fix {}rewrites index.db with NOCOW{}.",
-                        index_db.display(),
-                        if has_service { "briefly stops kache, " } else { "" },
-                        if has_service { ", and starts kache again" } else { "" }
-                    ),
+                    title: en!("kache's index uses copy-on-write on Btrfs").into(),
+                    detail,
                     fix: Some(Fix {
-                        label: "Disable Copy-on-Write".into(),
+                        label: en!("Disable Copy-on-Write").into(),
                         root: false,
                         steps: vec![Step::SetFileNoCow { path: index_db, nocow: true, user_service: has_service.then(|| "kache.service".into()) }],
                     }),
@@ -1368,8 +1559,8 @@ fn diskbackup(roots: &Roots, r: &mut Report) {
         r.findings.push(Finding {
             id: "diskbackup:not-set-up".into(),
             severity: Severity::Advice,
-            title: "Nothing is backed up".into(),
-            detail: "DiskBackup isn't set up. Open DiskBackup and choose where backups go (a disk of its own, or your Google Drive): from then on your home folder is backed up every hour, at the computer's idle priority, encrypted, its key kept in Passwords.".into(),
+            title: en!("Nothing is backed up").into(),
+            detail: en!("DiskBackup isn't set up. Open DiskBackup and choose where backups go (a disk of its own, or your Google Drive): from then on your home folder is backed up every hour, at the computer's idle priority, encrypted, its key kept in Passwords.").into(),
             fix: None,
         });
         return;
@@ -1382,17 +1573,17 @@ fn diskbackup(roots: &Roots, r: &mut Report) {
         r.findings.push(Finding {
             id: "diskbackup:not-running".into(),
             severity: Severity::Problem,
-            title: "DiskBackup isn't running".into(),
-            detail: format!("Its service (olo-diskbackup --service) starts with your session and isn't running: nothing is backed up to {} until it does.", settings.target.describe()),
-            fix: start("Start It", &["olo-diskbackup", "--service"]),
+            title: en!("DiskBackup isn't running").into(),
+            detail: en!("Its service (olo-diskbackup --service) starts with your session and isn't running: nothing is backed up to {} until it does.", settings.target.describe()),
+            fix: start(en!("Start It"), &["olo-diskbackup", "--service"]),
         });
     } else if !settings.enabled {
         r.findings.push(Finding {
             id: "diskbackup:paused".into(),
             severity: Severity::Advice,
-            title: "Backups are paused".into(),
-            detail: format!("DiskBackup is set up to back up to {}, but turned off: what changes now isn't backed up.", settings.target.describe()),
-            fix: start("Resume Backups", &["olo-diskbackup", "--set", "enabled=on"]),
+            title: en!("Backups are paused").into(),
+            detail: en!("DiskBackup is set up to back up to {}, but turned off: what changes now isn't backed up.", settings.target.describe()),
+            fix: start(en!("Resume Backups"), &["olo-diskbackup", "--set", "enabled=on"]),
         });
     } else {
         // Nothing whole for three days, or three of its intervals; backing
@@ -1404,58 +1595,65 @@ fn diskbackup(roots: &Roots, r: &mut Report) {
             r.findings.push(Finding {
                 id: "diskbackup:overdue".into(),
                 severity: Severity::Advice,
-                title: format!("Not backed up for {} days", since.unwrap_or_default() / 86_400),
-                detail: format!("DiskBackup backs up to {} when you ask it to, and hasn't for a while.", settings.target.describe()),
-                fix: start("Back Up Now", &["olo-diskbackup", "--now"]),
+                title: en!("Not backed up for {n} days").replace("{n}", &(since.unwrap_or_default() / 86_400).to_string()),
+                detail: en!("DiskBackup backs up to {} when you ask it to, and hasn't for a while.", settings.target.describe()),
+                fix: start(en!("Back Up Now"), &["olo-diskbackup", "--now"]),
             });
         } else if !manual && since.is_none_or(|s| s > overdue) && state.doing == olo_protocol::diskbackup::Doing::Idle {
-            let when = match since {
-                Some(s) => format!("for {} days", s / 86_400),
-                None => "yet".into(),
+            let (title, when) = match since {
+                Some(s) => {
+                    let days = (s / 86_400) as u64;
+                    (en!("Nothing backed up for {n} days").replace("{n}", &days.to_string()), Count(en!("for {n} days"), days))
+                }
+                None => (en!("Nothing backed up yet").into(), Phrase(en!("yet"), vec![])),
             };
-            let why = state.last.as_ref().filter(|l| !l.stopped()).and_then(|l| l.error.clone()).map(|e| format!(" The last didn't finish: {e}.")).unwrap_or_default();
-            r.findings.push(Finding {
-                id: "diskbackup:overdue".into(),
-                severity: Severity::Problem,
-                title: format!("Nothing backed up {when}"),
-                detail: format!("DiskBackup backs up to {} every {} minutes, and nothing has finished {when}.{why}", settings.target.describe(), settings.every_minutes),
-                fix: start("Back Up Now", &["olo-diskbackup", "--now"]),
-            });
+            let mut parts = vec![Phrase(
+                en!("DiskBackup backs up to {} {}, and nothing has finished {}."),
+                vec![Data(settings.target.describe()), Count(en!("every {n} minutes"), settings.every_minutes.into()), when],
+            )];
+            if let Some(e) = state.last.as_ref().filter(|l| !l.stopped()).and_then(|l| l.error.as_ref()) {
+                parts.push(Phrase(en!("The last didn't finish: {}."), vec![Data(e.clone())]));
+            }
+            let detail = r.describe("diskbackup:overdue", List(Join::Sentences, parts));
+            r.findings.push(Finding { id: "diskbackup:overdue".into(), severity: Severity::Problem, title, detail, fix: start(en!("Back Up Now"), &["olo-diskbackup", "--now"]) });
         } else if let Some(s) = since {
             let ago = match s {
-                ..120 => "a minute ago".to_owned(),
-                120..3600 => format!("{} minutes ago", s / 60),
-                3600..7200 => "an hour ago".to_owned(),
-                7200..86_400 => format!("{} hours ago", s / 3600),
-                86_400..172_800 => "a day ago".to_owned(),
-                _ => format!("{} days ago", s / 86_400),
+                ..120 => Phrase(en!("a minute ago"), vec![]),
+                120..3600 => Count(en!("{n} minutes ago"), (s / 60) as u64),
+                3600..7200 => Phrase(en!("an hour ago"), vec![]),
+                7200..86_400 => Count(en!("{n} hours ago"), (s / 3600) as u64),
+                86_400..172_800 => Phrase(en!("a day ago"), vec![]),
+                _ => Count(en!("{n} days ago"), (s / 86_400) as u64),
             };
-            r.fine.push(Fine { title: "Your files are backed up".into(), detail: format!("DiskBackup last backed up to {} {ago}.", settings.target.describe()) });
+            let title = en!("Your files are backed up");
+            let detail = r.describe(title, Phrase(en!("DiskBackup last backed up to {} {}."), vec![Data(settings.target.describe()), ago]));
+            r.fine.push(Fine { title: title.into(), detail });
         }
     }
     // The last backup, checked once it was made, found not whole.
     if let Some(c) = state.last.as_ref().and_then(|l| l.check.as_ref()).filter(|c| !c.problems.is_empty()) {
-        r.findings.push(Finding {
-            id: "diskbackup:damaged".into(),
-            // (What's backed up may not come back: critical.)
-            severity: Severity::Critical,
-            title: "The last backup isn't whole".into(),
-            detail: format!(
-                "Checked once it was made, it was missing what some files need ({}): those can't be restored as they were. The damaged parts are let go of, and the next backup sends again what it can.",
-                c.problems.join("; ")
-            ),
-            fix: start("Back Up Now", &["olo-diskbackup", "--now"]),
-        });
+        damaged_backup(r, &c.problems, start(en!("Back Up Now"), &["olo-diskbackup", "--now"]));
     }
     if !settings.key_in_passwords {
         r.findings.push(Finding {
             id: "diskbackup:key".into(),
             severity: Severity::Advice,
-            title: "DiskBackup's key is only on this computer".into(),
-            detail: "The backups are encrypted with a key kept in this computer's keyring alone: if this computer is lost, they can't be read. Keep it in Passwords too (and so in 1Password), and any computer can restore them.".into(),
-            fix: start("Keep Key in Passwords", &["olo-diskbackup", "--keep-key"]),
+            title: en!("DiskBackup's key is only on this computer").into(),
+            detail: en!("The backups are encrypted with a key kept in this computer's keyring alone: if this computer is lost, they can't be read. Keep it in Passwords too (and so in 1Password), and any computer can restore them.").into(),
+            fix: start(en!("Keep Key in Passwords"), &["olo-diskbackup", "--keep-key"]),
         });
     }
+}
+
+pub(crate) fn damaged_backup(r: &mut Report, problems: &[String], fix: Option<Fix>) {
+    let detail = r.describe(
+        "diskbackup:damaged",
+        Phrase(
+            en!("Checked once it was made, it was missing what some files need ({}): those can't be restored as they were. The damaged parts are let go of, and the next backup sends again what it can."),
+            vec![List(Join::Descriptions, problems.iter().cloned().map(Data).collect())],
+        ),
+    );
+    r.findings.push(Finding { id: "diskbackup:damaged".into(), severity: Severity::Critical, title: en!("The last backup isn't whole").into(), detail, fix });
 }
 
 /// The D-Bus name other programs ask to show a file in its folder
@@ -1495,8 +1693,8 @@ fn file_manager(roots: &Roots, r: &mut Report) {
         |text: &str| text.lines().any(|l| l.trim().strip_prefix("Exec=").and_then(|e| e.split_whitespace().next()).is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "olo-tracker")));
     if read(&session).is_some_and(|t| starts_tracker(&t)) {
         r.fine.push(Fine {
-            title: "Programs' “Show in folder” opens Tracker".into(),
-            detail: format!("While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).", session.display()),
+            title: en!("Programs' “Show in folder” opens Tracker").into(),
+            detail: en!("While Olo runs, D-Bus starts Tracker when a program asks for the file manager and none is running yet (Olo's session names it, in {}).", session.display()),
         });
         return;
     }
@@ -1504,8 +1702,8 @@ fn file_manager(roots: &Roots, r: &mut Report) {
     // (Read whole: `read` trims.)
     if std::fs::read_to_string(&mine).is_ok_and(|t| t == content) {
         r.fine.push(Fine {
-            title: "Programs' “Show in folder” opens Tracker".into(),
-            detail: format!("D-Bus starts Tracker when a program asks for the file manager and none is running yet ({}).", mine.display()),
+            title: en!("Programs' “Show in folder” opens Tracker").into(),
+            detail: en!("D-Bus starts Tracker when a program asks for the file manager and none is running yet ({}).", mine.display()),
         });
         return;
     }
@@ -1515,21 +1713,23 @@ fn file_manager(roots: &Roots, r: &mut Report) {
         .and_then(exec)
         .or_else(|| ["usr/local/share/dbus-1/services", "usr/share/dbus-1/services"].iter().find_map(|d| read(&roots.fs.join(d).join(format!("{FILE_MANAGER}.service"))).and_then(exec)));
     let (title, now) = match theirs.as_deref().map(|p| Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p)) {
-        Some("nautilus") => {
-            ("Programs may open GNOME's Files instead of Tracker".to_owned(), "D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out".to_owned())
-        }
-        Some(program) => (format!("Programs may open {program} instead of Tracker"), format!("D-Bus starts {program} for it")),
-        None => ("Programs' “Show in folder” can go nowhere".to_owned(), "nothing answers it".to_owned()),
+        Some("nautilus") => (
+            en!("Programs may open GNOME's Files instead of Tracker").to_owned(),
+            Phrase(en!("D-Bus starts GNOME's Files (Nautilus) for it, which then keeps the name till Tracker waits it out"), vec![]),
+        ),
+        Some(program) => (en!("Programs may open {} instead of Tracker", program), Phrase(en!("D-Bus starts {} for it"), vec![Data(program.into())])),
+        None => (en!("Programs' “Show in folder” can go nowhere").to_owned(), Phrase(en!("nothing answers it"), vec![])),
     };
+    let detail = r.describe("dbus:file-manager", Phrase(
+        en!("When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it."),
+        vec![now, Data(mine.display().to_string())],
+    ));
     r.findings.push(Finding {
         id: "dbus:file-manager".into(),
         severity: Severity::Advice,
         title,
-        detail: format!(
-            "When a program asks the file manager to show something (Chrome's Show in folder, an app's Open Containing Folder) while no Tracker is answering yet (as Olo restarts after an upgrade), {now}. The fix installs {} so D-Bus always starts Tracker instead. It's yours alone, and also applies in another desktop's session on this account; removing it undoes it.",
-            mine.display()
-        ),
-        fix: Some(Fix { label: "Always Use Tracker".into(), root: false, steps: vec![Step::WriteFile { path: mine, content, mode: 0o644 }, Step::SessionBusReload] }),
+        detail,
+        fix: Some(Fix { label: en!("Always Use Tracker").into(), root: false, steps: vec![Step::WriteFile { path: mine, content, mode: 0o644 }, Step::SessionBusReload] }),
     });
 }
 
@@ -1543,11 +1743,11 @@ fn temp_files(roots: &Roots, r: &mut Report) {
     let t = &roots.temp;
     match &t.tmpdir {
         Some(d) if !t.tmpdir_in_memory => {
-            r.fine.push(Fine { title: "Temporary files are kept on disk".into(), detail: format!("Programs keep them in {d} (TMPDIR), not in memory.") });
+            r.fine.push(Fine { title: en!("Temporary files are kept on disk").into(), detail: en!("Programs keep them in {} (TMPDIR), not in memory.", d) });
             return;
         }
         None if !t.tmp_in_memory => {
-            r.fine.push(Fine { title: "Temporary files are kept on disk".into(), detail: "/tmp is on disk here.".into() });
+            r.fine.push(Fine { title: en!("Temporary files are kept on disk").into(), detail: en!("/tmp is on disk here.").into() });
             return;
         }
         _ => {}
@@ -1560,45 +1760,44 @@ fn temp_files(roots: &Roots, r: &mut Report) {
         vars.iter().map(|(k, v)| format!("{k}={v}\n")).collect::<String>()
     );
     let now = match &t.tmpdir {
-        Some(d) => format!("TMPDIR is {d}, in memory too"),
-        None => "TMPDIR isn't set, so they go to /tmp".into(),
+        Some(d) => Phrase(en!("TMPDIR is {}, in memory too"), vec![Data(d.clone())]),
+        None => Phrase(en!("TMPDIR isn't set, so they go to /tmp"), vec![]),
     };
+    let detail = r.describe("tmp:memory", Phrase(
+        en!("/tmp is held in memory here, and programs keep their temporary files there ({}): a build, a download, a copy of something big all take RAM until they're removed. The fix tells programs to use {} instead (TMPDIR, TMP and TEMP), on disk: for everything started from now on (programs already running keep theirs until they start again), and from each login after, through {}. Removing that file undoes it."),
+        vec![now, Data(olo_system::env::DISK_TMP.into()), Data(file.display().to_string())],
+    ));
     r.findings.push(Finding {
         id: "tmp:memory".into(),
         severity: Severity::Advice,
-        title: "Temporary files take memory".into(),
-        detail: format!(
-            "/tmp is held in memory here, and programs keep their temporary files there ({now}): a build, a download, a copy of something big all take RAM until they're removed. The fix tells programs to use {disk} instead (TMPDIR, TMP and TEMP), on disk: for everything started from now on (programs already running keep theirs until they start again), and from each login after, through {file}. Removing that file undoes it.",
-            disk = olo_system::env::DISK_TMP,
-            file = file.display()
-        ),
-        fix: Some(Fix {
-            label: "Keep Temporary Files on Disk".into(),
-            root: false,
-            steps: vec![Step::WriteFile { path: file, content, mode: 0o644 }, Step::SetSessionEnvironment { vars }],
-        }),
+        title: en!("Temporary files take memory").into(),
+        detail,
+        fix: Some(Fix { label: en!("Keep Temporary Files on Disk").into(), root: false, steps: vec![Step::WriteFile { path: file, content, mode: 0o644 }, Step::SetSessionEnvironment { vars }] }),
     });
 }
 
 fn remappers(roots: &Roots, procs: &[Proc], input_names: &[String], r: &mut Report) {
     let mut any = false;
-    for (program, unit, what) in REMAPPERS {
-        let running: Vec<&Proc> = procs.iter().filter(|p| p.name == *program).collect();
+    let remappers: &[(&str, &str, &str)] = &[
+        ("keyd", "keyd.service", en!("a key remapping daemon")),
+        ("xremap", "xremap.service", en!("a key remapper")),
+        ("input-remapper-service", "input-remapper.service", en!("Input Remapper's daemon")),
+        ("input-remapper-reader-service", "input-remapper.service", en!("Input Remapper's reader")),
+        ("evremap", "evremap.service", en!("a key remapper")),
+        ("kmonad", "kmonad.service", en!("a keyboard remapper")),
+        ("udevmon", "udevmon.service", en!("Interception Tools' daemon")),
+    ];
+
+    for &(program, unit, what) in remappers {
+        let running: Vec<&Proc> = procs.iter().filter(|p| p.name == program).collect();
         let state = (roots.units)(unit).unwrap_or_default();
         if running.is_empty() && !state.enabled {
             continue;
         }
         any = true;
-        let virtuals: Vec<&String> = input_names.iter().filter(|n| n.to_lowercase().contains(program.split('-').next().unwrap_or(program))).collect();
+        let devices = input_names.iter().filter(|n| n.to_lowercase().contains(program.split('-').next().unwrap_or(program))).cloned().map(Data).collect();
         let mut steps = Vec::new();
-        let mut title = String::new();
-        let mut detail = format!("{program} is {what}: it grabs the keyboards (and any mouse with keys on its motion node, such as a Logitech G309) and types through a virtual one");
-        if !virtuals.is_empty() {
-            detail.push_str(&format!(" ({})", virtuals.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
-        }
-        detail.push_str(". Olo maps the Mac keys and Caps Lock itself (Preferences ▸ Keyboard), and a mouse it can't reach ignores Olo's speed and acceleration settings.");
         if !running.is_empty() {
-            title.push_str(&format!("{program} is running"));
             if state.active {
                 steps.push(Step::Unit { name: unit.to_string(), action: UnitAction::Stop });
             } else {
@@ -1607,34 +1806,50 @@ fn remappers(roots: &Roots, procs: &[Proc], input_names: &[String], r: &mut Repo
             }
         }
         if state.enabled {
-            if title.is_empty() {
-                title.push_str(&format!("{program} starts at boot"));
-            } else {
-                title.push_str(" and starts at boot");
-            }
             steps.push(Step::Unit { name: unit.to_string(), action: UnitAction::Disable });
         }
         // A copy installed by hand under /usr/local (not a package's):
         // taken away too, so nothing brings it back.
         let local_bin = roots.fs.join("usr/local/bin").join(program);
         let hand_installed = local_bin.exists() && state.path.as_deref().is_some_and(|p| p.starts_with("/usr/local/") || p.starts_with("/etc/systemd/"));
-        let label = if hand_installed {
+        if hand_installed {
             steps.push(Step::RemoveFile { path: local_bin });
             if let Some(p) = &state.path {
                 steps.push(Step::RemoveFile { path: roots.fs.join(p.trim_start_matches('/')) });
             }
             steps.push(Step::Unit { name: unit.to_string(), action: UnitAction::Reload });
-            detail.push_str(&format!(" It was installed by hand (/usr/local/bin/{program}): the fix stops it, takes it off the boot and removes it; its configuration under /etc is left for you."));
-            format!("Stop and Uninstall {program}")
-        } else {
-            detail.push_str(" The fix stops it and takes it off the boot.");
-            format!("Stop {program}")
-        };
-        r.findings.push(Finding { id: format!("remapper:{program}"), severity: Severity::Problem, title, detail, fix: Some(Fix { label, root: true, steps }) });
+        }
+        remapper(r, program, what, devices, (!running.is_empty(), state.enabled), hand_installed, steps);
     }
     if !any {
-        r.fine.push(Fine { title: "No input remapper is running".into(), detail: "Olo reads the keyboards and mice itself.".into() });
+        r.fine.push(Fine { title: en!("No input remapper is running").into(), detail: en!("Olo reads the keyboards and mice itself.").into() });
     }
+}
+
+pub(crate) fn remapper(r: &mut Report, program: &str, what: &'static str, devices: Vec<Detail>, state: (bool, bool), hand_installed: bool, steps: Vec<Step>) {
+    let title = match state {
+        (true, true) => en!("{} is running and starts at boot", program),
+        (true, false) => en!("{} is running", program),
+        _ => en!("{} starts at boot", program),
+    };
+    let (label, action) = if hand_installed {
+        (
+            en!("Stop and Uninstall {}", program),
+            Phrase(
+                en!("It was installed by hand (/usr/local/bin/{}): the fix stops it, takes it off the boot and removes it; its configuration under /etc is left for you."),
+                vec![Data(program.into())],
+            ),
+        )
+    } else {
+        (en!("Stop {}", program), Phrase(en!("The fix stops it and takes it off the boot."), vec![]))
+    };
+    let devices = if devices.is_empty() { Data(String::new()) } else { Phrase(en!("{} ({})"), vec![Data(String::new()), List(Join::Names, devices)]) };
+    let id = format!("remapper:{program}");
+    let detail = r.describe(&id, Phrase(
+        en!("{} is {}: it grabs the keyboards (and any mouse with keys on its motion node, such as a Logitech G309) and types through a virtual one{}. Olo maps the Mac keys and Caps Lock itself (Preferences ▸ Keyboard), and a mouse it can't reach ignores Olo's speed and acceleration settings. {}"),
+        vec![Data(program.into()), Phrase(what, vec![]), devices, action],
+    ));
+    r.findings.push(Finding { id, severity: Severity::Problem, title, detail, fix: Some(Fix { label, root: true, steps }) });
 }
 
 fn foreign(roots: &Roots, procs: &[Proc], r: &mut Report) {
@@ -1647,30 +1862,31 @@ fn foreign(roots: &Roots, procs: &[Proc], r: &mut Report) {
         procs
             .iter()
             .filter(|p| ours(p) && (p.scope.is_none() || p.scope == roots.scope))
-            .filter_map(|p| FOREIGN.iter().find(|(n, _)| *n == p.name).map(|(_, what)| (p, *what)))
+            .filter_map(|p| foreign_program(&p.name).map(|what| (p, what)))
             .filter(|(p, _)| !on_a_screen(&roots.fs, p.pid))
             .collect()
     };
     if mine.is_empty() {
-        r.fine.push(Fine { title: "No other desktop's daemons run in this session".into(), detail: "Nothing fights Olo for the keys or the power settings.".into() });
+        r.fine.push(Fine { title: en!("No other desktop's daemons run in this session").into(), detail: en!("Nothing fights Olo for the keys or the power settings.").into() });
         return;
     }
     let names = by_program(&mine);
     let steps = mine.iter().map(|(p, _)| Step::Signal { pid: p.pid, signal: libc::SIGTERM }).collect();
-    r.findings.push(Finding {
-        id: "foreign".into(),
-        severity: Severity::Problem,
-        title: if names.len() == 1 { "A program of another desktop runs in this session".into() } else { format!("{} programs of another desktop run in this session", names.len()) },
-        detail: format!("{}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.", names.join("; ")),
-        fix: Some(Fix { label: "Quit Them".into(), root: false, steps }),
-    });
+    let title = if names.len() == 1 {
+        en!("A program of another desktop runs in this session").into()
+    } else {
+        en!("{n} programs of another desktop run in this session").replace("{n}", &names.len().to_string())
+    };
+    let detail = r.describe(
+        "foreign",
+        Phrase(
+            en!("{}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit."),
+            vec![List(Join::Descriptions, names)],
+        ),
+    );
+    r.findings.push(Finding { id: "foreign".into(), severity: Severity::Problem, title, detail, fix: Some(Fix { label: en!("Quit Them").into(), root: false, steps }) });
 }
 
-/// Programs found running, each said once with its processes (a portal
-/// backend D-Bus started six times is one program, not six): "GTK's
-/// portal backend (xdg-desktop-portal-gtk, processes 1, 2 and 3)", and
-/// what follows a `|` in its description after them (", where olo-portal
-/// is the backend").
 /// The processes `found`, a program's together, the programs in the order
 /// they were first found: as [`by_program`] lists them.
 fn in_program_order(found: &[(&Proc, &str)]) -> Vec<i32> {
@@ -1684,7 +1900,7 @@ fn in_program_order(found: &[(&Proc, &str)]) -> Vec<i32> {
     programs.into_iter().flat_map(|(_, pids)| pids).collect()
 }
 
-fn by_program(found: &[(&Proc, &str)]) -> Vec<String> {
+fn by_program(found: &[(&Proc, &'static str)]) -> Vec<Detail> {
     let mut programs: Vec<(&str, &str, Vec<i32>)> = Vec::new();
     for (p, what) in found {
         match programs.iter_mut().find(|(name, ..)| *name == p.name) {
@@ -1695,18 +1911,21 @@ fn by_program(found: &[(&Proc, &str)]) -> Vec<String> {
     programs
         .into_iter()
         .map(|(name, what, pids)| {
-            let (what, then) = what.split_once('|').unwrap_or((what, ""));
-            match pids.as_slice() {
-                [pid] => format!("{what} ({name}, process {pid}){then}"),
-                [rest @ .., last] => format!("{what} ({name}, processes {} and {last}){then}", rest.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")),
-                [] => String::new(),
-            }
+            let process = match pids.as_slice() {
+                [pid] => Phrase(en!("{}, process {}"), vec![Data(name.into()), Data(pid.to_string())]),
+                [rest @ .., last] => {
+                    let earlier = List(Join::Names, rest.iter().map(|pid| Data(pid.to_string())).collect());
+                    Phrase(en!("{}, processes {} and {}"), vec![Data(name.into()), earlier, Data(last.to_string())])
+                }
+                [] => unreachable!(),
+            };
+            Phrase(what, vec![process])
         })
         .collect()
 }
 
 /// Nothing of GNOME's needed: its services Olo has its own in place of
-/// (`GNOME_SERVICES`), if any runs in this session (not when GNOME is
+/// (`gnome_program`), if any runs in this session (not when GNOME is
 /// logged in elsewhere: they're its own), quit by the fix.
 fn gnome_services(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let ours = |p: &Proc| p.uid == roots.uid;
@@ -1716,30 +1935,43 @@ fn gnome_services(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let found: Vec<(&Proc, &str)> = procs
         .iter()
         .filter(|p| ours(p) && (p.scope.is_none() || p.scope == roots.scope))
-        .filter_map(|p| GNOME_SERVICES.iter().find(|(n, _)| *n == p.name).map(|(_, what)| (p, *what)))
+        .filter_map(|p| gnome_program(&p.name).map(|what| (p, what)))
         .filter(|(p, _)| !on_a_screen(&roots.fs, p.pid))
         .collect();
     if found.is_empty() {
         // (GNOME's settings daemons are another desktop's: `foreign` says so.)
-        if procs.iter().any(|p| ours(p) && (p.scope.is_none() || p.scope == roots.scope) && FOREIGN.iter().any(|(n, _)| *n == p.name)) {
+        if procs.iter().any(|p| ours(p) && (p.scope.is_none() || p.scope == roots.scope) && foreign_program(&p.name).is_some()) {
             return;
         }
-        r.fine.push(Fine { title: "Nothing of GNOME's runs".into(), detail: "Olo answers for dconf, the portals and the keyring itself, and programs it starts use GIO's own files.".into() });
+        r.fine
+            .push(Fine { title: en!("Nothing of GNOME's runs").into(), detail: en!("Olo answers for dconf, the portals and the keyring itself, and programs it starts use GIO's own files.").into() });
         return;
     }
     let names = by_program(&found);
     let gvfs = found.iter().any(|(p, _)| p.name.starts_with("gvfs"));
+    let steps = in_program_order(&found).into_iter().map(|pid| Step::Signal { pid, signal: libc::SIGTERM }).collect();
+    gnome_finding(r, names, gvfs, steps);
+}
+
+pub(crate) fn gnome_finding(r: &mut Report, names: Vec<Detail>, gvfs: bool, steps: Vec<Step>) {
+    let title = if names.len() == 1 { en!("One of GNOME's services runs").into() } else { en!("{n} of GNOME's services run").replace("{n}", &names.len().to_string()) };
+    let mut parts = vec![Phrase(
+        en!(
+            "{}. Olo has its own in their place; something started these before Olo's took over (the start of the session, or a program started before an upgrade), and they aren't needed. Quitting them is safe: what asks for dconf, a portal or the keyring reaches Olo's."
+        ),
+        vec![List(Join::Descriptions, names)],
+    )];
+    if gvfs {
+        parts.push(Phrase(en!("Programs started before keep asking gvfs for network folders until they're started again."), vec![]));
+    }
+    let detail = r.describe("gnome:services", List(Join::Sentences, parts));
     r.findings.push(Finding {
         id: "gnome:services".into(),
         severity: Severity::Advice,
-        title: if names.len() == 1 { "One of GNOME's services runs".into() } else { format!("{} of GNOME's services run", names.len()) },
-        detail: format!(
-            "{}. Olo has its own in their place; something started these before Olo's took over (the start of the session, or a program started before an upgrade), and they aren't needed. Quitting them is safe: what asks for dconf, a portal or the keyring reaches Olo's.{}",
-            names.join("; "),
-            if gvfs { " Programs started before keep asking gvfs for network folders until they're started again." } else { "" }
-        ),
+        title,
+        detail,
         // (Quit as they are listed, a program's processes together.)
-        fix: Some(Fix { label: "Quit Them".into(), root: false, steps: in_program_order(&found).into_iter().map(|pid| Step::Signal { pid, signal: libc::SIGTERM }).collect() }),
+        fix: Some(Fix { label: en!("Quit Them").into(), root: false, steps }),
     });
 }
 
@@ -1750,7 +1982,7 @@ fn input_rule(roots: &Roots, r: &mut Report) -> bool {
     let installed = std::fs::read_to_string(&path).ok();
     let old = roots.fs.join(INPUT_RULE_OLD_PATH).exists();
     if installed.as_deref() == Some(INPUT_RULE) && !old {
-        r.fine.push(Fine { title: "Olo's input rule is installed".into(), detail: "USB mice, keyboards, receivers and security keys are never put to sleep (95-olo-input.rules).".into() });
+        r.fine.push(Fine { title: en!("Olo's input rule is installed").into(), detail: en!("USB mice, keyboards, receivers and security keys are never put to sleep (95-olo-input.rules).").into() });
         return true;
     }
     let mut steps = input_rule_steps(roots);
@@ -1761,13 +1993,13 @@ fn input_rule(roots: &Roots, r: &mut Report) -> bool {
             steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
         }
     }
-    let title = if installed.is_some() || old { "Olo's input rule is out of date" } else { "Olo's input rule isn't installed" };
+    let title = if installed.is_some() || old { en!("Olo's input rule is out of date") } else { en!("Olo's input rule isn't installed") };
     r.findings.push(Finding {
         id: "rule:input".into(),
         severity: Severity::Problem,
         title: title.into(),
-        detail: "USB input devices can miss events as they wake up. The smart-card rule can also put some security keys to sleep. Install the Rule writes /etc/udev/rules.d/95-olo-input.rules and applies it to devices already connected.".into(),
-        fix: Some(Fix { label: "Install the Rule".into(), root: true, steps }),
+        detail: en!("USB input devices can miss events as they wake up. The smart-card rule can also put some security keys to sleep. Install the Rule writes /etc/udev/rules.d/95-olo-input.rules and applies it to devices already connected.").into(),
+        fix: Some(Fix { label: en!("Install the Rule").into(), root: true, steps }),
     });
     false
 }
@@ -1787,10 +2019,9 @@ fn autosuspend(roots: &Roots, rule_current: bool, r: &mut Report) {
     let asleep: Vec<&UsbInput> = devices.iter().filter(|d| d.control != "on").collect();
     if asleep.is_empty() {
         if !devices.is_empty() {
-            r.fine.push(Fine {
-                title: format!("{} awake", plural(devices.len(), "USB input device stays", "USB input devices stay")),
-                detail: devices.iter().map(UsbInput::label).collect::<Vec<_>>().join(", "),
-            });
+            let title = if devices.len() == 1 { en!("1 USB input device stays awake").to_owned() } else { en!("{n} USB input devices stay awake").replace("{n}", &devices.len().to_string()) };
+            let detail = r.describe(&title, List(Join::Names, devices.iter().map(|d| Data(d.label())).collect()));
+            r.fine.push(Fine { title, detail });
         }
         return;
     }
@@ -1800,18 +2031,13 @@ fn autosuspend(roots: &Roots, rule_current: bool, r: &mut Report) {
         let mut steps = if rule_current { Vec::new() } else { input_rule_steps(roots) };
         steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
         let _ = &d.dir;
-        r.findings.push(Finding {
-            id: format!("autosuspend:{}", d.port),
-            severity: Severity::Problem,
-            title: format!("{} may be put to sleep", d.label()),
-            detail: format!(
-                "USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment. The fix keeps it on{}.",
-                d.control,
-                d.port,
-                if rule_current { "" } else { " and installs Olo's input rule so it stays on" }
-            ),
-            fix: Some(Fix { label: "Keep It Awake".into(), root: true, steps }),
-        });
+        let id = format!("autosuspend:{}", d.port);
+        let change = if rule_current { en!("The fix keeps it on.") } else { en!("The fix keeps it on and installs Olo's input rule so it stays on.") };
+        let detail = r.describe(&id, List(Join::Sentences, vec![
+            Phrase(en!("USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment."), vec![Data(d.control.clone()), Data(d.port.clone())]),
+            Phrase(change, vec![]),
+        ]));
+        r.findings.push(Finding { id, severity: Severity::Problem, title: en!("{} may be put to sleep", d.label()), detail, fix: Some(Fix { label: en!("Keep It Awake").into(), root: true, steps }) });
     }
 }
 
@@ -1820,7 +2046,7 @@ fn display_rule(roots: &Roots, r: &mut Report) {
     let installed = std::fs::read_to_string(&path).ok();
     let displays = usb_with_ids(&roots.fs, &rule_ids(DISPLAY_RULE));
     if installed.as_deref() == Some(DISPLAY_RULE) {
-        r.fine.push(Fine { title: "Olo's display rule is installed".into(), detail: "The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).".into() });
+        r.fine.push(Fine { title: en!("Olo's display rule is installed").into(), detail: en!("The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).").into() });
         return;
     }
     let mut steps = vec![Step::WriteFile { path: PathBuf::from("/").join(DISPLAY_RULE_PATH), content: DISPLAY_RULE.into(), mode: 0o644 }];
@@ -1828,16 +2054,20 @@ fn display_rule(roots: &Roots, r: &mut Report) {
     for (_, dir) in &displays {
         steps.push(Step::WriteSysfs { path: PathBuf::from("/").join(dir.strip_prefix(&roots.fs).unwrap_or(dir)).join("uevent"), value: "change".into() });
     }
-    let names = displays.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", ");
+    let detail = if displays.is_empty() {
+        en!("It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine); none is connected now. The fix installs /etc/udev/rules.d/70-olo-displays.rules.").into()
+    } else {
+        r.describe("rule:displays", Phrase(
+            en!("It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine): {}. The fix installs /etc/udev/rules.d/70-olo-displays.rules."),
+            vec![List(Join::Names, displays.iter().map(|(n, _)| Data(n.clone())).collect())],
+        ))
+    };
     r.findings.push(Finding {
         id: "rule:displays".into(),
         severity: if displays.is_empty() { Severity::Advice } else { Severity::Problem },
-        title: if installed.is_some() { "Olo's display rule is out of date".into() } else { "Olo's display rule isn't installed".into() },
-        detail: format!(
-            "It lets the person at the seat set the brightness of monitors that take it over USB (Apple Studio Display, Pro Display XDR, LG UltraFine){}. The fix installs /etc/udev/rules.d/70-olo-displays.rules.",
-            if displays.is_empty() { "; none is connected now".to_owned() } else { format!(": {names}") }
-        ),
-        fix: Some(Fix { label: "Install the Rule".into(), root: true, steps }),
+        title: if installed.is_some() { en!("Olo's display rule is out of date").into() } else { en!("Olo's display rule isn't installed").into() },
+        detail,
+        fix: Some(Fix { label: en!("Install the Rule").into(), root: true, steps }),
     });
 }
 
@@ -1906,19 +2136,31 @@ fn bluetooth_controllers(fs: &Path) -> Vec<String> {
 fn bluetooth(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let mut healer_active: Option<bool> = None;
     let mut healer = || *healer_active.get_or_insert_with(|| (roots.units)("olo-wifi-heal.service").is_ok_and(|s| s.active));
+    let recovery = |active: bool, unbound: bool| {
+        let text = if active {
+            en!("Olo's healer does this by itself; this one it couldn't, or not yet.")
+        } else if unbound {
+            en!("Olo's healer, once installed, prevents this and recovers it automatically.")
+        } else {
+            en!("Olo's healer, once installed, does it by itself the moment it happens.")
+        };
+        Phrase(text, vec![])
+    };
     for hci in &roots.bluetooth_stuck {
         let base = roots.fs.join("sys/class/bluetooth").join(hci).join("device");
         let (Ok(device), Ok(driver)) = (std::fs::canonicalize(&base), std::fs::canonicalize(base.join("driver"))) else { continue };
         let name = driver.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let id = format!("bluetooth-stuck-{hci}");
+        let detail = r.describe(&id, List(Join::Sentences, vec![
+            Phrase(en!("Its controller ({}, {}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be)."), vec![Data(hci.clone()), Data(name)]),
+            recovery(healer(), false),
+        ]));
         r.findings.push(Finding {
-            id: format!("bluetooth-stuck-{hci}"),
+            id,
             severity: Severity::Problem,
-            title: "Bluetooth's hardware isn't answering".into(),
-            detail: format!(
-                "Its controller ({hci}, {name}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be). {}",
-                if healer() { "Olo's healer does this by itself; this one it couldn't, or not yet." } else { "Olo's healer, once installed, does it by itself the moment it happens." }
-            ),
-            fix: Some(Fix { label: "Restart Bluetooth".into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
+            title: en!("Bluetooth's hardware isn't answering").into(),
+            detail,
+            fix: Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
         });
     }
     for pci in pcis.iter().filter(|p| p.bluetooth() && p.driver.is_none()) {
@@ -1928,18 +2170,18 @@ fn bluetooth(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         };
         let driver = driver_name.map(|n| roots.fs.join("sys/bus/pci/drivers").join(n)).filter(|d| d.is_dir()).and_then(|d| std::fs::canonicalize(d).ok());
         let device = std::fs::canonicalize(&pci.dir).ok();
+        let id = format!("bluetooth-unbound-{}", pci.address);
         let (fix, what) = match (device, driver, driver_name) {
             (Some(device), Some(driver), Some(name)) => (
-                Some(Fix { label: "Restart Bluetooth".into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
-                format!(
-                    "Its controller ({}, {name}) isn't attached to its driver, so Bluetooth is unavailable — commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver. {}",
-                    pci.address,
-                    if healer() { "Olo's healer does this by itself; this one it couldn't, or not yet." } else { "Olo's healer, once installed, prevents this and recovers it automatically." }
-                ),
+                Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
+                r.describe(&id, List(Join::Sentences, vec![
+                    Phrase(en!("Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver."), vec![Data(pci.address.clone()), Data(name.into())]),
+                    recovery(healer(), true),
+                ])),
             ),
-            _ => (None, format!("Its controller ({}) isn't attached to a driver, so Bluetooth is unavailable. Restarting the computer or loading its kernel driver brings it back.", pci.address)),
+            _ => (None, en!("Its controller ({}) isn't attached to a driver, so Bluetooth is unavailable. Restarting the computer or loading its kernel driver brings it back.", pci.address)),
         };
-        r.findings.push(Finding { id: format!("bluetooth-unbound-{}", pci.address), severity: Severity::Problem, title: "Bluetooth's hardware has no driver".into(), detail: what, fix });
+        r.findings.push(Finding { id, severity: Severity::Problem, title: en!("Bluetooth's hardware has no driver").into(), detail: what, fix });
     }
 }
 
@@ -1964,23 +2206,20 @@ fn wifi(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         && read(&roots.fs.join(HEAL_UNIT_PATH)).as_deref() == Some(HEAL_UNIT.trim())
         && read(&roots.fs.join(BRCMFMAC_CONF_PATH)).as_deref() == Some(BRCMFMAC_CONF.trim());
     if current && state.active && state.enabled {
-        let watches = match &chip {
-            Some((iface, _)) if bluetooth => format!("{iface} and Bluetooth"),
-            Some((iface, _)) => iface.clone(),
-            None => "Bluetooth".into(),
+        let title = match &chip {
+            Some((iface, _)) if bluetooth => en!("Olo's healer watches {} and Bluetooth", iface),
+            Some((iface, _)) => en!("Olo's healer watches {}", iface),
+            None => en!("Olo's healer watches Bluetooth").into(),
         };
-        r.fine.push(Fine {
-            title: format!("Olo's healer watches {watches}"),
-            detail: "A Wi-Fi chip whose firmware stops joining, or a Bluetooth controller that stops answering, is started again by itself.".into(),
-        });
+        r.fine.push(Fine { title, detail: en!("A Wi-Fi chip whose firmware stops joining, or a Bluetooth controller that stops answering, is started again by itself.").into() });
         return;
     }
     let (title, label) = if !installed.exists() {
-        ("Olo's Wi-Fi and Bluetooth healer isn't installed", "Install the Healer")
+        (en!("Olo's Wi-Fi and Bluetooth healer isn't installed"), en!("Install the Healer"))
     } else if !current {
-        ("Olo's Wi-Fi and Bluetooth healer is out of date", "Update the Healer")
+        (en!("Olo's Wi-Fi and Bluetooth healer is out of date"), en!("Update the Healer"))
     } else {
-        ("Olo's Wi-Fi and Bluetooth healer isn't running", "Start the Healer")
+        (en!("Olo's Wi-Fi and Bluetooth healer isn't running"), en!("Start the Healer"))
     };
     let unit = "olo-wifi-heal.service".to_owned();
     let steps = vec![
@@ -1992,27 +2231,25 @@ fn wifi(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         Step::Unit { name: unit, action: UnitAction::Restart },
         Step::NetworkManagerReload,
     ];
-    r.findings.push(Finding {
-        id: "wifi-heal".into(),
-        severity: Severity::Problem,
-        title: title.into(),
-        detail: {
-            let mut d = String::new();
-            if let Some((iface, driver)) = &chip {
-                d.push_str(&format!("This Mac's Wi-Fi chip ({driver}, {iface}) can get stuck in its firmware after failed joins: every join then fails, as if the password were wrong, until the chip is started again. "));
-            }
-            if bluetooth {
-                d.push_str("A Bluetooth controller can stop answering (its driver failing everything it's asked), and nothing connects until its hardware starts again. ");
-            }
-            d.push_str(&format!(
-                "Olo's healer, a small system service, notices, starts it again (and joins the network again) and tells you. The fix installs it as a program only the administrator can change ({}){}.",
-                Path::new("/").join(HEAL_BIN_PATH).display(),
-                if chip.is_some() { ", and has NetworkManager keep the chip's own address while it scans" } else { "" }
-            ));
-            d
-        },
-        fix: Some(Fix { label: label.into(), root: true, steps }),
-    });
+    let mut parts = Vec::new();
+    if let Some((iface, driver)) = chip.as_ref() {
+        parts.push(Phrase(
+            en!("This Mac's Wi-Fi chip ({}, {}) can get stuck in its firmware after failed joins: every join then fails, as if the password were wrong, until the chip is started again."),
+            vec![Data(driver.clone()), Data(iface.clone())],
+        ));
+    }
+    if bluetooth {
+        parts.push(Phrase(en!("A Bluetooth controller can stop answering (its driver failing everything it's asked), and nothing connects until its hardware starts again."), vec![]));
+    }
+    parts.push(Phrase(en!("Olo's healer, a small system service, notices, starts it again (and joins the network again) and tells you."), vec![]));
+    let change = if chip.is_some() {
+        en!("The fix installs it as a program only the administrator can change ({}), and has NetworkManager keep the chip's own address while it scans.")
+    } else {
+        en!("The fix installs it as a program only the administrator can change ({}).")
+    };
+    parts.push(Phrase(change, vec![Data(Path::new("/").join(HEAL_BIN_PATH).display().to_string())]));
+    let detail = r.describe("wifi-heal", List(Join::Sentences, parts));
+    r.findings.push(Finding { id: "wifi-heal".into(), severity: Severity::Problem, title: title.into(), detail, fix: Some(Fix { label: label.into(), root: true, steps }) });
 }
 
 fn rtkit(roots: &Roots, r: &mut Report) {
@@ -2024,8 +2261,8 @@ fn rtkit(roots: &Roots, r: &mut Report) {
         Ok(s) if !s.loaded => r.findings.push(Finding {
             id: "rtkit".into(),
             severity: Severity::Advice,
-            title: "rtkit isn't installed".into(),
-            detail: "The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.".into(),
+            title: en!("rtkit isn't installed").into(),
+            detail: en!("The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.").into(),
             fix: None,
         }),
         Ok(s) if !s.active => {
@@ -2036,12 +2273,12 @@ fn rtkit(roots: &Roots, r: &mut Report) {
             r.findings.push(Finding {
                 id: "rtkit".into(),
                 severity: Severity::Problem,
-                title: "rtkit isn't running".into(),
-                detail: "The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit; while it's down they run at the normal priority. The fix starts it and has it start at boot.".into(),
-                fix: Some(Fix { label: "Start rtkit".into(), root: true, steps }),
+                title: en!("rtkit isn't running").into(),
+                detail: en!("The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit; while it's down they run at the normal priority. The fix starts it and has it start at boot.").into(),
+                fix: Some(Fix { label: en!("Start rtkit").into(), root: true, steps }),
             });
         }
-        Ok(_) => r.fine.push(Fine { title: "rtkit is running".into(), detail: "The Performance supervisor can raise Olo's threads.".into() }),
+        Ok(_) => r.fine.push(Fine { title: en!("rtkit is running").into(), detail: en!("The Performance supervisor can raise Olo's threads.").into() }),
     }
 }
 
@@ -2328,7 +2565,7 @@ fn language(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let started = known("LC_ALL").or_else(|| known("LANG")).or_else(|| given.iter().find(|(name, _)| *name == "LANG").map(|(_, v)| v.clone()));
     // What's started on demand: the user manager's (not known: not judged).
     let on_demand = roots.temp.session_env.as_ref().map(|env| env.iter().any(|(k, v)| (k == "LC_ALL" || k == "LANG") && !v.is_empty()));
-    let what_c_does = "they sort, write dates and numbers as the bare \"C\" locale does, and those that take their text's encoding from it take ASCII";
+    let locale = "\"C\"";
     let to_session = |lang: &str| -> Vec<(String, String)> {
         let mut vars: Vec<(String, String)> = olo_xdg::locale::missing(&system_text, &own_text, |_| false).into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
         if !vars.iter().any(|(k, _)| k == "LANG") {
@@ -2338,23 +2575,27 @@ fn language(roots: &Roots, procs: &[Proc], r: &mut Report) {
     };
     let (title, detail, fix) = match (&started, set, on_demand) {
         (Some(which), _, Some(true) | None) => {
-            r.fine.push(Fine { title: "Programs know their language".into(), detail: format!("They start with {which}.") });
+            r.fine.push(Fine { title: en!("Programs know their language").into(), detail: en!("They start with {}.", which) });
             return;
         }
         // The person's programs have it; what's started on demand doesn't.
         (Some(which), _, Some(false)) => (
-            "Programs started on demand don't know their language",
-            format!(
-                "The programs you open here start with {which}, but what the session starts on demand (services other programs ask for) has no LANG: {what_c_does}. The fix gives it to them from now on, until you log out; from the next login the session sets it itself."
+            en!("Programs started on demand don't know their language"),
+            en!(
+                "The programs you open here start with {}, but what the session starts on demand (services other programs ask for) has no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. The fix gives it to them from now on, until you log out; from the next login the session sets it itself.",
+                which,
+                locale
             ),
-            Some(Fix { label: "Set the Language".into(), root: false, steps: vec![Step::SetSessionEnvironment { vars: to_session(which) }] }),
+            Some(Fix { label: en!("Set the Language").into(), root: false, steps: vec![Step::SetSessionEnvironment { vars: to_session(which) }] }),
         ),
         // The computer has a language; this Deskbar, from before an
         // upgrade, hands none down. Nothing to press: the upgrade does it.
         (None, Some(lang), _) => (
-            "Programs here don't know their language",
-            format!(
-                "Programs started in this session have no LANG: {what_c_does}. This computer's is set ({lang}, /etc/locale.conf), but this session is from before Olo took it, and the Deskbar running is from before an upgrade: upgrade Olo from Deskbar's tray (or log out and in), and what's started from then on has it."
+            en!("Programs here don't know their language"),
+            en!(
+                "Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer's is set ({}, /etc/locale.conf), but this session is from before Olo took it, and the Deskbar running is from before an upgrade: upgrade Olo from Deskbar's tray (or log out and in), and what's started from then on has it.",
+                locale,
+                lang
             ),
             None,
         ),
@@ -2369,14 +2610,16 @@ fn language(roots: &Roots, procs: &[Proc], r: &mut Report) {
                 Step::WriteFile { path: PathBuf::from("/").join(olo_xdg::locale::SYSTEM_CONF), content, mode: 0o644 },
                 Step::SetSessionEnvironment { vars: vec![("LANG".to_owned(), lang.clone())] },
             ];
-            let after = if replaced { " The Deskbar running is from before an upgrade: what it starts has it once Olo is upgraded from its tray." } else { "" };
-            (
-                "Programs here don't know their language",
-                format!(
-                    "Programs started in this session have no LANG: {what_c_does}. This computer has none set (no LANG in /etc/locale.conf). The fix sets {lang} for the computer: what you open from now on has it, and so does what's started on demand.{after}"
+            let mut parts = vec![Phrase(
+                en!(
+                    "Programs started in this session have no LANG: they sort, write dates and numbers as the bare {} locale does, and those that take their text's encoding from it take ASCII. This computer has none set (no LANG in /etc/locale.conf). The fix sets {} for the computer: what you open from now on has it, and so does what's started on demand."
                 ),
-                Some(Fix { label: "Set the Language".into(), root: true, steps }),
-            )
+                vec![Data(locale.into()), Data(lang)],
+            )];
+            if replaced {
+                parts.push(Phrase(en!("The Deskbar running is from before an upgrade: what it starts has it once Olo is upgraded from its tray."), vec![]));
+            }
+            (en!("Programs here don't know their language"), r.describe("language", List(Join::Sentences, parts)), Some(Fix { label: en!("Set the Language").into(), root: true, steps }))
         }
     };
     r.findings.push(Finding { id: "language".into(), severity: Severity::Advice, title: title.into(), detail, fix });
@@ -2470,10 +2713,13 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
     let root = hard_low || older;
     if low.is_empty() && !older {
         if let Some(server) = ours.iter().find(|p| p.name == "olo-app-server") {
-            r.fine.push(Fine {
-                title: "Olo's programs may keep the files they need open".into(),
-                detail: format!("The window server may keep {} open, and has {}.", if server.soft == u64::MAX { "any number".to_owned() } else { thousands(server.soft) }, open_now(ours)),
-            });
+            let detail = match (server.soft, server.open) {
+                (u64::MAX, None) => en!("The window server may keep any number open, and has some.").into(),
+                (u64::MAX, Some(n)) => en!("The window server may keep any number open, and has {}.", thousands(n as u64)),
+                (limit, None) => en!("The window server may keep {} open, and has some.", thousands(limit)),
+                (limit, Some(n)) => en!("The window server may keep {} open, and has {}.", thousands(limit), thousands(n as u64)),
+            };
+            r.fine.push(Fine { title: en!("Olo's programs may keep the files they need open").into(), detail });
         }
         return;
     }
@@ -2481,17 +2727,21 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
     steps.push(Step::LetOloOpenFiles { uid, hard: most });
     // When each has it: said where it isn't at once.
     let when = if let Some(file) = held {
-        format!(
-            " Raise the Limit raises it now for those already running, and for what they start from now on. {} is read after Olo's own settings and allows this account fewer open files, so each login and each service started after it has fewer again. Olo Doctor doesn't change that file.",
-            file.display()
+        Phrase(
+            en!(
+                "Raise the Limit raises it now for those already running, and for what they start from now on. {} is read after Olo's own settings and allows this account fewer open files, so each login and each service started after it has fewer again. Olo Doctor doesn't change that file."
+            ),
+            vec![Data(file.display().to_string())],
         )
     } else if root {
-        format!(
-            " Raise the Limit makes it {} for every program: at once for Olo's programs and what they start from now on; for the account's services and the system's as each next starts; and for every login from the next.",
-            thousands(n)
+        Phrase(
+            en!(
+                "Raise the Limit makes it {} for every program: at once for Olo's programs and what they start from now on; for the account's services and the system's as each next starts; and for every login from the next."
+            ),
+            vec![Data(thousands(n))],
         )
     } else {
-        " Raise the Limit raises it now for those already running, and for what they start from now on.".to_owned()
+        Phrase(en!("Raise the Limit raises it now for those already running, and for what they start from now on."), vec![])
     };
     // The one that matters most, and how near it is: the window server
     // (this session's first), else whichever is nearest its limit.
@@ -2500,33 +2750,49 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
     let Some(who) = nearest else {
         // (Every program as Olo would have it, and Olo's own files an
         // older Olo's: what the next login would have again.)
+        let why = Phrase(
+            en!(
+                "Olo keeps how many files every program may keep open in /{} and in systemd's settings, which are read at each login and as services start. Those here give fewer than Olo gives now, so the next login would have fewer again."
+            ),
+            vec![Data(OPEN_FILES_LIMITS_CONF.into())],
+        );
+        let detail = r.describe("open-files", List(Join::Sentences, vec![why, when]));
         r.findings.push(Finding {
             id: "open-files".into(),
             severity: Severity::Advice,
-            title: "Olo's limits on open files are an older Olo's".into(),
-            detail: format!(
-                "Olo keeps how many files every program may keep open in /{OPEN_FILES_LIMITS_CONF} and in systemd's settings, which are read at each login and as services start. Those here give fewer than Olo gives now, so the next login would have fewer again.{when}"
-            ),
-            fix: Some(Fix { label: "Raise the Limit".into(), root, steps }),
+            title: en!("Olo's limits on open files are an older Olo's").into(),
+            detail,
+            fix: Some(Fix { label: en!("Raise the Limit").into(), root, steps }),
         });
         return;
     };
-    let name = if who.name == "olo-app-server" { "Olo's window server".to_owned() } else { who.name.clone() };
+    let title =
+        if who.name == "olo-app-server" { en!("Olo's window server may keep only {} files open", thousands(who.soft)) } else { en!("{} may keep only {} files open", who.name, thousands(who.soft)) };
     let near = who.open.is_some_and(|n| n as u64 * 2 >= who.soft);
-    let has = who.open.map_or(String::new(), |n| format!(" It has {} open now.", thousands(n as u64)));
-    let more = match low.len() - 1 {
-        0 => String::new(),
-        1 => " One other Olo program is held the same.".to_owned(),
-        n => format!(" {n} other Olo programs are held the same."),
-    };
+    let mut parts = vec![Phrase(
+        en!(
+            "Every window's pictures, every program's connection and every buffer shared with the screen is an open file to the window server, and a terminal's shells and a folder's files are to their programs."
+        ),
+        vec![],
+    )];
+    if let Some(n) = who.open {
+        parts.push(Phrase(en!("It has {} open now."), vec![Data(thousands(n as u64))]));
+    }
+    parts.push(Phrase(en!("Past the limit, programs lose their windows (what they send is dropped on the way), or can't open what they're asked to."), vec![]));
+    match low.len() - 1 {
+        0 => {}
+        1 => parts.push(Phrase(en!("One other Olo program is held the same."), vec![])),
+        n => parts.push(Count(en!("{n} other Olo programs are held the same."), n as u64)),
+    }
+    parts.push(Phrase(en!("Olo's programs raise this limit themselves as they start, as far as this computer lets them."), vec![]));
+    parts.push(when);
+    let detail = r.describe("open-files", List(Join::Sentences, parts));
     r.findings.push(Finding {
         id: "open-files".into(),
         severity: if near { Severity::Problem } else { Severity::Advice },
-        title: format!("{name} may keep only {} files open", thousands(who.soft)),
-        detail: format!(
-            "Every window's pictures, every program's connection and every buffer shared with the screen is an open file to the window server, and a terminal's shells and a folder's files are to their programs.{has} Past the limit, programs lose their windows (what they send is dropped on the way), or can't open what they're asked to.{more} Olo's programs raise this limit themselves as they start, as far as this computer lets them.{when}"
-        ),
-        fix: Some(Fix { label: "Raise the Limit".into(), root, steps }),
+        title,
+        detail,
+        fix: Some(Fix { label: en!("Raise the Limit").into(), root, steps }),
     });
 }
 
@@ -2661,64 +2927,69 @@ fn inotify_said(now: &[(&'static str, u64, u64)], used: u64, steps: Vec<Step>, o
     let short: Vec<&(&str, u64, u64)> = now.iter().filter(|(_, is, wanted)| is < wanted).collect();
     let of = |name: &str| now.iter().find(|(n, ..)| *n == name).map(|(_, is, _)| *is);
     if short.is_empty() && !older {
-        let queued = of("fs.inotify.max_queued_events").map_or(String::new(), |q| format!(", with up to {} changes waiting for each", thousands(q)));
-        r.fine.push(Fine { title: "Programs may follow the files they need".into(), detail: format!("Programs may follow as many files as they need as they change{queued}.") });
+        let detail = match of("fs.inotify.max_queued_events") {
+            Some(q) => en!("Programs may follow as many files as they need as they change, with up to {} changes waiting for each.", thousands(q)),
+            None => en!("Programs may follow as many files as they need as they change.").into(),
+        };
+        r.fine.push(Fine { title: en!("Programs may follow the files they need").into(), detail });
         return;
     }
     let (severity, title, why) = match short.first().map(|(name, is, _)| (*name, *is)) {
         Some(("fs.inotify.max_user_instances", limit)) => (
             if used * 4 >= limit * 3 { Severity::Problem } else { Severity::Advice },
-            format!("Only {} programs may follow files at once", thousands(limit)),
-            format!(
-                "Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) takes one of this account's {}, and {} are taken. With none left, a program that starts can't follow its files and doesn't see them change.",
-                thousands(limit),
-                thousands(used)
+            en!("Only {} programs may follow files at once", thousands(limit)),
+            Phrase(
+                en!(
+                    "Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) takes one of this account's {}, and {} are taken. With none left, a program that starts can't follow its files and doesn't see them change."
+                ),
+                vec![Data(thousands(limit)), Data(thousands(used))],
             ),
         ),
         Some(("fs.inotify.max_user_watches", limit)) => (
             Severity::Advice,
-            format!("Programs may follow only {} files and folders at once", thousands(limit)),
-            format!(
-                "Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) follows each file and folder with one of this account's {}. With none left, a program doesn't see what changes in those it couldn't follow.",
-                thousands(limit)
+            en!("Programs may follow only {} files and folders at once", thousands(limit)),
+            Phrase(
+                en!(
+                    "Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) follows each file and folder with one of this account's {}. With none left, a program doesn't see what changes in those it couldn't follow."
+                ),
+                vec![Data(thousands(limit))],
             ),
         ),
         Some(("fs.inotify.max_queued_events", limit)) => (
             Severity::Advice,
-            format!("Only {} changes may wait for a program that follows files", thousands(limit)),
-            format!("A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again.", thousands(limit)),
+            en!("Only {} changes may wait for a program that follows files", thousands(limit)),
+            Phrase(
+                en!("A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again."),
+                vec![Data(thousands(limit))],
+            ),
         ),
         Some((_, limit)) => (
             Severity::Advice,
-            format!("Only {} files may be open at once on this computer", thousands(limit)),
-            format!("Every program's open files count towards this computer's {}. With none left, no program can open a file.", thousands(limit)),
+            en!("Only {} files may be open at once on this computer", thousands(limit)),
+            Phrase(en!("Every program's open files count towards this computer's {}. With none left, no program can open a file."), vec![Data(thousands(limit))]),
         ),
         None => (
             Severity::Advice,
-            "Olo's limits on following files are an older Olo's".into(),
-            format!(
-                "Olo keeps how many programs may follow files as they change, and how many files, in /{FILE_SYSCTL_PATH}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again."
+            en!("Olo's limits on following files are an older Olo's").into(),
+            Phrase(
+                en!(
+                    "Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again."
+                ),
+                vec![Data(FILE_SYSCTL_PATH.into())],
             ),
         ),
     };
-    r.findings.push(Finding {
-        id: "inotify-instances".into(),
-        severity,
-        title,
-        detail: format!(
-            "{why} Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed).",
-            thousands(of("fs.inotify.max_queued_events").unwrap_or(0).max(olo_crash::INOTIFY_QUEUED))
+    let queued = of("fs.inotify.max_queued_events").unwrap_or(0).max(olo_crash::INOTIFY_QUEUED);
+    let change = Phrase(
+        en!(
+            "Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed)."
         ),
-        fix: Some(Fix { label: "Raise the Limit".into(), root: true, steps }),
-    });
+        vec![Data(thousands(queued))],
+    );
+    let detail = r.describe("inotify-instances", List(Join::Sentences, vec![why, change]));
+    r.findings.push(Finding { id: "inotify-instances".into(), severity, title, detail, fix: Some(Fix { label: en!("Raise the Limit").into(), root: true, steps }) });
 }
 
-/// How many files the window server has open, in words.
-fn open_now(ours: &[Held]) -> String {
-    ours.iter().find(|p| p.name == "olo-app-server").and_then(|p| p.open).map_or("some".to_owned(), |n| thousands(n as u64))
-}
-
-/// 1024 → "1,024".
 fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -2793,9 +3064,9 @@ fn memory_kept(roots: &Roots, procs: &[Proc], r: &mut Report) {
         r.findings.push(Finding {
             id: "memory-kept".into(),
             severity: Severity::Advice,
-            title: "The desktop's core can be moved out of memory".into(),
-            detail: "When memory fills (a build's files are enough), the kernel may move part of any program to swap, or drop its code to read it back from disk later: app_server's own, Deskbar's, the sound server's. Each such page is a wait for whoever is typing, watching or listening. Olo's core programs keep their memory in RAM themselves where the account may lock memory without limit; a login's limit is 8 MB. The fix lets it (now, and at every login), and keeps the sound server (PipeWire, WirePlumber) out of swap. Olo's core keeps its memory from its next start: an upgrade from Deskbar's tray, or a login.".into(),
-            fix: Some(Fix { label: "Keep the Core in Memory".into(), root: true, steps }),
+            title: en!("The desktop's core can be moved out of memory").into(),
+            detail: en!("When memory fills (a build's files are enough), the kernel may move part of any program to swap, or drop its code to read it back from disk later: app_server's own, Deskbar's, the sound server's. Each such page is a wait for whoever is typing, watching or listening. Olo's core programs keep their memory in RAM themselves where the account may lock memory without limit; a login's limit is 8 MB. The fix lets it (now, and at every login), and keeps the sound server (PipeWire, WirePlumber) out of swap. Olo's core keeps its memory from its next start: an upgrade from Deskbar's tray, or a login.").into(),
+            fix: Some(Fix { label: en!("Keep the Core in Memory").into(), root: true, steps }),
         });
         return;
     }
@@ -2808,13 +3079,13 @@ fn memory_kept(roots: &Roots, procs: &[Proc], r: &mut Report) {
         Some(p) if locked(p.pid) == 0 => r.findings.push(Finding {
             id: "memory-kept".into(),
             severity: Severity::Advice,
-            title: "The desktop's core keeps its memory from Olo's next start".into(),
-            detail: "The account may lock memory without limit now, but app_server was started before (or is an Olo from before it locked its own): upgrade Olo from Deskbar's tray, or log out and in, and it, Deskbar and the session keep their memory in RAM.".into(),
+            title: en!("The desktop's core keeps its memory from Olo's next start").into(),
+            detail: en!("The account may lock memory without limit now, but app_server was started before (or is an Olo from before it locked its own): upgrade Olo from Deskbar's tray, or log out and in, and it, Deskbar and the session keep their memory in RAM.").into(),
             fix: None,
         }),
         _ => r.fine.push(Fine {
-            title: "The desktop's core stays in memory".into(),
-            detail: "app_server, the session and Deskbar keep their own memory in RAM (no page of theirs is moved to swap, or read back from disk, while someone waits), and the sound server is never swapped.".into(),
+            title: en!("The desktop's core stays in memory").into(),
+            detail: en!("app_server, the session and Deskbar keep their own memory in RAM (no page of theirs is moved to swap, or read back from disk, while someone waits), and the sound server is never swapped.").into(),
         }),
     }
 }
@@ -2823,6 +3094,23 @@ fn memory_kept(roots: &Roots, procs: &[Proc], r: &mut Report) {
 const SWAPPINESS_PATH: &str = "proc/sys/vm/swappiness";
 pub const MEMORY_SYSCTL_PATH: &str = "etc/sysctl.d/80-olo-memory.conf";
 pub const MEMORY_SYSCTL: &str = "# Olo: when memory fills, files' cache goes before programs' own memory is moved to swap (Olo Doctor,\n# Keep Programs in Memory). Swap is still there for when memory is truly short.\nvm.swappiness = 1\n";
+/// Olo's rule that keeps it so where a rule of the system's sets it again
+/// as compressed swap (zram) starts: CachyOS's `30-zram.rules` sets 150
+/// then, after the sysctl files are read, at every start. Udev reads its
+/// rules in their names' order, so this one is read last and sets it
+/// last; the system's rule is kept, with what else it does (CachyOS's
+/// turns zswap off).
+pub const SWAPPINESS_RULE_PATH: &str = "etc/udev/rules.d/99-olo-swappiness.rules";
+pub const SWAPPINESS_RULE: &str = "# Olo: keep vm.swappiness at 1 (Olo Doctor, Keep Programs in Memory) when compressed swap starts: a rule\n# of the system's sets it again then (CachyOS's 30-zram.rules), and this one is read after it.\nACTION==\"change\", KERNEL==\"zram[0-9]*\", ATTR{initstate}==\"1\", SYSCTL{vm.swappiness}=\"1\"\n";
+
+/// Whether a udev rule of the system's under `fs` sets vm.swappiness (as
+/// CachyOS's does when its compressed swap starts), other than Olo's.
+fn swappiness_set_by_rule(fs: &Path) -> bool {
+    ["usr/lib/udev/rules.d", "etc/udev/rules.d"]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(fs.join(d)).into_iter().flatten().flatten())
+        .any(|e| e.path() != fs.join(SWAPPINESS_RULE_PATH) && read(&e.path()).is_some_and(|t| t.lines().any(|l| !l.trim_start().starts_with('#') && l.contains("SYSCTL{vm.swappiness}"))))
+}
 
 /// Programs' own memory moved to swap while there is file cache to drop
 /// (`vm.swappiness`, 60 as the kernel has it: how readily it takes
@@ -2841,25 +3129,27 @@ fn swappiness(roots: &Roots, r: &mut Report) {
     let Some(now) = read(&fs.join(SWAPPINESS_PATH)).and_then(|v| v.parse::<u32>().ok()) else { return };
     if now <= 1 {
         r.fine.push(Fine {
-            title: "Programs stay in memory while there's cache to drop".into(),
-            detail: format!("vm.swappiness is {now}: files' cache goes first, and swap is used when memory is truly short."),
+            title: en!("Programs stay in memory while there's cache to drop").into(),
+            detail: en!("vm.swappiness is {}: files' cache goes first, and swap is used when memory is truly short.", now),
         });
         return;
     }
     r.findings.push(Finding {
         id: "swappiness".into(),
         severity: Severity::Advice,
-        title: "Programs' memory is moved to swap while files' cache could go".into(),
-        detail: format!(
-            "vm.swappiness is {now}: when memory fills with files' cache (a build, a big copy), the kernel moves part of programs' own memory to swap to keep more of the cache, and a program waits for it when it's next used. The fix sets it to 1, now and at every start: cache goes first, and swap is used when memory is truly short."
-        ),
+        title: en!("Programs' memory is moved to swap while files' cache could go").into(),
+        detail: en!("vm.swappiness is {}: when memory fills with files' cache (a build, a big copy), the kernel moves part of programs' own memory to swap to keep more of the cache, and a program waits for it when it's next used. The fix sets it to 1, now and at every start: cache goes first, and swap is used when memory is truly short.", now),
         fix: Some(Fix {
-            label: "Keep Programs in Memory".into(),
+            label: en!("Keep Programs in Memory").into(),
             root: true,
-            steps: vec![
-                Step::WriteFile { path: PathBuf::from("/").join(MEMORY_SYSCTL_PATH), content: MEMORY_SYSCTL.into(), mode: 0o644 },
-                Step::WriteSysfs { path: PathBuf::from("/").join(SWAPPINESS_PATH), value: "1".into() },
-            ],
+            steps: {
+                let mut steps = vec![Step::WriteFile { path: PathBuf::from("/").join(MEMORY_SYSCTL_PATH), content: MEMORY_SYSCTL.into(), mode: 0o644 }];
+                if swappiness_set_by_rule(fs) {
+                    steps.push(Step::WriteFile { path: PathBuf::from("/").join(SWAPPINESS_RULE_PATH), content: SWAPPINESS_RULE.into(), mode: 0o644 });
+                }
+                steps.push(Step::WriteSysfs { path: PathBuf::from("/").join(SWAPPINESS_PATH), value: "1".into() });
+                steps
+            },
         }),
     });
 }
@@ -2912,15 +3202,15 @@ fn swap_size(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     r.findings.push(Finding {
         id: "swap-size".into(),
         severity: Severity::Suggestion,
-        title: "More swap, for what should be swapped".into(),
-        detail: format!(
+        title: en!("More swap, for what should be swapped").into(),
+        detail: en!(
             "Swap is {} in compressed memory, and the computer has {} of memory. With swap as large as memory, what truly should be moved out when memory is short has room, where now the largest program is stopped once {} are full. Empty, it takes about {} for the kernel's own tables; beyond that, only what's in it, compressed. The fix sets its size to the computer's memory, now and at every start (what's in swap comes back into memory while it's made again).",
             words(total),
             words(memory),
             words(total),
             words(memory / 290)
         ),
-        fix: Some(Fix { label: "Make Swap as Large as Memory".into(), root: true, steps }),
+        fix: Some(Fix { label: en!("Make Swap as Large as Memory").into(), root: true, steps }),
     });
 }
 
@@ -2936,8 +3226,8 @@ fn realtime(roots: &Roots, r: &mut Report) -> bool {
     let most = olo_system::realtime::MOST_PRIORITY;
     if rtprio >= most && long_enough {
         r.fine.push(Fine {
-            title: "Olo's threads are realtime, with no time limit".into(),
-            detail: "app_server's loop and input, the window with the keyboard and sound run before anything else wanting the processor, for as long as they have work: only a thread stuck for 30 s ends its program, with a report.".into(),
+            title: en!("Olo's threads are realtime, with no time limit").into(),
+            detail: en!("app_server's loop and input, the window with the keyboard and sound run before anything else wanting the processor, for as long as they have work: only a thread stuck for 30 s ends its program, with a report.").into(),
         });
         return true;
     }
@@ -2945,8 +3235,8 @@ fn realtime(roots: &Roots, r: &mut Report) -> bool {
         r.findings.push(Finding {
             id: "realtime".into(),
             severity: Severity::Advice,
-            title: "Realtime for Olo's threads starts at your next login".into(),
-            detail: "The account may make its threads realtime now, but this session was started before: log out and in, and app_server, the window with the keyboard and sound run realtime, with no time limit.".into(),
+            title: en!("Realtime for Olo's threads starts at your next login").into(),
+            detail: en!("The account may make its threads realtime now, but this session was started before: log out and in, and app_server, the window with the keyboard and sound run realtime, with no time limit.").into(),
             fix: None,
         });
         return false;
@@ -2954,10 +3244,10 @@ fn realtime(roots: &Roots, r: &mut Report) -> bool {
     r.findings.push(Finding {
         id: "realtime".into(),
         severity: Severity::Problem,
-        title: "Olo's threads can't be realtime without being ended at 200 ms".into(),
+        title: en!("Olo's threads can't be realtime without being ended at 200 ms").into(),
         detail: olo_kit::en!("This account’s realtime priority limit is {}. With rtkit, a program ends when its realtime thread runs for 200 ms without a pause. Allow Realtime raises the limit to {} at your next login so display, input and sound can run in realtime. Olo ends threads that stall for 30 s and reports them.", rtprio, most),
         fix: Some(Fix {
-            label: "Allow Realtime".into(),
+            label: en!("Allow Realtime").into(),
             root: true,
             steps: vec![Step::WriteFile { path: PathBuf::from("/").join(REALTIME_LIMITS_CONF), content: realtime_limits_conf(roots.uid), mode: 0o644 }],
         }),
@@ -2978,14 +3268,14 @@ fn airpods_listening(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let cmdline = std::fs::read(roots.fs.join(format!("proc/{}/cmdline", bluez.pid))).unwrap_or_default();
     let args: Vec<String> = cmdline.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
     if args.iter().any(|a| a == "-E" || a == "--experimental") {
-        r.fine.push(Fine { title: "Bluetooth listens for the AirPods".into(), detail: "BlueZ's advertisement monitor is on: they can connect and switch by themselves.".into() });
+        r.fine.push(Fine { title: en!("Bluetooth listens for the AirPods").into(), detail: en!("BlueZ's advertisement monitor is on: they can connect and switch by themselves.").into() });
         return;
     }
     // Its program: the exe link is root's to read; the command line's
     // first word is anyone's.
     let program = bluez.exe.clone().map(|e| e.trim_end_matches(" (deleted)").to_owned()).or_else(|| args.first().cloned()).filter(|e| e.starts_with('/'));
     let fix = program.map(|program| Fix {
-        label: "Let Bluetooth Listen".into(),
+        label: en!("Let Bluetooth Listen").into(),
         root: true,
         steps: vec![
             Step::WriteFile { path: format!("/{BLUETOOTH_DROP_IN}").into(), content: bluetooth_drop_in(&program, drop_in_hands_free(roots)), mode: 0o644 },
@@ -2996,8 +3286,8 @@ fn airpods_listening(roots: &Roots, procs: &[Proc], r: &mut Report) {
     r.findings.push(Finding {
         id: "airpods-listening".into(),
         severity: Severity::Advice,
-        title: "Bluetooth doesn't listen for the AirPods".into(),
-        detail: "Connecting automatically when you put them in, and switching between this computer and a phone, need their broadcasts heard: BlueZ's advertisement monitor, among its experimental interfaces. The fix starts Bluetooth with them; restarting it disconnects Bluetooth devices for a moment.".into(),
+        title: en!("Bluetooth doesn't listen for the AirPods").into(),
+        detail: en!("Connecting automatically when you put them in, and switching between this computer and a phone, need their broadcasts heard: BlueZ's advertisement monitor, among its experimental interfaces. The fix starts Bluetooth with them; restarting it disconnects Bluetooth devices for a moment.").into(),
         fix,
     });
 }
@@ -3049,12 +3339,13 @@ fn phone(roots: &Roots, r: &mut Report) {
         steps.push(Step::Unit { name: "bluetooth.service".into(), action: UnitAction::Reload });
         steps.push(Step::Unit { name: "bluetooth.service".into(), action: UnitAction::Restart });
     }
+    let detail = r.describe("phone-blueferry", Phrase(en!("Olo now speaks to your phone itself ({}). BlueFerry’s backend would hold the phone’s messages and contacts where Olo’s own can’t reach them. The fix removes BlueFerry and what was installed only for it, and starts Bluetooth as it was before (what’s connected comes back by itself). What BlueFerry kept (its history in ~/.local/state/blueferry and its settings in ~/.config/blueferry) is left for you to keep or delete."), vec![Menu(&["Preferences", "Phone"])]));
     r.findings.push(Finding {
         id: "phone-blueferry".into(),
         severity: Severity::Advice,
-        title: "BlueFerry is installed, and Olo no longer uses it".into(),
-        detail: "Olo now speaks to your phone itself (Preferences ▸ Phone). BlueFerry’s backend would hold the phone’s messages and contacts where Olo’s own can’t reach them. The fix removes BlueFerry and what was installed only for it, and starts Bluetooth as it was before (what’s connected comes back by itself). What BlueFerry kept (its history in ~/.local/state/blueferry and its settings in ~/.config/blueferry) is left for you to keep or delete.".into(),
-        fix: Some(Fix { label: "Remove BlueFerry".into(), root: true, steps }),
+        title: en!("BlueFerry is installed, and Olo no longer uses it").into(),
+        detail,
+        fix: Some(Fix { label: en!("Remove BlueFerry").into(), root: true, steps }),
     });
 }
 
@@ -3080,24 +3371,19 @@ fn phone_link(roots: &Roots, r: &mut Report) {
         r.findings.push(Finding {
             id: "phone-service".into(),
             severity: Severity::Problem,
-            title: "The phone service isn’t running".into(),
-            detail: "A phone is paired, but Olo’s phone service, which its messages, contacts and one-time codes come through, isn’t running: it ended again and again, and the session left it stopped. Logging out and in starts it again; Log Viewer (olo-phone) says why it ended.".into(),
+            title: en!("The phone service isn’t running").into(),
+            detail: en!("A phone is paired, but Olo’s phone service, which its messages, contacts and one-time codes come through, isn’t running: it ended again and again, and the session left it stopped. Logging out and in starts it again; Log Viewer (olo-phone) says why it ended.").into(),
             fix: None,
         });
         return;
     };
     if !state.profiles {
-        let trouble = if state.trouble.is_empty() { "Bluetooth isn’t answering.".to_owned() } else { state.trouble.clone() };
-        r.findings.push(Finding {
-            id: "phone-profiles".into(),
-            severity: Severity::Problem,
-            title: "The phone’s messages can’t reach Olo".into(),
-            detail: format!("Olo’s phone service couldn’t register its profiles (the phone’s messages, its contacts, and the server it tells of new messages) with Bluetooth: {trouble} It tries again every minute, and as soon as Bluetooth starts again."),
-            fix: None,
-        });
+        let trouble = if state.trouble.is_empty() { Phrase(en!("Bluetooth isn’t answering."), vec![]) } else { Data(state.trouble) };
+        let detail = r.describe("phone-profiles", Phrase(en!("Olo’s phone service couldn’t register its profiles (the phone’s messages, its contacts, and the server it tells of new messages) with Bluetooth: {} It tries again every minute, and as soon as Bluetooth starts again."), vec![trouble]));
+        r.findings.push(Finding { id: "phone-profiles".into(), severity: Severity::Problem, title: en!("The phone’s messages can’t reach Olo").into(), detail, fix: None });
         return;
     }
-    let name = if state.name.is_empty() { "The phone".to_owned() } else { format!("“{}”", state.name) };
+    let name = if state.name.is_empty() { Phrase(en!("The phone"), vec![]) } else { Phrase(en!("“{}”"), vec![Data(state.name)]) };
     // The phone is there (BlueZ has it connected) and its messages have
     // not reached Olo for minutes. The service asks again by itself, and
     // every wait of its has an end, so this long is something it can't
@@ -3106,23 +3392,32 @@ fn phone_link(roots: &Roots, r: &mut Report) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let waiting = matches!(state.link, olo_protocol::phone::Link::Away | olo_protocol::phone::Link::Connecting);
     if roots.phone_connected && waiting && state.since > 0 && now.saturating_sub(state.since) > PHONE_STALLED {
-        let why = if state.trouble.is_empty() { String::new() } else { format!(" {}", state.trouble) };
+        let minutes = now.saturating_sub(state.since) / 60;
+        let mut sentences = vec![Phrase(
+            en!("{} is connected over Bluetooth, and for {} minutes Olo’s phone service hasn’t been able to open its messages, though it keeps asking."),
+            vec![name, Data(minutes.to_string())],
+        )];
+        if !state.trouble.is_empty() {
+            sentences.push(Data(state.trouble));
+        }
+        sentences.push(Phrase(
+            en!("The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from {}."),
+            vec![Menu(&["Preferences", "Phone"])],
+        ));
+        let detail = r.describe("phone-messages", List(Join::Sentences, sentences));
         r.findings.push(Finding {
             id: "phone-messages".into(),
             severity: Severity::Problem,
-            title: "The phone is connected, but its messages aren’t reaching Olo".into(),
-            detail: format!(
-                "{name} is connected over Bluetooth, and for {} minutes Olo’s phone service hasn’t been able to open its messages, though it keeps asking.{why} The fix starts the phone service afresh. If it’s the same after: on the phone, turn its switches for this computer off and on (its Bluetooth settings), or pair again from Preferences ▸ Phone.",
-                now.saturating_sub(state.since) / 60
-            ),
-            fix: Some(Fix { label: "Start the Phone Service Again".into(), root: false, steps: vec![Step::Signal { pid: state.pid as i32, signal: libc::SIGTERM }] }),
+            title: en!("The phone is connected, but its messages aren’t reaching Olo").into(),
+            detail,
+            fix: Some(Fix { label: en!("Start the Phone Service Again").into(), root: false, steps: vec![Step::Signal { pid: state.pid as i32, signal: libc::SIGTERM }] }),
         });
         return;
     }
-    r.fine.push(Fine {
-        title: "The phone’s messages can reach Olo".into(),
-        detail: format!("Olo’s phone service is running, its profiles registered with Bluetooth. {name}: {}.", state.link.words().trim_end_matches('.')),
-    });
+    let title = en!("The phone’s messages can reach Olo");
+    let link = Phrase(state.link.words().trim_end_matches('.'), vec![]);
+    let detail = r.describe(title, Phrase(en!("Olo’s phone service is running, its profiles registered with Bluetooth. {}: {}."), vec![name, link]));
+    r.fine.push(Fine { title: title.into(), detail });
 }
 
 /// BlueZ's settings file.
@@ -3226,13 +3521,14 @@ fn phone_class(roots: &Roots, procs: &[Proc], r: &mut Report) {
     // minor classes: BlueZ takes no more); without it, the settings.
     let says = roots.bluetooth_class.map(|c| c & 0x1ffc == HANDS_FREE);
     if says.unwrap_or(set && drop_in_hands_free(roots)) {
-        r.fine.push(Fine { title: "Bluetooth presents this computer as an iPhone expects".into(), detail: "As a hands-free device: an iPhone offers its messages and contacts to it.".into() });
+        r.fine
+            .push(Fine { title: en!("Bluetooth presents this computer as an iPhone expects").into(), detail: en!("As a hands-free device: an iPhone offers its messages and contacts to it.").into() });
         return;
     }
     let (severity, title) = if roots.iphone {
-        (Severity::Problem, "Bluetooth doesn’t present this computer as an iPhone expects")
+        (Severity::Problem, en!("Bluetooth doesn’t present this computer as an iPhone expects"))
     } else {
-        (Severity::Advice, "For an iPhone: have Bluetooth present this computer as one expects")
+        (Severity::Advice, en!("For an iPhone: have Bluetooth present this computer as one expects"))
     };
     // The class, in BlueZ's settings; and, since BlueZ's hostname plugin
     // puts its own over it (a laptop's, from the chassis: Ben's, after
@@ -3253,19 +3549,19 @@ fn phone_class(roots: &Roots, procs: &[Proc], r: &mut Report) {
             b.exe.clone().map(|e| e.trim_end_matches(" (deleted)").to_owned()).or_else(|| cmdline.split(|c| *c == 0).next().map(|a| String::from_utf8_lossy(a).into_owned()))
         })
         .filter(|e| e.starts_with('/'))
-        .unwrap_or_else(|| "/usr/libexec/bluetooth/bluetoothd".to_owned());
+        // When bluetoothd does not run, use the path of the system:
+        // the Arch path or the Fedora path.
+        .unwrap_or_else(|| {
+            let arch = "/usr/lib/bluetooth/bluetoothd";
+            if roots.fs.join(&arch[1..]).exists() { arch } else { "/usr/libexec/bluetooth/bluetoothd" }.to_owned()
+        });
     if !drop_in_hands_free(roots) {
         steps.push(Step::WriteFile { path: format!("/{BLUETOOTH_DROP_IN}").into(), content: bluetooth_drop_in(&program, true), mode: 0o644 });
         steps.push(Step::Unit { name: "bluetooth.service".into(), action: UnitAction::Reload });
     }
     steps.push(Step::Unit { name: "bluetooth.service".into(), action: UnitAction::Restart });
-    r.findings.push(Finding {
-        id: "phone-class".into(),
-        severity,
-        title: title.into(),
-        detail: "An iPhone offers its messages and contacts to a computer (Show Notifications and Sync Contacts, under it in the iPhone’s Bluetooth settings) by what the computer says it is as they pair, and it offers its contacts to one that says it’s a hands-free device; this one says it’s a laptop. The fix has Bluetooth say so from now on (Class in /etc/bluetooth/main.conf, and Bluetooth started without its hostname plugin, which would put a laptop’s class over it; the computer’s name kept) and starts it again. An iPhone paired before: forget this computer on the iPhone, remove the iPhone in Preferences ▸ Bluetooth, and pair again (Preferences ▸ Phone). The iPhone may then also offer this computer for calls’ sound, and other devices see it as a headset.".into(),
-        fix: Some(Fix { label: "Present as Hands-Free".into(), root: true, steps }),
-    });
+    let detail = r.describe("phone-class", Phrase(en!("An iPhone offers its messages and contacts to a computer (Show Notifications and Sync Contacts, under it in the iPhone’s Bluetooth settings) by what the computer says it is as they pair, and it offers its contacts to one that says it’s a hands-free device; this one says it’s a laptop. The fix has Bluetooth say so from now on (Class in /etc/bluetooth/main.conf, and Bluetooth started without its hostname plugin, which would put a laptop’s class over it; the computer’s name kept) and starts it again. An iPhone paired before: forget this computer on the iPhone, remove the iPhone in {}, and pair again ({}). The iPhone may then also offer this computer for calls’ sound, and other devices see it as a headset."), vec![Menu(&["Preferences", "Bluetooth"]), Menu(&["Preferences", "Phone"])]));
+    r.findings.push(Finding { id: "phone-class".into(), severity, title: title.into(), detail, fix: Some(Fix { label: en!("Present as Hands-Free").into(), root: true, steps }) });
 }
 
 /// The voice services' sound (olo-voice, olo-airpods): PipeWire's thread
@@ -3286,19 +3582,17 @@ fn voice_realtime(roots: &Roots, procs: &[Proc], leave: bool, r: &mut Report) {
             not.push(t.program.clone());
         }
     }
-    if not.is_empty() {
-        r.fine.push(Fine { title: "Voice processing's sound is realtime".into(), detail: "The voice services' sound threads are realtime.".into() });
+    let Some(names) = not.into_iter().map(Data).reduce(|a, b| Phrase(en!("{} and {}"), vec![a, b])) else {
+        r.fine.push(Fine { title: en!("Voice processing's sound is realtime").into(), detail: en!("The voice services' sound threads are realtime.").into() });
         return;
-    }
+    };
+    let detail = r.describe("voice-realtime", Phrase(en!("{} started before the account could make threads realtime itself, and their sound runs at its nice: under load, a frame of a voice can wait behind other work, a click in a call. The fix makes their sound threads realtime now, with no time limit."), vec![names]));
     r.findings.push(Finding {
         id: "voice-realtime".into(),
         severity: Severity::Advice,
-        title: "Voice processing's sound isn't realtime".into(),
-        detail: format!(
-            "{} started before the account could make threads realtime itself, and their sound runs at its nice: under load, a frame of a voice can wait behind other work, a click in a call. The fix makes their sound threads realtime now, with no time limit.",
-            not.join(" and ")
-        ),
-        fix: Some(Fix { label: "Make It Realtime".into(), root: false, steps: Vec::new() }),
+        title: en!("Voice processing's sound isn't realtime").into(),
+        detail,
+        fix: Some(Fix { label: en!("Make It Realtime").into(), root: false, steps: Vec::new() }),
     });
 }
 
@@ -3393,8 +3687,8 @@ fn util_clamp(roots: &Roots, r: &mut Report) {
         r.findings.push(Finding {
             id: "uclamp".into(),
             severity: Severity::Advice,
-            title: "This kernel can't keep frames on the fast cores".into(),
-            detail: "It's built without utilization clamping (CONFIG_UCLAMP_TASK): on a computer of fast and slow cores, a frame after a pause may run on a slow core at a low clock, three or four times as long.".into(),
+            title: en!("This kernel can't keep frames on the fast cores").into(),
+            detail: en!("It's built without utilization clamping (CONFIG_UCLAMP_TASK): on a computer of fast and slow cores, a frame after a pause may run on a slow core at a low clock, three or four times as long.").into(),
             fix: None,
         });
         return;
@@ -3403,12 +3697,10 @@ fn util_clamp(roots: &Roots, r: &mut Report) {
         Ok(cap) if cap < 1024 => r.findings.push(Finding {
             id: "uclamp".into(),
             severity: Severity::Problem,
-            title: "Frames' threads can't ask for the fast cores".into(),
-            detail: format!(
-                "kernel.sched_util_clamp_min is {cap} (of 1024): app_server and every window ask the scheduler for a fast core at a high clock while they draw, and get no more than that, so a frame after a pause can run on a slow core at a low clock, three or four times as long. The fix sets it to 1024, now and at every boot."
-            ),
+            title: en!("Frames' threads can't ask for the fast cores").into(),
+            detail: en!("kernel.sched_util_clamp_min is {} (of 1024): app_server and every window ask the scheduler for a fast core at a high clock while they draw, and get no more than that, so a frame after a pause can run on a slow core at a low clock, three or four times as long. The fix sets it to 1024, now and at every boot.", cap),
             fix: Some(Fix {
-                label: "Allow Fast Cores".into(),
+                label: en!("Allow Fast Cores").into(),
                 root: true,
                 steps: vec![
                     Step::WriteFile { path: PathBuf::from("/").join(UTIL_CLAMP_CONF_PATH), content: UTIL_CLAMP_CONF.into(), mode: 0o644 },
@@ -3416,7 +3708,7 @@ fn util_clamp(roots: &Roots, r: &mut Report) {
                 ],
             }),
         }),
-        _ => r.fine.push(Fine { title: "Frames run on the fast cores".into(), detail: "app_server and every window can ask the scheduler for a fast core at a high clock while they draw.".into() }),
+        _ => r.fine.push(Fine { title: en!("Frames run on the fast cores").into(), detail: en!("app_server and every window can ask the scheduler for a fast core at a high clock while they draw.").into() }),
     }
 }
 
@@ -3447,8 +3739,8 @@ fn session_weight(roots: &Roots, r: &mut Report) {
     let (Some(ours), Some(theirs)) = (weight(scope, "cpu.weight"), weight(&format!("user@{}.service", roots.uid), "cpu.weight")) else { return };
     if ours >= theirs {
         r.fine.push(Fine {
-            title: "The desktop's share of the processor is the account's services'".into(),
-            detail: format!("Olo's session weighs {ours} beside your own services' {theirs}: under load, a browser or a build run as a service can't take more of the processor than the desktop has."),
+            title: en!("The desktop's share of the processor is the account's services'").into(),
+            detail: en!("Olo's session weighs {} beside your own services' {}: under load, a browser or a build run as a service can't take more of the processor than the desktop has.", ours, theirs),
         });
         return;
     }
@@ -3464,12 +3756,14 @@ fn session_weight(roots: &Roots, r: &mut Report) {
     r.findings.push(Finding {
         id: "session-weight".into(),
         severity: Severity::Problem,
-        title: "Your own services get five times the desktop's share of the processor".into(),
-        detail: format!(
-            "The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {theirs}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {ours}. Under load the desktop then gets {:.0}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.",
-            ours as f64 / theirs as f64 * 100.0
+        title: en!("Your own services get five times the desktop's share of the processor").into(),
+        detail: en!(
+            "The processor is shared between groups of programs before any program's priority counts. uresourced gives your account's services (a browser started from the desktop, a build or cache service) a weight of {}, made for desktops whose shell runs among them; Olo's session, where app_server, every app and the terminal's jobs run, has {}. Under load the desktop then gets {}% of what those services get, and lowering a build's priority doesn't help. The fix gives login sessions the same weight, now and at every login.",
+            theirs,
+            ours,
+            format!("{:.0}", ours as f64 / theirs as f64 * 100.0)
         ),
-        fix: Some(Fix { label: "Give the Desktop Its Share".into(), root: true, steps }),
+        fix: Some(Fix { label: en!("Give the Desktop Its Share").into(), root: true, steps }),
     });
 }
 
@@ -3488,25 +3782,35 @@ fn session_groups(roots: &Roots, r: &mut Report) {
     let olo = roots.fs.join(format!("sys/fs/cgroup/user.slice/user-{}.slice/{scope}/olo", roots.uid));
     let divided = olo.join("bg/memory.high").exists() && read(&olo.join("desk/cgroup.procs")).is_some_and(|list| !list.trim().is_empty());
     if divided {
-        r.fine.push(Fine {
-            title: "The desktop and background work are kept apart".into(),
-            detail: "This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using (Preferences ▸ Performance, Give compilers and linkers only spare memory).".into(),
-        });
+        let title = en!("The desktop and background work are kept apart");
+        let detail = r.describe(
+            title,
+            Phrase(
+                en!("This session is divided in two: compilers and linkers can be given only the processors and the memory the desktop isn't using ({}, {})."),
+                vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Give compilers and linkers only spare memory"), vec![])],
+            ),
+        );
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
     if std::fs::read_to_string(roots.fs.join(DELEGATE_CONF)).is_ok_and(|text| text == DELEGATE_CONF_TEXT) {
         r.fine.push(Fine {
-            title: "The session delegation setting is installed".into(),
-            detail: "This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).".into(),
+            title: en!("The session delegation setting is installed").into(),
+            detail: en!("This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).").into(),
         });
         return;
     }
+    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Give compilers and linkers only spare memory"), vec![])]));
     r.findings.push(Finding {
         id: "session-groups".into(),
         severity: Severity::Advice,
-        title: "Builds can't be kept apart from the desktop".into(),
-        detail: "Olo's login screen can divide your session in two, the desktop and background work, so that compilers and linkers run when the desktop leaves the processors idle and are the first to give up memory when it runs short (Preferences ▸ Performance, Give compilers and linkers only spare memory). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.".into(),
-        fix: Some(Fix { label: "Let Olo Divide Sessions".into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(DELEGATE_CONF), content: DELEGATE_CONF_TEXT.into(), mode: 0o644 }] }),
+        title: en!("Builds can't be kept apart from the desktop").into(),
+        detail,
+        fix: Some(Fix {
+            label: en!("Let Olo Divide Sessions").into(),
+            root: true,
+            steps: vec![Step::WriteFile { path: PathBuf::from("/").join(DELEGATE_CONF), content: DELEGATE_CONF_TEXT.into(), mode: 0o644 }],
+        }),
     });
 }
 
@@ -3526,21 +3830,28 @@ fn gpu_first() -> Option<bool> {
 /// earlier login or doesn't. Its fix is the one a batch never takes
 /// ([`Fix::batchable`]).
 pub(crate) fn desktop_first_offer(uid: u32, running_with_it: bool) -> Finding {
-    let now = if running_with_it { " This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it." } else { "" };
+    let why = en!("Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.");
+    let permission = if running_with_it {
+        en!(
+            "From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back. This session has it from an earlier login and keeps it until you log out: without this, the next one starts without it."
+        )
+    } else {
+        en!(
+            "From your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo Doctor can take it back."
+        )
+    };
     Finding {
         id: "compositor-first".into(),
         severity: Severity::Suggestion,
-        title: "The desktop can come first on the GPU".into(),
+        title: en!("The desktop can come first on the GPU").into(),
         // (What it is for; then the permission, said by itself and of the
         // window server by name, and when it starts: both reviewers'
         // looks, 2026-11-21, found the permission buried in the middle of
         // one paragraph and an "it" to work out. How it is undone isn't
         // here: Doctor lists what it changed with a button to put it
         // back, as for every fix.)
-        detail: format!(
-            "Olo's window server waits its turn among the programs that draw with the Intel GPU. Moved to the front, its drawing goes ahead of theirs.\n\nFrom your next login, only this account's window server gets the permission Intel's driver asks for. That permission lets the window server change the scheduling priority of any process on this computer. Olo\u{a0}Doctor can take it back.{now}"
-        ),
-        fix: Some(Fix { label: "Put the Desktop First".into(), root: true, steps: vec![Step::SetCompositorGrant { uid, enabled: true }] }),
+        detail: format!("{why}\n\n{permission}"),
+        fix: Some(Fix { label: en!("Put the Desktop First").into(), root: true, steps: vec![Step::SetCompositorGrant { uid, enabled: true }] }),
     }
 }
 
@@ -3586,45 +3897,49 @@ fn compositor_first(roots: &Roots, procs: &[Proc], r: &mut Report) {
         r.findings.push(Finding {
             id: "compositor-first-old".into(),
             severity: Severity::Advice,
-            title: "An older switch still lets every account set priorities".into(),
-            detail: format!("{} gave every account's Olo session the permission to set scheduling priorities, with the login screen of 2026-11-20. Olo's login screen goes by a file for each account now and doesn't read this one; a login screen of that day still installed would. Removing it changes nothing for a session that is running.", old.display()),
-            fix: Some(Fix { label: "Remove the Older Switch".into(), root: true, steps: vec![Step::RemoveFile { path: old }] }),
+            title: en!("An older switch still lets every account set priorities").into(),
+            detail: en!("{} gave every account's Olo session the permission to set scheduling priorities, with the login screen of 2026-11-20. Olo's login screen goes by a file for each account now and doesn't read this one; a login screen of that day still installed would. Removing it changes nothing for a session that is running.", old.display()),
+            fix: Some(Fix { label: en!("Remove the Older Switch").into(), root: true, steps: vec![Step::RemoveFile { path: old }] }),
         });
     }
     match (chosen, held, roots.gpu_first) {
         (true, Some(true), Some(true)) => r.fine.push(Fine {
-            title: "The desktop comes first on the GPU".into(),
-            detail: "Intel's driver gives the window server's drawing its high priority (the driver's own answer to it): this account was given the permission to set priorities at login, and the window server alone holds it.".into(),
+            title: en!("The desktop comes first on the GPU").into(),
+            detail: en!("Intel's driver gives the window server's drawing its high priority (the driver's own answer to it): this account was given the permission to set priorities at login, and the window server alone holds it.").into(),
         }),
         (true, Some(true), Some(false)) => r.findings.push(Finding {
             id: "compositor-first-refused".into(),
             severity: Severity::Advice,
-            title: "The window server may set priorities, yet the GPU doesn't put it first".into(),
-            detail: "This account was given the permission at login and the window server holds it, but Intel's driver answers that its drawing gets the ordinary priority. The kernel's security policy can refuse what the permission allows, and says so in the journal (journalctl -b -g sys_nice). Nothing here mends that.".into(),
+            title: en!("The window server may set priorities, yet the GPU doesn't put it first").into(),
+            detail: en!("This account was given the permission at login and the window server holds it, but Intel's driver answers that its drawing gets the ordinary priority. The kernel's security policy can refuse what the permission allows, and says so in the journal (journalctl -b -g sys_nice). Nothing here mends that.").into(),
             fix: None,
         }),
         (true, Some(true), None) => r.fine.push(Fine {
-            title: "The window server may set priorities".into(),
-            detail: "This account was given the permission at login, for the GPU's high priority, and the window server alone holds it. Whether the driver gives it that priority isn't known here: this driver doesn't say, or the window server is one from before it asked.".into(),
+            title: en!("The window server may set priorities").into(),
+            detail: en!("This account was given the permission at login, for the GPU's high priority, and the window server alone holds it. Whether the driver gives it that priority isn't known here: this driver doesn't say, or the window server is one from before it asked.").into(),
         }),
         (true, Some(false), _) => r.findings.push(Finding {
             id: "compositor-grant-status".into(),
             severity: Severity::Advice,
-            title: "The desktop comes first on the GPU from the next login".into(),
-            detail: "This account has the permission to set priorities, and this session was started without it. Log out and in again through Olo's login screen. If it is the same after that, the login screen is an older one (Doctor says so above) or says why in the journal (journalctl -t olo-login).".into(),
+            title: en!("The desktop comes first on the GPU from the next login").into(),
+            detail: en!("This account has the permission to set priorities, and this session was started without it. Log out and in again through Olo's login screen. If it is the same after that, the login screen is an older one (Doctor says so above) or says why in the journal (journalctl -t olo-login).").into(),
             fix: None,
         }),
         (true, None, _) => r.findings.push(Finding {
             id: "compositor-grant-status".into(),
             severity: Severity::Advice,
-            title: "The desktop is set to come first on the GPU".into(),
-            detail: "This account has the permission to set priorities for its next logins. Whether this display's window server holds it now couldn't be told: it wasn't found among this session's programs.".into(),
+            title: en!("The desktop is set to come first on the GPU").into(),
+            detail: en!("This account has the permission to set priorities for its next logins. Whether this display's window server holds it now couldn't be told: it wasn't found among this session's programs.").into(),
             fix: None,
         }),
         (false, Some(true), first) => {
             r.fine.push(Fine {
-                title: "The window server still holds the permission to set priorities".into(),
-                detail: format!("From an earlier login, until you log out.{}", if first == Some(true) { " Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it)." } else { "" }),
+                title: en!("The window server still holds the permission to set priorities").into(),
+                detail: if first == Some(true) {
+                    en!("From an earlier login, until you log out. Intel's driver gives its drawing the high priority meanwhile (the driver's own answer to it).")
+                } else {
+                    en!("From an earlier login, until you log out.")
+                }.into(),
             });
             r.findings.push(desktop_first_offer(roots.uid, true));
         }
@@ -3645,32 +3960,39 @@ fn kept_core(roots: &Roots, r: &mut Report) {
     if steps.is_empty() {
         if settings.keep_core {
             r.fine.push(Fine {
-                title: format!("Processor {list} is kept for the window server"),
-                detail: "Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.".into(),
+                title: en!("Processor {} is kept for the window server", list),
+                detail: en!("Every key press and every frame go through app_server's loop and input thread, which have it to themselves: neither your programs nor the system's services run there.")
+                    .into(),
             });
         }
         return;
     }
-    r.findings.push(if settings.keep_core {
+    let finding = if settings.keep_core {
+        let detail = r.describe("kept-core", Phrase(en!("Processor {} is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved."), vec![Data(list), Menu(&["Preferences", "Performance", "Scheduler"]), Data((online.len() - kept.len()).to_string())]));
         Finding {
             id: "kept-core".into(),
             severity: Severity::Advice,
-            title: "The system's services can run on the window server's core".into(),
-            detail: format!(
-                "Processor {list} is kept for app_server's loop and input thread (Preferences ▸ Performance ▸ Scheduler), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved.",
-                online.len() - kept.len()
-            ),
-            fix: Some(Fix { label: "Keep Them Off".into(), root: true, steps }),
+            title: en!("The system's services can run on the window server's core").into(),
+            detail,
+            fix: Some(Fix { label: en!("Keep Them Off").into(), root: true, steps }),
         }
     } else {
+        let detail = r.describe(
+            "kept-core",
+            Phrase(
+                en!("No core is kept for the window server now ({}), but systemd still starts the system's services on the other processors. The fix lets them use every one."),
+                vec![Menu(&["Preferences", "Performance", "Scheduler"])],
+            ),
+        );
         Finding {
             id: "kept-core".into(),
             severity: Severity::Advice,
-            title: format!("The system's services are kept off processor {list}"),
-            detail: "No core is kept for the window server now (Preferences ▸ Performance ▸ Scheduler), but systemd still starts the system's services on the other processors. The fix lets them use every one.".into(),
-            fix: Some(Fix { label: "Let Them Back".into(), root: true, steps }),
+            title: en!("The system's services are kept off processor {}", list),
+            detail,
+            fix: Some(Fix { label: en!("Let Them Back").into(), root: true, steps }),
         }
-    });
+    };
+    r.findings.push(finding);
 }
 
 /// A PCI device, as sysfs has it.
@@ -3834,7 +4156,10 @@ fn idle_gpu(roots: &Roots, pcis: &[Pci], boot: Option<(&Pci, olo_boot_gpu::BootM
     let awake: Vec<&Pci> = second.iter().copied().filter(|p| p.power_control.as_deref() == Some("on")).collect();
     let maker = second[0].maker();
     if awake.is_empty() && rule.as_ref().is_some_and(|rule| installed.as_ref() == Some(rule)) {
-        r.fine.push(Fine { title: format!("The {maker} graphics card sleeps when unused"), detail: "Runtime power management is on for it (72-olo-idle-gpu.rules).".into() });
+        r.fine.push(Fine {
+            title: en!("The {} graphics card sleeps when unused", maker),
+            detail: en!("Runtime power management is on for it (72-olo-idle-gpu.rules).").into(),
+        });
         return;
     }
     if awake.is_empty() && rule.is_none() {
@@ -3847,22 +4172,29 @@ fn idle_gpu(roots: &Roots, pcis: &[Pci], boot: Option<(&Pci, olo_boot_gpu::BootM
         steps.push(Step::WriteSysfs { path: PathBuf::from("/").join(control.strip_prefix(&roots.fs).unwrap_or(&control)), value: "auto".into() });
     }
     let current = if awake.iter().any(|p| p.driver.is_none()) {
-        "No driver has it. Runtime power management is off, so the card stays powered."
+        en!("No driver has it. Runtime power management is off, so the card stays powered.")
     } else if awake.is_empty() {
-        "The card can sleep now. Its rule needs updating for the next start."
+        en!("The card can sleep now. Its rule needs updating for the next start.")
     } else {
-        "Runtime power management is off, so the card stays powered."
+        en!("Runtime power management is off, so the card stays powered.")
     };
+    let boot = match primary.maker() {
+        "other" => Phrase(en!("The computer started on the other graphics."), vec![]),
+        name => Phrase(en!("The computer started on the {} graphics."), vec![Data(name.into())]),
+    };
+    let effect = if keeps {
+        en!("The fix lets it sleep now and keeps the setting at startup while the same GPU shows the boot screen.")
+    } else {
+        en!("The fix lets it sleep for this boot.")
+    };
+    let wake = en!("An app or display using the second card wakes it.");
+    let detail = r.describe("gpu:idle", List(Join::Sentences, vec![Phrase(current, vec![]), boot, Phrase(effect, vec![]), Phrase(wake, vec![])]));
     r.findings.push(Finding {
         id: "gpu:idle".into(),
         severity: if awake.is_empty() { Severity::Advice } else { Severity::Problem },
-        title: if awake.is_empty() { format!("The {maker} graphics card's sleep isn't kept at boot") } else { format!("The {maker} graphics card never sleeps") },
-        detail: format!(
-            "{current} The computer started on the {} graphics. {} An app or display using the second card wakes it.",
-            primary.maker(),
-            if keeps { "The fix lets it sleep now and keeps the setting at startup while the same GPU shows the boot screen." } else { "The fix lets it sleep for this boot." },
-        ),
-        fix: Some(Fix { label: "Let It Sleep".into(), root: true, steps }),
+        title: if awake.is_empty() { en!("The {} graphics card's sleep isn't kept at boot", maker) } else { en!("The {} graphics card never sleeps", maker) },
+        detail,
+        fix: Some(Fix { label: en!("Let It Sleep").into(), root: true, steps }),
     });
 }
 
@@ -3903,21 +4235,29 @@ fn gpu_stuck(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     }
     let nvidia = pcis.iter().find(|p| p.display() && p.vendor == 0x10de);
     if let (Some(module), Some(card)) = (stuck, nvidia) {
-        r.findings.push(Finding { id: format!("gpu:stuck:{}", card.address), severity: Severity::Problem, title: STUCK_TITLE.into(), detail: stuck_detail(module), fix: None });
+        r.findings.push(Finding { id: format!("gpu:stuck:{}", card.address), severity: Severity::Problem, title: stuck_title().into(), detail: stuck_detail(module), fix: None });
     }
     for p in pcis.iter().filter(|p| p.display() && read(&p.dir.join("power/runtime_status")).as_deref().map(str::trim) == Some("error")) {
         // (NVIDIA's with its driver stuck is said above, once.)
         if stuck.is_some() && nvidia.is_some_and(|n| n.address == p.address) {
             continue;
         }
-        let why = if p.vendor == 0x10de { " Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel." } else { "" };
-        r.findings.push(Finding {
-            id: format!("gpu:stuck:{}", p.address),
-            severity: Severity::Problem,
-            title: format!("The {} graphics card's power management failed", p.maker()),
-            detail: format!("The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first.{why}"),
-            fix: None,
-        });
+        let id = format!("gpu:stuck:{}", p.address);
+        let mut explanation = vec![Phrase(
+            en!(
+                "The kernel has the card in an error state after a power change it couldn't finish, and its driver may not answer: video it would decode, screen recordings it would encode, a display on its ports. Restarting the computer is what starts it again: save your work first."
+            ),
+            vec![],
+        )];
+        if p.vendor == 0x10de {
+            explanation.push(Phrase(en!("Olo doesn't try to start it again in place: unloading its driver after that can hang in the kernel."), vec![]));
+        }
+        let detail = r.describe(&id, List(Join::Sentences, explanation));
+        let title = match p.maker() {
+            "other" => en!("The other graphics card's power management failed").into(),
+            name => en!("The {} graphics card's power management failed", name),
+        };
+        r.findings.push(Finding { id, severity: Severity::Problem, title, detail, fix: None });
     }
 }
 
@@ -3927,10 +4267,14 @@ const STUCK_FOR: std::time::Duration = if cfg!(test) { std::time::Duration::ZERO
 
 /// What is said of NVIDIA's driver stuck unloading: its title, and its
 /// words with the module's name (the demo's too).
-pub(crate) const STUCK_TITLE: &str = "NVIDIA's graphics driver is stuck";
+pub(crate) fn stuck_title() -> &'static str {
+    en!("NVIDIA's graphics driver is stuck")
+}
+
 pub(crate) fn stuck_detail(module: &str) -> String {
-    format!(
-        "Linux began shutting down NVIDIA's graphics driver and hasn't finished. Until the computer restarts, the graphics card can't be used, one of the processors may stay busy with it, and putting the computer to sleep may fail or hang. Save your work, then restart. (The part that is stuck is called {module}.)"
+    en!(
+        "Linux began shutting down NVIDIA's graphics driver and hasn't finished. Until the computer restarts, the graphics card can't be used, one of the processors may stay busy with it, and putting the computer to sleep may fail or hang. Save your work, then restart. (The part that is stuck is called {}.)",
+        module
     )
 }
 
@@ -3972,7 +4316,10 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
     match says("parameters/fbdev").as_deref() {
         Some("N") => {
             if kept {
-                r.fine.push(Fine { title: "NVIDIA's driver takes no console".into(), detail: "The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).".into() });
+                r.fine.push(Fine {
+                    title: en!("NVIDIA's driver takes no console").into(),
+                    detail: en!("The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).").into(),
+                });
             }
             return;
         }
@@ -3987,15 +4334,15 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
         let written = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
         if started.zip(written).is_none_or(|(started, written)| written >= started) {
             r.fine.push(Fine {
-                title: "NVIDIA's driver takes no console from the next start".into(),
-                detail: "The option is kept (olo-nvidia-console.conf); the driver read its options before it was, and reads them again as the computer starts.".into(),
+                title: en!("NVIDIA's driver takes no console from the next start").into(),
+                detail: en!("The option is kept (olo-nvidia-console.conf); the driver read its options before it was, and reads them again as the computer starts.").into(),
             });
         } else {
             r.findings.push(Finding {
                 id: "gpu:console:kept".into(),
                 severity: Severity::Advice,
-                title: "NVIDIA's console option isn't in force".into(),
-                detail: "The option that turns the console off is kept (olo-nvidia-console.conf) and the computer has started since, yet the running driver still has its console. Another setting says otherwise (the kernel's command line, another file in /etc/modprobe.d), or the driver is loaded from the start-up image, which was made before the option was there.".into(),
+                title: en!("NVIDIA's console option isn't in force").into(),
+                detail: en!("The option that turns the console off is kept (olo-nvidia-console.conf) and the computer has started since, yet the running driver still has its console. Another setting says otherwise (the kernel's command line, another file in /etc/modprobe.d), or the driver is loaded from the start-up image, which was made before the option was there.").into(),
                 fix: None,
             });
         }
@@ -4027,22 +4374,27 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
     }
     let all_without_display = nvidias.iter().all(|p| p.secondary_match.is_some() && p.driver.as_deref() == Some("nvidia") && no_connectors(p).unwrap_or(false));
     let Some(card) = nvidias.first().filter(|_| all_without_display) else { return };
+    let (title, detail, label) = console_kept();
     r.findings.push(Finding {
         id: format!("gpu:console:{}", card.address),
         severity: Severity::Advice,
-        title: CONSOLE_KEPT.0.into(),
-        detail: CONSOLE_KEPT.1.into(),
-        fix: Some(Fix { label: CONSOLE_KEPT.2.into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH), content: NVIDIA_CONSOLE.into(), mode: 0o644 }] }),
+        title: title.into(),
+        detail: detail.into(),
+        fix: Some(Fix { label: label.into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH), content: NVIDIA_CONSOLE.into(), mode: 0o644 }] }),
     });
 }
 
 /// What is said of it: its title, its words and its fix's name (the
 /// demo's too).
-pub(crate) const CONSOLE_KEPT: (&str, &str, &str) = (
-    "NVIDIA's driver keeps a console no one can see",
-    "NVIDIA's driver keeps a text console on its graphics card, though no screen is connected to the card to show it. Handing that console back is one of the steps where the driver can get stuck when it is shut down. This turns the console off on every NVIDIA card; drawing and computing on a card don't need it. It takes effect the next time the computer starts.",
-    "Turn Off the Console",
-);
+pub(crate) fn console_kept() -> (&'static str, &'static str, &'static str) {
+    (
+        en!("NVIDIA's driver keeps a console no one can see"),
+        en!(
+            "NVIDIA's driver keeps a text console on its graphics card, though no screen is connected to the card to show it. Handing that console back is one of the steps where the driver can get stuck when it is shut down. This turns the console off on every NVIDIA card; drawing and computing on a card don't need it. It takes effect the next time the computer starts."
+        ),
+        en!("Turn Off the Console"),
+    )
+}
 
 /// A graphics card no driver has, when one tried (nouveau loaded and
 /// gone): a card newer than the kernel's driver knows.
@@ -4051,37 +4403,58 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
     if nvidia.is_empty() {
         return;
     }
-    // NVIDIA's driver, built for the running kernel (akmod: again for
-    // each new one), from the system's repositories (Fedora's NVIDIA
-    // repository, RPM Fusion's).
-    let found = (roots.packages)(&[NVIDIA_DRIVER]);
-    let package = found.as_ref().and_then(|ps| ps.iter().find(|(n, _)| n == NVIDIA_DRIVER));
+    // NVIDIA's driver, built for the running kernel (akmod on Fedora,
+    // DKMS on Arch: again for each new one), from the system's
+    // repositories (Fedora's NVIDIA repository, RPM Fusion's; Arch's
+    // own), by the name it has there.
+    let arch = crate::distro::of(&roots.fs) == crate::distro::System::Arch;
+    let driver = crate::distro::package(&roots.fs, NVIDIA_DRIVER).unwrap_or_else(|| NVIDIA_DRIVER.to_owned());
+    let found = (roots.packages)(&[driver.as_str()]);
+    let package = found.as_ref().and_then(|ps| ps.iter().find(|(n, _)| *n == driver));
     let secure_boot = read_bytes(&roots.fs.join(SECURE_BOOT_VAR)).is_some_and(|b| b.last() == Some(&1));
     for p in nvidia {
         let tried = roots.fs.join("sys/module/nouveau").exists();
-        let why = if tried { "Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows." } else { "No driver is installed for it." };
-        let drawn = boot.map_or("built-in", Pci::maker);
-        let uses = format!(
-            "Olo and its apps run on the {drawn} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives."
-        );
-        let (detail, fix) = match package {
-            // Installed, not working yet: built at the next start.
-            Some((_, true)) => (format!("{why} NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer)."), None),
-            Some((_, false)) => (
-                format!(
-                    "{why} {uses} The fix installs NVIDIA's driver ({NVIDIA_DRIVER}, from the system's NVIDIA repository), built for this kernel; restart when it's done{}.",
-                    if secure_boot { ", and enrol its signing key when the computer asks (Secure Boot)" } else { "" }
-                ),
-                Some(Fix { label: "Install NVIDIA's Driver".into(), root: true, steps: vec![Step::InstallPackages { names: vec![NVIDIA_DRIVER.into()] }] }),
-            ),
-            None => (
-                format!(
-                    "{why} {uses} NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it."
-                ),
-                None,
-            ),
+        let id = format!("gpu:driver:{}", p.address);
+        let why = if tried {
+            en!("Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.")
+        } else {
+            en!("No driver is installed for it.")
         };
-        r.findings.push(Finding { id: format!("gpu:driver:{}", p.address), severity: Severity::Advice, title: "The NVIDIA graphics card has no working driver".into(), detail, fix });
+        let mut parts = vec![Phrase(why, vec![])];
+        if !matches!(package, Some((_, true))) {
+            parts.push(match boot.map(Pci::maker) {
+                None => Phrase(en!("Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives."), vec![]),
+                Some("other") => Phrase(en!("Olo and its apps run on the other graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives."), vec![]),
+                Some(name) => Phrase(en!("Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives."), vec![Data(name.into())]),
+            });
+        }
+        let fix = match package {
+            Some((_, true)) => {
+                parts.push(Phrase(en!("NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer)."), vec![]));
+                None
+            }
+            Some((_, false)) => {
+                let install = match (arch, secure_boot) {
+                    (true, true) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
+                    (true, false) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done."),
+                    (false, true) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
+                    (false, false) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done."),
+                };
+                parts.push(Phrase(install, vec![Data(driver.clone())]));
+                Some(Fix { label: en!("Install NVIDIA's Driver").into(), root: true, steps: vec![Step::InstallPackages { names: crate::distro::packages(&roots.fs, &[NVIDIA_DRIVER]) }] })
+            }
+            None => {
+                let manual = if arch {
+                    en!("NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.")
+                } else {
+                    en!("NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.")
+                };
+                parts.push(Phrase(manual, vec![]));
+                None
+            }
+        };
+        let detail = r.describe(&id, List(Join::Sentences, parts));
+        r.findings.push(Finding { id, severity: Severity::Advice, title: en!("The NVIDIA graphics card has no working driver").into(), detail, fix });
     }
 }
 
@@ -4191,7 +4564,7 @@ fn service_steps(roots: &Roots, piece: &PieceService, can_build: bool, in_kernel
     let fs = &roots.fs;
     let mut steps = Vec::new();
     if !can_build {
-        steps.push(Step::InstallPackages { names: KERNEL_BUILD_PACKAGES.iter().map(|n| (*n).to_owned()).collect() });
+        steps.push(Step::InstallPackages { names: crate::distro::packages(&roots.fs, KERNEL_BUILD_PACKAGES) });
     }
     let (from, program, unit) = (roots.bin.join(piece.program), PathBuf::from("/").join(piece.program_path), PathBuf::from("/").join(piece.unit_path));
     let mut changed = false;
@@ -4244,7 +4617,7 @@ fn graphics_swap(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let fs = &roots.fs;
     let areas = read(&fs.join(SWAPS_PATH)).map(|t| crate::fix::swap_areas(&t)).unwrap_or_default();
     if areas.is_empty() {
-        r.fine.push(Fine { title: "Windows' graphics memory stays in memory".into(), detail: "Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.".into() });
+        r.fine.push(Fine { title: en!("Windows' graphics memory stays in memory").into(), detail: en!("Swap is off, so Intel's graphics driver (xe) has nowhere to move windows' buffers out to.").into() });
         return;
     }
     // (Without the service's program beside ours, an Olo from before it
@@ -4255,68 +4628,67 @@ fn graphics_swap(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let kept = fs.join(GPU_MEMORY_UNIT_PATH).is_file() && (roots.units)(GPU_MEMORY_SERVICE).is_ok_and(|s| s.enabled);
     if patched && steps.is_empty() && (ours || kept) {
         r.fine.push(Fine {
-            title: "Windows' graphics memory stays in memory".into(),
-            detail: "Olo's kernel patch (olo_gpu_memory) is in: Intel's graphics driver (xe) is told there's no swap for windows' buffers, and the computer keeps its swap for everything else.".into(),
+            title: en!("Windows' graphics memory stays in memory").into(),
+            detail: en!("Olo's kernel patch (olo_gpu_memory) is in: Intel's graphics driver (xe) is told there's no swap for windows' buffers, and the computer keeps its swap for everything else.").into(),
         });
         return;
     }
     if patched {
+        let service = en!("Olo's kernel patch (olo_gpu_memory) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.");
+        let next = if ours { en!("The fix puts it in place.") } else { en!("This Olo has no olo-gpu-memory beside it to install it from.") };
+        let detail = r.describe("graphics-swap:service", List(Join::Sentences, vec![Phrase(service, vec![]), Phrase(next, vec![])]));
         r.findings.push(Finding {
             id: "graphics-swap:service".into(),
             severity: Severity::Advice,
-            title: "Windows' graphics memory is kept out of swap only until the next start".into(),
-            detail: format!(
-                "Olo's kernel patch (olo_gpu_memory) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's. {}",
-                if ours { "The fix puts it in place." } else { "This Olo has no olo-gpu-memory beside it to install it from." }
-            ),
-            fix: ours.then(|| Fix { label: "Keep It at Every Start".into(), root: true, steps }),
+            title: en!("Windows' graphics memory is kept out of swap only until the next start").into(),
+            detail,
+            fix: ours.then(|| Fix { label: en!("Keep It at Every Start").into(), root: true, steps }),
         });
         return;
     }
     let total: u64 = areas.iter().map(|(_, size)| size).sum();
     let size = olo_system::dnf::size_words(total).replace(' ', "\u{a0}");
-    let what = match (areas.iter().any(|(n, _)| n.starts_with("/dev/zram")), areas.iter().any(|(n, _)| !n.starts_with("/dev/zram"))) {
-        (true, false) => "in compressed memory",
-        (false, _) => "on disk",
-        (true, true) => "in compressed memory and on disk",
+    let trouble = match (areas.iter().any(|(n, _)| n.starts_with("/dev/zram")), areas.iter().any(|(n, _)| !n.starts_with("/dev/zram"))) {
+        (true, false) => en!("Swap is on ({} in compressed memory), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it."),
+        (false, _) => en!("Swap is on ({} on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it."),
+        (true, true) => en!("Swap is on ({} in compressed memory and on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it."),
     };
-    let trouble = format!(
-        "Swap is on ({size} {what}), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it. A window's next frame then waits in the kernel while its buffers come back, and everything on screen waits with it: windows stop drawing and keys arrive late (a letter typed twice), for up to seconds."
-    );
-    let swap_off = "Without swap, a computer that runs out of memory has its largest program stopped rather than slowing down.";
+    let delay = en!("A window's next frame then waits in the kernel while its buffers come back, and everything on screen waits with it: windows stop drawing and keys arrive late (a letter typed twice), for up to seconds.");
+    let mut parts = vec![Phrase(trouble, vec![Data(size)]), Phrase(delay, vec![])];
+    let swap_off = en!("Without swap, a computer that runs out of memory has its largest program stopped rather than slowing down.");
     let secure_boot = read_bytes(&fs.join(SECURE_BOOT_VAR)).is_some_and(|b| b.last() == Some(&1));
     // How the service's last try went, where it has tried.
     let said = read(&fs.join("run/olo-gpu-memory/status")).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
     let failed = said.as_deref().and_then(|s| s.strip_prefix("failed: "));
-    let (detail, label, steps) = if !ours || secure_boot || !fs.join(LIVE_PATCHES).is_dir() {
-        let why = if secure_boot {
-            "Olo's kernel patch would keep them in memory and leave swap on, but with Secure Boot this kernel loads only signed modules. "
+    let (label, steps) = if !ours || secure_boot || !fs.join(LIVE_PATCHES).is_dir() {
+        if secure_boot {
+            parts.push(Phrase(en!("Olo's kernel patch would keep them in memory and leave swap on, but with Secure Boot this kernel loads only signed modules."), vec![]));
         } else if ours {
-            "Olo's kernel patch would keep them in memory and leave swap on, but this kernel can't be patched while it runs. "
-        } else {
-            ""
-        };
-        (format!("{trouble} {why}The fix turns swap off, now and at every start; the driver then keeps every buffer in memory. {swap_off}"), "Turn Swap Off", swap_off_steps(roots, &areas))
+            parts.push(Phrase(en!("Olo's kernel patch would keep them in memory and leave swap on, but this kernel can't be patched while it runs."), vec![]));
+        }
+        parts.push(Phrase(en!("The fix turns swap off, now and at every start; the driver then keeps every buffer in memory."), vec![]));
+        parts.push(Phrase(swap_off, vec![]));
+        (en!("Turn Swap Off"), swap_off_steps(roots, &areas))
     } else if let Some(why) = failed.filter(|why| !why.contains("headers aren't installed") && !why.contains("make couldn't be run")) {
-        (
-            format!("{trouble} Olo's kernel patch, which keeps them in memory and leaves swap on, couldn't be put in: {why}. The fix turns swap off instead, now and at every start. {swap_off}"),
-            "Turn Swap Off",
-            swap_off_steps(roots, &areas),
-        )
+        parts.push(Phrase(en!("Olo's kernel patch, which keeps them in memory and leaves swap on, couldn't be put in: {}."), vec![Data(why.into())]));
+        parts.push(Phrase(en!("The fix turns swap off instead, now and at every start."), vec![]));
+        parts.push(Phrase(swap_off, vec![]));
+        (en!("Turn Swap Off"), swap_off_steps(roots, &areas))
     } else {
-        (
-            format!(
-                "{trouble} The fix puts Olo's kernel patch in (olo_gpu_memory: one function of the running kernel replaced, no restart): the driver is told there's no swap for its buffers, and the computer keeps its swap for everything else. A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start{}.",
-                if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) { "; what building it needs (the kernel's headers, the compiler, make) is installed first" } else { "" }
-            ),
-            "Keep Graphics Memory in Memory",
-            steps,
-        )
+        parts.push(Phrase(en!("The fix puts Olo's kernel patch in (olo_gpu_memory: one function of the running kernel replaced, no restart): the driver is told there's no swap for its buffers, and the computer keeps its swap for everything else."), vec![]));
+        let service = if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) {
+            en!("A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start; what building it needs (the kernel's headers, the compiler, make) is installed first.")
+        } else {
+            en!("A service builds the patch for each new kernel at its first start (a few seconds) and loads it at every start.")
+        };
+        parts.push(Phrase(service, vec![]));
+        (en!("Keep Graphics Memory in Memory"), steps)
     };
+    let detail = r.describe("graphics-swap", List(Join::Sentences, parts));
     r.findings.push(Finding {
         id: "graphics-swap".into(),
         severity: Severity::Problem,
-        title: "Windows' graphics memory is moved out to swap".into(),
+        title: en!("Windows' graphics memory is moved out to swap").into(),
         detail,
         fix: Some(Fix { label: label.into(), root: true, steps }),
     });
@@ -4385,73 +4757,64 @@ fn graphics_pages_where(roots: &Roots, pcis: &[Pci], r: &mut Report, offered: bo
     let steps = if ours { graphics_pages_steps(roots) } else { Vec::new() };
     let kept = fs.join(GPU_PAGES_UNIT_PATH).is_file() && (roots.units)(GPU_PAGES_SERVICE).is_ok_and(|s| s.enabled);
     if now.in_force && (kept || !offered) && (steps.is_empty() || !offered) {
-        r.fine.push(Fine {
-            title: "No program waits for large pieces of graphics memory".into(),
-            detail: format!(
-                "Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one{}{}.",
-                match now.changed {
-                    // (Its count is of large pieces asked for with no waiting
-                    // allowed: not of waits there would have been.)
-                    Some(n) if n > 0 => format!(" ({} large pieces asked for since it loaded, none waited for)", thousands(n)),
-                    _ => String::new(),
-                },
-                if kept { "" } else { "; it was put in by hand, and is out again at the next start" }
-            ),
-        });
+        let title = en!("No program waits for large pieces of graphics memory");
+        // Count requests for large pieces, not waits that might have happened.
+        let text = match (kept, now.changed.filter(|&n| n > 0)) {
+            (true, None) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one."), vec![]),
+            (false, None) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one; it was put in by hand, and is out again at the next start."), vec![]),
+            (true, Some(n)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for)."), vec![Data(thousands(n))]),
+            (false, Some(n)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start."), vec![Data(thousands(n))]),
+        };
+        let detail = r.describe(title, text);
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
     if now.in_force {
+        let service = en!("Olo's kernel module (olo_gpu_pages) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's.");
+        let next = if ours { en!("The fix puts it in place.") } else { en!("This Olo has no olo-gpu-pages beside it to install it from.") };
+        let detail = r.describe("graphics-pages:service", List(Join::Sentences, vec![Phrase(service, vec![]), Phrase(next, vec![])]));
         r.findings.push(Finding {
             id: "graphics-pages:service".into(),
             severity: Severity::Advice,
-            title: "Programs are kept from waiting for large pieces of graphics memory only until the next start".into(),
-            detail: format!(
-                "Olo's kernel module (olo_gpu_pages) is in the running kernel, but the service that builds it for each kernel and loads it at every start isn't installed, or isn't this build's. {}",
-                if ours { "The fix puts it in place." } else { "This Olo has no olo-gpu-pages beside it to install it from." }
-            ),
-            fix: ours.then(|| Fix { label: "Keep It at Every Start".into(), root: true, steps }),
+            title: en!("Programs are kept from waiting for large pieces of graphics memory only until the next start").into(),
+            detail,
+            fix: ours.then(|| Fix { label: en!("Keep It at Every Start").into(), root: true, steps }),
         });
         return;
     }
-    let trouble = LARGE_PIECES_TROUBLE;
     let secure_boot = read_bytes(&fs.join(SECURE_BOOT_VAR)).is_some_and(|b| b.last() == Some(&1));
-    let (detail, fix) = if !now.checked {
+    let reason = if !now.checked {
         // (Not on the list: a new kernel, until an Olo that has checked
         // its module on it. Said only where the module was chosen: where
         // it never was, there is nothing to tell.)
         if !kept {
             return;
         }
-        (
-            format!(
-                "{trouble}\n\nOlo's kernel module, which has the driver take a large piece that is free and smaller ones when none is, is loaded only into a kernel it was checked on, and this one ({}) isn't yet: an update of Olo brings the check, and the module is in again from the start after.",
-                read(&fs.join("proc/sys/kernel/osrelease")).unwrap_or_default()
-            ),
-            None,
+        Phrase(
+            en!("Olo's kernel module, which has the driver take a large piece that is free and smaller ones when none is, is loaded only into a kernel it was checked on, and this one ({}) isn't yet: an update of Olo brings the check, and the module is in again from the start after."),
+            vec![Data(read(&fs.join("proc/sys/kernel/osrelease")).unwrap_or_default())],
         )
     } else if secure_boot {
-        (
-            format!(
-                "{trouble}\n\nOlo's kernel module would have the driver take a large piece that is free and smaller ones when none is, but with Secure Boot this kernel loads only signed modules."
-            ),
-            None,
-        )
+        Phrase(en!("Olo's kernel module would have the driver take a large piece that is free and smaller ones when none is, but with Secure Boot this kernel loads only signed modules."), vec![])
     } else if let Some(why) = now.kept_out() {
-        return r.findings.push(large_pieces_kept_out(why));
+        return large_pieces_kept_out(r, why);
     } else if !offered {
-        // (Installed, not in, nothing wrong said: its service hasn't run
-        // yet, or was stopped. Not ours to offer yet.)
+        // The service hasn't run yet or was stopped. There is no offer yet.
         return;
     } else if !ours {
-        (format!("{trouble}\n\nThis Olo has no olo-gpu-pages beside it to install Olo's kernel module from."), None)
+        Phrase(en!("This Olo has no olo-gpu-pages beside it to install Olo's kernel module from."), vec![])
     } else {
-        return r.findings.push(large_pieces_offer(steps));
+        return large_pieces_offer(r, steps);
     };
-    r.findings.push(Finding { id: "graphics-pages".into(), severity: Severity::Advice, title: LARGE_PIECES_TITLE.into(), detail, fix });
+    large_pieces(r, reason, None);
 }
 
-const LARGE_PIECES_TITLE: &str = "Drawing waits for large pieces of graphics memory";
-const LARGE_PIECES_TROUBLE: &str = "With memory in small pieces (a build running, a computer on for days), a window can stop drawing for up to half a second, with memory to spare. Intel's graphics driver (xe) wants each buffer's memory in 2\u{a0}MB pieces, and where none is free the kernel puts one together on the thread that asked.";
+fn large_pieces(r: &mut Report, explanation: Detail, fix: Option<Fix>) {
+    let title = en!("Drawing waits for large pieces of graphics memory");
+    let trouble = en!("With memory in small pieces (a build running, a computer on for days), a window can stop drawing for up to half a second, with memory to spare. Intel's graphics driver (xe) wants each buffer's memory in 2\u{a0}MB pieces, and where none is free the kernel puts one together on the thread that asked.");
+    let detail = r.describe("graphics-pages", List(Join::Paragraphs, vec![Phrase(trouble, vec![]), explanation]));
+    r.findings.push(Finding { id: "graphics-pages".into(), severity: Severity::Advice, title: title.into(), detail, fix });
+}
 
 /// The module chosen and out of this kernel all the same (its card, as
 /// `OLO_DOCTOR_DEMO=pieces-out` shows it too): a kernel whose pool
@@ -4459,23 +4822,23 @@ const LARGE_PIECES_TROUBLE: &str = "With memory in small pieces (a build running
 /// didn't arrive; it checks what reaches the kernel's memory allocator
 /// as it loads, and stays out. `why`: its service's words, the
 /// module's own among them. Nothing to press: there is no other way.
-pub(crate) fn large_pieces_kept_out(why: &str) -> Finding {
-    // (Why in a line of its own, plain words first: the module's own are
-    // for whoever looks into it. Both looks.)
-    let detail = format!(
-        "{LARGE_PIECES_TROUBLE}\n\nOlo's kernel module, which has the driver take smaller pieces meanwhile, checks the kernel as it loads, and it stayed out of this one.\n\nIn its words: {why}."
-    );
-    Finding { id: "graphics-pages".into(), severity: Severity::Advice, title: LARGE_PIECES_TITLE.into(), detail, fix: None }
+pub(crate) fn large_pieces_kept_out(r: &mut Report, why: &str) {
+    let reason = en!("Olo's kernel module, which has the driver take smaller pieces meanwhile, checks the kernel as it loads, and it stayed out of this one.");
+    let diagnostic = Phrase(en!("In its words: {}."), vec![Data(why.into())]);
+    large_pieces(r, List(Join::Paragraphs, vec![Phrase(reason, vec![]), diagnostic]), None);
 }
 
-/// The offer of Olo's module (its card, as the demo report shows it
-/// too): the trouble, and in a paragraph of its own what the fix does.
-pub(crate) fn large_pieces_offer(steps: Vec<Step>) -> Finding {
-    let detail = format!(
-        "{LARGE_PIECES_TROUBLE}\n\nThe fix loads Olo's kernel module, olo_gpu_pages, with no restart: the driver takes smaller pieces while the kernel gathers large ones. The module stays out of a kernel it hasn't been checked on{}. To turn it off: Preferences ▸ Performance ▸ Kernel.",
-        if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) { "; what building it needs (the kernel's headers, the compiler, make) is installed first" } else { "" }
-    );
-    Finding { id: "graphics-pages".into(), severity: Severity::Advice, title: LARGE_PIECES_TITLE.into(), detail, fix: Some(Fix { label: "Never Wait for Large Pieces".into(), root: true, steps }) }
+/// The demo uses the same offer with an empty list of steps.
+pub(crate) fn large_pieces_offer(r: &mut Report, steps: Vec<Step>) {
+    let fix = en!("The fix loads Olo's kernel module, olo_gpu_pages, with no restart: the driver takes smaller pieces while the kernel gathers large ones.");
+    let checked = if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) {
+        en!("The module stays out of a kernel it hasn't been checked on; what building it needs (the kernel's headers, the compiler, make) is installed first.")
+    } else {
+        en!("The module stays out of a kernel it hasn't been checked on.")
+    };
+    let undo = Phrase(en!("To turn it off: {}."), vec![Menu(&["Preferences", "Performance", "Kernel"])]);
+    let explanation = List(Join::Sentences, vec![Phrase(fix, vec![]), Phrase(checked, vec![]), undo]);
+    large_pieces(r, explanation, Some(Fix { label: en!("Never Wait for Large Pieces").into(), root: true, steps }));
 }
 
 /// BBRv3 for TCP (kernel/bbr3, `tcp_bbr3`: the congestion control
@@ -4495,6 +4858,14 @@ const TCP_CONGESTION_PATH: &str = "proc/sys/net/ipv4/tcp_congestion_control";
 
 /// New connections use BBRv3: Olo's module's, loaded; or the kernel's
 /// own "bbr" where that is BBRv3.
+/// Whether the running kernel comes with BBRv3 as a module of its own
+/// (`tcp_bbr3`, as CachyOS's kernels do). olo-bbr3 then chooses it and
+/// builds nothing.
+fn kernels_bbr3_module(fs: &Path) -> bool {
+    let release = read(&fs.join("proc/sys/kernel/osrelease")).map(|r| r.trim().to_owned()).unwrap_or_default();
+    !release.is_empty() && olo_kmod::Places { root: fs.to_path_buf() }.ships(&release, "kernel/net/ipv4", "tcp_bbr3")
+}
+
 fn bbr3_in_use(roots: &Roots) -> bool {
     let now = read(&roots.fs.join(TCP_CONGESTION_PATH));
     match now.as_deref() {
@@ -4511,7 +4882,7 @@ fn bbr3_in_use(roots: &Roots) -> bool {
 /// where it's missing; nothing to build where the kernel's own "bbr" is
 /// BBRv3, which the service then chooses).
 pub(crate) fn bbr3_steps(roots: &Roots) -> Vec<Step> {
-    let can_build = roots.kernels_bbr.is_some_and(|v| v >= 3) || can_build_modules(&roots.fs);
+    let can_build = roots.kernels_bbr.is_some_and(|v| v >= 3) || kernels_bbr3_module(&roots.fs) || can_build_modules(&roots.fs);
     service_steps(roots, &BBR3, can_build, bbr3_in_use(roots))
 }
 
@@ -4539,7 +4910,7 @@ pub(crate) fn ec_guard_steps(roots: &Roots) -> Vec<Step> {
     let release = read(&fs.join("proc/sys/kernel/osrelease")).map(|r| r.trim().to_owned()).unwrap_or_default();
     let can_build = fs.join("lib/modules").join(&release).join("build/Makefile").is_file() && fs.join("usr/bin/make").is_file() && fs.join("usr/bin/gcc").is_file();
     if !can_build {
-        steps.push(Step::InstallPackages { names: KERNEL_BUILD_PACKAGES.iter().map(|n| (*n).to_owned()).collect() });
+        steps.push(Step::InstallPackages { names: crate::distro::packages(&roots.fs, KERNEL_BUILD_PACKAGES) });
     }
     let (from, program, unit) = (roots.bin.join(EC_STORM_PROGRAM), PathBuf::from("/").join(EC_STORM_PROGRAM_PATH), PathBuf::from("/").join(EC_STORM_UNIT_PATH));
     let mut changed = false;
@@ -4647,6 +5018,7 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
     let fs = &roots.fs;
     let Some(now) = read(&fs.join(TCP_CONGESTION_PATH)).filter(|n| !n.is_empty()) else { return };
     let kernels = roots.kernels_bbr.is_some_and(|v| v >= 3);
+    let kernels_module = kernels_bbr3_module(fs);
     // (Without the service's program beside ours, an Olo from before it
     // or a build tree's, there's nothing to install it from.)
     let ours = roots.bin.join(BBR3_PROGRAM).is_file();
@@ -4658,6 +5030,8 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
             title: "TCP sends with BBRv3".into(),
             detail: if now == "bbr" {
                 "New connections use this kernel's own bbr, which is BBRv3.".into()
+            } else if kernels_module {
+                "New connections use bbr3, the BBRv3 module that comes with this kernel.".into()
             } else {
                 // (Built for whatever kernel an update brings: said where
                 // that kernel's series is one it hasn't been checked on.)
@@ -4688,7 +5062,7 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
         return;
     }
     let secure_boot = read_bytes(&fs.join(SECURE_BOOT_VAR)).is_some_and(|b| b.last() == Some(&1));
-    if !ours || (secure_boot && !kernels) {
+    if !ours || (secure_boot && !kernels && !kernels_module) {
         return;
     }
     let does = match now.as_str() {
@@ -4700,6 +5074,8 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
     let failed = read(&fs.join(BBR3_SAID)).and_then(|s| s.strip_prefix("failed: ").map(str::to_owned));
     let how = if kernels {
         "This kernel has it as its own bbr; the fix has new connections use it, now and at every start.".to_owned()
+    } else if kernels_module {
+        "This kernel comes with it as a module of its own (tcp_bbr3); the fix has new connections use it, now and at every start.".to_owned()
     } else {
         format!(
             "Linux doesn't have it, so the fix puts in Olo's module (tcp_bbr3: Google's BBRv3, made for the kernel as it comes) and a service that builds it for each new kernel at its first start (a few seconds), loads it at every start and has new connections use it{}.{}",
@@ -4910,6 +5286,9 @@ fn scheduled_by_another(fs: &Path) -> bool {
 /// (libva looks there before its own folder).
 const INTEL_MEDIA: &str = "intel-media-driver";
 const FULL_VIDEO_DRIVERS: &[&str] = &["usr/lib64/dri-nonfree/iHD_drv_video.so", "usr/lib64/dri-freeworld/iHD_drv_video.so"];
+/// Where Arch's package puts it (the full driver: Arch's is built with
+/// every codec).
+const ARCH_VIDEO_DRIVER: &str = "usr/lib/dri/iHD_drv_video.so";
 
 /// The system's name and version (`/etc/os-release`'s ID, and ID_LIKE's
 /// names, and VERSION_ID).
@@ -4931,19 +5310,38 @@ fn intel_video(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     if !pcis.iter().any(|p| p.display() && p.vendor == 0x8086) {
         return;
     }
+    // On Arch, Intel's driver is the full one (every codec) in Arch's own
+    // repositories, and nothing else decodes on the Intel GPU: missing,
+    // it's installed from there.
+    if crate::distro::of(&roots.fs) == crate::distro::System::Arch {
+        if roots.fs.join(ARCH_VIDEO_DRIVER).exists() {
+            r.fine.push(Fine { title: en!("Intel graphics decodes every video").into(), detail: en!("Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.").into() });
+            return;
+        }
+        r.findings.push(Finding {
+            id: "video:intel".into(),
+            severity: Severity::Advice,
+            title: en!("Intel graphics can't decode videos").into(),
+            detail: en!(
+                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.",
+                INTEL_MEDIA,
+            ),
+            fix: Some(Fix { label: en!("Install the Video Driver").into(), root: true, steps: vec![Step::InstallPackages { names: vec![INTEL_MEDIA.into()] }] }),
+        });
+        return;
+    }
     let (ids, version) = os_release(&roots.fs);
     if !ids.iter().any(|i| i == "fedora") {
         return;
     }
     if FULL_VIDEO_DRIVERS.iter().any(|p| roots.fs.join(p).exists()) {
-        r.fine.push(Fine { title: "Intel graphics decodes every video".into(), detail: "RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.".into() });
+        r.fine.push(Fine { title: en!("Intel graphics decodes every video").into(), detail: en!("RPM Fusion's full driver for it is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.").into() });
         return;
     }
-    let what = "Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core.";
     let atomic = roots.fs.join("run/ostree-booted").exists();
     let found = (roots.packages)(&[INTEL_MEDIA, "rpmfusion-free-release", "rpmfusion-nonfree-release"]);
-    let (detail, fix) = match (&found, version, atomic) {
-        (_, _, true) | (None, _, _) | (_, None, _) => (format!("{what} Add RPM Fusion's free and nonfree repositories and install {INTEL_MEDIA}, as rpmfusion.org says."), None),
+    let install = match (&found, version, atomic) {
+        (_, _, true) | (None, _, _) | (_, None, _) => None,
         (Some(packages), Some(version), false) => {
             let mut steps = Vec::new();
             let there = packages.iter().any(|(n, _)| n == INTEL_MEDIA);
@@ -4962,16 +5360,28 @@ fn intel_video(roots: &Roots, pcis: &[Pci], r: &mut Report) {
                 }
             }
             steps.push(Step::InstallPackages { names: vec![INTEL_MEDIA.into()] });
-            let how = if there {
-                format!("The fix installs it ({INTEL_MEDIA}, from RPM Fusion)")
-            } else {
-                format!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({INTEL_MEDIA})")
-            };
-            (format!("{what} {how}; videos opened afterwards use it."), Some(Fix { label: "Install the Full Video Driver".into(), root: true, steps }))
+            Some((there, steps))
         }
     };
-    r.findings.push(Finding { id: "video:intel".into(), severity: Severity::Advice, title: "Intel graphics can't decode H.264 and HEVC".into(), detail, fix });
+    fedora_video(r, install);
 }
+
+/// The demo uses the same offer with an empty list of steps. The flag
+/// says whether a configured repository already offers the driver.
+pub(crate) fn fedora_video(r: &mut Report, install: Option<(bool, Vec<Step>)>) {
+    let what = en!(
+        "Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their patents), so those videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. RPM Fusion's full driver decodes them on the Intel GPU, with a quarter of a core."
+    );
+    let how = match install {
+        None => en!("Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says."),
+        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterwards use it."),
+        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it."),
+    };
+    let detail = r.describe("video:intel", List(Join::Sentences, vec![Phrase(what, vec![]), Phrase(how, vec![Data(INTEL_MEDIA.into())])]));
+    let fix = install.map(|(_, steps)| Fix { label: en!("Install the Full Video Driver").into(), root: true, steps });
+    r.findings.push(Finding { id: "video:intel".into(), severity: Severity::Advice, title: en!("Intel graphics can't decode H.264 and HEVC").into(), detail, fix });
+}
+
 /// The firmware's Secure Boot variable (its last byte 1: on).
 const SECURE_BOOT_VAR: &str = "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
 
@@ -5131,16 +5541,17 @@ fn power_now(roots: &Roots, r: &mut Report) {
     let unit = roots.fs.join(olo_protocol::power_button::HELPER_UNIT_PATH.trim_start_matches('/'));
     let installed = std::fs::read_to_string(&unit).ok();
     if installed.as_deref() == Some(POWER_NOW_UNIT) {
-        r.fine.push(Fine { title: "The power button can restart and shut down at once".into(), detail: "Olo's helper is installed (olo-power-now@.service).".into() });
+        r.fine.push(Fine { title: en!("The power button can restart and shut down at once").into(), detail: en!("Olo's helper is installed (olo-power-now@.service).").into() });
         return;
     }
+    let detail = r.describe("power-now",Phrase(en!("Held, the power button can restart or shut the computer down immediately ({}: by default, held ten seconds): every program ended and the disks written out, without waiting for the orderly stop. That takes a small system helper, which only the administrator can install; without it, Immediately does what Restart and Shut Down do. The fix installs olo-power-now@.service and a polkit rule that lets the person at the computer start it, nothing else."),vec![Menu(&["Preferences","Keyboard"])]));
     r.findings.push(Finding {
         id: "power-now".into(),
         severity: Severity::Advice,
-        title: if installed.is_some() { "Olo's power button helper is out of date".into() } else { "The power button can't restart or shut down at once".into() },
-        detail: "Held, the power button can restart or shut the computer down immediately (Preferences ▸ Keyboard: by default, held ten seconds): every program ended and the disks written out, without waiting for the orderly stop. That takes a small system helper, which only the administrator can install; without it, Immediately does what Restart and Shut Down do. The fix installs olo-power-now@.service and a polkit rule that lets the person at the computer start it, nothing else.".into(),
+        title: if installed.is_some() { en!("Olo's power button helper is out of date").into() } else { en!("The power button can't restart or shut down at once").into() },
+        detail,
         fix: Some(Fix {
-            label: if installed.is_some() { "Update the Helper".into() } else { "Install the Helper".into() },
+            label: if installed.is_some() { en!("Update the Helper").into() } else { en!("Install the Helper").into() },
             root: true,
             steps: vec![
                 Step::WriteFile { path: PathBuf::from(olo_protocol::power_button::HELPER_UNIT_PATH), content: POWER_NOW_UNIT.into(), mode: 0o644 },
@@ -5153,7 +5564,24 @@ fn power_now(roots: &Roots, r: &mut Report) {
 
 /// What Olo's power mode follower does (`olo-gpu-tune follow`), said in
 /// each finding about it.
-const FOLLOWER_DOES: &str = "Olo applies Battery Saver, Adaptive Performance and Low Latency to the processors, graphics and cooling. It restores the CPU floor and lets an unused discrete GPU sleep.";
+fn follower_detail(r: &mut Report, id: &str, reason: Detail) -> String {
+    let what = Phrase(
+        en!("Olo applies Battery Saver, Adaptive Performance and Low Latency to the processors, graphics and cooling. It restores the CPU floor and lets an unused discrete GPU sleep."),
+        vec![],
+    );
+    r.describe(id, List(Join::Sentences, vec![what, reason]))
+}
+
+pub(crate) fn older_follower(r: &mut Report, id: &str, steps: Vec<Step>) {
+    let detail = follower_detail(r, id, Phrase(en!("The running version predates adaptive power modes. The fix brings it up to date and starts it again."), vec![]));
+    r.findings.push(Finding {
+        id: id.into(),
+        severity: Severity::Advice,
+        title: en!("Olo's power mode follower is out of date").into(),
+        detail,
+        fix: Some(Fix { label: en!("Update It").into(), root: true, steps }),
+    });
+}
 
 /// The power modes as Olo plans them (Preferences ▸ Power ▸ Power
 /// Modes; Ben, 2026-11-13: "olo doctor should make sure those profiles
@@ -5214,7 +5642,7 @@ fn power_modes(roots: &Roots, r: &mut Report) {
             }
         }
         let places = if roots.fs == std::path::Path::new("/") { olo_system::fans::Places::here() } else { olo_system::fans::Places::under(&roots.fs) };
-        if places.fan().is_file() && roots.bin.join(crate::fans::PROGRAM).is_file() {
+        if places.available() && roots.bin.join(crate::fans::PROGRAM).is_file() {
             steps.extend(crate::fans::steps_with(olo_system::fans::Profile::Cool, &roots.bin, &places, &*roots.units));
         }
         for action in [UnitAction::Reload, UnitAction::Enable, UnitAction::Restart] {
@@ -5225,51 +5653,46 @@ fn power_modes(roots: &Roots, r: &mut Report) {
     let again = || vec![Step::Unit { name: g::FOLLOWER_SERVICE.into(), action: UnitAction::Restart }];
     let fix = |label: &str, steps: Vec<Step>| Some(Fix { label: label.into(), root: true, steps });
     if !installed {
-        r.findings.push(Finding {
-            id: "power-modes:missing".into(),
-            severity: Severity::Advice,
-            title: "The power modes aren't set as Olo plans them".into(),
-            detail: format!(
-                "{FOLLOWER_DOES} It isn't installed, so the system power profiles daemon is managing the hardware. The fix installs it: olo-gpu-follow.service, running {} as root.",
-                g::FOLLOWER_PROGRAM
+        let id = "power-modes:missing";
+        let detail = follower_detail(
+            r,
+            id,
+            Phrase(
+                en!("It isn't installed, so the system power profiles daemon is managing the hardware. The fix installs it: olo-gpu-follow.service, running {} as root."),
+                vec![Data(g::FOLLOWER_PROGRAM.into())],
             ),
-            fix: fix("Install It", install()),
-        });
+        );
+        r.findings.push(Finding { id: id.into(), severity: Severity::Advice, title: en!("The power modes aren't set as Olo plans them").into(), detail, fix: fix(en!("Install It"), install()) });
         return;
     }
     if !running {
+        let id = "power-modes:stopped";
+        let reason = if same_program {
+            en!("It's installed but not running, so the mode's settings are the daemon's own. The fix starts it.")
+        } else {
+            en!("It's installed but not running, so the mode's settings are the daemon's own. The fix starts it, from the installed version of Olo.")
+        };
+        let detail = follower_detail(r, id, Phrase(reason, vec![]));
         r.findings.push(Finding {
-            id: "power-modes:stopped".into(),
+            id: id.into(),
             severity: Severity::Problem,
-            title: "Olo's power mode follower isn't running".into(),
-            detail: format!(
-                "{FOLLOWER_DOES} It's installed but not running, so the mode's settings are the daemon's own. The fix starts it{}.",
-                if same_program { "" } else { ", from the installed version of Olo" }
-            ),
-            fix: fix("Start It", if same_program { again() } else { install() }),
+            title: en!("Olo's power mode follower isn't running").into(),
+            detail,
+            fix: fix(en!("Start It"), if same_program { again() } else { install() }),
         });
         return;
     }
     let Some(f) = followed.filter(|_| current) else {
-        r.findings.push(Finding {
-            id: "power-modes:older".into(),
-            severity: Severity::Advice,
-            title: "Olo's power mode follower is out of date".into(),
-            detail: format!("{FOLLOWER_DOES} The running version predates adaptive power modes. The fix brings it up to date and starts it again."),
-            fix: fix("Update It", install()),
-        });
+        older_follower(r, "power-modes:older", install());
         return;
     };
-    let mode = Mode::from_id(&f.mode).map_or(f.mode.clone(), |m| m.label().to_owned());
-    let when = format!("{mode}{}", if f.on_battery { " on battery" } else { "" });
+    let mode = Mode::from_id(&f.mode).map_or(Data(f.mode), |m| Phrase(m.label(), vec![]));
+    let when = if f.on_battery { Phrase(en!("{} on battery"), vec![mode]) } else { mode };
     if !f.failed.is_empty() {
-        r.findings.push(Finding {
-            id: "power-modes:failed".into(),
-            severity: Severity::Advice,
-            title: "Some of the power mode's settings couldn't be set".into(),
-            detail: format!("Setting what {when} plans, Olo's power mode follower was refused: {}. The fix tries again.", f.failed.join("; ")),
-            fix: fix("Try Again", again()),
-        });
+        let id = "power-modes:failed";
+        let errors = List(Join::Descriptions, f.failed.into_iter().map(Data).collect());
+        let detail = r.describe(id, Phrase(en!("Setting what {} plans, Olo's power mode follower was refused: {}. The fix tries again."), vec![when, errors]));
+        r.findings.push(Finding { id: id.into(), severity: Severity::Advice, title: en!("Some of the power mode's settings couldn't be set").into(), detail, fix: fix(en!("Try Again"), again()) });
         return;
     }
     // The processors as they are against as it left them (a moment after
@@ -5278,32 +5701,40 @@ fn power_modes(roots: &Roots, r: &mut Report) {
     let now = Sys { cpu, firmware: roots.fs.join("sys/firmware/acpi") }.caps();
     if settled && let (Some(was), Some(now)) = (&f.cpu_after, &now) {
         let said = |c: &CpuCaps| {
+            let percent = |value: Option<u8>| Data(value.map(|t| format!("{t}%")).unwrap_or_default());
             [
-                ("governor", c.governor.clone()),
-                ("energy preference", c.preference.clone()),
-                ("turbo", if c.turbo { "on" } else { "off" }.to_owned()),
-                ("platform profile", c.platform.clone()),
-                ("minimum performance", c.floor.map(|t| format!("{t}%")).unwrap_or_default()),
-                ("top speed", c.top.map(|t| format!("{t}%")).unwrap_or_default()),
+                (en!("the governor {} (Olo set {})"), Data(c.governor.clone())),
+                (en!("the energy preference {} (Olo set {})"), Data(c.preference.clone())),
+                (en!("the turbo {} (Olo set {})"), Phrase(if c.turbo { en!("on") } else { en!("off") }, vec![])),
+                (en!("the platform profile {} (Olo set {})"), Data(c.platform.clone())),
+                (en!("the minimum performance {} (Olo set {})"), percent(c.floor)),
+                (en!("the top speed {} (Olo set {})"), percent(c.top)),
             ]
         };
-        let changed: Vec<String> = said(now).into_iter().zip(said(was)).filter(|(n, w)| n.1 != w.1).map(|((what, n), (_, w))| format!("the {what} {n} (Olo set {w})")).collect();
+        let changed: Vec<_> = said(now).into_iter().zip(said(was)).filter(|(n, w)| n.1 != w.1).map(|((key, n), (_, w))| Phrase(key, vec![n, w])).collect();
         if !changed.is_empty() {
-            r.findings.push(Finding {
-                id: "power-modes:changed".into(),
-                severity: Severity::Advice,
-                title: "Something changed the processors' settings since Olo set them".into(),
-                detail: format!(
-                    "For {when}, the processors now have {}: another program (a tuning tool, a script) changed them, so they aren't as Preferences ▸ Power plans. The fix sets them again.",
-                    changed.join(", ")
+            let id = "power-modes:changed";
+            let detail = r.describe(
+                id,
+                Phrase(
+                    en!("For {}, the processors now have {}: another program (a tuning tool, a script) changed them, so they aren't as {} plans. The fix sets them again."),
+                    vec![when, List(Join::Names, changed), Menu(&["Preferences", "Power"])],
                 ),
-                fix: fix("Set Them Again", again()),
+            );
+            r.findings.push(Finding {
+                id: id.into(),
+                severity: Severity::Advice,
+                title: en!("Something changed the processors' settings since Olo set them").into(),
+                detail,
+                fix: fix(en!("Set Them Again"), again()),
             });
             return;
         }
     }
-    let preset = CpuPreset::parse(&f.cpu).map_or(f.cpu.clone(), |p| p.name().to_owned());
-    r.fine.push(Fine { title: "The power modes are set as Olo plans them".into(), detail: format!("Now {when}: the processors {preset}, at up to {}% of their top speed (olo-gpu-follow).", f.top) });
+    let preset = CpuPreset::parse(&f.cpu).map_or(Data(f.cpu), |p| Phrase(p.name(), vec![]));
+    let title = en!("The power modes are set as Olo plans them");
+    let detail = r.describe(title, Phrase(en!("Now {}: the processors {}, at up to {}% of their top speed (olo-gpu-follow)."), vec![when, preset, Data(f.top.to_string())]));
+    r.fine.push(Fine { title: title.into(), detail });
 }
 
 fn presence_rule(roots: &Roots, r: &mut Report) {
@@ -5518,7 +5949,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         // The way back: the rule away, and asleep when idle again.
         let mut steps = vec![Step::RemoveFile { path: PathBuf::from("/").join(THUNDERBOLT_USB_RULE_PATH) }];
         steps.extend(power("auto"));
-        r.undo.push(Undo { id: format!("usb2:thunderbolt5:{}:undo", xhci.address), title: title.into(), fix: Fix { label: "Let It Sleep".into(), root: true, steps } });
+        r.undo.push(Undo { id: format!("usb2:thunderbolt5:{}:undo", xhci.address), title: title.into(), fix: Fix { label: en!("Let It Sleep").into(), root: true, steps } });
         return;
     }
     // The rule, for every start from now; and awake now.
@@ -5566,32 +5997,60 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let amps = parts.iter().filter(|p| p.contains("CS35") || p.contains("RT13")).count();
     parts.sort();
     parts.dedup();
-    let chips =
-        if parts.is_empty() { "its sound chips".to_string() } else { format!("its sound chips ({}{})", parts.join(", "), if amps > 1 { format!("; {amps} amplifiers") } else { String::new() }) };
-    // A newer kernel and firmware waiting: they may know it.
-    let waiting: Vec<String> = (roots.updates)().unwrap_or_default().into_iter().filter(|n| DRIVER_PACKAGES.contains(&n.as_str())).collect();
-    let kernel = waiting.iter().any(|n| n.starts_with("kernel"));
-    let (then, fix) = if waiting.is_empty() {
-        ("It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.".to_string(), None)
-    } else {
-        (
-            format!(
-                "A newer {} waiting, which may know it: the fix installs {}{}.",
-                if kernel { "kernel and firmware are" } else { "firmware is" },
-                if waiting.len() > 3 { format!("{} and {} more", waiting[..3].join(", "), waiting.len() - 3) } else { waiting.join(", ") },
-                if kernel { "; restart afterwards to use the new kernel" } else { "" }
-            ),
-            Some(Fix { label: "Install Driver Updates".into(), root: true, steps: vec![Step::UpdatePackages { names: waiting.clone() }] }),
+    let names = List(Join::Names, parts.iter().map(|s| Data((*s).into())).collect());
+    let sound = if parts.is_empty() {
+        Phrase(en!("Linux finds its sound chips but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack."), vec![])
+    } else if amps > 1 {
+        Phrase(
+            en!("Linux finds its sound chips ({}; {}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack."),
+            vec![names, Count(en!("{n} amplifiers"), amps as u64)],
         )
+    } else {
+        Phrase(en!("Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack."), vec![names])
     };
+    // A newer kernel and firmware waiting: they may know it.
+    // (By the names they have here: on Arch, the running kernel's own
+    // package and the firmware's, which Arch splits by maker.)
+    let kernel_package = crate::distro::kernel_package(&roots.fs);
+    let drivers: Vec<String> = DRIVER_PACKAGES.iter().filter_map(|n| crate::distro::package(&roots.fs, n)).collect();
+    let is_driver = |n: &str| drivers.iter().any(|d| d == n) || (kernel_package.is_some() && n.starts_with("linux-firmware"));
+    let waiting: Vec<String> = (roots.updates)().unwrap_or_default().into_iter().filter(|n| is_driver(n)).collect();
+    let kernel = waiting.iter().any(|n| n.starts_with("kernel") || Some(n) == kernel_package.as_ref());
+    let packages = List(Join::Names, waiting.iter().take(3).cloned().map(Data).collect());
+    let packages = if waiting.len() > 3 {
+        List(Join::Sentences, vec![packages, Count(en!("and {n} more"), (waiting.len() - 3) as u64)])
+    } else {
+        packages
+    };
+    let (then, fix) = if waiting.is_empty() {
+        (Phrase(en!("It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes."), vec![]), None)
+    } else if crate::distro::of(&roots.fs) == crate::distro::System::Arch {
+        // Arch updates these packages with the rest of the system.
+        let how = if kernel {
+            en!("A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.")
+        } else {
+            en!("A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.")
+        };
+        (
+            Phrase(how, vec![packages]),
+            Some(Fix { label: en!("Open OS Updates").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }] }),
+        )
+    } else {
+        let how = if kernel {
+            en!("A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.")
+        } else {
+            en!("A newer firmware is waiting, which may know it: the fix installs {}.")
+        };
+        (Phrase(how, vec![packages]), Some(Fix { label: en!("Install Driver Updates").into(), root: true, steps: vec![Step::UpdatePackages { names: waiting }] }))
+    };
+    let meanwhile = Phrase(en!("Sound plays through Bluetooth, USB and HDMI meanwhile."), vec![]);
+    let detail = r.describe("sound:builtin", List(Join::Sentences, vec![sound, meanwhile, then]));
     r.findings.push(Finding {
         id: "sound:builtin".into(),
         // (No sound at all, nor calls: critical.)
         severity: Severity::Critical,
-        title: "The built-in speakers and microphones have no driver".into(),
-        detail: format!(
-            "Linux finds {chips} but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack. Sound plays through Bluetooth, USB and HDMI meanwhile. {then}"
-        ),
+        title: en!("The built-in speakers and microphones have no driver").into(),
+        detail,
         fix,
     });
 }
@@ -5757,16 +6216,26 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
 /// a note in /run/olo-login: said, with what usually causes it.
 fn login_screen_handed_over(roots: &Roots, r: &mut Report) {
     let Ok(note) = std::fs::read_to_string(roots.fs.join("run/olo-login/handed-over")) else { return };
-    r.findings.push(Finding {
-        id: "login:handed-over".into(),
-        severity: Severity::Problem,
-        title: "Olo's login screen couldn't show this time".into(),
-        detail: format!(
-            "{} Olo draws with the GPU: a computer (or virtual machine) without one it can render on, or a graphics driver that failed to load, keeps its login screen from showing. It tries again at the next start; tools/install-login.sh --revert makes GDM the login screen for good.",
-            note.trim()
+    login_handover(r, note.trim());
+}
+
+pub(crate) fn login_handover(r: &mut Report, note: &str) {
+    // Only the note written by olo-login belongs to our catalog.
+    let reason = match note.strip_prefix("Olo's login screen didn't show ").and_then(|s| s.strip_suffix(" times in a row; the login screen was handed to another for this boot.")) {
+        Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+            Phrase(en!("Olo's login screen didn't show {} times in a row; the login screen was handed to another for this boot."), vec![Data(n.into())])
+        }
+        _ => Data(note.into()),
+    };
+    let advice = Phrase(
+        en!(
+            "Olo draws with the GPU: a computer (or virtual machine) without one it can render on, or a graphics driver that failed to load, keeps its login screen from showing. It tries again at the next start; tools/install-login.sh --revert makes GDM the login screen for good."
         ),
-        fix: None,
-    });
+        vec![],
+    );
+    let id = "login:handed-over";
+    let detail = r.describe(id, List(Join::Sentences, vec![reason, advice]));
+    r.findings.push(Finding { id: id.into(), severity: Severity::Problem, title: en!("Olo's login screen couldn't show this time").into(), detail, fix: None });
 }
 
 /// Olo's own login screen (login_screen.rs): offered while another is
@@ -5787,6 +6256,23 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
     let share = roots.bin.parent().map(|p| p.join("share/olo")).unwrap_or_default();
     let dm = ls::display_manager(&roots.fs);
     if dm.as_deref() == Some(ls::SERVICE) {
+        // (With its PAM services gone nobody can log in, so this comes first.)
+        let missing = ls::missing_pam(&roots.fs);
+        if !missing.is_empty() {
+            let files: Vec<String> = missing.iter().map(|n| format!("/etc/pam.d/{n}")).collect();
+            r.findings.push(Finding {
+                id: "login:own-pam".into(),
+                severity: Severity::Problem,
+                title: "Olo's login screen can't log anyone in".into(),
+                detail: format!(
+                    "{} {}, so PAM has no rules for checking the password typed at Olo's login screen, and refuses it. The fix puts back what's missing and changes nothing else.",
+                    files.join(" and "),
+                    if files.len() == 1 { "is missing" } else { "are missing" }
+                ),
+                fix: Some(Fix { label: "Repair the Login Screen".into(), root: true, steps: ls::pam_repair(&roots.fs) }),
+            });
+            return;
+        }
         let old = ls::stale(&roots.fs, &roots.bin);
         if !old.is_empty() {
             // (Without the module, the password typed at login opens no
@@ -5811,10 +6297,14 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
             return;
         }
         let title = "Olo's own login screen greets you";
-        r.fine.push(Fine { title: title.into(), detail: "In GDM's place, running the installed version of Olo.".into() });
         // The way back, to the login screen it took the place of.
-        let units = |u: &str| ["usr/lib/systemd/system", "etc/systemd/system"].iter().any(|d| roots.fs.join(d).join(u).exists());
-        if let Some((other, name)) = [("gdm.service", "GDM"), ("sddm.service", "SDDM")].into_iter().find(|(u, _)| units(u)) {
+        let previous = ls::previous(&roots.fs);
+        let detail = match previous {
+            Some((_, name)) => format!("In {name}'s place, running the installed version of Olo."),
+            None => "Running the installed version of Olo.".to_owned(),
+        };
+        r.fine.push(Fine { title: title.into(), detail });
+        if let Some((other, name)) = previous {
             r.undo.push(Undo {
                 id: "login:own-undo".into(),
                 title: title.into(),
@@ -5825,6 +6315,9 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
                 },
             });
         }
+        return;
+    }
+    if dm.as_deref().is_some_and(|unit| !ls::supported(unit)) {
         return;
     }
     let now = match dm.as_deref() {
@@ -5842,6 +6335,17 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
     });
 }
 
+pub(crate) fn fan_offer(steps: Vec<Step>) -> Finding {
+    Finding {
+        id: "fans:missing".into(),
+        severity: Severity::Advice,
+        title: "The power modes can't set the fans".into(),
+        detail: "Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings."
+            .into(),
+        fix: Some(Fix { label: "Install the Fan Service".into(), root: true, steps }),
+    }
+}
+
 /// The fan profile (fans.rs): Cool, chosen, that isn't what the fans are
 /// doing, and a service an upgrade has left older (Ben, 2026-11-12: "why
 /// does it say the fan service isn't started in activity monitor?": it
@@ -5851,11 +6355,28 @@ fn own_login_screen(roots: &Roots, r: &mut Report) {
 fn fan_profile(roots: &Roots, r: &mut Report) {
     use olo_system::fans::{Amiss, Places, look};
     let places = if roots.fs == Path::new("/") { Places::here() } else { Places::under(&roots.fs) };
+    if !places.available() {
+        return;
+    }
     let Some(state) = look(&places) else { return };
     // (Any of Olo's own curves: Cool, Cooler, Coolest. Only Cool was
     // asked after the profiles became three, and "cool" as kept before
     // reads as Cooler, so the service went unchecked: a test found it,
     // 2026-11-19.)
+    // Not installed: the power modes can't choose the fans' profile, and
+    // Preferences shows no fan menu. It came only with the power modes'
+    // own first install, so an ASUS PX13 whose follower was there before
+    // Olo could set its fans was never offered it (2026-12-12).
+    // (Where the follower isn't installed, "power-modes:missing" offers
+    // it, the fan service with it.)
+    let follower = roots.fs.join(olo_system::gpu_tuning::FOLLOWER_UNIT_PATH.trim_start_matches('/')).is_file();
+    if !state.installed && follower && roots.bin.join(crate::fans::PROGRAM).is_file() {
+        let mut steps = crate::fans::steps_with(olo_system::fans::Profile::Cool, &roots.bin, &places, &*roots.units);
+        // (The follower writes the profile the mode wants, at once.)
+        steps.push(Step::Unit { name: olo_system::gpu_tuning::FOLLOWER_SERVICE.into(), action: UnitAction::Restart });
+        r.findings.push(fan_offer(steps));
+        return;
+    }
     if !state.installed || !state.profile.ours() {
         return;
     }
@@ -5871,7 +6392,8 @@ fn fan_profile(roots: &Roots, r: &mut Report) {
         steps.push(Step::Unit { name: crate::fans::SERVICE.into(), action: UnitAction::Restart });
     }
     let older = steps.iter().any(|s| matches!(s, Step::CopyFile { .. }));
-    let firmware = "Until then the fans are the firmware's own, which wait for the heat and fall behind it: the processor is slowed for it under load.";
+    let recovering = matches!(state.level(), Some((olo_system::fans::STUCK, _)));
+    let firmware = if recovering { "" } else { "Until then the fans are the firmware's own, which wait for the heat and fall behind it: the processor is slowed for it under load." };
     let fix = |label: &str, steps: Vec<Step>| Some(Fix { label: label.into(), root: true, steps });
     match amiss {
         Some(Amiss::NextStart) => r.findings.push(Finding {
@@ -5897,7 +6419,7 @@ fn fan_profile(roots: &Roots, r: &mut Report) {
             id: "fans:stopped".into(),
             severity: Severity::Problem,
             title: format!("The {chosen} fan profile isn't in force"),
-            detail: format!("Olo's fan service (olo-fans) isn't running. The fix starts it{}. {firmware}", if older { ", from the installed version of Olo" } else { "" }),
+            detail: format!("Olo's fan service (olo-fans) isn't running. The fix starts it{}. {firmware}", if older { ", from the installed version of Olo" } else { "" }).trim_end().into(),
             fix: fix("Start the Fan Service", steps),
         }),
         None if !steps.is_empty() => r.findings.push(Finding {
@@ -5907,6 +6429,7 @@ fn fan_profile(roots: &Roots, r: &mut Report) {
             detail: "It runs as the system's, from a copy of its own (/usr/local/libexec/olo/olo-fans) that an upgrade doesn't replace. The fix brings the copy and its settings up to date and starts it again; the fans are the firmware's for the moment that takes.".into(),
             fix: fix("Update the Fan Service", steps),
         }),
+        None if recovering => {}
         None => r.fine.push(Fine { title: "The fans run ahead of the heat".into(), detail: format!("The {chosen} fan profile is in force: Olo's fan service is running, the installed version.") }),
     }
 }
@@ -5953,7 +6476,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = tempfile::Builder::new().prefix(&format!("olo-doctor-{name}-")).tempdir().unwrap();
+            let dir = crate::test_dir::new(&format!("olo-doctor-{name}-"));
             Self { path: dir.path().to_owned(), _dir: dir }
         }
     }
@@ -6260,6 +6783,62 @@ mod tests {
             .collect();
         ended.sort();
         assert_eq!(ended, [2003, 2004, 2005, 2006]);
+        crate::test_language::in_language("de", || {
+            assert!(crate::app::shown(&r, "en").contains("Olo’s development tools"));
+            let one = crate::app::shown(&look(&procs[..5]), "de");
+            assert!(one.contains("Ein Testdesktop läuft noch") && one.contains("„shots“ läuft seit 3 Stunden"), "{one}");
+            let mut report = r;
+            for (pid, name) in [(950, "dconf-service"), (951, "gvfsd"), (952, "gvfsd"), (953, "gvfsd")] {
+                std::fs::create_dir_all(fs.join(format!("proc/{pid}"))).unwrap();
+                std::fs::write(fs.join(format!("proc/{pid}/cmdline")), name).unwrap();
+            }
+            let running = processes(&fs);
+            gnome_services(&roots, &running, &mut report);
+            remappers(&roots, &running, &input_device_names(&fs), &mut report);
+            let two = crate::app::shown(&report, "de");
+            assert!(two.contains("2 Testdesktops laufen noch") && two.contains("„lint-3“ läuft seit 3 Tagen, „shots“ seit 3 Stunden"), "{two}");
+            assert!(two.contains("; gvfs") && two.contains("951, 952"), "{two}");
+            let ja = crate::app::shown(&report, "ja");
+            assert!(ja.contains("「lint-3」は3日間稼働中、「shots」は3時間稼働中") && ja.contains("951、952"), "{ja}");
+            for separator in [", ", "; ", "。 "] {
+                assert!(!ja.contains(separator), "{ja}");
+            }
+        });
+    }
+
+    #[test]
+    fn findings_in_the_window_keep_names_and_the_english_report() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("words");
+            roots.temp.config = fs.clone();
+            roots.temp.runtime = fs.clone();
+            std::fs::create_dir_all(fs.join("olo")).unwrap();
+            std::fs::write(fs.join("olo/diskbackup.json"), r#"{"enabled":true,"target":{"kind":"folder","path":"/mnt/Archive"},"key_in_passwords":true}"#).unwrap();
+            std::fs::write(fs.join("olo-diskbackup.json"), r#"{"pid":902,"doing":"idle","last":{"error":"Sam's disk (EIO)"}}"#).unwrap();
+            let mut report = Report::default();
+            remappers(&roots, &processes(&fs), &input_device_names(&fs), &mut report);
+            diskbackup(&roots, &mut report);
+            let english = serde_json::to_value(&report).unwrap();
+            assert!(english.get("details").is_none());
+            assert_eq!(english["findings"][0]["fix"]["label"], "Stop and Uninstall keyd");
+            assert_eq!(english["findings"][1]["title"], "Nothing backed up yet");
+            let de = crate::app::shown(&report, "de");
+            for text in
+                ["keyd läuft und startet beim Hochfahren", "keyd beenden und deinstallieren", "keyd virtual keyboard", "Noch keine Sicherung", "/mnt/Archive", "alle 60 Minuten", "Sam's disk (EIO)"]
+            {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            let ja = crate::app::shown(&report, "ja");
+            assert!(ja.contains("keydを停止してアンインストール") && ja.contains("60分ごと") && ja.contains("Sam's disk (EIO)"), "{ja}");
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+
+            // A packaged copy has the shorter “Stop keyd” button.
+            roots.units = Box::new(|_| Ok(UnitState::default()));
+            let mut packaged = Report::default();
+            remappers(&roots, &processes(&fs), &[], &mut packaged);
+            let de = crate::app::shown(&packaged, "de");
+            assert!(de.lines().any(|s| s == "keyd beenden"), "{de}");
+        });
     }
 
     /// The session's division: a finding with the drop-in to write where
@@ -6934,6 +7513,18 @@ mod tests {
             ]
         );
         assert!(MEMORY_SYSCTL.lines().any(|l| l == "vm.swappiness = 1"));
+        // A rule of the system's that sets it again as compressed swap
+        // starts (CachyOS's, at every start after the sysctl files): Olo's
+        // rule, read after it, keeps it at 1.
+        w(
+            "usr/lib/udev/rules.d/30-zram.rules",
+            "ACTION==\"change\", KERNEL==\"zram0\", ATTR{initstate}==\"1\", SYSCTL{vm.swappiness}=\"150\", \\\n    RUN+=\"/bin/sh -c 'echo N > /sys/module/zswap/parameters/enabled'\"\n",
+        );
+        w("proc/sys/vm/swappiness", "150\n");
+        let r = look(&roots);
+        let steps = &r.find("swappiness").unwrap().fix.as_ref().unwrap().steps;
+        assert_eq!(steps[1], Step::WriteFile { path: "/etc/udev/rules.d/99-olo-swappiness.rules".into(), content: SWAPPINESS_RULE.into(), mode: 0o644 });
+        assert!(SWAPPINESS_RULE.lines().any(|l| l.starts_with("ACTION==\"change\", KERNEL==\"zram[0-9]*\"") && l.ends_with("SYSCTL{vm.swappiness}=\"1\"")));
         w("proc/sys/vm/swappiness", "1\n");
         let r = look(&roots);
         assert!(r.findings.is_empty() && r.fine[0].detail.starts_with("vm.swappiness is 1: "));
@@ -7102,6 +7693,152 @@ mod tests {
         assert!(scan(&roots).find("power-modes:changed").is_none(), "just written: the follower may be on its way");
     }
 
+    #[test]
+    fn the_window_translates_the_phone_path_but_keeps_the_service_error() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("phone-words");
+            let backend = fs.join(PHONE_BACKEND[0]);
+            std::fs::create_dir_all(backend.parent().unwrap()).unwrap();
+            std::fs::write(backend, "").unwrap();
+            roots.phone = true;
+            roots.temp.runtime = fs.join("run/user/1000");
+            std::fs::create_dir_all(&roots.temp.runtime).unwrap();
+            let state = olo_protocol::phone::PhoneState { pid: 900, trouble: "sam (E42)".into(), ..Default::default() };
+            std::fs::write(roots.temp.runtime.join("olo-phone.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+            let mut r = Report::default();
+            phone(&roots, &mut r);
+            phone_link(&roots, &mut r);
+            let report = serde_json::to_value(&r).unwrap();
+            assert!(r.find("phone-blueferry").unwrap().detail.contains("Preferences ▸ Phone"));
+            for (lang, path, again) in [("de", "Einstellungen\u{a0}▸\u{a0}Telefon", "jede Minute"), ("ja", "環境設定\u{a0}▸\u{a0}電話", "1分ごと")] {
+                let text = crate::app::shown(&r, lang);
+                for part in [path, "sam (E42)", again] {
+                    assert!(text.contains(part), "missing {part} in {text}");
+                }
+            }
+            assert_eq!(serde_json::to_value(&r).unwrap(), report);
+        });
+    }
+
+    #[test]
+    fn the_window_explains_the_scope_and_duration_of_desktop_priority() {
+        crate::test_language::in_language("ja", || {
+            for active in [false, true] {
+                let mut r = Report::default();
+                r.findings.push(desktop_first_offer(1000, active));
+                for (lang, who, scope, previous) in [("ja", "次回のログイン", "すべてのプロセス", "以前のログイン"), ("de", "nächsten Anmeldung", "jedes Prozesses", "früheren Anmeldung")]
+                {
+                    let text = crate::app::shown(&r, lang);
+                    for part in [who, scope, "Olo\u{a0}Doctor"] {
+                        assert!(text.contains(part), "missing {part} in {text}");
+                    }
+                    assert_eq!(text.contains(previous), active, "{text}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_window_counts_the_findings_and_names_the_connected_display_in_japanese() {
+        crate::test_language::in_language("ja", || {
+            let (fs, roots) = machine("display-words");
+            let mut r = Report::default();
+            input_rule(&roots, &mut r);
+            display_rule(&roots, &mut r);
+            file_limits_demo(&mut r);
+            offer_chime(&mut r, Vec::new());
+            let ja = crate::app::shown(&r, "ja");
+            for text in ["問題 3 件、推奨事項 1 件と提案 1 件。", "Oloの入力ルール", "USB入力機器", "95-olo-input.rulesに", "Oloのディスプレイルール", "接続中のモニターはStudio Displayです。"]
+            {
+                assert!(ja.contains(text), "missing {text} in {ja}");
+            }
+            std::fs::remove_file(fs.join("sys/bus/usb/devices/3-1.4/idVendor")).unwrap();
+            let mut r = Report::default();
+            display_rule(&roots, &mut r);
+            assert!(crate::app::shown(&r, "ja").contains("現在、対象のモニターは接続されていません。"));
+            assert!(r.find("rule:displays").unwrap().detail.contains("; none is connected now."));
+        });
+    }
+
+    #[test]
+    fn the_window_explains_language_and_file_limits_without_translating_the_report() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("language-and-limits");
+            std::fs::write(fs.join("proc/900/cgroup"), "0::/user.slice/user-1000.slice/session-2.scope\n").unwrap();
+            std::fs::write(fs.join("proc/900/environ"), "LANG=en_GB.UTF-8\0").unwrap();
+            roots.temp.session_env = Some(vec![]);
+            let mut r = Report::default();
+            language(&roots, &processes(&fs), &mut r);
+            file_limits_demo(&mut r);
+            let report = serde_json::to_value(&r).unwrap();
+            assert!(r.find("language").unwrap().detail.contains("en_GB.UTF-8"));
+            assert!(r.find("open-files").unwrap().detail.contains("2 other Olo programs"));
+            assert!(r.find("inotify-instances").unwrap().detail.contains("101 are taken"));
+            let de = crate::app::shown(&r, "de");
+            for text in ["Sprache festlegen", "en_GB.UTF-8", "Olos Fensterserver", "2 weitere Olo-Programme", "101 davon", "Grenze erhöhen"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            let ja = crate::app::shown(&r, "ja");
+            for text in ["言語を設定", "en_GB.UTF-8", "Oloのウィンドウサーバー", "ほかのOloプログラム2本", "101個", "上限を引き上げる"] {
+                assert!(ja.contains(text), "missing {text} in {ja}");
+            }
+            assert_eq!(serde_json::to_value(&r).unwrap(), report);
+        });
+    }
+
+    #[test]
+    fn the_window_translates_package_and_usb_findings_without_changing_the_report() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("packages-and-usb");
+            std::fs::create_dir_all(fs.join("etc")).unwrap();
+            std::fs::write(fs.join("etc/os-release"), "ID=fedora\n").unwrap();
+            roots.packages = Box::new(|names| Some(names.iter().map(|n| ((*n).to_owned(), !n.starts_with("libwayland-"))).collect()));
+            let mut r = Report::default();
+            needed_packages(&roots, &mut r);
+            autosuspend(&roots, false, &mut r);
+            let english = serde_json::to_value(&r).unwrap();
+            assert_eq!(english["findings"][0]["title"], "Olo needs 2 packages that aren't installed");
+            assert!(r.find("packages:needed").unwrap().detail.starts_with("libwayland-server, libwayland-client aren't installed"));
+            let de = crate::app::shown(&r, "de");
+            let ja = crate::app::shown(&r, "ja");
+            for text in ["Olo fehlen 2 Pakete", "libwayland-server, libwayland-client", "USB-Anschluss 3-1.3", "Logitech G309", "Aktiv halten"] {
+                assert!(de.contains(text), "missing {text} in {de}");
+            }
+            for text in ["Oloに必要なパッケージが2個ありません", "libwayland-server、libwayland-client", "USBポート3-1.3", "Logitech G309", "スリープを防ぐ"] {
+                assert!(ja.contains(text), "missing {text} in {ja}");
+            }
+            assert_eq!(serde_json::to_value(&r).unwrap(), english);
+        });
+    }
+
+    #[test]
+    fn the_window_names_the_actual_settings_but_the_report_keeps_english_paths() {
+        crate::test_language::in_language("ja", || {
+            let (fs, mut roots) = machine("setting-paths");
+            roots.temp.cache = fs.join("home/sam/.cache/olo");
+            roots.temp.config = fs.join("home/sam/.config");
+            let write = |file: &str, text: &str| {
+                let path = fs.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            std::fs::write(roots.bin.join("olo-chime"), "").unwrap();
+            write("proc/asound/cards", " 1 [sofsoundwire   ]: sof-soundwire - sof-soundwire\n");
+            write("proc/asound/card1/pcm2p/info", "id: Speaker (*)\n");
+            write("home/sam/.config/kache/config.toml", "[cache]\nlocal_max_size = \"95GiB\"\nindex_mode = \"off\"\n");
+            write("home/sam/.cache/kache/gc_stats.json", r#"{"bytes_held":450481390286,"entries_unreclaimable":4548}"#);
+            write("proc/960/cmdline", "kache-engine\0daemon\0run\0");
+            let mut r = Report::default();
+            start_up_chime(&roots, &mut r);
+            kache(&roots, &processes(&fs), &mut r);
+            let ja = crate::app::shown(&r, "ja");
+            for (id, path) in [("start-up-chime", &["Preferences", "Sound"][..]), ("kache:over-limit", &["Kache", "Settings", "Idle target folders"][..])] {
+                assert!(r.find(id).unwrap().detail.contains(&path.join(" ▸ ")), "{id}");
+                assert!(ja.contains(&words::menu_path(path)), "{id} in {ja}");
+            }
+        });
+    }
+
     /// What Olo needs to run, missing: said with the packages, the fix
     /// installs them; nothing said where Olo isn't installed or
     /// PackageKit doesn't answer.
@@ -7123,6 +7860,21 @@ mod tests {
         assert!(scan(&roots).find("packages:needed").is_none(), "PackageKit not answering: nothing said");
         roots.packages = Box::new(|_| Some(Vec::new()));
         assert!(scan(&roots).find("packages:needed").is_none(), "PackageKit returned an empty sack: nothing said");
+        // Arch with Vulkan's loader and no driver (a minimal install): the
+        // login screen can't draw, so the AMD card's driver and lavapipe
+        // are needed; once the system has a driver of its own, nothing.
+        std::fs::write(fs.join("etc/os-release"), "ID=arch\n").unwrap();
+        for (file, text) in [("class", "0x030000\n"), ("vendor", "0x1002\n")] {
+            let card = fs.join("sys/bus/pci/devices/0000:03:00.0");
+            std::fs::create_dir_all(&card).unwrap();
+            std::fs::write(card.join(file), text).unwrap();
+        }
+        roots.packages = Box::new(|names| Some(names.iter().map(|n| ((*n).to_owned(), !matches!(*n, "vulkan-radeon" | "vulkan-swrast"))).collect()));
+        let f = scan(&roots).find("packages:needed").cloned().expect("said");
+        assert_eq!(f.fix.unwrap().steps, [Step::InstallPackages { names: vec!["vulkan-radeon".into(), "vulkan-swrast".into()] }]);
+        std::fs::create_dir_all(fs.join("usr/share/vulkan/icd.d")).unwrap();
+        std::fs::write(fs.join("usr/share/vulkan/icd.d/nvidia_icd.json"), "{}").unwrap();
+        assert!(scan(&roots).find("packages:needed").is_none(), "the system's own driver: nothing said");
     }
 
     /// No PackageKit or dnf's service (a minimal Fedora): said, and the fix
@@ -7144,7 +7896,10 @@ mod tests {
         let f = scan(&roots).find("packages:services").cloned().expect("said");
         assert!(f.detail.contains("dnf5daemon-server") && !f.detail.contains("PackageKit"), "{}", f.detail);
         std::fs::write(fs.join("etc/os-release"), "ID=debian\n").unwrap();
-        assert!(scan(&roots).find("packages:services").is_none(), "Fedora only");
+        assert!(scan(&roots).find("packages:services").is_none(), "no installer for Debian");
+        std::fs::write(fs.join("etc/os-release"), "ID=arch\n").unwrap();
+        roots.package_services = Box::new(|| panic!("Arch does not need PackageKit"));
+        assert!(scan(&roots).find("packages:services").is_none());
     }
 
     /// The build cache: nothing said where kache isn't used; its daemon
@@ -7358,6 +8113,48 @@ mod tests {
         assert_eq!(f.severity, Severity::Suggestion);
         assert!(f.detail.contains("(150%)"), "{}", f.detail);
         assert_eq!(f.fix.as_ref().unwrap().steps, install(true));
+        // On Arch (CachyOS): offered as on Fedora, made with Arch's tools:
+        // Plymouth's hook put in mkinitcpio's settings after systemd's,
+        // and the kernel told `splash`, before the image is made again.
+        w("etc/os-release", "ID=cachyos\nID_LIKE=arch\n");
+        w("etc/mkinitcpio.conf", "MODULES=()\nHOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)\n");
+        w("proc/cmdline", "root=UUID=1 rw quiet\n");
+        let mut arch = look();
+        fixes_this_system_makes(&mut arch, &fs);
+        let steps = &arch.find(START_UP_SCREEN).expect("offered").fix.as_ref().expect("with its fix").steps;
+        let hooked = "MODULES=()\nHOOKS=(base systemd plymouth autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)\n";
+        assert!(steps.contains(&Step::WriteFile { path: "/etc/mkinitcpio.conf".into(), content: hooked.into(), mode: 0o644 }), "{steps:?}");
+        assert!(steps.contains(&Step::AddKernelArgument { arg: "splash".into(), root: "/".into() }), "{steps:?}");
+        assert_eq!(steps.last(), Some(&Step::RebuildInitramfs));
+        // The older way of writing HOOKS, kept as it's written.
+        w("etc/mkinitcpio.conf", "HOOKS=\"base udev autodetect block filesystems\"\n");
+        let steps = look().find(START_UP_SCREEN).unwrap().fix.clone().unwrap().steps;
+        assert!(steps.contains(&Step::WriteFile { path: "/etc/mkinitcpio.conf".into(), content: "HOOKS=\"base udev plymouth autodetect block filesystems\"\n".into(), mode: 0o644 }), "{steps:?}");
+        w("etc/mkinitcpio.conf", "HOOKS=(base systemd\n  filesystems) # keep this\n");
+        let steps = look().find(START_UP_SCREEN).unwrap().fix.clone().unwrap().steps;
+        assert!(steps.contains(&Step::WriteFile { path: "/etc/mkinitcpio.conf".into(), content: "HOOKS=(base systemd plymouth\n  filesystems) # keep this\n".into(), mode: 0o644 }));
+        w("etc/mkinitcpio.conf.d/90-local.conf", "HOOKS=(base udev filesystems)\n");
+        let report = look();
+        let manual = report.find(START_UP_SCREEN).unwrap();
+        assert!(manual.fix.is_none() && manual.detail.contains("HOOKS") && manual.detail.contains("plymouth"));
+        std::fs::remove_file(fs.join("etc/mkinitcpio.conf.d/90-local.conf")).unwrap();
+        // Its hook there already and `splash` given: neither again.
+        w("etc/mkinitcpio.conf", hooked);
+        w("proc/cmdline", "root=UUID=1 rw quiet splash\n");
+        let steps = look().find(START_UP_SCREEN).unwrap().fix.clone().unwrap().steps;
+        assert!(!steps.iter().any(|s| matches!(s, Step::AddKernelArgument { .. }) || matches!(s, Step::WriteFile { path, .. } if path.ends_with("mkinitcpio.conf"))), "{steps:?}");
+        // Another system: found, but its tools aren't known.
+        w("etc/os-release", "ID=debian\n");
+        let mut other = look();
+        fixes_this_system_makes(&mut other, &fs);
+        assert!(other.find(START_UP_SCREEN).expect("still found").fix.is_none());
+        w("etc/os-release", "ID=fedora\n");
+        let mut fedora = look();
+        fixes_this_system_makes(&mut fedora, &fs);
+        assert_eq!(fedora.find(START_UP_SCREEN).unwrap().fix.as_ref().unwrap().steps, install(true));
+        for f in ["etc/os-release", "etc/mkinitcpio.conf", "proc/cmdline"] {
+            std::fs::remove_file(fs.join(f)).unwrap();
+        }
         // Olo's, from before the stamp: drawn again (what was there kept
         // already).
         w("etc/plymouth/plymouthd.conf", splash::OLO_CONF);
@@ -7623,10 +8420,15 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, c).unwrap();
         };
+        let stamp = |path: &Path, day: u64| {
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(day * 86400_u64);
+            std::fs::File::open(path).unwrap().set_modified(time).unwrap();
+        };
         // Not installed: nothing said.
         assert!(scan(&roots).find("login:own").is_none());
         for name in crate::login_screen::PROGRAMS {
             w(&roots.bin.join(name), "program");
+            stamp(&roots.bin.join(name), 1);
         }
         w(&fs.join("usr/lib/systemd/system/gdm.service"), "[Unit]\n");
         std::fs::create_dir_all(fs.join("etc/systemd/system")).unwrap();
@@ -7638,24 +8440,66 @@ mod tests {
         assert!(fix.root);
         assert!(fix.steps.iter().any(|s| matches!(s, Step::WriteFile { path, .. } if path == Path::new("/etc/systemd/system/olo-login.service"))));
         assert!(fix.steps.iter().any(|s| matches!(s, Step::Unit { name, action: crate::fix::UnitAction::Disable } if name == "gdm.service")));
+        assert!(fix.steps.iter().any(|s| matches!(s, Step::WriteFile { path, content, .. } if path == Path::new("/etc/olo/login-replaced") && content == "gdm.service\n")), "the one replaced, kept for the way back");
         assert!(matches!(fix.steps.last(), Some(Step::Unit { name, action: crate::fix::UnitAction::Enable }) if name == "olo-login.service"));
         assert_eq!(fix.steps.iter().filter(|s| matches!(s, Step::CopyFile { to, .. } if to.starts_with(crate::login_screen::LIBEXEC))).count(), 5);
+        // Doctor has no way to restore another manager.
+        let link = fs.join("etc/systemd/system/display-manager.service");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/usr/lib/systemd/system/other.service", &link).unwrap();
+        assert!(scan(&roots).find("login:own").is_none());
         // Olo's in use, its copies made after the programs: fine, and the
         // way back to GDM.
-        std::fs::remove_file(fs.join("etc/systemd/system/display-manager.service")).unwrap();
-        std::os::unix::fs::symlink("/etc/systemd/system/olo-login.service", fs.join("etc/systemd/system/display-manager.service")).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("/etc/systemd/system/olo-login.service", &link).unwrap();
         for name in crate::login_screen::PROGRAMS {
-            w(&fs.join("usr/local/libexec/olo").join(name), "copy");
+            let copy = fs.join("usr/local/libexec/olo").join(name);
+            w(&copy, "copy");
+            stamp(&copy, 2);
+        }
+        // With its PAM services missing nobody can log in, so Doctor
+        // reports a problem instead of saying the login screen is fine.
+        let r = scan(&roots);
+        let f = r.find("login:own-pam").expect("said");
+        assert_eq!(f.severity, Severity::Problem);
+        assert!(f.detail.starts_with("/etc/pam.d/olo-login and /etc/pam.d/olo-login-greeter are missing"), "{}", f.detail);
+        assert!(!r.fine.iter().any(|f| f.title == "Olo's own login screen greets you"));
+        // Only what's missing is put back: the greeter's service there,
+        // the fix writes olo-login's alone.
+        let (_, greeter) = crate::login_screen::pam(&fs)[1];
+        w(&fs.join("etc/pam.d/olo-login-greeter"), greeter);
+        let r = scan(&roots);
+        let steps = &r.find("login:own-pam").expect("said").fix.as_ref().unwrap().steps;
+        assert!(matches!(steps.as_slice(), [Step::WriteFile { path, .. }] if path == Path::new("/etc/pam.d/olo-login")), "{steps:?}");
+        for (name, text) in crate::login_screen::pam(&fs) {
+            w(&fs.join("etc/pam.d").join(name), text);
         }
         let r = scan(&roots);
-        assert!(r.find("login:own").is_none() && r.find("login:own-older").is_none());
+        assert!(r.find("login:own").is_none() && r.find("login:own-older").is_none() && r.find("login:own-pam").is_none());
         assert!(r.fine.iter().any(|f| f.title == "Olo's own login screen greets you"));
         let back = r.undo.iter().find(|u| u.id == "login:own-undo").expect("a way back");
         assert_eq!(back.fix.label, "Go Back to GDM");
+        // SDDM installed too: the one Olo's took the place of is the way
+        // back, as its fix kept it; or, kept nowhere, the one running.
+        w(&fs.join("usr/lib/systemd/system/sddm.service"), "[Unit]\n");
+        let back = |r: &Report| r.undo.iter().find(|u| u.id == "login:own-undo").map(|u| u.fix.label.clone());
+        assert_eq!(back(&scan(&roots)).as_deref(), Some("Go Back to GDM"));
+        w(&fs.join("run/systemd/units/invocation:sddm.service"), "");
+        assert_eq!(back(&scan(&roots)).as_deref(), Some("Go Back to SDDM"));
+        w(&fs.join("usr/lib/systemd/system/other.service"), "[Unit]\n");
+        w(&fs.join(crate::login_screen::REPLACED), "other.service\n");
+        assert_eq!(back(&scan(&roots)).as_deref(), Some("Go Back to SDDM"));
+        w(&fs.join(crate::login_screen::REPLACED), "gdm.service\n");
+        assert_eq!(back(&scan(&roots)).as_deref(), Some("Go Back to GDM"));
+        std::fs::remove_file(fs.join("run/systemd/units/invocation:sddm.service")).unwrap();
+        w(&fs.join(crate::login_screen::REPLACED), "sddm.service\n");
+        let r = scan(&roots);
+        let undo = r.undo.iter().find(|u| u.id == "login:own-undo").unwrap();
+        assert_eq!(undo.fix.label, "Go Back to SDDM");
+        assert!(matches!(&undo.fix.steps[1], Step::Unit { name, action: crate::fix::UnitAction::Enable } if name == "sddm.service"));
         // An upgrade writes the programs again: the copies are older.
-        std::thread::sleep(std::time::Duration::from_millis(20));
         w(&roots.bin.join("olo-greeter"), "newer");
+        stamp(&roots.bin.join("olo-greeter"), 3);
         let r = scan(&roots);
         let f = r.find("login:own-older").expect("its update offered");
         assert!(f.detail.contains("olo-greeter") && !f.detail.contains("olo-session"), "{}", f.detail);
@@ -7679,13 +8523,29 @@ mod tests {
         w(places.fan(), "status:\t\tenabled\nspeed:\t\t2880\nlevel:\t\tauto\n");
         w(places.fan_control(), "Y\n");
         w(roots.bin.join(crate::fans::PROGRAM), "the program");
+        // The service not installed, nor the power modes' follower: the
+        // follower's own finding offers both, so nothing here.
         assert!(ids(&scan(&roots)).is_empty());
+        // The follower installed before the fans could be set (an ASUS
+        // PX13's, 2026-12-12): the service offered, the follower told.
+        let follower = roots.fs.join(olo_system::gpu_tuning::FOLLOWER_UNIT_PATH.trim_start_matches('/'));
+        w(follower.clone(), "the follower's unit");
+        let r = scan(&roots);
+        assert_eq!(ids(&r), ["fans:missing"]);
+        let steps = &r.find("fans:missing").unwrap().fix.as_ref().unwrap().steps;
+        assert!(steps.iter().any(|s| matches!(s, Step::CopyFile { to, .. } if *to == places.program())));
+        assert!(steps.iter().any(|s| matches!(s, Step::Unit { name, action: UnitAction::Restart } if name == olo_system::gpu_tuning::FOLLOWER_SERVICE)));
+        std::fs::remove_file(follower).unwrap();
         // Cool, as Preferences puts it there, the service running.
         w(places.program(), "the program");
         w(places.unit(), crate::fans::UNIT);
         w(places.profile(), "cool\n");
         w(places.modprobe(), CONF);
-        w(places.status(), "level=auto why=\n");
+        w(places.status(), "level=auto why=\n77 32\n");
+        // (Running: its pid names a live olo-fans.)
+        w(places.pid(), "77 32\n");
+        w(roots.fs.join("proc/77/stat"), &format!("77 (olo-fans) S {}32 0\n", "0 ".repeat(18)));
+        w(roots.fs.join("proc/77/comm"), "olo-fans\n");
         let r = scan(&roots);
         assert!(ids(&r).is_empty(), "{:?}", ids(&r));
         assert!(r.fine.iter().any(|f| f.title == "The fans run ahead of the heat"));
@@ -7705,17 +8565,64 @@ mod tests {
         assert!(r.find("fans:next-start").unwrap().fix.is_none());
         // The driver takes levels and the service isn't running.
         w(places.fan_control(), "Y\n");
-        std::fs::remove_dir_all(places.running()).unwrap();
+        std::fs::remove_file(places.pid()).unwrap();
         let r = scan(&roots);
         assert_eq!(ids(&r), ["fans:stopped"]);
         assert!(matches!(r.find("fans:stopped").unwrap().fix.as_ref().unwrap().steps.as_slice(), [Step::Unit { action: UnitAction::Restart, .. }]));
-        // Running, and older than the installed Olo.
+        // An Olo upgrade leaves the installed ThinkPad service in place.
+        // This unit removes the runtime folder on stop and predates the PID file.
+        const OLD_UNIT: &str = "[Unit]
+Description=Olo's fan profile (the fans run ahead of the heat)
+ConditionPathExists=/proc/acpi/ibm/fan
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/olo/olo-fans
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=olo-fans
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+";
+        w(places.unit(), OLD_UNIT);
         w(places.status(), "level=4 why=19 W\n");
+        let state = olo_system::fans::look(&places).unwrap();
+        assert!(state.running);
+        assert_eq!(state.level(), Some(("4", "19 W")));
+        let r = scan(&roots);
+        assert_eq!(ids(&r), ["fans:older"]);
+        let f = r.find("fans:older").unwrap();
+        assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Update the Fan Service"));
+
+        // The new unit preserves the same folder after a stop.
+        w(places.unit(), crate::fans::UNIT);
+        let state = olo_system::fans::look(&places).unwrap();
+        assert!(!state.running);
+        assert_eq!(state.level(), None);
+        assert_eq!(ids(&scan(&roots)), ["fans:stopped"]);
+
+        // Running, and older than the installed Olo.
+        w(places.pid(), "77 32\n");
+        w(roots.fs.join("proc/77/stat"), &format!("77 (olo-fans) S {}32 0\n", "0 ".repeat(18)));
+        w(places.status(), "level=4 why=19 W\n77 32\n");
         w(roots.bin.join(crate::fans::PROGRAM), "the program, a newer build's");
         let r = scan(&roots);
         assert_eq!(ids(&r), ["fans:older"]);
         let f = r.find("fans:older").unwrap();
         assert_eq!((f.severity, f.title.as_str(), f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Olo's fan service runs an older version", "Update the Fan Service"));
+
+        // The warning can survive unplugging the controller. A record
+        // alone must never offer to install or change the service.
+        std::fs::remove_file(places.fan()).unwrap();
+        w(places.marker(), "");
+        assert!(ids(&scan(&roots)).is_empty());
     }
 
     /// Olo's input rule has the last word on a USB input device's
@@ -7753,6 +8660,71 @@ mod tests {
         let r = scan(&roots);
         assert!(r.find("rule:input").is_none());
         assert!(r.fine.iter().any(|f| f.title == "Olo's input rule is installed"));
+    }
+
+    #[test]
+    fn the_window_explains_both_the_login_handover_and_the_next_start() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("login-words");
+            let note = fs.join("run/olo-login/handed-over");
+            std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+            let why = "Olo's login screen didn't show 3 times in a row; the login screen was handed to another for this boot.";
+            std::fs::write(&note, format!("{why}\n")).unwrap();
+            let mut report = Report::default();
+            login_screen_handed_over(&roots, &mut report);
+            let english = serde_json::to_value(&report).unwrap();
+            assert!(report.find("login:handed-over").unwrap().detail.starts_with(why));
+            for (lang, reason, advice) in [
+                (
+                    "de",
+                    "Olos Anmeldebildschirm erschien 3-mal hintereinander nicht. Für diesen Start hat ein anderer Anmeldebildschirm übernommen.",
+                    "Olo zeichnet mit der GPU. Ohne eine geeignete GPU oder wenn der Grafiktreiber nicht geladen wurde, kann Olo den Anmeldebildschirm auch auf einer virtuellen Maschine nicht anzeigen. Beim nächsten Start versucht Olo es erneut. Mit tools/install-login.sh --revert richten Sie GDM dauerhaft als Anmeldebildschirm ein.",
+                ),
+                (
+                    "ja",
+                    "Oloのログイン画面が3回続けて表示されなかったため、今回は別のログイン画面に切り替わりました。",
+                    "OloはGPUで描画します。利用できるGPUがない場合やグラフィックドライバーを読み込めなかった場合は、仮想マシンでも実機でもログイン画面を表示できません。次の起動時にもう一度試します。今後もGDMを使うにはtools/install-login.sh --revertを実行します。",
+                ),
+            ] {
+                let text = crate::app::shown(&report, lang);
+                for sentence in [reason, advice] {
+                    assert!(text.contains(sentence), "{lang}: missing {sentence} in {text}");
+                }
+            }
+            assert_eq!(serde_json::to_value(&report).unwrap(), english);
+            std::fs::write(&note, "sam (E42)").unwrap();
+            let mut other = Report::default();
+            login_screen_handed_over(&roots, &mut other);
+            assert!(crate::app::shown(&other, "ja").contains("sam (E42)"));
+        });
+    }
+
+    #[test]
+    fn the_window_names_the_power_mode_but_keeps_the_followers_errors() {
+        crate::test_language::in_language("de", || {
+            use olo_system::gpu_tuning::{self as g, Followed};
+            let (fs, mut roots) = machine("power-words");
+            roots.units = Box::new(|_| Ok(UnitState { active: true, ..UnitState::default() }));
+            std::fs::create_dir_all(fs.join("sys/devices/system/cpu/cpufreq")).unwrap();
+            std::fs::write(roots.bin.join("olo-gpu-tune"), "sample").unwrap();
+            for path in [g::FOLLOWER_PROGRAM, g::FOLLOWER_UNIT_PATH] {
+                let file = fs.join(path.trim_start_matches('/'));
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "sample").unwrap();
+            }
+            let followed = Followed { version: g::FOLLOWER_VERSION, mode: "balanced".into(), on_battery: true, failed: vec!["turbo (E42)".into(), "profile (E43)".into()], ..Default::default() };
+            let path = Followed::path(&fs);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, serde_json::to_vec(&followed).unwrap()).unwrap();
+            let mut r = Report::default();
+            power_modes(&roots, &mut r);
+            for (lang, mode, errors) in [("de", "Adaptive Leistung im Akkubetrieb", "turbo (E42); profile (E43)"), ("ja", "バッテリー使用時の「負荷に応じて性能を調整」", "turbo (E42)、profile (E43)")]
+            {
+                let text = crate::app::shown(&r, lang);
+                assert!(text.contains(mode) && text.contains(errors), "{text}");
+            }
+            assert!(r.find("power-modes:failed").unwrap().detail.contains("Adaptive Performance on battery plans, Olo's power mode follower was refused: turbo (E42); profile (E43)."));
+        });
     }
 
     #[test]
@@ -8316,6 +9288,68 @@ mod tests {
         assert_eq!(r.fine[0].title, "Thunderbolt devices are let in");
     }
 
+    #[test]
+    fn device_words_keep_the_arch_sound_update_and_package_count_together() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("sound-words");
+            let w = |p: &str, text: &str| {
+                let path = fs.join(p);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            w("etc/os-release", "ID=arch");
+            w("proc/sys/kernel/osrelease", "7.3-zen");
+            w("usr/lib/modules/7.3-zen/pkgbase", "linux-zen");
+            w("sys/bus/pci/devices/0000:00:1f.3/class", "0x040100");
+            w("sys/bus/pci/devices/0000:00:1f.3/vendor", "0x8086");
+            std::os::unix::fs::symlink("sof-audio-pci", fs.join("sys/bus/pci/devices/0000:00:1f.3/driver")).unwrap();
+            std::fs::create_dir_all(fs.join("sys/bus/soundwire/devices/sdw:0:2:ffff:1234")).unwrap();
+            roots.updates = Box::new(|| Some(["linux-zen", "linux-firmware-intel", "linux-firmware-cirrus", "linux-firmware-amdgpu", "linux-firmware-realtek"].map(String::from).to_vec()));
+            let mut report = Report::default();
+            builtin_sound(&roots, &pci_devices(&fs), &mut report);
+            let sound = report.find("sound:builtin").unwrap();
+            assert!(sound.detail.contains("linux-firmware-cirrus and 2 more") && sound.fix.as_ref().unwrap().label == "Open OS Updates");
+            let de = crate::app::shown(&report, "de");
+            assert!(de.contains("Lautsprecher") && de.contains("linux-firmware-cirrus und 2 weitere") && de.contains("Betriebssystem-Updates öffnen") && !de.contains("ffff"), "{de}");
+        });
+    }
+
+    #[test]
+    fn device_words_show_the_swap_warning_and_the_original_diagnostic() {
+        crate::test_language::in_language("ja", || {
+            let (fs, roots) = machine("swap-words");
+            let card = fs.join("sys/bus/pci/devices/0000:00:02.0");
+            std::fs::create_dir_all(&card).unwrap();
+            std::fs::write(card.join("class"), "0x030000").unwrap();
+            std::fs::write(card.join("vendor"), "0x8086").unwrap();
+            std::os::unix::fs::symlink("xe", card.join("driver")).unwrap();
+            std::fs::write(fs.join(SWAPS_PATH), "Filename Type Size Used Priority\n/dev/zram0 partition 1024 0 100\n/sample file 1024 0 1\n").unwrap();
+            std::fs::create_dir_all(fs.join(LIVE_PATCHES)).unwrap();
+            std::fs::write(roots.bin.join(GPU_MEMORY_PROGRAM), "sample").unwrap();
+            std::fs::create_dir_all(fs.join("run/olo-gpu-memory")).unwrap();
+            std::fs::write(fs.join("run/olo-gpu-memory/status"), "failed: sam's test (42)").unwrap();
+            let mut report = Report::default();
+            graphics_swap(&roots, &pci_devices(&fs), &mut report);
+            let ja = crate::app::shown(&report, "ja");
+            assert!(ja.contains("圧縮メモリとディスク") && ja.contains("sam's test (42)") && ja.contains("最も多く") && ja.contains("スワップを無効にする"), "{ja}");
+        });
+    }
+
+    #[test]
+    fn device_words_distinguish_the_large_page_offer_from_a_refusal() {
+        crate::test_language::in_language("ja", || {
+            let mut r = Report::default();
+            large_pieces_kept_out(&mut r, "sample 0x31");
+            let refused = crate::app::shown(&r, "ja");
+            let mut r = Report::default();
+            large_pieces_offer(&mut r, Vec::new());
+            let offered = crate::app::shown(&r, "ja");
+            let button = "大きなメモリ領域を待たない";
+            assert!(refused.contains("sample 0x31") && refused.contains("読み込まれませんでした") && !refused.contains(button), "{refused}");
+            assert!(offered.contains(button) && offered.contains("環境設定") && offered.contains("カーネル") && !offered.contains("Preferences"), "{offered}");
+        });
+    }
+
     /// Intel's xe driver with swap on: its windows' buffers can be moved
     /// out, so swap is turned off (what turns it on at each start first:
     /// zram-generator's file, /etc/fstab's lines); fine with none; and
@@ -8602,6 +9636,18 @@ mod tests {
         std::fs::create_dir_all(fs.join(SECURE_BOOT_VAR).parent().unwrap()).unwrap();
         std::fs::write(fs.join(SECURE_BOOT_VAR), [6u8, 0, 0, 0, 1]).unwrap();
         assert!(scan(&roots).find("tcp-bbr3").is_none());
+        // A kernel that comes with its own tcp_bbr3 (CachyOS's zen kernel):
+        // offered under Secure Boot too, since the kernel's module is
+        // signed, with nothing to build and nothing installed to build with.
+        w("lib/modules/7.2.15-300.fc45.x86_64/kernel/net/ipv4/tcp_bbr3.ko.zst", "");
+        let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
+        assert!(f.detail.ends_with("This kernel comes with it as a module of its own (tcp_bbr3); the fix has new connections use it, now and at every start."), "{}", f.detail);
+        assert_eq!(said(&roots).unwrap(), ["Restarting olo-bbr3.service"]);
+        // In use: said as the kernel's module, not as one Olo built.
+        w("proc/sys/net/ipv4/tcp_congestion_control", "bbr3\n");
+        std::fs::create_dir_all(fs.join("sys/module/tcp_bbr3")).unwrap();
+        let r = scan(&roots);
+        assert!(r.find("tcp-bbr3").is_none() && r.fine.iter().any(|f| f.detail == "New connections use bbr3, the BBRv3 module that comes with this kernel."));
     }
 
     /// Intel's xe driver, on a kernel build Olo's module was checked on:
@@ -8898,10 +9944,70 @@ mod tests {
         std::fs::remove_file(fs.join("usr/lib64/dri-nonfree/iHD_drv_video.so")).unwrap();
         w("run/ostree-booted", "");
         assert!(scan(&roots).find("video:intel").unwrap().fix.is_none());
-        // Not Fedora: nothing.
+        // Arch: its own driver has every codec, so it's installed from
+        // Arch's repositories where it's missing, with no other
+        // repository; there, fine.
         std::fs::remove_file(fs.join("run/ostree-booted")).unwrap();
-        w("etc/os-release", "ID=arch\n");
+        w("etc/os-release", "ID=cachyos\nID_LIKE=arch\n");
+        let fix = scan(&roots).find("video:intel").expect("offered on Arch").fix.clone().expect("with its fix");
+        assert_eq!(fix.steps, vec![Step::InstallPackages { names: vec!["intel-media-driver".into()] }]);
+        w("usr/lib/dri/iHD_drv_video.so", "");
+        let r = scan(&roots);
+        assert!(r.find("video:intel").is_none() && r.fine.iter().any(|f| f.title == "Intel graphics decodes every video"));
+        // Another system: nothing.
+        w("etc/os-release", "ID=debian\n");
+        std::fs::remove_file(fs.join("usr/lib/dri/iHD_drv_video.so")).unwrap();
         assert!(scan(&roots).find("video:intel").is_none());
+    }
+
+    #[test]
+    fn graphics_words_cover_both_manual_and_offered_installation_without_a_boot_card() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("driver-words");
+            let card = fs.join("sys/bus/pci/devices/0000:01:00.0");
+            std::fs::create_dir_all(&card).unwrap();
+            std::fs::write(card.join("class"), "0x030000").unwrap();
+            std::fs::write(card.join("vendor"), "0x10de").unwrap();
+            let cards = pci_devices(&fs);
+            let mut report = Report::default();
+            gpu_driver(&roots, &cards, None, &mut report);
+            let id = "gpu:driver:0000:01:00.0";
+            let advice = report.find(id).unwrap();
+            assert!(advice.fix.is_none() && advice.detail.contains("the built-in graphics"));
+            let ja = crate::app::shown(&report, "ja");
+            assert!(ja.contains("内蔵グラフィックス") && ja.contains("リポジトリ") && !ja.contains("built-in") && !ja.contains("NVIDIAドライバーをインストール"), "{ja}");
+
+            roots.packages = Box::new(|_| Some(vec![("akmod-nvidia".into(), false)]));
+            let mut offered = Report::default();
+            gpu_driver(&roots, &cards, None, &mut offered);
+            let english = serde_json::to_value(&offered).unwrap();
+            let de = crate::app::shown(&offered, "de");
+            assert!(de.contains("NVIDIA-Treiber installieren") && de.contains("akmod-nvidia") && de.contains("integrierte Grafik"), "{de}");
+            assert_eq!(serde_json::to_value(&offered).unwrap(), english);
+        });
+    }
+
+    #[test]
+    fn graphics_words_translate_the_fallback_maker_and_the_sleep_action() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("card-words");
+            let pci = fs.join("sys/bus/pci/devices");
+            for (address, vendor) in [("0000:00:02.0", "0xffff"), ("0000:01:00.0", "0x1002")] {
+                let card = pci.join(address);
+                std::fs::create_dir_all(card.join("power")).unwrap();
+                std::fs::write(card.join("vendor"), vendor).unwrap();
+                std::fs::write(card.join("class"), "0x030000").unwrap();
+                std::fs::write(card.join("boot_vga"), if vendor == "0xffff" { "1" } else { "0" }).unwrap();
+            }
+            std::fs::write(pci.join("0000:00:02.0/power/runtime_status"), "error").unwrap();
+            std::fs::write(pci.join("0000:01:00.0/power/control"), "on").unwrap();
+            let cards = pci_devices(&fs);
+            let mut r = Report::default();
+            gpu_stuck(&roots, &cards, &mut r);
+            idle_gpu(&roots, &cards, Some((&cards[0], olo_boot_gpu::BootMarker::Vga)), &mut r);
+            let de = crate::app::shown(&r, "de");
+            assert!(de.contains("Die Energieverwaltung der anderen Grafikkarte ist ausgefallen") && de.contains("mit der anderen Grafikkarte gestartet") && de.contains("AMD") && de.contains("Ruhezustand erlauben") && !de.contains("other"), "{de}");
+        });
     }
 
     #[test]
@@ -9085,6 +10191,22 @@ mod tests {
         let sound = r.find("sound:builtin").unwrap();
         assert!(sound.detail.contains("installs kernel, cirrus-audio-firmware; restart afterwards"), "{}", sound.detail);
         assert_eq!(sound.fix.as_ref().unwrap().steps, vec![Step::UpdatePackages { names: vec!["kernel".into(), "cirrus-audio-firmware".into()] }]);
+        // On Arch, never the kernel and firmware alone (a partial upgrade,
+        // which Arch doesn't support): OS Updates, which updates them with
+        // everything else.
+        w("etc/os-release", "ID=cachyos\nID_LIKE=arch\n");
+        w("proc/sys/kernel/osrelease", "7.3.6-zen1-1-zen\n");
+        w("usr/lib/modules/7.3.6-zen1-1-zen/pkgbase", "linux-zen\n");
+        let arch = Roots { updates: Box::new(|| Some(vec!["linux-zen".into(), "firefox".into(), "linux-firmware-cirrus".into()])), ..roots };
+        let sound = scan(&arch).find("sound:builtin").unwrap().clone();
+        assert!(sound.detail.contains("(linux-zen, linux-firmware-cirrus): update the whole system in OS Updates, then restart"), "{}", sound.detail);
+        let fix = sound.fix.unwrap();
+        assert_eq!((fix.label.as_str(), fix.root), ("Open OS Updates", false));
+        assert_eq!(fix.steps, vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }]);
+        let roots = arch;
+        for f in ["etc/os-release", "proc/sys/kernel/osrelease", "usr/lib/modules/7.3.6-zen1-1-zen/pkgbase"] {
+            std::fs::remove_file(fs.join(f)).unwrap();
+        }
         // Fixed: the rule there and the card allowed to sleep.
         w("etc/udev/rules.d/72-olo-idle-gpu.rules", &rule);
         w(&format!("{pci}/0000:01:00.0/power/control"), "auto\n");
@@ -9110,11 +10232,11 @@ mod tests {
         assert_eq!(session_tmpdir(None, None, Some("/srv/tmp".into())).as_deref(), Some("/srv/tmp"));
         assert_eq!(session_tmpdir(None, None, None), None);
         // The file as Doctor's fix writes it.
-        let dir = PathBuf::from(format!("/var/tmp/olo-tmpdir-file-{}", std::process::id()));
+        let scratch = crate::test_dir::new("tmpdir-file-");
+        let dir = scratch.path().to_owned();
         let _ = std::fs::create_dir_all(dir.join("environment.d"));
         std::fs::write(dir.join(olo_system::env::TMPDIR_FILE), "# Olo Doctor: …\nTMPDIR=/var/tmp\nTMP=/var/tmp\nTEMP=/var/tmp\n").unwrap();
         assert_eq!(olo_system::env::tmpdir_in_file(&dir).as_deref(), Some("/var/tmp"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -9151,10 +10273,10 @@ mod tests {
         // card's own state reads.
         w("sys/module/nvidia_drm/initstate", "going\n");
         let f = scan(&roots).find(id).cloned().unwrap();
-        assert_eq!(f.title, STUCK_TITLE);
+        assert_eq!(f.title, stuck_title());
         assert!(f.fix.is_none() && f.detail.contains("may fail or hang") && f.detail.contains("Save your work, then restart.") && f.detail.ends_with("is called nvidia_drm.)"), "{}", f.detail);
         w(&format!("{card}/power/runtime_status"), "active\n");
-        assert_eq!(scan(&roots).find(id).map(|f| f.title.clone()).as_deref(), Some(STUCK_TITLE));
+        assert_eq!(scan(&roots).find(id).map(|f| f.title.clone()).as_deref(), Some(stuck_title()));
         // Answering, and nothing unloading: nothing to say.
         w("sys/module/nvidia_drm/initstate", "live\n");
         assert!(scan(&roots).find(id).is_none());
@@ -9201,7 +10323,7 @@ mod tests {
         // the computer started on: offered.
         w("sys/module/nvidia_drm/parameters/fbdev", "Y\n");
         let f = scan(&roots).find(id).cloned().expect("the console");
-        assert_eq!((f.severity, f.title.as_str()), (Severity::Advice, CONSOLE_KEPT.0));
+        assert_eq!((f.severity, f.title.as_str()), (Severity::Advice, console_kept().0));
         assert!(!f.detail.contains("as before") && !f.detail.contains("again"), "no more is claimed than is so: {}", f.detail);
         let fix = f.fix.expect("a fix");
         assert_eq!((fix.label.as_str(), fix.root), ("Turn Off the Console", true));
@@ -9279,9 +10401,8 @@ mod tests {
     /// or one installed from before builds said: out of date.
     #[test]
     fn the_healer_is_current_by_its_source() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-doctor-test-{}-heal", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("doctor-test-heal-");
+        let dir = scratch.path().to_owned();
         let file = |name: &str, bytes: &[u8]| {
             let p = dir.join(name);
             std::fs::write(&p, bytes).unwrap();
@@ -9295,7 +10416,6 @@ mod tests {
         assert!(same_healer(&built, &same));
         assert!(!same_healer(&built, &other));
         assert!(!same_healer(&built, &before));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

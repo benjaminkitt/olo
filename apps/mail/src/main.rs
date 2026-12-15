@@ -15,6 +15,8 @@
 //! - composer.rs: a message being written. assistant.rs: the assistant.
 //! - glance.rs: Deskbar's Unread Mail. service.rs: the session's
 //!   service (mail kept in step, and told of, while the window's shut).
+//!   resident.rs: Mail running on with its window closed, and Quit
+//!   stopping the service until Mail is opened again.
 //!
 //! The engine is crates/mail (HACKING.md, "Mail's engine"). For agents
 //! and scripts: `olo-mail --print [--place ID] [--search WORDS]` prints
@@ -30,6 +32,7 @@ mod glance;
 mod list;
 mod mailboxes;
 mod reader;
+mod resident;
 mod service;
 mod view;
 mod words;
@@ -46,7 +49,7 @@ use olo_kit::{
     Cx, Element, FocusHandle, Messenger, ScrollHandle, View, WindowHandle, WindowOptions,
     due::Due,
     instance::{self, Launch},
-    notify::{Note, NoteEvent, NoteKind, Notifier},
+    notify::{Note, NoteEvent, Notifier},
     widgets::{SidePane, TextField, TextFieldEvent},
 };
 use olo_mail::{
@@ -161,11 +164,19 @@ pub struct Doomed {
     folder: String,
     validity: u32,
     numbered: Vec<(String, u32)>,
+    /// The saved version of the account they were numbered in
+    /// ([`olo_mail::servers::reach`]): deleted only there.
+    reach: Option<String>,
 }
 
 /// A search of the servers as its accounts answer: how many are still
-/// to, the keys found, what went wrong.
-type Gathering = (usize, Vec<String>, Vec<String>);
+/// to, the keys found (by the account and the saved version of it they
+/// were found in), what went wrong.
+type Gathering = (usize, Vec<Found>, Vec<String>);
+
+/// Keys a server search found in an account (its id), and the saved
+/// version of the account it asked ([`olo_mail::servers::reach`]).
+type Found = (String, Option<String>, Vec<String>);
 
 /// A place as one string (to key what a search found by).
 fn place_id(place: &Place) -> String {
@@ -360,22 +371,31 @@ pub enum Msg {
     /// Again.
     UndoProposal(u64),
     Retry(u64),
-    /// What's kept, read (load `n`): the accounts, the book, the drafts.
+    /// Each account in the book carries the reach read with its messages.
     Loaded(u64, Vec<Account>, Arc<Book>, Vec<Snooze>, Vec<Draft>),
+    Arrivals(String, Option<String>, Vec<Note>),
     /// What's kept changed (another process, a sync of ours).
     Kept,
     /// The accounts set up changed (Preferences ▸ Integrations).
     Accounts,
-    /// An account's watch (by its id) says how it's going.
-    Told(String, Told),
+    /// An account's watch (by its id, and what the account reached when
+    /// the watch began) says how it's going. One begun for where the
+    /// account was before it was moved is let go of.
+    Told(String, Option<String>, Told),
     /// A message read whole (its key, the revision it was read at: its
     /// copy's UID, or a draft kept here's own), or why not.
     Whole(String, u64, Result<Arc<reader::Read>, String>),
     /// A change sent to the server (its job), and how it went.
     Done(u64, Result<Done, String>),
+    /// A worker's answer for an account (by its id), with what the account
+    /// reached when it was asked: taken only while it still does; else
+    /// said as gone wrong ([`Msg::moved`]), never applied to the server
+    /// the account was moved to.
+    Bound(String, Option<String>, Box<Msg>),
     /// The servers searched for what's looked for (its words): the
-    /// letters found (their keys), and what went wrong in any account.
-    Searched(String, Vec<String>, Vec<String>),
+    /// letters found (their keys, by account), and what went wrong in any
+    /// account.
+    Searched(String, Vec<Found>, Vec<String>),
     Clock(bool),
     Place(Place),
     Select(Option<String>),
@@ -385,7 +405,7 @@ pub enum Msg {
     /// A letter's message opened or folded in the conversation.
     Expand(String),
     Act(Vec<String>, Action),
-    /// A message, a notification's or the widget's, shown (its key).
+    /// Show a message from a notification or widget, including its IMAP revision.
     Reveal(String),
     /// A conversation the assistant points to, opened to look at:
     /// nothing marked read by it.
@@ -399,7 +419,10 @@ pub enum Msg {
     /// person said Cancel to a composer's "save changes?").
     ComposerClosed(String),
     Quit,
-    QuitCancelled,
+    QuitCancelled(Option<resident::Quit>),
+    /// Mail started again while its window waited for a send to close:
+    /// it stays open.
+    Stay,
     Assistant(assistant::Asked),
     /// One of what an answer proposes (by its id), its button pressed:
     /// done, or dismissed.
@@ -410,10 +433,32 @@ pub enum Msg {
     /// Something Mail waited on to quit is done (what's left of filing a
     /// message sent).
     Released,
+    /// The worker that told the service Mail quit has finished, with why
+    /// if it couldn't: Ok ends Mail, an error leaves it running and says so.
+    QuitResult(resident::Quit, Result<(), String>),
+    /// A deferred launch kept Mail alive after its Quit worker succeeded:
+    /// clear the quitting flags so the surviving window stays open.
+    QuitSuperseded(resident::Quit),
+    /// Deskbar asked Mail to Quit, with the token the app looper watches
+    /// for this attempt's confirmation.
+    DeskbarQuit(resident::Quit),
     /// The answer to "delete for good?" (Delete).
     Asked(Option<usize>),
     /// Something to say for a moment in the status line.
     Say(String),
+}
+
+impl Msg {
+    /// What a worker's answer becomes when its account was saved again
+    /// or taken away since it was asked: a job gone wrong, so what waits
+    /// on it hears; anything else (a read, whose asking was let go of
+    /// then, and a search) dropped, never taken for a newer one's.
+    fn moved(self) -> Option<Msg> {
+        match self {
+            Msg::Done(job, _) => Some(Msg::Done(job, Err(olo_kit::words::tr("the account was moved to another server").to_owned()))),
+            _ => None,
+        }
+    }
 }
 
 /// A question the assistant is answering.
@@ -428,6 +473,15 @@ pub struct Asking {
 /// A snooze to write, as the snooze thread is given it: its job, the
 /// snooze, whether it's put on (or taken off), and whom to tell.
 type SnoozeWrite = (u64, Snooze, bool, Messenger<Msg>);
+
+/// Changes shown locally while the server is still working on them.
+/// A replacement account can reuse every message key in the old one.
+struct Pending {
+    account: String,
+    reach: Option<String>,
+    jobs: Vec<u64>,
+    ops: Vec<Op>,
+}
 
 pub struct Mail {
     pub settings: Settings,
@@ -446,12 +500,19 @@ pub struct Mail {
     /// The conversations shown (their places in the book), and a count
     /// that goes up whenever that's another list.
     pub rows: Rc<Vec<usize>>,
+    /// From a thread in the book back to its row. An arrow need only
+    /// look up the selected keys, even in a mailbox with years of mail.
+    row_of: Vec<Option<usize>>,
     pub rows_version: u64,
     /// Where each row starts, for the display's scale.
     pub tops: Rc<[f32]>,
     pub tops_scale: f32,
-    /// The conversation chosen (its key): the one the reader shows.
+    /// The conversation open (its key): the one the reader shows, the
+    /// one chosen alone. None while several are chosen.
     pub selected: Option<String>,
+    /// The conversations chosen together, where the keyboard is and where
+    /// a ⇧ range starts (list.rs: `Choice`).
+    pub choice: list::Choice,
     pub reading: reader::Reading,
     /// Find: the search field, and what's being looked for.
     pub search: olo_kit::Child<olo_kit::search::SearchField>,
@@ -475,22 +536,18 @@ pub struct Mail {
     /// Whether the conversation had its scroll bar when last drawn.
     pub chat_bar: bool,
     pub focus: FocusHandle,
+    pub reader_focus: FocusHandle,
     /// Each account's watch and worker, by its id; whether the session's
     /// service keeps them in step (the window's watches let go of then,
     /// started again when it stops: its lock file's watched).
     lives: Vec<(String, Live)>,
     workers: HashMap<String, Worker>,
+    /// What each account's worker was started for ([`olo_mail::servers::reach`]).
+    reaches: HashMap<String, Option<String>>,
     served: bool,
     pub standing: HashMap<String, Standing>,
     jobs: u64,
-    /// Changes shown before the server's said so: each with how many of
-    /// its job's changes are still out (each put on every book read till
-    /// the last is back).
-    /// Changes shown before their servers have them: each with the jobs
-    /// it waits for (one a change sent: two acts of one change were one
-    /// job, and the first back said the whole was done: Astra's and
-    /// Neon's reviews).
-    pending: Vec<(Vec<u64>, Vec<Op>)>,
+    pending: Vec<Pending>,
     /// The thread that writes snoozes in turn (made the first time), and
     /// the jobs that let go of or put back a draft's record.
     snooze_tx: Option<std::sync::mpsc::Sender<SnoozeWrite>>,
@@ -510,7 +567,13 @@ pub struct Mail {
     /// The composers open (their drafts' ids); quitting (once they've all
     /// closed); drafts to open again after an upgrade.
     open_composers: Vec<String>,
-    quitting: bool,
+    quitting: Option<resident::Quit>,
+    /// The service is being told Mail quit on a worker; its result ends
+    /// Mail, or says why it stays.
+    leaving: bool,
+    /// Closing the window (once the composers have closed and nothing is
+    /// being sent): Mail runs on with no window.
+    closing: bool,
     restore_composers: Vec<String>,
     /// Drafts carried across an upgrade that couldn't be kept here (why):
     /// their composers opened from these.
@@ -580,11 +643,22 @@ struct Carried {
     /// (written by the old one on its way out, a full disk lost the only
     /// copy, and a slow one ran past the upgrade's wait: Astra's review).
     drafts: Vec<Draft>,
+    /// No window was open: the new process opens none either (a window
+    /// the person closed doesn't come back with an upgrade), and `main`
+    /// is what the next one opens with.
+    windowless: bool,
 }
 
 /// The windows' states made one (`olo_kit::on_upgrade`): a composer's
-/// says its draft's id, the main window's is its own.
+/// says its draft's id, the main window's is its own. With no window
+/// open, what the next one opens with, and that none is open.
 fn carried(states: Vec<String>) -> Option<String> {
+    // (Counted, not read from the states: a window busy past the
+    // upgrade's wait for them answers nothing, and is still open.)
+    if olo_kit::window_count() == 0 {
+        let main = resident::peek().and_then(|s| serde_json::from_str::<Carried>(&s).ok()).and_then(|c| c.main);
+        return serde_json::to_string(&Carried { main, windowless: true, ..Carried::default() }).ok();
+    }
     let mut c = Carried::default();
     for s in states {
         let v = serde_json::from_str::<serde_json::Value>(&s).ok();
@@ -607,6 +681,11 @@ fn carried(states: Vec<String>) -> Option<String> {
 struct Saved {
     place: Place,
     selected: Option<String>,
+    /// The conversations chosen together (several: the one open alone
+    /// isn't said again here).
+    chosen: Vec<String>,
+    anchor: Option<String>,
+    cursor: Option<String>,
     finding: String,
     expanded: Vec<String>,
     /// The assistant's conversation: each question, its answer, whether
@@ -622,18 +701,51 @@ const SERVER_FINDS: usize = 40;
 impl Mail {
     fn new(cx: &mut Cx<Self>) -> Mail {
         let demo = demo();
-        let mut settings: Settings = if demo { Settings::default() } else { olo_kit::store::load(&settings_path()).unwrap_or_default() };
+        let settings: Settings = if demo { Settings::default() } else { olo_kit::store::load(&settings_path()).unwrap_or_default() };
+        let clock = cx.messenger();
+        olo_kit::settings::watch(move |s| {
+            clock.send(Msg::Clock(s.clock.twenty_four_hour));
+        });
+        let mut v = Self::with_store(cx, open_store(), settings, demo);
+        if let Some(key) = to_show(&std::env::args().skip(1).collect::<Vec<_>>()) {
+            v.reveal = Some(key);
+        }
+        // Notifications of new mail: a click shows the message.
+        let shown = cx.messenger();
+        v.notifier = Some(Notifier::with_events("Mail", "olo-mail", move |e| {
+            if let NoteEvent::Action { key, .. } = &e
+                && let Some(letter) = key.strip_prefix("show:")
+            {
+                shown.send(Msg::Reveal(letter.to_owned()));
+            }
+        }));
+        v.load(cx);
+        v
+    }
+
+    fn with_store(cx: &mut Cx<Self>, store: Store, mut settings: Settings, demo: bool) -> Mail {
         let mut selected = None;
+        let mut choice = list::Choice::default();
+        let mut restored = false;
         let mut finding = String::new();
         let mut turns = Vec::new();
         let mut expanded = Vec::new();
-        let carried = olo_kit::restored_state()
+        // (What the last main window left, or what an upgrade carried,
+        // which `main` took; a window opened without `main`, as a test
+        // opens one, takes it here.)
+        let carried = resident::take()
+            .or_else(olo_kit::restored_state)
             .and_then(|s| serde_json::from_str::<Carried>(&s).ok().filter(|c| c.main.is_some() || !c.composers.is_empty()).or(Some(Carried { main: Some(s), ..Carried::default() })));
         let restore_composers = carried.as_ref().map(|c| c.composers.clone()).unwrap_or_default();
         let carried_drafts = carried.as_ref().map(|c| c.drafts.clone()).unwrap_or_default();
         if let Some(saved) = carried.and_then(|c| c.main).and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
             settings.place = saved.place;
             selected = saved.selected;
+            restored = true;
+            choice.keys.extend(saved.chosen);
+            choice.keys.extend(selected.iter().cloned());
+            choice.anchor = saved.anchor.or_else(|| selected.clone());
+            choice.cursor = saved.cursor.or_else(|| selected.clone());
             finding = saved.finding;
             expanded = saved.expanded;
             turns = saved.turns.into_iter().map(|(question, answer, failed)| assistant::Turn { question, answer, failed, ..Default::default() }).collect();
@@ -666,14 +778,6 @@ impl Mail {
             let text = finding.clone();
             search.update(cx, |f, cx| f.set_text(text, cx));
         }
-        let clock = cx.messenger();
-        olo_kit::settings::watch(move |s| {
-            clock.send(Msg::Clock(s.clock.twenty_four_hour));
-        });
-        let store = open_store();
-        // (The drafts carried across the upgrade kept here, where they're
-        // newer than what's kept: in the demo, its store made afresh had
-        // lost them: Astra's review.)
         let kept_drafts = store.drafts();
         let mut carried = Vec::new();
         for d in carried_drafts {
@@ -691,7 +795,7 @@ impl Mail {
         let mut v = Mail {
             settings,
             demo,
-            h24: false,
+            h24: olo_kit::when::twenty_four_hour(),
             store,
             accounts: Vec::new(),
             book: Arc::new(Book::default()),
@@ -701,9 +805,11 @@ impl Mail {
             snoozed: Vec::new(),
             drafts: Vec::new(),
             rows: Rc::new(Vec::new()),
+            row_of: Vec::new(),
             rows_version: 0,
             tops: Rc::from(vec![0.0f32]),
             tops_scale: 0.0,
+            choice,
             selected,
             reading: reader::Reading::default(),
             search,
@@ -721,8 +827,10 @@ impl Mail {
             chat_scroll: ScrollHandle::new(),
             chat_bar: false,
             focus: FocusHandle::new(),
+            reader_focus: FocusHandle::new(),
             lives: Vec::new(),
             workers: HashMap::new(),
+            reaches: HashMap::new(),
             served: false,
             standing: HashMap::new(),
             jobs: 0,
@@ -734,7 +842,9 @@ impl Mail {
             awaiting: Vec::new(),
             proposals: 100,
             open_composers: Vec::new(),
-            quitting: false,
+            quitting: None,
+            leaving: false,
+            closing: false,
             restore_composers,
             carried,
             replying: Default::default(),
@@ -757,29 +867,15 @@ impl Mail {
             deleting: None,
             loaded_n: 0,
             book_edits: 0,
-            quiet_open: false,
+            quiet_open: restored,
             _watch: None,
             due: Due::default(),
             active: true,
         };
         v.reading.expanded.extend(expanded);
-        if let Some(key) = to_show(&std::env::args().skip(1).collect::<Vec<_>>()) {
-            v.reveal = Some(key);
-        }
-        // Notifications of new mail: a click shows the message.
-        let shown = cx.messenger();
-        v.notifier = Some(Notifier::with_events("Mail", "olo-mail", move |e| {
-            if let NoteEvent::Action { key, .. } = &e
-                && let Some(letter) = key.strip_prefix("show:")
-            {
-                shown.send(Msg::Reveal(letter.to_owned()));
-            }
-        }));
-        v.load(cx);
         v
     }
 
-    /// What's kept read (on a worker), and the book made of it.
     fn load(&mut self, cx: &mut Cx<Self>) {
         if self.loads > 0 && self.loading_in_flight() {
             self.reading_again = true;
@@ -807,13 +903,61 @@ impl Mail {
         self.loaded_n != self.loads
     }
 
-    /// Each account kept in step: its worker for what's asked now, and
-    /// its watch (where the session's service isn't keeping it already);
-    /// those of accounts gone, let go.
+    /// Retire state tied to a previous save before following repaired
+    /// Message-IDs or applying local changes to the incoming book.
+    fn install_book(&mut self, book: Arc<Book>) -> bool {
+        let reaches: HashMap<_, _> = book.accounts.iter().map(|m| (m.account.id(), m.reach.clone())).collect();
+        let moved = reaches != self.reaches;
+        let same = |a: &String| reaches.get(a).is_some_and(|r| self.reaches.get(a) == Some(r));
+        // A new inbox at the same address can reuse the old Message-IDs.
+        if self.reaches.iter().any(|(a, r)| reaches.get(a) != Some(r)) {
+            let kept = |key: &String| self.book.letter(key).is_some_and(|i| same(&self.book.accounts[self.book.letters[i].account].account.id()));
+            self.choice.keys.retain(kept);
+            self.choice.anchor = self.choice.anchor.take().filter(kept);
+            self.choice.cursor = self.choice.cursor.take().filter(kept);
+            self.selected = self.selected.take().filter(kept);
+            if self.selected.is_none() {
+                self.reading = reader::Reading::default();
+            } else {
+                let r = &self.reading;
+                let old: Vec<_> = r.bodies.keys().chain(r.failed.keys()).chain(r.asked.iter()).chain(r.read_at.keys()).filter(|k| !kept(k)).cloned().collect();
+                for k in old {
+                    self.reading.forget(&k);
+                }
+                self.reading.compose_after = self.reading.compose_after.take().filter(|(key, _)| kept(key));
+            }
+            self.history.clear();
+            self.undo_tokens.clear();
+            self.redo_tokens.clear();
+            self.moved_to.clear();
+            self.found = None;
+        }
+        self.workers.retain(|a, _| same(a));
+        self.lives.retain(|(a, _)| same(a));
+        self.pending.retain(|p| reaches.get(&p.account) == Some(&p.reach) && (p.reach.is_some() || !p.account.starts_with("imap:")));
+        self.book_edits += 1;
+        if let Some(key) = &self.selected
+            && book.letter(key).is_none()
+            && let Some(repaired) = self.reading.follow(key, &self.book, &book)
+        {
+            self.choice.replace(key, &repaired);
+            self.selected = Some(repaired);
+            self.places.update(Visit { place: self.settings.place.clone(), thread: self.selected.clone() });
+        }
+        self.book = if self.pending.is_empty() {
+            book
+        } else {
+            let mut book = Arc::unwrap_or_clone(book);
+            for pending in &self.pending {
+                apply(&mut book, &pending.ops);
+            }
+            Arc::new(book)
+        };
+        self.reaches = reaches;
+        moved
+    }
+
     fn connect(&mut self, cx: &mut Cx<Self>) {
-        let ids: Vec<String> = self.accounts.iter().map(Account::id).collect();
-        self.workers.retain(|a, _| ids.contains(a));
-        self.lives.retain(|(a, _)| ids.contains(a));
         self.served = service::running(&self.store);
         if self.served {
             // (The service keeps them in step: two watches of one
@@ -823,15 +967,17 @@ impl Mail {
         for a in self.accounts.clone() {
             let id = a.id();
             if !self.workers.contains_key(&id) {
-                self.workers.insert(id.clone(), Worker::start(a.clone(), self.store.clone()));
+                let reach = self.reaches.get(&id).cloned().flatten();
+                self.workers.insert(id.clone(), Worker::start(a.clone(), self.store.clone(), reach));
             }
             if !self.served && !self.lives.iter().any(|(x, _)| *x == id) {
                 let send = cx.messenger();
                 let told = id.clone();
+                let reach = self.reaches.get(&id).cloned().flatten();
                 self.lives.push((
                     id,
-                    Live::start(a.clone(), self.store.clone(), move |t| {
-                        send.send(Msg::Told(told.clone(), t));
+                    Live::start(a.clone(), self.store.clone(), reach.clone(), move |t| {
+                        send.send(Msg::Told(told.clone(), reach.clone(), t));
                     }),
                 ));
             }
@@ -874,33 +1020,54 @@ impl Mail {
             rows
         };
         if *self.rows != rows {
+            self.row_of.clear();
+            self.row_of.resize(self.book.threads.len(), None);
+            for (i, &thread) in rows.iter().enumerate() {
+                self.row_of[thread] = Some(i);
+            }
             self.rows = Rc::new(rows);
             self.rows_version += 1;
         }
-        // (The one chosen, gone from the book, or not among what's found:
-        // nothing is. A search left the reader on a message it hadn't
-        // found.)
-        if let Some(key) = &self.selected
-            && !self.loading
-            && (self.book.thread(key).is_none() || !self.finding.is_empty() && !self.rows.iter().any(|&t| self.book.threads[t].key == *key))
-        {
-            self.selected = None;
-            self.reading.thread = None;
+        // After a search, sync or move, only rows still shown can be
+        // acted on. Seeing the last remaining row doesn't mark it read.
+        let quiet = self.quiet_open;
+        if !self.loading {
+            let mut choice = std::mem::take(&mut self.choice);
+            choice.retain(self);
+            self.choice = choice;
+            let open = self.choice.single();
+            if self.selected != open {
+                self.selected = open;
+                self.reading.thread = None;
+                self.quiet_open = true;
+            }
         }
         self.read_open(cx);
+        self.quiet_open = quiet;
         self.wake_when_due(cx);
         cx.invalidate();
     }
 
     /// The conversation chosen.
     pub fn thread(&self) -> Option<&Thread> {
-        self.selected.as_ref().and_then(|k| self.book.thread(k)).map(|i| &self.book.threads[i])
+        self.selected.as_ref().and_then(|k| self.thread_index(k)).map(|i| &self.book.threads[i])
     }
 
-    /// The conversation chosen's place among the rows.
+    fn thread_index(&self, key: &str) -> Option<usize> {
+        self.book.thread_of(self.book.letter(key)?)
+    }
+
+    fn row(&self, key: &str) -> Option<usize> {
+        let t = self.thread_index(key)?;
+        self.row_of.get(t).copied().flatten()
+    }
+
+    fn shown_key(&self, key: &str) -> Option<&String> {
+        self.row(key).map(|row| &self.book.threads[self.rows[row]].key)
+    }
+
     fn row_of_selected(&self) -> Option<usize> {
-        let key = self.selected.as_ref()?;
-        self.rows.iter().position(|&t| self.book.threads[t].key == *key)
+        self.row(self.selected.as_ref()?)
     }
 
     /// Choose `place` (a visit, for Go ▸ Back).
@@ -917,6 +1084,7 @@ impl Mail {
             self.finding.clear();
         }
         self.selected = None;
+        self.choice = list::Choice::default();
         self.places.visit(Visit { place, thread: None });
         self.sidebar_pane.show_rest();
         self.list_pane.show_pane();
@@ -924,9 +1092,42 @@ impl Mail {
         self.refresh(cx);
     }
 
-    /// Choose a conversation (None: none): the reader shows it, its
+    /// Choose a conversation alone (None: none): the reader shows it, its
     /// unread marked read.
     pub fn select(&mut self, key: Option<String>, cx: &mut Cx<Self>) {
+        self.choice = list::Choice::one(key.clone());
+        self.open(key, cx);
+        cx.invalidate();
+    }
+
+    /// Apply the kit's selection rules to the rows on screen. Moving
+    /// the cursor or narrowing a range to one row never marks mail read.
+    pub fn choose(&mut self, f: impl FnOnce(&mut olo_kit::list::ListState, usize), cx: &mut Cx<Self>) {
+        let mut l = self.choice.state(self);
+        f(&mut l, self.rows.len());
+        self.choice = list::Choice::of(self, &l);
+        self.focus.focus(cx);
+        self.reading.selection = None;
+        let quiet = self.quiet_open;
+        self.quiet_open = true;
+        self.open(self.choice.single(), cx);
+        self.quiet_open = quiet;
+        if let Some(row) = l.cursor {
+            list::reveal(self, row);
+        }
+        cx.invalidate();
+    }
+
+    /// In list order, including when just one row is highlighted.
+    pub fn chosen_threads(&self) -> Vec<&Thread> {
+        let mut rows: Vec<_> = self.choice.keys.iter().filter_map(|k| self.row(k)).collect();
+        rows.sort_unstable();
+        rows.into_iter().map(|i| &self.book.threads[self.rows[i]]).collect()
+    }
+
+    /// The conversation of `key` opened in the reader (None: none), what's
+    /// chosen left as it is.
+    fn open(&mut self, key: Option<String>, cx: &mut Cx<Self>) {
         if self.selected == key {
             return;
         }
@@ -1004,6 +1205,7 @@ impl Mail {
         let fresh = self.reading.fresh.remove(key);
         let send = cx.messenger();
         let k = key.to_owned();
+        let (id, reach) = (a.account.id(), self.reaches.get(&a.account.id()).cloned().flatten());
         worker.ask(Job::Whole {
             folder,
             validity,
@@ -1012,7 +1214,7 @@ impl Mail {
             fresh,
             reply: Box::new(move |r| {
                 let read = r.map(|raw| Arc::new(reader::Read::of(raw)));
-                send.send(Msg::Whole(k, u64::from(copy_uid), read));
+                send.send(Msg::Bound(id, reach, Box::new(Msg::Whole(k, u64::from(copy_uid), read))));
             }),
         });
     }
@@ -1123,7 +1325,11 @@ impl Mail {
                     // old words came back: Astra's and Neon's reviews.)
                     let mut out = Vec::new();
                     for (key, d) in &records {
+                        // (Only where the account is still the saved version
+                        // it was put on: else its copy there is left, the
+                        // record here let go of all the same.)
                         if let Some(old) = &d.server
+                            && self.reaches.get(&old.account) == Some(&old.reach)
                             && let Some(ai) = self.book.account(&old.account)
                             && let Some(trash) = self.folder_of(ai, Role::Trash)
                         {
@@ -1188,10 +1394,17 @@ impl Mail {
                 return Err(olo_kit::words::tr("This conversation can’t be snoozed: its messages have no Message-ID to find them by again.").into());
             }
             Action::Snooze(until) => vec![What::Snooze {
-                snooze: Snooze { account: id.clone(), ids: letters().map(|l| l.s.id.clone()).filter(|i| !i.is_empty()).collect(), until: *until, at: now(), subject: t.subject.clone() },
+                snooze: Snooze {
+                    account: id.clone(),
+                    ids: letters().map(|l| l.s.id.clone()).filter(|i| !i.is_empty()).collect(),
+                    until: *until,
+                    at: now(),
+                    subject: t.subject.clone(),
+                    reach: a.reach.clone(),
+                },
                 on: true,
             }],
-            Action::Wake => match self.snoozed.iter().find(|s| s.account.eq_ignore_ascii_case(&id) && letters().any(|l| s.ids.contains(&l.s.id))) {
+            Action::Wake => match self.snoozed.iter().find(|s| s.account.eq_ignore_ascii_case(&id) && s.reach == a.reach && letters().any(|l| s.ids.contains(&l.s.id))) {
                 Some(s) => vec![What::Snooze { snooze: s.clone(), on: false }],
                 None => Vec::new(),
             },
@@ -1355,7 +1568,7 @@ impl Mail {
                 jobs.push(job);
             }
             What::Snooze { snooze, on } => {
-                self.snoozed.retain(|s| !(s.account == snooze.account && s.ids == snooze.ids));
+                self.snoozed.retain(|s| !(s.account == snooze.account && s.reach == snooze.reach && s.ids == snooze.ids));
                 if *on {
                     self.snoozed.push(snooze.clone());
                 }
@@ -1378,10 +1591,12 @@ impl Mail {
         }
         self.book_edits += 1;
         apply(Arc::make_mut(&mut self.book), &ops);
-        if !ops.is_empty() {
-            self.pending.push((jobs.clone(), ops));
+        if !ops.is_empty()
+            && let What::Flag { account, .. } | What::Move { account, .. } = what
+        {
+            let reach = self.reaches.get(account).cloned().flatten();
+            self.pending.push(Pending { account: account.clone(), reach, jobs: jobs.clone(), ops });
         }
-        self.refresh(cx);
         Ok(jobs)
     }
 
@@ -1395,7 +1610,7 @@ impl Mail {
                 for (job, snooze, on, send) in rx {
                     let r = store
                         .change_snoozed(|all| {
-                            all.retain(|s| !(s.account == snooze.account && s.ids == snooze.ids));
+                            all.retain(|s| !(s.account == snooze.account && s.reach == snooze.reach && s.ids == snooze.ids));
                             if on {
                                 all.push(snooze);
                             }
@@ -1451,10 +1666,12 @@ impl Mail {
             _ => None,
         };
         let send = cx.messenger();
+        let (id, reach) = (account.to_owned(), self.reaches.get(account).cloned().flatten());
         worker.ask(Job::Act {
             act,
             reply: Box::new(move |r| {
-                send.send(Msg::Done(
+                let bound = |m: Msg| Msg::Bound(id, reach, Box::new(m));
+                send.send(bound(Msg::Done(
                     job,
                     r.map(|mut d| {
                         if let Some((to, letters)) = &moving {
@@ -1463,7 +1680,7 @@ impl Mail {
                         }
                         d
                     }),
-                ));
+                )));
             }),
         });
         Some(job)
@@ -1479,11 +1696,21 @@ impl Mail {
             self.ask_delete(keys, cx);
             return Ok(Vec::new());
         }
-        let threads: Vec<Thread> = keys.iter().filter_map(|k| self.book.thread(k)).map(|i| self.book.threads[i].clone()).collect();
+        let threads: Vec<Thread> = keys.iter().filter_map(|k| self.thread_index(k)).map(|i| self.book.threads[i].clone()).collect();
         if threads.is_empty() {
             return Err(olo_kit::words::tr("That conversation isn’t here any more.").into());
         }
         let mut steps = Vec::new();
+        // A folder name belongs to one account. A command can arrive
+        // after the menu opened, or directly from an agent.
+        if let Action::MoveTo(to) = &action {
+            let account = threads[0].account;
+            if threads.iter().any(|t| t.account != account) || !self.book.accounts[account].folders.iter().any(|f| f.name == *to && !matches!(f.role, Role::Drafts | Role::Sent)) {
+                let why = olo_kit::words::tr("Choose a folder in the same account as the selected conversations.").to_owned();
+                self.say(why.clone(), cx);
+                return Err(why);
+            }
+        }
         for t in &threads {
             match self.plan(t, &action) {
                 Ok(s) => steps.extend(s),
@@ -1497,7 +1724,9 @@ impl Mail {
             return Ok(Vec::new());
         }
         // (The next one chosen, where this one leaves the place.)
-        let next = if action.removes() && threads.iter().any(|t| Some(&t.key) == self.selected.as_ref()) { self.next_after(keys) } else { None };
+        let chose = |t: &Thread| self.choice.keys.contains(&t.key);
+        let next = if action.removes() && threads.iter().any(chose) { self.next_after(keys) } else { None };
+        let left = threads.iter().any(chose);
         let mut jobs = Vec::new();
         let mut done = Vec::new();
         let mut failed = None;
@@ -1534,14 +1763,16 @@ impl Mail {
             self.say(e.clone(), cx);
             return Err(e);
         }
-        let name = if threads.len() == 1 { format!("{} “{}”", action.name(), threads[0].subject) } else { olo_kit::tr!("{} {} Conversations", action.name(), threads.len()) };
+        let verb = olo_kit::words::tr(action.name());
+        let name = if threads.len() == 1 { format!("{verb} “{}”", threads[0].subject) } else { olo_kit::tr!("{} ({})", verb, threads.len()) };
         let back: Vec<What> = done.iter().rev().map(|s| self.inverse(s)).collect();
         self.record(olo_kit::undo::Purpose::Do, name.clone(), What::batch(back));
         if action.removes() {
             if let Some(n) = next {
                 self.look(Some(n), cx);
-            } else if threads.iter().any(|t| Some(&t.key) == self.selected.as_ref()) {
+            } else if left {
                 self.selected = None;
+                self.choice = list::Choice::default();
             }
             // (Taken back by Message-ID: one with none only by where the
             // server says it went, which it may not: no promise made.)
@@ -1570,13 +1801,19 @@ impl Mail {
             for s in &steps {
                 let _ = self.perform(s, cx);
             }
+            self.refresh(cx);
         }
     }
 
-    /// The row after those of `keys` (else the one before them).
+    /// The row after those of `keys` (else the one before them), from
+    /// the one open or, of several chosen, the keyboard's.
     fn next_after(&self, keys: &[String]) -> Option<String> {
-        let at = self.row_of_selected()?;
-        let gone = |i: usize| keys.contains(&self.book.threads[i].key);
+        let at = self.row_of_selected().or_else(|| {
+            let key = self.choice.cursor.as_ref()?;
+            self.rows.iter().position(|&t| self.book.threads[t].key == *key)
+        })?;
+        let gone: std::collections::HashSet<_> = keys.iter().collect();
+        let gone = |i: usize| gone.contains(&self.book.threads[i].key);
         self.rows[at + 1..].iter().find(|&&t| !gone(t)).or_else(|| self.rows[..at].iter().rev().find(|&&t| !gone(t))).map(|&t| self.book.threads[t].key.clone())
     }
 
@@ -1617,7 +1854,7 @@ impl Mail {
             let numbered: Vec<(String, u32)> =
                 t.letters.iter().filter_map(|&l| self.book.letters[l].copies.iter().find(|c| c.folder == trash && c.uid > 0).map(|c| (self.book.letters[l].key.clone(), c.uid))).collect();
             if !numbered.is_empty() {
-                out.push(Doomed { account: a.account.id(), folder: a.folders[trash].name.clone(), validity: a.folders[trash].validity, numbered });
+                out.push(Doomed { account: a.account.id(), folder: a.folders[trash].name.clone(), validity: a.folders[trash].validity, numbered, reach: a.reach.clone() });
             }
         }
         out
@@ -1627,17 +1864,23 @@ impl Mail {
     /// those, numbered as they were when asked (renumbered since, the
     /// server refuses).
     fn delete_for_good(&mut self, keys: &[String], doomed: Vec<Doomed>, cx: &mut Cx<Self>) {
-        for Doomed { account, folder, validity, numbered } in doomed {
+        for Doomed { account, folder, validity, numbered, reach } in doomed {
+            // (The account saved again while it was asked: nothing deleted
+            // by numbers that may be another message's now.)
+            if self.reaches.get(&account) != Some(&reach) {
+                self.say(olo_kit::words::tr("Nothing was deleted: the account was saved again while you were asked."), cx);
+                continue;
+            }
             let uids: Vec<u32> = numbered.iter().map(|(_, u)| *u).collect();
             if let Some(job) = self.send_act(&account, Act::Delete { folder: folder.clone(), validity, uids }, cx) {
                 let ops: Vec<Op> = numbered.iter().map(|(l, _)| Op::Move { letter: l.clone(), from: Some(folder.clone()), to: None }).collect();
                 self.book_edits += 1;
                 apply(Arc::make_mut(&mut self.book), &ops);
-                self.pending.push((vec![job], ops));
+                self.pending.push(Pending { account, reach, jobs: vec![job], ops });
             }
         }
         // (The next to look at: nothing marked read by it: Neon's review.)
-        if keys.iter().any(|k| Some(k) == self.selected.as_ref()) {
+        if keys.iter().any(|k| self.choice.keys.contains(k)) {
             let next = self.next_after(keys);
             self.look(next, cx);
         }
@@ -1645,7 +1888,7 @@ impl Mail {
     }
 
     /// Whether the trash is what's shown (every account's, or one's).
-    fn trash_shown(&self) -> bool {
+    pub fn trash_shown(&self) -> bool {
         match &self.settings.place {
             Place::All { of } => *of == Gathered::Trash,
             Place::Folder { account, folder } => self.book.account(account).and_then(|a| self.book.accounts[a].folders.iter().find(|f| f.name == *folder)).is_some_and(|f| f.role == Role::Trash),
@@ -1686,6 +1929,7 @@ impl Mail {
             self.say(olo_kit::tr!("It couldn’t be taken back: {}", wrong.unwrap_or_default()), cx);
             return None;
         }
+        self.refresh(cx);
         let back: Vec<What> = done.iter().rev().map(|s| self.inverse(s)).collect();
         self.record(if redo { Purpose::Redo } else { Purpose::Undo }, step.name.clone(), What::batch(back));
         match wrong {
@@ -1752,6 +1996,21 @@ impl Mail {
             book.snooze(&self.snoozed);
         }
         self.refresh(cx);
+    }
+
+    /// Keep the entire target until the message arrives. A bare key
+    /// from an older notification cannot identify an IMAP account.
+    fn reveal_notice(&mut self, target: &str, cx: &mut Cx<Self>) {
+        let key = target.split_once(':').map_or(target, |(key, _)| key);
+        let Some(ti) = self.book.thread(key) else {
+            self.reveal = Some(target.to_owned());
+            return;
+        };
+        self.reveal = None;
+        let (id, reach) = assistant::origin(&self.book, ti);
+        if self.reaches.get(&id) == Some(&reach) && service::target(&id, reach.as_deref(), key).as_deref() == Some(target) {
+            self.reveal(key, false, cx);
+        }
     }
 
     /// A message shown: its conversation chosen, in a place that shows it
@@ -1850,6 +2109,7 @@ impl Mail {
         let gathered: Arc<std::sync::Mutex<Gathering>> = Arc::new(std::sync::Mutex::new((workers.len(), Vec::new(), Vec::new())));
         for (a, within) in workers {
             let (send, gathered, words, id) = (cx.messenger(), gathered.clone(), words.clone(), a.clone());
+            let reach = self.reaches.get(&a).cloned().flatten();
             // (Keys as the book makes them: Gmail's messages sharing a
             // Message-ID by their Gmail ids too.)
             let ai = self.book.account(&a);
@@ -1862,7 +2122,10 @@ impl Mail {
                     reply: Box::new(move |r| {
                         let mut g = gathered.lock().unwrap_or_else(|e| e.into_inner());
                         match r {
-                            Ok(found) => g.1.extend(found.into_iter().map(|(folder, validity, m)| olo_mail::book::letter_key(&id, &m, &folder, validity, &shared))),
+                            Ok(found) => {
+                                let keys = found.into_iter().map(|(folder, validity, m)| olo_mail::book::letter_key(&id, &m, &folder, validity, &shared)).collect();
+                                g.1.push((id.clone(), reach, keys));
+                            }
                             Err(e) => g.2.push(format!("{}: {e}", id.split_once(':').map_or(id.as_str(), |(_, a)| a))),
                         }
                         g.0 -= 1;
@@ -1892,9 +2155,10 @@ impl Mail {
             for (id, w) in &self.workers {
                 let send = cx.messenger();
                 let id = id.clone();
+                let reach = self.reaches.get(&id).cloned().flatten();
                 w.ask(Job::Sync {
                     reply: Box::new(move |r| {
-                        send.send(Msg::Told(id, r.map_or_else(Told::Failed, Told::Synced)));
+                        send.send(Msg::Told(id, reach, r.map_or_else(Told::Failed, Told::Synced)));
                     }),
                 });
             }
@@ -1940,7 +2204,7 @@ impl Mail {
                 // its mailbox, numbering and UID, and its key.)
                 let forwards = l.copies.iter().find(|c| c.uid > 0).and_then(|c| {
                     let f = a.folders.get(c.folder)?;
-                    Some(olo_mail::store::OnServer { account: a.account.id(), folder: f.name.clone(), uid: c.uid, validity: f.validity, key: l.key.clone() })
+                    Some(olo_mail::store::OnServer { account: a.account.id(), folder: f.name.clone(), uid: c.uid, validity: f.validity, key: l.key.clone(), reach: a.reach.clone() })
                 });
                 let opening = composer::Opening::reply(&self.accounts, from, &read.mail, how, letter.to_owned(), forwards, now(), self.h24);
                 self.open_composer(opening, cx);
@@ -1954,6 +2218,9 @@ impl Mail {
     }
 
     pub fn open_composer(&mut self, opening: composer::Opening, cx: &mut Cx<Self>) {
+        if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+            return;
+        }
         if self.accounts.is_empty() {
             olo_kit::widgets::open_alert(cx, "Mail", "info", "There's no account to send from yet: connect one in Preferences ▸ Integrations.", &["OK"], |_, _| {});
             return;
@@ -2006,17 +2273,54 @@ impl Mail {
         }
     }
 
-    /// Quit: each composer closed first, as closing one does (asked to
-    /// save its changes: quitting lost them); Mail quits once they're all
-    /// closed, unless one's "save changes?" is cancelled.
-    fn quit(&mut self, cx: &mut Cx<Self>) {
+    /// Close (the window's close box, Mail ▸ Close): the window closes and
+    /// Mail runs on with none. First the same one check as Quit: the
+    /// composers report to this window, so each is closed first (asked to
+    /// save its changes), and a reply being sent or a save is waited for.
+    fn close(&mut self, cx: &mut Cx<Self>) {
+        if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+            return;
+        }
         self.composers.retain(|c| c.is_open());
         if self.composers.is_empty() {
             self.open_composers.clear();
         }
-        self.quitting = true;
+        self.closing = true;
         if self.may_quit() {
-            olo_kit::quit();
+            self.close_now(cx);
+            return;
+        }
+        if self.composers.is_empty() {
+            self.say(olo_kit::words::tr("Mail closes its window once the message being sent has gone."), cx);
+            return;
+        }
+        for c in &self.composers {
+            c.messenger().send(composer::Said::Quit(composer::Close::Window));
+        }
+    }
+
+    /// Quit: each composer closed first, as closing one does (asked to
+    /// save its changes: quitting lost them); Mail quits once they're all
+    /// closed, unless one's "save changes?" is cancelled.
+    fn quit(&mut self, cx: &mut Cx<Self>) {
+        if !self.leaving {
+            self.quit_for(resident::request_quit(), cx);
+        }
+    }
+
+    fn quit_for(&mut self, quit: resident::Quit, cx: &mut Cx<Self>) {
+        if !quit.pending() || self.quitting == Some(quit) {
+            return;
+        }
+        // Deskbar can ask again before this window sees the previous failure.
+        self.leaving = false;
+        self.quitting = Some(quit);
+        self.composers.retain(|c| c.is_open());
+        if self.composers.is_empty() {
+            self.open_composers.clear();
+        }
+        if self.may_quit() {
+            self.quit_now(cx);
             return;
         }
         // (A message being sent (an approved reply's, a composer's, what's
@@ -2027,7 +2331,7 @@ impl Mail {
             return;
         }
         for c in &self.composers {
-            c.messenger().send(composer::Said::Quit);
+            c.messenger().send(composer::Said::Quit(composer::Close::Quit(quit)));
         }
     }
 
@@ -2042,10 +2346,78 @@ impl Mail {
 
     /// Something Mail waited on to quit is done: it quits, if it's quitting
     /// and that was the last.
-    fn released(&mut self) {
-        if self.quitting && self.may_quit() {
-            olo_kit::quit();
+    fn released(&mut self, cx: &mut Cx<Self>) {
+        if self.leaving || !self.may_quit() {
+            return;
         }
+        if self.quitting.is_some() {
+            self.quit_now(cx);
+        } else if self.closing {
+            self.close_now(cx);
+        }
+    }
+
+    /// Tells the service Mail quit on a worker (blocking work stays off
+    /// the looper), then ends Mail when it says so; if it couldn't, Mail
+    /// stays open and says why. `demo()` has no service to tell.
+    fn quit_now(&mut self, cx: &mut Cx<Self>) {
+        if self.leaving {
+            return;
+        }
+        let Some(quit) = self.quitting else { return };
+        self.leaving = true;
+        if demo() {
+            self.message(Msg::QuitResult(quit, Ok(())), cx);
+            return;
+        }
+        let messenger = cx.messenger();
+        match resident::start_quit(quit, &olo_mail::store::root(), move |result| {
+            let _ = messenger.send(Msg::QuitResult(quit, result));
+            #[cfg(test)]
+            if let Some(sent) = QUIT_RESULT_POSTED.lock().unwrap().take() {
+                let _ = sent.send(());
+            }
+        }) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.leaving = false;
+                self.quitting = None;
+            }
+            Err(e) => self.message(Msg::QuitResult(quit, Err(e.to_string())), cx),
+        }
+    }
+
+    /// Clears a pending Close or Quit notice that a superseded Quit, a
+    /// cancelled Close or a failed Quit replaces; true if one was there.
+    fn clear_quit_notices(&mut self) -> bool {
+        let close = olo_kit::words::tr("Mail closes its window once the message being sent has gone.");
+        let quit = olo_kit::words::tr("Mail quits once the message being sent has gone.");
+        if self.notice.as_ref().is_some_and(|(said, _)| *said == close || *said == quit) {
+            self.notice = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// A deferred launch was handed back to Mail's main handler; clear any
+    /// closing or quitting notice it replaces and redraw.
+    fn after_quit_flushed(&mut self, cx: &mut Cx<Self>) {
+        self.clear_quit_notices();
+        cx.invalidate();
+    }
+
+    /// The window closes and Mail runs on without it: what the next one
+    /// opens with kept (its place, its selection).
+    fn close_now(&mut self, cx: &mut Cx<Self>) {
+        if self.leaving {
+            return;
+        }
+        let main = self.save_state(cx);
+        if let Ok(state) = serde_json::to_string(&Carried { main, ..Carried::default() }) {
+            resident::keep(state);
+        }
+        cx.close_window();
     }
     // The assistant.
 
@@ -2113,6 +2485,9 @@ impl Mail {
     /// taken back the same way), its card done once the server's said so;
     /// or sent (a reply, to whom and what its card fixed).
     fn approve(&mut self, id: u64, cx: &mut Cx<Self>) {
+        if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+            return;
+        }
         let Some(p) = self.proposal(id).cloned() else { return };
         if p.state != assistant::State::Waiting {
             return;
@@ -2122,6 +2497,14 @@ impl Mail {
             return;
         };
         let key = self.book.threads[ti].key.clone();
+        // (Only on the account, and the saved version of it, the card was
+        // made from: else a conversation of the same Message-ID in the one
+        // that took its place.)
+        let (account, reach) = &p.origin;
+        if assistant::origin(&self.book, ti) != p.origin || self.reaches.get(account) != Some(reach) || (account.starts_with("imap:") && reach.is_none()) {
+            self.set_proposal(id, assistant::State::Failed(olo_kit::words::tr("This account changed. Mail didn’t apply the suggestion.").into()));
+            return;
+        }
         match &p.kind {
             assistant::Kind::Reply(r) => {
                 // (The message it answers still where the card found it,
@@ -2297,20 +2680,28 @@ impl Mail {
         }
     }
 
-    /// Whether the conversation chosen can be acted on.
+    /// The conversations chosen that can be acted on (those chosen
+    /// together, else the one open), by key.
     fn chosen(&self) -> Option<Vec<String>> {
-        self.selected.clone().filter(|k| self.book.thread(k).is_some()).map(|k| vec![k])
+        let keys: Vec<String> = self.chosen_threads().iter().map(|t| t.key.clone()).collect();
+        (!keys.is_empty()).then_some(keys)
     }
 
     pub fn menus(&self) -> Vec<olo_kit::Menu> {
         use olo_kit::Menu;
+        // (One open, or several chosen together: what's said of them is
+        // what any of them is; Reply and its kind only for one.)
         let t = self.thread();
-        let some = t.is_some();
-        let unread = t.is_some_and(|t| t.unread > 0);
-        let starred = t.is_some_and(|t| t.flagged);
-        let snoozed = t.is_some_and(|t| t.snoozed.is_some());
-        let in_trash = t.is_some_and(|t| self.book.in_role(t, Role::Trash));
-        let in_inbox = t.is_some_and(|t| self.book.in_role(t, Role::Inbox));
+        let ts = self.chosen_threads();
+        let one = t.is_some();
+        let some = !ts.is_empty();
+        let unread = ts.iter().any(|t| t.unread > 0);
+        let starred = !ts.is_empty() && ts.iter().all(|t| t.flagged);
+        let snoozed = ts.iter().any(|t| t.snoozed.is_some());
+        let in_trash = self.trash_shown() && ts.iter().any(|t| self.book.in_role(t, Role::Trash));
+        let in_inbox = ts.iter().any(|t| self.book.in_role(t, Role::Inbox));
+        let all_in_inbox = some && ts.iter().all(|t| self.book.in_role(t, Role::Inbox));
+        let rows = !self.rows.is_empty();
         let mut snooze = Menu::new("Snooze");
         for (name, at) in words::snooze_times(now()) {
             snooze = snooze.item(name, format!("snooze:{at}")).detail(words::until(at, now(), self.h24)).enabled(some);
@@ -2318,20 +2709,20 @@ impl Mail {
         if snoozed {
             snooze = snooze.separator().item("Unsnooze", "wake");
         }
-        // Move to: the conversation's own account's mailboxes.
+        // Move to: the conversations' own account's mailboxes (several
+        // only while they're one account's).
         let mut move_to = Menu::new("Move To");
-        if let Some(t) = t {
+        if let Some(t) = ts.first().filter(|f| ts.iter().all(|t| t.account == f.account)) {
             for &f in &self.book.folders_of(t.account) {
                 let folder = &self.book.accounts[t.account].folders[f];
-                if !matches!(folder.role, Role::Drafts | Role::Sent) && !t.folders.contains(&f) {
+                if !matches!(folder.role, Role::Drafts | Role::Sent) && !ts.iter().all(|t| t.folders.contains(&f)) {
                     move_to = move_to.item(folder.shown(), format!("move:{}", folder.name));
                 }
             }
         }
         let mut go = olo_kit::history::go_items(Menu::new("Go"), self.places.can_back(), self.places.can_forward()).separator();
-        for (i, g) in Gathered::ALL.into_iter().enumerate() {
-            let _ = i;
-            go = go.item(g.name(), format!("place:{}", g.id())).checked(self.settings.place == Place::All { of: g });
+        for g in Gathered::ALL {
+            go = go.item(olo_kit::SharedString::new(mailboxes::label(g)), format!("place:{}", g.id())).english(g.name()).checked(self.settings.place == Place::All { of: g });
         }
         go = go.separator().item("Next Conversation", "next").keys("J").item("Previous Conversation", "previous").keys("K");
         vec![
@@ -2344,6 +2735,8 @@ impl Mail {
                 .enabled(self.reading.selection.is_some())
                 .item("Select All", "select-all")
                 .key("a")
+                .item("Deselect All Conversations", "select-none")
+                .enabled(some || self.choice.cursor.is_some())
                 .separator()
                 .item("Find…", "find")
                 .key("f")
@@ -2357,19 +2750,19 @@ impl Mail {
                 .checked(self.assistant_pane.showing() || !self.assistant_pane.alone() && self.settings.assistant)
                 .separator()
                 .item("Show Every Message", "expand-all")
-                .enabled(some)
+                .enabled(one)
                 .item("Show Quoted Text", "quoted")
-                .enabled(some),
+                .enabled(one),
             Menu::new("Message")
                 .item("Reply", "reply")
                 .keys("R")
-                .enabled(some)
+                .enabled(one)
                 .item("Reply All", "reply-all")
                 .keys("A")
-                .enabled(some)
+                .enabled(one)
                 .item("Forward", "forward-message")
                 .keys("F")
-                .enabled(some)
+                .enabled(one)
                 .separator()
                 .item("Archive", "archive")
                 .keys("E")
@@ -2378,7 +2771,7 @@ impl Mail {
                 .keys("⌫")
                 .enabled(some)
                 .item("Move to Inbox", "to-inbox")
-                .enabled(some && !in_inbox)
+                .enabled(some && !all_in_inbox)
                 .submenu(move_to)
                 .separator()
                 .item(if unread { "Mark as Read" } else { "Mark as Unread" }, "toggle-read")
@@ -2387,7 +2780,11 @@ impl Mail {
                 .item(if starred { "Unstar" } else { "Star" }, "toggle-star")
                 .keys("S")
                 .enabled(some)
-                .submenu(snooze),
+                .submenu(snooze)
+                .separator()
+                .item("Toggle Selection", "choose-cursor")
+                .keys("X")
+                .enabled(rows),
             go,
             Menu::new("Assistant")
                 .item("Ask…", "assistant-ask")
@@ -2406,23 +2803,24 @@ impl Mail {
             self.save();
             self.refresh(cx);
         }
-        self.selected = visit.thread;
+        let key = visit.thread.as_deref().and_then(|key| self.shown_key(key)).cloned();
+        self.choice = list::Choice::one(key.clone());
+        self.selected = key;
         self.reading.thread = None;
         self.read_open(cx);
         cx.invalidate();
     }
 
-    /// The conversation below (or above) the chosen one chosen.
+    /// The conversation below (or above) the chosen one chosen alone.
+    /// (From the keyboard's row: of several chosen, or moved alone with
+    /// ⌘ and an arrow, that one.)
     pub fn step(&mut self, by: i32, cx: &mut Cx<Self>) {
         if self.rows.is_empty() {
             return;
         }
-        let at = match self.row_of_selected() {
-            Some(i) => (i as i64 + i64::from(by)).clamp(0, self.rows.len() as i64 - 1) as usize,
-            None => 0,
-        };
-        let key = self.book.threads[self.rows[at]].key.clone();
-        self.select(Some(key), cx);
+        let row = self.choice.cursor.as_deref().and_then(|key| self.row(key)).map_or(0, |i| i.saturating_add_signed(by as isize).min(self.rows.len() - 1));
+        self.focus.focus(cx);
+        self.select(Some(self.book.threads[self.rows[row]].key.clone()), cx);
     }
 }
 
@@ -2452,20 +2850,21 @@ fn apply(book: &mut Book, ops: &[Op]) {
 /// The search field's filters, as Mail reads them (`book::Query`).
 fn facets() -> Vec<olo_kit::search::Facet> {
     use olo_kit::search::Facet;
+    use olo_kit::words::{tr, tr_keyed};
     vec![
-        Facet::new("is", "Status").value("unread", "Unread", None).value("read", "Read", None).value("starred", "Starred", None).typed_only(),
-        Facet::new("has", "Has").value("attachment", "Attachments", None).typed_only(),
-        Facet::new("in", "In")
-            .value("inbox", "Inbox", None)
-            .value("sent", "Sent", None)
-            .value("drafts", "Drafts", None)
-            .value("archive", "Archive", None)
-            .value("trash", "Trash", None)
-            .value("anywhere", "Anywhere", None)
+        Facet::new("is", tr("Status")).value("unread", tr("Unread"), None).value("read", tr("Read"), None).value("starred", tr("Starred"), None).typed_only(),
+        Facet::new("has", tr("Has")).value("attachment", tr("Attachments"), None).typed_only(),
+        Facet::new("in", tr("In"))
+            .value("inbox", tr("Inbox"), None)
+            .value("sent", tr("Sent"), None)
+            .value("drafts", tr("Drafts"), None)
+            .value("archive", mailboxes::label(Gathered::Archive), None)
+            .value("trash", tr("Trash"), None)
+            .value("anywhere", tr("Anywhere"), None)
             .typed_only(),
-        Facet::new("from", "From").typed_only(),
-        Facet::new("to", "To").typed_only(),
-        Facet::new("subject", "Subject").typed_only(),
+        Facet::new("from", tr_keyed("Mail From", "From")).typed_only(),
+        Facet::new("to", tr_keyed("Mail To", "To")).typed_only(),
+        Facet::new("subject", tr("Subject")).typed_only(),
     ]
 }
 
@@ -2484,16 +2883,7 @@ impl View for Mail {
                 // not yet on the server are put on it. Copied every time,
                 // a big store was copied whole on the window's thread at
                 // each sync.)
-                self.book_edits += 1;
-                self.book = if self.pending.is_empty() {
-                    book
-                } else {
-                    let mut book = Arc::unwrap_or_clone(book);
-                    for (_, ops) in &self.pending {
-                        apply(&mut book, ops);
-                    }
-                    Arc::new(book)
-                };
+                let moved = self.install_book(book);
                 self.snoozed = snoozed;
                 self.drafts = drafts;
                 // (A draft saved again since it was read, here or by
@@ -2502,12 +2892,18 @@ impl View for Mail {
                 for k in stale {
                     self.reading.forget(&k);
                 }
-                if changed_accounts || first {
+                // (An account moved to another server is the same account,
+                // by its address: what it reaches says it moved.)
+                if changed_accounts || first || moved {
                     self.connect(cx);
                 }
+                let restored = first && self.quiet_open;
                 self.refresh(cx);
-                if let Some(key) = self.reveal.clone() {
-                    self.reveal(&key, false, cx);
+                self.quiet_open = false;
+                if !self.reading_again
+                    && let Some(key) = self.reveal.clone()
+                {
+                    self.reveal_notice(&key, cx);
                 }
                 if self.reading_again {
                     self.reading_again = false;
@@ -2518,7 +2914,7 @@ impl View for Mail {
                     // conversation, the assistant's conversation made of
                     // its mail: what the pictures show.)
                     if self.demo && !empty_demo() {
-                        if self.selected.is_none() {
+                        if !restored && self.selected.is_none() {
                             self.quiet_open = true;
                             self.step(0, cx);
                             self.quiet_open = false;
@@ -2567,7 +2963,20 @@ impl View for Mail {
                 self.load(cx);
                 return;
             }
-            Msg::Told(id, told) => {
+            // (From where the account was before it was moved, or from an
+            // account gone: let go of.)
+            Msg::Told(id, reach, _) if self.reaches.get(&id) != Some(&reach) => {}
+            Msg::Arrivals(id, reach, notes) => {
+                if !self.active
+                    && self.reaches.get(&id) == Some(&reach)
+                    && let Some(n) = &self.notifier
+                {
+                    for note in notes {
+                        n.show(None, note);
+                    }
+                }
+            }
+            Msg::Told(id, reach, told) => {
                 let s = self.standing.entry(id.clone()).or_default();
                 match told {
                     Told::Progress(p) => s.progress = Some(p),
@@ -2575,20 +2984,10 @@ impl View for Mail {
                         s.progress = None;
                         s.error = None;
                         s.synced = Some(SystemTime::now());
-                        // New mail, told of (the window not in front).
-                        if !synced.new.is_empty()
-                            && !self.active
-                            && let Some(n) = &self.notifier
-                        {
-                            for (key, m) in synced.new.iter().take(5) {
-                                let note = Note::new(m.from.shown())
-                                    .body(if m.snippet.is_empty() { m.subject.clone() } else { format!("{}\n{}", m.subject, m.snippet) })
-                                    .icon("mail")
-                                    .kind(NoteKind::Important)
-                                    .action(format!("show:{key}"), olo_kit::words::tr("Show"))
-                                    .shows(["--show".to_owned(), key.clone()]);
-                                n.show(None, note);
-                            }
+                        if !synced.new.is_empty() && !self.active && self.notifier.is_some() {
+                            let check = id.clone();
+                            let origin = reach.clone();
+                            cx.work(move || service::arrivals(&check, origin.as_deref(), &synced.new), move |notes| Msg::Arrivals(id, reach, notes));
                         }
                     }
                     Told::Failed(e) => {
@@ -2596,6 +2995,14 @@ impl View for Mail {
                         s.error = Some(e);
                     }
                 }
+            }
+            Msg::Bound(id, reach, inner) => {
+                if self.reaches.get(&id) == Some(&reach) {
+                    self.message(*inner, cx);
+                } else if let Some(gone) = inner.moved() {
+                    self.message(gone, cx);
+                }
+                return;
             }
             Msg::Whole(key, rev, read) => {
                 // (Only as read at the revision it's at now: one let go of
@@ -2628,13 +3035,13 @@ impl View for Mail {
                 // (What's left of filing a message sent, done: no longer
                 // waited on to quit.)
                 if self.holding.remove(&job).is_some() {
-                    self.released();
+                    self.released(cx);
                 }
                 // (A job's changes all back, or one gone wrong: no longer
                 // put on what's read.)
-                if let Some(i) = self.pending.iter().position(|(jobs, _)| jobs.contains(&job)) {
-                    self.pending[i].0.retain(|j| *j != job);
-                    if self.pending[i].0.is_empty() || result.is_err() {
+                if let Some(i) = self.pending.iter().position(|p| p.jobs.contains(&job)) {
+                    self.pending[i].jobs.retain(|j| *j != job);
+                    if self.pending[i].jobs.is_empty() || result.is_err() {
                         self.pending.remove(i);
                     }
                 }
@@ -2668,6 +3075,7 @@ impl View for Mail {
                             self.say(e, cx);
                         }
                     }
+                    self.refresh(cx);
                 }
                 self.proposal_jobs(job, &result);
                 if let Err(e) = result {
@@ -2681,6 +3089,9 @@ impl View for Mail {
             }
             Msg::Searched(words, found, wrong) => {
                 self.searching_servers = false;
+                // (Only what was found in an account still the saved
+                // version it was asked of.)
+                let found: Vec<String> = found.into_iter().filter(|(a, reach, _)| self.reaches.get(a) == Some(reach)).flat_map(|(_, _, keys)| keys).collect();
                 let n = found.len();
                 self.found = Some((words, found));
                 if wrong.is_empty() {
@@ -2733,7 +3144,12 @@ impl View for Mail {
                 let _ = self.act(&keys, action, cx);
                 return;
             }
-            Msg::Reveal(key) => return self.reveal(&key, false, cx),
+            Msg::Reveal(target) if !target.contains(':') => return self.reveal_notice(&target, cx),
+            Msg::Reveal(target) => {
+                // An IMAP click can beat the settings change notification.
+                self.reveal = Some(target);
+                self.load(cx);
+            }
             Msg::Look(key) => return self.reveal(&key, true, cx),
             Msg::Sent(answered, outstanding) => {
                 // (The message answered, marked so in its own account,
@@ -2760,7 +3176,14 @@ impl View for Mail {
                         // silence: Neon's review.)
                         // (Each counted as a message being sent till it's
                         // done: Quit and upgrades wait for it.)
-                        if let (Some(raw), Some(w)) = (filing.sent, self.workers.get(&filing.account)) {
+                        // (Only where the account still reaches the server it
+                        // was sent through: never filed on one it moved to.
+                        // Never sent again, whatever happens here.)
+                        let moved = self.reaches.get(&filing.account) != Some(&filing.reach);
+                        if moved && filing.sent.is_some() {
+                            self.say(olo_kit::words::tr("A message sent couldn’t be put in Sent: the account was moved to another server since it was sent."), cx);
+                        }
+                        if let (false, Some(raw), Some(w)) = (moved, filing.sent, self.workers.get(&filing.account)) {
                             let send = cx.messenger();
                             let held = composer::Held::new(&composer::SENDING);
                             w.ask(Job::Append {
@@ -2768,6 +3191,7 @@ impl View for Mail {
                                 raw,
                                 flags: vec!["\\Seen".into()],
                                 replacing: None,
+                                through: filing.secret.clone(),
                                 reply: Box::new(move |r| {
                                     drop(held);
                                     if let Err(e) = r {
@@ -2779,7 +3203,11 @@ impl View for Mail {
                         }
                         // (Its draft's copy and its copies in other accounts'
                         // Drafts, each let go of in its own account.)
-                        for old in filing.draft.into_iter().chain(filing.left) {
+                        // (Only where the account still reaches the server
+                        // each was put on: on another, its numbers may be
+                        // another draft's.)
+                        let here: Vec<_> = filing.draft.into_iter().chain(filing.left).filter(|old| self.reaches.get(&old.account).is_some_and(|r| *r == old.reach)).collect();
+                        for old in here {
                             let act = Act::Delete { folder: old.folder.clone(), validity: old.validity, uids: vec![old.uid] };
                             if let Some(job) = self.send_act(&old.account, act, cx) {
                                 self.holding.insert(job, composer::Held::new(&composer::SENDING));
@@ -2804,16 +3232,45 @@ impl View for Mail {
                 self.load(cx);
             }
             Msg::Drafted => {
-                self.released();
+                self.released(cx);
                 self.load(cx);
             }
             Msg::ComposerClosed(id) => {
                 self.open_composers.retain(|c| *c != id);
-                self.released();
+                self.released(cx);
                 self.load(cx);
             }
             Msg::Quit => return self.quit(cx),
-            Msg::QuitCancelled => self.quitting = false,
+            Msg::DeskbarQuit(quit) => {
+                let mut watch = DESKBAR_QUIT.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((_, pending)) = watch.as_mut()
+                    && *pending == Some(quit)
+                {
+                    *pending = None;
+                }
+                drop(watch);
+                return self.quit_for(quit, cx);
+            }
+            Msg::QuitCancelled(request) => {
+                if self.quitting != request || self.leaving {
+                    return;
+                }
+                if let Some(quit) = request {
+                    if !quit.cancel(&olo_mail::store::root()) {
+                        return;
+                    }
+                    post_to_app(FlushLaunches(quit));
+                }
+                self.quitting = None;
+                self.closing = false;
+                self.after_quit_flushed(cx);
+            }
+            Msg::Stay => {
+                self.closing = false;
+                if self.clear_quit_notices() {
+                    cx.invalidate();
+                }
+            }
             Msg::Assistant(a) => match a {
                 assistant::Asked::Model(n, model) => match &mut self.answering {
                     Some(asking) if asking.n == n => asking.model = model,
@@ -2896,16 +3353,51 @@ impl View for Mail {
                 if self.proposal(id).is_some_and(|p| p.state == assistant::State::Doing) {
                     self.proposal_sent(id, r);
                 }
-                // (Quitting, and it failed: Mail stays, its card saying so;
-                // it quit with the card unseen: Neon's review.)
-                if self.quitting && failed {
-                    self.quitting = false;
+                // (Quitting or closing, and it failed: Mail stays, its card
+                // saying so; it went with the card unseen: Neon's review,
+                // and the lead's of Close.)
+                if failed && let Some(quit) = self.quitting {
+                    self.message(Msg::QuitCancelled(Some(quit)), cx);
                     self.say(olo_kit::words::tr("Mail didn’t quit: a reply wasn’t sent (its card says why)."), cx);
+                } else if failed && self.closing {
+                    self.closing = false;
+                    self.say(olo_kit::words::tr("Mail didn’t close: a reply wasn’t sent (its card says why)."), cx);
                 }
-                self.released();
+                self.released(cx);
                 self.load(cx);
             }
-            Msg::Released => self.released(),
+            Msg::Released => self.released(cx),
+            Msg::QuitResult(quit, result) => {
+                if self.quitting != Some(quit) {
+                    return;
+                }
+                if let Err(e) = result {
+                    self.quitting = None;
+                    self.leaving = false;
+                    self.closing = false;
+                    if quit.settled() {
+                        post_to_app(FlushLaunches(quit));
+                        self.after_quit_flushed(cx);
+                        self.say(olo_kit::tr!("Mail didn’t quit: the service couldn’t be told ({}).", e), cx);
+                    }
+                } else if !post_to_app(WindowedQuitOk(quit)) && quit.pending() {
+                    // A standalone test window has no app looper.
+                    if has_deferred_launches() {
+                        quit.reopen(&olo_mail::store::root());
+                        self.message(Msg::QuitSuperseded(quit), cx);
+                    } else {
+                        end_mail();
+                    }
+                }
+            }
+            Msg::QuitSuperseded(quit) => {
+                if self.quitting == Some(quit) {
+                    self.quitting = None;
+                    self.leaving = false;
+                    self.closing = false;
+                    self.after_quit_flushed(cx);
+                }
+            }
             Msg::Asked(choice) => {
                 if let (Some((keys, doomed)), Some(1)) = (self.deleting.take(), choice) {
                     self.delete_for_good(&keys, doomed, cx);
@@ -2919,7 +3411,12 @@ impl View for Mail {
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         let chosen = self.chosen();
         match command {
-            "new" | "compose" => self.compose("", cx),
+            "new" | "compose" => {
+                if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+                    return false;
+                }
+                self.compose("", cx)
+            }
             "refresh" => self.refresh_all(cx),
             "undo" => self.undo(false, cx),
             "redo" => self.undo(true, cx),
@@ -2930,31 +3427,76 @@ impl View for Mail {
                     olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
                 }
             }
-            "select-all" => reader::select_all(self),
-            "reply" => self.reply(composer::How::Reply, cx),
-            "reply-all" => self.reply(composer::How::ReplyAll, cx),
-            "forward-message" => self.reply(composer::How::Forward, cx),
+            "select-all" => {
+                if self.search.read(cx).is_focused(cx) {
+                    self.search.update(cx, |field, cx| field.focus(cx));
+                } else if self.question.read(cx).is_focused() {
+                    self.question.update(cx, |field, cx| field.select_all_text(cx));
+                } else if self.focus.is_focused(cx) || self.selected.is_none() {
+                    self.choose(|l, n| l.select_all(n), cx);
+                } else {
+                    reader::select_all(self);
+                }
+            }
+            "select-none" => self.select(None, cx),
+            "choose-cursor" => self.choose(
+                |l, n| {
+                    if l.cursor().is_none() && n > 0 {
+                        l.move_cursor(0);
+                    }
+                    l.toggle_cursor();
+                },
+                cx,
+            ),
+            "reply" => {
+                if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+                    return false;
+                }
+                self.reply(composer::How::Reply, cx)
+            }
+            "reply-all" => {
+                if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+                    return false;
+                }
+                self.reply(composer::How::ReplyAll, cx)
+            }
+            "forward-message" => {
+                if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+                    return false;
+                }
+                self.reply(composer::How::Forward, cx)
+            }
             "archive" => drop(self.act(&chosen.unwrap_or_default(), Action::Archive, cx)),
             "trash" => {
                 let keys = chosen.unwrap_or_default();
-                // (For good only from the trash shown: Astra's review.)
-                let in_trash = self.trash_shown() && self.thread().is_some_and(|t| self.book.in_role(t, Role::Trash));
+                // (For good only from the trash shown: Astra's review.
+                // Every row shown there is in the trash, so several
+                // chosen there go for good together.)
+                let in_trash = self.trash_shown() && self.chosen_threads().iter().any(|t| self.book.in_role(t, Role::Trash));
                 drop(self.act(&keys, if in_trash { Action::Delete } else { Action::Trash }, cx));
             }
-            // (A conversation's menu: its key, and what it's made, said.)
+            // (A conversation's menu: its key, and what it's made, said;
+            // with no key, those chosen.)
             c if c.starts_with("read:") || c.starts_with("star:") => {
                 let mut parts = c.splitn(3, ':');
-                let (what, on, key) = (parts.next().unwrap_or_default(), parts.next() == Some("true"), parts.next().unwrap_or_default().to_owned());
+                let (what, on, key) = (parts.next().unwrap_or_default(), parts.next() == Some("true"), parts.next().map(str::to_owned));
                 let action = if what == "read" { Action::Read(on) } else { Action::Star(on) };
-                drop(self.act(&[key], action, cx));
+                let keys = match key {
+                    Some(k) => vec![k],
+                    None => chosen.unwrap_or_default(),
+                };
+                drop(self.act(&keys, action, cx));
             }
             "to-inbox" => drop(self.act(&chosen.unwrap_or_default(), Action::ToInbox, cx)),
+            // (Of several: all read where any is unread, and all starred
+            // where any isn't, as the menu says.)
             "toggle-read" => {
-                let unread = self.thread().is_some_and(|t| t.unread > 0);
+                let unread = self.chosen_threads().iter().any(|t| t.unread > 0);
                 drop(self.act(&chosen.unwrap_or_default(), Action::Read(unread), cx));
             }
             "toggle-star" => {
-                let starred = self.thread().is_some_and(|t| t.flagged);
+                let ts = self.chosen_threads();
+                let starred = !ts.is_empty() && ts.iter().all(|t| t.flagged);
                 drop(self.act(&chosen.unwrap_or_default(), Action::Star(!starred), cx));
             }
             "wake" => drop(self.act(&chosen.unwrap_or_default(), Action::Wake, cx)),
@@ -3030,8 +3572,10 @@ impl View for Mail {
             "forward" => self.go(1, cx),
             "next" => self.step(1, cx),
             "previous" => self.step(-1, cx),
-            // (Every composer closed first, each as closing does.)
-            "close" | "quit" => self.quit(cx),
+            // (Every composer closed first, each as closing does.) Close
+            // (⌘W) closes the window and Mail runs on; Quit (⌘Q) ends it.
+            "close" => self.close(cx),
+            "quit" => self.quit(cx),
             // The agents' commands (HACKING.md, "Mail": agents).
             c if c.starts_with("place:") => match place_of(&c[6..]) {
                 // (An account named by its address where only one has
@@ -3050,12 +3594,24 @@ impl View for Mail {
                 }
                 self.reveal(key, false, cx);
             }
+            // (`choose:KEY`, as a ⌘-click on its row: chosen with those
+            // chosen, or taken from them; `choose-to:KEY`, as a ⇧-click:
+            // every row from the last chosen to it.)
+            c if c.starts_with("choose:") || c.starts_with("choose-to:") => {
+                let (range, key) = c.split_once(':').map(|(how, k)| (how == "choose-to", k)).unwrap_or_default();
+                let Some(row) = self.row(key) else { return false };
+                let mods = olo_kit::list::Mods { command: !range, shift: range };
+                self.choose(|l, _| l.click(row, mods), cx);
+            }
             c if c.starts_with("search:") => {
                 let text = c[7..].to_owned();
                 self.search.update(cx, |f, cx| f.set_text(text.clone(), cx));
                 self.find(text, cx);
             }
             c if c.starts_with("compose:") => {
+                if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+                    return false;
+                }
                 let to = c[8..].to_owned();
                 self.compose(&to, cx);
             }
@@ -3083,6 +3639,9 @@ impl View for Mail {
                 cx.send(Msg::Dismiss(id));
             }
             c if c.starts_with("draft:") => {
+                if self.leaving || self.quitting.is_some() || resident::quit_pending() {
+                    return false;
+                }
                 let id = c[6..].to_owned();
                 self.open_draft(&id, cx);
             }
@@ -3103,12 +3662,15 @@ impl View for Mail {
         let _ = cx;
     }
 
-    /// The main window's close is Quit, through the same one check: a
-    /// reply being sent, a composer's changes or a save waited for. It
-    /// closed at once, a reply part way out with it (Astra's and Neon's
-    /// reviews).
+    /// The main window's close closes the window, and Mail runs on with
+    /// none (issue #89: Close and Quit are two things, as in BeOS), its
+    /// service keeping the mail in step. First the same one check as
+    /// Quit: the composers report to this window, so each is closed
+    /// first (asked to save its changes), and a reply being sent or a
+    /// save is waited for. (Close was Quit until then: it closed at
+    /// once, a reply part way out with it: Astra's and Neon's reviews.)
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
-        self.quit(cx);
+        self.close(cx);
         false
     }
 
@@ -3117,6 +3679,9 @@ impl View for Mail {
         serde_json::to_string(&Saved {
             place: self.settings.place.clone(),
             selected: self.selected.clone(),
+            chosen: if self.selected.is_none() { self.choice.keys.iter().cloned().collect() } else { Vec::new() },
+            anchor: self.choice.anchor.clone(),
+            cursor: self.choice.cursor.clone(),
             finding: self.finding.clone(),
             expanded: self.reading.expanded.iter().cloned().collect(),
             turns,
@@ -3207,22 +3772,290 @@ fn main() -> std::process::ExitCode {
     }
     // An upgrade in place waits for what's being sent; carries the main
     // window's state and the composers open (each saved as it went).
-    olo_kit::upgrade_waits_while(|| composer::SENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 || composer::SAVING.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    olo_kit::upgrade_waits_while(upgrade_busy);
     olo_kit::on_upgrade(carried);
+    // (What an upgrade carried, for the first main window; with none
+    // open then, none opens now.)
+    let restored = olo_kit::restored_state();
+    let windowless = startup_windowless(restored.as_deref());
+    if let Some(state) = restored {
+        resident::keep(state);
+    }
     olo_kit::run(APP_ID, |app| {
-        let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0).min_size(view::MIN_WIDTH, view::MIN_HEIGHT).keep_size("main"), Mail::new);
+        // Opened: the mail comes again, if Quit had stopped it. (Spawned
+        // here, inside the kit's startup, after its environment changes,
+        // so the worker never reads the environment beside kit's unsafe
+        // mutations.)
+        if !demo() {
+            resident::mail_on(&olo_mail::store::root());
+        }
+        // Closing the window leaves Mail running, listed in Deskbar.
+        olo_kit::stay_resident();
+        // (On the app's looper alone, as both of these are.)
+        let window = Rc::new(std::cell::RefCell::new(open_startup_window(windowless)));
+        let open = window.clone();
         instance::listen(APP_ID, olo_kit::proxy());
-        olo_kit::message_handler(app, move |message, _| {
-            if let Ok(launch) = message.downcast::<Launch>() {
-                olo_kit::raise(Some(&window));
-                if let Some(key) = to_show(&launch.args) {
-                    window.messenger().send(Msg::Reveal(key));
-                }
-            }
-        });
+        olo_kit::message_handler(app, move |message, _| handle_app_message(message, &open));
+        APP_LOOPER_READY.store(true, std::sync::atomic::Ordering::Release);
+        // Deskbar's Quit: the window's own Quit (composers asked first),
+        // or with no window, Mail ends and the mail stops coming.
+        olo_kit::on_quit_requested(app, move |_| deskbar_quit(&window));
     });
     std::process::ExitCode::SUCCESS
 }
 
+/// Keep one end callback per window. Acknowledging a Quit leaves the
+/// callback in place for the next request.
+static DESKBAR_QUIT: olo_sync::Mutex<Option<(olo_kit::WindowId, Option<resident::Quit>)>> = olo_sync::Mutex::new(None);
+
+struct DeskbarQuitUnhandled(resident::Quit, olo_kit::WindowId);
+
+fn on_deskbar_quit_unhandled(quit: resident::Quit, id: olo_kit::WindowId, window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    if !quit.pending() {
+        return;
+    }
+    {
+        let mut slot = window.borrow_mut();
+        if slot.as_ref().is_some_and(|w| w.id() != id) {
+            return;
+        }
+        slot.take();
+    }
+    leave_without_window(quit, window);
+}
+
+/// Publish Quit before posting to the window. Mail must keep launches
+/// that arrive even before the window takes the message.
+pub(crate) fn deskbar_quit(window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    let quit = resident::request_quit();
+    let target = window.borrow().as_ref().filter(|w| w.is_open()).cloned();
+    let Some(w) = target else {
+        window.borrow_mut().take();
+        leave_without_window(quit, window);
+        return;
+    };
+    let id = w.id();
+    let previous = DESKBAR_QUIT.lock().unwrap_or_else(|e| e.into_inner()).replace((id, Some(quit)));
+    if previous.is_none_or(|(old, _)| old != id) {
+        w.looper().on_end(move || {
+            let pending = {
+                let mut watch = DESKBAR_QUIT.lock().unwrap_or_else(|e| e.into_inner());
+                watch.take_if(|(watched, _)| *watched == id).and_then(|(_, pending)| pending)
+            };
+            if let Some(quit) = pending {
+                post_to_app(DeskbarQuitUnhandled(quit, id));
+            }
+        });
+    }
+    if !w.messenger().send(Msg::DeskbarQuit(quit)) {
+        on_deskbar_quit_unhandled(quit, id, window);
+    }
+}
+
+/// Whether an upgrade's carried state says no main window was open:
+/// startup opens none in the new process either.
+pub(crate) fn startup_windowless(restored: Option<&str>) -> bool {
+    restored.and_then(|s| serde_json::from_str::<Carried>(s).ok()).is_some_and(|c| c.windowless)
+}
+
+/// The main window startup opens, if any (`None` for a windowless start).
+pub(crate) fn open_startup_window(windowless: bool) -> Option<WindowHandle<Mail>> {
+    (!windowless).then(open_main)
+}
+
+/// The main window.
+fn open_main() -> WindowHandle<Mail> {
+    olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0).min_size(view::MIN_WIDTH, view::MIN_HEIGHT).keep_size("main"), Mail::new)
+}
+
+/// Ends Mail. A seam for tests, which have no running kit app to end.
+fn end_mail() {
+    #[cfg(test)]
+    QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+    olo_kit::quit();
+}
+
+#[cfg(test)]
+static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn set_quit_worker_hook(hook: impl FnOnce() + Send + 'static) {
+    resident::set_quit_worker_hook(hook);
+}
+
+#[cfg(test)]
+pub(crate) fn quit_requested_for_tests() -> bool {
+    QUIT_REQUESTED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Whether an upgrade in place waits: something is being sent or saved,
+/// or a Quit is pending.
+pub(crate) fn upgrade_busy() -> bool {
+    composer::SENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 || composer::SAVING.load(std::sync::atomic::Ordering::SeqCst) > 0 || resident::quit_pending()
+}
+
+/// Whether the app's message handler on its looper is set (so successful
+/// windowed Quits are decided there with launch intake).
+static APP_LOOPER_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+static TEST_APP_LOOPER: olo_sync::Mutex<Option<std::sync::mpsc::Sender<Box<dyn std::any::Any + Send>>>> = olo_sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_test_app_looper(tx: std::sync::mpsc::Sender<Box<dyn std::any::Any + Send>>) {
+    *TEST_APP_LOOPER.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+}
+
+struct WindowedQuitOk(resident::Quit);
+struct FlushLaunches(resident::Quit);
+struct WindowlessQuitResult(resident::Quit, Result<(), String>);
+
+fn post_to_app(message: impl Send + 'static) -> bool {
+    #[cfg(test)]
+    if let Some(tx) = TEST_APP_LOOPER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return tx.send(Box::new(message)).is_ok();
+    }
+    if APP_LOOPER_READY.load(std::sync::atomic::Ordering::Acquire) {
+        olo_kit::proxy().send(message);
+        return true;
+    }
+    false
+}
+
+/// Launches accepted while a Quit was pending: delivered when the Quit is
+/// cancelled or fails, or when a successful Quit is cancelled by the launch
+/// itself so the surviving copy stays and reconciles the service. Only ever
+/// held for the app's looper (short memory lock).
+static DEFERRED_LAUNCHES: olo_sync::Mutex<Vec<Vec<String>>> = olo_sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+static QUIT_RESULT_POSTED: olo_sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = olo_sync::Mutex::new(None);
+
+pub(crate) fn has_deferred_launches() -> bool {
+    !DEFERRED_LAUNCHES.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// A launch forwarded to Mail (Deskbar's row, Mail chosen again, an
+/// agent): while a Quit is pending it is accepted and deferred (never
+/// dropped, and never refused so the launcher starts a second copy); else
+/// a window with none open opens one where the last was left, or an open
+/// one is raised and told it stays. Returns whether it was taken.
+pub(crate) fn handle_launch(window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>, args: &[String]) -> bool {
+    if resident::quit_pending() {
+        DEFERRED_LAUNCHES.lock().unwrap_or_else(|e| e.into_inner()).push(args.to_vec());
+        return true;
+    }
+    deliver_launch(window, args);
+    true
+}
+
+fn deliver_launch(window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>, args: &[String]) {
+    let mut window = window.borrow_mut();
+    let main = match window.as_ref().filter(|w| w.is_open()) {
+        Some(w) => {
+            olo_kit::raise(Some(w));
+            // (Asked for again: no longer closing once a message has gone.)
+            w.messenger().send(Msg::Stay);
+            w.clone()
+        }
+        None => window.insert(open_main()).clone(),
+    };
+    if let Some(key) = to_show(args) {
+        main.messenger().send(Msg::Reveal(key));
+    }
+}
+
+/// Delivers the launches deferred by a pending Quit (after cancellation,
+/// failure, or a Quit superseded by the launch itself).
+pub(crate) fn flush_deferred_launches(window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    let queued = std::mem::take(&mut *DEFERRED_LAUNCHES.lock().unwrap_or_else(|e| e.into_inner()));
+    for args in queued {
+        deliver_launch(window, &args);
+    }
+}
+
+/// The app's messages on its looper: forwarded launches, deferred-launch
+/// flushes from windows, and the result of a windowless Quit worker.
+pub(crate) fn handle_app_message(message: Box<dyn std::any::Any + Send>, window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    if let Some(FlushLaunches(quit)) = message.downcast_ref() {
+        // A new Quit can start while this message waits on the app looper.
+        if quit.settled() {
+            flush_deferred_launches(window);
+        }
+        return;
+    }
+    let message = match message.downcast::<WindowlessQuitResult>() {
+        Ok(result) => {
+            on_windowless_quit_result(result.0, result.1, window);
+            return;
+        }
+        Err(message) => message,
+    };
+    let message = match message.downcast::<WindowedQuitOk>() {
+        Ok(result) => {
+            finish_quit(result.0, window);
+            return;
+        }
+        Err(message) => message,
+    };
+    let message = match message.downcast::<DeskbarQuitUnhandled>() {
+        Ok(unhandled) => {
+            on_deskbar_quit_unhandled(unhandled.0, unhandled.1, window);
+            return;
+        }
+        Err(message) => message,
+    };
+    if let Ok(launch) = message.downcast::<Launch>() {
+        // (Accepted here, deferred if a Quit is pending: the launcher is
+        // told ok either way, and a successful Quit is cancelled by the
+        // deferred launch so the surviving copy stays and serves it.)
+        let _ = launch.take();
+        let _ = handle_launch(window, &launch.args);
+    }
+}
+
+/// Decide on the app looper, in order with launch intake. A launch
+/// accepted during Quit keeps this Mail process and its listener alive.
+fn finish_quit(quit: resident::Quit, window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    if !quit.pending() {
+        return;
+    }
+    if !has_deferred_launches() {
+        end_mail();
+    } else if quit.reopen(&olo_mail::store::root()) {
+        if let Some(w) = window.borrow().as_ref().filter(|w| w.is_open()) {
+            w.messenger().send(Msg::QuitSuperseded(quit));
+        }
+        flush_deferred_launches(window);
+    }
+}
+
+fn on_windowless_quit_result(quit: resident::Quit, result: Result<(), String>, window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    match result {
+        Ok(()) => finish_quit(quit, window),
+        Err(e) if quit.settled() => {
+            flush_deferred_launches(window);
+            let message = olo_kit::tr!("Mail didn’t quit: the service couldn’t be told ({}).", e);
+            let _ = olo_kit::widgets::open_app_alert("Mail", "warning", &message, &["OK"], |_| {});
+        }
+        Err(_) => {}
+    }
+}
+
+fn leave_without_window(quit: resident::Quit, window: &Rc<std::cell::RefCell<Option<WindowHandle<Mail>>>>) {
+    if demo() {
+        finish_quit(quit, window);
+        return;
+    }
+    if let Err(e) = resident::start_quit(quit, &olo_mail::store::root(), move |result| {
+        post_to_app(WindowlessQuitResult(quit, result));
+    }) {
+        on_windowless_quit_result(quit, Err(e.to_string()), window);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 #[cfg(test)]
 mod tests;

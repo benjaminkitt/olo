@@ -10,6 +10,10 @@
 //! quit it, or have it crash or upgrade, and the next Terminal opens a
 //! window on each shell as it was, scrollback and all.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod agent;
 mod agent_context;
 mod agent_title;
@@ -290,8 +294,12 @@ pub(crate) struct Tab {
     mouse: Mouse,
     /// What drawing its screen keeps between frames.
     pane: Arc<Mutex<view::Pane>>,
-    /// What its tab says: the program's own title, else what's running.
+    /// What its tab says: the name the person gave it, else its agent's
+    /// title, the program's own, or what's running.
     title: String,
+    /// The name the person gave it (its menu's Rename Tab…), over every
+    /// title a program or an agent sets; None: those.
+    own_title: Option<String>,
     /// A visual bell: when it rang.
     bell: Option<Instant>,
     /// The bell rang while another tab was showing.
@@ -420,6 +428,9 @@ const KEEP_GOING_EVERY: std::time::Duration = olo_agent_screen::KEEP_GOING_EVERY
 /// What it says, as Preferences ▸ Terminal ▸ Coding Agents has it now
 /// (followed live; kept on Terminal's state, `keep_going_says`).
 struct KeepGoingSays(String);
+/// Whether a group's chosen tab is filled with the group's colour, as
+/// Preferences ▸ Terminal ▸ Appearance has it now (`tint_tabs`).
+struct TintTabs(bool);
 
 /// Under the Keep It Going window's field: what it says left empty
 /// (`default`, Preferences').
@@ -431,6 +442,8 @@ pub(crate) fn keep_going_note(default: &str) -> String {
 const KEEP_GOING_SHOWN: usize = 40;
 /// The Keep It Going window's width.
 const KEEP_GOING_W: u32 = 420;
+/// Under Rename Tab's field.
+pub(crate) const RENAME_TAB_NOTE: &str = "Left empty, the tab shows what runs in it again: its program’s or coding agent’s title.";
 
 /// The quiet it waits for: `KEEP_GOING_QUIET`, or in a test
 /// `OLO_TERMINAL_KEEP_GOING_SECS` (seconds).
@@ -470,6 +483,7 @@ impl Tab {
             bell: None,
             rang: false,
             agent: None,
+            own_title: None,
             agent_title: None,
             agent_title_until: None,
             attention: false,
@@ -516,6 +530,12 @@ impl Tab {
 
     /// (The program's own without what turns in it: titles.rs.)
     fn current_title(&self) -> String {
+        self.own_title.clone().unwrap_or_else(|| self.auto_title())
+    }
+
+    /// What its tab says without a name of the person's: its agent's
+    /// title, the program's own, or what's running.
+    fn auto_title(&self) -> String {
         self.agent_title
             .clone()
             .or_else(|| self.session.title.as_deref().map(titles::steady).filter(|s| !s.trim().is_empty()))
@@ -830,6 +850,13 @@ pub(crate) enum Win {
         shell: u64,
         about: String,
     },
+    /// Rename Tab…: the name `shell`'s tab goes by (`Tab::own_title`),
+    /// `about` saying which tab and what it is called now.
+    RenameTab {
+        shell: u64,
+        initial: String,
+        about: String,
+    },
     /// Name (or rename) a group of a window's (`group`), or make one of
     /// its tab `tab`, and choose its colour.
     NameGroup {
@@ -887,6 +914,9 @@ pub(crate) struct Terminal {
     worktrees_at: String,
     /// Preferences ▸ Terminal: what Keep It Going says.
     pub(crate) keep_going_says: String,
+    /// A group's chosen tab in a dimmed shade of the group's colour
+    /// (`TabStrip::tint_chosen`; followed live, `TintTabs`).
+    pub(crate) tint_tabs: bool,
     /// When the look was last changed from Terminal itself, and which
     /// change that was (`keep_look`).
     look_chosen: Option<Instant>,
@@ -988,6 +1018,13 @@ fn estimate(settings: &Settings, cols: usize, rows: usize) -> (u32, u32) {
     ((cols as f32 * cell_w + 2.0 * view::PAD.0).ceil() as u32 + w, (rows as f32 * cell_h + 2.0 * view::PAD.1).ceil() as u32 + h)
 }
 
+/// Compare with the field as it opened. A program can change its title
+/// while Rename Tab is open without turning the old title into a name.
+fn tab_name(typed: &str, initial: &str, named: bool) -> Option<String> {
+    let name = typed.trim();
+    (!name.is_empty() && (named || name != initial.trim())).then(|| name.to_owned())
+}
+
 /// What an upgraded Terminal gets from its previous self, and what the
 /// next Terminal starts with (`layout_path`): which shells were in each
 /// window, and where (olo-termd has the rest, or keeps it when the
@@ -1057,6 +1094,9 @@ struct SavedWindow {
     /// Each tab's own Keep It Going message (`Tab::keep_going_own`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keep_going_own: Vec<Option<String>>,
+    /// The name the person gave each tab (`Tab::own_title`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_titles: Vec<Option<String>>,
     /// Which tabs answer their agent's questions (`Tab::auto_approve`:
     /// Some(0) on; Some(key) on, with that question the person's, stopped).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1479,6 +1519,7 @@ impl Terminal {
                 for (k, tab) in t.tabs.iter_mut().enumerate() {
                     if let Some(i) = kept_index(&ids, &kept_as, opened, k, tab.session.id) {
                         tab.keep_going_own = w.keep_going_own.get(i).cloned().flatten();
+                        tab.own_title = w.own_titles.get(i).cloned().flatten();
                     }
                 }
             }
@@ -1702,6 +1743,7 @@ impl Terminal {
                 | Win::ConfirmStartOver { .. }
                 | Win::ConfirmAutoApprove { .. }
                 | Win::KeepGoingMessage { .. }
+                | Win::RenameTab { .. }
                 | Win::NameGroup { .. }
                 | Win::ConfirmRemove { .. }
                 | Win::Failed { .. },
@@ -2017,6 +2059,11 @@ impl Terminal {
                     self.ask_keep_going_message(cx, shell);
                 }
             }
+            "tab-rename" => {
+                if let Some(shell) = number(arg).filter(|&shell| t.position(shell).is_some()) {
+                    self.ask_tab_name(cx, shell);
+                }
+            }
             "tab-auto-approve" => {
                 if let Some(shell) = number(arg)
                     && let Some(i) = t.position(shell)
@@ -2212,6 +2259,51 @@ impl Terminal {
         if off {
             self.set_keep_going(cx, shell, Some(None));
         }
+        self.remember_soon(cx);
+    }
+
+    /// Rename Tab… for `shell`'s tab: the window asking its name, the one
+    /// it goes by now in it, selected; the title it would have without
+    /// one as the field's hint.
+    fn ask_tab_name(&mut self, cx: &mut Cx, shell: u64) {
+        if let Some((&id, _)) = self.windows.iter().find(|(_, w)| matches!(w, Win::RenameTab { shell: s, .. } if *s == shell)) {
+            cx.activate(id);
+            return;
+        }
+        let Some((win, i)) = self.find_shell(shell) else { return };
+        let Some(Win::Term(t)) = self.windows.get(&win) else { return };
+        let tab = &t.tabs[i];
+        let initial = tab.title.clone();
+        let auto = tab.auto_title();
+        let about = olo_kit::tr!("The name the tab “{}” goes by, whatever runs in it:", tab.title).to_string();
+        let field = FieldSpec {
+            text: initial.clone(),
+            hint: Some(auto),
+            name: Some(olo_kit::words::tr("Tab name").into()),
+            select_all: true,
+            entered: Some(|t, cx, id| t.tab_name_done(cx, id, true)),
+            ..Default::default()
+        };
+        let id = cx.open_window(WindowOptions::dialog("Rename Tab", KEEP_GOING_W, 1).field(field));
+        self.windows.insert(id, Win::RenameTab { shell, about, initial });
+    }
+
+    /// Clearing the name lets the program set the title again.
+    pub(crate) fn tab_name_done(&mut self, cx: &mut Cx, window: WindowId, ok: bool) {
+        let Some(Win::RenameTab { shell, initial, .. }) = self.windows.remove(&window) else { return };
+        let name = cx.field_text(window);
+        cx.close_window(window);
+        if !ok {
+            return;
+        }
+        let Some((win, i)) = self.find_shell(shell) else { return };
+        let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
+        let tab = &mut t.tabs[i];
+        tab.own_title = tab_name(&name, &initial, tab.own_title.is_some());
+        tracing::info!(shell, own = tab.own_title.is_some(), "tab renamed");
+        retitle(cx, win, t);
+        cx.redraw(win);
+        cx.activate(win);
         self.remember_soon(cx);
     }
 
@@ -2946,6 +3038,7 @@ impl Terminal {
             .shift_key("]")
             .enabled(several)
             .separator()
+            .item("Rename Tab\u{2026}", format!("tab-rename:{shell}"))
             .item("Move Tab to New Window", "detach")
             .enabled(several)
             .submenu(self.move_to_window_menu(window, shell, false))
@@ -3303,6 +3396,15 @@ impl Terminal {
             }
             Err(m) => m,
         };
+        let message = match message.downcast::<TintTabs>() {
+            Ok(on) => {
+                if std::mem::replace(&mut self.tint_tabs, on.0) != on.0 {
+                    cx.redraw_all();
+                }
+                return;
+            }
+            Err(m) => m,
+        };
         let message = match message.downcast::<daemon::Report>() {
             Ok(report) => {
                 for w in self.windows.values_mut() {
@@ -3428,6 +3530,7 @@ impl Terminal {
             hidden_tiled: Vec::new(),
             keep_going: w.keep_going.get(i).cloned().map(|k| vec![k]).unwrap_or_default(),
             keep_going_own: w.keep_going_own.get(i).cloned().map(|k| vec![k]).unwrap_or_default(),
+            own_titles: w.own_titles.get(i).cloned().map(|k| vec![k]).unwrap_or_default(),
             auto_approve: w.auto_approve.get(i).copied().map(|a| vec![a]).unwrap_or_default(),
         };
         let state = serde_json::to_string(&Saved { windows: vec![one], moved: true }).ok();
@@ -3494,6 +3597,7 @@ impl Terminal {
                         hidden_tiled: if live.iter().any(|x| x.hidden_tiled) { live.iter().map(|x| x.hidden_tiled).collect() } else { Vec::new() },
                         keep_going: if live.iter().any(|x| x.keep_going.is_some()) { live.iter().map(|x| x.keep_going.as_ref().map(|k| k.said.unwrap_or(0))).collect() } else { Vec::new() },
                         keep_going_own: if live.iter().any(|x| x.keep_going_own.is_some()) { live.iter().map(|x| x.keep_going_own.clone()).collect() } else { Vec::new() },
+                        own_titles: if live.iter().any(|x| x.own_title.is_some()) { live.iter().map(|x| x.own_title.clone()).collect() } else { Vec::new() },
                         auto_approve: if live.iter().any(|x| x.auto_approve.is_some()) { live.iter().map(|x| x.auto_approve.as_ref().map(AutoApprove::saved)).collect() } else { Vec::new() },
                     })
                 }
@@ -3868,6 +3972,7 @@ fn main() {
             prs: HashMap::new(),
             worktrees_at: olo_protocol::TerminalSettings::default().worktrees,
             keep_going_says: olo_protocol::TerminalSettings::KEEP_GOING_SAYS.into(),
+            tint_tabs: olo_protocol::TerminalSettings::default().tint_chosen_tab(),
             look_chosen: None,
             look_changes: 0,
             look_waiting: None,
@@ -3970,6 +4075,7 @@ fn main() {
             }
             proxy.send(AgentContext { groups: s.terminal.agent_context, titles: s.terminal.agent_titles, screens: s.terminal.agent_screens });
             proxy.send(KeepGoingSays(s.terminal.keep_going_says().to_owned()));
+            proxy.send(TintTabs(s.terminal.tint_chosen_tab()));
             proxy.send(repos::WorktreesAt(s.terminal.worktrees));
             proxy.send(LookSaid(s.terminal.look, s.terminal.sudo_window, cached.as_ref().expect("font prepared").clone()));
         });
@@ -4045,6 +4151,34 @@ fn tile_groups_toggled(chosen: &[String], all: &[String], name: &str) -> Vec<Str
         out.clear();
     }
     out
+}
+
+#[cfg(test)]
+mod tab_name_tests {
+    use super::{Saved, tab_name};
+
+    #[test]
+    fn only_a_chosen_name_overrides_the_program() {
+        // The program moved from build to test while the field was open.
+        assert_eq!(tab_name("build", "build", false).as_deref().unwrap_or("test"), "test");
+        assert_eq!(tab_name("build", "build", true).as_deref(), Some("build"));
+        assert_eq!(tab_name("deploy", "build", false).as_deref(), Some("deploy"));
+        assert_eq!(tab_name("", "deploy", true), None);
+        assert_eq!(tab_name("  logs  ", "deploy", true).as_deref(), Some("logs"));
+    }
+
+    #[test]
+    fn saved_names_stay_with_their_shells_across_an_upgrade() {
+        let old = r#"{"windows":[{"shell":2,"tabs":[1,2,3],"active":1,"size":[800,480]}]}"#;
+        let mut layout: Saved = serde_json::from_str(old).unwrap();
+        assert!(layout.windows[0].own_titles.is_empty());
+        layout.windows[0].own_titles = vec![Some("Build".into()), None, Some("Logs".into())];
+        let saved = serde_json::to_string(&layout).unwrap();
+        let restored: Saved = serde_json::from_str(&saved).unwrap();
+        let window = &restored.windows[0];
+        let names: Vec<_> = window.tabs.iter().copied().zip(window.own_titles.iter().map(Option::as_deref)).collect();
+        assert_eq!(names, [(1, Some("Build")), (2, None), (3, Some("Logs"))]);
+    }
 }
 
 #[cfg(test)]

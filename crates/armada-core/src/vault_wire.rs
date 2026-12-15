@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zeroize::Zeroizing;
 
 use crate::db::StoredVaultItem;
+use crate::vault_store::signing::{Grant, Run, Signed};
 use crate::vault_store::{FieldUse, MoveReceipt, VaultAccess, VaultError, VaultStore};
 
 pub const CONFIG: &str = "/etc/olo-armada/vault.json";
@@ -107,6 +108,34 @@ pub enum Call {
     RemoveMany { tree: String, items: Vec<String>, creator: Option<String> },
     ShareMany { tree: String, items: Vec<String>, share: VaultShare, reported_actor: String },
     Read { tree: String, item: String, field: Option<String>, access: VaultAccess, use_for: FieldUse },
+    Reserve {
+        tree: String,
+        item: String,
+        role: olo_armada_proto::VaultReleaseRole,
+        access: VaultAccess,
+    },
+    AllowSsh {
+        fingerprint: String,
+        access: VaultAccess,
+    },
+    SigningGrant {
+        tree: String,
+        item: Option<String>,
+        grant: Option<Grant>,
+        access: VaultAccess,
+    },
+    PublicKey {
+        tree: String,
+        item: String,
+        access: VaultAccess,
+    },
+    SignRelease {
+        tree: String,
+        item: String,
+        request: olo_armada_proto::ReleaseSigning,
+        run: Run,
+        access: VaultAccess,
+    },
     SshKeys { tree: String },
     SshSign { tree: String, item: String, blob: Vec<u8>, data: Vec<u8>, flags: u32, reported_actor: String },
     Move { rows: usize },
@@ -121,6 +150,10 @@ pub enum Reply {
     Added(VaultItemSummary),
     Ok,
     Read(VaultItemDetail),
+    Reserved(Option<String>),
+    PublicKey(olo_armada_proto::VaultReleaseRole, String, String),
+    Granted(Vec<olo_armada_proto::GrantedKey>),
+    Signed(Signed),
     SshKeys(Vec<(Vec<u8>, String, String)>),
     Signature(Vec<u8>),
     Moved(MoveReceipt),
@@ -222,6 +255,17 @@ fn answer(store: &VaultStore, stream: &mut impl Read, request: Call, move_limit:
             Reply::Ok
         }
         Call::Read { tree, item, field, access, use_for } => Reply::Read(store.read(&tree, &item, field.as_deref(), &access, use_for, at)?),
+        Call::Reserve { tree, item, role, access } => Reply::Reserved(store.reserve(&tree, &item, role, &access, at)?),
+        Call::AllowSsh { fingerprint, access } => {
+            store.allow_ssh(&fingerprint, &access)?;
+            Reply::Ok
+        }
+        Call::SigningGrant { tree, item, grant, access } => Reply::Granted(store.grant_signing(&tree, item.as_deref(), grant, &access, at)?),
+        Call::PublicKey { tree, item, access } => {
+            let (role, fingerprint, spki) = store.public_key(&tree, &item, &access)?;
+            Reply::PublicKey(role, fingerprint, spki)
+        }
+        Call::SignRelease { tree, item, request, run, access } => store.sign_release(&tree, &item, &request, &run, &access, at)?.map_or(Reply::Ok, Reply::Signed),
         Call::SshKeys { tree } => Reply::SshKeys(store.ssh_keys(&tree, at)?),
         Call::SshSign { tree, item, blob, data, flags, reported_actor } => Reply::Signature(store.ssh_sign((&tree, &item), &blob, &data, flags, &reported_actor, at)?),
         Call::Check => Reply::Build(crate::engine::own_build_sha256()),
@@ -422,6 +466,11 @@ mod tests {
         let store = VaultStore::open(&new).unwrap();
         db.move_legacy_vault(|key, rows| with_service(&store, |client| move_legacy(client, key, rows))).unwrap();
 
+        // Reopen a store from before release reservations. Its ordinary SSH key still works.
+        drop(store);
+        rusqlite::Connection::open(new.join("vault.db")).unwrap().execute_batch("DROP TABLE release_keys; DROP TABLE release_ssh;").unwrap();
+        let store = VaultStore::open(&new).unwrap();
+        assert_eq!(store.ssh_keys("site", now_ms()).unwrap().len(), 1);
         let key = olo_ssh_sign::private_key(&pem).unwrap();
         let blob = olo_ssh_sign::public_blob(&key).unwrap();
         let data = b"test SSH request";

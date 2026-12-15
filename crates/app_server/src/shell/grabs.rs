@@ -38,6 +38,8 @@ pub struct PointerMoveSurfaceGrab<BackendData: Backend + 'static> {
     /// Another window of its app it is over, and where (`window_drop`):
     /// its app is told, and told where it is let go.
     pub over: Option<(WindowElement, Point<f64, Logical>)>,
+    /// A click opens this bundle. A drag belongs to the entire frame.
+    pub bundle_tab: Option<u64>,
     /// The pointer has gone `MOVE_AFTER` from the press: it's a move.
     pub started: bool,
     /// It was zoomed, and unzoomed as the move began (zoomed again if
@@ -77,6 +79,7 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             // (Taken by its tab, it goes where the pointer takes it: no
             // longer where it was asked to be when it next draws.)
             data.unfollow(&self.window);
+            self.window.meta().moved_on_purpose.set(true);
             self.back_to = data.space.element_location(&self.window);
             let from = data.space.element_geometry(&self.window).unwrap_or_default();
             // The drag guide comes up (`snap`): out of a tile or a zoom,
@@ -110,6 +113,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             data.follower_moved(&self.window, new_location.to_i32_round());
             data.space.map_element(self.window.clone(), new_location.to_i32_round(), true);
         }
+        if self.bundle_tab.is_some() {
+            return;
+        }
         // Over another of its app's windows (a window let go on another's
         // tab strip becomes tabs there): its app is told.
         let over = data.own_window_under(&self.window, event.location);
@@ -133,6 +139,22 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
     fn button(&mut self, data: &mut AnvilState<BackendData>, handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, event: &ButtonEvent) {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
+            if let Some(id) = self.bundle_tab
+                && !self.started
+                && event.button == self.start_data.button
+            {
+                let w = self.window.clone();
+                let at = self.last_location;
+                data.handle.insert_idle(move |state| {
+                    if !state.lock.locked()
+                        && state.bundles.of(w.id()).is_some_and(|b| b.id() == id)
+                        && let Some(origin) = state.space.element_location(&w)
+                        && w.decoration().hit(&w.window_label(), w.content_size(), at - origin.to_f64()) == super::deco::Part::Bundle
+                    {
+                        let _ = state.open_bundle(&w);
+                    }
+                });
+            }
             // No more buttons are pressed, release the grab.
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
@@ -208,6 +230,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             data.auto_dropped(&self.window, self.start_data.location);
             return;
         }
+        // Let go where it was taken: a move by hand, counted
+        // (`WindowMeta::counted_move`).
+        self.window.meta().counted_move();
         // Placed by a drag-guide key: it's there (`snap`).
         if data.snap_end(&self.window, super::snap::End::Dropped) {
             self.window.meta().ghost.set(false);
@@ -333,6 +358,9 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
         // Let go in a place's pad: it's there; taken away: as it was
         // (`snap`).
         let how = if self.cancelled { super::snap::End::Cancelled } else { super::snap::End::Dropped };
+        if !self.cancelled {
+            self.window.meta().counted_move();
+        }
         if data.snap_end(&self.window, how) {
             return;
         }
@@ -436,6 +464,10 @@ fn end_resize<BackendData: Backend>(
     last: Size<i32, Logical>,
     serial: Serial,
 ) {
+    // (A resize finished; a cancelled one never comes here.)
+    if last != initial.1 {
+        window.meta().counted_move();
+    }
     let WindowSurface::Wayland(xdg) = window.0.underlying_surface();
     xdg.with_pending_state(|state| {
         state.states.unset(xdg_toplevel::State::Resizing);

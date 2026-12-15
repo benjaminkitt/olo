@@ -12,6 +12,10 @@
 
 use std::io::{Read as _, Write as _};
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 #[cfg(target_os = "linux")]
 pub mod history_files;
 pub mod olof;

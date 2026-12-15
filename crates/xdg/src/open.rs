@@ -879,55 +879,80 @@ pub fn handler_cached(mime: &str) -> Option<Handler> {
 /// (%f %F %u %U %i %c %k) expanded. Arguments are passed as-is, never
 /// through a shell.
 pub fn command_line(entry: &DesktopEntry, target: &Target) -> Option<Vec<OsString>> {
-    command_line_for(entry, Some(target))
+    command_line_for(entry, entry.exec.as_ref()?, Some(target), false)
 }
 
 /// The command line that starts `entry` with nothing to open (Deskbar's
 /// launch, a login item): the field codes dropped, quoting kept.
 pub fn launch_line(entry: &DesktopEntry) -> Option<Vec<OsString>> {
-    command_line_for(entry, None)
+    command_line_for(entry, entry.exec.as_ref()?, None, false)
 }
 
-fn command_line_for(entry: &DesktopEntry, target: Option<&Target>) -> Option<Vec<OsString>> {
-    let exec = entry.exec.as_ref()?;
+/// [`launch_line`] for `exec`, the command of one of `entry`'s actions:
+/// its field codes expanded from `entry` (`%c` its name, `%k` its file).
+pub(crate) fn launcher_line(entry: &DesktopEntry, exec: &str) -> Option<Vec<OsString>> {
+    command_line_for(entry, exec, None, true)
+}
+
+fn command_line_for(entry: &DesktopEntry, exec: &str, target: Option<&Target>, launcher: bool) -> Option<Vec<OsString>> {
     let (as_file, as_url): (Option<OsString>, Option<OsString>) = match target {
         Some(Target::Path(p)) => (Some(p.clone().into_os_string()), Some(path_to_file_url(p))),
         Some(Target::Url(u)) => (Some(u.into()), Some(u.into())),
         None => (None, None),
     };
-    let mut argv = Vec::new();
+    // Count before copying each expansion. A short Exec can repeat a
+    // long name or icon many times. The complete warning must fit too.
+    let mut argv: Vec<OsString> = Vec::new();
+    // Reserve the wrapper's words and spaces, but wrap only a real program.
+    let limit = if entry.terminal { 254 } else { 256 };
+    let mut left = 8192usize - if entry.terminal { "olo-terminal -e ".len() } else { 0 };
+    let mut push = |word: &std::ffi::OsStr| -> Option<()> {
+        if launcher {
+            if argv.len() >= limit || word.len() > left {
+                return None;
+            }
+            left = left.checked_sub(crate::launcher::bounded_word(word, left)?.len() + usize::from(!argv.is_empty()))?;
+        }
+        argv.push(word.to_owned());
+        Some(())
+    };
     let mut used = false;
-    for word in split_exec(exec) {
+    for word in split_limited(exec, if launcher { 256 } else { usize::MAX })? {
         match word.as_str() {
             "%f" | "%F" => {
-                argv.extend(as_file.clone());
+                if let Some(file) = as_file.as_deref() {
+                    push(file)?;
+                }
                 used = true;
             }
             "%u" | "%U" => {
-                argv.extend(as_url.clone());
+                if let Some(url) = as_url.as_deref() {
+                    push(url)?;
+                }
                 used = true;
             }
             "%i" => {
                 if let Some(icon) = &entry.icon {
-                    argv.push("--icon".into());
-                    argv.push(icon.into());
+                    push("--icon".as_ref())?;
+                    push(icon.as_ref())?;
                 }
             }
-            "%c" => argv.push(entry.name.clone().into()),
-            "%k" => argv.push(entry.path.clone().into_os_string()),
+            "%c" => push(entry.name.as_ref())?,
+            "%k" => push(entry.path.as_os_str())?,
             w if w.len() == 2 && w.starts_with('%') => {}
-            w => argv.push(w.replace("%%", "%").into()),
+            w => push(w.replace("%%", "%").as_ref())?,
         }
     }
-    if !used {
-        argv.extend(as_file);
+    if !used && let Some(file) = as_file.as_deref() {
+        push(file)?;
+    }
+    if argv.first()?.is_empty() {
+        return None;
     }
     if entry.terminal {
-        let mut t: Vec<OsString> = vec!["olo-terminal".into(), "-e".into()];
-        t.extend(argv);
-        argv = t;
+        argv.splice(..0, ["olo-terminal".into(), "-e".into()]);
     }
-    (!argv.is_empty()).then_some(argv)
+    Some(argv)
 }
 
 /// Expand a desktop entry's `Exec` line for a multi-path batch (`%F` / `%U`),
@@ -978,7 +1003,7 @@ fn command_line_for_many(entry: &DesktopEntry, paths: &[PathBuf]) -> Option<Vec<
 
 /// Reject non-UTF-8 arguments before spawning an Olo binary (including via a
 /// `Terminal=true` or `olo.*.desktop` entry), since Olo apps read `std::env::args()`.
-fn check_ours_utf8_argv(argv: &[OsString]) -> io::Result<()> {
+pub(crate) fn check_ours_utf8_argv(argv: &[OsString]) -> io::Result<()> {
     if argv.first().is_some_and(|p| crate::scope::ours(p)) && argv.iter().any(|a| a.to_str().is_none()) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Olo applications cannot open a non-UTF-8 path"));
     }
@@ -987,7 +1012,11 @@ fn check_ours_utf8_argv(argv: &[OsString]) -> io::Result<()> {
 
 /// Split an Exec value into words, honouring its double quotes and
 /// backslash escapes.
-fn split_exec(exec: &str) -> Vec<String> {
+pub(crate) fn split_exec(exec: &str) -> Vec<String> {
+    split_limited(exec, usize::MAX).unwrap()
+}
+
+fn split_limited(exec: &str, limit: usize) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut cur = String::new();
     let (mut quoted, mut escaped, mut any) = (false, false, false);
@@ -1002,6 +1031,9 @@ fn split_exec(exec: &str) -> Vec<String> {
             any = true;
         } else if ch.is_whitespace() && !quoted {
             if any || !cur.is_empty() {
+                if words.len() >= limit {
+                    return None;
+                }
                 words.push(std::mem::take(&mut cur));
             }
             any = false;
@@ -1012,7 +1044,7 @@ fn split_exec(exec: &str) -> Vec<String> {
     if any || !cur.is_empty() {
         words.push(cur);
     }
-    words
+    (words.len() <= limit).then_some(words)
 }
 
 enum OpenPlan {
@@ -1181,24 +1213,29 @@ mod tests {
         // changing the environment of any other test.
         const PROBE: &str = "OLO_TEST_DESKTOP_CHILD";
         const SEARCH: &str = "/person/bin:/other tools";
+        const TEST: &str = "open::tests::desktop_children_keep_olos_log_and_only_requested_copies";
+        let exe = std::env::current_exe().unwrap();
         if let Some(dir) = std::env::var_os(PROBE) {
+            // Read the environment in the child itself. Under SSH a shell
+            // can read ~/.bashrc and change PATH before it reports it.
+            let invoked = PathBuf::from(std::env::args_os().next().unwrap());
+            if invoked.parent() == Some(Path::new(&dir)) {
+                eprintln!("{}", invoked.file_name().unwrap().to_string_lossy());
+                let flag = std::env::var(crate::NEW_INSTANCE).unwrap_or_else(|_| "unset".into());
+                std::fs::write(invoked.with_extension("flag"), flag).unwrap();
+                std::fs::write(invoked.with_extension("path"), std::env::var("PATH").unwrap()).unwrap();
+                return;
+            }
             for (name, copy) in [("olo-reader", false), ("olo-copy", true), ("other", false)] {
                 let path = Path::new(&dir).join(name);
-                std::os::unix::fs::symlink("/bin/sh", &path).unwrap();
-                let script = r#"echo "${0##*/}" >&2; printf %s "${OLO_NEW_INSTANCE-unset}" > "$0.flag"; printf %s "$PATH" > "$0.path""#;
-                let argv = [path.into_os_string(), "-c".into(), script.into()];
+                std::os::unix::fs::symlink(&exe, &path).unwrap();
+                let argv = [path.into_os_string(), "--exact".into(), TEST.into(), "--nocapture".into()];
                 assert!(spawn_child(&argv, None, copy).unwrap().wait().unwrap().success());
             }
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "open::tests::desktop_children_keep_olos_log_and_only_requested_copies"])
-            .env(PROBE, dir.path())
-            .env("PATH", SEARCH)
-            .env(crate::NEW_INSTANCE, "1")
-            .output()
-            .unwrap();
+        let output = Command::new(exe).args(["--exact", TEST]).env(PROBE, dir.path()).env("PATH", SEARCH).env(crate::NEW_INSTANCE, "1").output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
         assert_eq!(read("olo-reader.flag"), "unset");
@@ -1364,6 +1401,7 @@ mod tests {
             no_display: false,
             terminal: false,
             startup_wm_class: None,
+            ..Default::default()
         };
         let parsed = Target::parse("file://localhost/var/tmp/a%23b%3Fc%20d.pdf");
         let argv = command_line(&entry, &parsed).unwrap();

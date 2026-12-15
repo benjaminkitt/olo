@@ -55,9 +55,9 @@ impl Launch {
 const HELLO: &str = "olo-instance 2";
 
 /// How long a launch waits for the running copy to take it.
-const TAKEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+pub(crate) const TAKEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
-fn socket_path(app_id: &str) -> PathBuf {
+pub(crate) fn socket_path(app_id: &str) -> PathBuf {
     socket_on(app_id, &olo_xdg::display_name())
 }
 
@@ -124,7 +124,11 @@ pub fn forward_on(app_id: &str, display: &str, args: &[String]) -> bool {
 /// answer, and this process starts a copy of its own. A copy from before
 /// that (no greeting: mid-upgrade) is trusted as it was.
 fn send(path: PathBuf, args: &[String]) -> bool {
-    let Ok(mut s) = UnixStream::connect(path) else { return false };
+    let Ok(s) = UnixStream::connect(path) else { return false };
+    send_on(s, args)
+}
+
+pub(crate) fn send_on(mut s: UnixStream, args: &[String]) -> bool {
     let launch = Launch::new(args.to_vec(), std::env::current_dir().ok());
     let line = serde_json::to_string(&launch).unwrap_or_default();
     if !(s.write_all(line.as_bytes()).is_ok() && s.write_all(b"\n").is_ok()) {
@@ -183,9 +187,9 @@ pub fn listen(app_id: &str, proxy: Proxy) {
     listen_at(socket_path(app_id), proxy);
 }
 
-/// The socket this process listens on, and its inode: [`close`] removes
-/// it only while it's still this process's.
-static LISTENING: std::sync::Mutex<Option<(PathBuf, u64)>> = std::sync::Mutex::new(None);
+/// Keep the inode of each listening socket so closing this copy
+/// leaves another copy's sockets alone.
+static LISTENING: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
 
 /// Stop taking launches: the app is quitting. Its socket goes at once, so
 /// a launch from now on starts a copy of its own straight away rather
@@ -193,48 +197,92 @@ static LISTENING: std::sync::Mutex<Option<(PathBuf, u64)>> = std::sync::Mutex::n
 /// just after its last window closed).
 pub fn close() {
     use std::os::unix::fs::MetadataExt as _;
-    let Some((path, ino)) = LISTENING.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-    // (A copy started since has its own socket there: left alone.)
-    if std::fs::metadata(&path).is_ok_and(|m| m.ino() == ino) {
-        let _ = std::fs::remove_file(&path);
+    for (path, ino) in LISTENING.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        // A newer copy may already have bound its own socket.
+        if std::fs::metadata(&path).is_ok_and(|m| m.ino() == ino) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
 fn listen_at(path: PathBuf, proxy: Proxy) {
-    use std::os::unix::fs::MetadataExt as _;
-    // Another copy takes this display's launches already (this one was
-    // moved here from another display): it keeps them.
-    if UnixStream::connect(&path).is_ok() {
-        return;
+    if let Some(listener) = Listener::bind(path) {
+        listener.listen(proxy);
     }
-    let _ = std::fs::remove_file(&path);
-    let Ok(listener) = UnixListener::bind(&path) else { return };
-    if let Ok(m) = std::fs::metadata(&path) {
-        *LISTENING.lock().unwrap_or_else(|e| e.into_inner()) = Some((path.clone(), m.ino()));
+}
+
+/// A service can wait for a launch before the kit starts. Keep the
+/// same socket when handing subsequent launches to the looper.
+pub struct Listener(UnixListener);
+
+impl Listener {
+    pub fn new(app_id: &str) -> Option<Self> {
+        Self::bind(socket_path(app_id))
     }
-    std::thread::spawn(move || {
-        for mut s in listener.incoming().flatten() {
-            let _ = s.write_all(format!("{HELLO}\n").as_bytes());
-            let mut line = String::new();
-            let Ok(reader) = s.try_clone() else { continue };
-            if BufReader::new(reader).read_line(&mut line).is_ok()
-                && let Ok(mut launch) = serde_json::from_str::<Launch>(&line)
-            {
-                // (Answered once the UI thread has it, or not: the app
-                // quitting drops it, unanswered.)
-                let (tx, rx) = std::sync::mpsc::channel();
-                launch.taken = Some(tx);
-                proxy.send(launch);
-                let answer = if rx.recv_timeout(TAKEN_WITHIN).is_ok() { "ok\n" } else { "no\n" };
-                let _ = s.write_all(answer.as_bytes());
+
+    fn bind(path: PathBuf) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
+        if UnixStream::connect(&path).is_ok() {
+            return None;
+        }
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).ok()?;
+        if let Ok(m) = std::fs::metadata(&path) {
+            LISTENING.lock().unwrap_or_else(|e| e.into_inner()).push((path, m.ino()));
+        }
+        Some(Self(listener))
+    }
+
+    /// Wait on the calling thread, before the kit sets up the environment.
+    pub fn wait(&self) -> std::io::Result<Launch> {
+        loop {
+            let (socket, _) = self.0.accept()?;
+            let mut taken = None;
+            Self::receive(socket, |launch| {
+                if launch.take() {
+                    taken = Some(launch);
+                }
+            });
+            if let Some(launch) = taken {
+                return Ok(launch);
             }
         }
-    });
+    }
+
+    pub fn listen(self, proxy: Proxy) {
+        self.listen_with(move |launch| proxy.send(launch));
+    }
+
+    pub(crate) fn listen_with(self, deliver: impl Fn(Launch) + Send + 'static) {
+        std::thread::spawn(move || {
+            for socket in self.0.incoming().flatten() {
+                Self::receive(socket, &deliver);
+            }
+        });
+    }
+
+    fn receive(mut s: UnixStream, deliver: impl FnOnce(Launch)) {
+        let _ = s.write_all(format!("{HELLO}\n").as_bytes());
+        let mut line = String::new();
+        let Ok(reader) = s.try_clone() else { return };
+        if BufReader::new(reader).read_line(&mut line).is_ok()
+            && let Ok(mut launch) = serde_json::from_str::<Launch>(&line)
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            launch.taken = Some(tx);
+            deliver(launch);
+            let answer = if rx.recv_timeout(TAKEN_WITHIN).is_ok() { "ok\n" } else { "no\n" };
+            let _ = s.write_all(answer.as_bytes());
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    const HANG_GUARD: Duration = Duration::from_secs(75);
 
     /// A launch taken is taken, however often it is asked: the second
     /// asking, after whoever waited for the first has gone, says the
@@ -269,7 +317,6 @@ mod tests {
         }
         assert!(!asks(None));
     }
-    use std::time::{Duration, Instant};
 
     fn at(name: &str) -> PathBuf {
         socket_on(&format!("olo-test-{name}-{}", std::process::id()), "test")
@@ -294,9 +341,15 @@ mod tests {
 
         let dropped = at("dropped");
         listen_at(dropped.clone(), Proxy::new(|_| {}));
-        let t = Instant::now();
+        // A timeout also makes send return false. Check that the listener
+        // actually tells the launcher it dropped the request.
+        let mut client = UnixStream::connect(&dropped).unwrap();
+        client.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        writeln!(client, "{}", serde_json::to_string(&Launch::new(vec!["a".into()], None)).unwrap()).unwrap();
+        let mut lines = BufReader::new(client).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), HELLO);
+        assert_eq!(lines.next().transpose().unwrap().as_deref(), Some("no"));
         assert!(!send(dropped.clone(), &["a".into()]));
-        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
 
         // A socket that takes the connection and closes it, saying
         // nothing (a copy quitting): not taken.
@@ -327,15 +380,33 @@ mod tests {
         drop(listener);
         let _ = std::fs::remove_file(&path);
         assert_eq!(running_pid(&id), None);
-        let mut child = std::process::Command::new("sleep").arg("0.2").spawn().unwrap();
-        let t = Instant::now();
-        wait_for_exit(child.id() as i32);
-        assert!(t.elapsed() >= Duration::from_millis(150), "{:?}", t.elapsed());
-        let _ = child.wait();
-        // Gone already: at once.
-        let t = Instant::now();
-        wait_for_exit(child.id() as i32);
-        assert!(t.elapsed() < Duration::from_millis(100));
+        let mut child = std::process::Command::new("cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = child.id() as i32;
+        let wait = move || {
+            let (done, result) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                wait_for_exit(pid);
+                let _ = done.send(());
+            });
+            result
+        };
+
+        // Keep the copy alive until the kernel shows the waiter has its
+        // pidfd. A waiter that returns early can't pass by starting late.
+        let waiting = wait();
+        let target = format!("Pid:\t{pid}");
+        let deadline = Instant::now() + HANG_GUARD;
+        while !std::fs::read_dir("/proc/self/fdinfo").unwrap().flatten().any(|fd| std::fs::read_to_string(fd.path()).is_ok_and(|info| info.lines().any(|line| line == target))) {
+            assert_eq!(waiting.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty), "wait returned while the copy was running");
+            assert!(Instant::now() < deadline, "the waiter never opened the copy's pidfd");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(child.stdin.take());
+        waiting.recv_timeout(HANG_GUARD).unwrap();
+        assert!(child.try_wait().unwrap().expect("wait returned before the copy exited").success());
+
+        // Already reaped, so there is nothing left to wait for.
+        wait().recv_timeout(HANG_GUARD).unwrap();
     }
 
     /// A launch the launching process gave up on isn't to be opened too.

@@ -37,6 +37,7 @@ struct State {
     size: Size<Pixels>,
     scale: f32,
     title: String,
+    suspended: bool,
     callbacks: Callbacks,
 }
 
@@ -49,9 +50,28 @@ pub(crate) struct HeadlessWindow {
     renderer: Option<RefCell<crate::platform::blade::OffscreenRenderer>>,
     /// What hears the next frame drawn (`PlatformWindow::capture`).
     capture: Capture,
+    /// Its sight watches (in the kit's own tests only: elsewhere a
+    /// window with no display can't be watched).
+    #[cfg(test)]
+    sights: RefCell<Vec<u64>>,
 }
 
 type Capture = RefCell<Option<Box<dyn FnOnce(Result<crate::OffscreenPicture, String>) + Send>>>;
+
+/// What a window with no display did for its sight watches, in turn, by
+/// watch (in the kit's own tests only, where it takes watches: what a
+/// compositor would have been sent).
+#[cfg(test)]
+pub(crate) static SIGHT_NOTES: Mutex<Vec<(u64, SightNote)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SightNote {
+    /// The watch was marked.
+    Mark,
+    /// A frame was drawn while it watched, with this many quads.
+    Frame(usize),
+}
 
 impl HeadlessWindow {
     pub(crate) fn new(params: WindowParams) -> HeadlessWindow {
@@ -60,11 +80,13 @@ impl HeadlessWindow {
             _ => (false, 1.0),
         };
         HeadlessWindow {
-            state: Rc::new(RefCell::new(State { size: params.bounds.size, scale, title: String::new(), callbacks: Callbacks::default() })),
+            state: Rc::new(RefCell::new(State { size: params.bounds.size, scale, title: String::new(), suspended: false, callbacks: Callbacks::default() })),
             atlas: Arc::new(HeadlessAtlas::default()),
             offscreen,
             renderer: None,
             capture: RefCell::new(None),
+            #[cfg(test)]
+            sights: RefCell::default(),
         }
     }
 
@@ -165,17 +187,26 @@ impl PlatformWindow for HeadlessWindow {
 
     fn on_appearance_changed(&self, _: Box<dyn FnMut()>) {}
 
-    fn draw(&self, scene: &Scene) {
-        let Some(done) = self.capture.borrow_mut().take() else { return };
+    fn is_suspended(&self) -> bool {
+        self.state.borrow().suspended
+    }
+
+    fn draw(&self, scene: &Scene) -> bool {
+        #[cfg(test)]
+        for watch in self.sights.borrow().iter() {
+            SIGHT_NOTES.lock().unwrap_or_else(|e| e.into_inner()).push((*watch, SightNote::Frame(scene.quads.len())));
+        }
+        let Some(done) = self.capture.borrow_mut().take() else { return true };
         let Some(renderer) = &self.renderer else {
             done(Err("there is no display here to draw on: it was laid out, not drawn".into()));
-            return;
+            return true;
         };
         let (size, scale) = {
             let state = self.state.borrow();
             (state.size, state.scale)
         };
         renderer.borrow_mut().draw(scene, size.to_device_pixels(scale), done);
+        true
     }
 
     fn capture(&self, done: Box<dyn FnOnce(Result<crate::OffscreenPicture, String>) + Send>) {
@@ -222,6 +253,27 @@ impl PlatformWindow for HeadlessWindow {
             callback(active);
             self.state.borrow_mut().callbacks.active.get_or_insert(callback);
         }
+    }
+
+    fn headless_suspended(&self, suspended: bool) {
+        self.state.borrow_mut().suspended = suspended;
+    }
+
+    #[cfg(test)]
+    fn watch_sight(&self, watch: u64, _f: crate::sight::SightCallback) {
+        self.sights.borrow_mut().push(watch);
+    }
+
+    #[cfg(test)]
+    fn mark_sight(&self, watch: u64) {
+        if self.sights.borrow().contains(&watch) {
+            SIGHT_NOTES.lock().unwrap_or_else(|e| e.into_inner()).push((watch, SightNote::Mark));
+        }
+    }
+
+    #[cfg(test)]
+    fn end_sight(&self, watch: u64) {
+        self.sights.borrow_mut().retain(|w| *w != watch);
     }
 }
 

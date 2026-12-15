@@ -35,6 +35,9 @@ struct CoordState {
     /// queue, and what it held given back, as nothing else would (a client that gave up
     /// waiting, one killed while it held).
     askers: HashMap<(String, String), Arc<OwnedFd>>,
+    // A SlotAcquire holder is chosen by the caller. Its display name
+    // alone cannot identify a project or distinguish a reused handle.
+    slot_agents: HashMap<(String, String), (String, String, String)>,
     /// Cancelled job IDs.
     cancelled: HashSet<String>,
     /// Live process group IDs for running jobs so `cancel()` kills them immediately.
@@ -547,9 +550,24 @@ impl JobRunner {
     /// (its pidfd), where known: once it has ended it is taken off the queue, or what it held
     /// is given back.
     pub fn acquire_external_slot(&self, slot_name: &str, holder: &str, timeout_secs: u64, asker: Option<Arc<OwnedFd>>) -> Result<(), String> {
+        self.acquire_slot_for(slot_name, holder, timeout_secs, asker, None)
+    }
+
+    pub(crate) fn acquire_slot_for(&self, slot_name: &str, holder: &str, timeout_secs: u64, asker: Option<Arc<OwnedFd>>, owner: Option<&crate::db::StoredAgent>) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(if timeout_secs == 0 { 3600 } else { timeout_secs.min(86400) });
         let (mu, cv) = &*self.coord;
         let mut st = mu.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (slot_name.to_owned(), holder.to_owned());
+        if st.slot_agents.contains_key(&key) || owner.is_some() && st.slots.get(slot_name)
+            .is_some_and(|(_, held, q)| held.iter().chain(q).any(|id| id == holder))
+        {
+            return Err("Another request already uses this holder name.".into());
+        }
+        if let Some(agent) = owner {
+            if self.db.account_blocked(agent) { return Err("Account Pool has paused this agent.".into()) }
+            let m = &agent.manifest;
+            st.slot_agents.insert(key.clone(), (m.tree_id.clone(), m.handle.clone(), agent.agent_id.clone()));
+        }
         st.slots.entry(slot_name.to_owned()).or_insert_with(|| (4, Vec::new(), VecDeque::new())).2.push_back(holder.to_owned());
         if let Some(asker) = asker {
             st.askers.insert((slot_name.to_owned(), holder.to_owned()), asker);
@@ -574,7 +592,8 @@ impl JobRunner {
                 if let Some((_, _, q)) = st.slots.get_mut(slot_name) {
                     q.retain(|id| id != holder);
                 }
-                st.askers.remove(&(slot_name.to_owned(), holder.to_owned()));
+                st.askers.remove(&key);
+                st.slot_agents.remove(&key);
                 cv.notify_all();
                 return Err(format!("timed out waiting for slot `{slot_name}`"));
             };
@@ -591,6 +610,62 @@ impl JobRunner {
     /// The agent (tree, handle) whose job's process, the one the daemon started, is `pid`.
     pub fn agents_job(&self, pid: libc::pid_t) -> Option<(String, String)> {
         self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).agents_jobs.get(&pid).cloned()
+    }
+
+    pub(crate) fn release_agent_slot(&self, slot: &str, holder: &str, agent: &crate::db::StoredAgent) -> bool {
+        release_slot_for(&self.coord, &self.db, slot, holder, Some(&agent.agent_id))
+    }
+
+    // An ended record can still own a place or a named lock. Wait for
+    // the runner to release both, then verify the same owner's jobs.
+    pub(crate) fn stop_account_work(&self, tree: &str, handle: &str, agent_id: &str) -> bool {
+        let owned = || self.db.get_agent(tree, handle).is_ok_and(|a| a.agent_id == agent_id && self.db.account_blocked(&a));
+        if !owned() { return false }
+        let Ok(jobs) = self.db.account_jobs(tree, handle) else { return false };
+        let mut ending = Vec::new();
+        let mut verified = true;
+        for job in &jobs {
+            let active = self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).active.contains(&job.job_id);
+            if !active && !matches!(job.status, JobStatus::Running | JobStatus::Queued) { continue }
+            if !owned() || job.tree_id != tree || job.requested_by.as_deref() != Some(handle) { return false }
+            if self.cancel_by(&job.job_id, None).is_err() {
+                verified = false;
+            } else {
+                ending.push(&job.job_id);
+            }
+        }
+        for id in ending {
+            verified &= self.wait_job(id, 10).is_ok_and(|ended| ended.end_unknown.is_none()
+                && ended.requested_by.as_deref() == Some(handle) && ended.tree_id == tree);
+        }
+        if !verified || !owned() { return false }
+        let Ok(jobs) = self.db.account_jobs(tree, handle) else { return false };
+        // A command using oa slot or oa lock is held by its verified
+        // socket owner. Its connection can close after the PTY exits.
+        let prefix = format!("{tree}/{handle}:");
+        let claimed = |id: &String| id.starts_with(&prefix);
+        let occupied = |st: &CoordState| {
+            st.slot_agents.values().any(|(project, owner, _)| project == tree && owner == handle)
+                || st.slots.values().any(|(_, held, q)| held.iter().chain(q).any(claimed))
+                || st.locks.values().any(|(held, q)| held.iter().chain(q).any(claimed))
+                || st.hold_said.keys().any(claimed)
+        };
+        let mut st = self.coord.0.lock().unwrap_or_else(|e| e.into_inner());
+        if free_askers_gone(&mut st, &self.db) { self.coord.1.notify_all(); }
+        // Without a pidfd only an explicit release can settle the claim.
+        if st.slot_agents.iter().any(|(key, (project, owner, id))|
+            project == tree && owner == handle && (id != agent_id || !st.askers.contains_key(key))) {
+            return false;
+        }
+        let (mut st, _) = self.coord.1.wait_timeout_while(st, Duration::from_secs(10), |s| occupied(s)).unwrap_or_else(|e| e.into_inner());
+        if free_askers_gone(&mut st, &self.db) { self.coord.1.notify_all(); }
+        !occupied(&st) && jobs.iter().all(|job| {
+            let id = &job.job_id;
+            job.tree_id == tree && job.end_unknown.is_none() && !matches!(job.status, JobStatus::Running | JobStatus::Queued)
+                && !st.active.contains(id) && !st.running_pgids.contains_key(id) && !st.watched.contains(id)
+                && !st.slots.values().any(|(_, held, queue)| held.contains(id) || queue.contains(id))
+                && !st.locks.values().any(|(owner, queue)| owner.as_ref() == Some(id) || queue.contains(id))
+        })
     }
 
     /// Cancel a queued OR actively running job, terminating its process group. One that isn't
@@ -797,15 +872,19 @@ impl JobRunner {
         // gone and isn't run, in its sandbox, logging into a folder made again.)
         match (&agents, rec.requested_by.as_deref()) {
             (Some(_), Some(handle)) => {
+                // A stop that sees the saved job must also see it in
+                // the runner before trying to cancel it.
+                let mut state = self.coord.0.lock().unwrap_or_else(|e| e.into_inner());
                 if !self.db.insert_agents_job(&rec, handle).map_err(|e| format!("job `{}` wasn’t saved: {e}", rec.name))? {
                     return Err(format!("`{handle}` is gone: its record was removed as it asked for job `{}`", rec.name));
                 }
+                state.active.insert(job_id.clone());
             }
             _ => {
                 let _ = self.db.save_job(&rec);
+                self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).active.insert(job_id.clone());
             }
         }
-        self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).active.insert(job_id.clone());
 
         self.run(rec.clone(), agents, on_terminal).map_err(|e| {
             self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).active.remove(&job_id);
@@ -1404,7 +1483,17 @@ impl JobRunner {
         {
             let cwd = ask.cwd.as_deref().map(|c| olo_armada_proto::holds::command_told(&[c.to_owned()]).concat());
             let said = HoldSaidOf { command: olo_armada_proto::holds::command_told(&ask.command), cwd, asked_at: olo_armada_proto::now_ms(), held_at: None };
-            self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).hold_said.insert(holder.to_owned(), said);
+            // A command admitted before the pause must already be visible
+            // when the stop checks its owner's remaining holds.
+            let mut state = self.coord.0.lock().unwrap_or_else(|e| e.into_inner());
+            if tree.is_some_and(|tree| self.db.command_blocked(tree, holder)) {
+                drop(state);
+                refused(say, "Account Pool has paused new commands for this agent.".into());
+                let _ = conn.shutdown(std::net::Shutdown::Both);
+                let _ = watcher.join();
+                return;
+            }
+            state.hold_said.insert(holder.to_owned(), said);
         }
 
         // (Asked again after the daemon went while it held: what it held, kept for it.)
@@ -1475,6 +1564,7 @@ impl JobRunner {
         // (Forgotten before what it held is given back: the list the change is told by says
         // nothing of it.)
         self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).hold_said.remove(holder);
+        self.coord.1.notify_all();
         for name in taken.iter().rev() {
             match ask.kind {
                 HoldKind::Slot => release_slot(&self.coord, &self.db, name, holder),
@@ -2910,9 +3000,18 @@ fn acquire_slot(coord: &(StdMutex<CoordState>, Condvar), db: &Db, tree: &str, sl
 /// Slot `slot_name`'s places `holder` holds given back, saved under the runner's lock (as
 /// every change to the slots is: [`JobRunner`]).
 fn release_slot(coord: &(StdMutex<CoordState>, Condvar), db: &Db, slot_name: &str, holder: &str) {
+    release_slot_for(coord, db, slot_name, holder, None);
+}
+
+fn release_slot_for(coord: &(StdMutex<CoordState>, Condvar), db: &Db, slot_name: &str, holder: &str, agent: Option<&str>) -> bool {
     let (mu, cv) = coord;
     let mut st = mu.lock().unwrap_or_else(|e| e.into_inner());
-    st.askers.remove(&(slot_name.to_owned(), holder.to_owned()));
+    let key = (slot_name.to_owned(), holder.to_owned());
+    if let Some(id) = agent && st.slot_agents.get(&key).is_some_and(|(_, _, owner)| owner != id) {
+        return false;
+    }
+    st.slot_agents.remove(&key);
+    st.askers.remove(&key);
     let changed = match st.slots.get_mut(slot_name) {
         Some(entry) if entry.1.iter().any(|h| h == holder) => {
             entry.1.retain(|h| h != holder);
@@ -2925,6 +3024,7 @@ fn release_slot(coord: &(StdMutex<CoordState>, Condvar), db: &Db, slot_name: &st
         slots_changed(&st);
     }
     cv.notify_all();
+    true
 }
 
 /// The slots or the locks changed (a place taken or given back, a queue's, a size): said to
@@ -2951,6 +3051,7 @@ fn free_askers_gone(st: &mut CoordState, db: &Db) -> bool {
         .collect();
     for (slot_name, holder) in &gone {
         st.askers.remove(&(slot_name.clone(), holder.clone()));
+        st.slot_agents.remove(&(slot_name.clone(), holder.clone()));
         if let Some((cap, held, q)) = st.slots.get_mut(slot_name) {
             held.retain(|h| h != holder);
             q.retain(|h| h != holder);
@@ -3150,26 +3251,31 @@ mod tests {
     /// forgotten, `Running` for good, and its places with it.)
     #[test]
     fn jobs_running_as_the_daemon_went_are_taken_up_or_said_to_have_ended() {
+        const HANG_GUARD_SECS: u64 = 75;
         let dir = crate::engine::tests::TestDir::make("olo-jobs-", "", usize::MAX, None);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let saved = |id: &str, by: &str, pid: i32| {
             let record = JobRecord { pid: Some(pid), pid_started: proc_start(pid).map(|(at, _)| at), started_at: Some(now_ms()), ..a_job(id, by, JobStatus::Running) };
             db.save_job(&record).unwrap();
         };
+        // All three commands wait for EOF. The gate stays open through
+        // take_up, even if the test loses its turn just before the call.
+        let (input, gate) = pipe().unwrap();
         let running = |id: &str, by: &str, script: &str| {
             // (Its `Child` dropped unwaited: the runner waits for it, as a daemon's next image
             // does. In a group of its own, as a job is.)
-            let pid = Command::new("sh").args(["-c", script]).process_group(0).spawn().unwrap().id() as i32;
+            let pid = Command::new("sh").args(["-c", script]).stdin(input.try_clone().unwrap()).process_group(0).spawn().unwrap().id() as i32;
             saved(id, by, pid);
             pid
         };
-        running("persons", "@olo-test", "sleep 0.5; exit 7");
-        let agents = running("agents", "builder-1", "sleep 60");
+        running("persons", "@olo-test", "read line; exit 7");
+        let agents = running("agents", "builder-1", "read line");
         let waited = dir.join("waited");
         db.save_job(&JobRecord { command: vec!["/bin/sh".into(), "-c".into(), format!("echo >> {}", waited.display())], output_path: Some(dir.join("waiting.log").to_string_lossy().into_owned()), ..a_job("waiting", "@olo-test", JobStatus::Queued) }).unwrap();
         // (A person's job a daemon stopped left running: no child of this process, its
         // shell gone and it handed on; holding a place of the build slot.)
-        let out = Command::new("sh").args(["-c", "sleep 1.5 </dev/null >/dev/null 2>&1 & echo $!"]).output().unwrap();
+        // Save stdin before the shell redirects its background job to /dev/null.
+        let out = Command::new("sh").args(["-c", "exec 3<&0; cat <&3 >/dev/null 2>&1 & echo $!"]).stdin(input).output().unwrap();
         let outlived: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
         db.save_job(&JobRecord { pid: Some(outlived), pid_started: proc_start(outlived).map(|(at, _)| at), started_at: Some(now_ms()), slot_name: Some("build".into()), ..a_job("outlived", "@olo-test", JobStatus::Running) }).unwrap();
         db.save_slot(&SlotInfo { name: "build".into(), capacity: 4, held_by: vec!["outlived".into()], queued: Vec::new(), holders: Vec::new(), waiting: Vec::new() }).unwrap();
@@ -3192,17 +3298,18 @@ mod tests {
         assert_eq!(db.get_job("outlived").unwrap().unwrap().status, JobStatus::Running);
         assert_eq!(runner.list_slots().iter().find(|s| s.name == "build").map(|s| s.held_by.clone()), Some(vec!["outlived".to_owned()]));
         assert!(runner.cancel_by("outlived", Some("@olo-test")).is_err());
-        let after = runner.wait_job("outlived", 10).unwrap();
+        drop(gate);
+        let after = runner.wait_job("outlived", HANG_GUARD_SECS).unwrap();
         assert!(how_it_ended(&after).starts_with("ended after the daemon that started it was stopped or started again"), "{}", how_it_ended(&after));
         assert!(runner.list_slots().iter().find(|s| s.name == "build").is_some_and(|s| s.held_by.is_empty()));
         assert!(how_it_ended(&db.get_job("gone").unwrap().unwrap()).starts_with("ended while the daemon was away"));
-        let persons = runner.wait_job("persons", 10).unwrap();
+        let persons = runner.wait_job("persons", HANG_GUARD_SECS).unwrap();
         assert_eq!((persons.status, persons.exit_code), (JobStatus::Failed, Some(7)), "{persons:?}");
         let ended = db.get_job("agents").unwrap().unwrap();
         assert_eq!(ended.status, JobStatus::Failed);
         assert!(how_it_ended(&ended).starts_with("ended as the daemon was updated"), "{}", how_it_ended(&ended));
         assert!(!std::path::Path::new(&format!("/proc/{agents}")).exists(), "the agent's job was left running");
-        let waiting = runner.wait_job("waiting", 10).unwrap();
+        let waiting = runner.wait_job("waiting", HANG_GUARD_SECS).unwrap();
         assert_eq!(waiting.status, JobStatus::Succeeded, "{}", how_it_ended(&waiting));
         assert_eq!(lines(&waited), 1);
     }

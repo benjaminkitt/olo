@@ -45,7 +45,7 @@ pub const FOOTER: f32 = m::CONTROL_HEIGHT + 2.0 * m::TIGHT + 2.0;
 pub fn window_title(entry: &Entry) -> String {
     match fs::rex_path(&entry.path) {
         Some(rp) if !rp.is_local() => format!("{} — {}", entry.name, rp.host),
-        _ => entry.name.clone(),
+        _ => entry.label().to_owned(),
     }
 }
 
@@ -56,7 +56,7 @@ pub fn window_options(title: String) -> WindowOptions {
 }
 
 fn item_at(e: &Entry, local_path: PathBuf) -> Item {
-    Item { path: local_path, name: e.name.clone(), is_dir: e.is_dir, size: e.size, modified: e.modified, kind: e.kind, icon: items::icon_of(e).to_string() }
+    Item { path: local_path, name: e.label().to_owned(), is_dir: e.is_dir, size: e.size, modified: e.modified, kind: e.kind, icon: items::icon_of(e).to_string() }
 }
 
 fn item(e: &Entry) -> Item {
@@ -455,7 +455,7 @@ impl QuickLook {
     /// Dragging the item out, the pointer `hotspot` into its icon.
     fn drag(&self, hotspot: Point<Pixels>) -> items::Drag {
         let e = &self.entry;
-        items::Drag { paths: vec![e.path.clone()], icon: items::icon_of(e), size: 32.0, hotspot, ask: false, name: e.name.clone() }
+        items::Drag { paths: vec![e.path.clone()], icon: items::icon_of(e).to_owned(), size: 32.0, hotspot, ask: false, name: e.label().to_owned() }
     }
 
     /// Opens what it shows (a folder's window, a file by what opens its
@@ -645,12 +645,12 @@ impl View for QuickLook {
             None if self.busy() => "Rotating…".into(),
             None => self.preview.read(cx).note(),
         };
-        let icon = items::icon_of(&self.entry);
+        let icon = items::icon_of(&self.entry).to_owned();
         let info = canvas(move |g, b| {
             let p = theme::palette();
             // Level with the note's capitals, on the device grid.
             let r = style::snap_centred(g, point(b.left() + px(8.0), b.center().y), 16.0, 16.0);
-            icons::paint(g, r, icon);
+            icons::paint(g, r, &icon);
             let x = r.right() + px(m::MARK_GAP);
             let note_ink = style::c(olo_theme::readable(mix(p.panel_text, p.panel_background, 0.38), p.panel_background, 4.8));
             let at = style::label_fit(g, x, b.center().y, Align::Left, note.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), note_ink, (b.right() - x).max(px(0.0)));
@@ -829,6 +829,7 @@ mod tests {
             app_icon: None,
             downloading: None,
             leads_out: None,
+            launcher: None,
             shown: Shown::default(),
         }
     }

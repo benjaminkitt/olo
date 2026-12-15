@@ -1329,10 +1329,18 @@ fn paint_slots(g: &mut Painter, left: f32, right: f32, top: f32, slots: &[Slot],
     let colour = hue_of(p, hue);
     let ground = style::c(olo_theme::mix(p.panel_background, p.panel_text, 0.07));
     let s = g.scale_factor();
+    // Keep every column and its accessible label. On a narrow strip
+    // leave space between complete times instead of drawing “10:…”.
+    let mut next_label = left;
     for (i, slot) in slots.iter().enumerate() {
         let cx = left + w * (i as f32 + 0.5);
         let cell = Bounds::from_corners(point(px(left + w * i as f32), px(top)), point(px(left + w * (i + 1) as f32), px(top + slots_height(slots))));
-        style::label_fit(g, px(cx), px(top + 6.0), Align::Center, slot.label.clone(), style::SMALL_SIZE, plain.clone(), dim, px(w));
+        let width = style::text_width_app(&slot.label, style::SMALL_SIZE, &plain);
+        let x = (cx - width / 2.0).max(left);
+        if x >= next_label && x + width <= right {
+            style::label(g, px(x), px(top + 6.0), Align::Left, slot.label.clone(), style::SMALL_SIZE, plain.clone(), dim);
+            next_label = x + width + 3.0;
+        }
         if let Some(icon) = &slot.icon {
             let b = style::snap_centred(g, point(px(cx), px(top + 13.0 + 10.0)), icon_size, icon_size);
             icons::paint(g, b, icon);
@@ -1521,6 +1529,8 @@ pub fn serve_following(
     follow: impl FnMut() -> Vec<std::path::PathBuf>,
     make: impl FnMut(&[olo_protocol::glance::Request]) -> (Vec<(u32, olo_protocol::glance::Timeline)>, Option<std::time::Duration>),
 ) -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    olo_protocol::glance::follow_deskbar();
     // (A glance's words are the person's, in Olo's language: chosen as it
     // starts and again when the settings change, since a glance's process
     // isn't an app that follows them.)
@@ -1619,6 +1629,56 @@ mod tests {
     use olo_protocol::glance::{Body, Glance, Slot, Span};
 
     use super::*;
+
+    #[test]
+    fn a_provider_changes_clocks_with_deskbar() {
+        use std::{io::{BufRead, BufReader, Write}, os::unix::net::UnixListener, time::Duration};
+        use olo_protocol::glance as g;
+
+        const CHILD: &str = "OLO_TEST_GLANCE_CLOCK";
+        if std::env::var_os(CHILD).is_none() {
+            let root = crate::test_dir::new("clk");
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "glance::tests::a_provider_changes_clocks_with_deskbar", "--nocapture"])
+                .env(CHILD, root.path())
+                .env("OLO_SOCKET", root.path().join("s"))
+                .env_remove("OLO_LANGUAGE")
+                .env("TZ", "UTC")
+                .output()
+                .unwrap();
+            assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
+            return;
+        }
+
+        let root = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let server = UnixListener::bind(root.join("s")).unwrap();
+        std::thread::spawn(move || {
+            for h24 in [true, false] {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let mut settings = olo_protocol::Settings { language: "ja".into(), ..Default::default() };
+                settings.clock.twenty_four_hour = h24;
+                writeln!(stream, "{}", serde_json::to_string(&olo_protocol::Reply::Settings { settings }).unwrap()).unwrap();
+            }
+        });
+        let file = root.join("settings");
+        let requests = g::requests_path(&root, "test");
+        let widget = g::Request { widget: 1, kind: "clock".into(), options: Default::default(), size: Default::default() };
+        g::write_json(&requests, &g::Requests { widgets: vec![widget] }).unwrap();
+        let mut rows = Vec::new();
+        let status = serve_in(&root, &file, "test", Vec::new, |_| {
+            rows.push(crate::when::time(1_797_175_269, crate::when::twenty_four_hour()));
+            match rows.len() {
+                1 => std::fs::write(&file, "changed").unwrap(),
+                2 => g::write_json(&requests, &g::Requests::default()).unwrap(),
+                _ => panic!("the provider did not stop"),
+            }
+            (vec![], Some(Duration::ZERO))
+        });
+        assert_eq!(status, std::process::ExitCode::SUCCESS);
+        assert_eq!(rows, ["15:21", "午後3:21"]);
+    }
 
     /// A card's picture (a screenshot's) stands on the card clear of its
     /// buttons at every size, with text or without, whatever the

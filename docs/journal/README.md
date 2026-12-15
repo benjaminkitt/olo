@@ -4,7 +4,757 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-15
+
+### SSH approval after an in-place update
+
+*10:54* — The gold key and the quiet SSH notice show that Passwords received the approval. If an update broke the connection, enter your account password once in Deskbar to turn approval back on without signing out.
+
+![SSH approval after an in-place update](2026-12-15/105402-ssh-approval-after-an-in-place-update.png)
+
+### Limit charging on both batteries
+
+*08:36* — A dash in Power means only some batteries have a charge limit. Click the box to turn it on for all of them. If a battery refuses the change, Power tells you what happened.
+
+![Limit charging on both batteries](2026-12-15/083620-limit-charging-on-both-batteries.png)
+
+### Open a program with a keyboard shortcut
+
+*02:45* — In Preferences ▸ Keyboard ▸ Shortcuts, choose Add Command… and enter a program. Record one shortcut or add a second key to choose among commands.
+
+![Open a program with a keyboard shortcut](2026-12-15/024513-open-a-program-with-a-keyboard-shortcut.png)
+
+### Deskbar lists applications with no windows
+
+*01:52* — Issue #89, as BeOS's Deskbar did. Closing Mail's window leaves Mail running, its row where it was, in the panel's ink; Tracker keeps its row too. Preferences ▸ Deskbar can put them under a Running heading after the workspaces. Every row's menu ends with Quit; a row with no windows has Quit alone.
+
+![Deskbar lists applications with no windows](2026-12-15/015245-deskbar-lists-applications-with-no-windows.png)
+
+## 2026-12-14
+
+### The ASUS display key in Keyboard preferences
+
+*23:25* — On ASUS laptops with an N-KEY keyboard, you can set Fn+F7 to open Display preferences. The setting starts off because a quick Super+P can send the same keys.
+
+![The ASUS display key in Keyboard preferences](2026-12-14/232546-the-asus-display-key-in-keyboard-preferences.png)
+
+### MCPs & Skills in Armada
+
+*21:29* — The new tab beside Vault shows project and host servers together. Select a server to see which programs can use it and where you need to sign in. Switch to Skills to preview files and check for local changes before an update.
+
+![MCPs & Skills in Armada](2026-12-14/212907-mcps-skills-in-armada.png)
+
+### The lock screen shows when to try again
+
+*21:12* — When PAM reports a lockout, Olo shows its message below the password field. Long messages keep their first and last lines so you can see a retry time at the end.
+
+![The lock screen shows when to try again](2026-12-14/211200-the-lock-screen-shows-when-to-try-again.png)
+
+### Switch off one display
+
+*20:37* — In Preferences ▸ Display, choose Off under Use as. Olo moves your windows to a screen that stays on. Choose Extended desktop to bring the display and its windows back.
+
+![Switch off one display](2026-12-14/203757-switch-off-one-display.png)
+
+### Palette: GNOME's Agenda beside Olo's, in Dutch
+
+*18:00* — In Dutch, the palette now lists Olo's Calendar by its Dutch name, “Agenda”. GNOME's Calendar is also “Agenda” in Dutch, so among other programs' apps it is “Agenda (GNOME)” (issue #74).
+
+![Palette: GNOME's Agenda beside Olo's, in Dutch](2026-12-14/180037-palette-gnome-s-agenda-beside-olo-s-in-dutch.png)
+
+### Deskbar: another app named like one of Olo's says where it comes from
+
+*18:00* — Other Applications ▸ Office lists GNOME's Calendar as “Calendar (GNOME)”, because Olo's Calendar is installed under the same name. Olo's apps keep their names, and both still start their own programs (issue #74).
+
+![Deskbar: another app named like one of Olo's says where it comes from](2026-12-14/180035-deskbar-another-app-named-like-one-of-olo-s-says.png)
+
+### Security: Screen Lock shows the times that apply
+
+*15:14* — Lock after now starts at the screen saver's start, 10 minutes here. It offered 1 minute before, which the lock could never use, because the lock comes only while the saver runs. On a computer with no battery, Displays gives only the plugged-in timeout.
+
+![Security: Screen Lock shows the times that apply](2026-12-14/151459-security-screen-lock-shows-the-times-that-apply.png)
+
+### Find a named window in a Tab Bundle
+
+*14:23* — The seedling, memo and house distinguish three Tracker windows. Use App Names Only hides their names and emoji together.
+
+![Find a named window in a Tab Bundle](2026-12-14/142317-find-a-named-window-in-a-tab-bundle.png)
+
+### Name a window in its tab menu
+
+*14:23* — This Tracker window shows the Workshop folder. Rename Window gives it the name Home and a house emoji. The tip still shows the folder name.
+
+![Name a window in its tab menu](2026-12-14/142317-name-a-window-in-its-tab-menu.png)
+
+### Starting and resuming an Armada project
+
+*13:32* — Start Project (Up) shows how many stopped agents it will start. Pressing Return cancels. Resume Project continues only the paused or draining agents.
+
+![Starting and resuming an Armada project](2026-12-14/133254-starting-and-resuming-an-armada-project.png)
+
+### Keep a handheld unlocked after sleep
+
+*13:15* — In Preferences, open Security and choose Screen Lock. “Never lock by itself” pauses automatic locks and keeps your saved delays. Anyone who picks up the unlocked computer can use it. You can still choose Lock Screen in Deskbar.
+
+![Keep a handheld unlocked after sleep](2026-12-14/131525-keep-a-handheld-unlocked-after-sleep.png)
+
+### Three fingers down, in Preferences
+
+*12:22* — Touchpad & Mouse ▸ Gestures ▸ Swiping says what three fingers down and up do with no Overview open: the app Overview of the application's windows comes out and goes away.
+
+![Three fingers down, in Preferences](2026-12-14/122241-three-fingers-down-in-preferences.png)
+
+### The app Overview in dark
+
+*12:04* — The same app Overview in dark, at 1×.
+
+![The app Overview in dark](2026-12-14/120416-the-app-overview-in-dark.png)
+
+### The app Overview
+
+*12:04* — ⌃↑ on the left shows every window. ⌃↓ on the right, with StyledEdit in front, shows StyledEdit's three windows and leaves DeskCalc out. Trip.txt, on workspace 2, is in that workspace's pane.
+
+![The app Overview](2026-12-14/120415-the-app-overview.png)
+
+### Review a written answer in Armada
+
+*11:34* — Dana chose Write to suggest Saturday. The review window shows the question and the answer together. Dana can go back to edit the wording before sending.
+
+![Review a written answer in Armada](2026-12-14/113455-review-a-written-answer-in-armada.png)
+
+### Quick Answers in Armada’s Agent tab
+
+*11:34* — Dana can answer Sam’s question with one click. The terminal stays locked and the message about the side gate stays in the draft.
+
+![Quick Answers in Armada’s Agent tab](2026-12-14/113455-quick-answers-in-armada-s-agent-tab.png)
+
+### A recording error in German
+
+*11:18* — Camera explains in German that it couldn’t save a video because the camera sent no picture.
+
+![A recording error in German](2026-12-14/111856-camera-a-failed-capture-s-reason-in-the-person-s.png)
+
+### Weather reads its key from 1Password when it is chosen
+
+*10:57* — With 1Password chosen in Preferences ▸ Security ▸ Password Manager, Weather reads an op:// reference from the 1Password app, not from Olo Passwords, and Data Provider names 1Password.
+
+![Weather reads its key from 1Password when it is chosen](2026-12-14/105722-weather-reads-its-key-from-1password-when-it-is-.png)
+
+### A camera that sends no picture
+
+*10:24* — If the camera sends no frames, Camera explains why it couldn’t save a video and leaves no empty file.
+
+![A camera that sends no picture](2026-12-14/102450-camera-a-video-with-no-picture-is-not-saved.png)
+
+### Natural swiping
+
+*09:52* — The Swiping box chooses which way sideways swipes go. On, the default, workspaces and pages follow the fingers. Off, as some set a Mac, fingers to the right bring in the next workspace and go forward. Three fingers up open the Overview either way.
+
+![Natural swiping](2026-12-14/095220-natural-swiping.png)
+
+### Workspaces follow the fingers
+
+*08:30* — Four fingers sideways slide the workspace with them, and the next one comes in beside it with its windows where they were left. When the fingers lift, the workspace more than half in stays, or the one a flick heads for.
+
+![Workspaces follow the fingers](2026-12-14/083059-workspaces-follow-the-fingers.png)
+
+### Swiping in Touchpad & Mouse
+
+*08:30* — The Gestures tab chooses what three fingers do sideways: go back and forward, or switch workspaces. Four fingers do the other. When Drag with takes three fingers, the box says three-finger swipes do nothing.
+
+![Swiping in Touchpad & Mouse](2026-12-14/083058-swiping-in-touchpad-mouse.png)
+
+### The folder stays where you drop it
+
+*08:04* — Amber stays 64 points from the left edge of the right display. Moving that display down keeps the folder in the same spot on its desktop.
+
+![The folder stays where you drop it](2026-12-14/080406-the-folder-stays-where-you-drop-it.png)
+
+### Before the fix, the folder jumps back to the grid
+
+*08:03* — On the right display, dropping Amber near the left edge sent it back under Home. Tracker still had the old coordinates for that display.
+
+![Before the fix, the folder jumps back to the grid](2026-12-14/080358-before-the-fix-the-folder-jumps-back-to-the-grid.png)
+
+### Waiting for the countdown to appear
+
+*07:39* — Part of the window is off the display, so the countdown stays at 3. Camera cancels the request if the window stays out of sight for 15 seconds.
+
+![Waiting for the countdown to appear](2026-12-14/073927-camera-another-program-s-countdown-waits-at-its-.png)
+
+### Recording from a microphone directly
+
+*07:39* — If Voice processes the default input, Camera names the microphone Voice uses and asks to record it directly. Changing the default after you click OK won’t switch microphones.
+
+![Recording from a microphone directly](2026-12-14/073927-camera-another-program-s-video-says-the-micropho.png)
+
+### A wide clock in Token Pool
+
+*06:24* — At 560 × 360 points, a wide clock could leave only “claud…” of the model name. Activity now puts the table below the chart when the columns need more room. Both demo windows use the same extended Hindi clock format to show the change.
+
+![A wide clock in Token Pool](2026-12-14/062455-a-wide-clock-in-token-pool.png)
+
+## 2026-12-13
+
+### The IMAP dialog frames the field a refusal is about
+
+*23:27* — A server that can’t be found frames its Server field; a refused password frames Password; a port that wants STARTTLS frames Port. Found by the kind of trouble, never by the words.
+
+![The IMAP dialog frames the field a refusal is about](2026-12-13/232718-the-imap-dialog-frames-the-field-a-refusal-is-ab.png)
+
+### IMAP accounts that can’t sign in say why, with Edit Account… on the row
+
+*23:27* — A row that can’t sign in reads “Name · Can’t sign in” in red over the reason, said in the person’s language from the kind of trouble the engine met, with Edit Account… on the row. Healthy rows have no button.
+
+![IMAP accounts that can’t sign in say why, with Edit Account… on the row](2026-12-13/232718-imap-accounts-that-can-t-sign-in-say-why-with-ed.png)
+
+### The terminal lock beside Actions
+
+*23:07* — An open padlock warns that typing in the terminal goes to the program. Click it to return to the message bar without answering the approval request.
+
+![The terminal lock beside Actions](2026-12-13/230717-the-terminal-lock-beside-actions.png)
+
+### Passwords reports automatic approval
+
+*21:49* — When the session confirms that Approve Without Asking covers the request, Passwords names the program and the action. It leaves the camera and fingerprint reader alone.
+
+![Passwords reports automatic approval](2026-12-13/214904-passwords-reports-automatic-approval.png)
+
+### Passwords asked again after an upgrade
+
+*21:49* — Before the fix, Deskbar could show the gold key while Passwords still asked for approval. This example shows what the notification said after a face match.
+
+![Passwords asked again after an upgrade](2026-12-13/214904-passwords-asked-again-after-an-upgrade.png)
+
+### Window names in the overview
+
+*21:45* — The overview now shows a name under each window. Click a name to switch to that window or drag it to another workspace. If two names match, each picture has its own letter.
+
+![Window names in the overview](2026-12-13/214518-window-names-in-the-overview.png)
+
+### Armada explains an unreadable quota result
+
+*21:16* — Providers names the Antigravity version whose reply Armada couldn’t read. An unknown quota leaves running agents alone.
+
+![Armada explains an unreadable quota result](2026-12-13/211639-armada-explains-an-unreadable-quota-result.png)
+
+### Armada sends pin notes with Enter
+
+*20:55* — Pressing Enter in the notes field disables Send Notes and shows “Sending…” until the host replies. When a pin offers several buttons without a default, Armada asks you to choose one.
+
+![Armada sends pin notes with Enter](2026-12-13/205502-armada-sends-pin-notes-with-enter.png)
+
+### More space above Armada preview headings
+
+*20:48* — At 1.5×, the Board selection count and Activity time sat too close to the divider. The examples on the right show two more points of space above each heading.
+
+![More space above Armada preview headings](2026-12-13/204830-more-space-above-armada-preview-headings.png)
+
+### Typing continues after leaving a tab bundle
+
+*20:31* — After the same switch, the message bar reads “abcjk”. When Super or Alt comes up, app_server tells the window that has the keyboard.
+
+![Typing continues after leaving a tab bundle](2026-12-13/203106-typing-continues-after-leaving-a-tab-bundle.png)
+
+### Before the fix, typing stopped after Super+Tab
+
+*20:31* — After a switch from a Tracker tab bundle to Armada with Super+Tab, “jk” never reached the draft “abc” in the message bar: Armada still saw Control held down.
+
+![Before the fix, typing stopped after Super+Tab](2026-12-13/203105-before-the-fix-typing-stopped-after-super-tab.png)
+
+### Sharing dates in Armada’s Vault
+
+*19:46* — Change the language or switch between the 12- and 24-hour clocks and the open Vault updates its dates. Sharing deadlines in another year include the year. In narrow windows, Share can move to a second line. The sidebar shows the quota reset time, with the full message in a tip.
+
+![Sharing dates in Armada’s Vault](2026-12-13/194604-sharing-dates-in-armada-s-vault.png)
+
+### A Japanese alert keeps the comma with the preceding kana
+
+*19:42* — At the same width, the kit moves て with the comma to the second line. Japanese and Chinese text also keeps an opening bracket with the text that follows it.
+
+![A Japanese alert keeps the comma with the preceding kana](2026-12-13/194210-a-japanese-alert-keeps-the-comma-with-the-preced.png)
+
+### A Japanese alert before the line break fix
+
+*19:42* — In this sample Tracker alert, the kit left the comma at the start of the second line.
+
+![A Japanese alert before the line break fix](2026-12-13/194210-a-japanese-alert-before-the-line-break-fix.png)
+
+### Armada gives the selected screen room in a quarter tile
+
+*19:28* — When the preview would be too short, choose a screen in the list to see its tabs. The back arrow returns to the list with that screen still selected.
+
+![Armada gives the selected screen room in a quarter tile](2026-12-13/192819-armada-gives-the-selected-screen-room-in-a-quart.png)
+
+### Armada’s blank preview before the fix
+
+*19:28* — In a quarter tile, the list and the two rows of header controls left too little room to read History, Stats or Vault Passwords.
+
+![Armada’s blank preview before the fix](2026-12-13/192818-armada-s-blank-preview-before-the-fix.png)
+
+### Armada names the status settings to restore
+
+*18:14* — In this Account Pool test, a change to each program’s status line blocks its next start. Activity names the file and the settings. Armada leaves the edits in place.
+
+![Armada names the status settings to restore](2026-12-13/181431-armada-names-the-status-settings-to-restore.png)
+
+### Preferences explains a refused resolution change
+
+*18:06* — Display says in German why the screen cannot switch to 3840×2160. Preferences sends the change once and dismisses the Keep alert.
+
+![Preferences explains a refused resolution change](2026-12-13/180600-preferences-explains-a-refused-resolution-change.png)
+
+### Rex marks the host’s time in the server log
+
+*18:01* — Rex groups log lines by the day they occurred on the host. Logs shows local dates and keeps milliseconds when you copy a line.
+
+![Rex marks the host’s time in the server log](2026-12-13/180146-rex-marks-the-host-s-time-in-the-server-log.png)
+
+### Losing sight of the countdown
+
+*17:47* — If Camera loses sight of its window during the countdown, it cancels the request. Here the window explains why.
+
+![Losing sight of the countdown](2026-12-13/174745-camera-a-capture-cancelled-when-its-window-goes-.png)
+
+### A video without sound
+
+*17:47* — If there’s no microphone, Camera tells you before you agree to record. Here the video will go to ~/Videos.
+
+![A video without sound](2026-12-13/174745-camera-a-video-with-no-microphone-says-it-has-no.png)
+
+### File dates follow the desktop clock
+
+*17:07* — Tracker shows the date in Japanese and puts 午後 before the time. Changing the clock in Preferences updates the Modified column even when the files have not changed. Terminal uses the same format when it restores scrollback.
+
+![File dates follow the desktop clock](2026-12-13/170702-file-dates-follow-the-desktop-clock.png)
+
+### Tracker leaves a replacement in the Trash
+
+*15:50* — Undo checks the item, its Trash record and the original path. If another file took the same place, Tracker leaves it there and says the original is gone.
+
+![Tracker leaves a replacement in the Trash](2026-12-13/155032-tracker-leaves-a-replacement-in-the-trash.png)
+
+### Notification history follows Deskbar’s clock
+
+*15:43* — The list groups notices under local dates and shows the time in the clock style you chose. On January 1, December 31 is Yesterday.
+
+![Notification history follows Deskbar’s clock](2026-12-13/154315-notification-history-follows-deskbar-s-clock.png)
+
+### Armada explains host updates in your language
+
+*15:22* — Activity shows why an Agent Screens update failed and how to retry it. Vault notices, Codex menu choices and the settings an agent uses at startup follow your language choice too.
+
+![Armada explains host updates in your language](2026-12-13/152206-armada-explains-host-updates-in-your-language.png)
+
+### Kache follows Deskbar’s clock
+
+*14:47* — Kache shows build times down to the second. When you change clocks, Kache updates the list and its chart even if no new build has started. Activity Monitor uses the same clock for process starts and graph readings.
+
+![Kache follows Deskbar’s clock](2026-12-13/144713-kache-follows-deskbar-s-clock.png)
+
+### Weather shows the local time for each place
+
+*14:47* — The timeline, its pop-up and the daylight hours use the language and clock you chose for Deskbar. The forecast follows the time zone of the place you’re looking at.
+
+![Weather shows the local time for each place](2026-12-13/144712-weather-shows-the-local-time-for-each-place.png)
+
+### A longer date at the bottom of the screen
+
+*14:46* — The Brazilian Portuguese date and time take 180 points here, eight more than the old box allowed.
+
+![A longer date at the bottom of the screen](2026-12-13/144607-a-longer-date-at-the-bottom-of-the-screen.png)
+
+### Deskbar with seconds in German
+
+*14:45* — The clock leaves room for a two-digit hour, seconds and PM without pushing the tray icons back and forth.
+
+![Deskbar with seconds in German](2026-12-13/144533-deskbar-with-seconds-in-german.png)
+
+### Camera in Preferences
+
+*14:45* — With Confirm on Screen, Camera asks for permission before another program can take a photo or video. You can also choose whether to mirror saved pictures and videos.
+
+![Camera in Preferences](2026-12-13/144529-preferences-a-camera-pane.png)
+
+### A countdown for other programs
+
+*14:45* — When another program requests a photo or video, Camera comes forward and counts down for at least three seconds. Press Escape or click Cancel to stop it.
+
+![A countdown for other programs](2026-12-13/144529-camera-another-program-s-capture-counts-down.png)
+
+### One space between the date and time
+
+*14:44* — This clock needs 116 points. Deskbar keeps the tray icons still as the time changes.
+
+![One space between the date and time](2026-12-13/144439-one-space-between-the-date-and-time.png)
+
+### The row clock before it fit the text
+
+*14:44* — At the top of the screen the clock took the same 172 points as a column, leaving a wide gap before the time.
+
+![The row clock before it fit the text](2026-12-13/144433-the-row-clock-before-it-fit-the-text.png)
+
+### The full bundle name above the document
+
+*14:01* — Point at the shortened name to read it in full while Map.txt and the other tabs stay open.
+
+![The full bundle name above the document](2026-12-13/140152-the-full-bundle-name-above-the-document.png)
+
+### Window tabs share the strip evenly
+
+*14:01* — Each tab here takes 240 points. A tip shows the full title when the tab runs out of room.
+
+![Window tabs share the strip evenly](2026-12-13/140142-window-tabs-share-the-strip-evenly.png)
+
+### Window tabs before the width limit
+
+*14:00* — Map.txt gets 97 points while the German title takes 390.
+
+![Window tabs before the width limit](2026-12-13/140005-window-tabs-before-the-width-limit.png)
+
+### Click beside the camera bubble
+
+*13:05* — While recording, you can click a button beside the camera circle, even under its shadow. Here, clicking the 8 key reaches DeskCalc. Drag the circle to move the camera.
+
+![Click beside the camera bubble](2026-12-13/130557-click-beside-the-camera-bubble.png)
+
+### Armada shows more of Activity in your language
+
+*13:03* — Activity now describes pin changes, requests and job results in the language you chose. In this German view, pin titles and messages still read as their authors wrote them.
+
+![Armada shows more of Activity in your language](2026-12-13/130305-armada-shows-more-of-activity-in-your-language.png)
+
+### Calendar shows dates and times in Japanese
+
+*12:39* — Calendar, To Do, Mail and the Palette use the desktop language and Deskbar’s clock. On the 12-hour clock, Calendar puts 午前 or 午後 before each time in the Japanese agenda.
+
+![Calendar shows dates and times in Japanese](2026-12-13/123901-calendar-shows-dates-and-times-in-japanese.png)
+
+### Signing in and unlocking in Japanese
+
+*12:17* — The login and lock screens explain a refused password in the desktop language. They also translate the prompts for the fingerprint reader and the messages about the camera and login service.
+
+![Signing in and unlocking in Japanese](2026-12-13/121745-signing-in-and-unlocking-in-japanese.png)
+
+### The sign-in prompt follows the desktop language
+
+*11:55* — On the left, the password field is in Japanese but the prompt is in English. On the right, both use Japanese. The Greeter also translates the messages it shows while connecting and checking the password.
+
+![The sign-in prompt follows the desktop language](2026-12-13/115540-the-sign-in-prompt-follows-the-desktop-language.png)
+
+### Deskbar leaves room for seconds
+
+*11:55* — The Spanish date (top) and Brazilian Portuguese date (bottom) ran into the time on the left. On the right, Deskbar uses smaller type to keep them apart.
+
+![Deskbar leaves room for seconds](2026-12-13/115538-deskbar-leaves-room-for-seconds.png)
+
+### Deskbar shows the date in the desktop language
+
+*11:03* — On a German desktop, Sunday appears as “So.” in Deskbar and “Sonntag” above the calendar events. Date & Time, the lock screen and the sign-in screen use the same date and clock formats.
+
+![Deskbar shows the date in the desktop language](2026-12-13/110317-deskbar-shows-the-date-in-the-desktop-language.png)
+
+### Automatic rotation and brightness in Display preferences
+
+*09:37* — On this convertible, the screen rotates when you turn the tablet. To let the screen adapt to the light in the room, turn on “Adjust brightness automatically”.
+
+![Automatic rotation and brightness in Display preferences](2026-12-13/093744-automatic-rotation-and-brightness-in-display-pre.png)
+
+### Weather waits for Passwords in Deskbar
+
+*09:18* — When Weather needs its API key, the widget asks you to unlock Passwords. It reads the key when you unlock, without opening a window or asking every 15 minutes.
+
+![Weather waits for Passwords in Deskbar](2026-12-13/091846-weather-waits-for-passwords-in-deskbar.png)
+
+### Package sizes in OS Updates
+
+*09:00* — The review fits the Size column to the widest download or removal and keeps the reason beside it.
+
+![Package sizes in OS Updates](2026-12-13/090037-package-sizes-in-os-updates.png)
+
+### OS Updates before the Size column fix
+
+*09:00* — The review showed “121.2…” for a 121.2 MB download. The unit did not fit.
+
+![OS Updates before the Size column fix](2026-12-13/090037-os-updates-before-the-size-column-fix.png)
+
+### Changing the SSH agent in Security
+
+*07:41* — If Preferences can’t save the SSH configuration, the Password Manager tab shows the error below the button. You can try again there.
+
+![Changing the SSH agent in Security](2026-12-13/074141-changing-the-ssh-agent-in-security.png)
+
+### Requests in Olo Agent Armada’s Agent tab
+
+*07:38* — The heading shows what sam is doing. Settings and Actions sit beside it. The current request sits above the terminal, with the earlier refusal and the remaining sudo time on separate lines. Longer commands open in Review Request.
+
+![Requests in Olo Agent Armada’s Agent tab](2026-12-13/073823-requests-in-olo-agent-armada-s-agent-tab.png)
+
+### Photos and videos in Camera
+
+*07:19* — After you take a photo, its thumbnail appears beside the shutter. While you record a video, Camera shows the elapsed time over the preview.
+
+![Photos and videos in Camera](2026-12-13/071933-camera-photos-and-videos-from-the-computer-s-cam.png)
+
+### Unlock Passwords with the screen
+
+*06:20* — With Unlock with the Screen on, your login password opens the vault when you unlock the screen. If you chose File ▸ Lock in Passwords, the vault stays locked.
+
+![Unlock Passwords with the screen](2026-12-13/062017-unlock-passwords-with-the-screen.png)
+
+### Armada forwards a host port
+
+*04:56* — Status > Ports shows the local address for each forwarded port. Select a row to open it in a browser, copy the address or stop forwarding.
+
+![Armada forwards a host port](2026-12-13/045654-armada-forwards-a-host-port.png)
+
+### Unlock Passwords after an interrupted update
+
+*04:37* — When Passwords cannot reopen the vault after an update, the lock panel explains why it asks for your login password again.
+
+![Unlock Passwords after an interrupted update](2026-12-13/043758-unlock-passwords-after-an-interrupted-update.png)
+
+### Integrations ▸ IMAP: each problem on its own row
+
+*01:31* — Why an account can’t sign in now stands under it, on its own row, instead of in a block under the list. Remove Account is asked about under the list as an alert is: the warning icon, what happens, and Cancel as the default for Return and Escape.
+
+![Integrations ▸ IMAP: each problem on its own row](2026-12-13/013154-integrations-imap-each-problem-on-its-own-row.png)
+
+### Doctor explains when the fans will start earlier
+
+*00:58* — Before installing the fan service, you can see which power modes will use earlier fan curves and which leave control to the firmware.
+
+![Doctor explains when the fans will start earlier](2026-12-13/005851-doctor-explains-when-the-fans-will-start-earlier.png)
+
+### Activity remembers a pending fan reset
+
+*00:58* — The fan service stopped and the controller disappeared. Activity Monitor keeps the warning visible even without speed readings.
+
+![Activity remembers a pending fan reset](2026-12-13/005851-activity-remembers-a-pending-fan-reset.png)
+
+### Power shows why a fan reset must wait
+
+*00:58* — Here, resetting fan 2 on an ASUS laptop would also change a curve set by another program. Olo waits and shows which fan still needs a reset.
+
+![Power shows why a fan reset must wait](2026-12-13/005850-power-shows-why-a-fan-reset-must-wait.png)
+
+### Open a vault after changing your login password
+
+*00:57* — Enter your previous login password once. Passwords opens the vault and uses your current password the next time.
+
+![Open a vault after changing your login password](2026-12-13/005713-open-a-vault-after-changing-your-login-password.png)
+
+### Choose a password manager
+
+*00:23* — In Preferences, Security, choose Olo Passwords or 1Password. Clear the SSH and Git box to keep your own agent at sign-in.
+
+![Choose a password manager](2026-12-13/002328-choose-a-password-manager.png)
+
 ## 2026-12-12
+
+### Screen Lock in Security
+
+*23:56* — Screen Saver and Power both open this tab. Choose when the screen locks and see how the saver and display timers affect it.
+
+![Screen Lock in Security](2026-12-12/235644-screen-lock-in-security.png)
+
+### Desktop icons stay clear of panels
+
+*23:31* — On the left, Deskbar covers System and the grey test panel covers Trash. On the right, Tracker moves both icons into view.
+
+![Desktop icons stay clear of panels](2026-12-12/233153-desktop-icons-stay-clear-of-panels.png)
+
+### Centre new windows between panels
+
+*23:06* — Above, Tracker opens in the middle of the whole screen. Below, it opens 128 points farther left, halfway across the space left by Deskbar and the grey test panel.
+
+![Centre new windows between panels](2026-12-12/230603-centre-new-windows-between-panels.png)
+
+### Preferences lets the mouse wheel scroll independently
+
+*22:30* — In Touchpad & Mouse, the Wheel box now has its own Natural scrolling checkbox. You can keep natural scrolling on the touchpad and turn it off for the wheel.
+
+![Preferences lets the mouse wheel scroll independently](2026-12-12/223025-preferences-lets-the-mouse-wheel-scroll-independ.png)
+
+### The camera bubble in the first recorded frame
+
+*22:17* — Each pair shows the lower right corner of the first frame, before the fix above and after it below. The screen and region recordings on the left started without a countdown. Both missed the bubble until Screenshot began waiting for app_server to receive its first image. The recording on the right used a countdown and showed the test camera both times.
+
+![The camera bubble in the first recorded frame](2026-12-12/221709-the-camera-bubble-in-the-first-recorded-frame.png)
+
+### Automatic checks in OS Updates
+
+*22:11* — On Fedora and Arch, Olo checks for system updates in the background by default. Turn the check off in OS Updates Preferences to check only when you choose Check for Updates from the File menu.
+
+![Automatic checks in OS Updates](2026-12-12/221120-automatic-checks-in-os-updates.png)
+
+### Armada shows a model change in German
+
+*21:51* — dana switched studio from Claude Code to Pi. Activity names the old model and says that Pi will use its default. The reminder below keeps the words dana typed.
+
+![Armada shows a model change in German](2026-12-12/215153-armada-shows-a-model-change-in-german.png)
+
+### Recording after a camera disconnects
+
+*21:46* — In the same window recording, the camera disconnects as the demo switches from Ethernet to Service Order. The next frame shows the window and background where the camera was. The recorder leaves the camera off for the rest of the recording.
+
+![Recording after a camera disconnects](2026-12-12/214658-recording-after-a-camera-disconnects.png)
+
+### Choose where new windows open in Standard mode
+
+*21:30* — Preferences ▸ Windows can open new windows in the middle of the screen. This also applies to floating windows. The default still cascades windows from the top left.
+
+![Choose where new windows open in Standard mode](2026-12-12/213014-choose-where-new-windows-open-in-standard-mode.png)
+
+### Mail selects several conversations
+
+*21:27* — Shift-click to select a range, or hold the command key and click individual conversations. Archive, Star, Mark as Read, Snooze, Move To and Trash act on the highlighted rows. The outline shows where the X key will add or remove a row.
+
+![Mail selects several conversations](2026-12-12/212715-mail-selects-several-conversations.png)
+
+### All eight Network tabs fit in the kit example
+
+*20:29* — The example measures both tab rows and gives each panel enough room for the wider row. Ethernet and Service Order now fit in full without widening the window.
+
+![All eight Network tabs fit in the kit example](2026-12-12/202918-all-eight-network-tabs-fit-in-the-kit-example.png)
+
+### Drag a tab out of a bundle
+
+*20:21* — The blue outline shows where Amber will open when you release the button. Press Escape to leave Amber in the bundle, or drag it to another window’s tab strip to join that group.
+
+![Drag a tab out of a bundle](2026-12-12/202110-drag-a-tab-out-of-a-bundle.png)
+
+### Olo Doctor Preferences shows the full Russian section name
+
+*19:57* — The Russian name for Performance needs 179 points with its icon and margins. The sidebar takes three more points from the page on a 1280 × 800 screen. The window still fits beside Deskbar.
+
+![Olo Doctor Preferences shows the full Russian section name](2026-12-12/195755-olo-doctor-preferences-shows-the-full-russian-se.png)
+
+### Tell two tab bundles with the same name apart
+
+*19:44* — Both bundles are named “amber”. The tabs and headings include Terminal 1 and Terminal 2 until you change one of the names.
+
+![Tell two tab bundles with the same name apart](2026-12-12/194430-tell-two-tab-bundles-with-the-same-name-apart.png)
+
+### Mail finds the subject after long headers
+
+*19:36* — Mail now asks for the sender and subject separately from the preview. When an old row gains its missing subject, the message stays open.
+
+![Mail finds the subject after long headers](2026-12-12/193608-mail-finds-the-subject-after-long-headers.png)
+
+### Sort a tab bundle without moving its tabs
+
+*18:57* — Sort by Name keeps sam checked and selected when it moves to the last row. Choose In Tab Order to see the windows in their original order. Use App Names Only hides titles for this bundle, or for one app if you choose it from a row.
+
+![Sort a tab bundle without moving its tabs](2026-12-12/185736-sort-a-tab-bundle-without-moving-its-tabs.png)
+
+### Doctor checks OpenSSH settings
+
+*18:53* — Doctor offers to repair the client file and explains when an administrator needs to check the server folder.
+
+![Doctor checks OpenSSH settings](2026-12-12/185320-doctor-checks-openssh-settings.png)
+
+### Tracker keeps short endings together
+
+*18:41* — Tracker and the desktop used to leave the p in Archive.desktop on a line by itself. Now the whole extension moves to the second line. Photographers keeps its last three letters together.
+
+![Tracker keeps short endings together](2026-12-12/184145-tracker-keeps-short-endings-together.png)
+
+### Mail: Add an IMAP Account
+
+*18:12* — Preferences ▸ Integrations has an IMAP tab for accounts on other mail servers (mailbox.org, Posteo, iCloud, a domain of your own). Adding one happens in a dialog of its own whose fields are all there from the start, so it keeps one height: Continue fills in the servers (here from Olo’s list of providers), Add Account signs in to both before anything is kept.
+
+![Mail: Add an IMAP Account](2026-12-12/181246-mail-add-an-imap-account.png)
+
+### Show a bundled tab in a separate window
+
+*18:05* — With Blue selected, Shift+F10 opens the row menu. Show returns Blue to the strip. Show in Separate Window takes it out of the group.
+
+![Show a bundled tab in a separate window](2026-12-12/180541-show-a-bundled-tab-in-a-separate-window.png)
+
+### Deskbar and the desktop return with the display
+
+*17:54* — When the last display disconnects, Tracker keeps the desktop and Deskbar stays running. Both accept clicks again when a display returns, even if it reconnects before the old bar finishes closing.
+
+![Deskbar and the desktop return with the display](2026-12-12/175457-deskbar-and-the-desktop-return-with-the-display.png)
+
+### Focus a window from the Command Palette
+
+*17:40* — When no window has focus, pick a direction to search from the centre of the active display. With two or more tiled windows, Next and Previous both focus the first tile. The swap commands stay dim.
+
+![Focus a window from the Command Palette](2026-12-12/174008-focus-a-window-from-the-command-palette.png)
+
+### Check a range of tabs in a bundle
+
+*17:36* — Typing “b” finds Amber and Blue among six Terminal windows. Shift and the Down arrow check both rows. Show Selected brings them back with Blue in front.
+
+![Check a range of tabs in a bundle](2026-12-12/173639-check-a-range-of-tabs-in-a-bundle.png)
+
+### Six Terminal windows in one tab bundle
+
+*16:27* — Right-click a window tab and choose Bundle 6 Tabs. The shells keep running while you filter the list. Click a row to bring that window back.
+
+![Six Terminal windows in one tab bundle](2026-12-12/162714-six-terminal-windows-in-one-tab-bundle.png)
+
+### Tracker keeps the file name until you allow a launcher
+
+*15:42* — Draft.desktop and Notes.desktop still show their file names. Calendar shows its own name and icon because you allowed its command. The warning mark on Archive.desktop means its program is missing.
+
+![Tracker keeps the file name until you allow a launcher](2026-12-12/154256-tracker-keeps-the-file-name-until-you-allow-a-la.png)
+
+### OS Updates on Arch: no Stop once the update begins
+
+*14:56* — On Arch, Install Now starts the transaction shown in the review. Stop disappears because libalpm must finish installing the packages.
+
+![OS Updates on Arch: no Stop once the update begins](2026-12-12/145639-os-updates-on-arch-no-stop-once-the-update-begin.png)
+
+### OS Updates on Arch: the review names the replacing package
+
+*14:56* — The review lists all three changes. The Why column names wireplumber as the replacement for pipewire-media-session.
+
+![OS Updates on Arch: the review names the replacing package](2026-12-12/145638-os-updates-on-arch-the-review-names-the-replacin.png)
+
+### OS Updates on Arch: a question while the update is worked out
+
+*14:56* — OS Updates asks whether wireplumber can replace pipewire-media-session before it shows the plan.
+
+![OS Updates on Arch: a question while the update is worked out](2026-12-12/145636-os-updates-on-arch-a-question-while-the-update-i.png)
+
+### Armada keeps two rows in a horizontal third
+
+*14:31* — With both notices open, Providers keeps the sign-in warning below the controls. Providers and Status drop the list heading first, then the column titles. Agents can still read each column name in the row.
+
+![Armada keeps two rows in a horizontal third](2026-12-12/143135-armada-keeps-two-rows-in-a-horizontal-third.png)
+
+### Deskbar’s bottom bevel
+
+*14:28* — At 1.5×, a 1600-pixel screen rounds to 1067 points. That put the bottom line of the Deskbar tile one pixel off screen (above). Counting back from the physical edge keeps the line visible (below). Both tiles are enlarged four times.
+
+![Deskbar’s bottom bevel](2026-12-12/142800-deskbar-s-bottom-bevel.png)
+
+### Level buttons under Armada’s lists
+
+*14:28* — Above, Show sat two pixels lower than Dismiss Item when Status folded into the Section menu. Below, the two buttons and the count of hidden agents share a baseline. Both rows are enlarged three times.
+
+![Level buttons under Armada’s lists](2026-12-12/142800-level-buttons-under-armada-s-lists.png)
+
+### Why Olo asks for approval again
+
+*13:54* — If the saved password is rejected, Deskbar shows one quiet notification. Point to the key to see why Approve Without Asking turned off.
+
+![Why Olo asks for approval again](2026-12-12/135440-why-olo-asks-for-approval-again.png)
+
+### Armada names the shared Codex daemon menu
+
+*12:50* — The row tells a person where Codex is waiting. Only a person in the agent's terminal can choose to update or restart the shared server.
+
+![Armada names the shared Codex daemon menu](2026-12-12/125024-armada-names-the-shared-codex-daemon-menu.png)
+
+### Agent Screens keeps the screen name beside the Vault
+
+*12:46* — In this German horizontal third, Take Screenshot moves into the Screen menu so the monitor and the name both fit. When the Vault buttons stack, Check Focused Field and Cancel share a left edge.
+
+![Agent Screens keeps the screen name beside the Vault](2026-12-12/124647-agent-screens-keeps-the-screen-name-beside-the-v.png)
 
 ### More room for counts in Agent Armada
 
@@ -17,6 +767,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *12:11* — The German Activity tab used to show “gpt…” next to “Fehlgeschlagen · 502”. The row now shows gpt-5.4-codex and 502. Its tip gives the weekday and the full status. The Time and Account headings line up with their rows at fractional scales.
 
 ![Model names in a short Token Pool window](2026-12-12/121130-model-names-in-a-short-token-pool-window.png)
+
+### A quiet note for each approved unlock
+
+*12:08* — With Approve Without Asking on, Olo can answer the 1Password unlock action for the session user. CLI and SSH agent requests still open the dialog.
+
+![A quiet note for each approved unlock](2026-12-12/120817-a-quiet-note-for-each-approved-unlock.png)
 
 ### Armada names the Codex update offer
 
@@ -41,6 +797,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *11:00* — At 346 points wide, the Status column hid the start of “Fehlgeschlagen” and the Codex totals ran past the legend’s edge.
 
 ![Token Pool before the German labels fit](2026-12-12/110019-token-pool-before-the-german-labels-fit.png)
+
+### Choosing a provider on Arch
+
+*10:56* — OS Updates lists all 40 packages that provide the same library. Press End to select the last one. The full name appears below the list.
+
+![Choosing a provider on Arch](2026-12-12/105656-choosing-a-provider-on-arch.png)
 
 ### Armada fits the German Vault title and update
 
@@ -90,6 +852,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Terminal shows which style replaces a missing one](2026-12-12/074533-terminal-shows-which-style-replaces-a-missing-on.png)
 
+### OS Updates on Arch: the review, dark at 2x
+
+*06:39* — The same review in dark mode at 2x, with the scale changed while it ran.
+
+![OS Updates on Arch: the review, dark at 2x](2026-12-12/063934-os-updates-on-arch-the-review-dark-at-2x.png)
+
+### OS Updates on Arch: Done, after the held transaction
+
+*06:39* — Install Now committed the reviewed transaction on a made-up Arch: the nine changes libalpm reported match pacman's log, and the lock is gone.
+
+![OS Updates on Arch: Done, after the held transaction](2026-12-12/063934-os-updates-on-arch-done-after-the-held-transacti.png)
+
+### OS Updates on Arch: the review is libalpm's transaction
+
+*06:39* — The review is the plan of the one libalpm transaction the root helper holds, pacman's lock taken, so Install Now carries out exactly this. It lists the package wireplumber replaces as a removal, which pacman's printed plan left out.
+
+![OS Updates on Arch: the review is libalpm's transaction](2026-12-12/063934-os-updates-on-arch-the-review-is-libalpm-s-trans.png)
+
 ### Armada keeps the Vault buttons in view
 
 *04:34* — The menus and the reply scroll between the title and the buttons. When the screen refuses a fill, the sheet shows the reason and the confirmed character count.
@@ -101,6 +881,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *04:34* — A refusal in a quarter tile pushed Cancel and Type It below the window and cut off Check Focused Field.
 
 ![Armada’s Vault sheet before the fix](2026-12-12/043420-armada-s-vault-sheet-before-the-fix.png)
+
+### Olo Doctor: Olo's login screen with its PAM services missing
+
+*04:28* — Doctor used to say Olo's login screen was fine while /etc/pam.d/olo-login was missing, so nobody could log in. It now reports a problem and offers Repair the Login Screen. (Shown in the demo report, dark and light, at 1x, 1.5x and 2x.)
+
+![Olo Doctor: Olo's login screen with its PAM services missing](2026-12-12/042802-olo-doctor-olo-s-login-screen-with-its-pam-servi.png)
+
+### OS Updates on Arch: Stop pressed after pacman began changing packages
+
+*04:28* — Stop now interrupts pacman's whole process group, so a download in pacman 7's child process stops too. If pacman has already begun changing packages, the window says it's too late to stop and lets pacman finish, where it used to say Stopping.
+
+![OS Updates on Arch: Stop pressed after pacman began changing packages](2026-12-12/042802-os-updates-on-arch-stop-pressed-after-pacman-beg.png)
+
+### OS Updates on Arch: the review lists what a replacement removes
+
+*04:28* — Here wireplumber replaces pipewire-media-session. pacman prints only what it adds, so the review used to leave the removal out. It now reads each new package's replaces field from the lists, shows the removal as Replaced by another, and counts it in the summary and the disk figure.
+
+![OS Updates on Arch: the review lists what a replacement removes](2026-12-12/042801-os-updates-on-arch-the-review-lists-what-a-repla.png)
 
 ### Separate brightness levels for two built-in screens
 
@@ -127,6 +925,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 ![Display shows the use of a second screen in German](2026-12-12/000729-display-shows-the-use-of-a-second-screen-in-germ.png)
 
 ## 2026-12-11
+
+### OS Updates on Arch Linux
+
+*23:55* — OS Updates on Arch and the systems made from it (CachyOS, EndeavourOS): updates read from pacman's own databases, a full -Syu run only after the review, and History and Maintenance sections. With no security fix waiting, as here, the updates are one kind (Update 12 Packages); Arch's security tracker adds Security Updates when one is.
+
+![OS Updates on Arch Linux](2026-12-11/235509-os-updates-on-arch-linux.png)
+
+### Search shortcuts in Keyboard Preferences
+
+*23:17* — On the Shortcuts tab, type “tab” to find matching window commands and app shortcuts. Click a result to change its keys.
+
+![Search shortcuts in Keyboard Preferences](2026-12-11/231718-preferences-a-search-field-above-the-shortcuts.png)
 
 ### A stopped screen on this computer in German
 
@@ -266,6 +1076,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![When the authentication helper is unavailable](2026-12-11/180542-when-the-authentication-helper-is-unavailable.png)
 
+### Tracker: a launcher Olo can't vouch for
+
+*17:14* — Opening a launcher, or one of its actions, whose command no installed application runs shows that command and asks first. Characters that don't show as themselves are escaped. Cancel is the default, so Return and Escape both cancel. Launch allows that one command once its program has started; the launcher's other commands still ask.
+
+![Tracker: a launcher Olo can't vouch for](2026-12-11/171438-tracker-a-launcher-olo-can-t-vouch-for.png)
+
+### Tracker: launchers on the desktop
+
+*17:14* — Chrome's web app launchers (.desktop files) show as the apps they start, by name and icon. Google Drive still runs the removed Chromium, so it is faded with the broken mark.
+
+![Tracker: launchers on the desktop](2026-12-11/171436-tracker-launchers-on-the-desktop.png)
+
+### Terminal: Rename Tab…
+
+*16:43* — Choose Rename Tab… from the Tabs menu or the tab’s own menu. The name stays when another program starts in the tab. Clear the field to follow the program’s title again.
+
+![Terminal: Rename Tab…](2026-12-11/164300-terminal-rename-tab.png)
+
+### Terminal: the chosen tab in its group's colour
+
+*16:43* — A selected tab takes a muted shade of its group’s colour. If the colours are too close to tell apart, a line marks the selected tab. Turn the tint off in Preferences ▸ Terminal ▸ Appearance.
+
+![Terminal: the chosen tab in its group's colour](2026-12-11/164300-terminal-the-chosen-tab-in-its-group-s-colour.png)
+
 ### Display choices in German
 
 *16:11* — The Bildschirm window shows German automatic and manual choices for panel technology, colour stripes and text rendering.
@@ -277,6 +1111,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *14:41* — Weather keeps the full forecast range names in a menu when there is too little room for tabs. OS Updates wraps the Fedora heading in the same tile.
 
 ![German labels in narrow windows](2026-12-11/144141-german-labels-in-narrow-windows.png)
+
+### Smaller groups on the shortcuts sheet
+
+*14:29* — The shortcuts sheet and Keyboard Preferences use the same groups. Look under Halves and Quarters to tile a window, or Focus and Swap to move between tiles.
+
+![Smaller groups on the shortcuts sheet](2026-12-11/142952-shortcuts-split-into-smaller-groups.png)
 
 ### Touchpad controls for a pad outside Olo’s filter
 
@@ -397,6 +1237,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *06:45* — Armada shows the focused field and its full window title before it enables Type It. The narrow sheet sits beside the Agent Screen.
 
 ![Check the field and window before filling from the Vault](2026-12-11/064549-check-the-field-and-window-before-filling-from-t.png)
+
+### Search the keyboard shortcuts sheet
+
+*05:54* — Press Shift-Cmd-/ and type “zoom” to find the Zoom and Size card and the matching shortcut under Arranging. Press Esc to clear the search and again to close the sheet.
+
+![Search the keyboard shortcuts sheet](2026-12-11/055459-shortcuts-sheet-a-search-field-with-the-keyboard.png)
 
 ### Check the window before filling a Vault field
 

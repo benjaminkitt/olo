@@ -123,15 +123,17 @@ On a host updated from before projects, the tree the app made for terminals open
 oa tree list --json
 oa tree create tree.toml                                   # Create/upsert from TOML or JSON manifest
 oa tree export <TREE_ID> --toml                            # Export current tree as reproducible TOML
-oa tree up <TREE_ID> [--tag builders] [--stagger-ms 2000]  # Idempotent; Unknown counts as running
-oa tree pause <TREE_ID> [--tag builders] [--provider claude] [--message "Stand by"]
-oa tree drain <TREE_ID> [--tag builders] [--provider claude] [--message "Wrap up"]
+oa tree up <TREE_ID> [--tag builders] [--stagger-ms 2000]  # Start stopped agents
+oa tree pause <TREE_ID> [--tag builders] [--provider anthropic] [--message "Stand by"]
+oa tree drain <TREE_ID> [--tag builders] [--provider anthropic] [--message "Wrap up"]
 oa ack-drain <TREE_ID> <HANDLE>                            # At a safe point after drain_requested, for yourself or an agent below you.
 # A late reply exits 0 and says "Nothing to acknowledge. No pause or drain is pending for NAME. Go on with your work."
-oa tree restore <TREE_ID> [--swap anthropic=claude-backup-2] [--message "Resume"]
+oa tree restore <TREE_ID> [--swap primary=backup] [--message "Resume"]
 ```
 
-A pause or drain applies to the runs it reaches. If you stop and start an agent, it runs again. `oa tree restore` leaves that run alone and resumes the agents still held. A caller's `--message` stays in the inbox across a restart.
+`pause`, `drain` and `restore` accept the same filters. Use `--handle sam --handle lee` or `--handles sam,lee` to name agents. Combine these names with `--tag`, `--provider` and `--account` to narrow the selection. The provider names are `anthropic`, `openai`, `google`, `pi` and `local`.
+
+`oa tree restore` resumes only runs still paused or draining. With `--swap primary=backup`, it restarts held runs on the primary account with the backup account and resumes other held runs in place. If you stop and start an agent, Restore leaves the new run alone. A caller's `--message` stays in the inbox across a restart. Use `oa tree up` to start stopped agents.
 
 ### Individual Agents & Session Import
 ```bash
@@ -357,12 +359,15 @@ oa inbox <TREE_ID> <HANDLE> --id <ID> [--json]
 # or any key with ctrl-, shift- or alt- before it (ctrl-enter, shift-enter, alt-f2, ctrl-f12), put as
 # the program asked to be told it: by the kitty keyboard protocol's flags it pushed, else xterm's bytes.
 # An agent's key, answer, verb or menu choice is refused at a person's dialog (`persons_dialog`) and
-# at an agent out of quota till its reset (`out_of_quota`): a person's message, or the reset, moves it
+# at a quota stop (`out_of_quota`). A lead can still send text at an empty prompt.
 oa key <TREE_ID> <HANDLE> esc
 
+# Under Armada, Claude Code does not update itself, so a person must
+# update it on the host.
 # Armada asks Codex to skip its update check at each start and resume.
-# If the shared program still offers an update (codex_update_offer), only
-# a person can answer in the terminal. They can press Escape or use
+# Before the first prompt Armada can press Escape once if it sees the
+# update heading, "2. Skip" and the Escape hint. If Armada raises
+# codex_update_offer, only a person can answer. They can press Escape or use
 # oa key TREE HANDLE esc to skip it. Even a person's oa answer is refused.
 # Codex ignores the paste and Return takes the highlighted choice, initially
 # "Update now". Messages wait for the prompt.
@@ -373,7 +378,64 @@ oa approve <TREE_ID> <HANDLE> <APPROVAL_ID> 2 --allow-mode-change
 oa answer <TREE_ID> <HANDLE> <QUESTION_ID> "Answer text"
 oa slow-menu <TREE_ID> <HANDLE> --keep-waiting
 ```
-An `approval_needed` event says what the box asks in its own words ("builder asks: Do you want to proceed?: cargo test -p x"). For a Claude Code agent the call comes whole from its own hook (`"words_from": "hook"` in the payload); `"screen"` means read off the box, `"hook_silent"` that its hooks said nothing of it. Each choice's number is the one the box shows; a choice that keeps anything past this call, or one the reader can't name (the harness's own), needs `--allow-mode-change`. A box with `"unread": true` is taller than its terminal: its call is in its hook's words, with no choices, and `oa approve` of it is refused (`box_unread`) whoever asks. A Pi agent's box is unread the same way where the numbers of its choices don't read 1, 2, 3 … (its top above the rows read, or a numbered list over it), in its screen's words. Words above a Pi agent's prompt are never its box (a dialog it quotes over its prompt is not one), and nothing is typed into a chooser at its foot (a marked numbered row with no prompt under it). A person answers it in the agent's terminal: tell them, and where, if they aren't looking at it. A Claude Code agent's first start in its own folder trusts that folder by itself (a `daemon_notice` says so); a trust that would take in a repository wider than that (a `.git` above it that isn't the account's alone) stands as a box for a person (and stays the person's while it stands, however Claude Code draws it again: opening the app on it changes nothing), and its yes is a person's to give: an agent's `oa approve` of it is refused (`trust_is_a_persons`) whatever it passes, though it may answer no. A Full Permissions Claude Code agent shows Claude Code's own warning at its first start ("No, exit", "Yes, I accept"), raised as a question with `"dialog": "full_permissions_warning"`: it is the person's, at the agent's terminal, and accepting it writes the account's `~/.claude/settings.json`. A Codex agent's own folder is trusted for its run by the daemon whatever the folder brings, and its start is given Armada's hooks with `--dangerously-bypass-hook-trust` (where its Codex says it takes it; where not, its start's line, `oa agent show` and the app's agent head say why): Codex runs every hook its settings have for this agent, unreviewed: Armada's, the account's own and the folder's. Every agent's start says what its own folder's settings bring that runs as the account (programs, MCP servers, plugins, environment names; never an argument or a value), in its `agent_started` summary, in `oa agent show` (`its start:`) and, the first time and on any change, as a `folder_brings_changed` event (the account's own Codex settings once for each project and Codex home): read it before you give an agent work in a folder you don't know. The line says what the folder brought at its start; it is no boundary. Under Codex's own reviewer (its auto mode), Codex's review decides its commands: Auto Approve answers only a box Codex itself shows. Every Codex start is given the agent's own permissions, with no shared background server. A Codex start that must first wait for the account's shared server to let go of its conversation (a run an older daemon started) is answered at once: the agent is `starting`, `start_waits` in `oa list --json` says when it runs and why, and an `oa stop` meanwhile withdraws it. Three Codex screens need a person at the terminal, raised as questions with `"dialog": "codex_open_elsewhere"` (its conversation held elsewhere: a person presses R once that lets go), `"codex_hooks_review"` and `"codex_command_center"` (Codex's list of tasks has the keyboard, after a person's no to its folder's trust: a person goes on in its terminal). Armada presses `2` (Dismiss and keep waiting) once when a Codex agent shows the full faster-model picker with its default keys, regardless of Auto Approve. Messages, reminders and Keep It Going wait with `kept_because: codex_wait_menu`. The count is in `oa agent show` and Activity. A changed picker or custom Codex keymap needs the person's terminal input. At Codex's rate-limit menu, Armada presses `2` (Keep current model) once after reading all three choices. The same inbox hold applies. `oa agent show` counts these answers and Activity lists each one. If the words change, Armada cannot verify the shortcut or the menu stays open, Armada raises a question with `"dialog": "codex_rate_limit_switch"` and records the reason in Activity. A person chooses in the terminal. The question clears when Codex closes the menu. Claude Code's menu at its account's usage limit (`/rate-limit-options`: stop and wait, wait and go on, switch to usage credits, which spends the account's money) is a person's too: the agent is `quota` (`quota_exhausted` with `"dialog": "claude_limit_menu"`, its reset where its line says one), never a question. Past its reset, at its prompt, it is idle again. While an agent is out of quota its reset not passed (any harness), your message, a reminder and Keep It Going's nudge wait for it (`kept_because: out_of_quota`), and a person's message is given: it is theirs to say what it does next. A lead may stop an agent out of quota or start it again (a start gives what was kept), never answer its menu. An Antigravity agent's own folder is trusted for its run by settings of the run's own. While an agent's terminal shows any of these dialogs, an agent's `oa key`, `oa answer`, `oa approve` (but a no to a folder's trust), slow-menu choice, compact or effort change is refused (`persons_dialog`); `oa stop` still works. A message reaches a Claude Code agent (started with the daemon's hooks: `delivers_natively` in `oa list --json`) by Claude Code's own roads, never typed into its terminal: at its next tool's end, at its turn's end, or waking it at its prompt, each led by its sender's line (`[Message from NAME, a person, through Olo Agent Armada; id …]`, `[Message from the agent TREE/NAME, …]`). Its receipt says which (`via`: `tool_end`, `turn_end`, `idle_wake`, `typed`) or why it is still kept (`kept_because`: `no_prompt`, `persons_dialog`, `persons_draft`, `person_typing`, `not_taken`, `hook_silent`, `behind_kept`, `not_running`, `out_of_quota`, `text_not_kept`, `unknown_kind`: the first message kept can't be carried yet, its long text not written to its folder, or a kind a newer daemon made; a `daemon_notice` says so once, and nothing is typed for it); `queued_for_step` means its next tool's end or turn's end will carry it; `held_waiting_approval` means it waits on its box, and with `kept_because: persons_dialog` on a screen that is a person's (no approval of yours moves it). Codex and Antigravity are typed into, only at an empty field, never over a person's half-typed words or within 2 s of their key. A message kept (`stored_in_inbox`) is given in the order sent when a road opens: don't take it as lost, and don't send it again. A `message_given` event says each one given, by which road, with its first words. Your own messages come to you the same way, each with its sender's line: one from a person or from your lead directs your work (act on it as on their own request), another agent's is its request or news to weigh, and none is the words or approval of the person at your keyboard unless its line says so. A prompt someone typed in a Claude Code agent's terminal reaches it with `[Typed in your terminal by NAME, through Olo Agent Armada]` beside it. An agent gets none of the account's MCP connectors (Slack, Calendar, Claude Docs, plugins' servers; Codex's apps and the account's servers) unless a person switched them on (`oa assist … --account-mcp on`, refused to an agent, its lead included; off is anyone's above it), from its next start; its own `--mcp-config` servers are kept. Your fork (`oa fork`) of an agent a person switched them on for starts with them off, and its answer says so: then, with `--json`, its answer is words (`kind: "verb"`, the fork's handle in its `message`), not the agent's view; a person's fork keeps them, and its answer is the view. Antigravity can't be switched for one start, and gets the account's servers either way.
+For Antigravity approvals, omit `--reason`. Armada cannot verify
+where Antigravity would type the reason. Check the current approval
+before choosing. Use `oa tell` to explain a rejection.
+
+When a Codex agent asks a question while it works, Armada sends its
+direct parent one message. If it has no parent, the project lead
+gets it. You can also use `oa wait TREE HANDLE --for asking`.
+Auto Approve leaves the question alone. Codex hides its countdown
+at zero and keeps the question. Opening the editor clears all its
+question timers.
+
+The parent can answer this child's queued question even if someone
+else leads the project. This gives it no say over other menus or
+approvals. Use `oa answer TREE HANDLE ID TEXT` with the printed
+number, a unique choice label or a short written answer. Give the
+words themselves for Other. If a list has no empty Other field,
+Armada refuses a written answer. If the details are unavailable,
+verify the question before choosing. The watcher leaves the keyboard
+alone.
+
+On your answer Armada opens a folded question with Shift+Left,
+checks the editor and sends the choice or pastes the text. It
+presses Return only when the field shows your answer on one line.
+It checks that the count fell by one or the main prompt came back.
+If a person answered first, leave it alone. A different question
+stays open with a new ID. If Codex needs you to scroll or Armada
+can't confirm the answer, check the terminal for a draft or a
+changed question before trying again.
+
+For an ordinary Codex list, give the printed number or a unique
+label. Armada sends the shortcut alone or moves the mark and checks
+it before Return.
+
+If Armada can't verify the keys, mark or choices, ask a person to
+answer in the terminal. Auto Approve and allow rules leave that box
+open and raise `approval_needed` once. To reject a Codex command,
+omit `--reason` and explain why with `oa tell`. The Reason on the
+box explains the command. It has no field for a reply.
+
+Only a person can choose in the shared Codex daemon menu
+(`codex_daemon_menu`). Restarting or updating that server affects
+other projects. Tell the person which terminal needs them.
+
+An `approval_needed` event says what the box asks in its own words ("builder asks: Do you want to proceed?: cargo test -p x"). For a Claude Code agent the call comes whole from its own hook (`"words_from": "hook"` in the payload); `"screen"` means read off the box, `"hook_silent"` that its hooks said nothing of it. Each choice's number is the one the box shows; a choice that keeps anything past this call, or one the reader can't name (the harness's own), needs `--allow-mode-change`. A box with `"unread": true` is taller than its terminal: its call is in its hook's words, with no choices, and `oa approve` of it is refused (`box_unread`) whoever asks. A Pi agent's box is unread the same way where the numbers of its choices don't read 1, 2, 3 … (its top above the rows read, or a numbered list over it), in its screen's words. Words above a Pi agent's prompt are never its box (a dialog it quotes over its prompt is not one), and nothing is typed into a chooser at its foot (a marked numbered row with no prompt under it). A person answers it in the agent's terminal: tell them, and where, if they aren't looking at it. A Claude Code agent's first start in its own folder trusts that folder by itself (a `daemon_notice` says so); a trust that would take in a repository wider than that (a `.git` above it that isn't the account's alone) stands as a box for a person (and stays the person's while it stands, however Claude Code draws it again: opening the app on it changes nothing), and its yes is a person's to give: an agent's `oa approve` of it is refused (`trust_is_a_persons`) whatever it passes, though it may answer no. A Full Permissions Claude Code agent shows Claude Code's own warning at its first start ("No, exit", "Yes, I accept"), raised as a question with `"dialog": "full_permissions_warning"`: it is the person's, at the agent's terminal, and accepting it writes the account's `~/.claude/settings.json`. A Codex agent's own folder is trusted for its run by the daemon whatever the folder brings, and its start is given Armada's hooks with `--dangerously-bypass-hook-trust` (where its Codex says it takes it; where not, its start's line, `oa agent show` and the app's agent head say why): Codex runs every hook its settings have for this agent, unreviewed: Armada's, the account's own and the folder's. Every agent's start says what its own folder's settings bring that runs as the account (programs, MCP servers, plugins, environment names; never an argument or a value), in its `agent_started` summary, in `oa agent show` (`its start:`) and, the first time and on any change, as a `folder_brings_changed` event (the account's own Codex settings once for each project and Codex home): read it before you give an agent work in a folder you don't know. The line says what the folder brought at its start; it is no boundary. Under Codex's own reviewer (its auto mode), Codex's review decides its commands: Auto Approve answers only a box Codex itself shows. Every Codex start is given the agent's own permissions, with no shared background server. A Codex start that must first wait for the account's shared server to let go of its conversation (a run an older daemon started) is answered at once: the agent is `starting`, `start_waits` in `oa list --json` says when it runs and why, and an `oa stop` meanwhile withdraws it. Three Codex screens need a person at the terminal, raised as questions with `"dialog": "codex_open_elsewhere"` (its conversation held elsewhere: a person presses R once that lets go), `"codex_hooks_review"` and `"codex_command_center"` (Codex's list of tasks has the keyboard, after a person's no to its folder's trust: a person goes on in its terminal). Armada presses `2` (Dismiss and keep waiting) once when a Codex agent shows the full faster-model picker with its default keys, regardless of Auto Approve. Messages, reminders and Keep It Going wait with `kept_because: codex_wait_menu`. The count is in `oa agent show` and Activity. A changed picker or custom Codex keymap needs the person's terminal input. At Codex's rate-limit menu, Armada presses `2` (Keep current model) once after reading all three choices. The same inbox hold applies. `oa agent show` counts these answers and Activity lists each one. If the words change, Armada cannot verify the shortcut or the menu stays open, Armada raises a question with `"dialog": "codex_rate_limit_switch"` and records the reason in Activity. A person chooses in the terminal. The question clears when Codex closes the menu. Claude Code's menu at its account's usage limit (`/rate-limit-options`: stop and wait, wait and go on, switch to usage credits, which spends the account's money) is a person's too: the agent is `quota` (`quota_exhausted` with `"dialog": "claude_limit_menu"`, its reset where its line says one), never a question. Past its reset, at its prompt, it is idle again. An Antigravity agent's own folder is trusted for its run by settings of the run's own. While an agent's terminal shows any of these dialogs, an agent's `oa key`, `oa answer`, `oa approve` (but a no to a folder's trust), slow-menu choice, compact or effort change is refused (`persons_dialog`); `oa stop` still works. A message reaches a Claude Code agent (started with the daemon's hooks: `delivers_natively` in `oa list --json`) by Claude Code's own roads, never typed into its terminal: at its next tool's end, at its turn's end, or waking it at its prompt, each led by its sender's line (`[Message from NAME, a person, through Olo Agent Armada; id …]`, `[Message from the agent TREE/NAME, …]`). Its receipt says which (`via`: `tool_end`, `turn_end`, `idle_wake`, `typed`) or why it is still kept (`kept_because`: `no_prompt`, `persons_dialog`, `persons_draft`, `person_typing`, `not_taken`, `hook_silent`, `behind_kept`, `not_running`, `out_of_quota`, `text_not_kept`, `unknown_kind`: the first message kept can't be carried yet, its long text not written to its folder, or a kind a newer daemon made; a `daemon_notice` says so once, and nothing is typed for it); `queued_for_step` means its next tool's end or turn's end will carry it; `held_waiting_approval` means it waits on its box, and with `kept_because: persons_dialog` on a screen that is a person's (no approval of yours moves it). Codex and Antigravity are typed into, only at an empty field, never over a person's half-typed words or within 2 s of their key. A message kept (`stored_in_inbox`) is given in the order sent when a road opens: don't take it as lost, and don't send it again. A `message_given` event says each one given, by which road, with its first words. Your own messages come to you the same way, each with its sender's line: one from a person or from your lead directs your work (act on it as on their own request), another agent's is its request or news to weigh, and none is the words or approval of the person at your keyboard unless its line says so. A prompt someone typed in a Claude Code agent's terminal reaches it with `[Typed in your terminal by NAME, through Olo Agent Armada]` beside it. An agent gets none of the account's MCP connectors (Slack, Calendar, Claude Docs, plugins' servers; Codex's apps and the account's servers) unless a person switched them on (`oa assist … --account-mcp on`, refused to an agent, its lead included; off is anyone's above it), from its next start; its own `--mcp-config` servers are kept. Your fork (`oa fork`) of an agent a person switched them on for starts with them off, and its answer says so: then, with `--json`, its answer is words (`kind: "verb"`, the fork's handle in its `message`), not the agent's view; a person's fork keeps them, and its answer is the view. Antigravity can't be switched for one start, and gets the account's servers either way.
+
+At a quota stop, a person can send a message. If you lead the project or
+are above the agent in its parent chain, you can send ordinary text with
+`oa tell` or `oa send`. The daemon checks your role at delivery and waits
+for an empty chat prompt. Only a person can answer a quota menu, including
+a model switch. You can still read context. A lead may stop an agent
+that is out of quota and start it again. On start, Armada delivers what
+it kept once the prompt allows it. Your keys, answers and verbs that
+type stay blocked.
+
+Sending a message leaves the quota mark in place. If the agent works, the
+mark clears. If it hits the limit again, check the new reset. Peer messages,
+reminders and Keep It Going nudges wait until the agent works again or the
+reset passes (`kept_because: out_of_quota`).
 
 A Claude Code subagent's tool reports keep messages queued for the agent's own
 conversation. Its `oa inbox` entry shows `kept_because: subagent_hook`, and the
@@ -381,6 +443,25 @@ event that records delivery keeps the reason with the message ID. The agent's
 approval policy and the person's answers apply to the subagent's boxes.
 
 **What an agent's auto mode does with what it flags.** An agent without Full Permissions starts in its harness's auto mode, and what that mode flags reaches you in one of two ways. Claude Code's (`--permission-mode auto`) and Codex's (its own reviewer, with no sandbox: `-c approvals_reviewer="auto_review" -c approval_policy="on-request" -c sandbox_mode="danger-full-access"`) refuse it: the agent stops and says so in words (an `agent_idle` whose last message says it; no box to `oa approve`). A Claude Code agent's refusal also raises `auto_mode_refused` (one a turn: who, the tool, the command whole and the check's reason, such as "[Destructive or Unwanted Actions]"); the turn's later ones are counted with it, its row says "Auto mode refused N commands: …" till new words reach it (a message, a reminder, Keep It Going's nudge, words typed in its terminal), and `oa agent show <TREE_ID> <HANDLE>` lists them with their reasons. The daemon leaves the refusal standing (its hook never answers `retry`). A refused agent tells you (rule 6) and waits. You can't approve it: there is no box. A Claude Code agent goes on only at a person's own words typed in its terminal, naming the action. No message lets it: not a person's `oa send` (it reaches the agent by a hook, and auto mode refuses the same command again), nor yours, whether you tell it (`oa tell`) or relay a person's words (`--relayed-from`). So judge the need, then do the thing yourself where you judge it right and your own mode lets you, or ask a person to type it in the agent's terminal. (Codex: a message is typed into its terminal, and a person's lets it go on; whether yours does is unseen.) Codex's verdict is a second model's, at the agent's own provider, sent the conversation and the command. A Codex agent has no sandbox: its commands and edits run unasked, as the host's account (`oa`, the network and everything the account can reach), and its reviewer is asked only about what Codex sends it, such as a forced `rm`. A sandbox on a Codex agent is a person's choice, which `oa agent show` names: you can't give a child one, change it, take it away or set it aside with Full Permissions or Codex's bypass flag (refused), and from inside one `oa` may not reach the daemon. Antigravity's (`--mode auto`) runs edits and the commands it judges safe in a sandbox of its own; a command it doesn't clear (one outside that sandbox) waits as an `approval_needed` box, which you answer. Pi has no auto mode and asks as it always did.
+
+### Port forwarding
+
+Only the project's lead runs these commands, when a person asks. Use the
+handle from `oa who TREE`. The app opens a listener on each connected
+computer for that person. Give them the local address the command reports.
+The address can change when they reconnect.
+
+```sh
+oa port forward TREE PORT --to PERSON
+oa port list TREE
+oa port edit TREE ID --port N
+oa port remove TREE ID
+```
+
+Each takes `--json`. A forward carries TCP unchanged, including cookies and
+credentials. Anyone on that computer can connect to its loopback address.
+It stays in the project until removed. Status > Ports shows the address and
+lets the person stop it.
 
 ### Slots, Locks and Jobs: sharing a machine with other agents
 Three things, each for its own need. Reach for the first that fits:
@@ -864,6 +945,15 @@ oa pin source <TREE_ID> ci --pause | --resume | --off
 | `button` | `label`, `action`, `default` (true for the one Return presses; never in a grid's row, where Return would answer one row for the person: there it is ignored), `pressed` (words said in its place once it is pressed, until the press ends: "You chose {}", its label at `{}`; a row of such buttons gives way whole to the one pressed; another person's press says "dana pressed Approve"). Held to the width it has: a label longer than that is cut, said whole in its tip |
 | `attach` | `id` (a key, as a picture's; "attach" without one; each its own), `label`, `most` (the files it takes: 1 without it, 20 at most), `"kind": "pictures"` (the person's file panel shows pictures first): asks the person for files, which go to you with their next press of one of the pin's buttons (Files from the person, below). Never in a grid's row. In `oa pin look` it shows as they see it before attaching: Attach… and its line naming who gets them ("For b-api, sent with this pin’s next press") |
 
+**Enter in a field** presses the button immediately after it in the same column, section
+or row. You can also put a row of buttons immediately after the field. If several buttons
+follow, mark exactly one in that group, for example
+`{"type":"button","label":"Send Notes","action":"send","default":true}`.
+If no buttons follow, Enter uses the only button marked `"default":true` on that pin.
+Give each field a different id and each button a different action. Enter never chooses
+a grid row or a built-in plan's answer. If Enter has no button, the app asks the person
+to press one. Check the warnings from `oa pin set` or `oa pin look`.
+
 The view's top block may say `"collapsed": true`: the pin starts folded to its title.
 
 **What the person presses comes back to you** as a message in your terminal, from them, naming the
@@ -930,6 +1020,13 @@ oa vault get <TREE_ID> <ITEM_ID> --field password          # a field of an item 
 # `ssh` and `git` use it through your run's SSH agent (`SSH_AUTH_SOCK`).
 oa vault rm <TREE_ID> <ITEM_ID>                            # what you added (a person removes any item)
 oa vault import <TREE_ID> "op://Work/Staging Stripe"        # a person imports from Passwords or 1Password; use --private to keep sharing off
+oa vault allow-ssh SHA256:…                                # a person clears a fingerprint after removing all reserved copies
+oa vault reserve <TREE_ID> <ITEM_ID> crx                   # only a person can reserve an unshared key (crx, ed25519 or ml-dsa-87)
+oa vault public TREE ITEM                                  # a person exports the public key and its fingerprint
+oa vault grant-signing TREE AGENT OWNER/REPO TAG [--item ITEM]  # a person grants this run the shared release keys
+oa vault revoke-signing TREE [--item ITEM]                      # a person ends those grants
+oa vault check-signing TREE ITEM ROLE OWNER/REPO TAG PIN   # check this run's grant and the public key fingerprint
+oa vault sign TREE ITEM ROLE OWNER/REPO TAG PIN            # read the CRX digest or release manifest on stdin
 oa vault share <TREE_ID> <ITEM_ID>... --for 1h              # a person shares items for an hour; --off stops sharing
 
 # Providers (Token Pool on/off per harness + Direct Account Sign-In; auto-restarts & resumes live agents)
@@ -944,6 +1041,38 @@ oa provider skills <claude|codex|agy|pi>                   # A person's Install 
 oa skill list [--json]                                     # where each harness reads them, and how they stand
 oa skill install [CLI...]                                  # none named: each harness on the host
 oa skill show [olo-agent-armada|olo-screens]
+
+# At the user's request, the project's named lead can manage its servers
+# and skills. Other agents and forks cannot. Only people can use --host
+# in place of TREE, even before creating a project.
+# Keep the account's connectors off. Give the server its own settings.
+oa mcp list TREE
+oa mcp add TREE linear --url https://issues.example/mcp --auth oauth --harnesses claude,codex
+oa mcp show TREE linear
+# Replace the example URL with the one the user chose. Tell the user
+# which server needs sign-in. Only people can sign in. Armada can start
+# sign-in for a launch-only server in Codex. Claude Code cannot do that.
+oa mcp add TREE notes --command /opt/notes/server --env API_KEY=ITEM_ID:FIELD --harnesses codex -- serve
+oa mcp edit TREE notes --url https://notes.example/mcp --header X-API-Key=ITEM_ID:FIELD --harnesses codex
+# Edit replaces the settings. Use shared Vault fields. Never copy a value
+# into a URL, option or message. Test starts the configured program or
+# connects to the URL and lists tools. It never calls one.
+oa mcp test TREE notes
+oa mcp enable TREE notes --harnesses claude
+oa mcp disable TREE notes --harnesses codex
+oa mcp remove TREE notes
+# Check a local source in this project and every destination before writing.
+oa skill import TREE notes --from skills/notes --harnesses claude,codex --preview
+oa skill import TREE notes --from skills/notes --harnesses claude,codex
+oa skill list TREE
+oa skill show TREE notes
+oa skill update TREE notes --preview
+oa skill update TREE notes
+oa skill reload TREE notes
+oa skill remove TREE notes
+# Reload reports the installed revision and when each agent can use it.
+# It never restarts an agent. Allow for the next start. If a file differs,
+# show the user which copy changed and leave it alone.
 
 # Remote Host Token Pool Accounts (Claude / Codex / Pi)
 oa pool status --json
@@ -965,23 +1094,32 @@ oa agy login                                               # Prints Google OAuth
 # hand it back: wait with `olo-screen wait NAME --free`).
 oa screen start qa-chrome [--width 1280 --height 800]      # a screen of your own, in your run (`qa-chrome@RUN`)
 oa screen start qa-chrome --assign qa-agy-01               # one for an agent below you, in its run
-oa screen list --json                                      # yours (a person's: every project's, and the account's)
+oa screen list --json                                      # each screen you may act on, with its screen_id
 oa screen list --tree <TREE_ID>                            # a person's, of one project's agents alone
 oa screen vault <NAME> --json                              # its agent's project's Vault
 oa screen fill <NAME> <ITEM_ID> [username|password] --window <ID> --name "Password"
 oa screen paste-secret <TREE_ID> <HANDLE> <NAME> "op://Vault/Item/password" --window <ID> --match "PasswordInput:Password"   # a person's, on the host
-oa screen stop <NAME>...                                    # each named, in turn: one refused doesn't stop the rest
+oa screen stop <SCREEN>...                                 # if one stop fails, oa tries the rest
 # Drive it with olo-screen, which is on your PATH (the olo-screens skill; `olo-screen --help`):
 olo-screen run qa-chrome olo-chrome https://staging.example.com
 olo-screen tree qa-chrome                                  # what is on it, as text: read this first
 olo-screen click qa-chrome --role Button --name "Sign in"
 olo-screen look qa-chrome shot.png                         # a picture, when the tree isn't enough
 ```
+For an agent, `oa screen stop qa-chrome` looks only in its current run.
+For a person, the same name selects an account screen. To stop a screen in
+another run you may control, copy its exact `NAME@RUN` from the first column
+of `oa screen list` (`screen_id` in JSON). The `name` field can be a display
+title. With `-h` or `--help` anywhere in the stop list, `oa` shows help and
+sends no requests.
+
 A screen's name is letters, digits, `-` and `_`. **An agent's screens run in its run** (their
 state in its own folder, `OLO_SCREENS_STATE`) and are its own from their start (`oa screen start`, or `olo-screen start` there, which is the same); each
 counts against its `max_screens`. A screen is never given to another agent afterwards (`oa screen
 assign` is refused): start one for it instead.
 > Run `oa vault list` to see this project's shared items. You can remove items you added. People can use all items and change sharing. On hosts with the Vault service, the service keeps the database and keys in its own account and logs reads, fills and signatures. Older hosts share the whole project Vault. Use `--password-stdin` to add a password. Read it at the point of use and keep it out of commands, files and messages.
+> Never import a release key on a host with a legacy Vault. It cannot keep the key out of SSH. Set up the Vault service first.
+> Before sharing a release key, a person reserves it for its role. The Vault refuses SSH signatures with reserved keys, even on connections that listed the key earlier. Sharing a reserved item gives no permission to sign releases. Only the named run can use a signing grant. Use the release's public key fingerprint as PIN. The grant ends when sharing stops, the run ends, the Vault service restarts or a person revokes it. Every signature appears in Activity.
 > An agent of another project gets none of this project's Vault. The daemon checks sharing on every read, fill and signature. **Never connect to the Vault service's socket yourself.** The daemon and agents run as one account. The service treats any program that connects as that account as the daemon. No request can read an SSH private key.
 > **Who you are:** the daemon knows you by the socket you reach it on (your run's own, which answers only your run's processes), never by what a request says (`OLO_ARMADA_AGENT`, a person's name): what you write on the board is put down to you.
 > **Secrets typed into a screen:** Focus the field first. Give `--window ID` from `olo-screen windows` and `--name`, `--role`, or `--match ROLE:TEXT` from the field's label or role. The check requires one visible, enabled, editable match with the keyboard. The compositor checks the same window before it dispatches each character. A refusal exits `3` and gives the confirmed count. A dialog drawn inside the same window can take focus after the field check. History keeps the fill's time, actor, kind and outcome. Screen recordings can still show what the screen drew. An agent fills its own screen from the project Vault. `paste-secret` opens a reference with the host account's `op` for a person. `olo-screen type --stdin` takes plain text.

@@ -871,7 +871,7 @@ impl Frame {
                     // (Only where the app can be quit from its menus:
                     // `menu::app_quits`.)
                     Some(crate::keys::Leave::Quit) if crate::menu::app_quits() => {
-                        olo_interface::quit();
+                        crate::menu::quit_from_shortcut();
                         cx.stop_propagation();
                     }
                     _ => {}
@@ -998,6 +998,32 @@ pub fn raise<V: View>(window: Option<&WindowHandle<V>>) -> bool {
     }
 }
 
+/// Bring this copy of the app forward on a launch with no document.
+/// Deskbar does the same, keeping bundled tabs together. On other
+/// desktops, raise the app's chosen window. Use [`raise`] instead
+/// when the caller picked a particular document.
+pub fn raise_app<V: View>(fallback: &WindowHandle<V>) {
+    let fallback = fallback.clone();
+    let app = app_id();
+    std::thread::spawn(move || {
+        use olo_protocol::{Client, Reply, Request};
+
+        if !app.is_empty()
+            && let Ok(client) = Client::connect()
+        {
+            let mut client = client.answers_within(Duration::from_secs(2));
+            if let Ok(Reply::Windows { windows }) = client.request(&Request::ListWindows) {
+                let pid = std::process::id() as i32;
+                let ids: Vec<_> = windows.into_iter().filter(|w| w.pid == Some(pid) && w.app_id == app).map(|w| w.id).collect();
+                if !ids.is_empty() && matches!(client.request(&Request::ActivateAll { ids }), Ok(Reply::Ok)) {
+                    return;
+                }
+            }
+        }
+        raise(Some(&fallback));
+    });
+}
+
 /// A window the app keeps one of (its main window, History, a review):
 /// `kept` brought forward, or, if it isn't open, one opened with
 /// `options` showing what `build` makes and kept there.
@@ -1120,10 +1146,28 @@ pub fn message_handler(app: &mut AppCx, handler: impl FnMut(Box<dyn Any + Send>,
     }
 }
 
-/// Keeps the app running with no windows open (an agent that opens them
-/// when asked: the polkit agent, Notifications).
+/// Keeps the app running with no windows open, and listed in Deskbar
+/// while it has none, as BeOS's Deskbar listed every running application
+/// (Tracker, Mail): a click on its row opens a window, and its Quit asks
+/// the app to quit ([`on_quit_requested`](crate::roster::on_quit_requested)).
+/// An app whose windows can ask before they close (a "save changes?"
+/// first) registers that handler and runs its own Quit: without one, a
+/// window that asks counts as one that said no, and the app runs on once
+/// it closes. A service that opens windows only when asked calls
+/// [`background_app`] instead.
 pub fn stay_resident() {
-    olo_interface::stay_resident()
+    olo_interface::stay_resident();
+    crate::roster::listed();
+}
+
+/// Keeps the app running with no windows open, and off Deskbar's list
+/// of applications, as BeOS's `B_BACKGROUND_APP` kept one off it: a
+/// service that opens windows only when asked (Notifications, the polkit
+/// agent, Passwords, Deskbar itself). Its windows still show in Deskbar
+/// while they are open.
+pub fn background_app() {
+    crate::roster::set_background();
+    olo_interface::stay_resident();
 }
 
 /// Called (on the app's looper) when a display came or went, as the
@@ -1178,6 +1222,24 @@ pub fn log_to_stderr() {
     let _ = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(ansi).with_writer(std::io::stderr).try_init();
 }
 
+/// A predicate an app can give: forwarded launches are taken only while
+/// it says yes. No means the launch is not acknowledged (`Launch::take`
+/// stays uncalled, so the launcher opens a copy of its own). Set once,
+/// before the app listens for launches. (Mail no longer uses this: it
+/// accepts launches while a Quit is pending and defers them on its app
+/// looper.)
+static LAUNCH_WHILE: std::sync::OnceLock<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Sets the predicate that says whether forwarded launches are taken now
+/// (see [`LAUNCH_WHILE`]); a second call is ignored.
+pub fn take_launches_while(f: impl Fn() -> bool + Send + Sync + 'static) {
+    let _ = LAUNCH_WHILE.set(std::sync::Arc::new(f));
+}
+
+fn takes_launches() -> bool {
+    LAUNCH_WHILE.get().is_none_or(|f| f())
+}
+
 /// Runs the program as `app_id` ("olo.deskcalc"): its theme, its socket
 /// for agents, and `build`, which opens its windows. It returns when the
 /// program quits: when its last window closes, unless it's
@@ -1215,18 +1277,26 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         crate::kept::write();
         olo_kit_base::store::flush();
     });
+    // (A listed app goes from Deskbar when its looper ends, before it
+    // may linger for the clipboard.)
+    olo_interface::on_looper_exit(|| crate::roster::withdraw());
     olo_interface::run(app_id, |app| {
         crate::agent::init();
         crate::upgrade::init();
         // What other threads send the app, taken on its looper.
         let messenger = olo_interface::app_kit::Messenger::new(app.looper().handle(), |looper, message: Box<dyn Any + Send>| {
+            // Deskbar's Quit, for the app's own quit path.
+            if message.is::<crate::roster::QuitAsked>() {
+                crate::roster::quit_asked(&mut AppCx::on(looper));
+                return;
+            }
             // A launch forwarded from another process is told the app
             // took it, or dropped unanswered (so that process opens a
             // copy of its own) if the app is ending or has nothing to
             // take it with, or the process gave up.
             let has_handler = looper.state::<Messages>().is_some_and(|m| m.handler.is_some());
             if let Some(launch) = message.downcast_ref::<olo_kit_base::instance::Launch>()
-                && (olo_interface::is_quitting() || !has_handler || !launch.take())
+                && (olo_interface::is_quitting() || !has_handler || !takes_launches() || !launch.take())
             {
                 return;
             }
@@ -1360,7 +1430,7 @@ mod tests {
         });
         saw(now(720.0 + SCROLL_BAR, 736.0), px(720.0));
         let scroll = crate::lint::on(&window, |cx| {
-            cx.flush_now();
+            assert!(cx.flush_now());
             crate::lint::frame_scroll(cx.window_id()).unwrap().1.height
         });
         assert!(scroll.is_some_and(|range| range > px(0.0)), "the bottom of the Files page is reachable");

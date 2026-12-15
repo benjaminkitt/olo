@@ -34,6 +34,8 @@ fn outputs() -> Vec<OutputInfo> {
         rotation: 0,
         main,
         mirror_of: None,
+        off: false,
+        dark: false,
         brightness: Some(0.62),
         number,
         // (The built-in one's facts: the Display panel's tallest.)
@@ -61,6 +63,9 @@ fn outputs() -> Vec<OutputInfo> {
         hdr_needs_boot: false,
         // (The built-in one a touch screen, taking touches.)
         touch: (number == Some(0)).then_some(true),
+        // (And it turns with the computer, its light followed.)
+        auto_rotate: (number == Some(0)).then_some(true),
+        auto_brightness: (number == Some(0)).then_some(true),
     };
     vec![
         display(
@@ -99,7 +104,7 @@ fn fresh() {
 }
 
 /// [`fresh`]'s.
-fn fresh_prefs() -> Prefs {
+pub(super) fn fresh_prefs() -> Prefs {
     crate::form::EVERY_RESET.store(false, std::sync::atomic::Ordering::Relaxed);
     static STYLES: std::sync::OnceLock<std::sync::Arc<olo_kit::FontFamilyStyles>> = std::sync::OnceLock::new();
     let family = olo_kit::style::MONO_FONT;
@@ -118,6 +123,43 @@ fn fresh_prefs() -> Prefs {
         windows: Vec::new(),
         history: Default::default(),
     }
+}
+
+/// Doctor cut the Russian Performance row while the tree still gave
+/// agents its whole name. Check the room the window gives that row.
+#[test]
+fn translated_sections_fit_beside_the_doctor_page() {
+    use olo_kit::widgets::sidebar::{Row, width};
+
+    // The language belongs to the process.
+    const CHILD: &str = "OLO_TEST_DOCTOR_SIDEBAR";
+    if std::env::var_os(CHILD).is_none() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "lint::translated_sections_fit_beside_the_doctor_page", "--nocapture"])
+            .env(CHILD, "1")
+            .env("OLO_LANGUAGE", "ru")
+            .output()
+            .unwrap();
+        assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&run.stderr));
+        return;
+    }
+
+    let mut lint = Lint::new();
+    fresh();
+    assert_eq!(olo_kit::words::current().code, "ru");
+    let panel = Panel::Doctor;
+    let (w, h) = PanelView::design(panel);
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    let nodes = lint.tree_after(&options, move |cx| PanelView::new(panel, Settings::default(), cx), |_, _| {});
+    let row = Row::new("performance", "Performance");
+    let shown = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(row.label.as_ref())).unwrap();
+    let needed = width(&[row]);
+    // The drawn row stops one pixel before the sidebar's edge at 1×.
+    assert!(shown.width + 1.0 >= needed, "{shown:?} needs {needed} pt with its edge");
+    assert!(panel.design().0 >= Panel::Power.size().0 as f32 + needed);
+    let least = panel.narrowest().unwrap();
+    assert!(least <= w && w <= olo_kit::screen_room_across());
+    assert!(least >= needed + Panel::Performance.least_width().unwrap());
 }
 
 #[test]
@@ -161,6 +203,217 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
 
 #[ignore = "live: rendering, headless windows"]
 #[test]
+fn ui_lint_password_manager_follows_the_server() {
+    let mut lint = Lint::new();
+    let language = olo_kit::words::current().code;
+    if language != "en" {
+        return;
+    }
+    for (one, old) in [(false, false), (true, false), (false, true)] {
+        let mut settings = Settings::default();
+        let p = &mut settings.security.passwords;
+        if one {
+            p.manager = olo_protocol::PasswordManager::OnePassword;
+        }
+        p.manager_omitted.0 = old;
+        p.unlock_with_screen_omitted.0 = old;
+        crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+        if old {
+            // An unrelated Undo must not enable controls on an older server.
+            let mut prefs = crate::prefs();
+            prefs.edit(|s| s.security.passwords.lock_minutes = 30);
+            prefs.undo_redo(false);
+        }
+        let panel = Panel::Security;
+        let (w, h) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let tree = lint.trees(&options, move |cx| PanelView::new(panel, settings.clone(), cx));
+        let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some("Password Manager")).unwrap();
+        let enabled = |name: &str, role: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name) && n.role == role).map(|n| n.enabled);
+        assert_eq!(enabled("1Password", "RadioButton"), Some(!old));
+        assert_eq!(enabled("Use this manager for SSH and Git", "CheckBox"), Some(!old));
+        assert_eq!(enabled("Unlock with the screen", "CheckBox"), (!one).then_some(!old));
+        assert_eq!(enabled("Open 1Password", "Button"), one.then_some(true));
+        assert_eq!(enabled("Olo Passwords Settings…", "Button"), Some(true));
+    }
+}
+
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_security_controls_are_on_their_own_tabs() {
+    let mut lint = Lint::new();
+    fresh();
+    if olo_kit::words::current().code != "en" {
+        return;
+    }
+    let mut locations = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for panel in [Panel::Security, Panel::ScreenSaver, Panel::Power, Panel::Passwords] {
+        let (w, h) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        for (tab, nodes) in lint.trees(&options, move |cx| PanelView::new(panel, Settings::default(), cx)) {
+            for node in nodes {
+                if let Some(name) = node.name {
+                    locations.entry(name.trim_end_matches(':').to_owned()).or_default().push((panel, tab.clone().unwrap_or_default()));
+                }
+            }
+        }
+    }
+    for (name, tab) in [
+        ("Lock on sleep and follow the settings below", "Screen Lock"),
+        ("Never lock by itself", "Screen Lock"),
+        ("Password lock", "Screen Lock"),
+        ("Lock after", "Screen Lock"),
+        ("Lock when the displays turn off", "Screen Lock"),
+        ("Lock when you walk away", "Screen Lock"),
+        ("Lock after idle for", "Password Manager"),
+        ("Olo Passwords Settings…", "Password Manager"),
+        ("Copy a code no tab is waiting for", "Codes & Secrets"),
+    ] {
+        assert_eq!(locations.get(name), Some(&vec![(Panel::Security, tab.to_owned())]), "{name}");
+    }
+    let links = &locations["Screen Lock…"];
+    assert!(links.iter().any(|(panel, _)| *panel == Panel::ScreenSaver));
+    assert!(links.iter().any(|(panel, _)| *panel == Panel::Power));
+    assert_eq!(links.len(), 2);
+}
+
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_never_pauses_the_saved_controls_only_on_a_supported_host() {
+    let mut lint = Lint::new();
+    let panel = Panel::Security;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    for policy in [None, Some(true), Some(false)] {
+        let mut settings = Settings::default();
+        settings.security.never_lock_by_itself = policy;
+        settings.screen_saver.enabled = true;
+        settings.screen_saver.run_minutes = 5;
+        settings.screen_saver.lock = true;
+        settings.screen_saver.lock_minutes = 30;
+        settings.power.lock_when_away_seconds = 60;
+        crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+        {
+            let mut p = crate::prefs();
+            p.edit(|s| s.power.lock_on_display_off = !s.power.lock_on_display_off);
+            p.undo_redo(false);
+            assert!(p.settings.as_ref() == Some(&settings));
+        }
+        let tree = lint.trees(&options, move |cx| PanelView::new(panel, settings.clone(), cx));
+        if olo_kit::words::current().code != "en" {
+            continue;
+        }
+        let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some("Screen Lock")).unwrap();
+        let enabled = |name: &str| nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == name)).map(|n| n.enabled);
+        assert_eq!(enabled("Never lock by itself"), Some(policy.is_some()));
+        for name in ["Password lock", "Lock after", "Lock when the displays turn off", "Lock when you walk away"] {
+            assert_eq!(enabled(name), Some(policy != Some(true)), "{name}");
+        }
+        for name in ["Power…", "Screen Saver…"] {
+            assert_eq!(enabled(name), Some(true), "{name}");
+        }
+    }
+}
+
+/// Screen Lock never shows a lock time earlier than the screen saver's
+/// start, and it shows no battery timeout on a computer without a battery.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_screen_lock_shows_when_the_screen_locks_and_the_displays_turn_off() {
+    let mut lint = Lint::new();
+    if olo_kit::words::current().code != "en" {
+        return;
+    }
+    let panel = Panel::Security;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    for battery in [false, true] {
+        let mut settings = Settings::default();
+        settings.security.never_lock_by_itself = Some(false);
+        settings.screen_saver.enabled = true;
+        settings.screen_saver.run_minutes = 10;
+        settings.screen_saver.lock = true;
+        settings.screen_saver.lock_minutes = 1;
+        settings.power.display_off_minutes = 20;
+        settings.power.battery_display_off_minutes = Some(5);
+        let policy = olo_protocol::power_mode::State { percent: battery.then_some(79), ..Default::default() };
+        crate::set_for_tests(Prefs { settings: Some(settings.clone()), power: Some(PowerStatus { policy, ..Default::default() }), ..fresh_prefs() });
+        let tree = lint.trees(&options, move |cx| PanelView::new(panel, settings.clone(), cx));
+        let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some("Screen Lock")).unwrap();
+        let lock_after = nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some("Lock after")).expect("Lock after");
+        assert_eq!(lock_after.value.as_deref(), Some("10 minutes"));
+        let timeout = if battery { "Display timeout on battery: 5 minutes. Plugged in: 20 minutes." } else { "Display timeout: 20 minutes." };
+        let notes: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).filter(|name| name.starts_with("Display timeout")).collect();
+        assert_eq!(notes, [timeout], "battery: {battery}");
+    }
+}
+
+/// Click the only Reset in the window, then let its looper finish the click.
+fn click_reset(window: &olo_kit::WindowHandle<PanelView>) {
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let reset = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_ref() == olo_kit::words::tr("Reset"))).expect("box Reset").bounds;
+            let point = olo_kit::point(reset.origin.x + reset.size.width / 2.0, reset.origin.y + reset.size.height / 2.0);
+            tx.send([true, false].map(|down| cx.headless_button(point, olo_kit::MouseButton::Left, down))).unwrap();
+        });
+    });
+    for queued in rx.recv_timeout(HANG_GUARD).unwrap() {
+        queued.recv_timeout(HANG_GUARD).unwrap();
+    }
+    let _ = olo_kit::lint::nodes(window);
+}
+
+/// The Screen Saver box's Reset follows the lock time saved, not the
+/// start of the saver the "Lock after" slider shows in its place.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_screen_lock_reset_follows_the_saved_lock_time() {
+    let mut lint = Lint::new();
+    let panel = Panel::Security;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    let defaults = Settings::default().screen_saver;
+    // (The saver's start, which the slider shows; the lock time saved.)
+    for (run, lock, reset) in [(defaults.run_minutes * 2, defaults.lock_minutes, false), (defaults.run_minutes, 1, true), (defaults.run_minutes * 2, 1, true)] {
+        let mut settings = Settings::default();
+        settings.screen_saver.run_minutes = run;
+        settings.screen_saver.lock_minutes = lock;
+        crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+        let tree = lint.trees(&options, move |cx| PanelView::new(panel, settings.clone(), cx));
+        let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some(olo_kit::words::tr("Screen Lock"))).unwrap();
+        let resets = nodes.iter().filter(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Reset"))).count();
+        assert_eq!(resets, usize::from(reset), "saver after {run} minutes, lock after {lock}");
+        if reset {
+            let settings = crate::prefs().settings.clone().unwrap();
+            let window = olo_kit::open_window(options.clone(), move |cx| {
+                let mut view = PanelView::new(panel, settings, cx);
+                let crate::panel::State::Security(st) = &mut view.state else { unreachable!() };
+                crate::security::show_tab(st, "Screen Lock");
+                view
+            });
+            click_reset(&window);
+            window.close();
+        }
+        let saved = crate::prefs().settings.as_ref().unwrap().screen_saver.clone();
+        assert_eq!((saved.run_minutes, saved.lock_minutes), (run, defaults.lock_minutes));
+        // Moving the start later can mask the saved lock time. Moving it
+        // back must reveal the default, even after a one-step slider.
+        for start in [180, 1] {
+            crate::prefs().edit(|s| s.screen_saver.run_minutes = start);
+            let settings = crate::prefs().settings.clone().unwrap();
+            let tree = lint.trees(&options, move |cx| PanelView::new(panel, settings.clone(), cx));
+            let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some(olo_kit::words::tr("Screen Lock"))).unwrap();
+            let slider = nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some(olo_kit::words::tr("Lock after"))).unwrap();
+            assert_eq!(slider.value, Some(crate::power::minutes_text(start.max(defaults.lock_minutes))));
+            assert!(!nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Reset"))));
+        }
+    }
+}
+
+#[ignore = "live: rendering, headless windows"]
+#[test]
 fn ui_lint_every_panel() {
     let mut lint = Lint::new();
     fresh();
@@ -182,11 +435,7 @@ fn ui_lint_every_panel() {
         } else {
             olo_kit::words::tr(panel.title())
         };
-        let title = if Panel::APPS.contains(&panel) || matches!(panel, Panel::Deskbar | Panel::Notifications | Panel::Phone) {
-            olo_kit::tr!("{} Preferences", name)
-        } else {
-            name.to_owned()
-        };
+        let title = if Panel::APPS.contains(&panel) || matches!(panel, Panel::Deskbar | Panel::Notifications | Panel::Phone) { olo_kit::tr!("{} Preferences", name) } else { name.to_owned() };
         assert_eq!(options.title.as_ref(), title, "{} window title", panel.arg());
         // Room kept for what the lint doesn't draw (Telegram's sign-in:
         // a QR code to scan, and the code and password steps; a finger
@@ -373,22 +622,28 @@ fn ui_lint_display_automatic_choices_are_localized() {
 
 /// Keyboard's Keyboards tab (beside the Keyboard tab the panel lint
 /// sees): the made-up keyboards plugged in, the Magic Keyboard with
-/// Touch ID among them, known, in its own box with its picture.
+/// Touch ID among them, known, in its own box with its picture; and an
+/// ASUS laptop's own with a Magic Keyboard plugged into it, with the
+/// display key's box.
 #[ignore = "live: rendering, headless windows"]
 #[test]
 fn ui_lint_keyboards_tab() {
     let mut lint = Lint::new();
     fresh();
-    let (w, h) = Panel::Keyboard.size();
-    let options = WindowOptions::new(Panel::Keyboard.title(), w as f32, h as f32).fits_content();
-    let found = lint.window(&options, move |cx| {
-        let mut view = PanelView::new(Panel::Keyboard, Settings::default(), cx);
-        if let crate::panel::State::Keyboard(st) = &mut view.state {
-            crate::keyboard::keyboards_tab(st);
-        }
-        view
-    });
-    assert_clean("Keyboard's Keyboards tab", &found);
+    for asus in [false, true] {
+        crate::keyboard::ASUS_DEMO.store(asus, std::sync::atomic::Ordering::Relaxed);
+        let (w, h) = Panel::Keyboard.size();
+        let options = WindowOptions::new(Panel::Keyboard.title(), w as f32, h as f32).fits_content();
+        let found = lint.window(&options, move |cx| {
+            let mut view = PanelView::new(Panel::Keyboard, Settings::default(), cx);
+            if let crate::panel::State::Keyboard(st) = &mut view.state {
+                crate::keyboard::keyboards_tab(st);
+            }
+            view
+        });
+        crate::keyboard::ASUS_DEMO.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_clean(if asus { "Keyboard's Keyboards tab on an ASUS laptop" } else { "Keyboard's Keyboards tab" }, &found);
+    }
 }
 
 /// Terminal ▸ General's Command Suggestions in each of its states (the
@@ -565,6 +820,25 @@ fn ui_lint_rex_windows() {
     assert_clean("Olo Rex Client’s windows of a host", &found);
 }
 
+/// Add an IMAP Account in each of its states. (Every field is there in
+/// all of them, so it is one height in each and the window never jumps.)
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_imap_dialog() {
+    use crate::imap_dialog::{self, ImapDialog, MadeUp};
+
+    let mut lint = Lint::new();
+    fresh();
+    let mut found = Vec::new();
+    for state in MadeUp::ALL {
+        let options = imap_dialog::options(state == MadeUp::Editing);
+        for f in lint.window(&options, move |cx| ImapDialog::made_up(state, cx)) {
+            found.push(olo_kit::lint::Found { text: format!("Add an IMAP Account, {state:?}: {}", f.text), ..f });
+        }
+    }
+    assert_clean("Add an IMAP Account", &found);
+}
+
 /// Train for Your Palm, full screen: each step in each of its states (a
 /// touch judged, the longest miss, done, Esc pressed once; the summary's
 /// outcomes) on the screen it's laid out for and on a MacBook's at 2×.
@@ -660,13 +934,16 @@ fn this_machines(name: &str) -> bool {
 
 /// A box's title as every computer has it: a display's box is "Display",
 /// a mouse's "This Mouse", Touch ID's user's "Fingerprints".
-fn generic_group(group: &str) -> String {
+fn generic_group(group: &str, name: &str) -> String {
     if this_machines(group) {
         "Display".into()
     } else if group.starts_with("Fingerprints for ") {
         "Fingerprints".into()
     } else if group == "Logitech G309 LIGHTSPEED" {
         "This Mouse".into()
+    } else if group == "Magic Keyboard with Touch ID and Numeric Keypad" && name == "Press 🌐 alone to show emoji" {
+        // Globe is shared. The function keys belong to each keyboard.
+        "Built-in Keyboard".into()
     } else {
         group.to_owned()
     }
@@ -710,10 +987,15 @@ fn ui_lint_settings_index() {
                 continue;
             }
             let (w, h) = panel.design();
-            // (As Preferences opens it: following what it shows.)
+            // (As Preferences opens it: following what it shows; Keyboard
+            // also on an ASUS laptop, for the box only its keyboard has.)
             let options = WindowOptions::new(panel.title(), w, h).fits_content();
-            for (tab, nodes) in lint.trees(&options, move |cx| PanelView::at(panel, at, Settings::default(), cx)) {
-                trees.push((section.map(|s| s.name.to_owned()).or(tab), nodes));
+            for asus in [false, true].into_iter().take(if panel == Panel::Keyboard { 2 } else { 1 }) {
+                crate::keyboard::ASUS_DEMO.store(asus, std::sync::atomic::Ordering::Relaxed);
+                for (tab, nodes) in lint.trees(&options, move |cx| PanelView::at(panel, at, Settings::default(), cx)) {
+                    trees.push((section.map(|s| s.name.to_owned()).or(tab), nodes));
+                }
+                crate::keyboard::ASUS_DEMO.store(false, std::sync::atomic::Ordering::Relaxed);
             }
         }
         let tabs = trees.len();
@@ -753,7 +1035,7 @@ fn ui_lint_settings_index() {
                 if group == "Your Kinds" {
                     continue;
                 }
-                let group = generic_group(&group);
+                let group = generic_group(&group, &name);
                 // (Each keyboard's check box, by the made-up keyboards'
                 // names: one, as every computer has it.)
                 let name = if group == "Swap Alt and the Windows Key" { "This Keyboard".to_owned() } else { name };
@@ -809,3 +1091,77 @@ fn ui_lint_settings_index() {
         assert!(now == out, "crates/xdg/src/settings.rs isn't the panels' settings as drawn now: OLO_WRITE_SETTINGS=1 cargo ui-lint writes it again");
     }
 }
+
+/// A drawing asks whether the Language box needs Reset. Only a change
+/// the person makes may replace LANGUAGE for programs started later.
+#[cfg(target_os = "linux")]
+#[test]
+fn opening_language_leaves_other_programs_alone() {
+    use std::{fs, io::Read, os::fd::FromRawFd, path::PathBuf, process::Command};
+
+    const CHILD: &str = "OLO_TEST_LANGUAGE_HOME";
+    const BEFORE: &str = "LANG=it_IT.UTF-8\nLANGUAGE=fr_FR:fr\n";
+    const HANG_GUARD: u32 = 75;
+    let Some(home) = std::env::var_os(CHILD) else {
+        let home = test_dir::new("language-");
+        let config = home.path().join("config");
+        fs::create_dir(&config).unwrap();
+        fs::write(config.join("locale.conf"), BEFORE).unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "lint::opening_language_leaves_other_programs_alone", "--show-output"])
+            .env(CHILD, home.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", config)
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .env("XDG_STATE_HOME", home.path().join("state"))
+            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_RUNTIME_DIR", home.path())
+            .env("OLO_LANGUAGE", "en")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("test result: ok. 1 passed;"), "{stdout}\n{}", String::from_utf8_lossy(&result.stderr));
+        return;
+    };
+
+    let config = PathBuf::from(home).join("config");
+    assert_eq!(std::env::var_os("XDG_CONFIG_HOME").unwrap(), config);
+    let path = config.join("locale.conf");
+    assert_eq!(fs::read_to_string(&path).unwrap(), BEFORE);
+    let dir = std::ffi::CString::new(config.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: this child runs one test. The watch takes a terminated path
+    // and the File owns the new descriptor until the test ends.
+    let mut watch = unsafe {
+        libc::alarm(HANG_GUARD);
+        let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
+        assert!(fd >= 0);
+        let watch = fs::File::from_raw_fd(fd);
+        assert!(libc::inotify_add_watch(fd, dir.as_ptr(), libc::IN_CREATE | libc::IN_MODIFY | libc::IN_MOVED_TO | libc::IN_DELETE) >= 0);
+        watch
+    };
+    let mut lint = Lint::new();
+    fresh();
+    let panel = Panel::Language;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.title(), w, h).fits_content();
+    let trees = lint.trees(&options, move |cx| PanelView::new(panel, Settings::default(), cx));
+    assert!(trees.iter().flat_map(|(_, nodes)| nodes).any(|n| n.role == "ComboBox"));
+    let mut events = [0; 4096];
+    assert!(matches!(watch.read(&mut events), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "opening Language & Region wrote to the config folder");
+    assert_eq!(fs::read_to_string(&path).unwrap(), BEFORE);
+
+    crate::prefs().edit(|s| s.language = "de".into());
+    assert!(watch.read(&mut events).unwrap() > 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "LANG=it_IT.UTF-8\nLANGUAGE=\"de_DE:de\"\n");
+
+    let settings = crate::prefs().settings.clone().unwrap();
+    let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, settings, cx));
+    click_reset(&window);
+    window.close();
+    assert_eq!(crate::prefs().settings.as_ref().unwrap().language, Settings::default().language);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "LANG=it_IT.UTF-8\nLANGUAGE=\"en_US:en\"\n");
+}
+
+#[cfg(target_os = "linux")]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;

@@ -33,6 +33,7 @@ pub mod udev;
 pub mod winit;
 
 pub mod apple_keys;
+pub mod asus_keys;
 pub mod approve;
 pub mod desktop;
 pub mod dmabuf_check;
@@ -52,6 +53,7 @@ pub mod night;
 pub mod osd;
 pub mod overview;
 pub mod pace;
+pub mod passwords;
 pub mod plymouth;
 pub mod pointer_hide;
 pub mod power;
@@ -60,14 +62,19 @@ mod power_modes;
 pub mod private;
 pub mod realtime;
 pub mod rescue;
+pub mod roster;
 pub mod saver;
 mod screen_fill;
 pub mod screenshot;
 pub mod scroll;
 pub mod security_key;
+pub mod sensors;
 pub mod showing;
+pub mod sight;
 pub mod sockfile;
 pub mod spotlight;
+pub mod surface_sight;
+pub mod swipe;
 pub mod tabtip;
 #[cfg(all(test, feature = "udev"))]
 mod test_panels;
@@ -82,6 +89,7 @@ pub mod twitcher;
 pub mod veil;
 pub mod wallpaper;
 pub mod window_drop;
+mod window_name;
 pub mod xcursor;
 pub mod zoom;
 
@@ -104,10 +112,11 @@ pub fn set_cloexec(fd: i32) {
 /// Stop the main loop cleanly on SIGTERM/SIGINT/SIGHUP (olo-session asks
 /// us to stop this way before starting a new app_server), so the window
 /// layout is saved for it.
-pub fn stop_on_signals(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+pub fn stop_on_signals(running: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::io::Result<()> {
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         let running = running.clone();
         // SAFETY: the handler only stores to an atomic.
-        let _ = unsafe { signal_hook::low_level::register(sig, move || running.store(false, std::sync::atomic::Ordering::SeqCst)) };
+        unsafe { signal_hook::low_level::register(sig, move || running.store(false, std::sync::atomic::Ordering::SeqCst)) }?;
     }
+    Ok(())
 }

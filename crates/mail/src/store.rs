@@ -80,16 +80,33 @@ impl Role {
         if top.contains(['/', '.']) {
             return Role::Other;
         }
-        let last = top.to_ascii_lowercase();
-        match last.as_str() {
-            "sent" | "sent items" | "sent messages" | "sent mail" => Role::Sent,
-            "drafts" => Role::Drafts,
-            "trash" | "deleted items" | "deleted messages" | "bin" => Role::Trash,
-            "junk" | "spam" | "junk mail" | "junk e-mail" => Role::Junk,
-            "archive" | "archives" => Role::Archive,
-            _ => Role::Other,
-        }
+        // (In the languages servers name them in: `data/mail/folder-names.json`.)
+        let last = top.to_lowercase();
+        folder_names().iter().find(|(name, _)| *name == last).map_or(Role::Other, |(_, role)| *role)
     }
+}
+
+/// The names servers without special-use flags give their mailboxes, in
+/// many languages ("Gesendet", "Entwürfe", "Corbeille"), and the role
+/// each plays: `data/mail/folder-names.json`, read once.
+fn folder_names() -> &'static [(String, Role)] {
+    static NAMES: std::sync::OnceLock<Vec<(String, Role)>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let all: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../../data/mail/folder-names.json")).unwrap_or_default();
+        let mut out = Vec::new();
+        for (role, names) in all {
+            let role = match role.as_str() {
+                "sent" => Role::Sent,
+                "drafts" => Role::Drafts,
+                "trash" => Role::Trash,
+                "junk" => Role::Junk,
+                "archive" => Role::Archive,
+                _ => continue,
+            };
+            out.extend(names.as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(|n| (n.to_lowercase(), role)));
+        }
+        out
+    })
 }
 
 /// A mailbox as last seen.
@@ -147,6 +164,10 @@ impl Flags {
     }
 }
 
+/// Current summary format version. Summaries saved by older versions
+/// (version 0) came from a raw prefix fetch and may need healing.
+pub const SUMMARY_VERSION: u8 = 1;
+
 /// A message as a list shows it, where it's kept (its mailbox's file).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -182,9 +203,26 @@ pub struct Summary {
     pub thread: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gm_id: Option<u64>,
+    /// Summary format version (0 for legacy prefix-fetched summaries).
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub version: u8,
+}
+
+impl Summary {
+    /// Whether this summary came from an older prefix fetch and looks
+    /// truncated, so sync should re-fetch it once.
+    pub fn needs_heal(&self) -> bool {
+        self.version < SUMMARY_VERSION
+            && (self.size >= crate::imap::SUMMARY_BYTES as u32 || (self.from.address.is_empty() && self.subject.is_empty() && self.id.is_empty()))
+            && (self.subject.is_empty() || self.from.address.is_empty() || self.id.is_empty() || self.snippet.is_empty())
+    }
 }
 
 fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+fn is_zero_u8(n: &u8) -> bool {
     *n == 0
 }
 
@@ -199,6 +237,10 @@ pub struct Snooze {
     pub until: i64,
     pub at: i64,
     pub subject: String,
+    /// The saved version of the account it was snoozed in
+    /// ([`crate::servers::reach`]): woken only there, else let go of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<String>,
 }
 
 /// A message on a server: whose (its account's id, [`Account::id`]),
@@ -214,6 +256,11 @@ pub struct OnServer {
     pub validity: u32,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
+    /// What the account reached when it was put there
+    /// ([`crate::servers::reach`]): it's let go of only on that server,
+    /// never by its numbers on one the account was moved to since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<String>,
 }
 
 /// A message being written, kept as it's typed.
@@ -424,6 +471,24 @@ impl Store {
         self.lock_file(account)
     }
 
+    /// The account's files held ([`Store::lock`]), and only while they're
+    /// kept as `reach`'s ([`Store::keep_reach`]): Err, nothing held, once
+    /// the account was moved to another server, so a reader of the last
+    /// one never writes into the new one's. None: no mark to check (a
+    /// provider's account); refused for an IMAP account, which always has
+    /// one.
+    pub fn lock_at(&self, account: &str, reach: Option<&str>) -> Result<Locked, String> {
+        let moved = || format!("{account} was moved to another server: what was read there isn’t kept");
+        if reach.is_none() && account.starts_with("imap:") {
+            return Err(moved());
+        }
+        let held = self.lock(account).map_err(|e| e.to_string())?;
+        match reach {
+            Some(r) if !self.reach_is(account, r) => Err(moved()),
+            _ => Ok(held),
+        }
+    }
+
     /// The whole store's few files of its own (snoozes) held.
     pub fn lock_all(&self) -> io::Result<Locked> {
         self.lock_file("all")
@@ -482,6 +547,16 @@ impl Store {
             }
         }
         self.write(&path, raw)
+    }
+
+    /// Give an offline body its repaired key before publishing the row.
+    /// Body writes replace the file, so a reader of the old key can
+    /// finish even if the new copy changes later.
+    pub(crate) fn link_body(&self, account: &str, old: &str, new: &str) -> io::Result<()> {
+        match std::fs::hard_link(self.body_path(account, old), self.body_path(account, new)) {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => Ok(()),
+            result => result,
+        }
     }
 
     /// A message's body let go of: it changed on its server (a draft
@@ -551,6 +626,55 @@ impl Store {
         }
     }
 
+    /// Mail of `account` kept from now on as `reach`'s
+    /// ([`crate::servers::reach`]), all under the account's lock: only
+    /// while `now()` (the account's reach as saved, read inside the lock)
+    /// is `reach`, so a reader of a server the account was moved from
+    /// never takes the cache back. What was kept as another's, or with no
+    /// mark of whose it is, is forgotten first, so an account moved to
+    /// another server never shows the last one's mail as its own; the mark
+    /// is written in one step. Err where any of that couldn't be done:
+    /// nothing is kept then.
+    pub fn keep_reach(&self, account: &str, reach: &str, now: impl FnOnce() -> Option<String>) -> Result<(), String> {
+        let _held = self.lock(account).map_err(|e| e.to_string())?;
+        if now().as_deref() != Some(reach) {
+            return Err(format!("{account} was moved to another server: it’s read there"));
+        }
+        let dir = self.dir(account);
+        let file = dir.join("reach");
+        let unread = |e: std::io::Error| format!("what was kept of {account} couldn’t be read ({e})");
+        let foreign = match std::fs::read_to_string(&file) {
+            Ok(was) if was == reach => return Ok(()),
+            Ok(_) => true,
+            // (No mark: kept by nothing that says whose it is, so not
+            // taken as this server's. Any other error reading either is
+            // said, nothing changed.)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match std::fs::read_dir(&dir) {
+                Ok(mut d) => match d.next() {
+                    Some(Err(e)) => return Err(unread(e)),
+                    found => found.is_some(),
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                Err(e) => return Err(unread(e)),
+            },
+            Err(e) => return Err(unread(e)),
+        };
+        if foreign {
+            match std::fs::remove_dir_all(&dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("what was kept of {account} couldn’t be let go of ({e})")),
+                _ => {}
+            }
+        }
+        Store::make_dir(&dir).map_err(|e| e.to_string())?;
+        self.write(&file, reach.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    /// Whether `account`'s mail is kept as `reach`'s now: no longer once
+    /// the account has been moved to another server.
+    pub fn reach_is(&self, account: &str, reach: &str) -> bool {
+        std::fs::read_to_string(self.dir(account).join("reach")).is_ok_and(|r| r == reach)
+    }
+
     /// What's kept of an account let go of (it's no longer set up).
     pub fn forget_account(&self, account: &str) {
         let _ = std::fs::remove_dir_all(self.dir(account));
@@ -569,23 +693,32 @@ impl Store {
     }
 
     /// Everything kept of `accounts`: each one's mailboxes, and each
-    /// mailbox's messages.
+    /// mailbox's messages. An IMAP account's only where they were kept
+    /// from the server it reaches now ([`crate::servers::reach`]): moved
+    /// to another, and that one not read yet, it shows none.
     pub fn load(&self, accounts: &[Account]) -> Vec<Kept> {
         accounts
             .iter()
             .map(|a| {
                 let id = a.id();
+                let reach = crate::servers::reach(a);
                 // (Under the account's lock, as its writers write: its
                 // mailboxes' numbers and their messages read as one, never
                 // one numbering's with another's: Astra's and Neon's
                 // reviews.)
-                let _held = self.lock(&id);
+                // (An IMAP account's mail only where it's known to be its
+                // server's now: its reach read, the lock held and the mark
+                // the same; else none, never another's.)
+                let held = self.lock(&id);
+                if a.provider == crate::Provider::Imap && (held.is_err() || reach.as_deref().is_none_or(|r| !self.reach_is(&id, r))) {
+                    return Kept { account: a.clone(), folders: Vec::new(), reach };
+                }
                 let folders = self.folders(&id);
                 let boxes = folders.into_iter().map(|f| {
                     let messages = self.summaries(&id, &f.name);
                     (f, messages)
                 });
-                Kept { account: a.clone(), folders: boxes.collect() }
+                Kept { account: a.clone(), folders: boxes.collect(), reach }
             })
             .collect()
     }
@@ -614,6 +747,10 @@ fn file_name(name: &str) -> String {
 pub struct Kept {
     pub account: Account,
     pub folders: Vec<(Folder, Vec<Summary>)>,
+    /// The saved version of the account they were read from
+    /// ([`crate::servers::reach`]): what's asked of them is asked of that
+    /// one, or of none.
+    pub reach: Option<String>,
 }
 
 impl Draft {
@@ -702,11 +839,9 @@ impl Default for Account {
 mod tests {
     use super::*;
 
-    fn store() -> (Store, PathBuf) {
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-mail-store-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
-        (Store::at(&dir), dir)
+    fn store() -> (Store, tempfile::TempDir) {
+        let dir = tempfile::Builder::new().prefix("olo-mail-store-").tempdir().unwrap();
+        (Store::at(dir.path()), dir)
     }
 
     #[test]
@@ -724,12 +859,28 @@ mod tests {
         assert_eq!(f("Trash", &[]), Role::Trash);
         assert_eq!(f("Projects/Trash", &[]), Role::Other);
         assert_eq!(f("Projects.Bin", &[]), Role::Other);
+        // (A German or French server that says no special use: its names.)
+        assert_eq!(f("Gesendete Objekte", &[]), Role::Sent);
+        assert_eq!(f("INBOX.Entwürfe", &[]), Role::Drafts);
+        assert_eq!(f("Corbeille", &[]), Role::Trash);
         assert!(Role::said(&["\\HasNoChildren".into(), "\\Trash".into()]) && !Role::said(&["\\HasNoChildren".into()]));
         let folder = |name: &str, d: Option<char>| Folder { name: name.into(), delimiter: d, ..Folder::default() }.shown();
         assert_eq!(folder("[Gmail]/Sent Mail", Some('/')), "Sent Mail");
         assert_eq!(folder("Work/Projects", Some('/')), "Work / Projects");
         assert_eq!(folder("INBOX.Receipts", Some('.')), "Receipts");
         assert_eq!(Flags::of(&["\\Seen".into(), "$Forwarded".into()]), Flags { seen: true, forwarded: true, ..Flags::default() });
+    }
+
+    #[test]
+    fn summary_needs_heal() {
+        let truncated = Summary { uid: 1, size: 69_616, ..Summary::default() };
+        assert!(truncated.needs_heal());
+        let healed_no_subject = Summary { uid: 2, id: "x@y".into(), from: Person::new("", "a@b"), snippet: "hi".into(), size: 20_000, version: SUMMARY_VERSION, ..Summary::default() };
+        assert!(!healed_no_subject.needs_heal());
+        let small_complete = Summary { uid: 3, id: "s@y".into(), from: Person::new("", "s@y"), subject: "Small".into(), snippet: "Tiny".into(), size: 300, ..Summary::default() };
+        assert!(!small_complete.needs_heal());
+        let small_empty = Summary { uid: 4, size: 300, ..Summary::default() };
+        assert!(small_empty.needs_heal());
     }
 
     /// Kept and read back; another name's file isn't a mailbox's; keys
@@ -745,8 +896,7 @@ mod tests {
         assert_ne!(file_name("fastmail:sales=west@x.example"), file_name("fastmail:sales_west@x.example"));
         assert_eq!(file_name("fastmail:Ada@x.example"), file_name("fastmail:ada@x.example"));
         // Snoozes that can't be read aren't written over by the next one.
-        let (s, dir) = store();
-        std::fs::create_dir_all(&dir).unwrap();
+        let (s, _dir) = store();
         std::fs::write(s.snoozed_path(), b"{not snoozes").unwrap();
         assert!(s.change_snoozed(|all| all.push(Snooze { account: ada.into(), ids: vec!["x@y".into()], until: 9, ..Snooze::default() })).is_err());
         assert_eq!(std::fs::read(s.snoozed_path()).unwrap(), b"{not snoozes");
@@ -758,13 +908,15 @@ mod tests {
         s.save_draft(&d).unwrap();
         assert!(s.remove_draft("d@x").is_ok() && s.remove_draft("d@x").is_ok());
         assert!(new_rev() < new_rev());
-        let _ = std::fs::remove_dir_all(dir);
+        // (An IMAP account always has a saved version: none named, its
+        // files aren't held, so nothing read or written blind.)
+        assert!(s.lock_at("imap:ada@example.org", None).is_err());
     }
 
     #[test]
     fn kept_and_read_back() {
         use std::os::unix::fs::PermissionsExt as _;
-        let (s, dir) = store();
+        let (s, _dir) = store();
         let account = Account { provider: crate::Provider::Gmail, address: "Ada@Example.com".into() };
         let ada = &account.id();
         assert_eq!(ada, "gmail:ada@example.com");
@@ -805,6 +957,35 @@ mod tests {
         s.change_snoozed(|all| all.push(a.clone())).unwrap();
         s.change_snoozed(|all| all.push(b.clone())).unwrap();
         assert_eq!(s.change_snoozed(|all| all.retain(|x| x.ids != a.ids)).unwrap(), [b]);
-        let _ = std::fs::remove_dir_all(dir);
+        // (An account moved to another server: what was kept of the old
+        // one is forgotten, never shown as the new one's; the same server
+        // keeps it. keep_reach holds the account itself.)
+        drop(_l);
+        let one = || Some("imap.one.example:993:Tls:ada".to_owned());
+        // (Its mark unreadable (here, a folder): said, nothing changed.)
+        let mark = s.dir(ada).join("reach");
+        std::fs::create_dir_all(&mark).unwrap();
+        assert!(s.keep_reach(ada, "imap.one.example:993:Tls:ada", one).is_err());
+        assert_eq!(s.folders(ada), folders);
+        std::fs::remove_dir(&mark).unwrap();
+        // (Kept with no mark of whose it is: not taken as this server's.)
+        s.keep_reach(ada, "imap.one.example:993:Tls:ada", one).unwrap();
+        assert!(s.folders(ada).is_empty());
+        s.save_folders(ada, &folders).unwrap();
+        s.keep_reach(ada, "imap.one.example:993:Tls:ada", one).unwrap();
+        assert_eq!(s.folders(ada), folders);
+        // (A reader of the server before, late: refused, the new one's
+        // mail kept.)
+        assert!(s.keep_reach(ada, "imap.one.example:993:Tls:ada", || Some("imap.two.example:993:Tls:ada".into())).is_err());
+        assert_eq!(s.folders(ada), folders);
+        s.keep_reach(ada, "imap.two.example:993:Tls:ada", || Some("imap.two.example:993:Tls:ada".into())).unwrap();
+        assert!(s.folders(ada).is_empty());
+        assert!(s.reach_is(ada, "imap.two.example:993:Tls:ada") && !s.reach_is(ada, "imap.one.example:993:Tls:ada"));
+        // (A reader of the server before writes nothing into the new one's.)
+        assert!(s.lock_at(ada, Some("imap.one.example:993:Tls:ada")).is_err());
+        // (Each hold let go of before the next: a second hold waits for
+        // the first, in this process too.)
+        drop(s.lock_at(ada, Some("imap.two.example:993:Tls:ada")).unwrap());
+        drop(s.lock_at(ada, None).unwrap());
     }
 }

@@ -10,6 +10,30 @@ use std::{path::PathBuf, process::Command, sync::OnceLock};
 
 /// The variable naming the file.
 pub const ENV: &str = "OLO_RESTORE";
+/// Set for every re-execution in place, whether or not any state is
+/// carried: a program started again with the same arguments can tell
+/// that it is not a fresh start ([`restarted`]).
+pub const RESTARTED_ENV: &str = "OLO_RESTARTED";
+
+static RESTARTED: OnceLock<bool> = OnceLock::new();
+
+fn claim_restart() {
+    RESTARTED.get_or_init(|| {
+        let set = std::env::var_os(RESTARTED_ENV).is_some();
+        // SAFETY: as in `slot`, claimed at start-up before any threads.
+        unsafe { std::env::remove_var(RESTARTED_ENV) };
+        set
+    });
+}
+
+/// Whether this process is a re-execution of an earlier self in place
+/// (an upgrade, the compositor or the GPU lost: [`hand_over`]), rather
+/// than a fresh start. A copy started on another display is not one. Camera refuses a command line's capture
+/// that comes back with no saved state, since it would otherwise start
+/// over without the person's say.
+pub fn restarted() -> bool {
+    RESTARTED.get().copied().unwrap_or(false)
+}
 
 fn slot() -> &'static Mutex<Option<String>> {
     static SLOT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -31,6 +55,7 @@ fn slot() -> &'static Mutex<Option<String>> {
 /// previous self left (see [`reap_inherited_except`]).
 pub fn claim() {
     slot();
+    claim_restart();
     reap_inherited_except(&[]);
 }
 
@@ -111,8 +136,10 @@ pub fn take() -> Option<String> {
 
 /// Has `cmd` (the binary re-executing as the new version) carry
 /// `state`: a file named for this process (whose pid it keeps), unless
-/// there is nothing to carry.
+/// there is nothing to carry. Either way it is told it was restarted
+/// ([`RESTARTED_ENV`]).
 pub fn hand_over(cmd: &mut Command, state: Option<&str>) {
+    cmd.env(RESTARTED_ENV, "1");
     let Some(state) = state.filter(|s| !s.is_empty()) else { return };
     let file = olo_xdg::runtime_dir().join(format!("olo-restore-{}.json", std::process::id()));
     if std::fs::write(&file, state).is_ok() {
@@ -190,13 +217,12 @@ pub fn exec_new_version() -> std::io::Error {
 /// [`exec_new_version`] with `env` set for the new version: what it is
 /// handed (a listening socket's descriptor, left open across the exec).
 pub fn exec_new_version_with(env: &[(&str, String)]) -> std::io::Error {
-    use std::os::unix::process::CommandExt as _;
     // (The file it ran from was replaced: /proc names it "(deleted)".)
     let exe = match std::env::current_exe() {
         Ok(exe) => PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)")),
         Err(e) => return e,
     };
-    Command::new(&exe).args(std::env::args_os().skip(1)).envs(env.iter().map(|(k, v)| (*k, v.as_str()))).exec()
+    olo_xdg::exec_self(Command::new(&exe).args(std::env::args_os().skip(1)).envs(env.iter().map(|(k, v)| (*k, v.as_str()))))
 }
 
 /// For a program with no kit loop (a session service's watcher, a
@@ -237,44 +263,54 @@ mod tests {
         assert!(cmd.get_envs().all(|(k, _)| k != ENV));
     }
 
-    /// Children the previous self left are waited for whichever ends
-    /// first: one that ends while an older one runs on isn't left a
-    /// zombie behind it (Deskbar's, 2026-11-19: waited for in turn, its
-    /// oldest app held the rest).
+    // A zombie still has a /proc entry. Waiting on the child here would
+    // collect it ourselves and hide a missing wait in the reaper.
+    fn wait_for_reap(pid: u32) {
+        use std::time::{Duration, Instant};
+        const REAP_HANG_GUARD: Duration = Duration::from_secs(75);
+        let deadline = Instant::now() + REAP_HANG_GUARD;
+        let path = PathBuf::from(format!("/proc/{pid}"));
+        while path.try_exists().unwrap() {
+            assert!(Instant::now() < deadline, "child {pid} was never reaped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Deskbar's oldest app once held up the wait for every later app.
     #[test]
     fn inherited_children_are_reaped_whichever_ends_first() {
-        let long = Command::new("sleep").arg("30").spawn().expect("sleep runs");
-        let short = Command::new("true").spawn().expect("true runs");
+        let mut long = Command::new("cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let hold = long.stdin.take().unwrap();
+        let short = Command::new("true").spawn().unwrap();
         let (long_pid, short_pid) = (long.id(), short.id());
         std::mem::forget(long);
         std::mem::forget(short);
-        // (The test's own children are many: only these two.)
-        let _ = std::thread::Builder::new().spawn(move || super::reap(vec![long_pid as libc::pid_t, short_pid as libc::pid_t]));
-        let gone = |pid: u32| {
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                !std::path::Path::new(&format!("/proc/{pid}")).exists()
-            })
-        };
-        assert!(gone(short_pid), "{short_pid} is still there, behind {long_pid}");
-        assert!(std::path::Path::new(&format!("/proc/{long_pid}")).exists());
-        // SAFETY: ends a child of this test.
-        unsafe { libc::kill(long_pid as libc::pid_t, libc::SIGKILL) };
-        assert!(gone(long_pid), "{long_pid} is still there");
+        let reaper = std::thread::spawn(move || super::reap(vec![long_pid as libc::pid_t, short_pid as libc::pid_t]));
+        wait_for_reap(short_pid);
+        assert!(std::path::Path::new(&format!("/proc/{long_pid}")).try_exists().unwrap());
+        drop(hold);
+        wait_for_reap(long_pid);
+        reaper.join().unwrap();
     }
 
     /// A child the previous self left (forgotten, as an exec forgets it)
     /// is waited for, so it doesn't stay a zombie.
     #[test]
     fn inherited_children_are_reaped() {
+        // The snapshot includes every thread's children. Give it a
+        // process of its own or it can take another test's exit status.
+        const CHILD: &str = "OLO_KIT_TEST_REAP";
+        const CASE: [&str; 3] = ["--exact", "restore::tests::inherited_children_are_reaped", "--nocapture"];
+        if std::env::var_os(CHILD).is_none() || !std::env::args().skip(1).eq(CASE) {
+            let out = Command::new(std::env::current_exe().unwrap()).args(CASE).env(CHILD, "1").output().unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
         let child = Command::new("true").spawn().expect("true runs");
         let pid = child.id();
         std::mem::forget(child);
         reap_inherited_except(&[]);
-        let gone = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            !std::path::Path::new(&format!("/proc/{pid}")).exists()
-        });
-        assert!(gone, "{pid} is still there");
+        wait_for_reap(pid);
     }
 }

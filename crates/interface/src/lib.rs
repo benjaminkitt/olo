@@ -10,30 +10,35 @@ mod asset_cache;
 mod assets;
 mod bounds_tree;
 pub mod clipboard;
-pub mod dropped;
+#[cfg(test)]
+mod clock_tests;
 mod color;
 mod dispatch;
 mod display;
+pub mod dropped;
 mod elastic;
 mod element;
 mod executor;
 mod geometry;
 mod interactive;
 mod layout;
+#[cfg(test)]
+mod offscreen_tests;
 mod outline;
 mod painter;
 mod path_builder;
 mod platform;
 mod scene;
 #[cfg(test)]
-mod clock_tests;
-#[cfg(test)]
-mod offscreen_tests;
-#[cfg(test)]
 mod scene_bench;
 mod scroll;
 mod shared_string;
 mod shared_uri;
+#[cfg(test)]
+mod shown_tests;
+mod sight;
+#[cfg(test)]
+mod sight_tests;
 mod stage;
 pub use stage::WindowState;
 mod arc_cow;
@@ -72,6 +77,7 @@ pub use scene::*;
 pub use scroll::{FocusHandle, ScrollHandle};
 pub use shared_string::*;
 pub use shared_uri::*;
+pub use sight::{SightEnd, SightEvent, SightWatch};
 pub use stats::FrameStats;
 pub use style::*;
 pub use styled::*;

@@ -337,6 +337,11 @@ impl Fleet {
         self.flows.clear();
         self.hover = None;
     }
+
+    pub fn new_connection(&mut self) {
+        self.jobs_asking = false;
+        self.jobs_again = false;
+    }
 }
 
 #[derive(Clone)]
@@ -724,6 +729,7 @@ impl ArmadaApp {
             return;
         }
         fleet.jobs_asking = true;
+        let visit = self.connect_generation;
         cx.work(
             move || {
                 // (The archived too: the list leaves them out unless its search names them. A
@@ -742,7 +748,7 @@ impl ArmadaApp {
                 };
                 (tree_id, jobs, slots, locks)
             },
-            |(tree_id, jobs, slots, locks)| Msg::JobsLoaded(tree_id, jobs, slots, locks),
+            move |(tree_id, jobs, slots, locks)| Msg::JobsLoaded(visit, tree_id, jobs, slots, locks),
         );
     }
 
@@ -905,6 +911,7 @@ impl ArmadaApp {
             // (What needs the person is said first: its decision for them, then what auto
             // mode refused it this turn, before what it is doing meanwhile.)
             let under = match (&agent.status_note, doing, &decision) {
+                _ if agent.account_hold.is_some() => agent_subline_in(agent, project_root),
                 (_, _, Some(decision)) => decision.clone(),
                 _ if live && agent.refused.is_some() => agent.refused.as_ref().map(crate::refused_line).unwrap_or_default(),
                 (Some(note), _, _) if !note.trim().is_empty() && live => note.trim().to_owned(),

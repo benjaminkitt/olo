@@ -30,3 +30,4 @@ olo-preview.workspace = true
 
 [dev-dependencies]
 olo-armada-core.workspace = true
+tempfile = "3"

@@ -17,6 +17,9 @@
 #[path = "drag_guide/own_drop.rs"]
 mod own_drop;
 
+#[path = "drag_guide/layout.rs"]
+mod layout;
+
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Write},
@@ -38,6 +41,7 @@ use wayland_client::{
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+    toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
 };
 
 const BTN_LEFT: u32 = 0x110;
@@ -95,6 +99,10 @@ impl TestServer {
     }
 
     fn start_with_settings(size: &str, settings: Option<&str>) -> Self {
+        Self::launch(size, settings, None, None)
+    }
+
+    fn launch(size: &str, settings: Option<&str>, layout: Option<&[u8]>, tiles: Option<&[u8]>) -> Self {
         static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
         let base = std::env::temp_dir();
         let mut dir = None;
@@ -137,6 +145,13 @@ impl TestServer {
             .env("LP_NUM_THREADS", "2")
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr_file));
+        if let Some(saved) = layout {
+            std::fs::write(runtime.join(layout::FILE), saved).unwrap();
+            cmd.env("WAYLAND_DISPLAY", "wayland-1").env("RUST_LOG", "app_server=debug").stdout(File::create(dir.join("layout.log")).unwrap());
+        }
+        if let Some(saved) = tiles {
+            std::fs::write(runtime.join(layout::FILE).with_extension("tiles.json"), saved).unwrap();
+        }
         if let Some(mesa) = mesa_egl_vendor_manifest() {
             cmd.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
         }
@@ -241,6 +256,44 @@ impl TestServer {
 }
 
 #[test]
+fn password_manager_settings_survive_older_clients() {
+    use serde_json::json;
+
+    let server = TestServer::start_with_settings("900x650", Some(r#"{"security":{"passwords":{"ssh_agent":false}}}"#));
+    let get = || {
+        let Reply::Settings { settings } = server.request(&Request::GetSettings) else { panic!("expected settings") };
+        serde_json::to_value(settings.security.passwords).unwrap()
+    };
+    let set = |settings| {
+        let request = json!({"type": "set_settings", "settings": settings});
+        assert_eq!(TestServer::ipc_request(&server.ipc_socket, &request).unwrap(), Reply::Ok);
+    };
+    let old = get();
+    assert_eq!(old["manager"], "olo");
+    assert_eq!(old["unlock_with_screen"], true);
+    assert_eq!(old["ssh_agent"], false);
+
+    set(json!({"security":{"passwords":{"manager":"1password", "unlock_with_screen":false}}}));
+    for settings in [json!({"security":{"passwords":{"lock_minutes":5}}}), json!({"security":{}}), json!({})] {
+        set(settings);
+        let saved = get();
+        assert_eq!(saved["manager"], "1password");
+        assert_eq!(saved["unlock_with_screen"], false);
+    }
+    let config = server.guard.dir.join("h/.config/olo/app_server.json");
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(config).unwrap()).unwrap();
+    assert_eq!(saved["security"]["passwords"], get());
+
+    set(json!({"security":{"passwords":{"manager":"olo"}}}));
+    assert_eq!(get()["manager"], "olo");
+    assert_eq!(get()["unlock_with_screen"], false);
+    set(json!({"security":{"passwords":{"manager":"1password"}}}));
+    set(json!({"security":{"passwords":{"unlock_with_screen":true}}}));
+    assert_eq!(get()["manager"], "1password");
+    assert_eq!(get()["unlock_with_screen"], true);
+}
+
+#[test]
 fn the_chrome_choice_survives_older_clients_and_reports_a_failed_save() {
     let server = TestServer::start_with_settings("900x650", Some(r#"{"workspace_count":4}"#));
     let get = || {
@@ -278,6 +331,7 @@ fn the_chrome_choice_survives_older_clients_and_reports_a_failed_save() {
 }
 
 struct ClientState {
+    tags: Option<XdgToplevelTagManagerV1>,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     wm: Option<xdg_wm_base::XdgWmBase>,
@@ -295,6 +349,7 @@ struct ClientState {
 impl ClientState {
     fn new() -> Self {
         Self {
+            tags: None,
             compositor: None,
             shm: None,
             wm: None,
@@ -315,6 +370,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientState {
     fn event(app: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
         if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
+                "xdg_toplevel_tag_manager_v1" => app.tags = Some(registry.bind(name, 1, qh, ())),
                 "wl_compositor" => app.compositor = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_shm" => app.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => app.wm = Some(registry.bind(name, version.min(2), qh, ())),
@@ -368,6 +424,7 @@ impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, ()> for ClientS
 }
 
 delegate_noop!(ClientState: ignore wl_compositor::WlCompositor);
+delegate_noop!(ClientState: ignore XdgToplevelTagManagerV1);
 delegate_noop!(ClientState: ignore wl_shm::WlShm);
 delegate_noop!(ClientState: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(ClientState: ignore wl_buffer::WlBuffer);
@@ -441,6 +498,10 @@ struct DragWindow {
 
 impl DragWindow {
     fn open(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32) -> Self {
+        Self::open_with_key(server, title, app_id, w, h, None)
+    }
+
+    fn open_with_key(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, key: Option<&str>) -> Self {
         let stream = UnixStream::connect(&server.wayland_socket).expect("connect wayland");
         let conn = Connection::from_socket(stream).expect("wayland connection");
         let mut queue = conn.new_event_queue::<ClientState>();
@@ -460,6 +521,9 @@ impl DragWindow {
         });
         toplevel.set_title(title.to_string());
         toplevel.set_app_id(app_id.to_string());
+        if let Some(key) = key {
+            app.tags.as_ref().unwrap().set_toplevel_tag(&toplevel, format!("restore:{key}"));
+        }
         toplevel.set_min_size(120, 80);
         surface.commit();
 
@@ -858,6 +922,144 @@ fn open_pair(server: &TestServer) -> (DragWindow, DragWindow, u64, u64, Frame) {
     (a, b, id_a, id_b, area)
 }
 
+#[test]
+fn tile_requests_see_the_new_arrangement_in_the_same_batch() {
+    use olo_protocol::{TilingLayout, WindowingMode};
+
+    let server = TestServer::start("1280x800");
+    let (_a, _b, left, right, _) = open_pair(&server);
+    let output = Some("HEADLESS-1".to_owned());
+    // One write lets the server handle the whole script before its next tick.
+    let mut bytes = Vec::new();
+    for request in [
+        Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: output.clone() },
+        Request::SetTilingLayout { layout: TilingLayout::MainAndStack, workspace: None, output: output.clone() },
+        Request::MakeMain { id: right },
+        Request::SetWindowingMode { mode: WindowingMode::Standard, workspace: None, output: output.clone() },
+        Request::SetAutoTiling { on: Some(true), workspace: None, output },
+        Request::PinMain { id: left, on: Some(true) },
+        Request::WindowingMode { workspace: None },
+    ] {
+        serde_json::to_writer(&mut bytes, &request).unwrap();
+        bytes.push(b'\n');
+    }
+    let mut stream = UnixStream::connect(&server.ipc_socket).unwrap();
+    stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    stream.set_write_timeout(Some(HANG_GUARD)).unwrap();
+    stream.write_all(&bytes).unwrap();
+    let mut lines = BufReader::new(stream).lines();
+    let mut reply = || serde_json::from_str::<Reply>(&lines.next().unwrap().unwrap()).unwrap();
+    let mode = reply();
+    assert_eq!(reply(), Reply::Ok, "SetTilingLayout");
+    assert_eq!(reply(), Reply::Ok, "MakeMain");
+    assert!(matches!(mode, Reply::WindowingMode { displays, .. } if displays[0].main.is_some()));
+    assert!(matches!(reply(), Reply::WindowingMode { displays, .. } if displays[0].main.is_none()));
+    assert!(matches!(reply(), Reply::AutoTiling { .. }));
+    assert_eq!(reply(), Reply::Ok, "PinMain");
+    let Reply::WindowingMode { displays, .. } = reply() else { panic!() };
+    assert_eq!(displays[0].main, Some(left));
+    assert!(displays[0].main_pinned);
+}
+
+#[test]
+fn shortcuts_that_leave_a_window_in_place_let_it_return_on_replug() {
+    let server = TestServer::start("1280x800,1280x800");
+    let mut amber = DragWindow::open(&server, "Amber", "olo.test.amber", 320, 200);
+    let id = wait_until(&server, &mut [&mut amber], "Amber mapped", |s| s.list_windows().first().map(|w| w.id));
+    let apply = |request| assert_eq!(server.request(&request), Reply::Ok, "{request:?}");
+    let plug = |plugged| apply(Request::PlugDisplay { name: "HEADLESS-2".into(), plugged });
+    let shortcut = |action: &str| apply(Request::RunShortcut { id: action.into(), window: Some(id), output: None });
+    let keys = |down: &[u32]| {
+        let press = down.iter().map(|&key| SyntheticEvent::Key { key, pressed: true });
+        let release = down.iter().rev().map(|&key| SyntheticEvent::Key { key, pressed: false });
+        server.synth(press.chain(release).collect());
+    };
+    let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!() };
+    let area = areas.iter().find(|a| a.output == "HEADLESS-2").unwrap().area;
+    let frame = Frame { x: area.x + 40, y: area.y + 40, width: 320, height: 200 };
+    let mut failures = Vec::new();
+    for action in ["control", "Ctrl+Tab", "Ctrl+Alt+Cmd+L", "next-tab", "focus-right", "next-display", "window-to-previous-workspace", "swap-left", "center"] {
+        apply(Request::Place { id, frame });
+        apply(Request::Activate { id });
+        let home = wait_settled(&server, &mut [&mut amber], id);
+        assert_eq!(home.output.as_deref(), Some("HEADLESS-2"));
+        plug(false);
+        let away = wait_settled(&server, &mut [&mut amber], id);
+        assert!(away.focused && away.output.as_deref() == Some("HEADLESS-1"));
+        match action {
+            "control" => {}
+            "Ctrl+Tab" => keys(&[29, 15]),
+            "Ctrl+Alt+Cmd+L" => keys(&[29, KEY_LEFT_ALT, 125, 38]),
+            _ => shortcut(action),
+        }
+        let after = wait_settled(&server, &mut [&mut amber], id);
+        let expected = if action == "center" {
+            assert_ne!(after.frame, away.frame);
+            // A later Next Tab must not undo the choice to move it.
+            shortcut("next-tab");
+            after
+        } else {
+            assert_eq!(after.frame, away.frame, "{action}");
+            home
+        };
+        plug(true);
+        let back = wait_settled(&server, &mut [&mut amber], id);
+        if back.output != expected.output || back.frame != expected.frame {
+            failures.push((action, back.output, back.frame));
+        }
+    }
+    assert!(failures.is_empty(), "wrong places after replug: {failures:?}");
+}
+
+#[test]
+fn palette_shortcuts_use_the_display_where_the_palette_opened_without_focus() {
+    use olo_protocol::{TilingLayout, WindowingMode};
+
+    let server = TestServer::start("1280x800,1280x800");
+    let (mut a, mut b, left, right, _) = open_pair(&server);
+    let tiled = Some("HEADLESS-1".to_owned());
+    let apply = |request| assert!(matches!(server.request(&request), Reply::Ok), "{request:?}");
+    let mode = Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: tiled.clone() };
+    assert!(matches!(server.request(&mode), Reply::WindowingMode { .. }));
+    apply(Request::SetTilingLayout { layout: TilingLayout::MainAndStack, workspace: None, output: tiled });
+    apply(Request::MakeMain { id: right });
+    apply(Request::MakeMain { id: left });
+    let main = || {
+        let Reply::WindowingMode { displays, .. } = server.request(&Request::WindowingMode { workspace: None }) else { panic!() };
+        let display = displays.iter().find(|d| d.output == "HEADLESS-1").unwrap();
+        (display.main, display.previous_main)
+    };
+    assert_eq!(main(), (Some(left), Some(right)));
+    wait_settled(&server, &mut [&mut a, &mut b], left);
+    wait_settled(&server, &mut [&mut a, &mut b], right);
+
+    // Open on the empty display. Let the layer close and focus return to
+    // the leftmost tile before the worker sends the chosen shortcut.
+    let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!() };
+    let area = areas.iter().find(|a| a.output == "HEADLESS-2").unwrap().area;
+    server.synth(vec![SyntheticEvent::Move { x: (area.x + area.width / 2) as f64, y: (area.y + area.height / 2) as f64 }]);
+    assert!(matches!(server.request(&Request::PointerDisplay), Reply::Display { name: Some(n) } if n == "HEADLESS-2"), "{areas:?}");
+    server.synth(vec![SyntheticEvent::Button { button: BTN_LEFT, pressed: true }]);
+    release_left(&server);
+    let Reply::PaletteContext { windows, output: Some(output) } = server.request(&Request::PaletteContext) else { panic!() };
+    assert!(windows.iter().all(|w| !w.focused));
+    assert_eq!(output, "HEADLESS-2");
+    let run = |id: &str, name: &str| apply(Request::RunShortcut { id: id.into(), window: None, output: Some(name.into()) });
+    apply(Request::Activate { id: left });
+    assert!(find_win(&server, left).focused);
+    run("focus-left", &output);
+    let nearest = find_win(&server, right).focused;
+    apply(Request::Activate { id: left });
+    run("swap-main", &output);
+    assert_eq!((nearest, main()), (true, (Some(left), Some(right))));
+    run("focus-next-tile", &output);
+    assert!(find_win(&server, left).focused);
+    run("swap-main", "gone");
+    assert_eq!(main(), (Some(left), Some(right)));
+    run("swap-main", "HEADLESS-1");
+    assert_eq!(main(), (Some(right), Some(left)));
+}
+
 /// Moving the pointer through every place a hotspot pad used to live (all
 /// four corners, sides, top edge, top-half middle, bottom middle, another
 /// window's middle, and the guide panel itself) must never resize or place
@@ -1108,7 +1310,7 @@ fn drag_guide_keys_and_drop_in_auto_tiling() {
     wait_until(&server, &mut [&mut a, &mut b], "auto-tiling zoom S", |s| (s.snap().window.is_none() && find_arranged(s, id_a).zoomed).then_some(()));
     release_left(&server);
     // Unzoom via shortcut so both are tiles again.
-    let _ = server.request(&Request::RunShortcut { id: "zoom".into(), window: Some(id_a) });
+    let _ = server.request(&Request::RunShortcut { id: "zoom".into(), window: Some(id_a), output: None });
     wait_until(&server, &mut [&mut a, &mut b], "unzoomed", |s| (!find_arranged(s, id_a).zoomed).then_some(()));
     wait_settled(&server, &mut [&mut a, &mut b], id_a);
 

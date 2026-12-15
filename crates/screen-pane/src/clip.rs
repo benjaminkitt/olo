@@ -241,39 +241,26 @@ mod tests {
 
     #[test]
     fn review2_f30_joined_drop_does_not_block_ui_on_stalled_bridge() {
-        struct SlowBridge {
-            dropped: Arc<AtomicBool>,
-        }
+        use std::sync::mpsc::{Receiver, Sender, channel};
+
+        struct SlowBridge(Receiver<()>, Sender<()>);
         impl Drop for SlowBridge {
             fn drop(&mut self) {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                self.dropped.store(true, Ordering::Release);
+                self.0.recv().unwrap();
+                self.1.send(()).unwrap();
             }
         }
-        let installed = Arc::new(AtomicBool::new(false));
-        let inst_w = installed.clone();
-        let dropped = Arc::new(AtomicBool::new(false));
-        let drop_w = dropped.clone();
 
-        let joined = join_with(move |_| {
-            inst_w.store(true, Ordering::Release);
-            Some(SlowBridge { dropped: drop_w })
+        crate::test_wait::guarded(|| {
+            let (release, wait) = channel();
+            let (done, dropped) = channel();
+            let bridge = SlowBridge(wait, done);
+            let joined = Joined { cancelled: Arc::new(AtomicBool::new(false)), slot: Arc::new(Mutex::new((false, Some(bridge)))) };
+
+            // Only the caller can release the worker, after dropping Joined.
+            drop(joined);
+            release.send(()).unwrap();
+            dropped.recv().unwrap();
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while (!installed.load(Ordering::Acquire) || joined.slot.lock().unwrap().1.is_none()) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-
-        // Dropping `Joined` must return promptly (< 100 ms) even though
-        // `SlowBridge::drop` blocks for 250 ms.
-        let t0 = std::time::Instant::now();
-        drop(joined);
-        assert!(t0.elapsed() < std::time::Duration::from_millis(100), "Joined::drop blocked UI thread for {:?}", t0.elapsed());
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while !dropped.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(dropped.load(Ordering::Acquire), "bridge must still be dropped cleanly on worker");
     }
 }

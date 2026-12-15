@@ -239,6 +239,8 @@ impl Shapes {
         } else {
             let mut all = Vec::new();
             for a in self.halves(mask) {
+                #[cfg(test)]
+                tests::count_split();
                 let (sa, sb) = (self.of(a), self.of(mask ^ a));
                 for pa in &sa {
                     for pb in &sb {
@@ -346,6 +348,23 @@ mod tests {
     use super::*;
     use crate::shell::autotile::{Kept, Who, layout};
 
+    thread_local! {
+        static SPLITS_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn count_split() {
+        if let Some(left) = SPLITS_LEFT.get() {
+            SPLITS_LEFT.set(Some(left.checked_sub(1).expect("too many group splits")));
+        }
+    }
+
+    fn bounded_arrangement(t: &Node, min: &dyn Fn(u64) -> Size, limit: usize) -> Node {
+        SPLITS_LEFT.set(Some(limit));
+        let tree = arranged(t, min, 16.0 / 9.0).expect("arranged");
+        SPLITS_LEFT.set(None);
+        tree
+    }
+
     fn w(id: u64) -> Node {
         Node::Window(id)
     }
@@ -432,9 +451,11 @@ mod tests {
         let m: Vec<(u64, Size)> = (1..=12).map(|id| (id, (0.2, 0.3))).collect();
         let f = refit(&t, &mins(&m), 16.0 / 9.0).expect("refitted");
         assert!(fits(&f, &mins(&m)), "{f}");
-        let start = std::time::Instant::now();
-        let _ = arranged(&t, &mins(&m), 16.0 / 9.0);
-        assert!(start.elapsed() < std::time::Duration::from_millis(50), "{:?}", start.elapsed());
+        // An interval of k windows has k - 1 cuts. Across all intervals
+        // of twelve windows that gives 286 cuts when we reuse each group.
+        let f = bounded_arrangement(&t, &mins(&m), 286);
+        assert_eq!(f.windows(), (1..=12).collect::<Vec<_>>());
+        assert!(fits(&f, &mins(&m)));
     }
 
     #[test]
@@ -444,10 +465,9 @@ mod tests {
             t = Node::split(Cut::Columns, 0.5, t, w(id));
         }
         let m: Vec<(u64, Size)> = (1..=SUBSETS as u64).map(|id| (id, (0.1 + 0.02 * id as f32, 0.2 + 0.03 * (id % 3) as f32))).collect();
-        let start = std::time::Instant::now();
-        let f = arranged(&t, &mins(&m), 16.0 / 9.0).expect("arranged");
-        let took = start.elapsed();
+        // Two nonempty, disjoint groups, in either order, give
+        // (3^8 - 2 * 2^8 + 1) / 2 possible splits.
+        let f = bounded_arrangement(&t, &mins(&m), 3_025);
         assert!(fits(&f, &mins(&m)), "{f}");
-        assert!(took < std::time::Duration::from_millis(20), "{took:?}");
     }
 }

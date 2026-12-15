@@ -175,12 +175,12 @@ impl Bar {
         let p = theme::palette();
         let geo = self.geometry(bar, g.scale_factor());
         // The track: recessed, a shade darker than the panel.
-        let bg = p.panel_background;
-        style::fill_rect(g, bar, style::shade(&p, bg, 1.1));
+        let (track, edge) = p.scroll_track();
+        style::fill_rect(g, bar, style::c(track));
         if self.vertical {
-            style::vline(g, bar.left(), bar.top(), bar.bottom(), style::shade(&p, bg, 1.35));
+            style::vline(g, bar.left(), bar.top(), bar.bottom(), style::c(edge));
         } else {
-            style::hline(g, bar.left(), bar.right(), bar.top(), style::shade(&p, bg, 1.35));
+            style::hline(g, bar.left(), bar.right(), bar.top(), style::c(edge));
         }
         let Some((back, forward)) = geo.arrows else { return };
         let down = |part| held == Some(part) && enabled;
@@ -360,17 +360,11 @@ fn corner_tile(g: &mut Painter, r: Bounds<Pixels>, p: &olo_theme::Palette) {
 }
 
 fn arrow_button(g: &mut Painter, r: Bounds<Pixels>, dir: Arrow, down: bool, enabled: bool, p: &olo_theme::Palette) {
-    let base = p.control_background;
-    let bg = p.panel_background;
-    let fill = if down { style::shade(p, base, 1.15) } else { style::tint(base, 0.9) };
+    let face = p.scroll_arrow(down);
     let inner = style::inset(g, r, 1.0);
-    style::fill_rect(g, inner, fill);
-    style::frame_rect(g, r, style::shade(p, bg, 1.55));
-    if down {
-        style::bevel(g, inner, style::shade(p, base, 1.3), style::shade(p, base, 1.05));
-    } else {
-        style::bevel(g, inner, style::c(p.shine), style::shade(p, base, 1.18));
-    }
+    style::fill_rect(g, inner, style::c(face.gradient.0));
+    style::frame_rect(g, r, style::c(face.border));
+    style::bevel(g, inner, style::c(face.bevel.0), style::c(face.bevel.1));
     // (With nothing to scroll: the ink of a greyed button's label. It
     // was the panel shaded, which in the dark looks came out near black
     // on the arrow's slate: 2.2:1 where a greyed label beside it had
@@ -396,19 +390,8 @@ fn arrow_button(g: &mut Painter, r: Bounds<Pixels>, dir: Arrow, down: bool, enab
 }
 
 fn knob(g: &mut Painter, k: Bounds<Pixels>, vertical: bool, pressed: bool, p: &olo_theme::Palette) {
-    let base = p.control_background;
-    let bg = p.panel_background;
-    let dark = p.mode == olo_theme::ThemeMode::Dark;
-    let (t0, t1) = if dark {
-        // In dark mode, lift the thumb clearly above the recessed track so it reads at a glance.
-        let lifted = olo_theme::mix(base, p.panel_text, if pressed { 0.08 } else { 0.14 });
-        let lower = olo_theme::mix(base, p.panel_text, if pressed { 0.04 } else { 0.08 });
-        (style::c(lifted), style::c(lower))
-    } else if pressed {
-        (style::shade(p, base, 1.12), style::shade(p, base, 1.05))
-    } else {
-        (style::tint(base, 0.85), style::shade(p, base, 1.04))
-    };
+    let face = p.scroll_thumb(pressed);
+    let (t0, t1) = (style::c(face.gradient.0), style::c(face.gradient.1));
     let inner = style::inset(g, k, 1.0);
     if vertical {
         // Shaded across the knob, as light falls on a vertical bar.
@@ -416,22 +399,22 @@ fn knob(g: &mut Painter, k: Bounds<Pixels>, vertical: bool, pressed: bool, p: &o
     } else {
         style::vgradient(g, inner, t0, t1);
     }
-    style::frame_rect(g, k, style::shade(p, bg, 1.55));
-    let shine = if dark { style::c(olo_theme::mix(base, [255, 255, 255, 255], 0.24)) } else { style::c(p.shine) };
-    style::bevel(g, inner, shine, style::shade(p, base, 1.18));
+    style::frame_rect(g, k, style::c(face.border));
+    style::bevel(g, inner, style::c(face.bevel.0), style::c(face.bevel.1));
     // Three grip lines in the middle.
     let len = f32::from(if vertical { k.size.height } else { k.size.width });
     if len > 20.0 {
+        let (shadow, shine) = p.scroll_grip();
         let c = k.center();
         let (cx, cy) = (style::snap_coord(g, c.x), style::snap_coord(g, c.y));
         for i in -1..=1 {
             let o = px(i as f32 * 3.0);
             if vertical {
-                style::hline_above(g, k.left() + px(4.0), k.right() - px(4.0), cy + o, style::shade(p, base, 1.3));
-                style::hline(g, k.left() + px(4.0), k.right() - px(4.0), cy + o, style::c(p.shine));
+                style::hline_above(g, k.left() + px(4.0), k.right() - px(4.0), cy + o, style::c(shadow));
+                style::hline(g, k.left() + px(4.0), k.right() - px(4.0), cy + o, style::c(shine));
             } else {
-                style::vline_left_of(g, cx + o, k.top() + px(4.0), k.bottom() - px(4.0), style::shade(p, base, 1.3));
-                style::vline(g, cx + o, k.top() + px(4.0), k.bottom() - px(4.0), style::c(p.shine));
+                style::vline_left_of(g, cx + o, k.top() + px(4.0), k.bottom() - px(4.0), style::c(shadow));
+                style::vline(g, cx + o, k.top() + px(4.0), k.bottom() - px(4.0), style::c(shine));
             }
         }
     }

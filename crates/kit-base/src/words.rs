@@ -227,9 +227,11 @@ struct Pattern {
     between: Vec<&'static str>,
     /// Its one part is a count's `{n}`.
     counted: bool,
-    /// How many letters its own words have: of two that fit, the one
-    /// that says more.
+    /// Which part must be a number for this pattern to match.
+    number: Option<usize>,
+    /// Prefer more letters, then more fixed text, including quotes.
     letters: usize,
+    fixed: usize,
 }
 
 impl Pattern {
@@ -254,8 +256,30 @@ impl Pattern {
             return None;
         }
         let letters = between.iter().map(|b| b.chars().filter(|c| c.is_alphabetic()).count()).sum();
-        // (Too few words of its own to be told from any other: "{}: {}".)
-        (letters >= 3).then_some(Pattern { key, between, counted, letters })
+        if letters < 3 {
+            return None;
+        }
+
+        // A word like “and” or “stopped” can join two halves of an unrelated
+        // sentence. Look for a phrase together or words at both ends.
+        let has_word = |s: &str| s.chars().any(char::is_alphabetic);
+        let phrase = between.iter().any(|s| s.split_whitespace().filter(|word| has_word(word)).nth(1).is_some());
+        let first = has_word(between[0]);
+        let last = has_word(rest);
+        let quoted = between.len() == 2 && first && between[0].ends_with('“') && rest.starts_with('”');
+        let number = if counted {
+            Some(0)
+        } else if phrase || (first && last) || quoted {
+            None
+        } else if first {
+            Some(0) // Deleting 3 of 12
+        } else if last {
+            Some(between.len() - 2) // tree, git, unzip and 2 more
+        } else {
+            return None;
+        };
+        let fixed = between.iter().map(|s| s.chars().count()).sum();
+        Some(Pattern { key, between, counted, number, letters, fixed })
     }
 
     /// `text`'s parts, if it's this sentence said with them: each part
@@ -270,18 +294,38 @@ impl Pattern {
             parts.push(&rest[..at]);
             rest = &rest[at + words.len()..];
         }
-        if rest.is_empty() || (self.counted && !rest.bytes().all(|b| b.is_ascii_digit())) {
+        if rest.is_empty() {
             return None;
         }
         parts.push(rest);
+        if let Some(i) = self.number {
+            let value = parts[i];
+            let valid = if self.counted { value.bytes().all(|b| b.is_ascii_digit()) } else { figure(value) };
+            if !valid {
+                return None;
+            }
+        }
         Some(parts)
     }
+}
+
+/// A displayed amount, as in “1.2 GB freed”. A short word like “are”
+/// in “2 are running” must not pass for a unit.
+fn figure(text: &str) -> bool {
+    let amount = text.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+    let units = &text[amount.len()..];
+    let digits = match units {
+        "" => amount,
+        "B" | "kB" | "KB" | "MB" | "GB" | "TB" | "KiB" | "MiB" | "GiB" | "TiB" | "ms" | "s" | "min" | "h" | "d" | "%" => amount.strip_suffix([' ', '\u{a0}', '\u{2009}', '\u{202f}']).unwrap_or(amount),
+        _ => return false,
+    };
+    digits.split(['.', ',', ' ', '\u{a0}', '\u{2009}', '\u{202f}']).all(|group| !group.is_empty() && group.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The sentence of `patterns` that `text` is, with its parts: of two
 /// that fit, the one with more words of its own.
 fn best<'p, 't>(patterns: &'p [Pattern], text: &'t str) -> Option<(&'p Pattern, Vec<&'t str>)> {
-    patterns.iter().filter_map(|p| p.parts(text).map(|parts| (p, parts))).max_by_key(|(p, _)| p.letters)
+    patterns.iter().filter_map(|p| p.parts(text).map(|parts| (p, parts))).max_by_key(|(p, _)| (p.letters, p.fixed, std::cmp::Reverse(p.key)))
 }
 
 /// `text` with `\n` made a new line (kept as it is where there's none:
@@ -560,21 +604,27 @@ pub fn menu_path(path: &[&'static str]) -> String {
 /// `text` (as the code writes it, in English) in the language chosen:
 /// itself in English, and where the language has no word for it.
 pub fn tr(text: &'static str) -> &'static str {
+    tr_keyed(text, text)
+}
+
+/// Look up `key` when the same English word needs two translations.
+/// Show `english` in English or if the catalog lacks this key.
+pub fn tr_keyed(key: &'static str, english: &'static str) -> &'static str {
     let translated = if TRANSLATING.load(Ordering::Acquire) {
         let now = NOW.read().unwrap_or_else(|e| e.into_inner());
-        now.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
+        now.as_ref().and_then(|c| c.words.get(key)).map(|e| e.text).filter(|t| !t.is_empty())
     } else {
         None
     };
-    let out = translated.unwrap_or(text);
+    let out = translated.unwrap_or(english);
     // (One load when nothing watches, as before it was `seen`'s.)
     if watched() {
-        seen(text);
+        seen(key);
         said(out);
         if translated.is_some() {
             remember_resolved(out);
         } else if auditing() && TRANSLATING.load(Ordering::Acquire) {
-            remember(&MISSING, text);
+            remember(&MISSING, out);
         }
     }
     out
@@ -805,6 +855,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn german_refusals_keep_the_agent_and_the_stop_command() {
+        crate::test_language::in_language("de", || {
+            assert_eq!(of_said("Its provider refused the sign-in."), "Der Anbieter hat die Anmeldung abgelehnt.");
+            assert_eq!(of_said("`sam` is running: stop it first (oa stop garden sam)"), "`sam` läuft noch. Stoppen Sie den Agenten zuerst (oa stop garden sam)");
+        });
+    }
+
+    #[test]
     fn audit_keeps_paths_and_translated_status_words() {
         const CASE: &str = "OLO_WORDS_TEST_PATH_STATUS";
         if std::env::var_os(CASE).is_none() {
@@ -826,7 +884,14 @@ mod tests {
         for path in [path, "~/Studio/Website"] {
             assert_eq!(audit(&format!("{path} · {cpu} · Stopped")), Some(Audit::English));
         }
-        assert_eq!(audit("0% CPU"), Some(Audit::English));
+        // A missed lookup still counts when the program has formatted the size or count.
+        let labels = ["0% CPU", "12.5% CPU", "1.2 GB freed", "1,024 bytes", "2 of 3,000 files", "1.25 GB of 2.50 TB free", "1.2\u{a0}MB left", "3\u{2009}000 bytes", "3 min ago"];
+        let missed: Vec<_> = labels.into_iter().filter(|s| audit(s) != Some(Audit::English)).collect();
+        assert!(missed.is_empty(), "missed English labels: {missed:?}");
+        for line in ["2 spare desktops are still running", "2 are running", "12 MB KB left"] {
+            assert!(!english().contains(&line), "{line:?} is now a catalog key. Choose another sentence.");
+            assert_eq!(audit(line), Some(Audit::Unchecked), "{line}");
+        }
     }
 
     /// What a catalog costs a program that starts in its language
@@ -891,6 +956,7 @@ mod tests {
         assert_eq!(c.retell("1 backups and the unfinished one").as_deref(), Some("1 Sicherung und die unfertige"));
         assert_eq!(c.retell("4 backups and the unfinished one").as_deref(), Some("4 Sicherungen und die unfertige"));
         assert_eq!(c.retell("some backups and the unfinished one"), None, "a count's part is a number");
+        assert_eq!(c.retell("1,000 backups and the unfinished one"), None, "plural rules need bare digits");
         assert_eq!(c.retell("Disk: full"), None, "too few words of its own");
         assert_eq!(c.retell("ab more"), None, "two parts side by side");
         assert_eq!(c.retell("Started  ago"), None, "a part is something");
@@ -993,10 +1059,45 @@ mod tests {
     /// sets the language: it's the program's.)
     #[test]
     fn words_in_a_language_and_back() {
+        assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archive");
         assert_eq!((tr("Cancel"), count(1, "{n} item", "{n} items"), count(3, "{n} item", "{n} items")), ("Cancel", "1 item".to_owned(), "3 items".to_owned()));
         assert!(set("de") && !set("de_DE"));
         assert_eq!(current().code, "de");
         assert_eq!(tr("Cancel"), "Abbrechen");
+        assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archiv");
+        assert_eq!(tr("Archive"), "Archivieren");
+        assert_eq!(tr_keyed("Missing mailbox key", "Archive"), "Archive");
+        // Keep a finding or button without a translation whole.
+        let findings = [
+            "2 spare desktops are still running",
+            "Update This Draft",
+            "Stop and remove keyd",
+            "keyd grabs the keyboards and mice",
+            "The backup DiskBackup made at 09:12 on the backup disk “Archive” stopped part way through (the disk was unplugged), and the one before it is from 6 days ago. Back up again now, with the disk plugged in, so what changed since is kept.",
+            "From the moment the computer starts until you log in, the start-up screen shows a logo and the name of the desktop.",
+        ];
+        for line in findings {
+            assert!(!english().contains(&line), "{line:?} is now a catalog key. Choose another sentence.");
+            assert_eq!(of_said(line), line);
+        }
+        // Calendar keeps the name of each undo step in English, including the event title.
+        for (verb, german) in [
+            ("Change", "Änderung an"),
+            ("Delete", "Löschen von"),
+            ("Move", "Verschieben von"),
+            ("Resize", "Daueränderung an"),
+            ("New Event", "Neuer Termin"),
+            ("Reply to", "Antwort auf"),
+        ] {
+            assert_eq!(of_said(&format!("{verb} “Lunch”")), format!("{german} „Lunch“"));
+        }
+        assert_eq!(of_said("sam is cut off from the daemon: offline"), "sam hat keine Verbindung zum Dienst (offline)");
+        assert_eq!(of_said("notes couldn’t be written: disk full"), "notes konnte nicht geschrieben werden: disk full");
+        assert_eq!(of_said("tree, git, unzip and 2 more"), "tree, git, unzip und 2 weitere");
+        assert_eq!(of_said("Opening the backup in Archive"), "Die Sicherung in Archive wird geöffnet");
+        assert_eq!(of_said("4 backups"), "4 Sicherungen");
+        assert_eq!(of_said("Cancel"), "Abbrechen");
+
         assert_eq!(tr("A word no catalog has"), "A word no catalog has");
         assert_eq!(crate::tr!("A word no catalog has, {} times", 3), "A word no catalog has, 3 times");
         assert!(set("") && current().code == "en");

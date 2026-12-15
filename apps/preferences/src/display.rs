@@ -59,6 +59,8 @@ pub(crate) fn colour_tab(st: &mut State) {
 /// A change waiting to be kept: the screen, how to undo it, when it's
 /// undone by itself, and the alert asking.
 struct Confirm {
+    preview: Arc<()>,
+    changes: usize,
     name: String,
     undo: Undo,
     until: Rc<Cell<Instant>>,
@@ -275,6 +277,24 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
             }
         });
     }
+    // Displays switched off: out of the arrangement, each with a way to
+    // its settings (Use as: to switch it on again).
+    for off in all.iter().filter(|o| o.off) {
+        let shown = st.selected.as_deref() == Some(&off.name);
+        let name = off.name.clone();
+        let pick = ui.on_click_view(move |v, cx| {
+            if let Some(st) = state_of(v) {
+                st.selected = Some(name.clone());
+                cx.notify();
+            }
+        });
+        ui.row(|ui| {
+            ui.note(olo_kit::tr!("{} is switched off.", shown_name(off, all)));
+            if !shown {
+                ui.button("Settings", pick);
+            }
+        });
+    }
 
     let Some(o) = outputs.iter().find(|o| st.selected.as_deref() == Some(&o.name)).cloned() else {
         return;
@@ -327,7 +347,7 @@ fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, serve
 /// picks one, a drag moves it (snapped against the others when let go).
 fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
     // Mirrors show another screen's picture: they aren't in the arrangement.
-    let placed: Vec<OutputInfo> = all.iter().filter(|o| o.mirror_of.is_none()).cloned().collect();
+    let placed: Vec<OutputInfo> = all.iter().filter(|o| o.mirror_of.is_none() && !o.off).cloned().collect();
     let names: Vec<String> = placed.iter().map(|o| shown_name(o, all)).collect();
     let selected = st.selected.clone();
     let drag = st.drag.clone();
@@ -435,7 +455,11 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
         }
     });
     // (The press on the map; the drag wherever the pointer goes.)
-    ui.add(canvas(paint).w_full().h(px(150.0)).flex_shrink_0().on_mouse_down(MouseButton::Left, down).on_drag_move(moved).on_window_mouse_up(up));
+    // Leave space for the sensor controls on a short screen. Keep the
+    // map still when the user selects a different display.
+    let sensors = all.iter().any(|o| o.auto_rotate.is_some() || o.auto_brightness.is_some());
+    let height = if sensors { 150.0 - m::CONTROL_HEIGHT - m::SPACING } else { 150.0 };
+    ui.add(canvas(paint).w_full().h(px(height)).flex_shrink_0().on_mouse_down(MouseButton::Left, down).on_drag_move(moved).on_window_mouse_up(up));
 }
 
 /// The chosen display's resolution, refresh rate, scale, rotation, use,
@@ -462,9 +486,15 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     let rotation_texts = vec![olo_kit::tr!("Standard").to_owned(), "90°".into(), "180°".into(), "270°".into()];
     // With other displays: extend the desktop, or show another display's
     // picture.
-    let sources: Vec<OutputInfo> = outputs.iter().filter(|x| x.name != o.name && x.mirror_of.is_none()).cloned().collect();
+    let sources: Vec<OutputInfo> = outputs.iter().filter(|x| x.name != o.name && x.mirror_of.is_none() && !x.off).cloned().collect();
     let mut uses: Vec<String> = vec![olo_kit::words::tr("Extended desktop").into()];
     uses.extend(sources.iter().map(|x| olo_kit::tr!("Mirror of {}", shown_name(x, outputs))));
+    // Last, switched off: out of the desktop, its windows on the others
+    // (offered only while another display is on to take them).
+    let others_on = outputs.iter().any(|x| x.name != o.name && !x.off);
+    if others_on {
+        uses.push(olo_kit::words::tr("Off").into());
+    }
     let uses = if outputs.len() > 1 { uses } else { Vec::new() };
     // (Every pop-up of the window one width, this box's and the panel's,
     // as wide as the widest of their choices, a mirror's too: two widths
@@ -473,7 +503,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // Line up Identify with the right edge of Use as. Leave room for the
     // main display note or checkbox beside the button.
     let mut field = field_width(names.iter().chain(&rate_texts).chain(&scale_texts).chain(&rotation_texts).chain(&uses)).max(panel_field);
-    if !uses.is_empty() && o.mirror_of.is_none() {
+    if !uses.is_empty() && o.mirror_of.is_none() && !o.off {
         let note = style::text_width(olo_kit::tr!("Main display: the desktop is here."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
         let left = olo_kit::widgets::check_box_width("Make this the main display").max(m::TEXT_INSET + f32::from(note).ceil());
         let row = left + m::SPACING + olo_kit::widgets::button_width("Identify", false);
@@ -487,8 +517,8 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
             if chosen == current {
                 return;
             }
-            ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone()), &server);
-            server.configure_output(&name, OutputConfig { mode: Some(chosen), ..Default::default() });
+            let preview = ask_to_keep(v, cx, &name, &shown, Undo::Mode(current.clone()), &server);
+            server.preview_output(&name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
         }
     };
     let change = std::rc::Rc::new(change);
@@ -525,7 +555,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
 
     // A mirror shows its source as it is: no scale or rotation of its own.
     let si = SCALES.iter().position(|&s| (s - o.scale).abs() < 0.01).unwrap_or(4);
-    if o.mirror_of.is_none() {
+    if o.mirror_of.is_none() && !o.off {
         let (name, to) = (o.name.clone(), server.clone());
         menu(ui, format!("scale-{}", o.name), scale_texts, si, "Scale:", label_w, Some(field), move |i| {
             to.configure_output(&name, OutputConfig { scale: Some(SCALES[i]), ..Default::default() });
@@ -535,6 +565,16 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
         menu(ui, format!("rotation-{}", o.name), rotation_texts, ri, "Rotation:", label_w, Some(field), move |i| {
             to.configure_output(&name, OutputConfig { rotation: Some(olo_protocol::ROTATIONS[i]), ..Default::default() });
         });
+        // A computer that folds into a tablet (an accelerometer and a
+        // tablet switch): its picture turned as it's held, in tablet mode.
+        if let Some(turns) = o.auto_rotate {
+            let (name, to) = (o.name.clone(), server.clone());
+            let check = CheckBox::new("Rotate automatically in tablet mode", turns)
+                .wrap()
+                .id(format!("auto-rotate-{}", o.name))
+                .on_toggle(move |on, _| to.configure_output(&name, OutputConfig { auto_rotate: Some(*on), ..Default::default() }));
+            ui.add(div().pl(px(label_w)).child(check));
+        }
     }
     // A touch screen on it (Ben, 2026-11-06): its touches taken, or not
     // (on by default; a pen goes on working).
@@ -545,28 +585,33 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     }
     // Extend the desktop, or show another display's picture.
     if !uses.is_empty() {
-        let now = o.mirror_of.as_ref().and_then(|m| sources.iter().position(|x| &x.name == m)).map_or(0, |i| i + 1);
+        let now = if o.off { uses.len() - 1 } else { o.mirror_of.as_ref().and_then(|m| sources.iter().position(|x| &x.name == m)).map_or(0, |i| i + 1) };
+        let off_at = others_on.then_some(uses.len() - 1);
         // A display others mirror can't mirror in turn.
         let mirrored = outputs.iter().any(|x| x.mirror_of.as_ref() == Some(&o.name));
         let (name, server) = (o.name.clone(), server.clone());
         ui.enabled_if(!mirrored, |ui| {
             menu(ui, format!("use-{}", o.name), uses, now, olo_kit::en!("Use as:"), label_w, Some(field), move |i| {
+                if Some(i) == off_at {
+                    server.configure_output(&name, OutputConfig { enabled: Some(false), mirror: Some(String::new()), ..Default::default() });
+                    return;
+                }
                 let mirror = match i.checked_sub(1).and_then(|i| sources.get(i)) {
                     None => String::new(),
                     Some(x) if x.key.is_empty() => x.name.clone(),
                     Some(x) => x.key.clone(),
                 };
-                server.configure_output(&name, OutputConfig { mirror: Some(mirror), ..Default::default() });
+                server.configure_output(&name, OutputConfig { mirror: Some(mirror), enabled: Some(true), ..Default::default() });
             });
         });
     }
-    if o.mirror_of.is_none() {
+    if o.mirror_of.is_none() && !o.off {
         let (cw, ch) = if o.rotation % 180 == 90 { (current.height, current.width) } else { (current.width, current.height) };
         let (lw, lh) = (cw as f64 / SCALES[si], ch as f64 / SCALES[si]);
         // Under the fields' text.
         ui.add(div().pl(px(label_w + m::TEXT_INSET)).child(StringView::new(olo_kit::tr!("Looks like {} × {}", format!("{:.0}", lw), format!("{:.0}", lh))).dim(true)));
     }
-    if outputs.len() > 1 && o.mirror_of.is_none() {
+    if outputs.len() > 1 && o.mirror_of.is_none() && !o.off {
         let key = if o.key.is_empty() { o.name.clone() } else { o.key.clone() };
         let make_main = ui.edit(move |s, on: bool| {
             if on {
@@ -596,21 +641,31 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // Each display whose brightness app_server can set (the built-in
     // one's backlight, monitors controlled over USB).
     let builtin = power.and_then(|p| p.brightness).filter(|_| display_name(o) == "Built-in Display" || outputs.len() == 1);
-    if let Some(level) = o.brightness.or(builtin) {
+    if let Some(level) = o.brightness.or(builtin).filter(|_| !o.off) {
         if st.brightness.as_ref().is_some_and(|(_, _, at)| at.elapsed() > crate::form::HELD) {
             st.brightness = None;
         }
         let v = st.brightness.as_ref().filter(|(n, ..)| *n == o.name).map_or(level, |(_, l, _)| *l);
-        let (name, server) = (o.name.clone(), server.clone());
+        let (name, slid) = (o.name.clone(), server.clone());
         let on = ui.on_view(move |view, v: &f32, cx| {
             if let Some(st) = state_of(view) {
                 st.brightness = Some((name.clone(), *v, Instant::now()));
             }
-            server.set_output_brightness(&name, *v);
+            slid.set_output_brightness(&name, *v);
             crate::form::again_once_let_go(cx);
             cx.notify();
         });
         ui.add(Slider::new(format!("brightness-{}", o.name), v, 0.0..=1.0).step(1.0 / 64.0).label("Brightness").value_text(format!("{:.0}%", v * 100.0)).on_change(on));
+        // A light sensor: the brightness follows the room's light, and the
+        // slider and keys move it above or below what the light gives.
+        if let Some(follows) = o.auto_brightness {
+            let (name, to) = (o.name.clone(), server.clone());
+            let check = CheckBox::new("Adjust brightness automatically", follows)
+                .wrap()
+                .id(format!("auto-brightness-{}", o.name))
+                .on_toggle(move |on, _| to.configure_output(&name, OutputConfig { auto_brightness: Some(*on), ..Default::default() }));
+            ui.add(div().pl(px(label_w)).child(check));
+        }
     }
     field
 }
@@ -782,10 +837,13 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
         if let Some(hdr) = o.hdr {
             let (name, shown, to) = (o.name.clone(), shown.to_owned(), server.clone());
             let on = ui.on_view(move |v, on: &bool, cx| {
+                let config = OutputConfig { hdr: Some(*on), ..Default::default() };
                 if *on {
-                    ask_to_keep(v, cx, &name, &shown, Undo::Hdr, &to);
+                    let preview = ask_to_keep(v, cx, &name, &shown, Undo::Hdr, &to);
+                    to.preview_output(&name, config, preview);
+                } else {
+                    to.configure_output(&name, config);
                 }
-                to.configure_output(&name, OutputConfig { hdr: Some(*on), ..Default::default() });
                 cx.notify();
             });
             ui.add(div().pl(px(label_w)).child(CheckBox::new("High dynamic range (HDR)", hdr).id(format!("hdr-{}", o.name)).on_toggle(on)));
@@ -848,15 +906,16 @@ fn rearrange(outputs: &[OutputInfo], name: &str, delta: (f32, f32), k: f32, serv
 /// while it asks (another resolution), it asks on with the time renewed,
 /// undone to what worked before the first change; another change (another
 /// display, HDR) keeps the first and asks about the new one.
-fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &str, undo: Undo, server: &Server) {
-    let Some(st) = state_of(v) else { return };
+fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &str, undo: Undo, server: &Server) -> Arc<()> {
+    let Some(st) = state_of(v) else { return Arc::new(()) };
     let until = Instant::now() + Duration::from_secs(KEEP_SECS);
-    if let Some(c) = &st.confirm
+    if let Some(c) = &mut st.confirm
         && c.name == name
         && matches!((&c.undo, &undo), (Undo::Mode(_), Undo::Mode(_)) | (Undo::Hdr, Undo::Hdr))
     {
         c.until.set(until);
-        return;
+        c.changes += 1;
+        return c.preview.clone();
     }
     if let Some(alert) = st.confirm.take().and_then(|c| c.alert) {
         alert.close(cx);
@@ -891,8 +950,26 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, name: &str, shown: &st
         }
     };
     let alert = open_timed_alert(cx, "Display", "display", &question, &["Revert", "Keep"], Timeout { at: until.clone(), choice: 0, says }, answered);
+    let preview = Arc::new(());
     if let Some(st) = state_of(v) {
-        st.confirm = Some(Confirm { name: name.to_owned(), undo, until, alert });
+        st.confirm = Some(Confirm { preview: preview.clone(), changes: 1, name: name.to_owned(), undo, until, alert });
+    }
+    preview
+}
+
+/// Several changes can share a countdown. Leave it running if any
+/// change could still need reverting, including one awaiting a reply.
+pub fn refused(v: &mut PanelView, cx: &mut Cx<PanelView>, preview: &Arc<()>) {
+    if let Some(st) = state_of(v)
+        && let Some(c) = &mut st.confirm
+        && Arc::ptr_eq(&c.preview, preview)
+    {
+        c.changes -= 1;
+        if c.changes == 0
+            && let Some(alert) = st.confirm.take().and_then(|c| c.alert)
+        {
+            alert.close(cx);
+        }
     }
 }
 

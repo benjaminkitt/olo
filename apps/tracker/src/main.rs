@@ -51,11 +51,11 @@ use olo_sync::Mutex;
 // app's file manager), Find's engine `olo-find`'s; Tracker holds them
 // (`holder.rs`).
 use olo_find as find;
-use olo_folder_view::{columns, folder, fs, goto, items, watch};
 pub use olo_folder_view::{
     Entry, FolderAsk, JobKind, PendingRemoteSave, SavedFolder, ViewMode, WinInfo, confirm_empty_trash, copy_clip, dropped_into, hidden, info_of, now_on_disk, open_with, publish, say_leftovers,
     say_leftovers_alone, shared,
 };
+use olo_folder_view::{columns, folder, fs, goto, items, launchers, watch};
 
 use crate::{
     desktop::{Desktop, DesktopMsg},
@@ -79,6 +79,8 @@ pub enum ToHub {
     Settings(olo_protocol::TrackerSettings),
     /// Deskbar moved (Preferences ▸ Deskbar ▸ Place): redraw any open desktop window.
     Deskbar(olo_protocol::deskbar::Spot),
+    /// A panel changed the space available for desktop icons.
+    FreeAreas,
     /// A picture is ready: a thumbnail, an AppImage's icon.
     Thumb,
     /// DiskBackup's service said which of a folder's files are backed up
@@ -96,6 +98,16 @@ pub enum ToHub {
     RemoteRenamed {
         win: Option<u64>,
         old: PathBuf,
+        result: Result<PathBuf, String>,
+    },
+    /// A `.desktop` file renamed on a worker (a launcher, its name): what
+    /// it was shown as, what was typed (`None` where typing again can't
+    /// help) and how it went.
+    Renamed {
+        win: Option<u64>,
+        old: PathBuf,
+        current: String,
+        again: Option<String>,
         result: Result<PathBuf, String>,
     },
     /// A step done there and then (a new folder, a paste, icons placed).
@@ -118,6 +130,7 @@ pub enum ToHub {
     },
     /// A window to another display has its copy there: it goes here.
     Gone(u64),
+    ShowTrash(PathBuf, bool),
     /// What a folder window (or what it shares with the app) asks.
     Asked(FolderAsk),
 }
@@ -131,6 +144,23 @@ pub fn to_hub(message: impl Into<ToHub>) {
 impl From<FolderAsk> for ToHub {
     fn from(ask: FolderAsk) -> ToHub {
         ToHub::Asked(ask)
+    }
+}
+
+/// This Tracker shows the desktop (`Hub::open_desktop`): it doesn't quit
+/// when asked to.
+static SHOWS_DESKTOP: AtomicBool = AtomicBool::new(false);
+
+/// Tracker's one way out, whenever Quit is asked (a folder window's Quit,
+/// Deskbar's Quit, an agent's `QuitApp`). The desktop's Tracker stays:
+/// ending it would take the desktop away until the session started it
+/// again; Close All still closes its folder windows as any window's close
+/// box does.
+fn quit() {
+    if SHOWS_DESKTOP.load(Ordering::Acquire) {
+        tracing::info!("tracker: asked to quit; the desktop keeps running");
+    } else {
+        olo_kit::close_all_and_quit();
     }
 }
 
@@ -245,6 +275,11 @@ struct Saved {
     find: usize,
     #[serde(default)]
     desktop_selected: Vec<PathBuf>,
+    /// A Tracker that shows the desktop keeps that role across an
+    /// upgrade, even when `--desktop` reached it as a forwarded launch
+    /// (its original arguments may say only `--file-manager`).
+    #[serde(default)]
+    desktop: bool,
 }
 
 /// What one window keeps for an upgrade (`View::save_state`).
@@ -294,9 +329,13 @@ impl Hub {
         if self.desktop().is_some() {
             return;
         }
+        // The file manager can receive its first desktop by forwarding.
+        static WATCH: std::sync::Once = std::sync::Once::new();
+        WATCH.call_once(|| olo_kit::theme::on_free_areas_changed(|| to_hub(ToHub::FreeAreas)));
         olo_kit::stay_resident();
+        SHOWS_DESKTOP.store(true, Ordering::Release);
         let id = self.take_id();
-        let window = olo_kit::open_window(desktop::options(), move |_| Desktop::new(id, selected));
+        let window = olo_kit::open_window(desktop::options(), move |cx| Desktop::new(id, selected, cx));
         self.windows.push(Shown { id, win: Win::Desktop(window), path: None });
         self.sync_watches();
     }
@@ -316,6 +355,10 @@ impl Hub {
             std::thread::spawn(move || places::visited(&visited));
             p
         };
+        self.open_resolved_folder(path)
+    }
+
+    fn open_resolved_folder(&mut self, path: PathBuf) -> u64 {
         if let Some(id) = self.folder_window(&path) {
             if let Some(s) = self.shown(id) {
                 s.raise();
@@ -432,10 +475,9 @@ impl Hub {
     }
 
     fn open_info(&mut self, e: Entry) {
-        let h = panels::info_height(panels::info_rows(&e)).ceil();
         let title = format!("{} info", e.name);
         let id = self.take_id();
-        let window = olo_kit::open_window(WindowOptions::new(title, 360.0, h).min_size(300.0, h).floating(), move |cx| InfoWin::new(id, e, cx));
+        let window = olo_kit::open_window(WindowOptions::new(title, 360.0, 80.0).min_size(300.0, 80.0).fits_content().floating(), move |cx| InfoWin::new(id, e, cx));
         self.windows.push(Shown { id, win: Win::Info(window), path: None });
     }
 
@@ -464,6 +506,15 @@ impl Hub {
                 Win::Desktop(d) => d.messenger().send(DesktopMsg::Reload),
                 _ => false,
             };
+        }
+    }
+
+    /// Lay out the icons again when Deskbar or another panel moves.
+    fn desktop_refresh(&self) {
+        for s in &self.windows {
+            if let Win::Desktop(d) = &s.win {
+                d.messenger().send(DesktopMsg::Refresh);
+            }
         }
     }
 
@@ -505,6 +556,10 @@ impl Hub {
     }
 
     fn handle_args(&mut self, args: &[String]) {
+        // Never open operands from a Trash request on the ordinary launch socket.
+        if requests_trash(args) {
+            return;
+        }
         let mut opened = false;
         let mut left = args.iter();
         while let Some(a) = left.next() {
@@ -547,11 +602,24 @@ impl Hub {
         }
     }
 
-    /// Rename `p` to `name`; reports failures and returns the new path.
+    /// A worker reads a .desktop file again to decide whether Edit Name
+    /// changes the application name or renames the file.
     fn rename(&mut self, win: Option<u64>, p: &Path, name: &str) -> Option<PathBuf> {
         let current = fs::leaf_name(p);
         let name = name.trim();
-        if name.is_empty() || name == current {
+        if name.is_empty() {
+            return None;
+        }
+        if launchers::may_be(p) {
+            let (old, typed) = (p.to_owned(), name.to_owned());
+            std::thread::spawn(move || {
+                let Some((current, result, again)) = launchers::rename(&old, &typed) else { return };
+                let again = again.then_some(typed);
+                to_hub(ToHub::Renamed { win, old, current, again, result: result.map_err(|e| e.to_string()) });
+            });
+            return None;
+        }
+        if name == current {
             return None;
         }
         if fs::is_remote(p) {
@@ -563,13 +631,22 @@ impl Hub {
             });
             return None;
         }
-        let r = fs::rename(p, name);
-        if let Ok(new) = &r {
+        let r = fs::rename(p, name).map_err(|e| e.to_string());
+        self.renamed(win, p, &current, Some(name), r)
+    }
+
+    /// What renaming `old` (shown as `current`) came to: the new path, or
+    /// the failure said, then the name field open again with `again`, what
+    /// was typed, where it is given.
+    fn renamed(&mut self, win: Option<u64>, old: &Path, current: &str, again: Option<&str>, r: Result<PathBuf, String>) -> Option<PathBuf> {
+        if let Ok(new) = &r
+            && new != old
+        {
             if let Some(d) = self.desktop() {
                 // A desktop icon keeps its place under its new name.
-                d.messenger().send(DesktopMsg::Renamed(vec![(p.to_owned(), new.clone())]));
+                d.messenger().send(DesktopMsg::Renamed(vec![(old.to_owned(), new.clone())]));
             }
-            self.done("Rename", undo::Change::Moved(vec![(p.to_owned(), new.clone())]));
+            self.done("Rename", undo::Change::Moved(vec![(old.to_owned(), new.clone())]));
         }
         self.reload_all();
         match r {
@@ -581,10 +658,10 @@ impl Hub {
                 // alert, not under it: the alert takes the keyboard, which
                 // ends an edit by taking its name, and the same failure
                 // was said twice.)
-                let again = win.and_then(|w| self.folder(w)).map(|f| f.messenger());
-                let (path, typed) = (p.to_owned(), name.to_owned());
+                let folder = win.and_then(|w| self.folder(w)).map(|f| f.messenger());
+                let again = again.map(|typed| (old.to_owned(), typed.to_owned()));
                 let _ = open_app_alert("Tracker", "warning", &olo_kit::tr!("Couldn’t rename “{}”: {}", current, e), &["OK"], move |_| {
-                    if let Some(folder) = &again {
+                    if let (Some(folder), Some((path, typed))) = (&folder, &again) {
                         folder.send(FolderMsg::EditNameAgain(path.clone(), typed.clone()));
                     }
                 });
@@ -667,7 +744,7 @@ impl Hub {
         let same_host_move =
             kind == ops::Kind::Move && dest.as_deref().and_then(fs::rex_path).is_some_and(|dr| sources.iter().all(|s| fs::rex_path(s).is_some_and(|sr| sr.host.eq_ignore_ascii_case(&dr.host))));
         let record = (kind != ops::Kind::EmptyTrash && kind != ops::Kind::Delete && (!any_remote || same_host_move)).then(|| (undo::name_of(kind).to_owned(), undo::Purpose::Do));
-        self.run_job(kind, sources, dest, Vec::new(), origin, record);
+        self.run_job(kind, sources, dest, ops::Targets::Paths(Vec::new()), origin, record);
     }
 
     /// Edit ▸ Undo (or Redo): the step's inverse run as a job, what it
@@ -678,7 +755,7 @@ impl Hub {
         let purpose = if redo { undo::Purpose::Redo } else { undo::Purpose::Undo };
         match step.change.inverse() {
             Some((kind, sources, targets)) => {
-                self.undoing.insert(self.next_job, step.change.clone());
+                self.undoing.insert(self.next_job, step.change);
                 self.run_job(kind, sources, None, targets, origin, Some((step.name, purpose)));
             }
             // Desktop icons: back where they were, at once.
@@ -716,7 +793,7 @@ impl Hub {
         self.refresh();
     }
 
-    fn run_job(&mut self, kind: ops::Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, targets: Vec<PathBuf>, origin: Option<u64>, record: Option<(String, undo::Purpose)>) {
+    fn run_job(&mut self, kind: ops::Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, targets: ops::Targets, origin: Option<u64>, record: Option<(String, undo::Purpose)>) {
         self.run_job_with(kind, sources, dest, targets, origin, record, None);
     }
 
@@ -796,7 +873,7 @@ impl Hub {
         kind: ops::Kind,
         sources: Vec<PathBuf>,
         dest: Option<PathBuf>,
-        targets: Vec<PathBuf>,
+        targets: ops::Targets,
         origin: Option<u64>,
         record: Option<(String, undo::Purpose)>,
         password: Option<String>,
@@ -830,7 +907,7 @@ impl Hub {
             // (What an Undo or a Redo didn't take back and still could —
             // refused, stopped, part of it failed — stays the next to try:
             // dropped, the same ⌘Z took back an older step instead.)
-            if let Some(left) = undoing.map(|step| step.left_after(&outcome.moved)).filter(|left| !left.is_empty()) {
+            if let Some(left) = undoing.map(|step| step.left_after(&outcome)).filter(|left| !left.is_empty()) {
                 self.history.put_back(purpose, name.clone(), left);
             }
             if let Some(change) = undo::Change::of(job.kind, &outcome) {
@@ -901,6 +978,10 @@ impl Hub {
             archives::AskPassword::open(archives::Again { kind: job.kind, sources: job.sources.clone(), dest: job.dest.clone(), origin }, wrong);
         }
         if let Some(e) = outcome.error {
+            if outcome.stale_trash {
+                error(e);
+                return;
+            }
             let what = job.title.chars().next().map(|c| c.to_lowercase().chain(job.title.chars().skip(1)).collect::<String>());
             error(olo_kit::tr!("An error occurred while {}: {}", what.unwrap_or_default(), e));
         }
@@ -909,6 +990,24 @@ impl Hub {
     // ---- messages ---------------------------------------------------------
 
     fn message(&mut self, message: Box<dyn std::any::Any + Send>) {
+        use olo_kit::tracker::{TrashLaunch, TrashRequest};
+
+        let message = match message.downcast::<TrashLaunch>() {
+            Ok(launch) => {
+                match launch.take() {
+                    Some(TrashRequest::Move(paths)) => self.start_job(ops::Kind::RequestedTrash, paths, None, None),
+                    Some(TrashRequest::Empty) => {
+                        std::thread::spawn(|| {
+                            let path = fs::trash_files();
+                            to_hub(ToHub::ShowTrash(path.canonicalize().unwrap_or(path), !fs::trash_is_empty()));
+                        });
+                    }
+                    None => {}
+                }
+                return;
+            }
+            Err(m) => m,
+        };
         let message = match message.downcast::<Launch>() {
             Ok(launch) => return self.handle_args(&launch.args),
             Err(m) => m,
@@ -951,13 +1050,10 @@ impl Hub {
             }
             ToHub::Deskbar(spot) => {
                 if desktop::set_deskbar_spot(spot) {
-                    for s in &self.windows {
-                        if let Win::Desktop(d) = &s.win {
-                            d.messenger().send(DesktopMsg::Refresh);
-                        }
-                    }
+                    self.desktop_refresh();
                 }
             }
+            ToHub::FreeAreas => self.desktop_refresh(),
             ToHub::Thumb | ToHub::Asked(FolderAsk::Refresh) => self.refresh(),
             ToHub::JobSlow(id) => {
                 if self.jobs.iter().any(|(j, _)| j.id == id) && self.status.as_ref().is_none_or(|w| !w.is_open()) {
@@ -1037,6 +1133,13 @@ impl Hub {
                     f.messenger().send(FolderMsg::Select(vec![new]));
                 }
             }
+            ToHub::Renamed { win, old, current, again, result } => {
+                if let Some(new) = self.renamed(win, &old, &current, again.as_deref(), result)
+                    && let Some(f) = win.and_then(|w| self.folder(w))
+                {
+                    f.messenger().send(FolderMsg::Select(vec![new]));
+                }
+            }
             ToHub::Asked(FolderAsk::Job { kind, sources, dest, origin }) => self.start_job(kind.into(), sources, dest, origin),
             ToHub::Asked(FolderAsk::Incoming { .. }) => {}
             ToHub::Asked(FolderAsk::RemoteSave { dir, save, origin }) => self.start_remote_save(dir, save, origin),
@@ -1049,7 +1152,7 @@ impl Hub {
                 if keep && let Some(pw) = &password {
                     self.keep_password.insert(self.next_job, pw.clone());
                 }
-                self.run_job_with(kind, sources, dest, targets, origin, record, password);
+                self.run_job_with(kind, sources, dest, targets.into(), origin, record, password);
             }
             ToHub::Asked(FolderAsk::Said(message)) => error(message),
             ToHub::Done(name, change) => self.done(&name, change),
@@ -1060,6 +1163,17 @@ impl Hub {
                 self.reload_all();
             }
             ToHub::Asked(FolderAsk::ReloadAll) => self.reload_all(),
+            ToHub::Asked(FolderAsk::Reread(paths)) => {
+                if let Some(watcher) = &self.watcher {
+                    watcher.reread(paths);
+                } else {
+                    std::thread::spawn(move || {
+                        let read = fs::worker_reader();
+                        let changes = paths.into_iter().filter_map(|path| Some(watch::Change::Item { dir: path.parent()?.to_owned(), entry: read(&path), path })).collect();
+                        to_hub(ToHub::Changed(changes));
+                    });
+                }
+            }
             ToHub::Asked(FolderAsk::QuickLook(source)) => self.toggle_quick_look(source),
             ToHub::Asked(FolderAsk::Look(source, entry)) => self.show_quick_look(source, entry),
             ToHub::LookStep(d) => {
@@ -1091,7 +1205,13 @@ impl Hub {
                     _ => false,
                 };
             }
-            ToHub::Asked(FolderAsk::Quit) => olo_kit::quit(),
+            ToHub::ShowTrash(path, ask) => {
+                let id = self.open_resolved_folder(path);
+                if ask && let Some(f) = self.folder(id) {
+                    f.messenger().send(FolderMsg::AskEmptyTrash);
+                }
+            }
+            ToHub::Asked(FolderAsk::Quit) => quit(),
         }
     }
 
@@ -1127,7 +1247,7 @@ impl Hub {
 /// as it was; the desktop and the rest stay.
 fn move_window(surface: u32) -> Result<olo_kit::WindowMove, String> {
     let (id, info) = shared().infos.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, i)| i.surface == Some(surface)).map(|(id, i)| (*id, i.clone())).ok_or("it has no such window")?;
-    let mut saved = Saved { hidden: hidden(), folders: Vec::new(), find: 0, desktop_selected: Vec::new() };
+    let mut saved = Saved { hidden: hidden(), folders: Vec::new(), find: 0, desktop_selected: Vec::new(), desktop: false };
     match (info.folder, info.find) {
         (Some(f), _) => saved.folders.push(f),
         (None, true) => saved.find = 1,
@@ -1146,11 +1266,33 @@ fn move_window(surface: u32) -> Result<olo_kit::WindowMove, String> {
 /// Passed to a Tracker running already, it changes nothing.
 pub const FILE_MANAGER_ARG: &str = "--file-manager";
 
+// These invocations can finish before the kit starts the window loop.
+fn command_language() {
+    let settings = olo_kit_base::settings::current();
+    olo_kit::words::start(settings.as_ref().map_or("en", |s| s.language.as_str()));
+}
+
+fn requests_trash(args: &[String]) -> bool {
+    args.iter().any(|a| matches!(a.split_once('=').map_or(a.as_str(), |(name, _)| name), "--trash" | "--empty-trash"))
+}
+
 fn main() {
     olo_crash::install();
     // A session or install from before the rename (Tabula) carries on.
     olo_xdg::legacy::adopt();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(args) = std::env::args_os().skip(1).map(|arg| arg.into_string()).collect::<Result<Vec<_>, _>>() else {
+        command_language();
+        eprintln!("{}", olo_kit::words::tr("Tracker needs file names in UTF-8."));
+        std::process::exit(2);
+    };
+    if requests_trash(&args) {
+        command_language();
+        if let Err(e) = olo_kit::tracker::send_trash(&args) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if instance::forward(APP_ID, &args) {
         // The session's desktop, handed to a Tracker D-Bus started first
         // (as the file manager, `FILE_MANAGER_ARG`), which shows it now.
@@ -1173,6 +1315,8 @@ fn main() {
     olo_folder_view::set_holder(holder::Tracker);
     olo_folder_view::remote::set(olo_kit_base::tracker::RemoteScheme::Rex, holder::Rex);
     olo_kit::run(APP_ID, move |app| {
+        olo_kit::tracker::listen_trash(olo_kit::proxy());
+        olo_kit::menu::on_quit_shortcut(quit);
         instance::listen(APP_ID, olo_kit::proxy());
         // (What an emptying that never finished left hidden in the Trash —
         // Tracker killed, the power gone — is put back as this one starts:
@@ -1193,8 +1337,7 @@ fn main() {
             to_hub(ToHub::Deskbar(s.deskbar.spot()));
             to_hub(ToHub::Settings(s.tracker))
         });
-        let desktop = args.iter().any(|a| a == "--desktop");
-        let file_manager = desktop || args.iter().any(|a| a == FILE_MANAGER_ARG);
+        let desktop_arg = args.iter().any(|a| a == "--desktop");
         // Folders opened at startup can't wait for the watcher's first
         // read: how they show, whether Navigator shows, how wide their columns
         // are, and where Deskbar sits.
@@ -1267,7 +1410,7 @@ fn main() {
         // What each window keeps, as one state: its folder windows as they
         // are, how many Find windows, what's selected on the desktop.
         olo_kit::on_upgrade(|windows| {
-            let mut saved = Saved { hidden: hidden(), folders: Vec::new(), find: 0, desktop_selected: Vec::new() };
+            let mut saved = Saved { hidden: hidden(), folders: Vec::new(), find: 0, desktop_selected: Vec::new(), desktop: SHOWS_DESKTOP.load(Ordering::Acquire) };
             for w in windows.iter().filter_map(|s| serde_json::from_str::<SavedWindow>(s).ok()) {
                 match w {
                     SavedWindow::Folder(f) => saved.folders.push(f),
@@ -1281,9 +1424,23 @@ fn main() {
         // A file operation under way: the new version waits for it.
         olo_kit::upgrade_waits_while(|| !JOBS.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
         let restored = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Saved>(&s).ok());
+        // (A desktop role acquired by a forwarded `--desktop` is kept
+        // across the upgrade, though the re-executed arguments only say
+        // how this Tracker was started.)
+        let desktop = desktop_arg || restored.as_ref().is_some_and(|s| s.desktop);
+        let file_manager = desktop || args.iter().any(|a| a == FILE_MANAGER_ARG);
         if desktop {
             hub.open_desktop(restored.as_ref().map(|s| s.desktop_selected.clone()).unwrap_or_default());
         }
+        // The desktop doesn't quit: Deskbar offers no Quit for it, and an
+        // agent's `QuitApp` leaves it running, logged. Ending it would take
+        // the desktop away for the session to start again; closing its
+        // folder windows instead is Close All, which an agent can ask for
+        // by name. Asked of a Tracker showing no desktop (D-Bus's file
+        // manager), its folder windows close and it quits, as any app's.
+        // (Set here, decided when asked: a file manager is given the
+        // desktop later, by `--desktop`.)
+        olo_kit::on_quit_requested(app, |_| quit());
         if file_manager {
             // (Started by D-Bus for the name alone: it stays to answer.)
             olo_kit::stay_resident();

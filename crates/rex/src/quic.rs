@@ -567,36 +567,6 @@ pub fn make_test_quic_cert() -> (Vec<u8>, Vec<u8>, String) {
     (cert_der, pkcs8, print)
 }
 
-/// Create an exclusively owned temporary directory under `/var/tmp` via
-/// `mkdtemp(3)` so concurrent runs / PID namespaces can never collide or
-/// delete each other's fixtures, cleaned up automatically on drop.
-#[doc(hidden)]
-pub struct TestTempDir(std::path::PathBuf);
-
-impl TestTempDir {
-    pub fn new(prefix: &str) -> Self {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStringExt as _;
-        let template = format!("/var/tmp/{prefix}-XXXXXX");
-        let mut bytes = CString::new(template).expect("NUL in temp prefix").into_bytes_with_nul();
-        // SAFETY: `bytes` is a NUL-terminated mutable buffer ending in 6 `X`s.
-        let ptr = unsafe { libc::mkdtemp(bytes.as_mut_ptr().cast()) };
-        assert!(!ptr.is_null(), "mkdtemp({prefix}) failed: {}", io::Error::last_os_error());
-        bytes.pop(); // strip trailing NUL
-        Self(std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-    }
-
-    pub fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TestTempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,7 +590,7 @@ mod tests {
     fn find_test_helper_never_executes_ancestor_binary() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let root = TestTempDir::new("olo-f4");
+        let root = crate::test_dir::new("f4-");
         let marker = root.path().join("decoy-ran");
         let decoy = root.path().join("olo-rex-link");
         std::fs::write(&decoy, format!("#!/bin/sh\necho ran > {}\nexit 0\n", marker.display())).unwrap();
@@ -644,7 +614,7 @@ mod tests {
 
         let Some(bin) = find_test_helper(&std::env::current_exe().unwrap()) else { return };
 
-        let scratch = TestTempDir::new("olo-qp");
+        let scratch = crate::test_dir::new("qp-");
         for sub in ["home", "run", "state", "desktop"] {
             std::fs::create_dir_all(scratch.path().join(sub)).unwrap();
         }

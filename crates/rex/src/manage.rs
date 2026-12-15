@@ -1574,8 +1574,8 @@ mod tests {
         let server = Server { tuning: Some(crate::tune::Tuning::read(comes)), ..Server::default() };
         let batch = Action::Tune(vec![crate::tune::Tune::Files, crate::tune::Tune::Sessions]).command(&server).unwrap();
 
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-batch-fail-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::script_dir();
+        let root = scratch.path().to_owned();
         for d in ["bin", "etc/security/limits.d", "etc/systemd/system.conf.d", "etc/systemd/user.conf.d", "etc/systemd/logind.conf.d", "etc/ssh/sshd_config.d"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
@@ -1597,7 +1597,6 @@ mod tests {
         let out = std::process::Command::new("sh").args(["-c", &rewritten]).env("PATH", path).output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let _ = std::fs::remove_dir_all(&root);
         assert!(!out.status.success(), "intermediate failure inside Tune::Files must fail the batch! stdout={stdout:?} stderr={stderr:?}");
         assert!(stdout.contains("Rex: Couldn’t apply: Open files and tasks."), "must name failing tweak, got stdout={stdout:?} stderr={stderr:?}");
         assert!(!stdout.contains("SSH sessions"), "succeeding second tweak must not be listed as failed: {stdout:?}");

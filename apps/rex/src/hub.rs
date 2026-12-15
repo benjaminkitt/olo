@@ -15214,16 +15214,8 @@ mod tests {
                 }
             }
         }
-        // (Its folder goes however the test ends.)
-        struct Gone(std::path::PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let root = std::path::PathBuf::from(format!("/var/tmp/olo-rex-stays-home-{}-{nanos}", std::process::id()));
-        let _gone = Gone(root.clone());
+        let scratch = crate::test_dir::new("stays-");
+        let root = scratch.path().to_owned();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child.args([
             "--exact",
@@ -16318,9 +16310,8 @@ mod tests {
         if !std::path::Path::new("/usr/bin/rex").exists() {
             return;
         }
-        let dir = std::env::var_os("TMPDIR").map(PathBuf::from).filter(|p| p.starts_with("/var/tmp")).unwrap_or_else(|| PathBuf::from("/var/tmp")).join(format!("olo-rex-e2e-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let scratch = crate::test_dir::with_limit("e2e-", 107 - "/rex.sock".len());
+        let dir = scratch.path().to_owned();
         let sock = dir.join("rex.sock");
         let child = std::process::Command::new("/usr/bin/rex")
             .args(["-S", &format!("unix://{}", sock.display()), "server", "run", "--listen", &format!("unix://{}", sock.display()), "--restore=false", "--state-dir"])
@@ -16339,15 +16330,14 @@ mod tests {
             .spawn()
             .expect("spawn scratch rex server");
 
-        struct Fixture(std::process::Child, PathBuf);
+        struct Fixture(std::process::Child);
         impl Drop for Fixture {
             fn drop(&mut self) {
                 let _ = self.0.kill();
                 let _ = self.0.wait();
-                let _ = std::fs::remove_dir_all(&self.1);
             }
         }
-        let _fixture = Fixture(child, dir.clone());
+        let _fixture = Fixture(child);
         let deadline = Instant::now() + Duration::from_secs(6);
         while !sock.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
@@ -16928,7 +16918,7 @@ mod tests {
     }
 
     /// End-to-end live check driving the real `RexHub::create_window` against
-    /// an isolated scratch Rex server in its own private `/var/tmp` directory:
+    /// an isolated scratch Rex server in its own private directory:
     /// - Pane runs `/bin/bash --norc` (no OSC 7) and runs `cd project-sub`
     ///   after attach while cached `BlockRuntime::pwd` still holds stale `dir`.
     /// - Drives real `RexHub::create_window` and asserts:
@@ -16945,24 +16935,17 @@ mod tests {
         const BIN_ENV: &str = "OLO_REX_CMD_T_BIN";
         const CHILD_SENTINEL: &str = "isolated-child-v1";
 
-        let root = std::env::var_os("OLO_REX_TEST_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/tmp"));
-
         if std::env::var_os(CASE).is_none() {
             let Some(rex_abs) = resolve_rex_binary_abs() else {
                 eprintln!("skipping live Rex Cmd+T test: rex binary unavailable");
                 return;
             };
-            use std::os::unix::fs::DirBuilderExt as _;
-            let dir = root.join(format!("olo-rex-cmd-t-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
-            std::fs::DirBuilder::new().mode(0o700).create(&dir).expect("create private scratch dir");
-
-            struct DirGuard(PathBuf);
-            impl Drop for DirGuard {
-                fn drop(&mut self) {
-                    let _ = std::fs::remove_dir_all(&self.0);
-                }
-            }
-            let _dir_guard = DirGuard(dir.clone());
+            let scratch = match std::env::var_os("OLO_REX_TEST_DIR") {
+                Some(root) => crate::test_dir::create(std::path::Path::new(&root), "cmd-", 6),
+                None => crate::test_dir::with_limit("cmd-", 107 - "/agents/0000000000000000/sock".len()),
+            };
+            let dir = scratch.path().to_owned();
+            assert!(dir.join("agents/0000000000000000/sock").as_os_str().len() <= 107, "OLO_REX_TEST_DIR leaves no room for the agent socket");
 
             let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
             cmd.args(["--exact", "hub::tests::live_new_tab_placement_cwd_and_stale_dir_recovery", "--nocapture"])
@@ -16977,7 +16960,7 @@ mod tests {
                 .env("TMPDIR", &dir)
                 .env("REX_SERVER_SOCKET", dir.join("rex.sock"))
                 .env("OLO_REX_AGENTS_DIR", dir.join("agents"))
-                .env("OLO_REX_TEST_DIR", &root)
+                .env("OLO_REX_TEST_DIR", dir.parent().unwrap())
                 .env(CASE, CHILD_SENTINEL)
                 .env(SCRATCH_ENV, &dir)
                 .env(BIN_ENV, &rex_abs)
@@ -17019,6 +17002,7 @@ mod tests {
         // Strict child isolation validation (Astra #14 & #15): reject accidental
         // direct entry with inherited env vars before touching any path.
         assert_eq!(std::env::var(CASE).as_deref(), Ok(CHILD_SENTINEL), "unexpected {CASE} value; refuse unisolated run");
+        let root = PathBuf::from(std::env::var_os("OLO_REX_TEST_DIR").expect("missing scratch parent"));
         let dir = PathBuf::from(std::env::var_os(SCRATCH_ENV).expect("missing parent-issued scratch dir"));
         let home = PathBuf::from(std::env::var_os("HOME").expect("missing HOME"));
         let sock = PathBuf::from(std::env::var_os("REX_SERVER_SOCKET").expect("missing REX_SERVER_SOCKET"));

@@ -81,6 +81,48 @@ fn ui_lint_a_kit_form_is_clean() {
     assert_clean("the form", &form(false));
 }
 
+#[test]
+fn ui_lint_allows_a_wide_small_button_centred_in_the_menu_bar() {
+    use olo_kit::{
+        IntoElement as _, Menu, canvas,
+        menu::{BAR_HEIGHT, MenuBar},
+        style, theme,
+        widgets::SMALL_BUTTON_HEIGHT,
+    };
+
+    #[derive(Clone, Copy, Debug)]
+    struct Notice {
+        height: f32,
+        offset: f32,
+        panel: bool,
+    }
+    impl View for Notice {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let bar = MenuBar::fixed(cx, vec![Menu::new("Notice").app_items(Some("notice")).close_quit()]).into_element().h(px(self.height));
+            let top = (self.height - SMALL_BUTTON_HEIGHT) / 2.0;
+            let button = Button::new("Start Fresh…").small().min_width(148.0);
+            let mut row = div().size_full().relative().child(bar).child(div().absolute().right(px(m::WINDOW_INSET)).top(px(top + self.offset)).child(button));
+            if self.panel {
+                let frame = canvas(|g, b| style::frame_rect(g, b, style::c(theme::palette().panel_text)));
+                row = row.child(frame.absolute().left(px(180.0)).top(px(top)).w(px(148.0)).h(px(SMALL_BUTTON_HEIGHT)));
+            }
+            row
+        }
+    }
+
+    let normal = Notice { height: BAR_HEIGHT, offset: 0.0, panel: false };
+    let draw = |notice| Lint::new().window(&WindowOptions::new("Notice", 640.0, BAR_HEIGHT + m::WINDOW_INSET), move |_| notice);
+    assert_clean("a small button in the menu bar", &draw(normal));
+    for notice in [Notice { panel: true, ..normal }, Notice { offset: 1.0, ..normal }, Notice { height: BAR_HEIGHT - 2.0, ..normal }] {
+        let found = draw(notice);
+        for &scale in olo_kit::lint::SCALES {
+            assert!(found.iter().any(|f| f.scale == scale && f.kind == "crowded-lines"), "missed the close edges of {notice:?} at {scale}×: {found:#?}");
+        }
+    }
+}
+
 struct NarrowFields([Child<TextField>; 3]);
 
 impl View for NarrowFields {
@@ -235,6 +277,78 @@ fn ask<V: View, R: Send + 'static>(window: &olo_kit::WindowHandle<V>, f: impl Fn
         });
     });
     rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the window's looper answers")
+}
+
+/// The top two rows trade places while the display thread queues input.
+/// A busy looper tries to draw between messages. It must keep the old
+/// targets for that input, then draw even if more presses are coming.
+#[test]
+fn queued_input_reaches_the_row_drawn_before_the_list_moves() {
+    use olo_kit::{FileDropEvent, InteractiveElement as _, MouseButton, point, with_window_on};
+    use std::{sync::mpsc, time::Duration};
+
+    type Log = Vec<&'static str>;
+    struct Rows([&'static str; 2]);
+    impl View for Rows {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let mut list = div().size_full().flex().flex_col();
+            for name in self.0 {
+                let row = div()
+                    .h(px(30.0))
+                    .child(name)
+                    .on_mouse_down(MouseButton::Left, move |_, cx| cx.window_state::<Log>().push(name))
+                    .on_mouse_up(MouseButton::Left, move |_, cx| cx.window_state::<Log>().push(name))
+                    .on_scroll_wheel(move |_, cx| cx.window_state::<Log>().push(name))
+                    .on_drop(move |_, cx| cx.window_state::<Log>().push(name));
+                list = list.child(row);
+            }
+            list.on_mouse_down(MouseButton::Right, |_, cx| cx.window_state::<Log>().push("next press"))
+        }
+    }
+
+    const GUARD: Duration = Duration::from_secs(10);
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Projects", 160.0, 120.0), |_| Rows(["Amber", "Blue"]));
+    let at = point(px(12.0), px(12.0));
+    let queued = |rx: mpsc::Receiver<()>| rx.recv_timeout(GUARD).expect("input queued");
+    let mut results = Vec::new();
+    for event in ["press", "release", "wheel", "drop"] {
+        ask(&window, |rows, cx| {
+            rows.0 = ["Amber", "Blue"];
+            cx.invalidate();
+        });
+        let next = window.clone();
+        let (tx, rx) = mpsc::channel();
+        window.update(move |rows, cx| {
+            match event {
+                "press" => queued(cx.headless_button(at, MouseButton::Left, true)),
+                "release" => queued(cx.headless_button(at, MouseButton::Left, false)),
+                "wheel" => queued(cx.headless_wheel(at, point(px(0.), px(4.)))),
+                _ => {
+                    let paths = [std::path::PathBuf::from("plan.txt")].into_iter().collect();
+                    queued(cx.headless_drop(FileDropEvent::Entered { position: at, paths }));
+                    queued(cx.headless_drop(FileDropEvent::Submit { position: at }));
+                }
+            }
+            rows.0.swap(0, 1);
+            cx.invalidate();
+            cx.after_flush(|cx| cx.window_state::<Log>().push("draw"));
+            cx.looper().defer(move |looper| {
+                with_window_on(looper, next.id(), |cx| {
+                    let _ = cx.flush_now();
+                    // Try again after the first input with a second already queued.
+                    next.with(|cx| { let _ = cx.flush_now(); });
+                    queued(cx.headless_button(at, MouseButton::Right, true));
+                    next.with(move |cx| tx.send(std::mem::take(cx.window_state::<Log>())).unwrap());
+                }).expect("the list is open");
+            });
+        });
+        results.push((event, rx.recv_timeout(GUARD).expect("the window took both inputs")));
+    }
+    window.close();
+    assert!(results.iter().all(|(_, log)| log.as_slice() == ["Amber", "draw", "next press"]), "{results:?}");
 }
 
 /// `Due` wakes its view once, at the time set; set to the same time
@@ -529,6 +643,37 @@ impl View for Moves {
                     .on_mouse_move(move |_, _| drawn.set(drawn.get() + 1)),
             )
     }
+}
+
+/// Moving inside a field can leave the last picture current. A change
+/// held for the next commit must still prevent a stale screenshot.
+#[test]
+fn window_picture_distinguishes_an_idle_move_from_a_held_draw() {
+    use olo_kit::{Modifiers, point};
+    use std::time::Duration;
+
+    const GUARD: Duration = Duration::from_secs(30);
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Picture", 200.0, 100.0), |_| Moves { heard: Default::default(), over: Default::default(), drawn: Default::default(), top: 20.0 });
+    let ready = || olo_interface::wait_for_window_picture(window.id(), GUARD);
+    ask(&window, |_, _| ());
+    assert!(ready(), "the initial picture");
+    for n in 1..=2 {
+        let sent = ask(&window, |_, cx| cx.headless_move(point(px(120.0), px(30.0)), None, Modifiers::default()));
+        sent.recv_timeout(GUARD).expect("the display thread queued the move");
+        assert_eq!(ask(&window, |v, _| v.heard.get()), n);
+    }
+    let idle = ready();
+    ask(&window, |v, cx| {
+        cx.hold_commit(GUARD);
+        v.top = 50.0;
+        cx.invalidate();
+    });
+    let held = ready();
+    ask(&window, |_, cx| cx.release_commit());
+    let released = ready();
+    window.close();
+    assert_eq!((idle, held, released), (true, false, true), "after the move, with the new drawing held, then released");
 }
 
 /// A window's looper is sent the pointer's moves only where they mean

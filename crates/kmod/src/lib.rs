@@ -50,6 +50,15 @@ impl Places {
         self.root.join("lib/modules")
     }
 
+    /// Whether kernel `release` comes with a module named `name` of its
+    /// own, in `dir` of its tree (`kernel/net/ipv4`): `NAME.ko`, or that
+    /// compressed as the kernel's build compresses modules (`.zst`, `.xz`,
+    /// `.gz`). Olo's modules go in `extra/olo`, so they never count.
+    pub fn ships(&self, release: &str, dir: &str, name: &str) -> bool {
+        let dir = self.kernels().join(release).join(dir);
+        ["", ".zst", ".xz", ".gz"].iter().any(|ext| dir.join(format!("{name}.ko{ext}")).is_file())
+    }
+
     pub fn headers(&self, release: &str) -> PathBuf {
         self.kernels().join(release).join("build")
     }
@@ -189,15 +198,15 @@ pub mod builds {
             assert_eq!(build_id(gnu).as_deref(), Some(KERNEL));
             assert_eq!(build_id(&[gnu, gnu].concat()), None);
             assert_eq!(build_id(&notes_for_tests("")), None);
-            let root = std::path::PathBuf::from(format!("/var/tmp/olo-kmod-builds-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            assert_eq!(running(&root, "ttm"), None);
+            let dir = crate::test_dir::new("olo-kmod-notes-");
+            let root = dir.path();
+            assert_eq!(running(root, "ttm"), None);
             std::fs::create_dir_all(root.join("sys/kernel")).unwrap();
             std::fs::create_dir_all(root.join("sys/module/ttm/notes")).unwrap();
             std::fs::write(root.join("sys/kernel/notes"), notes_for_tests(KERNEL)).unwrap();
-            assert_eq!(running(&root, "ttm"), None, "the module doesn't say");
+            assert_eq!(running(root, "ttm"), None, "the module doesn't say");
             std::fs::write(root.join("sys/module/ttm/notes/.note.gnu.build-id"), notes_for_tests(TTM)).unwrap();
-            let builds = running(&root, "ttm").unwrap();
+            let builds = running(root, "ttm").unwrap();
             assert_eq!(builds, (KERNEL.to_owned(), TTM.to_owned()));
             let (k, next) = ("7.3.4-300.fc45.x86_64", "7.3.5-300.fc45.x86_64");
             let list = format!("# {k} {KERNEL} {TTM}\n\n  {next} {KERNEL} {TTM}  \n{k} {KERNEL}\n");
@@ -208,7 +217,6 @@ pub mod builds {
             let list = format!("{k} {KERNEL} {TTM} 5cb978 more\n");
             assert_eq!(entry(&list, k, &builds), Some(vec!["5cb978", "more"]));
             assert_eq!(entry(&list, next, &builds), None);
-            let _ = std::fs::remove_dir_all(root);
         }
     }
 }
@@ -235,6 +243,19 @@ pub trait Kernel {
 
 pub struct Running;
 
+/// What a failed build said that tells why: the compiler's errors (up to
+/// three), else make's last four lines. make's alone named only the
+/// object that failed (an ASUS PX13, 2026-12-12: "tcp_bbr3.o] Error 1",
+/// with the compiler's "has no member named 'min_tso_segs'" above it).
+fn why_it_failed(said: &str) -> String {
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let errors: Vec<&str> = lines.iter().copied().filter(|l| l.contains(": error:") || l.contains(": fatal error:")).take(3).collect();
+    if !errors.is_empty() {
+        return errors.join(" | ");
+    }
+    lines[lines.len().saturating_sub(4)..].join(" | ")
+}
+
 impl Kernel for Running {
     fn build(&mut self, headers: &Path, dir: &Path) -> Result<(), String> {
         // The kernel's own build system: the one program this runs.
@@ -252,9 +273,7 @@ impl Kernel for Running {
         if out.status.success() {
             return Ok(());
         }
-        let said = String::from_utf8_lossy(&out.stderr);
-        let last: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).rev().take(4).collect();
-        Err(format!("the kernel's build failed: {}", last.into_iter().rev().collect::<Vec<_>>().join(" | ")))
+        Err(format!("the kernel's build failed: {}", why_it_failed(&String::from_utf8_lossy(&out.stderr))))
     }
 
     fn load(&mut self, module: &Path) -> Result<(), String> {
@@ -375,32 +394,48 @@ pub fn release() -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A failed build reports the compiler's error, which is what Olo
+    /// Doctor shows. On the PX13's zen kernel (2026-12-12) make's last
+    /// lines named only the object that failed. The headers' Makefile
+    /// here fails with what that kernel's build printed.
+    #[test]
+    fn a_failed_build_says_the_compilers_error() {
+        let tmp = crate::test_dir::new("olo-kmod-build-");
+        let dir = tmp.path().to_path_buf();
+        let headers = dir.join("headers");
+        std::fs::create_dir_all(&headers).unwrap();
+        std::fs::write(headers.join("Makefile"), "modules:\n\t@cat said >&2; exit 1\n").unwrap();
+        std::fs::write(
+            headers.join("said"),
+            "warning: the compiler differs from the one used to build the kernel\n  The kernel was built by: gcc 15.2.1\ntcp_bbr3.c:2800:10: error: 'struct tcp_congestion_ops' has no member named 'min_tso_segs'; did you mean 'tso_segs'?\n 2800 |         .min_tso_segs   = bbr_min_tso_segs,\nmake[3]: *** [Makefile.build:290: tcp_bbr3.o] Error 1\nmake[2]: *** [Makefile:2233: .] Error 2\n",
+        )
+        .unwrap();
+        let said = Running.build(&headers, &dir);
+        assert_eq!(said, Err("the kernel's build failed: tcp_bbr3.c:2800:10: error: 'struct tcp_congestion_ops' has no member named 'min_tso_segs'; did you mean 'tso_segs'?".to_owned()));
+    }
+
     use super::*;
 
     const MODULE: Module = Module { name: "olo_test", state: "olo-test", files: &[("Kbuild", "obj-m := olo_test.o\n"), ("olo_test.c", "the source"), ("olo_test.h", "its header")] };
     const K: &str = "7.2.15-300.fc45.x86_64";
 
-    struct Tree(Places);
+    struct Tree {
+        places: Places,
+        _dir: tempfile::TempDir,
+    }
 
     impl Tree {
         fn new(name: &str) -> Tree {
-            let root = PathBuf::from(format!("/var/tmp/olo-kmod-test-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).unwrap();
-            Tree(Places { root })
+            let dir = crate::test_dir::new(&format!("olo-kmod-{name}-"));
+            let root = dir.path().to_owned();
+            Tree { places: Places { root }, _dir: dir }
         }
 
         fn headers(&self, release: &str) {
-            let dir = self.0.headers(release);
+            let dir = self.places.headers(release);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("Makefile"), "").unwrap();
-            std::fs::write(self.0.kernels().join(release).join("vmlinuz"), "").unwrap();
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.root);
+            std::fs::write(self.places.kernels().join(release).join("vmlinuz"), "").unwrap();
         }
     }
 
@@ -437,7 +472,7 @@ mod tests {
     #[test]
     fn built_from_its_source_and_installed() {
         let tree = Tree::new("built");
-        let places = &tree.0;
+        let places = &tree.places;
         let mut kernel = Fake { fails: false, built: 0 };
         assert_eq!(build(places, &MODULE, K, &mut kernel), Err(format!("this kernel's headers aren't installed (the kernel-devel package for {K})")));
         tree.headers(K);
@@ -460,7 +495,7 @@ mod tests {
     #[test]
     fn old_kernels_builds_are_removed() {
         let tree = Tree::new("tidy");
-        let places = &tree.0;
+        let places = &tree.places;
         tree.headers(K);
         tree.headers("7.2.14-300.fc45.x86_64");
         let (kept, gone, shared, ours_too) = ("7.2.14-300.fc45.x86_64", "7.1.9-200.fc44.x86_64", "7.1.8-200.fc44.x86_64", "7.1.7-200.fc44.x86_64");
@@ -483,9 +518,13 @@ mod tests {
     #[test]
     fn how_it_went_is_said() {
         let tree = Tree::new("said");
-        say(&tree.0, &MODULE, "failed: no compiler");
-        assert_eq!(read(&tree.0.said(&MODULE)).as_deref(), Some("failed: no compiler\n"));
-        assert!(tree.0.said(&MODULE).ends_with("run/olo-test/status"));
+        say(&tree.places, &MODULE, "failed: no compiler");
+        assert_eq!(read(&tree.places.said(&MODULE)).as_deref(), Some("failed: no compiler\n"));
+        assert!(tree.places.said(&MODULE).ends_with("run/olo-test/status"));
         assert!(!release().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;

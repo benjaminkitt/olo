@@ -23,6 +23,46 @@ pub enum PtyError {
     Running(u32),
 }
 
+pub(crate) type Checked<T> = Result<T, LaunchFailure>;
+
+#[derive(Debug)]
+pub enum LaunchFailure {
+    NoFork(PtyError),
+    Unknown(PtyError),
+}
+
+impl LaunchFailure {
+    pub(crate) fn into_error(self) -> PtyError {
+        match self {
+            Self::NoFork(e) | Self::Unknown(e) => e,
+        }
+    }
+}
+
+// Only the parent can recover proof that fork failed, from a negative PID.
+pub(crate) enum ForkStage {
+    NoFork,
+    Unknown,
+}
+
+impl ForkStage {
+    pub(crate) fn before_syscall(&mut self) {
+        *self = Self::Unknown;
+    }
+
+    pub(crate) fn negative_pid(&mut self, error: io::Error) -> PtyError {
+        *self = Self::NoFork;
+        PtyError::Io(error)
+    }
+}
+
+pub(crate) fn record_launch<T>(body: impl FnOnce(&mut ForkStage) -> Result<T, PtyError>) -> Checked<T> {
+    let mut stage = ForkStage::NoFork;
+    body(&mut stage).map_err(|error| match stage {
+        ForkStage::NoFork => LaunchFailure::NoFork(error),
+        ForkStage::Unknown => LaunchFailure::Unknown(error),
+    })
+}
 
 /// Configuration for spawning one persistent agent PTY.
 #[derive(Clone, Debug)]
@@ -281,23 +321,20 @@ fn env_key_allowed(k: &str) -> bool {
     k.starts_with("LC_") || BASE_ENV_ALLOWLIST.contains(&k)
 }
 
-impl SpawnedPty {
-    /// Spawn a process inside a new Linux PTY, under its init.
-    pub fn spawn(cfg: &PtySpawnConfig) -> Result<Self, PtyError> {
-        if cfg.argv.is_empty() {
-            return Err(PtyError::EmptyArgv);
-        }
-
+impl PtySpawnConfig {
+    /// Including the manifest's final overrides. A private run can check
+    /// this map and use it with Inherit::Nothing to freeze its decision.
+    pub fn environment(&self) -> BTreeMap<String, String> {
         // Construct clean child environment from an explicit allowlist before fork (no heap allocs after fork).
-        let mut merged_env: BTreeMap<String, String> = match cfg.inherit {
+        let mut merged_env: BTreeMap<String, String> = match self.inherit {
             Inherit::Allowlisted => std::env::vars().filter(|(k, _)| env_key_allowed(k)).collect(),
             Inherit::Whole => std::env::vars().collect(),
             Inherit::Nothing => BTreeMap::new(),
         };
-        for k in &cfg.env_strip {
+        for k in &self.env_strip {
             merged_env.remove(k);
         }
-        if !cfg.allow_token_pool {
+        if !self.allow_token_pool {
             for &k in TOKEN_POOL_ENV_VARS {
                 merged_env.remove(k);
             }
@@ -305,9 +342,29 @@ impl SpawnedPty {
         // Standard terminal identity for rich TUIs (Claude Code, Codex, Antigravity, Pi).
         merged_env.entry("TERM".into()).or_insert_with(|| "xterm-256color".into());
         merged_env.entry("COLORTERM".into()).or_insert_with(|| "truecolor".into());
-        for (k, v) in &cfg.env {
+        for (k, v) in &self.env {
             merged_env.insert(k.clone(), v.clone());
         }
+        merged_env
+    }
+}
+
+impl SpawnedPty {
+    /// Spawn a process inside a new Linux PTY, under its init.
+    pub fn spawn(cfg: &PtySpawnConfig) -> Result<Self, PtyError> {
+        Self::spawn_checked(cfg).map_err(LaunchFailure::into_error)
+    }
+
+    pub(crate) fn spawn_checked(cfg: &PtySpawnConfig) -> Checked<Self> {
+        record_launch(|stage| Self::spawn_inner(cfg, stage))
+    }
+
+    fn spawn_inner(cfg: &PtySpawnConfig, stage: &mut ForkStage) -> Result<Self, PtyError> {
+        if cfg.argv.is_empty() {
+            return Err(PtyError::EmptyArgv);
+        }
+
+        let merged_env = cfg.environment();
 
         // (Under its init, which runs the workload with the environment it is given.)
         let (program, argv) = match &cfg.init {
@@ -365,10 +422,12 @@ impl SpawnedPty {
 
         let slave_fd = slave.as_raw_fd();
 
+        stage.before_syscall();
         // SAFETY: fork + strictly async-signal-safe child setup (ZERO heap allocations!) + execvpe.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
-            return Err(PtyError::Io(io::Error::last_os_error()));
+            let error = io::Error::last_os_error();
+            return Err(stage.negative_pid(error));
         }
         if pid == 0 {
             // Child process — strictly async-signal-safe calls only!

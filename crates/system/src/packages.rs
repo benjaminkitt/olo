@@ -1,12 +1,10 @@
-//! The system's packages, through PackageKit (`org.freedesktop.PackageKit`
-//! on the system bus): what's installed, what's available and what
-//! updates there are; installing and updating them, and installing a
-//! package file. PackageKit does the work with the system's own package
-//! manager (dnf on Fedora) and asks polkit; nothing is shelled out to.
-//! Each call is one transaction, waited on (call it off the UI thread),
-//! telling how it goes as it goes ([`Progress`]).
+//! Doctor and the Installer use libalpm on Arch and PackageKit on
+//! Fedora. Each call waits for one transaction off the UI thread and
+//! reports progress as it goes.
 
-use std::collections::HashMap;
+pub mod arch;
+
+use std::{collections::HashMap, path::Path};
 
 use zvariant::{DynamicType, OwnedObjectPath, OwnedValue};
 
@@ -26,6 +24,17 @@ const FILTER_NEWEST: u64 = 1 << 16;
 const ONLY_TRUSTED: u64 = 1 << 1;
 /// `PkInfoEnum`: installed.
 const INFO_INSTALLED: u32 = 1;
+
+/// The session and `olo-updates --check` can start without a connection
+/// to app_server. Read only their switch, once a check is due.
+pub fn automatic_checks() -> bool {
+    #[derive(serde::Deserialize)]
+    struct Choice {
+        check_for_system_updates: Option<bool>,
+    }
+    let path = std::env::var_os("OLO_APP_SERVER_SETTINGS").map(std::path::PathBuf::from).unwrap_or_else(|| olo_xdg::config_dir().join("app_server.json"));
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Choice>(&b).ok()?.check_for_system_updates).unwrap_or(true)
+}
 
 /// A package: PackageKit's id ("name;version;arch;repository").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,11 +296,17 @@ fn updates_with(pk: &mut impl Client) -> Result<Vec<Package>> {
 /// installing what was missing became updating, which asked for a
 /// password, Olo Setup 2026-11-07.)
 pub fn resolve(names: &[&str]) -> Result<Vec<Package>> {
+    if arch::here() {
+        return arch::resolve(Path::new("/"), names).map_err(zbus::Error::Failure);
+    }
     resolve_with(&mut SystemClient, names).map_err(ResolveError::into_dbus)
 }
 
 /// Read the package lists again (a repository just added).
 pub fn refresh(progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    if arch::here() {
+        return Err(zbus::Error::Failure("On Arch, manage repositories in pacman.conf and update the system in OS Updates.".into()));
+    }
     SystemClient.refresh(progress)
 }
 
@@ -299,6 +314,9 @@ pub fn refresh(progress: &mut dyn FnMut(Progress)) -> Result<()> {
 /// trusted sources. Those already installed are left; none there: an
 /// error naming them.
 pub fn install(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    if arch::here() {
+        return arch::change(arch::Operation::Install, names, progress, &|| false).map(|_| ()).map_err(zbus::Error::Failure);
+    }
     install_with(&mut SystemClient, names, progress)
 }
 
@@ -307,6 +325,9 @@ pub fn install(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()>
 /// that needs them is taken with them: PackageKit refuses then, and the
 /// error says what would go.
 pub fn remove(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    if arch::here() {
+        return arch::change(arch::Operation::Remove, names, progress, &|| false).map(|_| ()).map_err(zbus::Error::Failure);
+    }
     remove_with(&mut SystemClient, names, progress)
 }
 
@@ -314,11 +335,17 @@ pub fn remove(names: &[&str], progress: &mut dyn FnMut(Progress)) -> Result<()> 
 /// repository's release package, which isn't signed by a key the system
 /// trusts yet.
 pub fn install_file(path: &std::path::Path, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    if arch::here() {
+        return Err(zbus::Error::Failure("On Arch, manage repositories in pacman.conf and update the system in OS Updates.".into()));
+    }
     transaction("InstallFiles", &(0u64, vec![path.to_string_lossy().into_owned()]), progress).map(|_| ())
 }
 
 /// The updates waiting.
 pub fn updates() -> Result<Vec<Package>> {
+    if arch::here() {
+        return arch::updates(Path::new("/")).map_err(zbus::Error::Failure);
+    }
     updates_with(&mut SystemClient)
 }
 
@@ -326,6 +353,11 @@ pub fn updates() -> Result<Vec<Package>> {
 pub fn update(ids: Vec<String>, progress: &mut dyn FnMut(Progress)) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
+    }
+    // (Never some packages alone on Arch: a partial upgrade, which Arch
+    // doesn't support. Its updates are the whole system's, OS Updates'.)
+    if arch::here() {
+        return Err(zbus::Error::Failure("on Arch, packages are updated with the whole system: update it in OS Updates".into()));
     }
     transaction("UpdatePackages", &(ONLY_TRUSTED, ids), progress).map(|_| ())
 }
@@ -343,20 +375,21 @@ fn on_the_bus(name: &str) -> bool {
     has("ListActivatableNames").iter().chain(has("ListNames").iter()).any(|n| n == name)
 }
 
-/// The services of [`SERVICES`] that aren't here, by package.
-pub fn missing_services() -> Vec<&'static str> {
-    SERVICES.iter().filter(|(_, name)| !on_the_bus(name)).map(|(package, _)| *package).collect()
+/// Whether Fedora can install the services with dnf.
+pub fn dnf_installed() -> bool {
+    ["/usr/bin/dnf5", "/usr/bin/dnf"].iter().any(|p| std::path::Path::new(p).exists())
 }
 
-/// PackageKit and dnf's service put in place where they aren't (root): a
-/// minimal Fedora has neither, and nothing else on the bus installs
-/// software, so this one step runs Fedora's own dnf (Ben, 2026-11-15:
-/// "just have olo installer and olo doctor install the needed
-/// packagekit/dnf stuff", choosing one dnf call over a package manager
-/// of Olo's own). Everything after goes through the services. Then the
-/// bus is told to read its activation files again, and the services
-/// waited for (ten seconds at most). What dnf says goes to `progress`
-/// line by line.
+/// The services of [`SERVICES`] that aren't here, by package.
+pub fn missing_services() -> Vec<&'static str> {
+    if arch::here() {
+        return Vec::new();
+    }
+    let dnf = dnf_installed();
+    SERVICES.iter().filter(|(package, _)| dnf || *package == "PackageKit").filter(|(_, name)| !on_the_bus(name)).map(|(package, _)| *package).collect()
+}
+
+/// Install the missing services with dnf and wait for their bus names.
 pub fn bootstrap(progress: &mut dyn FnMut(Progress)) -> Result<()> {
     let missing = missing_services();
     if missing.is_empty() {
@@ -405,8 +438,7 @@ pub fn bootstrap(progress: &mut dyn FnMut(Progress)) -> Result<()> {
     Ok(())
 }
 
-/// Whether a package called `name` is installed (PackageKit's word; None
-/// without PackageKit).
+/// Whether this system already has the package.
 pub fn installed(name: &str) -> Option<bool> {
     resolve(&[name]).ok().map(|ps| ps.iter().any(|p| p.name() == name && p.installed))
 }
@@ -507,7 +539,7 @@ mod tests {
         assert!(pk.removed.is_empty());
     }
 
-    /// This machine's PackageKit (`cargo test -- --ignored`).
+    /// This machine’s package lists.
     #[test]
     #[ignore]
     fn live() {

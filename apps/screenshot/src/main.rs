@@ -15,16 +15,24 @@
 //! with `--no-notification`, a script's, nor for the Screenshot portal's
 //! `--for-app`).
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod backdrop;
 mod bubble;
 mod capture;
 mod controls;
 mod inset;
 mod library;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
 mod recording;
 mod region;
 mod saved;
-mod sound;
 
 use std::{
     path::{Path, PathBuf},
@@ -1215,7 +1223,7 @@ fn main() -> std::process::ExitCode {
         // It stays with no window while the first picture is taken (the
         // window opens after, so it isn't in it) and after saving
         // (holding the clipboard); its window closed otherwise ends it.
-        olo_kit::stay_resident();
+        olo_kit::background_app();
         let restored = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Saved>(&s).ok());
         std::thread::spawn(move || match restored {
             // The picture shown before an in-place reload.

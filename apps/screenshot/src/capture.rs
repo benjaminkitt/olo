@@ -353,16 +353,15 @@ mod tests {
     /// explicit Save is put over a file of its name.
     #[test]
     fn a_shortcuts_save_never_takes_a_files_place() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-shot-save-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-shot-save-test-");
+        let dir = folder.path();
         let png = dir.join("taken.png");
         let image = image::RgbaImage::from_pixel(4, 3, image::Rgba([9, 8, 7, 255]));
         image.save(&png).unwrap();
         let shot = Shot { png: png.clone(), image: Arc::new(image) };
         std::fs::write(dir.join("screenshot1.png"), b"someone's").unwrap();
-        let (a, ida) = save_new(&shot, &dir, Format::Png).unwrap();
-        let (b, idb) = save_new(&shot, &dir, Format::Png).unwrap();
+        let (a, ida) = save_new(&shot, dir, Format::Png).unwrap();
+        let (b, idb) = save_new(&shot, dir, Format::Png).unwrap();
         assert_eq!((a.file_name().unwrap().to_str(), b.file_name().unwrap().to_str()), (Some("screenshot2.png"), Some("screenshot3.png")));
         assert_ne!(ida, idb);
         assert_eq!((FileId::of(&a), FileId::of(&b)), (Some(ida), Some(idb)));
@@ -371,16 +370,15 @@ mod tests {
         // A link to nothing by the next name is a taken name: passed over, the save going to the one after
         // (taken for free, a thousand tries at it failed, and the picture was lost).
         std::os::unix::fs::symlink(dir.join("nowhere.png"), dir.join("screenshot4.png")).unwrap();
-        let (c, _) = save_new(&shot, &dir, Format::Png).unwrap();
+        let (c, _) = save_new(&shot, dir, Format::Png).unwrap();
         assert_eq!(c.file_name().unwrap().to_str(), Some("screenshot5.png"));
         assert!(std::fs::symlink_metadata(dir.join("screenshot4.png")).unwrap().file_type().is_symlink());
         // (Each wrote its own file first, and none is left.)
-        assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
+        assert!(!std::fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
         // An explicit Save: over the file of its name, said as written.
         let id = save(&shot, &dir.join("screenshot1.png"), Format::Jpeg).unwrap();
         assert_eq!(FileId::of(&dir.join("screenshot1.png")), Some(id));
         assert_ne!(std::fs::read(dir.join("screenshot1.png")).unwrap(), b"someone's");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A name is given its format's ending, whatever letters it is in.
@@ -394,8 +392,8 @@ mod tests {
 
     #[test]
     fn sweeping_takes_only_dead_screenshots_pictures() {
-        let dir = std::env::temp_dir().join(format!("olo-sweep-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-sweep-test-");
+        let dir = folder.path();
         // No process has a pid this high.
         let dead = dir.join("olo-screenshot-4000000000.png");
         let dead_region = dir.join("olo-screenshot-4000000000.HEADLESS-1.png");
@@ -403,10 +401,9 @@ mod tests {
         for f in [&dead, &dead_region, &other] {
             std::fs::write(f, b"x").unwrap();
         }
-        sweep_in(&dir);
+        sweep_in(dir);
         assert!(!dead.exists() && !dead_region.exists());
         assert!(other.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -415,18 +412,17 @@ mod tests {
         assert_eq!(file_name("shot.PNG", Format::Jpeg), "shot.jpg");
         assert_eq!(file_name("shot.jpeg", Format::Png), "shot.png");
         assert_eq!(file_name("my.notes", Format::Bmp), "my.notes.bmp");
-        let dir = std::env::temp_dir().join(format!("olo-shot-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(next_name(&dir), "screenshot1");
+        let folder = crate::test_dir::new("olo-shot-test-");
+        let dir = folder.path();
+        assert_eq!(next_name(dir), "screenshot1");
         std::fs::write(dir.join("screenshot1.jpg"), b"").unwrap();
-        assert_eq!(next_name(&dir), "screenshot2");
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(next_name(dir), "screenshot2");
     }
 
     #[test]
     fn saves_every_format() {
-        let dir = std::env::temp_dir().join(format!("olo-shot-fmt-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-shot-fmt-");
+        let dir = folder.path();
         let mut img = image::RgbaImage::new(4, 3);
         img.put_pixel(1, 1, image::Rgba([255, 0, 0, 128]));
         let png = dir.join("src.png");
@@ -439,6 +435,5 @@ mod tests {
             assert_eq!((back.width(), back.height()), (4, 3), "{f:?}");
             assert!(!dir.join(format!("out.{}.part", f.extension())).exists());
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

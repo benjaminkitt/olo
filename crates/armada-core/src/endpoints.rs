@@ -1130,9 +1130,37 @@ impl Endpoints {
         }
     }
 
+    pub(crate) fn last_spawn(&self) -> u64 {
+        self.spawns.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn next_spawn(&self) -> u64 {
+        self.spawns.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn include_spawn(&self, spawn: u64) {
+        self.spawns.fetch_max(spawn, Ordering::SeqCst);
+    }
+
     /// New sockets for a new run of agent `agent_id` (`tree_id`/`handle`), its last run's
     /// ended first; served for `engine`.
     pub fn open(&self, engine: &Arc<ArmadaEngine>, tree_id: &str, handle: &str, agent_id: &str, supervised: bool) -> Result<Arc<Endpoint>, String> {
+        self.open_numbered(engine, tree_id, handle, agent_id, supervised, None)
+    }
+
+    // The managed worker has already allocated the run. Its endpoint,
+    // journal entry and PTY must all name that same incarnation.
+    pub(crate) fn open_numbered(
+        &self, engine: &Arc<ArmadaEngine>, tree_id: &str, handle: &str, agent_id: &str, supervised: bool, reserved: Option<u64>,
+    ) -> Result<Arc<Endpoint>, String> {
+        if let Some(number) = reserved {
+            if number == 0 || number > i64::MAX as u64 {
+                return Err("The managed start has no valid run number.".into());
+            }
+            // A predecessor can reserve a number without opening a socket.
+            // Account for it before another start can see this endpoint.
+            self.include_spawn(number);
+        }
         self.retire(tree_id, handle);
         let root = self.root()?;
         let name = run_name();
@@ -1152,7 +1180,7 @@ impl Endpoints {
             tree_id: tree_id.to_owned(),
             handle: handle.to_owned(),
             agent_id: agent_id.to_owned(),
-            spawn: self.spawns.fetch_add(1, Ordering::SeqCst) + 1,
+            spawn: reserved.unwrap_or_else(|| self.next_spawn()),
             dir,
             run,
             listening: Mutex::new(Listening {
@@ -1222,7 +1250,7 @@ impl Endpoints {
         // SAFETY: the caller's word: these are the handed-over descriptors, owned from here.
         let (daemon, keys) = unsafe { (UnixListener::from_raw_fd(h.daemon_fd), UnixListener::from_raw_fd(h.keys_fd)) };
         let supervisor = if fd_is(h.supervisor_fd, libc::SOCK_STREAM) { Supervisor::new(unsafe { UnixStream::from_raw_fd(h.supervisor_fd) }) } else { None };
-        self.spawns.fetch_max(h.spawn, Ordering::SeqCst);
+        self.include_spawn(h.spawn);
         // (The files at their paths, taken for the ones handed over where the root is this
         // daemon's; in one that isn't, none: nothing there is trusted.)
         let files = if ours { [socket_file(&h.dir.join("d.sock")), socket_file(&h.dir.join("k.sock"))] } else { [None, None] };
@@ -1396,7 +1424,7 @@ impl Whose {
 /// an RPC with its error (`not_yours`), a file's stream with its refusal, a screen's
 /// command with `ERR`, a hold and a job's log each with its own refusal (and then ended,
 /// as they are: what follows their first line isn't lines); anything else ends it.
-pub fn serve_refused(stream: UnixStream, why: &str) {
+pub fn serve_refused(engine: &ArmadaEngine, stream: UnixStream, why: &str) {
     let Ok(read) = stream.try_clone() else { return };
     let mut reader = BufReader::new(read);
     let mut out = stream;
@@ -1418,7 +1446,10 @@ pub fn serve_refused(stream: UnixStream, why: &str) {
         } else if trimmed.starts_with(SCREEN_HEADER) {
             Some(format!("ERR {why}"))
         } else {
-            serde_json::from_str::<RpcEnvelope>(trimmed).ok().and_then(|env| serde_json::to_string(&RpcReply::err(env.id, "not_yours", why)).ok())
+            serde_json::from_str::<RpcEnvelope>(trimmed).ok().and_then(|env| {
+                engine.count_refused_status(&env.request);
+                serde_json::to_string(&RpcReply::err(env.id, "not_yours", why)).ok()
+            })
         };
         let Some(said) = said else { return };
         if out.write_all(format!("{said}\n").as_bytes()).is_err() || ends {
@@ -1524,7 +1555,7 @@ fn serve_one(engine: Weak<ArmadaEngine>, ep: Arc<Endpoint>, keys: bool, listener
                             if keys {
                                 refuse_keys(stream);
                             } else {
-                                serve_refused(stream, &why);
+                                serve_refused(&engine, stream, &why);
                             }
                         } else if keys {
                             crate::agent_keys::serve(&engine, stream, &ep2);
@@ -1693,6 +1724,13 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
         if !trimmed.starts_with('{') {
             drop(ask.take());
         }
+        if let Some(revision) = trimmed.strip_prefix("MCP_PIPE ") {
+            if !people && olo_armada_proto::is_full_id(revision) {
+                let caller = CallerContext { principal, ..Default::default() };
+                let _ = engine.mcp_pipe(caller, revision, reader, out);
+            }
+            return;
+        }
         if people && trimmed == "SUBSCRIBE_PUSH" {
             engine.serve_push_stream(out);
             return;
@@ -1729,6 +1767,20 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
             } else {
                 let refused = RpcReply::err(0, "forbidden", "a presence channel is a person’s alone: an agent asks who is here with `oa who`");
                 let _ = serde_json::to_string(&refused).map(|json| out.write_all(format!("{json}\n").as_bytes()));
+            }
+            return;
+        }
+        if let Some(line) = trimmed.strip_prefix(olo_armada_proto::account_login::HEADER).and_then(|s| s.strip_prefix(' ')) {
+            if people && matches!(principal, Principal::Operator) && peer_of_mine(&out).is_some() {
+                engine.private_login(line, reader, out);
+            }
+            return;
+        }
+        if let Some(header) = trimmed.strip_prefix("PORT ") {
+            if people && matches!(principal, Principal::Operator) {
+                engine.serve_port(header, reader, out);
+            } else {
+                let _ = out.write_all(b"ERR Only a person's app may open a port.\n");
             }
             return;
         }

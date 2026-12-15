@@ -194,8 +194,8 @@ fn settle<V: View>(window: &WindowHandle<V>) {
     let since = Instant::now();
     while since.elapsed() < SETTLE_MOST {
         let now = on(window, |cx| {
-            cx.flush_now();
-            (cx.viewport_size(), cx.commit_held() || cx.resize_pending())
+            let drawn = cx.flush_now();
+            (cx.viewport_size(), !drawn || cx.commit_held() || cx.resize_pending())
         });
         let Some((size, waiting)) = now else { return };
         if !waiting && last == Some(size) {
@@ -235,8 +235,7 @@ fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -
     on(window, move |cx| cx.headless_click(at));
     let name = name.to_owned();
     let shown = until(window, move |cx| {
-        cx.flush_now();
-        crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str()))
+        cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str()))
     });
     settle(window);
     shown
@@ -248,30 +247,33 @@ fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -
 /// label's bottom, or, in a scroll view or another clip of its own, the
 /// clip's).
 fn check<V: View>(window: &WindowHandle<V>, dark: bool) -> (Vec<(String, String)>, f32, f32, f32) {
-    on(window, move |cx| {
-        let (review, (over, slack)) = crate::review::review_window(cx, dark);
-        let size = cx.viewport_size();
-        let lowest = cx
-            .agent_nodes()
-            .iter()
-            .filter_map(|n| {
-                let bottom = f32::from(n.bounds.bottom());
-                let clip = n.clip?;
-                // (The window's own clip is the window: overflowing it
-                // counts.)
-                let whole = clip.origin.y <= px(0.5) && clip.size.height >= size.height - px(0.5);
-                Some(if whole { bottom } else { bottom.min(f32::from(clip.bottom())) })
-            })
-            .fold(0.0, f32::max);
-        let errors = review
-            .findings
-            .into_iter()
-            .filter(|f| f.level == olo_kit_base::review::Level::Error)
-            .map(|f| (f.kind, format!("{} at ({:.1}, {:.1}) {:.1}×{:.1}", f.text, f.x, f.y, f.width, f.height)))
-            .collect();
-        (errors, over, slack, lowest)
-    })
-    .unwrap_or_default()
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        crate::review::when_drawn(cx, move |cx, parts| {
+            let (review, (over, slack)) = crate::review::review_parts(cx, dark, parts);
+            let size = cx.viewport_size();
+            let lowest = cx
+                .agent_nodes()
+                .iter()
+                .filter_map(|n| {
+                    let bottom = f32::from(n.bounds.bottom());
+                    let clip = n.clip?;
+                    // (The window's own clip is the window: overflowing it
+                    // counts.)
+                    let whole = clip.origin.y <= px(0.5) && clip.size.height >= size.height - px(0.5);
+                    Some(if whole { bottom } else { bottom.min(f32::from(clip.bottom())) })
+                })
+                .fold(0.0, f32::max);
+            let errors = review
+                .findings
+                .into_iter()
+                .filter(|f| f.level == olo_kit_base::review::Level::Error)
+                .map(|f| (f.kind, format!("{} at ({:.1}, {:.1}) {:.1}×{:.1}", f.text, f.x, f.y, f.width, f.height)))
+                .collect();
+            let _ = tx.send((errors, over, slack, lowest));
+        });
+    });
+    rx.recv_timeout(WAIT).expect("the window answered the layout review")
 }
 
 impl Lint {

@@ -83,7 +83,7 @@ impl Backend for WinitData {
     fn update_led_state(&mut self, _led_state: LedState) {}
 }
 
-pub fn run_winit() {
+pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     let mut event_loop = EventLoop::try_new().unwrap();
     let display = Display::new().unwrap();
     let mut display_handle = display.handle();
@@ -162,7 +162,13 @@ pub fn run_winit() {
             fps: fps_ticker::Fps::default(),
         }
     };
-    let mut state = AnvilState::init(display, event_loop.handle(), data, true);
+    let mut state = match AnvilState::init(display, event_loop.handle(), data, true, running) {
+        Ok(state) => state,
+        Err(why) => {
+            error!("{why}");
+            return;
+        }
+    };
     state.shm_state.update_formats(state.backend_data.backend.renderer().shm_formats());
     state.apply_output_settings(&output);
     state.space.map_output(&output, (0, 0));
@@ -311,7 +317,12 @@ pub fn run_winit() {
                             output.current_mode().map(|mode| Refresh::fixed(Duration::from_secs_f64(1_000f64 / mode.refresh as f64))).unwrap_or(Refresh::Unknown),
                             0,
                             wp_presentation_feedback::Kind::Vsync,
-                        )
+                        );
+                        // (Drawn and presented in one step: what the frame
+                        // showed of the windows programs watch, told now.)
+                        let mut drawn = state.sight_drawn(&output);
+                        drawn.confirm(&states);
+                        state.sight_presented(drawn, frame_target.into());
                     }
 
                     // Send frame events so that client start drawing their next frame

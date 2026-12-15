@@ -175,7 +175,7 @@ fn time_and_account_start_at_the_same_pixel_as_their_headings() {
         loop {
             let (tx, rx) = std::sync::mpsc::channel();
             window.with(move |cx| {
-                cx.flush_now();
+                assert!(cx.flush_now());
                 let _ = tx.send(cx.scale_factor());
             });
             if rx.recv_timeout(guard.saturating_duration_since(Instant::now())).expect("the window takes the scale") == scale {

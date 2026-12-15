@@ -4426,9 +4426,8 @@ mod dial_tests {
     #[test]
     fn another_programs_keys_are_kept_beside_rexs() {
         use std::os::unix::net::UnixListener;
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-agent-kept-beside-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-armada-keys/agent.sock".len());
+        let home = scratch.path().to_owned();
         let (rex_sock, other_sock) = (home.join("rex.sock"), home.join("other.sock"));
         let _listening = (UnixListener::bind(&rex_sock).unwrap(), UnixListener::bind(&other_sock).unwrap());
         let other = agent_kept_for("olo-armada-keys", "Olo Agent Armada: your SSH keys, while it is connected.");
@@ -4451,7 +4450,6 @@ mod dial_tests {
         assert!(own.contains("IdentityAgent ~/.local/state/olo-armada-keys/agent.sock"), "{own}");
         let no_sock = std::process::Command::new("sh").arg("-c").arg(&other).env("HOME", &home).env_remove("SSH_AUTH_SOCK").stdin(std::process::Stdio::null()).output().unwrap();
         assert_eq!(no_sock.status.code(), Some(AGENT_UNSUPPORTED_EXIT as i32));
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// What keeps the agent on a host tells `ssh` there of it: a file
@@ -4463,8 +4461,8 @@ mod dial_tests {
     #[test]
     fn ssh_on_the_host_finds_the_agent_with_no_variable() {
         use std::os::unix::net::UnixListener;
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-agent-kept-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let scratch = crate::script_dir();
+        let home = scratch.path().to_owned();
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::create_dir_all(home.join("dotfiles")).unwrap();
         std::fs::write(home.join("dotfiles/ssh-config"), "Host build\n    User you\n").unwrap();
@@ -4526,8 +4524,8 @@ mod dial_tests {
         assert_eq!(no_sock.status.code(), Some(AGENT_UNSUPPORTED_EXIT as i32));
         // Concurrent runs against a fresh symlinked ~/.ssh/config must never
         // truncate or duplicate the Include line, and must preserve the symlink.
-        let conc_home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-agent-kept-conc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&conc_home);
+        let scratch = crate::test_dir::new("agent-kept-conc-");
+        let conc_home = scratch.path().to_owned();
         std::fs::create_dir_all(conc_home.join(".ssh")).unwrap();
         std::fs::create_dir_all(conc_home.join("dots")).unwrap();
         let dot_cfg = conc_home.join("dots/config");
@@ -4551,8 +4549,8 @@ mod dial_tests {
         assert!(std::fs::symlink_metadata(conc_home.join(".ssh/config")).unwrap().file_type().is_symlink());
         // An existing unreadable ~/.ssh/config must NEVER be replaced with just the Include.
         use std::os::unix::fs::PermissionsExt as _;
-        let unread_home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-agent-kept-unread-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&unread_home);
+        let scratch = crate::test_dir::new("agent-kept-unread-");
+        let unread_home = scratch.path().to_owned();
         std::fs::create_dir_all(unread_home.join(".ssh")).unwrap();
         let unread_cfg = unread_home.join(".ssh/config");
         std::fs::write(&unread_cfg, "Host secret\n    User keepme\n").unwrap();
@@ -4561,8 +4559,6 @@ mod dial_tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         std::fs::set_permissions(&unread_cfg, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(std::fs::read_to_string(&unread_cfg).unwrap(), "Host secret\n    User keepme\n");
-        let _ = std::fs::remove_dir_all(&unread_home);
-        let _ = std::fs::remove_dir_all(&conc_home);
         // An account with no SSH config yet gets one, its own alone,
         // that says only this (seen on the rig: none was made, and
         // ssh there went on without the agent).
@@ -4571,7 +4567,6 @@ mod dial_tests {
         run();
         assert_eq!(std::fs::read_to_string(home.join(".ssh/config")).unwrap(), "Include ~/.ssh/olo-rex.conf\n\n");
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(home.join(".ssh/config")).unwrap().permissions()) & 0o777, 0o600);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// An SSH agent at `path` for the test, on a thread: asked for its
@@ -4685,15 +4680,8 @@ mod dial_tests {
     /// with `/dev/null` there starts no program of the person's.
     #[test]
     fn a_config_file_the_target_names_is_read_in_place_of_the_accounts() {
-        struct Gone(std::path::PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        // (On disk: /tmp is memory here.)
-        let home = std::path::PathBuf::from(format!("/var/tmp/olo-rex-config-file-{}", std::process::id()));
-        let _gone = Gone(home.clone());
+        let scratch = crate::test_dir::new("config-file-");
+        let home = scratch.path().to_owned();
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::write(home.join(".ssh/config"), "Host *\n    ProxyCommand /bin/false %h %p\n    Port 2222\n").unwrap();
         let own = home.join("own-config");
@@ -4716,9 +4704,8 @@ mod dial_tests {
     /// running it, with stand-ins for `rex` and for the helper.
     #[test]
     fn a_control_connection_goes_through_the_helper_where_it_is_and_straight_where_it_isnt() {
-        // (On disk: /tmp is memory here.)
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-rex-dial-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("dial-");
+        let dir = scratch.path().to_owned();
         let (home, bin) = (dir.join("home"), dir.join("bin"));
         let there = home.join(crate::helper::DIR);
         std::fs::create_dir_all(&there).unwrap();
@@ -4804,7 +4791,6 @@ mod dial_tests {
         assert_eq!(run(&dial_command(None, None)), "rex in .local/bin: __internal dial-stdio");
         script(&file("0a1b2c"), &helper("mine"));
         assert_eq!(run(&dial_command(None, Some("0a1b2c"))), format!("mine: -- {} __internal dial-stdio", home.join(".local/bin/rex").display()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4873,7 +4859,7 @@ mod dial_tests {
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
-        let dir = crate::quic::TestTempDir::new("olo-scmd");
+        let dir = crate::test_dir::new("scmd-");
         let home = dir.path().join("home with spaces");
         let there = home.join(crate::helper::DIR);
         let fake_path_dir = dir.path().join("fake-bin");
@@ -5825,7 +5811,7 @@ mod round3_mock_server_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn demote_link_if_dead_preserves_healthy_and_fresh_links() {
         let Some(bin) = crate::quic::find_test_helper(&std::env::current_exe().unwrap()) else { return };
-        let scratch = crate::quic::TestTempDir::new("olo-f5b");
+        let scratch = crate::test_dir::new("f5b-");
         for sub in ["home", "run", "state", "desktop"] {
             std::fs::create_dir_all(scratch.path().join(sub)).unwrap();
         }
@@ -7074,7 +7060,7 @@ mod round3_mock_server_tests {
         use std::os::unix::fs::PermissionsExt as _;
         use std::process::{Command, Stdio};
 
-        let dir = crate::quic::TestTempDir::new("olo-f13");
+        let dir = crate::test_dir::new("f13-");
         let home = dir.path().join("home");
         let there = home.join(crate::helper::DIR);
         std::fs::create_dir_all(&there).unwrap();

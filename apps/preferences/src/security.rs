@@ -1,17 +1,10 @@
-//! Security, in two tabs. Sign In: every way in besides the password,
-//! together (Ben, 2026-11-08: "centralize the settings for all of these
-//! under prefs -> security"): Touch ID's fingers (`touchid`), security keys
-//! (`security_keys`) and Face Unlock (`face_unlock`), each standing for
-//! the password wherever it's asked, all at once. Passwords: how Passwords
-//! keeps its secrets (syncing with 1Password, locking, `op` on the command
-//! line, the clipboard; Passwords follows these live), how Olo's keyring
-//! is going (olo-secrets, its state followed from the file it writes;
-//! Unlock when it's locked), and one-time codes: which of the phone and
-//! the mail accounts are looked in, and where codes go (`phone::codes`).
+//! Security shares the screen lock settings with Power and Screen Saver.
+//! The Passwords app has a separate page for sync, clipboard and op.
 
 use std::sync::{Arc, OnceLock};
 
 use olo_kit::SharedString;
+use olo_protocol::{PasswordManager, Settings};
 use olo_sync::Mutex;
 use serde::Deserialize;
 
@@ -32,54 +25,136 @@ use crate::{
     security_keys, touchid,
 };
 
-/// The panel's tabs.
-pub const TABS: [&str; 2] = ["Sign In", "Passwords"];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    SignIn,
+    ScreenLock,
+    Manager,
+    Codes,
+}
+
+const TABS: [(Tab, &str); 4] = [(Tab::SignIn, "Sign In"), (Tab::ScreenLock, "Screen Lock"), (Tab::Manager, "Password Manager"), (Tab::Codes, "Codes & Secrets")];
+
+impl Tab {
+    pub fn name(self) -> &'static str {
+        TABS[self as usize].1
+    }
+
+    pub fn reset(self, s: &mut Settings, from: &Settings) {
+        match self {
+            Self::SignIn => s.security.keys = from.security.keys.clone(),
+            Self::ScreenLock => {
+                if s.security.never_lock_by_itself.is_some() {
+                    s.security.never_lock_by_itself = Some(!from.security.automatic_locking());
+                }
+                s.screen_saver.lock = from.screen_saver.lock;
+                s.screen_saver.lock_minutes = from.screen_saver.lock_minutes;
+                s.power.lock_on_display_off = from.power.lock_on_display_off;
+                s.power.lock_when_away_seconds = from.power.lock_when_away_seconds;
+            }
+            Self::Manager => {
+                let p = &mut s.security.passwords;
+                let saved = &from.security.passwords;
+                p.lock_minutes = saved.lock_minutes;
+                if !p.manager_omitted.0 && !p.unlock_with_screen_omitted.0 {
+                    p.ssh_agent = saved.ssh_agent;
+                    p.manager = saved.manager;
+                    p.unlock_with_screen = saved.unlock_with_screen;
+                }
+            }
+            // Phone saves its code settings separately in phone.json.
+            Self::Codes => {}
+        }
+    }
+}
 
 pub struct State {
-    tab: usize,
-    /// Security keys', with Face Unlock's.
+    pub tab: Tab,
     pub keys: security_keys::State,
     pub touchid: touchid::State,
+    sensor: Arc<OnceLock<Option<bool>>>,
+    agent: Arc<Mutex<Option<Agent>>>,
+    launch: Arc<Mutex<Launch>>,
 }
 
 impl State {
     pub fn new(cx: &mut Cx<PanelView>) -> State {
-        State { tab: 0, keys: security_keys::State::new(cx), touchid: touchid::State::new(cx) }
+        let sensor = Arc::new(OnceLock::new());
+        if crate::power::demo() {
+            let _ = sensor.set(Some(true));
+        } else {
+            let (sensor, proxy) = (sensor.clone(), olo_kit::proxy());
+            std::thread::spawn(move || {
+                let _ = sensor.set(crate::power::presence_sensor());
+                proxy.send(crate::Msg::Redraw);
+            });
+        }
+        let agent = Arc::new(Mutex::new(None));
+        if cfg!(test) {
+            *agent.lock().unwrap() = Some(Agent::read());
+        } else {
+            let (agent, proxy) = (agent.clone(), olo_kit::proxy());
+            std::thread::spawn(move || {
+                let status = Agent::read();
+                *agent.lock().unwrap() = Some(status);
+                proxy.send(crate::Msg::Redraw);
+            });
+        }
+        State { agent, launch: Arc::default(), tab: Tab::SignIn, keys: security_keys::State::new(cx), touchid: touchid::State::new(cx), sensor }
     }
 }
 
-/// The tab named `tab` shown (`--tab`, and the names that opened Touch ID
-/// and Passwords' settings before: `Panel::tab_of`).
 pub fn show_tab(st: &mut State, tab: &str) {
-    if let Some(i) = TABS.iter().position(|t| t.eq_ignore_ascii_case(tab)) {
-        st.tab = i;
+    if tab.eq_ignore_ascii_case("Passwords") {
+        st.tab = Tab::Manager;
+    } else if let Some(&(choice, _)) = TABS.iter().find(|(_, name)| name.eq_ignore_ascii_case(tab)) {
+        st.tab = choice;
     }
 }
 
-pub fn ui(ui: &mut Ui, st: &mut State) {
+pub fn open_lock_settings(ui: &mut Ui) {
+    ui.button("Screen Lock…", |_, _| crate::prefs().handle_args(&["security".into(), "--tab".into(), "Screen Lock".into()]));
+}
+
+/// `battery` is true when this computer has a battery (app_server's
+/// power status reports its charge).
+pub fn ui(ui: &mut Ui, st: &mut State, battery: bool) {
     let items = ui.collect(|ui| match st.tab {
-        0 => sign_in(ui, st),
-        _ => ui.columns(passwords, passwords_more),
+        Tab::SignIn => sign_in(ui, st),
+        Tab::ScreenLock => screen_lock(ui, st.sensor.get().copied(), battery),
+        Tab::Manager => password_manager(ui, st),
+        Tab::Codes => ui.columns(crate::phone::codes, |ui| ui.bbox("Programs’ Secrets", secrets_note)),
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
         if let panel::State::Security(st) = &mut v.state {
-            st.tab = *i;
+            st.tab = TABS[*i].0;
         }
         cx.notify();
     });
-    let tabs: Vec<SharedString> = TABS.into_iter().map(SharedString::from).collect();
-    ui.add(div().flex_1().flex().flex_col().child(TabView::new("security-tabs", tabs, st.tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
+    let at = st.tab as usize;
+    let tabs: Vec<SharedString> = TABS.into_iter().map(|(_, name)| SharedString::from(name)).collect();
+    ui.add(div().flex_1().flex().flex_col().child(TabView::new("security-tabs", tabs, at).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
 }
 
-/// The Passwords tab by itself, as the Passwords app's own pane shows
-/// it (`panel::Page::Passwords`): the same settings, with no tab over
-/// them.
-pub fn passwords_ui(ui: &mut Ui, _: &mut State) {
-    ui.columns(passwords, passwords_more);
-}
+pub const PASSWORDS: (u32, u32) = (848, 164);
 
-/// That page's size: the tab's, without the tab view's frame round it.
-pub const PASSWORDS: (u32, u32) = (848, 400);
+pub fn passwords_ui(ui: &mut Ui) {
+    let p = ui.s.security.passwords.clone();
+    ui.columns(
+        |ui| {
+            ui.bbox("Passwords: Syncing with 1Password", |ui| {
+                ui.radio("Automatically", p.auto_sync, |s| s.security.passwords.auto_sync = true);
+                ui.radio("Only when I choose Sync Now", !p.auto_sync, |s| s.security.passwords.auto_sync = false);
+            });
+            ui.bbox("Passwords: Command line", |ui| {
+                ui.enabled_if(p.manager == PasswordManager::Olo, |ui| {
+                    ui.check_wrapped("Answer 1Password’s op command", p.op_cli, |s, v| s.security.passwords.op_cli = v);
+                });
+            });
+        },
+        |ui| clipboard(ui, &p),
+    );
+}
 
 /// Every way in besides the password, side by side.
 fn sign_in(ui: &mut Ui, st: &mut State) {
@@ -95,36 +170,174 @@ fn sign_in(ui: &mut Ui, st: &mut State) {
     ui.add_columns(left, right);
 }
 
-fn passwords(ui: &mut Ui) {
-    let p = ui.s.security.passwords.clone();
-    ui.bbox("Passwords: Syncing with 1Password", |ui| {
-        ui.radio("Automatically", p.auto_sync, |s| s.security.passwords.auto_sync = true);
-        ui.radio("Only when I choose Sync Now", !p.auto_sync, |s| s.security.passwords.auto_sync = false);
+fn screen_lock(ui: &mut Ui, sensor: Option<Option<bool>>, battery: bool) {
+    let supported = ui.s.security.never_lock_by_itself.is_some();
+    let automatic = ui.s.security.automatic_locking();
+    ui.enabled_if(supported, |ui| {
+        ui.bbox("Automatic Locking", |ui| {
+            ui.radio("Lock on sleep and follow the settings below", automatic, |s| s.security.never_lock_by_itself = Some(false));
+            ui.radio("Never lock by itself", !automatic, |s| s.security.never_lock_by_itself = Some(true));
+            let warning = "Anyone who picks up this computer can use it while it’s on.";
+            if automatic {
+                ui.note(warning);
+            } else {
+                ui.problem_note(warning);
+                ui.note("Olo keeps the settings below but pauses automatic locks.");
+            }
+            if !supported {
+                ui.note("Update Olo to turn off automatic locking.");
+            }
+        });
     });
-    ui.bbox("Passwords: Locking", |ui| {
-        let label = "Lock after idle for:";
-        let divider = divider_for(&[label]);
-        minutes_menu(ui, "pw-lock", label, divider, &[1, 5, 10, 30, 60, 0], p.lock_minutes, |s, m| s.security.passwords.lock_minutes = m);
-        ui.check("Lock when the screen locks", p.lock_with_screen, |s, v| s.security.passwords.lock_with_screen = v);
-    });
-    clipboard(ui, &p);
-    ui.bbox("Passwords: Command line", |ui| {
-        ui.check("Answer 1Password’s op command", p.op_cli, |s, v| s.security.passwords.op_cli = v);
-        // (Served from the next login, or as soon as Passwords is opened:
-        // nothing started from here, which the layout lint toggles too.)
-        ui.check("Be the SSH agent (ssh, git)", p.ssh_agent, |s, v| s.security.passwords.ssh_agent = v);
-        if p.ssh_agent {
-            ssh_config_note(ui);
-        }
-    });
+    let saver = ui.s.screen_saver.clone();
+    let power = ui.s.power.clone();
+    ui.columns(
+        |ui| {
+            ui.bbox_with_reset("Screen Saver", automatic, |ui| {
+                let runs = saver.enabled && saver.run_minutes > 0;
+                ui.enabled_if(automatic && runs, |ui| {
+                    ui.check("Password lock", saver.lock, |s, on| s.screen_saver.lock = on);
+                    ui.enabled_if(saver.lock, |ui| crate::screensaver::minutes_slider_from(ui, "lock-minutes", "Lock after", saver.run_minutes.max(1), saver.lock_minutes, |s, v| s.screen_saver.lock_minutes = v));
+                });
+                if automatic && runs {
+                    ui.note(olo_kit::tr!(
+                        "The screen saver starts after {} of inactivity. It can only lock the screen while it’s running. Both timers start together.",
+                        crate::power::minutes_text(saver.run_minutes)
+                    ));
+                } else if automatic {
+                    ui.note("Turn on the screen saver to use its password lock.");
+                }
+                ui.button("Screen Saver…", |_, _| crate::prefs().open("screensaver"));
+            });
+            ui.note("Choose Lock Screen in Deskbar to lock the screen now.");
+        },
+        |ui| {
+            ui.bbox_with_reset("Displays", automatic, |ui| {
+                ui.enabled_if(automatic, |ui| {
+                    ui.check_wrapped("Lock when the displays turn off", power.lock_on_display_off, |s, on| s.power.lock_on_display_off = on);
+                });
+                let off = |on_battery| crate::power::minutes_text(power.idle_minutes(on_battery).0);
+                if battery {
+                    ui.note(olo_kit::tr!("Display timeout on battery: {}. Plugged in: {}.", off(true), off(false)));
+                } else {
+                    ui.note(olo_kit::tr!("Display timeout: {}.", off(false)));
+                }
+                ui.button("Power…", |_, _| crate::prefs().handle_args(&["power".into(), "--tab".into(), "Battery & Idle".into()]));
+            });
+            ui.bbox_with_reset("Presence", automatic, |ui| match sensor {
+                None => ui.note("Checking for a presence sensor…"),
+                Some(None) => ui.note("Olo found no presence sensor."),
+                Some(Some(readable)) => {
+                    ui.enabled_if(automatic, crate::power::away_menu);
+                    ui.note(if readable { "Change wake and dim settings in Power." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
+                }
+            });
+        },
+    );
 }
 
-/// Passwords' tab's second column: one-time codes (where they're looked
-/// for, the phone's and the mail accounts', and where they go), and the
-/// keyring.
-fn passwords_more(ui: &mut Ui) {
-    crate::phone::codes(ui);
-    ui.bbox("Programs’ Secrets", secrets_note);
+fn password_manager(ui: &mut Ui, st: &mut State) {
+    let p = ui.s.security.passwords.clone();
+    let supported = !p.manager_omitted.0 && !p.unlock_with_screen_omitted.0;
+    let olo = p.manager == PasswordManager::Olo;
+    if !supported {
+        ui.note("Update Olo to choose a password manager and unlock with the screen.");
+    }
+    ui.columns(
+        |ui| {
+            ui.enabled_if(supported, |ui| {
+                ui.bbox("Default Manager", |ui| {
+                    ui.radio("Olo Passwords", olo, |s| s.security.passwords.manager = PasswordManager::Olo);
+                    ui.radio("1Password", !olo, |s| s.security.passwords.manager = PasswordManager::OnePassword);
+                    ui.check_wrapped("Use this manager for SSH and Git", p.ssh_agent, |s, v| s.security.passwords.ssh_agent = v);
+                    if supported {
+                        ssh_note(ui, st, p.manager, p.ssh_agent);
+                    }
+                })
+            });
+            ui.bbox("Olo Passwords", |ui| {
+                ui.note(if olo {
+                    "Change how Olo Passwords syncs with 1Password, clears the clipboard and answers the op command."
+                } else {
+                    "Olo Passwords stays locked when you unlock the screen. It keeps your settings for when you switch back."
+                });
+                ui.button("Olo Passwords Settings…", |_, _| crate::prefs().open("passwords"));
+            });
+        },
+        |ui| {
+            if olo {
+                ui.bbox("Locking and Unlocking", |ui| {
+                    if supported {
+                        ui.add(StringView::new("Locking your screen always locks Olo Passwords.").wrap(true));
+                    }
+                    idle_lock(ui);
+                    ui.enabled_if(supported, |ui| ui.check_wrapped("Unlock with the screen", p.unlock_with_screen, |s, on| s.security.passwords.unlock_with_screen = on));
+                    if supported && p.unlock_with_screen {
+                        ui.note("Enter your password once to unlock both. If you chose Lock in the File menu, Passwords stays locked.");
+                    }
+                });
+                if supported && p.unlock_with_screen {
+                    ui.bbox("Face and Fingerprint", |ui| {
+                        ui.add(StringView::new("After you use your password once this session, your face or fingerprint can unlock both if Passwords allows it.").wrap(true));
+                    });
+                }
+            } else {
+                ui.bbox("Locking and Unlocking", |ui| {
+                    ui.add(StringView::new("1Password decides when to lock. Unlocking your screen won’t unlock 1Password.").wrap(true));
+                    ui.note("In 1Password, open Settings, then Security to choose when it locks and how to unlock it.");
+                    let status = st.launch.clone();
+                    let now = *status.lock().unwrap();
+                    ui.enabled_if(now != Launch::Opening, |ui| {
+                        ui.button("Open 1Password", move |_, _| {
+                            let mut launch = status.lock().unwrap();
+                            if *launch == Launch::Opening {
+                                return;
+                            }
+                            *launch = Launch::Opening;
+                            drop(launch);
+                            olo_kit::proxy().send(crate::Msg::Redraw);
+                            let (status, proxy) = (status.clone(), olo_kit::proxy());
+                            std::thread::spawn(move || {
+                                *status.lock().unwrap() = if open_onepassword() { Launch::Ready } else { Launch::Unavailable };
+                                proxy.send(crate::Msg::Redraw);
+                            });
+                        })
+                    });
+                    if now == Launch::Unavailable {
+                        ui.problem_note("Olo couldn’t open 1Password. Check that it’s installed.");
+                    }
+                });
+                ui.bbox("Approve Without Asking", |ui| {
+                    ui.add(
+                        StringView::new(
+                            "During approval, Olo can say yes when 1Password asks to unlock for you. You’ll see a notice each time. Other requests still ask. Locking your screen ends approval.",
+                        )
+                        .wrap(true),
+                    );
+                });
+            }
+        },
+    );
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Launch {
+    #[default]
+    Ready,
+    Opening,
+    Unavailable,
+}
+
+fn open_onepassword() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    olo_xdg::desktop_entry::find("1password").or_else(|| olo_xdg::desktop_entry::find("com.onepassword.OnePassword")).is_some_and(|app| app.launch().is_ok())
+}
+
+fn idle_lock(ui: &mut Ui) {
+    let label = "Lock after idle for:";
+    minutes_menu(ui, "pw-lock", label, divider_for(&[label]), &[1, 5, 10, 30, 60, 0], ui.s.security.passwords.lock_minutes, |s, m| s.security.passwords.lock_minutes = m);
 }
 
 fn clipboard(ui: &mut Ui, p: &olo_protocol::PasswordsSecurity) {
@@ -142,7 +355,7 @@ fn clipboard(ui: &mut Ui, p: &olo_protocol::PasswordsSecurity) {
             "pw-clear",
             names,
             i,
-            |f| f.label("Clear copied secrets after:").divider(170.0),
+            |f| f.label("Clear copied secrets after:").divider(divider_for(&["Clear copied secrets after:"])),
             |s, i| {
                 if let Some(&c) = CHOICES.get(i) {
                     s.security.passwords.clear_seconds = c;
@@ -152,50 +365,86 @@ fn clipboard(ui: &mut Ui, p: &olo_protocol::PasswordsSecurity) {
     });
 }
 
-/// Where `~/.ssh/config` sends ssh to another agent (1Password's app's),
-/// said, and changed to Passwords' when the person asks: only once this
-/// session's programs have Passwords' agent in `SSH_AUTH_SOCK` (olo-session
-/// sets it as a login starts), so ssh is never left with none.
-fn ssh_config_note(ui: &mut Ui) {
-    let (path, other, ours) = ssh_setup();
-    let Some(other) = other else {
-        ui.note("ssh, git and other programs sign in with the SSH keys in Passwords, each one allowed the first time it asks.");
-        return;
-    };
-    ui.note(olo_kit::tr!("Your ssh configuration (~/.ssh/config) sends ssh to another agent, {}, so it doesn’t use the keys in Passwords.", other));
-    if !ours {
-        ui.note("From your next login, Passwords can be ssh’s agent here too.");
-        return;
+#[derive(Clone)]
+struct Agent {
+    current: Option<PasswordManager>,
+    override_path: Option<String>,
+    write_error: Option<String>,
+}
+
+impl Agent {
+    #[cfg(not(test))]
+    fn read() -> Self {
+        let current = std::env::var_os("SSH_AUTH_SOCK").map(std::path::PathBuf::from).and_then(|path| {
+            if path == olo_xdg::ssh_agent_socket() {
+                Some(PasswordManager::Olo)
+            } else if Some(path) == olo_xdg::onepassword_agent_socket() {
+                Some(PasswordManager::OnePassword)
+            } else {
+                None
+            }
+        });
+        let override_path = std::fs::read_to_string(olo_keychain::ssh_config::path()).ok().and_then(|t| olo_keychain::ssh_config::other_agent(&t));
+        Self { current, override_path, write_error: None }
     }
-    let done = ui.on_click_view(move |_, cx| {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let new = olo_keychain::ssh_config::use_session_agent(&text);
-            let tmp = path.with_extension("olo-new");
-            if std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
-                let _ = std::fs::remove_file(&tmp);
+
+    #[cfg(test)]
+    fn read() -> Self {
+        Self { current: Some(PasswordManager::Olo), override_path: Some("~/.1password/agent.sock".into()), write_error: None }
+    }
+}
+
+fn use_passwords_for_ssh(path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let text = std::fs::read_to_string(path)?;
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(olo_keychain::ssh_config::use_session_agent(&text).as_bytes())?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn ssh_note(ui: &mut Ui, st: &State, manager: PasswordManager, checked: bool) {
+    let Some(agent) = st.agent.lock().unwrap().clone() else { return };
+    if !checked {
+        ui.note("At your next sign-in, Olo will leave your SSH agent alone.");
+    } else if let Some(other) = agent.override_path.filter(|path| {
+        manager != PasswordManager::OnePassword || (path != "~/.1password/agent.sock" && Some(std::path::PathBuf::from(path)) != olo_xdg::onepassword_agent_socket())
+    }) {
+        ui.note(olo_kit::tr!("Your SSH configuration names another agent, {}. Check IdentityAgent in ~/.ssh/config.", other));
+        if manager == PasswordManager::Olo && agent.current == Some(manager) {
+            let state = st.agent.clone();
+            ui.button("Use Passwords for ssh", move |_, _| {
+                let (state, proxy) = (state.clone(), olo_kit::proxy());
+                std::thread::spawn(move || {
+                    if !cfg!(test) {
+                        match use_passwords_for_ssh(&olo_keychain::ssh_config::path()) {
+                            Ok(()) => {
+                                let agent = Agent::read();
+                                *state.lock().unwrap() = Some(agent);
+                            }
+                            Err(error) => {
+                                if let Some(agent) = state.lock().unwrap().as_mut() {
+                                    agent.write_error = Some(error.to_string());
+                                }
+                            }
+                        }
+                        proxy.send(crate::Msg::Redraw);
+                    }
+                });
+            });
+            if let Some(error) = agent.write_error {
+                ui.problem_note(olo_kit::tr!("Couldn’t save “{}”: {}", "~/.ssh/config", error));
             }
         }
-        cx.notify();
-    });
-    ui.button("Use Passwords for ssh", done);
-}
-
-/// `~/.ssh/config`, the other agent it sends ssh to (if any), and whether
-/// this session's programs have Passwords' agent.
-#[cfg(not(test))]
-fn ssh_setup() -> (std::path::PathBuf, Option<String>, bool) {
-    let path = olo_keychain::ssh_config::path();
-    let other = std::fs::read_to_string(&path).ok().and_then(|t| olo_keychain::ssh_config::other_agent(&t));
-    let ours = std::env::var_os("SSH_AUTH_SOCK").is_some_and(|s| std::path::Path::new(&s) == olo_xdg::ssh_agent_socket());
-    (path, other, ours)
-}
-
-/// (The lint's, whoever runs it: never the person's own ssh setup. The
-/// panel's tallest, with its button, as on a machine that used
-/// 1Password's agent; a config nowhere, should the button be pressed.)
-#[cfg(test)]
-fn ssh_setup() -> (std::path::PathBuf, Option<String>, bool) {
-    ("/nonexistent/.ssh/config".into(), Some("~/.1password/agent.sock".into()), true)
+    } else if agent.current != Some(manager) {
+        ui.note("Sign in again to use this manager for SSH. If your login provides an agent, Olo keeps it.");
+    } else if manager == PasswordManager::Olo {
+        ui.note("SSH uses Olo Passwords in this session.");
+    } else {
+        ui.note("SSH uses 1Password in this session.");
+    }
 }
 
 /// What olo-secrets says it's doing (`$XDG_RUNTIME_DIR/olo-secrets.json`).
@@ -298,4 +547,22 @@ fn secrets_note(ui: &mut Ui) {
 fn seconds_text(s: u32) -> String {
     // (In the language chosen, its forms for the number.)
     if s % 60 == 0 { olo_kit::words::count(u64::from(s / 60), "1 minute", "{n} minutes") } else { olo_kit::words::count(u64::from(s), "1 second", "{n} seconds") }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[test]
+fn a_leftover_file_does_not_block_the_switch_to_passwords_for_ssh() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = test_dir::new("ssh-");
+    let path = dir.path().join("config");
+    std::fs::write(&path, "Host *\n  IdentityAgent ~/.1password/agent.sock\n  User ana\n").unwrap();
+    std::fs::write(dir.path().join("config.olo-new"), "unfinished").unwrap();
+    use_passwords_for_ssh(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("  IdentityAgent SSH_AUTH_SOCK\n  User ana\n"), "{text}");
+    assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
 }

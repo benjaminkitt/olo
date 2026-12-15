@@ -79,7 +79,7 @@ struct Seen {
 /// it: three things posted to its looper, run in that order.
 fn step(window: &WindowHandle<Holder>, bodies: &Arc<AtomicUsize>, change: impl FnOnce(&mut Holder, &mut Cx<Holder>) + Send + 'static) -> Seen {
     window.update(change);
-    window.with(|cx| cx.flush_now());
+    window.with(|cx| assert!(cx.flush_now()));
     let (tx, rx) = mpsc::channel();
     let counted = bodies.clone();
     window.update(move |holder, cx| {

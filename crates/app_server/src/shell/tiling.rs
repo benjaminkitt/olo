@@ -277,6 +277,29 @@ pub(crate) fn note_joined(w: &WindowElement, frame: Rectangle<i32, Logical>) {
 #[derive(Default)]
 struct Travelled(RefCell<Option<Trip>>);
 
+/// What a window's last trip to another display left behind, kept over a
+/// reload: the display's connector, its usable area then, and the frame
+/// the window had there and the one Restore went back to there (x, y,
+/// width, height each; a zoomed window has only the second).
+pub type Left = (String, (i32, i32, i32, i32), Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>);
+
+fn rect(r: Rectangle<i32, Logical>) -> (i32, i32, i32, i32) {
+    (r.loc.x, r.loc.y, r.size.w, r.size.h)
+}
+
+fn unrect((x, y, w, h): (i32, i32, i32, i32)) -> Rectangle<i32, Logical> {
+    Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+}
+
+/// The display `w` last left and the frames it had there, if it had a
+/// frame of its own or one for Restore (tiled, it follows the display).
+pub(crate) fn trip_left(w: &WindowElement) -> Option<Left> {
+    let t = w.user_data().get::<Travelled>()?;
+    let t = t.0.borrow();
+    let t = t.as_ref()?;
+    (t.left.frame.is_some() || t.left.pre.is_some()).then(|| (t.home.clone(), rect(t.home_area), t.left.frame.map(rect), t.left.pre.map(rect)))
+}
+
 /// `frame` zoomed along `axis` of `area`: all of it that way, and as it
 /// is the other (moved in only as far as it must to be on it).
 pub fn zoom_along(frame: Rectangle<i32, Logical>, area: Rectangle<i32, Logical>, axis: Axis) -> Rectangle<i32, Logical> {
@@ -1190,6 +1213,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         Self::set_part(window, tile.and(part));
     }
 
+    /// After a reload: the trip `w` was on, so that its display coming back
+    /// gives it back the frame it had there (`trip_left`).
+    pub(crate) fn restore_trip(w: &WindowElement, (home, area, frame, pre): &Left) {
+        let left = Carried { frame: frame.map(unrect), pre: pre.map(unrect), along_from: None, zoomed_from: None };
+        let trip = Trip { home: home.clone(), home_area: unrect(*area), left, left_arrangement: Self::arrangement_of(w), arrived: Carried { frame: None, pre: None, ..left }, joined: None };
+        w.user_data().insert_if_missing(Travelled::default);
+        *w.user_data().get::<Travelled>().unwrap().0.borrow_mut() = Some(trip);
+    }
+
     /// `w`'s own arrangement (its tile, the part its edges were dragged
     /// to, its zoom along one axis), to give back later
     /// ([`Self::rearrange`]).
@@ -1846,6 +1878,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         let to = outputs[if back { (i + outputs.len() - 1) % outputs.len() } else { (i + 1) % outputs.len() }].clone();
+        window.meta().moved_by_hand();
         self.move_to_output(window, &from, &to, false);
         self.focus_window(window);
     }
@@ -1907,7 +1940,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let geometry = self.space.element_geometry(window);
             let arranged = Self::arrangement_of(window);
             let joined_only = |t: &Trip| t.joined.is_some_and(|g| window.meta().joined.get().is_some_and(|j| j.group == g && j.untouched(geometry, arranged)));
-            let back = trip.filter(|t| t.home == to.name() && t.home_area == dest && (home || t.arrived == here || joined_only(t)));
+            // (Its display come back: back to it even if its room there
+            // isn't what it was, its frames moved with the room and kept
+            // in it. On a person's screens Deskbar comes back to the
+            // display a moment after the windows do, so the room beside it
+            // was another, and a window cut down to fit the other display
+            // stayed so: found on a laptop with a monitor, 2026-12-14.)
+            let back = trip.as_ref().filter(|t| t.home == to.name() && (t.home_area == dest || home) && (home || t.arrived == here || joined_only(t)));
             if let Some(t) = &back {
                 // Its own frame and arrangement are the ones it goes back
                 // to now.
@@ -1915,7 +1954,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 Self::rearrange(window, t.left_arrangement);
             }
             let there = match &back {
-                Some(t) => t.left,
+                Some(t) if t.home_area == dest => t.left,
+                Some(t) => {
+                    let onto = |r: Rectangle<i32, Logical>| {
+                        let size = Size::from((r.size.w.min(dest.size.w), r.size.h.min(dest.size.h)));
+                        let loc = r.loc - t.home_area.loc + dest.loc;
+                        let x = loc.x.clamp(dest.loc.x, dest.loc.x + dest.size.w - size.w);
+                        let y = loc.y.clamp(dest.loc.y, dest.loc.y + dest.size.h - size.h);
+                        Rectangle::new(Point::from((x, y)), size)
+                    };
+                    Carried { frame: t.left.frame.map(onto), pre: t.left.pre.map(onto), along_from: t.left.along_from.map(onto), zoomed_from: t.left.zoomed_from.map(onto) }
+                }
                 None => {
                     // What unzooming it puts back goes along too.
                     let along_from = here.along_from.map(place);
@@ -1933,7 +1982,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             };
             info!(window = window.id(), from = from.name(), to = to.name(), back = back.is_some(), ?here, ?there, zoomed, ?along, "to another display");
             window.user_data().insert_if_missing(Travelled::default);
-            *window.user_data().get::<Travelled>().unwrap().0.borrow_mut() = Some(Trip { home: from.name(), home_area: src, left: here, left_arrangement, arrived: there, joined: None });
+            // A dock can lose several monitors while the lid stays shut.
+            // Keep the frame from the panel, before a smaller screen cut it down.
+            let onward = !home && !window.meta().moved_on_purpose.get() && window.meta().away.borrow().as_ref().is_some_and(|(key, _)| *key != crate::desktop::display_key(from));
+            let next = match trip.as_ref().filter(|_| onward && back.is_none()) {
+                Some(t) => Trip { arrived: there, joined: None, ..t.clone() },
+                None => Trip { home: from.name(), home_area: src, left: here, left_arrangement, arrived: there, joined: None },
+            };
+            *window.user_data().get::<Travelled>().unwrap().0.borrow_mut() = Some(next);
             if let Some(p) = window.user_data().get::<PreZoom>() {
                 *p.0.borrow_mut() = there.pre;
             }
@@ -2350,7 +2406,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let tab_x = |s: &Self, w: &WindowElement| {
             let at = s.space.element_location(w).unwrap_or_default();
-            let (title, size) = (w.title(), w.geometry().size);
+            let (title, size) = (w.window_label(), w.geometry().size);
             at.x + w.decoration().tab_layout(&title, size).x
         };
         let mut order: Vec<(i32, usize, WindowElement)> = windows.iter().enumerate().map(|(z, w)| (tab_x(self, w), windows.len() - z, w.clone())).collect();
@@ -2362,7 +2418,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let own = self.own_frame(w).unwrap_or_default().size;
             // Its tab as wide as its title wants (as on a wide window).
             let tab = {
-                let title = w.title();
+                let title = w.window_label();
                 let mut d = w.decoration();
                 d.tab_offset = 0;
                 d.tab_layout(&title, Size::from((area.size.w, 1))).width
@@ -2440,7 +2496,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let tabs: Vec<i32> = rolled
             .iter()
             .map(|w| {
-                let (title, content) = (w.title(), w.inner_size(cell.size));
+                let (title, content) = (w.window_label(), w.inner_size(cell.size));
                 let mut d = w.decoration();
                 d.tab_offset = 0;
                 d.tab_layout(&title, content).width
@@ -2671,6 +2727,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// display, cascaded; the rest are fitted to the display they are on
     /// (re-tiled, re-zoomed, or shrunk to fit).
     pub fn rehome_windows(&mut self) {
+        // A change of layout can put a parked window on another display
+        // when its original display is missing (display_of).
+        self.sight_changed = true;
         let all: Vec<WindowElement> = self.space.elements().cloned().collect();
         for w in &all {
             self.rehome_window(w);

@@ -727,9 +727,8 @@ mod tests {
 
         // Explicit opt-out survives BOTH same-version reload AND an old-schema
         // rewrite (e.g. a still-running older Deskbar dropping background_migrated).
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-perf-mig-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("performance.json");
+        let dir = crate::test_dir::new("performance-");
+        let path = dir.path().join("performance.json");
         let mut opted_out = migrated_v1;
         opted_out.background.retain(|b| b != "jato");
         opted_out.save_to(&path).unwrap();
@@ -738,6 +737,5 @@ mod tests {
         std::fs::write(&path, old_rewritten).unwrap();
         let reloaded = PerformanceSettings::load_from(&path);
         assert!(!reloaded.background.iter().any(|b| b == "jato"), "explicit opt-out must survive an old-schema rewrite");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

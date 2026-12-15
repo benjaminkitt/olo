@@ -365,10 +365,11 @@ mod tests {
         // (When it was started: the time alone of today, its day too of another.)
         assert!(!there.rows[0].started_said().is_empty() && there.rows[1].started_said().is_empty());
         let at = |day, hour, minute| olo_kit::clock::Local { year: 2026, month: 10, day, weekday: 4, hour, minute, second: 0 };
-        assert_eq!(started_at(at(26, 14, 2), at(26, 19, 30), at(25, 19, 30)), "2:02 PM");
-        assert_eq!(started_at(at(26, 0, 7), at(26, 19, 30), at(25, 19, 30)), "12:07 AM");
-        assert_eq!(started_at(at(25, 23, 59), at(26, 19, 30), at(25, 19, 30)), "Yesterday");
-        assert_eq!(started_at(at(24, 9, 0), at(26, 19, 30), at(25, 19, 30)), "Nov 24");
+        let today = olo_kit::widgets::month::Day::new(2026, 11, 26);
+        assert_eq!(started_at(at(26, 14, 2), today), "2:02 PM");
+        assert_eq!(started_at(at(26, 0, 7), today), "12:07 AM");
+        assert_eq!(started_at(at(25, 23, 59), today), "Yesterday");
+        assert_eq!(started_at(at(24, 9, 0), today), "Nov 24");
         // (Those that run, the one started last first; then by name.)
         let mut rows = vec![
             ScreenRow { name: "b".into(), running: true, started: Some(10), ..Default::default() },
@@ -389,11 +390,10 @@ mod tests {
         let old = read(Some(0), status).unwrap();
         assert_eq!((old.running, old.rows.len()), (vec!["old-name".to_owned()], 0));
         // (The script: status 69 and nothing said where there is no helper.)
-        let home = std::env::temp_dir().join(format!("olo-rex-host-screens-asked-{}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap();
+        let scratch = crate::test_dir::new("host-screens-asked-");
+        let home = scratch.path().to_owned();
         let ran = std::process::Command::new("sh").arg("-c").arg(asked_script()).env("HOME", &home).output().unwrap();
         assert_eq!((ran.status.code(), ran.stdout.is_empty()), (Some(69), true));
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Agy Finding 4: `asked_script` distinguishes a pre-Step-5 helper (has
@@ -407,8 +407,8 @@ mod tests {
         let status_json = r#"{"bytes":100,"chrome":null,"default":"desktop","installed":"2026.11.27","missing":[],"older":{},"running":[],"software_drawing":true}"#;
 
         // 1. Pre-Step-5 helper: answers `screen --help`/`status`/`list`, exits 2 on `--protocol`.
-        let home_old = std::path::PathBuf::from(format!("/var/tmp/olo-rex-host-screens-f4-old-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home_old);
+        let scratch = crate::test_dir::new("host-screens-f4-old-");
+        let home_old = scratch.path().to_owned();
         let dir_old = home_old.join(".local/share/olo/rex-link");
         std::fs::create_dir_all(&dir_old).unwrap();
         let h_old = dir_old.join(format!("olo-rex-link-old-{arch}"));
@@ -421,14 +421,13 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&h_old, std::fs::Permissions::from_mode(0o755)).unwrap();
         let out_old = std::process::Command::new("sh").arg("-c").arg(asked_script()).env("HOME", &home_old).output().unwrap();
-        let _ = std::fs::remove_dir_all(&home_old);
         let there_old = read(out_old.status.code().map(|c| c as u32), &String::from_utf8_lossy(&out_old.stdout)).unwrap();
         assert!(there_old.helper, "pre-Step-5 helper must still set helper=true for Host window");
         assert!(!there_old.helper_follow, "pre-Step-5 helper without --protocol follow must set helper_follow=false");
 
         // 2. Step-5+ helper: answers `screen --protocol` with proto>=1 and `"follow"`.
-        let home_new = std::path::PathBuf::from(format!("/var/tmp/olo-rex-host-screens-f4-new-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home_new);
+        let scratch = crate::test_dir::new("host-screens-f4-new-");
+        let home_new = scratch.path().to_owned();
         let dir_new = home_new.join(".local/share/olo/rex-link");
         std::fs::create_dir_all(&dir_new).unwrap();
         let h_new = dir_new.join(format!("olo-rex-link-new-{arch}"));
@@ -441,7 +440,6 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&h_new, std::fs::Permissions::from_mode(0o755)).unwrap();
         let out_new = std::process::Command::new("sh").arg("-c").arg(asked_script()).env("HOME", &home_new).output().unwrap();
-        let _ = std::fs::remove_dir_all(&home_new);
         let there_new = read(out_new.status.code().map(|c| c as u32), &String::from_utf8_lossy(&out_new.stdout)).unwrap();
         assert!(there_new.helper);
         assert!(there_new.helper_follow, "Step-5+ helper with --protocol follow must set helper_follow=true");
@@ -449,8 +447,8 @@ mod tests {
         // 3. Round 2 Confirming Finding 1 (multi-helper host): even when a
         //    pre-Step-5 legacy helper has a NEWER mtime than a Step-5+ helper,
         //    `asked_script` must prefer the follow-capable helper (matching `screen_command`).
-        let home_multi = std::path::PathBuf::from(format!("/var/tmp/olo-rex-host-screens-f4-multi-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home_multi);
+        let scratch = crate::test_dir::new("host-screens-f4-multi-");
+        let home_multi = scratch.path().to_owned();
         let dir_multi = home_multi.join(".local/share/olo/rex-link");
         std::fs::create_dir_all(&dir_multi).unwrap();
         let h_follow = dir_multi.join(format!("olo-rex-link-follow-{arch}"));
@@ -475,7 +473,6 @@ mod tests {
         assert!(std::process::Command::new("touch").args(["-t", "202601010000"]).arg(&h_follow).status().unwrap().success());
         assert!(std::process::Command::new("touch").args(["-t", "202601020000"]).arg(&h_legacy_newer).status().unwrap().success());
         let out_multi = std::process::Command::new("sh").arg("-c").arg(asked_script()).env("HOME", &home_multi).output().unwrap();
-        let _ = std::fs::remove_dir_all(&home_multi);
         let there_multi = read(out_multi.status.code().map(|c| c as u32), &String::from_utf8_lossy(&out_multi.stdout)).unwrap();
         assert!(there_multi.helper);
         assert!(there_multi.helper_follow, "multi-helper host must prefer follow-capable helper over newer-mtime legacy helper");
@@ -506,10 +503,9 @@ mod tests {
         let script = helper_script("status");
         assert!(script.contains(r#"olo-rex-link-*-"$(uname -m)""#) && script.contains(r#"exec "$h" screen status"#) && script.ends_with("exit 69"));
         // (Run here with no helper in a made-up home: 69, nothing said.)
-        let home = std::env::temp_dir().join(format!("olo-rex-host-screens-{}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap();
+        let scratch = crate::test_dir::new("host-screens-");
+        let home = scratch.path().to_owned();
         let ran = std::process::Command::new("sh").arg("-c").arg(&script).env("HOME", &home).output().unwrap();
         assert_eq!((ran.status.code(), ran.stdout.is_empty()), (Some(69), true));
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

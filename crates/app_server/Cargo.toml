@@ -16,14 +16,16 @@ name = "fullscreen_clear"
 required-features = ["udev"]
 
 [dependencies]
+shlex = "1.3"
 olo-crash.workspace = true
+olo-login-key = { path = "../login-key" }
 olo-sync.workspace = true
 olo-system.workspace = true
 olo-boot-gpu.workspace = true
 # Which GPU's drivers a program is given (`gpu`: `egl_vendor`), and, in
 # tests, the kit's measures, which the boot splash's field keeps
 # (plymouth.rs).
-olo-kit-base.workspace = true
+olo-kit-base = { workspace = true, features = ["collation"] }
 olo-color.workspace = true
 # HDR wallpapers' half floats.
 half = "2"
@@ -50,6 +52,9 @@ olo-xdg.workspace = true
 olo-fork-settings.workspace = true
 tiny-skia = "0.12"
 cosmic-text = "0.19"
+emojis = "0.9"
+olo-emoji = { path = "../emoji" }
+unicode-segmentation = "1.13"
 olo-images.workspace = true
 # Smithay's libinput, with the newer options (three-finger drag, plugins).
 input = { version = "0.10", optional = true, features = ["libinput_1_30"] }
@@ -94,6 +99,7 @@ drm-ffi = "0.9"
 mlua = { version = "0.10", features = ["lua54", "vendored"] }
 # examples/color_probe: a client tagging its window's colours.
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+# tests/swipes: a window that hears its swipes (pointer gestures, unstable).
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 # tests/zoom_refit and tests/deskbar_clear: a stand-in for Deskbar, a layer surface.
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

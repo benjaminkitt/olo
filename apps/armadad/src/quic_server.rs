@@ -96,6 +96,7 @@ pub fn run_quic_bridge(sock_path: PathBuf, user_handle: String, user_email: Stri
 /// The QUIC connection the app makes to `endpoint`, its requests passed to the daemon at
 /// `sock_path` as `identity`'s, each stream opened with `token`.
 async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity, sock_path: PathBuf) -> Result<(), String> {
+    let bridge_port = endpoint.local_addr().map_err(|e| e.to_string())?.port();
     {
         // Wait up to 30 seconds for the first client connection, then serve until disconnected.
         let incoming = tokio::time::timeout(Duration::from_secs(30), endpoint.accept())
@@ -160,9 +161,9 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                     // (A file's bytes, or a person's file manager over the host's home: its
                     // header on the next line, the person in it this bridge's, whatever the
                     // app said; then the bytes both ways.)
-                    use olo_armada_proto::{files, folders};
-                    if mode == files::FILES_HEADER || mode == folders::FOLDERS_HEADER {
-                        let most = if mode == files::FILES_HEADER { files::MAX_FILES_HEADER } else { folders::MAX_ASK };
+                    use olo_armada_proto::{account_login, files, folders, ports};
+                    if mode == files::FILES_HEADER || mode == folders::FOLDERS_HEADER || mode == ports::HEADER || mode == account_login::HEADER {
+                        let most = if mode == account_login::HEADER { account_login::MAX_HEADER } else if mode == files::FILES_HEADER { files::MAX_FILES_HEADER } else { folders::MAX_ASK };
                         let mut said = String::new();
                         if !matches!(tokio::time::timeout(AUTH_WAIT, bounded_line(&mut reader, most as u64, &mut said)).await, Ok(Some(()))) {
                             let _ = send.finish();
@@ -171,6 +172,13 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                         let json = if mode == files::FILES_HEADER {
                             serde_json::from_str::<files::FileHeader>(said.trim()).ok().and_then(|mut h| {
                                 h.user = Some(ident.clone());
+                                serde_json::to_string(&h).ok()
+                            })
+                        } else if mode == account_login::HEADER {
+                            account_login::Open::forwarded(said.as_bytes(), &ident).and_then(|h| serde_json::to_string(&h).ok())
+                        } else if mode == ports::HEADER {
+                            serde_json::from_str::<ports::Open>(said.trim()).ok().and_then(|mut h| {
+                                h.user = ident.clone();
                                 serde_json::to_string(&h).ok()
                             })
                         } else {
@@ -242,7 +250,16 @@ async fn serve(endpoint: quinn::Endpoint, token: String, identity: UserIdentity,
                             return;
                         }
                         let app: Presenting = serde_json::from_str(said.trim()).unwrap_or_default();
-                        let header = Presenting { wire: app.wire, user: Some(ident.clone()), via: Some(PresenceVia::Quic), replaces: app.replaces, draws: app.draws, scoped_pty: app.scoped_pty };
+                        let header = Presenting {
+                            ports: crate::stdio_bridge::support(app.ports.version, Some(bridge_port)),
+                            quick: olo_armada_proto::quick::supported(app.quick),
+                            wire: app.wire,
+                            user: Some(ident.clone()),
+                            via: Some(PresenceVia::Quic),
+                            replaces: app.replaces,
+                            draws: app.draws,
+                            scoped_pty: app.scoped_pty,
+                        };
                         let (Ok(mut daemon), Ok(json)) = (tokio::net::UnixStream::connect(&sock).await, serde_json::to_string(&header)) else {
                             let _ = send.finish();
                             return;

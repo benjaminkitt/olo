@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{PATIENCE, Session, Untagged, quoted, timed_out};
+use crate::{PATIENCE, Session, Untagged, mailbox_name, timed_out, utf7};
 
 /// A mailbox as LIST says it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,6 +57,8 @@ pub struct Fetched {
     /// When it came to the mailbox (Unix seconds).
     pub internal: Option<u64>,
     pub size: Option<u32>,
+    /// Selected header bytes (`BODY[HEADER...]`).
+    pub header: Option<Vec<u8>>,
     /// Its bytes (as much as was asked for).
     pub body: Option<Vec<u8>>,
     /// Gmail's: its conversation, and the message wherever it's labelled.
@@ -245,7 +247,7 @@ impl<'a> Items<'a> {
 }
 
 /// One FETCH response, read.
-fn fetched(u: &Untagged) -> Option<Fetched> {
+fn fetched(u: &Untagged, summary: bool) -> Option<Fetched> {
     let rest = u.text.strip_prefix("* ")?;
     let (seq, rest) = rest.split_once(' ')?;
     let seq: u32 = seq.parse().ok()?;
@@ -253,7 +255,7 @@ fn fetched(u: &Untagged) -> Option<Fetched> {
     let inner = rest.trim_start().strip_prefix('(')?;
     let mut items = Items { s: inner.as_bytes(), i: 0 };
     let mut f = Fetched { seq, ..Fetched::default() };
-    let mut literal = 0;
+    let mut literals = u.literals.iter();
     while let Some(key) = items.key() {
         let Some(value) = items.value() else { break };
         let key = key.to_ascii_uppercase();
@@ -270,22 +272,54 @@ fn fetched(u: &Untagged) -> Option<Fetched> {
             ("RFC822.SIZE", _) => f.size = text.parse().ok(),
             ("X-GM-THRID", _) => f.thread = text.parse().ok(),
             ("X-GM-MSGID", _) => f.gm_id = text.parse().ok(),
-            (k, Value::Literal) => {
-                if k.starts_with("BODY[") || k.starts_with("RFC822") || k.starts_with("BINARY[") {
-                    f.body = u.literals.get(literal).cloned();
+            (k, value) => {
+                let bytes = match value {
+                    Value::Literal => literals.next().cloned(),
+                    Value::Quoted(q) => Some(q.into_bytes()),
+                    _ => continue,
+                };
+                // A partial FETCH echoes only the origin. Some servers
+                // omit zero. A later slice cannot start a preview.
+                match k.strip_suffix("<0>").unwrap_or(k) {
+                    "BODY[HEADER]" => f.header = bytes,
+                    name if name.starts_with("BODY[HEADER.FIELDS (") && name.ends_with(")]") => f.header = bytes,
+                    "BODY[TEXT]" if summary => f.body = bytes,
+                    "BODY[]" | "RFC822" | "BINARY[]" if !summary => f.body = bytes,
+                    _ => {}
                 }
-                literal += 1;
             }
-            (k, Value::Quoted(q)) if k.starts_with("BODY[") => f.body = Some(q.into_bytes()),
-            _ => {}
         }
     }
     Some(f)
 }
 
-/// How much of each message a list's summary reads: enough for its
-/// headers and its first words.
+/// How much of each message body a list's summary reads: enough for its
+/// first words and attachment indicators.
 pub const SUMMARY_BYTES: usize = 12 * 1024;
+
+// One extra byte distinguishes an exact fit from a cut field.
+const HEADER_BYTES: usize = 256 * 1024;
+const HEADER_READ: usize = HEADER_BYTES + 1;
+const TEXT_READ: usize = SUMMARY_BYTES + 1;
+
+/// How much of a summary literal to keep if the server ignores our
+/// count. The last section name precedes the literal length.
+pub(super) fn summary_limit(line: &str) -> usize {
+    let section = line.rsplit_once('[').map_or("", |(_, s)| s);
+    if section.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("TEXT]")) { TEXT_READ } else { HEADER_READ }
+}
+
+/// A continuation at the cut belongs to the preceding field. A field
+/// is complete once the first byte of the following line says so.
+fn complete_fields(header: &[u8]) -> usize {
+    header[..HEADER_READ].windows(2).rposition(|pair| pair[0] == b'\n' && !matches!(pair[1], b' ' | b'\t')).map_or(0, |i| i + 1)
+}
+
+fn summary_items_for(gmail: bool) -> String {
+    let fields = crate::mime::summary_header_fields();
+    let gmail = if gmail { " X-GM-THRID X-GM-MSGID" } else { "" };
+    format!("UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS ({fields})]<0.{HEADER_READ}> BODY.PEEK[TEXT]<0.{TEXT_READ}>{gmail}")
+}
 
 impl Session {
     /// It says it can do `what` (CAPABILITY's word: "MOVE", "UIDPLUS").
@@ -322,13 +356,15 @@ impl Session {
                 (None, rest.split_once(' ').map_or("", |(_, r)| r))
             };
             let after = after.trim();
-            let name = if let Some(raw) = l.literals.first() {
+            // (As a person reads it: modified UTF-7 undone, and done again
+            // in each command that names it.)
+            let name = utf7::decode(&if let Some(raw) = l.literals.first() {
                 String::from_utf8_lossy(raw).into_owned()
             } else if let Some(q) = after.strip_prefix('"') {
                 q.strip_suffix('"').unwrap_or(q).replace("\\\"", "\"").replace("\\\\", "\\")
             } else {
                 after.to_owned()
-            };
+            });
             if !name.is_empty() {
                 out.push(Listed { name, delimiter, flags });
             }
@@ -340,7 +376,7 @@ impl Session {
     /// `SELECT`, for changing what's in it).
     pub fn open_box(&mut self, mailbox: &str, read_only: bool) -> Result<Opened, String> {
         let verb = if read_only { "EXAMINE" } else { "SELECT" };
-        let answers = self.command(&format!("{verb} {}", quoted(mailbox)))?;
+        let answers = self.command(&format!("{verb} {}", mailbox_name(mailbox)))?;
         let exists = answers.iter().find_map(|a| a.text.strip_prefix("* ").and_then(|r| r.strip_suffix(" EXISTS")).and_then(|n| n.trim().parse().ok())).unwrap_or(0);
         let validity = answers.iter().find_map(|a| crate::bracket_number(&a.text, "UIDVALIDITY")).unwrap_or(0);
         let uid_next = answers.iter().find_map(|a| crate::bracket_number(&a.text, "UIDNEXT")).unwrap_or(0);
@@ -374,20 +410,22 @@ impl Session {
         if set.is_empty() {
             return Ok(Vec::new());
         }
+        let summary = items.contains("BODY.PEEK[HEADER.FIELDS");
         let verb = if by_uid { "UID FETCH" } else { "FETCH" };
-        let answers = self.command(&format!("{verb} {set} ({items})"))?;
+        let (answers, _) = self.read_command(&format!("{verb} {set} ({items})"), summary)?;
         // (A server may tell of a message's flags changing, unasked, in
         // the middle of what was asked: two rows of one UID, one of its
         // flags alone. Merged, not the first kept: a flags row first, a
         // whole read found nothing and a summary was kept blank: Astra's
         // review.)
         let mut out: Vec<Fetched> = Vec::new();
-        for f in answers.iter().filter_map(fetched).filter(|f| f.uid > 0) {
+        for f in answers.iter().filter_map(|u| fetched(u, summary)).filter(|f| f.uid > 0) {
             match out.iter_mut().find(|o| o.uid == f.uid) {
                 Some(o) => {
                     o.flags = f.flags.or(o.flags.take());
                     o.internal = o.internal.or(f.internal);
                     o.size = o.size.or(f.size);
+                    o.header = o.header.take().or(f.header);
                     o.body = o.body.take().or(f.body);
                     o.thread = o.thread.or(f.thread);
                     o.gm_id = o.gm_id.or(f.gm_id);
@@ -395,15 +433,31 @@ impl Session {
                 None => out.push(f),
             }
         }
+        // Keep a UID whose header did not arrive so sync can retry it.
+        // TEXT alone may start with words that look like headers.
+        if summary {
+            for row in &mut out {
+                match &mut row.header {
+                    None => row.body = None,
+                    Some(head) if head.len() > HEADER_BYTES => {
+                        head.truncate(complete_fields(head));
+                        // The cut may have hidden the MIME type or encoding.
+                        row.body = None;
+                    }
+                    Some(_) => {
+                        if let Some(body) = &mut row.body {
+                            body.truncate(TEXT_READ);
+                        }
+                    }
+                }
+            }
+        }
         out.sort_by_key(|f| f.uid);
         Ok(out)
     }
 
-    /// What a summary reads of each message: its flags, when it came,
-    /// its size, its first [`SUMMARY_BYTES`] (and Gmail's ids).
     fn summary_items(&self) -> String {
-        let gmail = if self.can("X-GM-EXT-1") { " X-GM-THRID X-GM-MSGID" } else { "" };
-        format!("UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[]<0.{SUMMARY_BYTES}>{gmail}")
+        summary_items_for(self.can("X-GM-EXT-1"))
     }
 
     /// Messages `uids` of the mailbox open, as a summary reads them.
@@ -475,10 +529,10 @@ impl Session {
             Moved { map, validity: validity.unwrap_or(0) }
         };
         if moving && self.can("MOVE") {
-            let (answers, ok) = self.command_said(&format!("UID MOVE {set} {}", quoted(to)))?;
+            let (answers, ok) = self.command_said(&format!("UID MOVE {set} {}", mailbox_name(to)))?;
             return Ok(said(&answers, &ok));
         }
-        let (answers, ok) = self.command_said(&format!("UID COPY {set} {}", quoted(to)))?;
+        let (answers, ok) = self.command_said(&format!("UID COPY {set} {}", mailbox_name(to)))?;
         let moved = said(&answers, &ok);
         if moving {
             self.store_flags(uids, true, &["\\Deleted"])?;
@@ -547,7 +601,7 @@ impl Session {
     pub fn append(&mut self, mailbox: &str, flags: &[&str], raw: &[u8]) -> Result<Option<(u32, u32)>, String> {
         self.tag += 1;
         let tag = format!("o{}", self.tag);
-        self.send(&format!("{tag} APPEND {} ({}) {{{}}}", quoted(mailbox), flags.join(" "), raw.len()))?;
+        self.send(&format!("{tag} APPEND {} ({}) {{{}}}", mailbox_name(mailbox), flags.join(" "), raw.len()))?;
         let lost = |e: std::io::Error| format!("the server stopped answering ({e})");
         // (A message come to the mailbox open may be told before the
         // go-ahead: taken as the go-ahead, the message's bytes were never
@@ -694,14 +748,90 @@ mod tests {
             text: "* 12 FETCH (UID 345 FLAGS (\\Seen \\Flagged $Forwarded) INTERNALDATE \"17-Nov-2026 13:45:02 +0000\" RFC822.SIZE 2345 X-GM-THRID 1784 X-GM-MSGID 99 BODY[HEADER.FIELDS (FROM SUBJECT)]<0> {12} BODY[]<0> {5})".into(),
             literals: vec![b"From: a\r\n\r\n".to_vec(), b"hello".to_vec()],
         };
-        let f = fetched(&u).unwrap();
+        let f = fetched(&u, false).unwrap();
         assert_eq!((f.seq, f.uid, f.size, f.thread, f.gm_id), (12, 345, Some(2345), Some(1784), Some(99)));
         assert_eq!(f.flags.unwrap(), ["\\Seen", "\\Flagged", "$Forwarded"]);
         assert_eq!(f.internal, Some(1_794_923_102));
-        assert_eq!(f.body.as_deref(), Some(&b"hello"[..]), "the last body asked for");
+        assert_eq!(f.header.as_deref(), Some(&b"From: a\r\n\r\n"[..]));
+        assert_eq!(f.body.as_deref(), Some(&b"hello"[..]));
+        let nil_body = Untagged { text: "* 2 FETCH (UID 42 BODY[HEADER.FIELDS (FROM SUBJECT)] {11} BODY[TEXT]<0> NIL)".into(), literals: vec![b"From: a\r\n\r\n".to_vec()] };
+        let f = fetched(&nil_body, true).unwrap();
+        assert_eq!(f.uid, 42);
+        assert_eq!(f.header.as_deref(), Some(&b"From: a\r\n\r\n"[..]));
+        assert_eq!(f.body, None);
+        let quoted = Untagged { text: "* 4 FETCH (UID 43 BODY[HEADER.FIELDS (FROM)] \"From: b\" BODY[TEXT]<0> \"hi\")".into(), literals: vec![] };
+        let f = fetched(&quoted, true).unwrap();
+        assert_eq!(f.header.as_deref(), Some(&b"From: b"[..]));
+        assert_eq!(f.body.as_deref(), Some(&b"hi"[..]));
+        let plain_items = summary_items_for(false);
+        assert!(plain_items.contains("BODY.PEEK[HEADER.FIELDS ("));
+        assert!(plain_items.contains(&format!(")]<0.{HEADER_READ}>")));
+        assert!(plain_items.contains(&format!("BODY.PEEK[TEXT]<0.{TEXT_READ}>")));
+        assert!(!plain_items.contains("X-GM-THRID"));
+        for &h in crate::mime::Header::ALL {
+            assert!(plain_items.contains(h.wire_name()), "missing {} in {plain_items}", h.wire_name());
+        }
+        let gmail_items = summary_items_for(true);
+        assert!(gmail_items.contains("X-GM-THRID X-GM-MSGID"));
         let flags_only = Untagged { text: "* 3 FETCH (FLAGS () UID 7)".into(), literals: vec![] };
-        let f = fetched(&flags_only).unwrap();
+        let f = fetched(&flags_only, true).unwrap();
         assert_eq!((f.uid, f.flags), (7, Some(vec![])));
-        assert!(fetched(&Untagged { text: "* 3 EXISTS".into(), literals: vec![] }).is_none());
+        assert!(fetched(&Untagged { text: "* 3 EXISTS".into(), literals: vec![] }, true).is_none());
+    }
+
+    #[test]
+    fn nil_header_and_reordered_body_items() {
+        let nil_header = Untagged { text: "* 5 FETCH (UID 50 BODY[HEADER.FIELDS (FROM SUBJECT)] NIL BODY[TEXT]<0> {5})".into(), literals: vec![b"hello".to_vec()] };
+        let f = fetched(&nil_header, true).unwrap();
+        assert_eq!(f.header, None);
+        assert_eq!(f.body.as_deref(), Some(&b"hello"[..]));
+
+        let reordered = Untagged { text: "* 6 FETCH (UID 51 BODY[TEXT]<0> {5} BODY[HEADER.FIELDS (FROM SUBJECT)] {11})".into(), literals: vec![b"hello".to_vec(), b"From: a\r\n\r\n".to_vec()] };
+        let f = fetched(&reordered, true).unwrap();
+        assert_eq!(f.header.as_deref(), Some(&b"From: a\r\n\r\n"[..]));
+        assert_eq!(f.body.as_deref(), Some(&b"hello"[..]));
+    }
+
+    // Send the replies as bytes. The server's own FETCH parser only
+    // sends complete answers, in the order Mail asked for them.
+    fn summary_reply(reply: &'static [u8]) -> Result<Vec<Fetched>, String> {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = crate::Server::Plain(listener.local_addr().unwrap().to_string());
+        let peer = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+            socket.write_all(b"* OK ready\r\n").unwrap();
+            let mut line = String::new();
+            BufReader::new(&socket).read_line(&mut line).unwrap();
+            assert!(line.starts_with("o1 UID FETCH "));
+            socket.write_all(reply).unwrap();
+        });
+        let result = Session::greeted(&server).unwrap().summaries("1:4");
+        peer.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn only_headers_from_the_start_can_supply_the_sender() {
+        let rows = summary_reply(
+            concat!(
+                "* 1 FETCH (UID 1 BODY[HEADER.FIELDS (FROM)] NIL BODY[TEXT]<0> \"From: wrong\")\r\n",
+                "* 1 FETCH (UID 1 BODY[HEADER.FIELDS (FROM)]<0> {13}\r\nFrom: a@b\r\n\r\n)\r\n",
+                "* 2 FETCH (UID 2 BODY[HEADER.FIELDS (FROM)]<7> \"From: wrong\" BODY[TEXT] \"words\")\r\n",
+                "* 3 FETCH (UID 3 BODY[TEXT]<0> \"From: wrong\")\r\n",
+                "* 4 FETCH (UID 4 BODY[TEXT]<9> \"wrong offset\" BODY[HEADER.FIELDS (FROM)] {2}\r\n\r\n)\r\n",
+                "o1 OK done\r\n",
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(crate::sync::summary_of(&rows[0]).from.address, "a@b");
+        for row in &rows[1..3] {
+            assert!(row.header.is_none() && row.body.is_none(), "keep the UID for a retry: {row:?}");
+        }
+        assert_eq!(rows[3].header.as_deref(), Some(&b"\r\n"[..]));
+        assert_eq!(rows[3].body, None);
     }
 }

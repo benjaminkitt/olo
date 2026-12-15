@@ -43,12 +43,22 @@ pub fn unit_state(name: &str) -> Result<UnitState> {
     })
 }
 
+fn active_state(name: &str) -> Result<String> {
+    let conn = bus::system()?;
+    let path: zvariant::OwnedObjectPath = bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,))?;
+    bus::property(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "ActiveState")
+}
+
+/// A service waiting for an automatic retry can still be activating
+/// after a failed start. Only count a service that reached active.
+pub fn running(name: &str) -> bool {
+    active_state(name).is_ok_and(|s| matches!(s.as_str(), "active" | "reloading"))
+}
+
 /// Whether a unit stands failed (its last start or run went wrong).
 /// False where it can't be asked.
 pub fn failed(name: &str) -> bool {
-    let Ok(conn) = bus::system() else { return false };
-    let Ok(path) = bus::call::<_, zvariant::OwnedObjectPath>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,)) else { return false };
-    bus::property::<String>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "ActiveState").is_ok_and(|s| s == "failed")
+    active_state(name).is_ok_and(|s| s == "failed")
 }
 
 /// Start (`start` true) or stop a unit, and wait (up to five seconds)
@@ -94,6 +104,40 @@ pub fn restart(name: &str) -> Result<()> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
+}
+
+/// Leave a stopped service stopped, including one that stopped since the caller
+/// last checked its state. Only the manager can make that choice atomically.
+pub fn try_restart(name: &str) -> Result<()> {
+    let job = request_try_restart(bus::system()?, name)?;
+    wait_for_job(&job, Duration::from_secs(60));
+    Ok(())
+}
+
+fn request_try_restart(conn: &zbus::blocking::Connection, name: &str) -> Result<zvariant::OwnedObjectPath> {
+    bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "TryRestartUnit", &(name, "replace"))
+}
+
+#[cfg(test)]
+#[test]
+fn restarting_an_inactive_service_does_not_start_it() {
+    use zbus::blocking::connection::Builder;
+    struct Manager;
+
+    #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+    impl Manager {
+        fn try_restart_unit(&self, name: &str, mode: &str) -> zvariant::OwnedObjectPath {
+            assert_eq!((name, mode), ("ssh.service", "replace"));
+            zvariant::OwnedObjectPath::try_from("/job/1").unwrap()
+        }
+    }
+
+    // Only TryRestartUnit may be sent. RestartUnit would start an idle service.
+    let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let server = std::thread::spawn(move || Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().serve_at(MANAGER, Manager).unwrap().build().unwrap());
+    let client = Builder::async_io_unix_stream(b).p2p().build().unwrap();
+    let _server = server.join().unwrap();
+    assert_eq!(request_try_restart(&client, "ssh.service").unwrap().as_str(), "/job/1");
 }
 
 /// Wait (at most `limit`) for systemd's job `job` to be done: its object
@@ -191,6 +235,25 @@ pub fn user_job(name: &str, method: &str) -> Result<UserUnit> {
     }
 }
 
+/// Whether user unit `name` starts on its own ("enabled": a timer that
+/// runs, a service at login); false for one that isn't there.
+pub fn user_unit_enabled(name: &str) -> Result<bool> {
+    let conn = bus::session()?;
+    let state: String = bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "GetUnitFileState", &(name,)).unwrap_or_default();
+    Ok(state == "enabled")
+}
+
+/// Stop user unit `name` and have it not start again on its own
+/// (`systemctl --user disable --now`).
+pub fn user_disable(name: &str) -> Result<()> {
+    let conn = bus::session()?;
+    bus::call::<_, Vec<(String, String, String)>>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "DisableUnitFiles", &(vec![name], false))?;
+    bus::call::<_, ()>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "Reload", &())?;
+    // (Stopped too, where it's running: a timer that isn't is fine.)
+    let _ = bus::call::<_, zvariant::OwnedObjectPath>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "StopUnit", &(name, "replace"));
+    Ok(())
+}
+
 /// Have the person's own (user) manager read its unit files again: what
 /// changed in them of a running unit's resource settings (a drop-in's
 /// `MemorySwapMax`) is in force without the unit starting again.
@@ -273,12 +336,39 @@ mod user_unit_tests {
     #[test]
     #[ignore = "asks the session's systemd"]
     fn a_units_weight_goes_idle_and_back() {
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        use futures_lite::{StreamExt, future};
+        use std::process::{Command, Stdio};
+
+        // Keep the child in the scope until wait closes its input.
+        let mut child = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
         let unit = format!("olo-test-weight-{}.scope", child.id());
-        let props = vec![("PIDs", zvariant::Value::from(vec![child.id()]))];
+        // A one-CPU quota keeps the CPU controller enabled. Otherwise
+        // clearing the last weight in the slice can remove cpu.idle.
+        let props = vec![("PIDs", zvariant::Value::from(vec![child.id()])), ("CPUQuotaPerSecUSec", zvariant::Value::U64(1_000_000))];
         let aux: Vec<(&str, Vec<(&str, zvariant::Value)>)> = Vec::new();
-        let _: zvariant::OwnedObjectPath = bus::call(bus::session().unwrap(), SYSTEMD, MANAGER, MANAGER_IFACE, "StartTransientUnit", &(unit.as_str(), "fail", props, aux)).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        // Listen before starting the scope. The job may finish before
+        // StartTransientUnit returns its path.
+        let started = async {
+            let conn = zbus::Connection::session().await.unwrap();
+            let manager = zbus::Proxy::new(&conn, SYSTEMD, MANAGER, MANAGER_IFACE).await.unwrap();
+            let mut jobs = manager.receive_signal("JobRemoved").await.unwrap();
+            manager.call_method("Subscribe", &()).await.unwrap();
+            let job: zvariant::OwnedObjectPath = manager.call("StartTransientUnit", &(unit.as_str(), "fail", props, aux)).await.unwrap();
+            loop {
+                let signal = jobs.next().await.expect("systemd stopped sending job results");
+                let (_, path, name, result): (u32, zvariant::OwnedObjectPath, String, String) = signal.body().deserialize().unwrap();
+                if path == job {
+                    assert_eq!(name, unit);
+                    assert_eq!(result, "done", "starting {unit}");
+                    break;
+                }
+            }
+        };
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        async_io::block_on(future::or(started, async {
+            async_io::Timer::after(HANG_GUARD).await;
+            panic!("systemd did not finish starting {unit}");
+        }));
         assert_eq!(user_unit_of(child.id() as i32).as_deref(), Some(unit.as_str()));
         assert_eq!(user_cpu_weight(&unit).unwrap(), None);
         set_user_cpu_weight(&unit, Some(0)).unwrap();
@@ -289,7 +379,6 @@ mod user_unit_tests {
         set_user_cpu_weight(&unit, None).unwrap();
         assert_eq!(user_cpu_weight(&unit).unwrap(), None);
         assert_eq!(std::fs::read_to_string(format!("{dir}/cpu.idle")).unwrap().trim(), "0");
-        let _ = child.kill();
-        let _ = child.wait();
+        assert!(child.wait().unwrap().success());
     }
 }

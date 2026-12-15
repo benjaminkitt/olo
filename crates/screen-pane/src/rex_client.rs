@@ -451,15 +451,13 @@ mod tests {
     use super::*;
     use std::{
         io::{BufReader, Write},
-        os::unix::{fs::PermissionsExt as _, net::UnixListener},
+        os::unix::net::UnixListener,
     };
 
     #[test]
     fn rex_sock_opener_relays_binary_and_maps_lifecycle_rpcs() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-client-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-client-test-", 107 - "/rex-test.sock".len());
+        let dir = folder.path();
         let sock = dir.join("rex-test.sock");
         let listener = UnixListener::bind(&sock).unwrap();
 
@@ -570,15 +568,12 @@ mod tests {
         client.open_host("build-farm").unwrap();
 
         srv.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn round3_f12_f36_cancel_during_ready_is_prompt_and_open_host_distinguishes_errors() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-client-r3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-client-r3-", 107 - "/absent.sock".len());
+        let dir = folder.path();
 
         // Finding 36: missing socket -> Unavailable; explicit server Error -> Refused.
         let missing_client = RexSockClient::with_socket(dir.join("absent.sock"));
@@ -586,56 +581,35 @@ mod tests {
 
         let sock = dir.join("rex-r3.sock");
         let listener = UnixListener::bind(&sock).unwrap();
-        // B.13 (#12/#38): synchronize cancellation strictly on server receipt of the
-        // `Stream` request rather than fixed sleeps so scheduler delays never race.
-        let (req_seen_tx, req_seen_rx) = std::sync::mpsc::channel::<()>();
-        let (release_conn1_tx, release_conn1_rx) = std::sync::mpsc::channel::<()>();
-        let srv = std::thread::spawn(move || {
-            // Connection 1: read the Stream request, notify test, then hold Ready silent until test finishes.
-            let (conn1, _) = listener.accept().unwrap();
-            let mut r1 = BufReader::new(conn1.try_clone().unwrap());
-            let req1 = rex_sock::read_request(&mut r1).unwrap().unwrap();
-            assert!(matches!(req1, RexSockRequest::Stream { .. }));
-            let _ = req_seen_tx.send(());
-            let _ = release_conn1_rx.recv_timeout(Duration::from_secs(5));
-            drop(conn1);
-            // Connection 2: OpenHost returns explicit refusal.
-            let (mut conn2, _) = listener.accept().unwrap();
-            let mut r = BufReader::new(conn2.try_clone().unwrap());
-            let req2 = rex_sock::read_request(&mut r).unwrap().unwrap();
-            assert!(matches!(req2, RexSockRequest::OpenHost { .. }));
-            rex_sock::write_response(&mut conn2, &RexSockResponse::Error { message: "unknown host".into() }).unwrap();
-        });
-
         let client = RexSockClient::with_socket(&sock);
-        let opener = RexSockOpener::new(client.clone(), "dev-box");
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_bg = cancel.clone();
-        let trigger_t = std::thread::spawn(move || {
-            req_seen_rx.recv_timeout(Duration::from_secs(3)).expect("server must receive Stream request before cancelling");
-            let fired_at = Instant::now();
-            cancel_bg.store(true, Ordering::Release);
-            fired_at
+        crate::test_wait::guarded(move || {
+            let opener = RexSockOpener::new(client.clone(), "dev-box");
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flag = cancel.clone();
+            let opening = std::thread::spawn(move || opener.open_live("qa", flag).err());
+
+            // Cancel after Stream, while the host still owes Ready.
+            let (conn, _) = listener.accept().unwrap();
+            let req = rex_sock::read_request(&mut BufReader::new(&conn)).unwrap().unwrap();
+            assert!(matches!(req, RexSockRequest::Stream { .. }));
+            cancel.store(true, Ordering::Release);
+            assert_eq!(opening.join().unwrap().as_deref(), Some("cancelled"));
+            drop(conn);
+
+            let opening = std::thread::spawn(move || client.open_host("ghost"));
+            let (mut conn, _) = listener.accept().unwrap();
+            let req = rex_sock::read_request(&mut BufReader::new(&conn)).unwrap().unwrap();
+            assert!(matches!(req, RexSockRequest::OpenHost { .. }));
+            rex_sock::write_response(&mut conn, &RexSockResponse::Error { message: "unknown host".into() }).unwrap();
+            assert_eq!(opening.join().unwrap(), Err(OpenHostError::Refused("unknown host".into())));
         });
-        let err = opener.open_live("qa", cancel).err().unwrap();
-        let fired_at = trigger_t.join().unwrap();
-        assert_eq!(err, "cancelled");
-        assert!(fired_at.elapsed() < Duration::from_secs(1), "cancel after server received Stream took {:?}", fired_at.elapsed());
-        let _ = release_conn1_tx.send(());
-
-        assert_eq!(client.open_host("ghost"), Err(OpenHostError::Refused("unknown host".into())));
-
-        srv.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn final_pass_b1_b3_open_live_expected_started_and_strict_flags() {
         use crate::rex_sock::{HostScreenState, RexHost, RexHostConn, STATE_VERSION};
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-client-b1-b3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-client-b1-b3-", 107 - "/rex-b1.sock".len());
+        let dir = folder.path();
         let sock = dir.join("rex-b1.sock");
         let listener = UnixListener::bind(&sock).unwrap();
 
@@ -727,15 +701,12 @@ mod tests {
         assert!(opener.run_command(&s(&["history", "qa", "--expected-started", "0"]), no_cancel.clone()).is_err());
 
         srv.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn round3_f35_dropping_writer_alone_signals_eof_while_reader_and_cancel_stay_alive() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-client-f35-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-client-f35-", 107 - "/rex-f35.sock".len());
+        let dir = folder.path();
         let sock = dir.join("rex-f35.sock");
         let listener = UnixListener::bind(&sock).unwrap();
 
@@ -761,18 +732,15 @@ mod tests {
         drop(reader);
         drop(cancel);
         srv.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn agy_r1_f10_verify_expected_started_fails_closed_when_host_missing_or_disconnected() {
         use crate::rex_sock::{HostScreenState, RexHost, RexHostConn, RexScreen, RexScreensState, RexSockResponse, STATE_VERSION};
-        use std::{collections::VecDeque, io::BufRead as _, os::unix::fs::PermissionsExt as _, os::unix::net::UnixListener};
+        use std::{collections::VecDeque, io::BufRead as _, os::unix::net::UnixListener};
 
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-rex-client-f10-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-rex-client-f10-", 107 - "/screens.sock".len());
+        let dir = folder.path();
         let sock = dir.join("screens.sock");
         let listener = UnixListener::bind(&sock).unwrap();
 
@@ -850,7 +818,6 @@ mod tests {
         opener.verify_expected_started("qa", &cancel).expect("connected matching generation must succeed");
 
         srv.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Finding 38: invoked by E2E scripts (`--ignored`) to verify the REAL desktop

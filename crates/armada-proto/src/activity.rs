@@ -9,6 +9,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::Delivery;
 
+/// Project history names the program and affected agent. Account IDs,
+/// labels and the list of other projects stay in the operator view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum AccountStep {
+    ChangeRequested,
+    WaitingForHandoffs,
+    ModeChanged { mode: crate::provider_accounts::Mode },
+    ModeBlocked,
+    Added,
+    NotAdded,
+    LoginBlocked,
+    PauseRequested,
+    Stopping { missing: usize },
+    Saved,
+    MissingHandoff,
+    RepairTranscript,
+    SaveBlocked,
+    PauseBlocked,
+    StopBlocked,
+    SwitchBlocked,
+    WaitingForQuota { wake: Option<i64>, expected: Option<i64> },
+    Changed,
+    Resumed,
+    RestartBlocked,
+    Finished,
+}
+
 /// How far back a tree's list reaches: its newest this many events of the kinds it shows.
 /// Older ones are still kept, by the tree's retention alone; they just aren't listed.
 pub const ACTIVITY_REACH: usize = 5_000;
@@ -88,6 +116,106 @@ pub enum ActivityState {
     Unknown,
 }
 
+/// The sender named in an unknown-screen notice. Only the displayed
+/// names belong here. The envelope can also hold account details.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ActivitySender {
+    Person { name: Option<String> },
+    Peer { name: String },
+    Relayed { name: String, via: String },
+    #[serde(other)]
+    Unknown,
+}
+
+/// Parts of the line for a reader who speaks another language. The actor is
+/// already on the item. Keep the subject here even if its agent is gone and
+/// the row no longer has a target. New kinds fall back to the English line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ActivityWording {
+    ShareExpired { item: String },
+    ShareRefused { item: String, caller: String },
+    Signed { repo: String, tag: String, role: String, item: String },
+    HostUpdated { target: String, skills: bool, screens: bool, from: Option<String> },
+    HostNeedsHelper { target: String },
+    HostHeld { target: String, screens: Vec<String> },
+    HostFailed { target: String, reason: String },
+    CodexMenu { outcome: String },
+    Settings {
+        whose: crate::Whose,
+        clauses: Vec<crate::BringsClause>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unread: Vec<crate::Unread>,
+    },
+    Waiting { excerpt: Option<String> },
+    // The latest pending change can have a different writer than the indexed event.
+    PinChanged { title: String, last: String, multiple: bool },
+    FileSent { name: String, size: u64, note: Option<String> },
+    PinAdded { title: String },
+    PinRemoved { title: String },
+    PinTransferred { title: String, from: String, to: String },
+    PinSourceOff { title: String },
+    PinSourceSet { title: String, command: String, seconds: u64, cwd: String },
+    Question { prompt: String, dialog: Option<String> },
+    ApprovalNeeded { summary: String, call: Option<String>, silent: bool },
+    UnreadApproval { tool: Option<String>, call: String },
+    PinAsked { title: String, waits: Option<crate::PinWaitsOn>, why: String },
+    DecisionAsked { text: String },
+    Quota { provider: String, menu: bool },
+    CutOff { why: Option<String> },
+    ExitAtStart { code: i64, first: String },
+    Exited { code: i64 },
+    Lost,
+    ChooseConversation,
+    UnknownScreen { kept: u64, tries: u64, sender: Option<ActivitySender>, excerpt: Option<String>, inspect: Option<String> },
+    JobResult { name: String, status: crate::JobStatus, code: Option<i32> },
+    JobAsking { name: String },
+    Generic,
+    AccountHold { hold: crate::AccountHold },
+    Account { program: crate::CliKind, step: AccountStep },
+    PortForwarded { port: u16, person: String },
+    PortChanged { port: u16, person: String },
+    PortStopped { port: u16, person: String },
+    Pressed { action: String, title: String },
+    Command { handle: String, text: String },
+    Message { handle: String, text: String },
+    Started { handle: String },
+    Paused { handle: String },
+    WindDown { handle: String },
+    Approval { handle: String, label: String },
+    Board { section: crate::BoardSection, text: String, removed: bool },
+    Conversation { handle: String, fresh: bool },
+    MadeProject { name: String, folder: String },
+    RenamedProject { from: String, to: String },
+    MovedProject { name: String, folder: String },
+    AppliedManifest { name: String },
+    MadeLead { handle: String, fork: bool },
+    Resumed { handle: String },
+    Stopped { handle: String },
+    Removed { handle: String },
+    Answered { handle: String },
+    FoldPin { title: String, fold: Option<bool> },
+    FoldPins { count: u64, fold: Option<bool> },
+    FoldSection { title: String, section: String, fold: Option<bool> },
+    FoldSections { title: String, count: u64, fold: Option<bool> },
+    Acknowledged { title: String },
+    Switched { handle: String, setting: String, on: bool },
+    KeepGoingMessage { handle: String },
+    ChangedSettings { handle: String, settings: Vec<String> },
+    HeldCountdown { handle: String },
+    AddedReminder { handle: String, text: String },
+    EditedReminder { handle: String, text: String },
+    RemovedReminder { handle: String, text: String },
+    GaveReminder { handle: String, text: String },
+    ChangedHarness { handle: String, from: String, from_model: Option<String>, entry: bool, to: String, to_model: Option<String> },
+    Elevated { handle: String, minutes: u64, until: i64 },
+    ResetElevation { handle: String, until: i64 },
+    EndedElevation { handle: String },
+    #[serde(other)]
+    Unknown,
+}
+
 /// One item of a tree's Activity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityItem {
@@ -117,6 +245,9 @@ pub struct ActivityItem {
     pub answered_by: Option<PersonNamed>,
     /// What happened, in a line.
     pub line: String,
+    /// Absent on older hosts and where the event lacks the parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wording: Option<Box<ActivityWording>>,
     pub target: ActivityTarget,
     #[serde(default)]
     pub state: ActivityState,
@@ -541,6 +672,10 @@ pub fn activity_of(kind: crate::EventKind, handle: Option<&str>, payload: &serde
         }
         // (Out of quota once: its harness's menu at the limit gone, or come again, while it
         // stays out of quota (`still`) is no second item.)
+        K::StateChanged | K::DrainRequested if payload["account_step"].is_object() => {
+            let key = handle.map_or_else(|| "account_step".into(), |h| format!("account_step:{h}"));
+            Some((act::AGENT, key))
+        }
         K::StateChanged => (text("kind").as_deref() == Some("quota_exhausted") && payload.get("still").and_then(|v| v.as_bool()) != Some(true))
             .then(|| handle.map(|h| (act::AGENT, h.to_owned())))
             .flatten(),
@@ -594,6 +729,8 @@ pub fn activity_of(kind: crate::EventKind, handle: Option<&str>, payload: &serde
         }
         // (Host piece sync: held, failed, or missing helper asks the person; a completed
         // upgrade is one quiet item naming every piece that moved.)
+        K::DaemonNotice if payload["account_operation"].is_string() => Some((act::AGENT, "account_operation".into())),
+        K::DaemonNotice if payload.get("account_hold").is_some() => Some((act::AGENT, "account_hold".into())),
         K::DaemonNotice if matches!(text("host_update").as_deref(), Some("held" | "failed" | "needs_helper")) => {
             let kind = text("host_update")?;
             let target = text("target").unwrap_or_default();
@@ -604,6 +741,14 @@ pub fn activity_of(kind: crate::EventKind, handle: Option<&str>, payload: &serde
             Some((act::AGENT, format!("host_update:updated:{target}")))
         }
         K::DaemonNotice if text("codex_rate_limit_menu").is_some() => Some((act::AGENT, format!("codex_rate_limit_menu:{}", handle?))),
+        K::DaemonNotice if text("codex_filter_handover").as_deref() == Some("handover") => {
+            Some((act::AGENT, format!("codex_filter_handover:{}", handle?)))
+        }
+        K::DaemonNotice if matches!(text("codex_filter_handover").as_deref(), Some("stopped" | "failed")) => {
+            Some((act::WANTS, format!("codex_filter_handover:{}", handle?)))
+        }
+        K::DaemonNotice if text("port_change").is_some() => Some((act::AGENT, text("port_change")?)),
+        K::DaemonNotice if text("vault_signature").is_some() => Some((act::AGENT, text("vault_signature")?)),
         K::DaemonNotice if text("vault_share_expired").is_some() || text("vault_share_refused").is_some() => {
             Some((act::AGENT, text("vault_share_expired").or_else(|| text("vault_share_refused"))?))
         }

@@ -75,6 +75,9 @@ pub fn invoke(pid: i32, surface: u32, command: &str) {
 /// Over window `onto` at `at` (its content's coordinates), or over none
 /// of its app's (`onto` None); or let go there.
 pub fn tell(moved: &WindowElement, onto: Option<(&WindowElement, Point<f64, Logical>)>, dropped: bool) {
+    // A panel can cover either tab after the app draws its drop mark.
+    // Clear that mark with the same leave the app gets on motion away.
+    let onto = onto.filter(|(w, _)| !w.frame_keyboard() && !moved.frame_keyboard());
     let Some(pid) = moved.meta().owner.borrow().as_ref().map(|(pid, _)| *pid) else { return };
     let id = |w: &WindowElement| w.wl_surface().map(|s| smithay::reexports::wayland_server::Resource::id(&*s).protocol_id());
     let Some(window) = id(moved) else { return };
@@ -82,6 +85,7 @@ pub fn tell(moved: &WindowElement, onto: Option<(&WindowElement, Point<f64, Logi
         Some((w, at)) => (id(w), at.x, at.y),
         None => (None, 0.0, 0.0),
     };
+    let dropped = dropped && onto.is_some();
     let what = if dropped { "window_dropped" } else { "window_over" };
     let line = serde_json::json!({ what: { "window": window, "onto": onto, "x": x, "y": y } }).to_string();
     send(Note { pid, line, dropped });
@@ -96,7 +100,7 @@ impl<B: Backend> AnvilState<B> {
         // drawn: a Scrolling column past its display's edge.)
         let elsewhere = |w: &WindowElement| w.meta().confined.borrow().as_ref().is_some_and(|(_, c)| !c.to_f64().contains(p));
         let target = self.space.elements().rev().filter(|w| *w != moved && !w.meta().covered.get() && !elsewhere(w)).find(|w| self.space.element_bbox(w).is_some_and(|b| b.to_f64().contains(p)))?;
-        if target.meta().owner.borrow().as_ref().map(|(_, c)| c) != Some(&client) || target.tab_only() {
+        if target.meta().owner.borrow().as_ref().map(|(_, c)| c) != Some(&client) || target.tab_only() || target.frame_keyboard() {
             return None;
         }
         let origin = self.space.element_location(target)? + target.client_render_offset();

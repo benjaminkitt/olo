@@ -79,7 +79,8 @@ lint and what the lint runs beside them, `cargo build -p app_server -p
 olo-preview -p olo-fakesound -p PACKAGE` (and `-p olo-dnf-fake` for OS
 Updates' fake package service), not the whole workspace in release.
 """
-import hashlib, json, os, runpy, secrets, signal, socket, subprocess, sys, threading, time
+import hashlib, json, os, runpy, secrets, signal, socket, struct, subprocess, sys, threading, time
+from typing import NamedTuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TSESSION = os.path.join(ROOT, "tools/dev/tsession")
@@ -114,11 +115,13 @@ PANES = {
     "chrome": ["General", "Default Apps"],
     "mail": ["Accounts", "Assistant"],
     "calendar": ["Accounts", "Assistant"],
+    "camera": ["General"],
     "telegram": ["Account", "Notifications"],
     "weather": ["Assistant"],
     "viewer": ["Default Apps", "AirPlay"],
     "styled-edit": ["Default Apps", "Appearance"],
     "doctor": ["Performance", "Power"],
+    "updates": ["General"],
     "passwords": ["Passwords"],
     "pool": ["AI", "Deskbar"],
     "screens": ["History", "Coding Agents", "AirPlay"],
@@ -143,6 +146,9 @@ def apps(home):
         # (Its demo calendars, on a server of its own in the process, on a
         # day of its own: no account, the same picture every day.)
         ("Calendar", ["olo-calendar"], {"OLO_CALENDAR_DEMO": "1", "OLO_CALENDAR_NOW": "2026-11-18T10:30"}, False),
+        # (The stand-in camera: never the computer's, whose light would
+        # come on.)
+        ("Camera", ["olo-camera"], {"OLO_CAMERA_FAKE": "1"}, False),
         # (Its made-up lists, in a folder of the made-up home, on a day of
         # its own: never the person's to-dos, the same picture every day.)
         ("To-Do", ["olo-todo"], {"OLO_TODO_DEMO": "1", "OLO_TODO_DIR": os.path.join(home, ".todo"), "OLO_TODO_NOW": "2026-11-19T10:30"}, False),
@@ -504,12 +510,18 @@ def page_name(choice):
     return re.sub(r" \(\d+\)$", "", choice or "")
 
 
+class Section(NamedTuple):
+    page: str
+    middle: tuple
+    arrow: tuple
+    surface: int
+
+
 def window_section(name, pid, wid, trees=None):
     """Window `wid`'s pop-up of its folded tabs (SECTION, by its name in the run's
     language, as the kit says a control's name: "Bereich" in German, where the walk found
-    none and looked at each window's first page alone): (the page it shows, x, y), its
-    middle in global logical coordinates; None where it has none (or its tree can't be
-    told apart: window_tabs says that)."""
+    none and looked at each window's first page alone). Both points are in global
+    logical coordinates. None where it has none or its tree can't be told apart."""
     got = window_tree(name, pid, wid, trees)
     if not got:
         return None
@@ -517,7 +529,14 @@ def window_section(name, pid, wid, trees=None):
     n = next((n for n in nodes if n.get("role") == "ComboBox" and n.get("name") == said_in(SECTION) and n.get("enabled", True)), None)
     if n is None or not w:
         return None
-    return page_name(n.get("value")), w["content"]["x"] + n["x"] + n["width"] / 2, w["content"]["y"] + n["y"] + n["height"] / 2
+    # The tree prints UiNode's f32 coordinates directly. tree_after_input
+    # widens them to f64 in a JSON value. Read both at the kit's precision
+    # before computing the two points we compare across replies.
+    left, top, width, height = struct.unpack("4f", struct.pack("4f", n["x"], n["y"], n["width"], n["height"]))
+    x = w["content"]["x"] + left
+    y = w["content"]["y"] + top + height / 2
+    # MenuField draws its arrow 11 points from the right edge (paint_field).
+    return Section(page_name(n.get("value")), (x + width / 2, y), (x + width - 11, y), w.get("surface"))
 
 
 def section_rows(name, pid, wid):
@@ -562,14 +581,14 @@ def shut(name, pid, wid):
 
 
 def page_form(name, pid, wid, trees=None):
-    """How window `wid` shows its pages now: ("pop-up", the page shown, (x, y) of its field)
+    """How window `wid` shows its pages now: ("pop-up", the page shown, its field)
     where its tabs are folded (window_section), else ("tabs", window_tabs'); None where its
     tree can't be told apart. (A window's form can change with its page: in a vertical half
     Olo Agent Armada's Agent page has the agents' list beside it and its tabs folded, Agent
     Pins has the page alone and its tabs unfolded, 2026-12-09.)"""
     sec = window_section(name, pid, wid, trees) if trees is not None else window_section(name, pid, wid)
     if sec:
-        return ("pop-up", sec[0], (sec[1], sec[2]))
+        return ("pop-up", sec.page, sec)
     tabs = window_tabs(name, pid, wid, trees) if trees is not None else window_tabs(name, pid, wid)
     return None if tabs is None else ("tabs", tabs)
 
@@ -602,17 +621,18 @@ def reach_page(name, pid, wid, page, pages):
     if form is None:
         return "the app has no Section field or tab strip"
     if form[0] == "pop-up":
-        over = covered(name, pid, wid, *form[2])
+        at = form[2].middle
+        over = covered(name, pid, wid, *at)
         if over:
             return ("covered", over)
-        rows, why = open_section(name, pid, wid, form[2])
+        rows, why = open_section(name, pid, wid, at)
         at = next(((x, y) for words, x, y in rows if page_name(words) == page), None)
         if at is None:
             shut_menu(name, pid, wid)
             return why or f"its Section menu offered {', '.join(page_name(words) for words, _, _ in rows)}"
         trees, why = press(name, pid, wid, *at)
         # Keep the pointer over the field, away from controls in the page just opened.
-        hover(name, *form[2])
+        hover(name, *form[2].middle)
     else:
         tabs = form[1][:len(pages)]
         if len(tabs) != len(pages):
@@ -631,9 +651,19 @@ def reach_page(name, pid, wid, page, pages):
     return f"the app handled the click and shows {shown or 'no page'}"
 
 
-def section_pages(name, pid, wid, at):
+def section_pages(name, pid, wid, field):
     """Read the pages the Section menu offers, then close it."""
-    rows, why = open_section(name, pid, wid, at)
+    # A tile can put Section where we clicked the old tab in window coordinates.
+    # Cross the field from its arrow so the kit sees a new gesture. A move
+    # within the field can leave the drawing unchanged. Check the field in
+    # the tree the window returns after handling that move.
+    hover(name, *field.arrow)
+    trees, why = after_input(pid)
+    if why:
+        return [], why
+    if window_section(name, pid, wid, trees) != field:
+        return [], "the Section field changed before the click"
+    rows, why = open_section(name, pid, wid, field.middle)
     closed = shut_menu(name, pid, wid)
     return [page_name(words) for words, _, _ in rows], why or closed
 
@@ -771,10 +801,10 @@ def reach(name, pid, wid, tab, x, y, look_menu=None, *, position=None):
     for _ in range(2):
         section = window_section(name, pid, wid) if position is not None else None
         if section:
-            over = covered(name, pid, wid, *section[1:])
+            over = covered(name, pid, wid, *section.middle)
             if over:
                 return ("covered", over)
-            pages, why = section_pages(name, pid, wid, section[1:])
+            pages, why = section_pages(name, pid, wid, section)
             index, names = position
             if why:
                 return why
@@ -886,11 +916,11 @@ def each_page(name, pid, wid, form, look, whose):
     check looked at the page shown alone: in a vertical third Olo Agent Armada's Status,
     Agent Pins, Vault, Providers and Agent Screens were never looked at, and nothing said
     so, builder-8, 2026-12-09.)"""
-    _, first, (x, y) = form
-    over = covered(name, pid, wid, x, y)
+    _, first, field = form
+    over = covered(name, pid, wid, *field.middle)
     if over:
         return ([first], [(ALL_PAGES, "covered", whose(over))], []), 0
-    pages, why = section_pages(name, pid, wid, (x, y))
+    pages, why = section_pages(name, pid, wid, field)
     if why:
         return ([first], [], [(ALL_PAGES, f"{why}, so which pages it has isn't known")]), 0
     looked, missed, lost, moved = [first], [], [], False
@@ -1798,20 +1828,27 @@ def alive(pid):
         return False
 
 
+def wait_for_picture(pid, surface):
+    """Wait until the app confirms its drawing reached app_server."""
+    if surface is None:
+        return "app_server gave no surface for this window"
+    guard = time.monotonic() + REVIEW_HANG_GUARD
+    while time.monotonic() < guard:
+        reply = ask_app(pid, {"window_picture": surface}) or {}
+        if reply.get("ready"):
+            return None
+        time.sleep(0.05)
+    return "the drawing hang guard expired before the frame reached app_server"
+
+
 def picture(name, pid, wid, scale, out):
     """Capture the window after its app confirms the drawing reached app_server."""
     from PIL import Image
     w = next((w for w in windows_of(name, pid) if w["id"] == wid), None)
-    if not w or not w.get("frame") or w.get("surface") is None:
-        return "app_server gave no frame or surface for this window"
-    guard = time.monotonic() + REVIEW_HANG_GUARD
-    while time.monotonic() < guard:
-        reply = ask_app(pid, {"window_picture": w["surface"]}) or {}
-        if reply.get("ready"):
-            break
-        time.sleep(0.05)
-    else:
-        return "the screenshot hang guard expired before its drawing reached app_server"
+    if not w or not w.get("frame"):
+        return "app_server gave no frame for this window"
+    if why := wait_for_picture(pid, w.get("surface")):
+        return why
     tmp = os.path.join(BASE, name, "tile-shot.png")
     r = ipc(name, {"type": "screenshot", "path": tmp})
     if r.get("type") != "ok":
@@ -2431,9 +2468,9 @@ def started_at(pid):
         return None
 
 
-def run_procs(mark):
+def run_procs(mark, limit=100):
     """This account's processes but this one whose command line or environment holds `mark`
-    (bytes): each pid and its command line, cut to 100 characters."""
+    (bytes): each pid and its command line, cut to `limit` characters for display."""
     procs = []
     for d in os.listdir("/proc"):
         if not d.isdigit() or int(d) == os.getpid():
@@ -2443,7 +2480,7 @@ def run_procs(mark):
                 continue
             cmd = open(f"/proc/{d}/cmdline", "rb").read()
             if mark in cmd or mark in open(f"/proc/{d}/environ", "rb").read():
-                procs.append((int(d), cmd.replace(b"\0", b" ").decode(errors="replace").strip()[:100]))
+                procs.append((int(d), cmd.replace(b"\0", b" ").decode(errors="replace").strip()[:limit]))
         except OSError:
             pass
     return procs
@@ -2848,21 +2885,31 @@ def folded_cases(saved):
 
     short = {"Agent Pins": "Pins"}
 
-    def case(refused=(), over=None, unfolds=(), language=None, over_tabs=None, stays=False, fold_after=None, rename_after=None):
+    def case(refused=(), over=None, unfolds=(), language=None, over_tabs=None, stays=False, fold_after=None, rename_after=None, retiled=False):
         g.update(saved)
         g["LANGUAGE"] = language
         state = {"shown": 0, "menu": False, "unfolded": fold_after is not None or rename_after is not None, "renamed": False}
         clicks, looks = [], []
         field = {"x": 10, "y": 40, "width": 160, "height": 24}
+        # Armada restored the Agent tab at (324, 204) before tiling. The new
+        # Section field's centre was only (2.5, 1) away in the window.
+        guarded = retiled
+        if retiled:
+            field.update(x=31, width=117.33334)  # English Section at 1.5×.
+
+        def near_tab(x, y):
+            return (x - 87.5) ** 2 + (y - 51) ** 2 <= 4 ** 2
         popup = {"x": 10, "y": 30, "width": 180, "height": 20 * len(choices)}
 
-        def trees():
+        def trees(after_move=False):
             # (A page in `unfolds` shows the tabs unfolded, named shorter, in place of the pop-up.)
             if choices[state["shown"]] in unfolds or state.get("unfolded"):
                 names = short | ({"Vault": "Keys"} if state["renamed"] else {})
                 heads = [{"name": names.get(c, c).split(" (")[0], "role": "Tab", "clickable": True, "selected": i == state["shown"], "x": 200 + 60 * i, "y": 10, "width": 50, "height": 20} for i, c in enumerate(choices)]
             else:
                 heads = [{"name": said_in(SECTION), "role": "ComboBox", "value": choices[state["shown"]], "enabled": True, **field}]
+                if retiled and after_move:
+                    heads[0]["width"] = 117.33334350585938  # Same width in tree_after_input.
             window = {"title": "A", "width": 400, "height": 600, "nodes": [{"name": "A", "role": "Window", "x": 0, "y": 0, "width": 400, "height": 600}, *heads]}
             menu = {"title": "section", "width": popup["width"], "height": popup["height"],
                     "nodes": [{"name": "section", "role": "Window"}] + [{"name": c, "role": "MenuItem", "clickable": True, "x": 0, "y": 20 * i, "width": 180, "height": 20} for i, c in enumerate(choices)]}
@@ -2870,6 +2917,8 @@ def folded_cases(saved):
 
         def click(name, x, y):
             clicks.append(("row" if state["menu"] else "click", x, y))
+            if guarded and near_tab(x, y):
+                return
             # (`stays`: once a page has unfolded the tabs, they stay unfolded, as Armada's do
             # once Activity's count has gone.)
             if stays and choices[state["shown"]] in unfolds:
@@ -2886,15 +2935,26 @@ def folded_cases(saved):
             elif field["x"] <= x < field["x"] + field["width"] and field["y"] <= y < field["y"] + field["height"]:
                 state["menu"] = True
 
-        g["ask_app"] = lambda pid, req, timeout=6, bound=None: trees() if req.get("tree") else None
-        g["windows_of"] = lambda name, pid: [{"id": 1, "title": "A", "pid": me, "content": {"x": 0, "y": 0, "width": 400, "height": 600}, "frame": {"x": 0, "y": 0, "width": 400, "height": 600},
+        def ask(pid, req, timeout=6, bound=None):
+            nonlocal guarded
+            if req.get("window_picture") == 35:
+                # Moving within Section leaves its appearance unchanged. No
+                # frame follows the move, even after the window has handled it.
+                return {"ready": not retiled}
+            if req.get("tree_after_input"):
+                if clicks and clicks[-1][0] == "over" and not near_tab(*clicks[-1][1:]):
+                    guarded = False
+                return {"trees": trees(after_move=True)}
+            return trees() if req.get("tree") else None
+
+        g["ask_app"] = ask
+        g["windows_of"] = lambda name, pid: [{"id": 1, "surface": 35, "title": "A", "pid": me, "content": {"x": 0, "y": 0, "width": 400, "height": 600}, "frame": {"x": 0, "y": 0, "width": 400, "height": 600},
                                               **({"popups": [popup]} if state["menu"] else {})}]
         def press_tab(name, pid, wid, x, y):
             click(name, x, y)
             return trees(), None
 
         g["press"] = press_tab
-        g["after_input"] = lambda pid: (trees(), None)
         g["hover"] = lambda name, x, y: clicks.append(("over", x, y))
         g["escape"] = lambda name: state.update(menu=False)
         # (`over_tabs`: a window over the tabs from Providers' on, the pop-up's field clear.)
@@ -2922,6 +2982,13 @@ def folded_cases(saved):
                    looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and missed == [] and lost == []
                    and looks == [("Status", "Status"), ("Agent Pins", "Agent Pins"), ("Providers", "Providers (3)"), ("Vault", "Vault")] and last == "Agent" and not menu
                    and len(rows) == 5 and back))
+    # Advance the clock so a wait for a picture fails without a minute's delay.
+    from itertools import count
+    from unittest.mock import patch
+    with patch.object(time, "monotonic", side_effect=count()), patch.object(time, "sleep"):
+        (looked, missed, lost), looks, last, menu, _ = case(retiled=True)
+    checks.append((f"Section replaced the tab and the move changed no pixels: looked at {looked}, lost {lost}, restored {last}",
+                   looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and not missed and not lost and last == "Agent" and not menu))
     (looked, missed, lost), looks, last, menu, _ = case(language="de")
     checks.append((f"the same in German, its pop-up named in German (\"Bereich\"): looked at {looked}, not {missed}, lost {lost}; shown at the end {last}",
                    looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and missed == [] and lost == [] and last == "Agent" and not menu))
@@ -3387,20 +3454,25 @@ def looks_self_test(scratch, missing):
     # people, its agents' runs up (their scripts, each harness's stand-in) and its jobs
     # being made: after a bound, nothing it started is running, its seed's `sleep 600` job
     # among them, and its folder is gone.)
-    for sig, when in ((signal.SIGTERM, "armadad.sock"), (signal.SIGKILL, "people.log")):
+    for sig, when in ((signal.SIGTERM, "sock"), (signal.SIGKILL, "people.log")):
         work_in, run = lint_in("t" if sig == signal.SIGTERM else "k", ["Armada's Hosts"])
-        # (Three minutes of the lint's and its children's own time at most, as long again as
-        # they were held, two minutes of that at most.)
-        bound, ready, running = Deadline(180, 120, run.pid), False, []
-        while not ready and run.poll() is None and not bound.reached(*children_of(run.pid)):
-            ready = bool(glob.glob(os.path.join(glob.escape(work_in), "olo-live-lint-*", "home*", ".armada-lint", when)))
-            if ready and sig == signal.SIGKILL:
-                # (Its agents' runs and its people, there to be ended: a second for them.)
-                for _ in range(10):
-                    running = [cmd for _, cmd in left(work_in)[0] if "/src/website/.armada-lint/" in cmd or "armada-people" in cmd]
-                    if any("armada-people" in c for c in running) and any("/src/website/.armada-lint/" in c for c in running):
-                        break
-                    time.sleep(0.1)
+        bound, ready, runs = Deadline(180, 120, run.pid), False, 0
+        while run.poll() is None and not bound.reached(*children_of(run.pid)):
+            marker = next(glob.iglob(os.path.join(glob.escape(work_in), "olo-live-lint-*", "home*", ".armada-lint", when)), None)
+            if marker and sig == signal.SIGTERM:
+                # A long HOME puts the socket elsewhere. The seed records its path before binding.
+                try:
+                    with open(marker) as f:
+                        ready = os.path.exists(f.read().strip())
+                except OSError:
+                    pass
+            elif marker:
+                # A private desktop's path can fill the first 100 characters by itself.
+                commands = [cmd for _, cmd in run_procs(work_in.encode(), limit=None)]
+                runs = sum(cmd.startswith("/bin/sh ") and "/src/website/.armada-lint/" in cmd for cmd in commands)
+                ready = runs > 0 and any("armada-people" in cmd for cmd in commands)
+            if ready:
+                break
             time.sleep(0.1)
         run.send_signal(sig)
         try:
@@ -3409,9 +3481,8 @@ def looks_self_test(scratch, missing):
             run.kill()
             run.communicate()
         after = gone_within(work_in, 90)
-        runs = sum("/src/website/.armada-lint/" in c for c in running)
         checks.append((f"a lint stopped by {sig.name} while it seeds ({'its daemon up' if sig == signal.SIGTERM else f'its people made, {runs} agents running'}): {'reached' if ready else 'never reached that'}, exit {run.returncode}, left {after}",
-                       ready and run.returncode in (128 + sig, -sig) and after == ([], []) and (sig == signal.SIGTERM or (runs > 0 and any("armada-people" in c for c in running)))))
+                       ready and run.returncode in (128 + sig, -sig) and after == ([], [])))
     # (Stopped by SIGINT with apps still to start, one at a time, each seed's daemon held:
     # nothing started after the stop, its end held 20 s (UI_LINT_STOP_HOLD) for the next to
     # have started had anything gone on.)
@@ -3479,13 +3550,13 @@ def looks_self_test(scratch, missing):
                 "if sys.argv[1:2] != ['daemon']:\n    os.execv(real, [real, *sys.argv[1:]])\n"
                 "ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
                 "print('a stand-in daemon, listening, then ended by SIGSEGV', flush=True)\n"
-                "crashes = os.path.join(os.environ['HOME'], '.local/state/olo/crashes')\n"
+                "crashes = os.path.join(os.environ['XDG_STATE_HOME'], 'olo/crashes')\n"
                 "os.makedirs(crashes, exist_ok=True)\n"
                 "open(os.path.join(crashes, f'olo-armadad-{os.getpid()}-1.json'), 'w').write('{\"kind\":\"signal\",\"signal\":\"SIGSEGV\"}\\n')\n"
                 "s = socket.socket(socket.AF_UNIX)\ns.bind(os.environ['OLO_ARMADA_SOCK'])\ns.listen()\n"
                 "time.sleep(0.5)\nos.kill(os.getpid(), signal.SIGSEGV)\n")
     os.chmod(os.path.join(dying_bin, "olo-armadad"), 0o755)
-    work_in, run = lint_in("v", ["Armada's Hosts"], {"CARGO_TARGET_DIR": dying})
+    work_in, run = lint_in("v", ["Armada's Hosts"], {"CARGO_TARGET_DIR": dying, "XDG_STATE_HOME": os.path.join(scratch, "segv-state")})
     out = run.communicate(timeout=300)[0].splitlines()
     line = next((l for l in out if l.startswith("Armada's Hosts: not linted: its daemon wasn't seeded (tools/dev/armada-lint seed, exit 1)")), "")
     said = re.search(r"; its daemon \(pid (\d+)\) had been ended by SIGSEGV; its crash report: (\S+/olo-armadad-\1-1\.json); its daemon's log kept in (\S+)$", line)
@@ -3495,41 +3566,27 @@ def looks_self_test(scratch, missing):
     checks.append((f"a seed whose daemon is ended by SIGSEGV mid-seed: {line or out[-4:]}, kept {kept}, exit {run.returncode}, left {after}",
                    said is not None and {"daemon.log", f"olo-armadad-{said[1]}-1.json", "seed.txt"} <= set(kept or []) and "ended by SIGSEGV" in log
                    and run.returncode == 1 and after == ([], [])))
-    # (An app that can't reach the daemon it was seeded with, a stand-in's that ends it as
-    # `armada-lint end` would (its agents stopped, its jobs cancelled) once the seed that
-    # started it has ended: the entry not linted, in the app's words, never its "Can't
-    # Reach" page linted under its name.)
+    # Give only the app a missing socket from its first call. Ending the daemon after
+    # seeding could let the app connect first, then keep trying to reconnect.
     gone = os.path.join(scratch, "target-gone")
     gone_bin = os.path.join(gone, PROFILE)
     os.makedirs(gone_bin)
     for f in os.listdir(os.path.join(TARGET, PROFILE)):
-        if f != "olo-armadad":
+        if f != "olo-armada":
             os.symlink(os.path.join(TARGET, PROFILE, f), os.path.join(gone_bin, f))
-    with open(os.path.join(gone_bin, "olo-armadad"), "w") as f:
-        f.write("#!/usr/bin/python3 -I\n# A daemon ended once the seed that started it has (ui-lint's self-test); its other commands (a\n"
-                "# bridge) the daemon's own.\nimport os, select, signal, subprocess, sys\n"
-                f"real = {os.path.join(TARGET, PROFILE, 'olo-armadad')!r}\n"
-                "if sys.argv[1:2] != ['daemon']:\n    os.execv(real, [real, *sys.argv[1:]])\n"
-                "seed = os.pidfd_open(os.getppid())\n"
-                "daemon = subprocess.Popen([real, *sys.argv[1:]])\n"
-                "gone = os.pidfd_open(daemon.pid)\n"
-                "def end(*_):\n"
-                "    # (No Popen here: its wait's lock is the main wait's, held as this runs.)\n"
-                "    for s in (signal.SIGCONT, signal.SIGTERM):\n"
-                "        try:\n            signal.pidfd_send_signal(gone, s)\n        except ProcessLookupError:\n            pass\n"
-                "    select.select([gone], [], [], 30)\n    os._exit(0)\n"
-                "signal.signal(signal.SIGTERM, end)\n"
-                "select.select([seed], [], [])\n"
-                f"subprocess.run([{os.path.join(ROOT, 'tools/dev/armada-lint')!r}, 'end', str(daemon.pid)], env={{**os.environ, 'ARMADA_BIN': os.path.dirname(sys.argv[0])}})\n"
-                "daemon.wait()\n"
-                "while True:\n    signal.pause()\n")
-    os.chmod(os.path.join(gone_bin, "olo-armadad"), 0o755)
+    with open(os.path.join(gone_bin, "olo-armada"), "w") as f:
+        f.write("#!/usr/bin/python3 -I\n"
+                "import os, sys\n"
+                f"real = {os.path.join(TARGET, PROFILE, 'olo-armada')!r}\n"
+                "os.environ['OLO_ARMADA_SOCK'] = os.path.join(os.path.dirname(os.environ['OLO_ARMADA_SOCK']), 'missing.sock')\n"
+                "os.execv(real, [real, *sys.argv[1:]])\n")
+    os.chmod(os.path.join(gone_bin, "olo-armada"), 0o755)
     work_in, run = lint_in("g", ["Armada's Fleet"], {"CARGO_TARGET_DIR": gone})
     out = run.communicate(timeout=300)[0].splitlines()
     line = next((l for l in out if l.startswith("Armada's Fleet: not linted: Olo Agent Armada can't reach its daemon: ")), None)
     after = gone_within(work_in, 60)
     checks.append((f"an app that can't reach its seeded daemon: {line or out[-4:]}, exit {run.returncode}, left {after}",
-                   line is not None and "armadad.sock" in line and run.returncode == 1 and after == ([], [])))
+                   line is not None and "missing.sock" in line and run.returncode == 1 and after == ([], [])))
     # (A seeded daemon that answers nothing for 45 s once its seed has ended, a stand-in's
     # that stops it (as a host whose processors are all taken holds one at the lint's idle
     # priority): the app gives up by its own clock, 30 s, while its daemon lives; Try Again

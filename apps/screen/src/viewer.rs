@@ -4279,9 +4279,8 @@ mod tests {
         use std::os::unix::net::UnixListener;
         use std::sync::mpsc;
 
-        let dir = PathBuf::from(format!("/var/tmp/olo-follow-b4-b7-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::with_limit("olo-follow-b4-b7-", 107 - "/private-0700/rex.sock".len());
+        let dir = folder.path();
 
         // B.4 (#8): `run_rex_follow_loop` refuses a non-private (0770) parent dir
         // without creating or chmodding it!
@@ -4401,7 +4400,6 @@ mod tests {
         signal_eventfd(&wake);
         let _ = worker.join();
         let _ = srv_thread.join();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -33,7 +33,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use sha2::Digest as _;
 
-pub use olo_protocol::updates::{OFFICIAL_REPO, RepoError, is_official_repo, parse_repo};
+pub use olo_protocol::updates::{OFFICIAL_REPO, RepoError, installed_release_in, is_official_repo, parse_repo};
 
 /// The repository whose releases hold Olo.
 pub const REPO: &str = OFFICIAL_REPO;
@@ -321,9 +321,15 @@ impl Release {
     }
 }
 
+/// Give an automatic Agent Screens install up to ten minutes to get a
+/// route at login, before the first request for release metadata.
+pub fn wait_for_network() {
+    olo_net::http::wait_for_network();
+}
+
 /// GitHub's answer to `url` (its API's JSON).
 fn api_json(url: &str, what: &str) -> Result<serde_json::Value, String> {
-    let body = olo_net::across_changes(Duration::from_secs(30), || agent().get(url).header("Accept", "application/vnd.github+json").call()).map_err(|e| match e {
+    let body = olo_net::http::request(url, Duration::from_secs(30), None, || agent().get(url).header("Accept", "application/vnd.github+json").call()).map_err(|e| match e {
         ureq::Error::StatusCode(404) => format!("GitHub has no {what}"),
         ureq::Error::StatusCode(code) => format!("GitHub answered {code} when asked for {what}"),
         e => format!("GitHub couldn't be reached: {e}"),
@@ -629,7 +635,7 @@ pub fn parse_time(s: &str) -> Option<u64> {
 /// A checksum file's text, from where it is.
 fn read_sums(sums: &Origin) -> Result<String, String> {
     match sums {
-        Origin::Url(u) => olo_net::across_changes(Duration::from_secs(30), || agent().get(u).call())
+        Origin::Url(u) => olo_net::http::request(u, Duration::from_secs(30), None, || agent().get(u).call())
             .map_err(|e| format!("the checksum couldn't be downloaded ({u}): {e}"))?
             .into_body()
             .read_to_string()
@@ -659,6 +665,14 @@ fn expected(sums: &str, name: &str) -> Option<String> {
 /// SHA-256. They are where the archive is, and unpacked over it.
 pub fn parts(sums: &str, name: &str) -> Vec<(String, String)> {
     sums_of(sums).into_iter().filter(|(_, n)| *n != name && n.ends_with(".tar.zst") && !n.contains(['/', '\\']) && !n.starts_with('.')).map(|(h, n)| (n.to_owned(), h)).collect()
+}
+
+/// The SHA-256 sums of `src`'s parts whose names begin with one of
+/// `prefixes` (`olo-wallpapers-`): handed to [`fetch`] as parts had, so
+/// it doesn't download them (the Installer's `--without-wallpapers`).
+pub fn left_out(src: &Source, prefixes: &[&str]) -> Result<Vec<String>, String> {
+    let sums = read_sums(&src.sums)?;
+    Ok(parts(&sums, &src.name).into_iter().filter(|(name, _)| prefixes.iter().any(|p| name.starts_with(p))).map(|(_, hash)| hash).collect())
 }
 
 impl Origin {
@@ -1242,6 +1256,12 @@ mod tests {
         assert!(!cache.join("upgrade").exists(), "what was unpacked is cleared away");
         // Again: nothing differs, nothing is put.
         assert_eq!(install_with(&host, &ask, &cache, &stop, &mut |_, _, _| {}).unwrap().0, Vec::<String>::new());
+        // As the Installer's `--without-wallpapers`: the wallpapers' part
+        // taken as had, only Olo's downloaded.
+        let src = find(from.as_deref()).unwrap();
+        let had = left_out(&src, &["olo-wallpapers-"]).unwrap();
+        assert_eq!(had, std::slice::from_ref(&walls));
+        assert_eq!(fetch_into(&src, &had, &cache, &stop, &mut |_, _, _, _| {}).unwrap(), [dir.join("olo-9-x86_64.tar.zst")]);
 
         // With every part: the wallpapers too (and asked for: without
         // their file it fails, saying which).
@@ -1629,6 +1649,71 @@ mod tests {
         assert_eq!(std::fs::read_link(home.join(".local/bin/op")).unwrap(), Path::new("olo-op"));
         assert_eq!(installed(&home).as_deref(), Some("2026.11.07-abc"));
         assert!(home.join(".local/share/olo/icons/32/doctor.png").is_file());
+    }
+
+    /// The release machine must still be able to use the libraries with the host
+    /// toolchain out of reach. A 9p directory read once failed partway through
+    /// the suite build, leaving shlex without std or alloc. Exercise the real
+    /// transfer, with a tiny toolchain and a folder standing in for the guest.
+    #[test]
+    fn the_release_machine_gets_a_private_copy_of_the_pinned_toolchain() {
+        use std::{fs, process::Command};
+
+        let scratch = crate::test_dir::new("release-rust-");
+        let dir = scratch.path();
+        let home = dir.join("host tools");
+        let tool = home.join("toolchains/nightly");
+        let script = |path: PathBuf, body: &str| {
+            fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fs::create_dir_all(tool.join("bin")).unwrap();
+        fs::create_dir(tool.join("lib")).unwrap();
+        fs::write(home.join("settings.toml"), "").unwrap();
+        fs::create_dir(home.join("toolchains/other")).unwrap();
+        script(dir.join("rustup"), r#"echo "$RUSTUP_HOME/toolchains/nightly/bin/rustc""#);
+        script(
+            dir.join("vm"),
+            r#"test "$1" = ssh && test "$2" = suite || exit 1
+exec sh -c "$3""#,
+        );
+        script(tool.join("bin/cargo"), "exit 0");
+        script(
+            tool.join("bin/rustc"),
+            r#"root=${0%/bin/rustc}
+if [ "$1" = --print ]; then echo "$root"; else cat >/dev/null; test -r "$root/lib/std"; fi"#,
+        );
+        let stage = |guest: &Path| {
+            fs::create_dir(guest).unwrap();
+            let output = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/release-rust"))
+                .arg(dir.join("vm"))
+                .arg("suite")
+                .env_clear()
+                .env("HOME", guest)
+                .env("RUSTUP_HOME", &home)
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+                .output()
+                .unwrap();
+            // Make the private directories removable even on the failure path.
+            let dirs = Command::new("find").arg(guest).args(["-type", "d", "-exec", "chmod", "u+w", "{}", "+"]).status().unwrap();
+            assert!(dirs.success());
+            output
+        };
+        let incomplete = stage(&dir.join("incomplete"));
+        assert!(!incomplete.status.success() && incomplete.stdout.is_empty());
+        fs::write(tool.join("lib/std"), "library").unwrap();
+        let guest = dir.join("release machine");
+        let copied = stage(&guest);
+        assert!(copied.status.success(), "{}", String::from_utf8_lossy(&copied.stderr));
+        fs::rename(&home, dir.join("unmounted")).unwrap();
+        let local = PathBuf::from(String::from_utf8(copied.stdout).unwrap().trim_end());
+        assert!(local.starts_with(&guest));
+        let pinned = local.join("toolchains/pinned");
+        assert_ne!(pinned.join("bin/cargo").metadata().unwrap().permissions().mode() & 0o111, 0);
+        let library = pinned.join("lib/std");
+        assert_eq!(fs::read_to_string(&library).unwrap(), "library");
+        assert!(library.metadata().unwrap().permissions().readonly());
+        assert!(!local.join("settings.toml").exists() && !local.join("toolchains/other").exists());
     }
 
     /// The release chooses where its containers run by trying each in turn, and one that

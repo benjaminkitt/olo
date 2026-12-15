@@ -1079,13 +1079,6 @@ mod tests {
     /// machine takes.
     const LONG_ENOUGH: Duration = Duration::from_secs(30);
 
-    fn scratch_dir(tag: &str) -> PathBuf {
-        let d = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-local-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     #[test]
     fn moves_run_together() {
         let mut events = vec![
@@ -1113,7 +1106,8 @@ mod tests {
 
     #[test]
     fn astra_f3_release_control_delivers_final_input_before_unlocking() {
-        let dir = scratch_dir("f3");
+        let folder = crate::test_dir::with_limit("olo-local-f3-", 107 - "/screen.sock".len());
+        let dir = folder.path();
         let rt = dir.join("rt");
         let sock_path = dir.join("screen.sock");
         let ctrl_path = rt.join("qa.control");
@@ -1145,7 +1139,7 @@ mod tests {
 
         let src = LocalScreenSource::from_stopped("qa", None, false, None);
         let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
-        assert!(ctrl_path.starts_with(&dir));
+        assert!(ctrl_path.starts_with(dir));
         assert!(ctrl_path.is_file());
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
         src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2));
@@ -1159,61 +1153,56 @@ mod tests {
 
         assert!(saw_lock_while_receiving.load(Ordering::Acquire), ".control must remain locked until final release events are delivered");
         assert!(!ctrl_path.exists(), ".control must be unlinked once final releases finish");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn astra_f11_fallback_capture_paths_are_unique() {
-        let dir = scratch_dir("f11");
-        let a = next_capture_path(&dir);
-        let b = next_capture_path(&dir);
-        assert!(a.starts_with(&dir) && b.starts_with(&dir));
+        let folder = crate::test_dir::new("olo-local-f11-");
+        let dir = folder.path();
+        let a = next_capture_path(dir);
+        let b = next_capture_path(dir);
+        assert!(a.starts_with(dir) && b.starts_with(dir));
         assert_ne!(a, b, "each fallback watch must use its own capture file");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn astra_f12_stalled_socket_times_out_cleanly() {
-        let dir = scratch_dir("f12");
+        let folder = crate::test_dir::with_limit("olo-local-f12-", 107 - "/stalled.sock".len());
+        let dir = folder.path();
         let sock_path = dir.join("stalled.sock");
         let listener = UnixListener::bind(&sock_path).unwrap();
-        // Accept and hold open without replying to simulate a wedged compositor.
-        let holder = std::thread::spawn(move || {
-            let (_s1, _) = listener.accept().unwrap();
-            std::thread::sleep(Duration::from_millis(250));
+        crate::test_wait::silent(listener, Request::OwnInput, move || {
+            let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
+            let mut client = None;
+            let key = SyntheticEvent::Key { key: 30, pressed: true };
+            assert!(!send_input_batch_to(&mut client, &pinned, "qa", vec![key], Duration::from_millis(80)));
+            assert!(client.is_none(), "the stalled connection must be discarded");
         });
-
-        let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-        let mut client = None;
-        let t0 = Instant::now();
-        send_input_batch_to(&mut client, &pinned, "qa", vec![SyntheticEvent::Key { key: 30, pressed: true }], Duration::from_millis(80));
-        assert!(t0.elapsed() < Duration::from_secs(1), "stalled input IPC must time out promptly, took {:?}", t0.elapsed());
-        let _ = holder.join();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn astra_f22_frame_at_without_follower_refreshes_on_new_frames() {
-        let dir = scratch_dir("f22");
+        let folder = crate::test_dir::new("olo-local-f22-");
+        let dir = folder.path();
         let f1 = Frame { width: 64, height: 64, rgba: vec![10; 64 * 64 * 4] };
         let f2 = Frame { width: 64, height: 64, rgba: vec![20; 64 * 64 * 4] };
-        let mut w = olo_screen_codec::Writer::new(dir.clone(), 1 << 30);
+        let mut w = olo_screen_codec::Writer::new(dir.to_owned(), 1 << 30);
         w.add(f1.clone(), 1_000).unwrap();
 
         let player = Mutex::new(OwnedPlayer::new(Vec::new()));
         let cache = Mutex::new(SegmentCache::new());
-        assert_eq!(frame_at_in(&dir, &player, &cache, false, 1_500).unwrap(), Some((1_000, f1)));
+        assert_eq!(frame_at_in(dir, &player, &cache, false, 1_500).unwrap(), Some((1_000, f1)));
 
         // Append a second frame while no follower is running; asking past the
         // old tail must refresh the index and return the new frame.
         w.add(f2.clone(), 2_000).unwrap();
-        assert_eq!(frame_at_in(&dir, &player, &cache, false, 2_500).unwrap(), Some((2_000, f2)));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(frame_at_in(dir, &player, &cache, false, 2_500).unwrap(), Some((2_000, f2)));
     }
 
     #[test]
     fn review2_f4_pinned_session_rejects_replacement_and_never_retries_click_or_refusal() {
-        let dir = scratch_dir("r2-f4");
+        let folder = crate::test_dir::with_limit("olo-local-r2-f4-", 107 - "/screen.sock".len());
+        let dir = folder.path();
         let sock_path = dir.join("screen.sock");
         let listener = UnixListener::bind(&sock_path).unwrap();
 
@@ -1275,29 +1264,36 @@ mod tests {
         assert!(!send_input_batch_to(&mut client, &pinned, "qa", vec![SyntheticEvent::Button { button: screens::LEFT, pressed: true }], Duration::from_millis(200)));
         server.join().unwrap();
         assert_eq!(seen.load(Ordering::Relaxed), 2, "each click reaches its compositor once (one from before `own_input` too), and neither a refusal nor a lost reply is tried again");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn review2_f29_release_control_is_nonblocking_and_bounded_rgba_rejects_mismatch() {
-        let dir = scratch_dir("r2-f29");
+        let folder = crate::test_dir::with_limit("olo-local-r2-f29-", 107 - "/stalled.sock".len());
+        let dir = folder.path();
         let rt = dir.join("rt");
         let sock_path = dir.join("stalled.sock");
         let listener = UnixListener::bind(&sock_path).unwrap();
-        let holder = std::thread::spawn(move || {
-            let (_s, _) = listener.accept().unwrap();
-            std::thread::sleep(Duration::from_millis(350));
-        });
+        crate::test_wait::guarded(move || {
+            let src = LocalScreenSource::from_stopped("qa", None, false, None);
+            let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
+            let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
+            src.begin_control_session(pinned, "wayland-test".into(), lock, crate::test_wait::HANG_GUARD);
 
-        let src = LocalScreenSource::from_stopped("qa", None, false, None);
-        let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
-        let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_millis(250));
-        // `release_control` (UI path) must return immediately without blocking on the stalled socket.
-        let t0 = Instant::now();
-        src.release_control(vec![SyntheticEvent::Key { key: 30, pressed: false }]).unwrap();
-        assert!(t0.elapsed() < Duration::from_millis(80), "release_control blocked UI thread for {:?}", t0.elapsed());
-        holder.join().unwrap();
+            // The compositor only answers after the UI call has returned.
+            let key_up = vec![SyntheticEvent::Key { key: 30, pressed: false }];
+            src.release_control(key_up.clone()).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(peer);
+            for expected in [Request::OwnInput, Request::Synthetic { events: key_up }] {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), expected);
+                assert!(rt.join("qa.control").exists());
+                writeln!(reader.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+            }
+            src.finish_control_session_with_timeout(Vec::new(), true, crate::test_wait::HANG_GUARD).unwrap();
+            assert!(!rt.join("qa.control").exists());
+        });
 
         // Bounded RGBA reader rejects header claiming 100x100 on a 16-byte file.
         let bad_rgba = dir.join("bad.rgba");
@@ -1307,40 +1303,38 @@ mod tests {
         raw.extend_from_slice(&[0u8; 8]);
         std::fs::write(&bad_rgba, raw).unwrap();
         assert!(record::read_rgba_frame_bounded(&bad_rgba).is_err());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn review2_f41_unfollowed_frame_at_sees_cleared_and_replaced_recording() {
-        let dir = scratch_dir("r2-f41");
+        let folder = crate::test_dir::new("olo-local-r2-f41-");
+        let dir = folder.path();
         let f1 = Frame { width: 64, height: 64, rgba: vec![11; 64 * 64 * 4] };
         let f2 = Frame { width: 64, height: 64, rgba: vec![99; 64 * 64 * 4] };
-        olo_screen_codec::Writer::write_frames(&dir, vec![(f1.clone(), 1_000, true)]).unwrap();
+        olo_screen_codec::Writer::write_frames(dir, vec![(f1.clone(), 1_000, true)]).unwrap();
 
         let player = Mutex::new(OwnedPlayer::new(Vec::new()));
         let cache = Mutex::new(SegmentCache::new());
-        assert_eq!(frame_at_in(&dir, &player, &cache, false, 1_000).unwrap(), Some((1_000, f1)));
+        assert_eq!(frame_at_in(dir, &player, &cache, false, 1_000).unwrap(), Some((1_000, f1)));
 
         // Replace recording at the EXACT same timestamp and size with different pixels.
         let tmp = dir.join("tmp");
         olo_screen_codec::Writer::write_frames(&tmp, vec![(f2.clone(), 1_000, true)]).unwrap();
-        let seg_name = std::fs::read_dir(&dir).unwrap().flatten().find(|e| e.path().extension().is_some_and(|x| x == "olof")).unwrap().file_name();
+        let seg_name = std::fs::read_dir(dir).unwrap().flatten().find(|e| e.path().extension().is_some_and(|x| x == "olof")).unwrap().file_name();
         let repl = std::fs::read_dir(&tmp).unwrap().flatten().find(|e| e.path().extension().is_some_and(|x| x == "olof")).unwrap().path();
         std::fs::rename(&repl, dir.join(&seg_name)).unwrap();
         let _ = std::fs::remove_dir_all(&tmp);
-        assert_eq!(frame_at_in(&dir, &player, &cache, false, 1_000).unwrap(), Some((1_000, f2)), "replaced equal-size segment must return new pixels");
+        assert_eq!(frame_at_in(dir, &player, &cache, false, 1_000).unwrap(), Some((1_000, f2)), "replaced equal-size segment must return new pixels");
 
         // Clear the recording on disk: unfollowed `frame_at_in` must return None (never stale cache).
         std::fs::remove_file(dir.join(&seg_name)).unwrap();
-        assert_eq!(frame_at_in(&dir, &player, &cache, false, 1_000).unwrap(), None, "cleared recording must not serve stale cached pixels");
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(frame_at_in(dir, &player, &cache, false, 1_000).unwrap(), None, "cleared recording must not serve stale cached pixels");
     }
 
     #[test]
     fn astra_f24_rename_rejects_invalid_and_unlisted_names_in_scratch() {
-        let dir = scratch_dir("f24");
+        let folder = crate::test_dir::new("olo-local-f24-");
+        let dir = folder.path();
         let state_root = dir.join("state/screens");
         let rt_dir = dir.join("rt/olo-screens");
         std::fs::create_dir_all(&state_root).unwrap();
@@ -1356,19 +1350,19 @@ mod tests {
         std::fs::create_dir_all(state_root.join("real-screen")).unwrap();
         rename_in(&state_root, &rt_dir, "real-screen", Some("Renamed")).unwrap();
         let title_file = state_root.join("real-screen/title");
-        assert!(title_file.starts_with(&dir));
+        assert!(title_file.starts_with(dir));
         assert_eq!(std::fs::read_to_string(&title_file).unwrap(), "Renamed");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn final_pass_b2_f5_f24_local_set_controlled_refuses_replaced_session() {
         use std::os::unix::process::CommandExt as _;
-        let dir = scratch_dir("b2-f5-f24");
+        let folder = crate::test_dir::with_limit("olo-local-b2-f5-f24-", 107 - "/rt/olo-test.sock".len());
+        let dir = folder.path();
         let rt = dir.join("rt");
         std::fs::create_dir_all(&rt).unwrap();
 
-        let mut fake_session = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", &dir).spawn().expect("spawn dummy session");
+        let mut fake_session = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", dir).spawn().expect("spawn dummy session");
         let sock = rt.join("olo-test.sock");
         let _listener = UnixListener::bind(&sock).unwrap();
         let scr = Screen {
@@ -1405,7 +1399,6 @@ mod tests {
 
         let _ = fake_session.kill();
         let _ = fake_session.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1425,7 +1418,8 @@ mod tests {
 
     #[test]
     fn r3_polish_astra_f3_neon_f3_control_release_timeout_propagates_and_keeps_gate() {
-        let dir = scratch_dir("r3-f3-release-timeout");
+        let folder = crate::test_dir::with_limit("olo-local-r3-f3-release-timeout-", 107 - "/olo.sock".len());
+        let dir = folder.path();
         let rt = dir.join("rt");
         std::fs::create_dir_all(&rt).unwrap();
         let sock_path = dir.join("olo.sock");
@@ -1468,6 +1462,5 @@ mod tests {
         src.finish_control_session_with_timeout(Vec::new(), true, LONG_ENOUGH).expect("release completes once worker finishes");
         server.join().unwrap();
         assert!(!ctrl_path.exists(), ".control must be unlinked once pending release finishes");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -21,6 +21,9 @@ use super::*;
 impl ArmadaApp {
     /// The tab shown takes the keyboard: a tab chosen, by whatever means.
     pub(crate) fn give_tab_keyboard(&mut self, cx: &mut Cx<Self>) {
+        // A child can keep focus after its tab leaves the window. Give
+        // the window the keyboard first, in case the new page is empty.
+        self.navigation.fallback.focus(cx);
         match self.tab {
             MainTab::Agent => self.give_agent_keyboard(cx),
             MainTab::Board => {
@@ -30,6 +33,7 @@ impl ArmadaApp {
                     self.jobs_pane.main_list().focus(cx);
                 }
             }
+            MainTab::Integrations => self.integrations.list.focus(cx),
             MainTab::Vault => self.vault_pane.main_list().focus(cx),
             MainTab::Screens => self.screens_pane.main_list().focus(cx),
             MainTab::Activity => self.activity.list.focus(cx),
@@ -55,7 +59,7 @@ impl ArmadaApp {
     /// the window asks whether to start fresh (one default to a window, the question's
     /// Cancel: Return goes to the first one made, and a page's was made before it).
     pub(crate) fn page_default(&self) -> bool {
-        self.settings_notice != crate::settings_notice::SettingsNotice::Asking
+        self.settings_notice != crate::settings_notice::SettingsNotice::Asking && self.fork_question().is_none()
     }
 
     /// After each message: one that put a sheet or a confirmation away (by any of the

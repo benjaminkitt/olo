@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+test-snapshot = []
+
 [dependencies]
 olo-armada-proto.workspace = true
 olo-rex-vt.workspace = true

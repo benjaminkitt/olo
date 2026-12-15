@@ -1,14 +1,11 @@
-//! `olo-phoned` (the phone service) end to end: against `phone-standin` (olo-system's
-//! stand-in BlueZ with a stand-in phone behind it, found beside olo-phone
-//! in the build's folder) and stand-in browsers that say which tabs wait
-//! for a code. Needs a bus to meet on: run with `OLO_TEST_BUS=unix:path=…`
-//! (a private bus: `olo-bus unix:path=/var/tmp/…/bus.sock`) after `cargo
-//! build -p olo-system --bin phone-standin`. Without them the test does
-//! nothing.
+//! Run the Phone service tests on a private bus with stand-in phones,
+//! mail and browsers. Build the BlueZ stand-in beside olo-phone with
+//! `jato build -p olo-system --bin phone-standin`. Set `OLO_TEST_BUS`
+//! to the private bus address for this command only.
+//! `jato test -p olo-phone --test service -- --ignored --skip a_browser`.
 //!
-//! A browser on an agent's screen is known by its process's environment
-//! (`OLO_SCREEN`), so the stand-in browsers are processes of their own:
-//! this test program again, running only [`a_browser`].
+//! Each browser runs in a separate process so the service can tell
+//! which screen it belongs to from its `OLO_SCREEN` environment variable.
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -19,6 +16,32 @@ use std::{
 };
 
 use serde_json::{Value, json};
+
+#[path = "../../../tools/dev/test_dir.rs"]
+pub mod test_dir;
+
+fn home() -> tempfile::TempDir {
+    let scratch = test_dir::with_limit("phone-", 107 - "/run/olo-phone.sock".len());
+    std::fs::create_dir(scratch.path().join("run")).unwrap();
+    scratch
+}
+
+fn test_bus() -> Option<String> {
+    let address = std::env::var("OLO_TEST_BUS").ok();
+    if address.is_none() {
+        eprintln!("not tried: OLO_TEST_BUS is unset");
+    }
+    address
+}
+
+fn phone_standin(phone: &Path) -> Option<PathBuf> {
+    let path = phone.with_file_name("phone-standin");
+    if !path.is_file() {
+        eprintln!("not tried: {} is missing", path.display());
+        return None;
+    }
+    Some(path)
+}
 
 struct Ended(Child);
 
@@ -34,10 +57,10 @@ impl Drop for Ended {
 /// stay, and "unasked" to say its tabs wait without being asked). It
 /// prints each thing the service says, a line each, and says a code put
 /// in at once was put in.
-#[ignore = "live: the phone, a real service"]
+#[ignore]
 #[test]
 fn a_browser() {
-    let Ok(plan) = std::env::var("OLO_PHONE_TEST_BROWSER") else { return };
+    let plan = std::env::var("OLO_PHONE_TEST_BROWSER").expect("OLO_PHONE_TEST_BROWSER");
     let plan: Value = serde_json::from_str(&plan).unwrap();
     let stream = UnixStream::connect(plan["socket"].as_str().unwrap()).unwrap();
     let say = |v: Value| (&stream).write_all(format!("{v}\n").as_bytes()).unwrap();
@@ -76,7 +99,7 @@ fn a_browser() {
 fn browser(socket: &Path, screen: Option<&str>, tabs: Value, ms: u64, unasked: bool) -> Child {
     let plan = json!({"socket": socket, "tabs": tabs, "ms": ms, "unasked": unasked});
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.args(["--exact", "a_browser", "--nocapture"]).env("OLO_PHONE_TEST_BROWSER", plan.to_string()).env_remove("OLO_SCREEN").stdout(Stdio::piped());
+    c.args(["--ignored", "--exact", "a_browser", "--show-output"]).env("OLO_PHONE_TEST_BROWSER", plan.to_string()).env_remove("OLO_SCREEN").stdout(Stdio::piped());
     if let Some(s) = screen {
         c.env("OLO_SCREEN", s);
     }
@@ -87,14 +110,16 @@ fn browser(socket: &Path, screen: Option<&str>, tabs: Value, ms: u64, unasked: b
 fn browser_checking(socket: &Path, tabs: Value, ms: u64) -> Child {
     let plan = json!({"socket": socket, "tabs": tabs, "ms": ms, "unasked": false, "now": true});
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.args(["--exact", "a_browser", "--nocapture"]).env("OLO_PHONE_TEST_BROWSER", plan.to_string()).env_remove("OLO_SCREEN").stdout(Stdio::piped());
+    c.args(["--ignored", "--exact", "a_browser", "--show-output"]).env("OLO_PHONE_TEST_BROWSER", plan.to_string()).env_remove("OLO_SCREEN").stdout(Stdio::piped());
     c.spawn().unwrap()
 }
 
 /// What a stand-in browser heard, once it has ended.
 fn heard(c: Child) -> Vec<Value> {
     let out = c.wait_with_output().unwrap();
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix("heard ")).filter_map(|l| serde_json::from_str(l).ok()).collect()
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && stdout.contains("test result: ok. 1 passed;"), "{stdout}");
+    stdout.lines().filter_map(|l| l.strip_prefix("heard ")).map(|l| serde_json::from_str(l).unwrap()).collect()
 }
 
 fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
@@ -115,12 +140,10 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
 #[ignore = "live: the phone, a real service"]
 #[test]
 fn a_code_from_mail_to_the_tab_waiting_for_it() {
-    let Ok(address) = std::env::var("OLO_TEST_BUS") else { return };
+    let Some(address) = test_bus() else { return };
     use olo_mail::standin;
-    // (On disk: /tmp is memory here.)
-    let dir = Path::new("/var/tmp").join(format!("olo-phone-mail-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("run")).unwrap();
+    let scratch = home();
+    let dir = scratch.path();
     let (run, socket) = (dir.join("run"), dir.join("run/olo-phone.sock"));
     let old = "From: Acme <no-reply@acme.example>\r\nSubject: Your Acme code\r\n\r\nYour Acme verification code is 111111.\r\n";
     let server = standin::Server::start(vec![(standin::ago(3600), old.into())]);
@@ -207,7 +230,6 @@ fn a_code_from_mail_to_the_tab_waiting_for_it() {
     let later = browser(&socket, None, page(22, Some(4)), 800, true);
     assert_eq!(heard(later), [] as [Value; 0]);
     assert_eq!(server.logins().len(), logins);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// One stand-in BlueZ at a time on the test's bus.
@@ -222,16 +244,12 @@ static BUS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[ignore = "live: the phone, a real service"]
 #[test]
 fn a_flaky_phone() {
-    let Ok(address) = std::env::var("OLO_TEST_BUS") else { return };
+    let Some(address) = test_bus() else { return };
     let _one = BUS.lock().unwrap_or_else(|e| e.into_inner());
     let phone = PathBuf::from(env!("CARGO_BIN_EXE_olo-phone"));
-    let standin = phone.with_file_name("phone-standin");
-    if !standin.exists() {
-        return;
-    }
-    let dir = Path::new("/var/tmp").join(format!("olo-phone-flaky-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("run")).unwrap();
+    let Some(standin) = phone_standin(&phone) else { return };
+    let scratch = home();
+    let dir = scratch.path();
     let (run, state) = (dir.join("run"), dir.join("state"));
     let tell = |words: &[&str]| {
         let out = Command::new(&standin).args(["--address", &address, "--tell"]).args(words).output().unwrap();
@@ -412,24 +430,17 @@ fn a_flaky_phone() {
     }
     // And all the while the service slept between: nothing spins.
     drop(_service);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[ignore = "live: the phone, a real service"]
 #[test]
 fn messages_and_a_code_to_the_tab_waiting_for_it() {
-    let Ok(address) = std::env::var("OLO_TEST_BUS") else { return };
+    let Some(address) = test_bus() else { return };
     let _one = BUS.lock().unwrap_or_else(|e| e.into_inner());
     let phone = PathBuf::from(env!("CARGO_BIN_EXE_olo-phone"));
-    let standin = phone.with_file_name("phone-standin");
-    if !standin.exists() {
-        eprintln!("no {}: build it (cargo build -p olo-system --bin phone-standin)", standin.display());
-        return;
-    }
-    // (On disk: /tmp is memory here.)
-    let dir = Path::new("/var/tmp").join(format!("olo-phone-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("run")).unwrap();
+    let Some(standin) = phone_standin(&phone) else { return };
+    let scratch = home();
+    let dir = scratch.path();
     let (run, state, socket) = (dir.join("run"), dir.join("state"), dir.join("run/olo-phone.sock"));
     let tell = |words: &[&str]| {
         let out = Command::new(&standin).args(["--address", &address, "--tell"]).args(words).output().unwrap();
@@ -631,7 +642,6 @@ fn messages_and_a_code_to_the_tab_waiting_for_it() {
     wait_for("the state never said no phone is paired", || published()["link"] == "not-paired" && published()["conversations"] == 0);
     drop(_service);
     drop(bluez);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Replies sent directly on the phone sync into Olo's conversations (both live
@@ -642,16 +652,12 @@ fn messages_and_a_code_to_the_tab_waiting_for_it() {
 #[ignore = "live: the phone, a real service"]
 #[test]
 fn outgoing_replies_sent_from_the_phone() {
-    let Ok(address) = std::env::var("OLO_TEST_BUS") else { return };
+    let Some(address) = test_bus() else { return };
     let _one = BUS.lock().unwrap_or_else(|e| e.into_inner());
     let phone = PathBuf::from(env!("CARGO_BIN_EXE_olo-phone"));
-    let standin = phone.with_file_name("phone-standin");
-    if !standin.exists() {
-        return;
-    }
-    let dir = Path::new("/var/tmp").join(format!("olo-phone-sent-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("run")).unwrap();
+    let Some(standin) = phone_standin(&phone) else { return };
+    let scratch = home();
+    let dir = scratch.path();
     let (run, state, socket) = (dir.join("run"), dir.join("state"), dir.join("run/olo-phone.sock"));
     let tell = |words: &[&str]| {
         let out = Command::new(&standin).args(["--address", &address, "--tell"]).args(words).output().unwrap();
@@ -730,5 +736,4 @@ fn outgoing_replies_sent_from_the_phone() {
 
     drop(_service);
     drop(_bluez);
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -3,7 +3,7 @@
 //! and when the login keyring needs its password (keyring.rs).
 //!
 //! It registers with polkitd as the authentication agent for this login
-//! session and stays in the background; each request opens a BAlert-style
+//! session and stays in the background. Interactive requests open a BAlert-style
 //! window with polkit's message and a password field. The PAM conversation
 //! runs in polkit's own helper (`olo_system::polkit::Helper`), which goes
 //! one way at a time (the face, Touch ID, the password); so once it
@@ -63,6 +63,7 @@ fn authentication_window() -> WindowOptions {
 
 pub enum Msg {
     Polkit(Event),
+    Unlock(u64, bool),
     Helper(WindowId, u64, HelperEvent),
     Registered(Result<(), String>),
     Keyring(keyring_prompt::Event),
@@ -87,6 +88,9 @@ pub static PROMPTER: OnceLock<Arc<Prompter>> = OnceLock::new();
 pub struct Agents {
     /// Each request's window, and polkit's cookie for it.
     auths: HashMap<WindowId, (String, WindowHandle<Auth>)>,
+    unlocks: HashMap<u64, (Request, olo_system::polkit::PendingUnlock)>,
+    next_unlock: u64,
+    notes: Option<olo_kit::notify::Notifier>,
     /// Each keyring prompt's window, and the prompt's id.
     pub asks: HashMap<WindowId, (u64, WindowHandle<keyring::Ask>)>,
     /// This agent serves only its own test process.
@@ -500,6 +504,18 @@ impl View for Auth {
     }
 }
 
+/// A late answer after cancellation must neither reopen the dialog
+/// nor announce a grant. A refusal returns the same request for the dialog.
+fn unlock_result<T>(pending: &mut HashMap<u64, T>, id: u64, approved: bool) -> Option<(T, Option<olo_kit::notify::Note>)> {
+    let request = pending.remove(&id)?;
+    let note = approved.then(|| {
+        let mut note = olo_kit::notify::Note::new("1Password").body(olo_kit::words::tr("Olo approved an unlock request without asking."));
+        note.silent = true;
+        note
+    });
+    Some((request, note))
+}
+
 /// Opens a window for polkit's request.
 fn begin(agents: &mut Agents, request: Request) {
     let cookie = request.cookie.clone();
@@ -521,8 +537,36 @@ fn message(agents: &mut Agents, message: Box<dyn std::any::Any + Send>) {
         }
     };
     match *m {
-        Msg::Polkit(Event::Begin(r)) => begin(agents, r),
+        Msg::Polkit(Event::Begin(mut r)) => {
+            if let Some((&id, _)) = agents.unlocks.iter().find(|(_, (other, _))| other.cookie == r.cookie) {
+                // A repeated cookie must never cause two attempts.
+                agents.unlocks.remove(&id);
+                begin(agents, r);
+                return;
+            }
+            if !agents.self_test && !agents.auths.values().any(|(cookie, _)| cookie == &r.cookie) {
+                let id = agents.next_unlock;
+                let proxy = olo_kit::proxy();
+                if let Some(pending) = r.try_unlock(move |ok| proxy.send(Msg::Unlock(id, ok))) {
+                    agents.next_unlock += 1;
+                    agents.unlocks.insert(id, (r, pending));
+                    return;
+                }
+            }
+            begin(agents, r);
+        }
+        Msg::Unlock(id, approved) => {
+            let Some(((request, _), note)) = unlock_result(&mut agents.unlocks, id, approved) else { return };
+            if let Some(note) = note {
+                request.finish(true);
+                let notes = agents.notes.get_or_insert_with(|| olo_kit::notify::Notifier::new(olo_kit::proxy(), "Olo", APP_ID));
+                notes.show(None, note);
+            } else {
+                begin(agents, request);
+            }
+        }
         Msg::Polkit(Event::Cancel(cookie)) => {
+            agents.unlocks.retain(|_, (r, _)| r.cookie != cookie);
             for (c, window) in agents.auths.values() {
                 if *c == cookie {
                     window.messenger().send(AuthMsg::Cancelled);
@@ -588,7 +632,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     olo_kit::run(APP_ID, move |app| {
-        olo_kit::stay_resident();
+        olo_kit::background_app();
         let mut agents = Agents { self_test: self_test.is_some(), ..Default::default() };
         olo_kit::message_handler(app, move |m, _| message(&mut agents, m));
         if self_test.is_none() && !keyring_test {
@@ -667,6 +711,26 @@ mod tests {
         fn body(&mut self, cx: &mut Cx<Self>) -> Element {
             AlertFrame::new(ICON).child(ConversationField::new(cx, &self.conv, &self.field, DIVIDER)).into_element()
         }
+    }
+
+    #[test]
+    fn a_silent_note_for_each_grant_and_a_dialog_on_refusal() {
+        let mut pending = HashMap::from([(1, "one"), (2, "two"), (3, "three"), (4, "four")]);
+        pending.remove(&2);
+        let mut grants = Vec::new();
+        let mut dialogs = Vec::new();
+        for (id, ok) in [(3, true), (2, true), (1, false), (4, true), (3, true), (2, false)] {
+            match unlock_result(&mut pending, id, ok) {
+                Some((cookie, Some(note))) => {
+                    assert!(note.silent && note.actions.is_empty());
+                    grants.push(cookie);
+                }
+                Some((cookie, None)) => dialogs.push(cookie),
+                None => {}
+            }
+        }
+        assert_eq!(grants, ["three", "four"]);
+        assert_eq!(dialogs, ["one"]);
     }
 
     #[test]

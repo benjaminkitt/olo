@@ -59,7 +59,7 @@ pub fn theme(root: &Path) -> Option<String> {
 
 /// How Olo's boot splash is installed under `root`, against one made now
 /// at `scale`, for the kernel running (`release`, its start-up image
-/// /boot/initramfs-<release>.img).
+/// /boot/initramfs-<release>.img, or Arch's /boot/initramfs-<package>.img).
 pub fn installed(root: &Path, scale: f64, release: &str) -> Installed {
     let named = theme(root);
     let dir = root.join(THEME_DIR.trim_start_matches('/'));
@@ -73,7 +73,11 @@ pub fn installed(root: &Path, scale: f64, release: &str) -> Installed {
     // (The theme's and the settings' newest change, against the image's.)
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let changed = [dir.join(STAMP), root.join(CONF.trim_start_matches('/'))].iter().filter_map(|p| modified(p)).max();
-    let image = modified(&root.join(format!("boot/initramfs-{release}.img")));
+    // (Fedora's by the kernel's release; Arch's by the kernel's package,
+    // which it writes beside its modules. Where /boot can't be read, as
+    // Arch keeps it, the image's age isn't known and it's taken as made.)
+    let package = std::fs::read_to_string(root.join(format!("usr/lib/modules/{release}/pkgbase"))).ok().map(|p| p.trim().to_owned());
+    let image = [Some(release.to_owned()), package].into_iter().flatten().find_map(|name| modified(&root.join(format!("boot/initramfs-{name}.img"))));
     match (changed, image) {
         (Some(c), Some(i)) if c > i => Installed::NotInImage,
         _ => Installed::Current,
@@ -137,25 +141,26 @@ mod tests {
     /// image was made.
     #[test]
     fn how_it_is_installed() {
-        let root = PathBuf::from(format!("/var/tmp/olo-splash-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        write(&root, "etc/plymouth/plymouthd.conf", "[Daemon]\nTheme=bgrt\n");
-        assert_eq!(installed(&root, 2.0, "6.1"), Installed::Not(Some("bgrt".into())));
-        write(&root, "etc/plymouth/plymouthd.conf", OLO_CONF);
-        write(&root, "usr/share/plymouth/themes/olo/olo.plymouth", "");
-        assert_eq!(installed(&root, 2.0, "6.1"), Installed::Old(None), "from before the stamp");
-        write(&root, "usr/share/plymouth/themes/olo/olo-made.json", &format!(r#"{{"format":{FORMAT},"scale":1.5}}"#));
-        assert_eq!(installed(&root, 2.0, "6.1"), Installed::Old(Some(Made { format: FORMAT, scale: 1.5 })), "made at another scale");
-        write(&root, "usr/share/plymouth/themes/olo/olo-made.json", &format!(r#"{{"format":{},"scale":2.0}}"#, FORMAT - 1));
-        assert_eq!(installed(&root, 2.0, "6.1"), Installed::Old(Some(Made { format: FORMAT - 1, scale: 2.0 })), "drawn by an older version (the wordmark from before the brand's logo)");
-        write(&root, "usr/share/plymouth/themes/olo/olo-made.json", &format!(r#"{{"format":{FORMAT},"scale":2.0}}"#));
-        write(&root, "boot/initramfs-6.1.img", "");
-        // (The image older than the theme: as a file's time set back.)
-        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        std::fs::File::options().write(true).open(root.join("boot/initramfs-6.1.img")).unwrap().set_modified(past).unwrap();
-        assert_eq!(installed(&root, 2.0, "6.1"), Installed::NotInImage);
-        write(&root, "boot/initramfs-6.1.img", "made again");
-        assert_eq!(installed(&root, 2.0, "6.1"), Installed::Current);
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = crate::test_dir::new("splash-");
+        let root = scratch.path();
+        write(root, "etc/plymouth/plymouthd.conf", "[Daemon]\nTheme=bgrt\n");
+        assert_eq!(installed(root, 2.0, "6.1"), Installed::Not(Some("bgrt".into())));
+        write(root, "etc/plymouth/plymouthd.conf", OLO_CONF);
+        write(root, "usr/share/plymouth/themes/olo/olo.plymouth", "");
+        assert_eq!(installed(root, 2.0, "6.1"), Installed::Old(None), "from before the stamp");
+        write(root, "usr/share/plymouth/themes/olo/olo-made.json", &format!(r#"{{"format":{FORMAT},"scale":1.5}}"#));
+        assert_eq!(installed(root, 2.0, "6.1"), Installed::Old(Some(Made { format: FORMAT, scale: 1.5 })), "made at another scale");
+        write(root, "usr/share/plymouth/themes/olo/olo-made.json", &format!(r#"{{"format":{},"scale":2.0}}"#, FORMAT - 1));
+        assert_eq!(installed(root, 2.0, "6.1"), Installed::Old(Some(Made { format: FORMAT - 1, scale: 2.0 })), "drawn by an older version (the wordmark from before the brand's logo)");
+        write(root, "usr/share/plymouth/themes/olo/olo-made.json", &format!(r#"{{"format":{FORMAT},"scale":2.0}}"#));
+        let stamp = std::fs::metadata(root.join("usr/share/plymouth/themes/olo/olo-made.json")).unwrap().modified().unwrap();
+        let image = root.join("boot/initramfs-6.1.img");
+        std::fs::create_dir(root.join("boot")).unwrap();
+        let file = std::fs::File::create(image).unwrap();
+        let minute = std::time::Duration::from_secs(60);
+        file.set_modified(stamp - minute).unwrap();
+        assert_eq!(installed(root, 2.0, "6.1"), Installed::NotInImage);
+        file.set_modified(stamp + minute).unwrap();
+        assert_eq!(installed(root, 2.0, "6.1"), Installed::Current);
     }
 }

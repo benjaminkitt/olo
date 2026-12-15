@@ -1,11 +1,13 @@
 //! The kit's tab strip (`widgets::TabStrip`): along the top and down the
 //! side, with two groups in the look's group colours
 //! (`Palette::group_colors`), tabs in none, the chosen one open onto the
-//! content. Click a tab to choose it, × or the middle button to close it
-//! (it comes back), + for another. And a tab view (`widgets::TabView`)
-//! in the same look, with more tabs than fit at their ease; and one with
-//! counts (`TabView::badges`) of one figure, two and "99+", in amber and in
-//! slate, as Agent Armada's tabs have them.
+//! content. TABS_PLAIN=1 turns off the tint. TABS_GREY=mid or equal
+//! shows a grey group on a darker grey or the same grey.
+//! Click a tab to choose it, × or the middle button to close it
+//! (it comes back), + for another. The two tab views (`widgets::TabView`)
+//! below share the width of the wider row. The first shows all eight
+//! Network pages. The second shows Agent Armada's counts (`TabView::badges`)
+//! in amber and slate.
 
 use std::rc::Rc;
 
@@ -20,6 +22,8 @@ struct Tabs {
     added: usize,
     page: usize,
     counted: usize,
+    grey: Option<u8>,
+    tint: bool,
 }
 
 #[derive(Clone)]
@@ -30,6 +34,10 @@ enum Msg {
 }
 
 impl Tabs {
+    fn ground(&self) -> olo_interface::Hsla {
+        style::c(if self.grey.is_some() { [96, 96, 96, 255] } else { theme::palette().terminal.background })
+    }
+
     fn strip(&self, id: &str, cx: &mut Cx<Self>) -> TabStrip {
         let p = theme::palette();
         let icon: olo_kit::widgets::strip::PaintFn = Rc::new(|g, b| {
@@ -44,9 +52,10 @@ impl Tabs {
             .enumerate()
             .map(|(i, (t, group))| StripTab { label: (*t).into(), icon: Some(icon.clone()), group: *group, unread: (i == 1).then_some(None), ..Default::default() })
             .collect();
-        let groups = vec![StripGroup { name: "olo".into(), color: style::c(p.group_color(0).fill) }, StripGroup { name: "shiftup".into(), color: style::c(p.group_color(5).fill) }];
-        let (fill, ink) = (style::c(p.terminal.background), style::c(p.terminal.foreground));
-        TabStrip::new(id.to_owned(), tabs, self.active).groups(groups).content(fill, ink).on_action(cx.msg_with(|a: &StripAction| Msg::Act(*a)))
+        let color = self.grey.map(|v| [v, v, v, 255]).unwrap_or(p.group_color(0).fill);
+        let groups = vec![StripGroup { name: "Amber".into(), color: style::c(color) }, StripGroup { name: "Blue".into(), color: style::c(p.group_color(5).fill) }];
+        let ink = if self.grey.is_some() { [226, 226, 226, 255] } else { p.terminal.foreground };
+        TabStrip::new(id.to_owned(), tabs, self.active).groups(groups).content(self.ground(), style::c(ink)).tint_chosen(self.tint).on_action(cx.msg_with(|a: &StripAction| Msg::Act(*a)))
     }
 }
 
@@ -87,7 +96,7 @@ impl View for Tabs {
             }
             StripAction::New => {
                 self.added += 1;
-                self.titles.push((if self.added % 2 == 1 { "ben@fedora:~" } else { "htop" }, None));
+                self.titles.push((if self.added % 2 == 1 { "Draft" } else { "Preview" }, None));
                 self.active = self.titles.len() - 1;
             }
             _ => {}
@@ -97,9 +106,13 @@ impl View for Tabs {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let ground = style::c(p.terminal.background);
+        let ground = self.ground();
         let top = self.strip("tabs-top", cx);
         let side = self.strip("tabs-side", cx).side();
+        let pages = TabView::new("pages", PAGES.iter().map(|&t| t.into()).collect::<Vec<_>>(), self.page).on_select(cx.msg_with(|i: &usize| Msg::Page(*i))).child(StringView::new(PAGES[self.page]));
+        let counted = self.counted(cx);
+        let width = pages.whole_width().max(counted.whole_width()) + 2.0 * m::WINDOW_INSET;
+        let panel = |height| div().w(px(width)).h(px(height)).p(px(m::WINDOW_INSET)).bg(style::c(p.panel_background));
         div()
             .size_full()
             .flex()
@@ -109,22 +122,11 @@ impl View for Tabs {
             .child(div().h(px(STRIP_HEIGHT)).flex_shrink_0().child(top))
             .child(div().h(px(120.0)).flex_shrink_0().bg(ground))
             .child(
-                div().flex().flex_1().child(div().w(px(STRIP_SIDE_WIDTH)).h_full().flex_shrink_0().child(side)).child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .bg(ground)
-                        .p(px(m::WINDOW_INSET))
-                        .flex()
-                        .flex_col()
-                        .gap(px(m::WINDOW_INSET))
-                        .child(
-                            div().w(px(560.0)).h(px(150.0)).p(px(m::WINDOW_INSET)).bg(style::c(p.panel_background)).child(
-                                TabView::new("pages", PAGES.iter().map(|&t| t.into()).collect::<Vec<_>>(), self.page).on_select(cx.msg_with(|i: &usize| Msg::Page(*i))).child(StringView::new(PAGES[self.page])),
-                            ),
-                        )
-                        .child(div().w(px(560.0)).h(px(90.0)).p(px(m::WINDOW_INSET)).bg(style::c(p.panel_background)).child(self.counted(cx))),
-                ),
+                div()
+                    .flex()
+                    .flex_1()
+                    .child(div().w(px(STRIP_SIDE_WIDTH)).h_full().flex_shrink_0().child(side))
+                    .child(div().flex_1().h_full().bg(ground).p(px(m::WINDOW_INSET)).flex().flex_col().gap(px(m::WINDOW_INSET)).child(panel(150.0).child(pages)).child(panel(90.0).child(counted))),
             )
     }
 }
@@ -132,17 +134,23 @@ impl View for Tabs {
 /// The tab view with counts: Agent Armada's tabs' names.
 const COUNTED: [&str; 4] = ["Agent", "Status", "Vault", "Activity"];
 
-/// A tab view's pages: Preferences ▸ Network's, more than fit at ease.
+/// The eight pages in Preferences ▸ Network.
 const PAGES: [&str; 8] = ["Wi-Fi", "Ethernet", "VPN", "Service Order", "DNS", "Hosts", "Shaping", "Details"];
 
 fn main() {
     olo_kit::run("olo.tabs-example", |_| {
         olo_kit::open_window(WindowOptions::new("Tabs", 1030.0, 560.0), |_| Tabs {
-            titles: vec![("Tab style options (HTML)", Some(0)), ("cargo build --release", Some(0)), ("ShiftUp V2: sign-in", Some(1)), ("notes — ~/src/notes", None)],
+            titles: vec![("Notes", Some(0)), ("Build", Some(0)), ("Sign-in", Some(1)), ("Calendar", None)],
             active: 0,
             added: 0,
             page: 3,
             counted: 1,
+            grey: match std::env::var("TABS_GREY").as_deref() {
+                Ok("mid") => Some(171),
+                Ok("equal") => Some(96),
+                _ => None,
+            },
+            tint: std::env::var("TABS_PLAIN").as_deref() != Ok("1"),
         });
     });
 }

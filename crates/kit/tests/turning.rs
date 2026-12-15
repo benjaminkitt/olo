@@ -57,7 +57,7 @@ fn on<R: Send + 'static>(window: &WindowHandle<Spinning>, f: impl FnOnce(&mut Wi
     let (tx, rx) = mpsc::channel();
     window.with(move |cx| {
         let got = f(cx);
-        cx.flush_now();
+        assert!(cx.flush_now());
         let _ = tx.send(got);
     });
     rx.recv_timeout(Duration::from_secs(20)).expect("the window's looper answered")

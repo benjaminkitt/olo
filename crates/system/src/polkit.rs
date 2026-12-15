@@ -24,7 +24,7 @@ use std::{
     },
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use async_io::Async;
@@ -95,6 +95,7 @@ pub struct Request {
     pub cookie: String,
     /// Users who may authenticate: the user's own name first when allowed.
     pub users: Vec<String>,
+    unlock: Option<Unlock>,
     reply: Option<async_channel::Sender<bool>>,
 }
 
@@ -128,10 +129,13 @@ type Handler = Arc<dyn Fn(Event) + Send + Sync>;
 
 struct AgentObject {
     on: Handler,
+    session: bool,
+    owner: Arc<OnceLock<String>>,
 }
 
 #[zbus::interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
 impl AgentObject {
+    #[allow(clippy::too_many_arguments)] // Six polkit fields and the bus sender and connection.
     async fn begin_authentication(
         &self,
         action_id: String,
@@ -139,21 +143,113 @@ impl AgentObject {
         icon_name: String,
         details: HashMap<String, String>,
         cookie: String,
-        identities: Vec<(String, HashMap<String, OwnedValue>)>,
+        identities: Vec<RawIdentity>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), AgentError> {
+        let Some(sender) = self.sender(&header) else { return Err(AgentError::Cancelled("Unknown authority".into())) };
+        // Check before resolving groups or merging identities.
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        let unlock = session_unlock(self.session, &action_id, uid, &identities).then(|| Unlock { sender: sender.clone(), bus: conn.clone() });
         let (tx, rx) = async_channel::bounded(1);
         let mut details: Vec<(String, String)> = details.into_iter().collect();
         details.sort();
         let users = users(&identities.iter().filter_map(|(kind, d)| identity(kind, d)).collect::<Vec<_>>());
-        (self.on)(Event::Begin(Request { action_id, message, icon_name, details, cookie, users, reply: Some(tx) }));
+        (self.on)(Event::Begin(Request { action_id, message, icon_name, details, cookie, users, unlock, reply: Some(tx) }));
         match rx.recv().await {
             Ok(true) => Ok(()),
             _ => Err(AgentError::Cancelled("Authentication was cancelled".into())),
         }
     }
 
-    async fn cancel_authentication(&self, cookie: String) {
-        (self.on)(Event::Cancel(cookie));
+    async fn cancel_authentication(&self, cookie: String, #[zbus(header)] header: zbus::message::Header<'_>) {
+        if self.sender(&header).is_some() {
+            (self.on)(Event::Cancel(cookie));
+        }
+    }
+}
+
+impl AgentObject {
+    fn sender(&self, header: &zbus::message::Header<'_>) -> Option<&String> {
+        let sender = header.sender()?.as_str();
+        self.owner.get().filter(|owner| owner.as_str() == sender)
+    }
+}
+
+// polkit sends the same identities for some local administrator
+// overrides. These checks establish the declaration and the account.
+// They cannot identify the application that asked for the action.
+const UNLOCK: &str = "com.1password.1Password.unlock";
+type RawIdentity = (String, HashMap<String, OwnedValue>);
+type Action = (String, String, String, String, String, String, u32, u32, u32, HashMap<String, String>);
+
+fn session_unlock(session: bool, action: &str, uid: u32, identities: &[RawIdentity]) -> bool {
+    let [(kind, fields)] = identities else { return false };
+    session && action == UNLOCK && uid != 0 && kind == "unix-user" && fields.len() == 1 && fields.get("uid").and_then(|v| u32::try_from(v).ok()) == Some(uid)
+}
+
+struct Unlock {
+    sender: String,
+    bus: zbus::Connection,
+}
+
+impl Unlock {
+    fn declared(&self) -> Result<bool> {
+        let conn = Connection::from(self.bus.clone());
+        let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+        let owner = || -> Result<String> { Ok(dbus.get_name_owner(zbus::names::BusName::try_from(AUTHORITY)?)?.to_string()) };
+        if owner()? != self.sender {
+            return Ok(false);
+        }
+        let actions: Vec<Action> = bus::call(&conn, &self.sender, AUTHORITY_PATH, AUTHORITY_IFACE, "EnumerateActions", &("C",))?;
+        let mut unlocks = actions.iter().filter(|a| a.0 == UNLOCK);
+        // The installed policy declares auth_self (1) in all three cases.
+        Ok(matches!(unlocks.next(), Some((_, _, _, _, _, _, 1, 1, 1, _))) && unlocks.next().is_none() && owner()? == self.sender)
+    }
+}
+
+type Cancel = Arc<OnceLock<Option<UnixStream>>>;
+
+/// Dropping the pending request cancels the worker before it asks, or
+/// closes its dedicated connection if app_server is already answering.
+pub struct PendingUnlock(Cancel);
+
+impl Drop for PendingUnlock {
+    fn drop(&mut self) {
+        if let Some(socket) = self.0.get_or_init(|| None) {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+impl Request {
+    /// Try once. Keep the original request for the dialog on refusal.
+    pub fn try_unlock(&mut self, done: impl FnOnce(bool) + Send + 'static) -> Option<PendingUnlock> {
+        self.try_unlock_at(olo_protocol::socket_path()?, done)
+    }
+
+    fn try_unlock_at(&mut self, socket: std::path::PathBuf, done: impl FnOnce(bool) + Send + 'static) -> Option<PendingUnlock> {
+        let check = self.unlock.take()?;
+        let pending = PendingUnlock(Cancel::default());
+        let cancel = pending.0.clone();
+        let cookie = olo_protocol::screen_fill::SecretText(self.cookie.clone());
+        std::thread::Builder::new()
+            .name("check unlock".into())
+            .spawn(move || {
+                let ask = || -> Option<bool> {
+                    if cancel.get().is_some() || !check.declared().ok()? {
+                        return None;
+                    }
+                    let mut client = olo_protocol::Client::connect_to(&socket).ok()?.answers_within(std::time::Duration::from_secs(30));
+                    cancel.set(Some(client.closer().ok()?)).ok()?;
+                    let reply = client.request(&olo_protocol::Request::ApproveOnePasswordUnlock { cookie }).ok()?;
+                    Some(matches!(reply, olo_protocol::Reply::Ok))
+                };
+                done(ask().unwrap_or(false));
+            })
+            .ok()?;
+        Some(pending)
     }
 }
 
@@ -237,9 +333,13 @@ impl Agent {
     /// Export the agent and register it with polkitd for `subject`. `on`
     /// is called from zbus's thread; hand the event to the UI.
     pub fn register(subject: Subject, on: impl Fn(Event) + Send + Sync + 'static) -> Result<Agent> {
-        let conn = zbus::blocking::connection::Builder::system()?.serve_at(AGENT_PATH, AgentObject { on: Arc::new(on) })?.build()?;
+        let owner = Arc::new(OnceLock::new());
+        let agent = AgentObject { on: Arc::new(on), session: matches!(subject, Subject::Session(_)), owner: owner.clone() };
+        let conn = zbus::blocking::connection::Builder::system()?.serve_at(AGENT_PATH, agent)?.build()?;
         let locale = std::env::var("LANG").unwrap_or_else(|_| "C".into());
-        bus::call::<_, ()>(&conn, AUTHORITY, AUTHORITY_PATH, AUTHORITY_IFACE, "RegisterAuthenticationAgent", &(subject.to_dbus(), locale, AGENT_PATH))?;
+        let reply = conn.call_method(Some(AUTHORITY), AUTHORITY_PATH, Some(AUTHORITY_IFACE), "RegisterAuthenticationAgent", &(subject.to_dbus(), locale, AGENT_PATH))?;
+        let sender = reply.header().sender().ok_or_else(|| zbus::Error::Failure("polkitd did not identify itself".into()))?.to_string();
+        let _ = owner.set(sender);
         Ok(Agent { conn, subject })
     }
 }
@@ -278,7 +378,8 @@ pub enum HelperEvent {
     },
     Info(String),
     Error(String),
-    /// Authenticated or rejected after an answer.
+    /// Success can precede the first prompt. A rejection here means
+    /// the helper received an answer before reporting failure.
     Done(bool),
     /// The helper could not start or stopped before giving a verdict.
     Unavailable,
@@ -321,6 +422,27 @@ impl Helper {
         Self::start_with(user, cookie, on, |user| async move { open_helper(HELPER_PROGRAMS.map(Path::new), Path::new(HELPER_SOCKET), 0, &user).await })
     }
 
+    /// The desktop's approval is for its own account only. Resolve
+    /// that account on the worker, as a directory lookup can block.
+    pub fn start_for_session(cookie: &str, on: impl Fn(HelperEvent) + Send + 'static) -> io::Result<Self> {
+        Self::start_as(
+            || {
+                let user = crate::auth::current_user()?;
+                // As for Terminal's sudo, claim the reader without
+                // starting a scan. PAM can then ask for the password.
+                let held = if std::env::var_os("OLO_NO_FINGERPRINT").is_none() && crate::fingerprint::pam_uses_reader("polkit-1") && crate::fingerprint::enrolled(&user).unwrap_or(false) {
+                    crate::fingerprint::hold(&user).ok()
+                } else {
+                    None
+                };
+                Some((user, held))
+            },
+            cookie,
+            on,
+            |user| async move { open_helper(HELPER_PROGRAMS.map(Path::new), Path::new(HELPER_SOCKET), 0, &user).await },
+        )
+    }
+
     /// Serve the explicit self-test, which may use a stand-in for PAM.
     pub fn start_self_test(user: &str, cookie: &str, on: impl Fn(HelperEvent) + Send + 'static) -> io::Result<Self> {
         if let Some(path) = std::env::var_os("OLO_POLKIT_HELPER") {
@@ -336,9 +458,18 @@ impl Helper {
         on: impl Fn(HelperEvent) + Send + 'static,
         open: impl FnOnce(String) -> F + Send + 'static,
     ) -> io::Result<Self> {
+        let user = user.to_owned();
+        Self::start_as(move || Some((user, None)), cookie, on, open)
+    }
+
+    fn start_as<F: Future<Output = io::Result<Transport>> + 'static>(
+        user: impl FnOnce() -> Option<(String, Option<crate::fingerprint::Held>)> + Send + 'static,
+        cookie: &str,
+        on: impl Fn(HelperEvent) + Send + 'static,
+        open: impl FnOnce(String) -> F + Send + 'static,
+    ) -> io::Result<Self> {
         let (answers, incoming) = async_channel::bounded(1);
         let (cancel, cancelled) = async_channel::bounded::<()>(1);
-        let user = user.to_owned();
         let cookie = Zeroizing::new(cookie.to_owned());
         std::thread::Builder::new().name("polkit-helper".into()).spawn(move || {
             let result = async_io::block_on(future::or(
@@ -348,6 +479,7 @@ impl Helper {
                 },
                 async {
                     let result = async {
+                        let (user, _held) = user().ok_or(io::ErrorKind::NotFound)?;
                         let transport = open(user.clone()).await?;
                         transport.converse(&user, &cookie, incoming, &on).await
                     }
@@ -521,6 +653,105 @@ mod tests {
         assert_eq!(parse_helper_line("something else"), None);
     }
 
+    /// A private bus with an authority of its own. Run in the guest with
+    /// OLO_TEST_BUS set to the address of an empty session bus.
+    #[test]
+    #[ignore = "live: polkit unlock requests on a private bus"]
+    fn only_the_declared_session_unlock_reaches_approval() {
+        use zbus::blocking::connection::Builder;
+
+        let Ok(address) = std::env::var("OLO_TEST_BUS") else {
+            println!("not tried: needs a private OLO_TEST_BUS");
+            return;
+        };
+        struct Policy(Arc<olo_sync::Mutex<Vec<Action>>>);
+        #[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+        impl Policy {
+            fn enumerate_actions(&self, _locale: String) -> Vec<Action> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+        let declarations = Arc::new(olo_sync::Mutex::new(Vec::new()));
+        let authority = Builder::address(address.as_str()).unwrap().serve_at(AUTHORITY_PATH, Policy(declarations.clone())).unwrap().name(AUTHORITY).unwrap().build().unwrap();
+        let owner = Arc::new(OnceLock::from(authority.unique_name().unwrap().to_string()));
+        // A stand-in compositor receives only the cookie. With no
+        // eligible request the agent must leave the socket alone.
+        let dir = crate::test_dir::with_limit("polkit-", 107 - "/app.sock".len());
+        let path = dir.path().join("app.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut count = 0;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                if std::io::BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                let olo_protocol::Request::ApproveOnePasswordUnlock { cookie } = serde_json::from_str(&line).unwrap() else { panic!("wrong request") };
+                assert_eq!(cookie.0, "test-cookie");
+                count += 1;
+                writeln!(stream, "{}", serde_json::to_string(&olo_protocol::Reply::Ok).unwrap()).unwrap();
+            }
+            count
+        });
+        let agent = |session| {
+            let socket = path.clone();
+            let on = Arc::new(move |e| {
+                if let Event::Begin(mut r) = e {
+                    let (tx, rx) = mpsc::channel();
+                    if let Some(pending) = r.try_unlock_at(socket.clone(), move |ok| {
+                        let _ = tx.send(ok);
+                    }) {
+                        std::thread::spawn(move || {
+                            let _hold = pending;
+                            r.finish(reached(&rx, "the agent heard back"));
+                        });
+                    }
+                }
+            });
+            let object = AgentObject { on, session, owner: owner.clone() };
+            Builder::address(address.as_str()).unwrap().serve_at(AGENT_PATH, object).unwrap().build().unwrap()
+        };
+        let desktop = agent(true);
+        let process = agent(false);
+        let ask = |caller: &Connection, target: &Connection, action: &str, identities: Vec<RawIdentity>| {
+            let details = HashMap::<String, String>::new();
+            let body = (action, "Unlock", "", details, "test-cookie", identities);
+            let dest = target.unique_name().unwrap().as_str();
+            bus::call::<_, ()>(caller, dest, AGENT_PATH, "org.freedesktop.PolicyKit1.AuthenticationAgent", "BeginAuthentication", &body).is_ok()
+        };
+        let policy = |a, i, s| (UNLOCK.to_owned(), String::new(), String::new(), String::new(), String::new(), String::new(), a, i, s, HashMap::new());
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        assert_ne!(uid, 0);
+        let user = |id: u32| ("unix-user".into(), HashMap::from([("uid".into(), OwnedValue::from(id))]));
+        let me = || vec![user(uid)];
+        let ok = || ask(&authority, &desktop, UNLOCK, me());
+        assert!(!ok());
+        *declarations.lock().unwrap() = vec![policy(1, 1, 1)];
+        assert!(ok());
+        assert!(!ask(&process, &desktop, UNLOCK, me()));
+        assert!(!ask(&authority, &process, UNLOCK, me()));
+        for action in ["com.1password.1Password.authorizeCLI", "com.1password.1Password.authorizeSshAgent", "com.1password.1Password.unlock.extra"] {
+            assert!(!ask(&authority, &desktop, action, me()));
+        }
+        let group = ("unix-group".into(), HashMap::from([("gid".into(), OwnedValue::from(uid))]));
+        for identities in [vec![], vec![user(0)], vec![user(uid + 1)], vec![user(uid), user(uid)], vec![group], vec![user(uid), ("unknown".into(), HashMap::new())]] {
+            assert!(!ask(&authority, &desktop, UNLOCK, identities));
+        }
+        for entries in [vec![policy(2, 1, 1)], vec![policy(1, 2, 1)], vec![policy(1, 1, 2)], vec![policy(1, 1, 99)], vec![policy(1, 1, 1); 2]] {
+            *declarations.lock().unwrap() = entries;
+            assert!(!ok());
+        }
+        *declarations.lock().unwrap() = vec![policy(1, 1, 1)];
+        assert!(ok());
+        authority.release_name(AUTHORITY).unwrap();
+        process.request_name(AUTHORITY).unwrap();
+        assert!(!ok(), "the former authority could still ask for approval");
+        drop(UnixStream::connect(path).unwrap());
+        assert_eq!(server.join().unwrap(), 2);
+    }
+
     #[test]
     fn own_process_subject() {
         let Some(Subject::Process { pid, start_time }) = Subject::process(std::process::id()) else { panic!() };
@@ -573,7 +804,7 @@ mod tests {
 
     #[test]
     fn fake_helper() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::new("polkit-");
         let script = script_fixture(
             &dir,
             r#"
@@ -597,7 +828,7 @@ read pw
 
     #[test]
     fn helper_through_polkits_socket() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::with_limit("polkit-", 107 - "/helper.sock".len());
         let (path, listener) = socket_fixture(&dir);
         let uid = unsafe { libc::geteuid() };
         let (reports, report) = mpsc::channel();
@@ -637,7 +868,7 @@ read pw
 
     #[test]
     fn an_unexpected_peer_gets_no_handshake() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::with_limit("polkit-", 107 - "/helper.sock".len());
         let (path, listener) = socket_fixture(&dir);
         let other_uid = if unsafe { libc::geteuid() } == 0 { 1 } else { 0 };
         let (tx, rx) = mpsc::channel();
@@ -649,7 +880,7 @@ read pw
 
     #[test]
     fn a_setuid_program_is_used_even_when_the_socket_is_listening() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::with_limit("polkit-", 107 - "/helper.sock".len());
         let (socket, _listener) = socket_fixture(&dir);
         let script = script_fixture(&dir, "read cookie\necho 'PAM_TEXT_INFO started through the program'\necho SUCCESS\n");
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o4700)).unwrap();
@@ -663,7 +894,7 @@ read pw
 
     #[test]
     fn a_program_without_setuid_cannot_replace_a_missing_socket() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::with_limit("polkit-", 107 - "/missing.sock".len());
         let socket = dir.path().join("missing.sock");
         let script = script_fixture(&dir, "echo SUCCESS\n");
         let owner = script.metadata().unwrap().uid();
@@ -681,7 +912,7 @@ read pw
             ("read cookie\necho 'not a PAM message'\n", false),
             ("read cookie\necho 'PAM_PROMPT_ECHO_OFF Password: '\nread pw\n", true),
         ] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::test_dir::new("polkit-");
             let script = script_fixture(&dir, body);
             let (tx, rx) = mpsc::channel();
             let h = start_program(&script, move |e| tx.send(e).unwrap());

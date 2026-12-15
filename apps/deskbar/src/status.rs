@@ -3,6 +3,7 @@
 //! they change: nothing polled while nothing changes), and the small
 //! vector glyphs that show them.
 
+use olo_kit::widgets::month::Day;
 use olo_sync::Mutex;
 use std::{
     path::PathBuf,
@@ -713,8 +714,6 @@ pub fn local_day(unix: i64) -> i64 {
 /// The day `unix` is in here, in full: "Wednesday, November 18, 2026",
 /// or without the year.
 pub fn long_date(unix: i64, year: bool) -> String {
-    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     // SAFETY: localtime_r writes into the zeroed struct we own.
     let tm = unsafe {
         tzset();
@@ -723,8 +722,7 @@ pub fn long_date(unix: i64, year: bool) -> String {
         libc::localtime_r(&t, &mut tm);
         tm
     };
-    let said = format!("{}, {} {}", DAYS[tm.tm_wday as usize % 7], MONTHS[tm.tm_mon as usize % 12], tm.tm_mday);
-    if year { format!("{said}, {}", tm.tm_year + 1900) } else { said }
+    day(&tm).named(false, year)
 }
 
 pub fn time_of_day(unix: u64, clock: &olo_protocol::ClockSettings) -> String {
@@ -737,23 +735,23 @@ pub fn time_of_day(unix: u64, clock: &olo_protocol::ClockSettings) -> String {
         tm
     };
     let clock = olo_protocol::ClockSettings { show_seconds: false, show_day: false, ..clock.clone() };
-    format_clock(&tm, false, &clock)
+    format_clock(&tm, &clock)
 }
 
-/// The clock row's date ("Mon Oct 26") and time (in the clock's style;
-/// the date already names the day).
-pub fn clock_text(clock: &olo_protocol::ClockSettings) -> (String, String) {
+/// Keep the day so the tray can fit the date beside a long clock.
+pub fn clock_text(clock: &olo_protocol::ClockSettings) -> (Day, String) {
     let tm = local_now();
     let clock = olo_protocol::ClockSettings { show_day: false, ..clock.clone() };
-    (format_clock(&tm, true, &clock), format_clock(&tm, false, &clock))
+    (day(&tm), format_clock(&tm, &clock))
 }
 
-fn format_clock(tm: &libc::tm, date: bool, clock: &olo_protocol::ClockSettings) -> String {
-    if date {
-        return olo_protocol::ClockSettings::date(tm.tm_wday.max(0) as u32, tm.tm_mon.max(0) as u32, tm.tm_mday.max(0) as u32);
-    }
-    let n = |v: i32| v.max(0) as u32;
-    clock.format(n(tm.tm_hour), n(tm.tm_min), n(tm.tm_sec), n(tm.tm_wday))
+fn day(tm: &libc::tm) -> Day {
+    Day::new(tm.tm_year + 1900, (tm.tm_mon + 1) as u8, tm.tm_mday as u8)
+}
+
+fn format_clock(tm: &libc::tm, clock: &olo_protocol::ClockSettings) -> String {
+    let time = olo_kit::when::civil_time(tm.tm_hour as u32, tm.tm_min as u32, clock.show_seconds.then_some(tm.tm_sec as u32), clock.twenty_four_hour);
+    if clock.show_day { olo_kit::clock::with_weekday(day(tm).weekday(), &time, true) } else { time }
 }
 
 /// Until the clock next changes: the next second, or the next minute.
@@ -1374,6 +1372,7 @@ pub fn draw_phone(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, phone: &olo_p
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_language;
     use olo_protocol::ClockSettings;
 
     /// A path in the runtime folder itself is followed only where it's
@@ -1381,16 +1380,15 @@ mod tests {
     /// folder is watched for it); one in a folder of Olo's own always.
     #[test]
     fn a_runtime_path_is_followed_only_with_its_writer() {
-        let root = PathBuf::from(format!("/var/tmp/olo-deskbar-follow-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("olo-state")).unwrap();
+        let scratch = crate::test_dir::new("deskbar-follow-");
+        let root = scratch.path();
+        std::fs::create_dir(root.join("olo-state")).unwrap();
         let phone = root.join("olo-phone.json");
-        assert!(!worth_following(&phone, &root, false), "not there, nothing to write it");
-        assert!(worth_following(&phone, &root, true), "its writer runs");
+        assert!(!worth_following(&phone, root, false), "not there, nothing to write it");
+        assert!(worth_following(&phone, root, true), "its writer runs");
         std::fs::write(&phone, b"{}").unwrap();
-        assert!(worth_following(&phone, &root, false), "there already");
-        assert!(worth_following(&root.join("olo-state/sharing-wayland-1.json"), &root, false), "a folder of Olo's own");
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(worth_following(&phone, root, false), "there already");
+        assert!(worth_following(&root.join("olo-state/sharing-wayland-1.json"), root, false), "a folder of Olo's own");
     }
 
     /// DiskBackup's state is followed while it shows here and not
@@ -1398,42 +1396,42 @@ mod tests {
     /// flag saying so each time (a write to it heard, or not).
     #[test]
     fn diskbackups_state_is_followed_only_while_it_shows() {
-        use std::sync::mpsc;
-        let root = PathBuf::from(format!("/var/tmp/olo-deskbar-backup-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        use std::{io::Write as _, sync::mpsc};
+        const MARKER_HANG_GUARD: Duration = Duration::from_secs(75);
+        let scratch = crate::test_dir::new("deskbar-backup-");
+        let root = scratch.path();
         let (settings, state) = (root.join("settings.json"), root.join("state.json"));
-        std::fs::write(&settings, b"{}").unwrap();
+        let mut marker = std::fs::File::create(&settings).unwrap();
+        marker.write_all(b"{}").unwrap();
         std::fs::write(&state, b"{}").unwrap();
         let (tx, heard) = mpsc::channel::<Vec<PathBuf>>();
-        let tx = Mutex::new(tx);
-        let watch = olo_kit::watch::watch([settings], move |paths| {
-            let _ = tx.lock().unwrap().send(paths.to_vec());
+        let watch = olo_kit::watch::watch([settings.clone()], move |paths| {
+            let _ = tx.send(paths.to_vec());
         })
         .expect("a watch");
-        let written_and_heard = |within: Duration| {
-            while heard.try_recv().is_ok() {}
+        // Both files share one inotify queue. The state write must come
+        // before the settings write or in the same batch. Keep settings
+        // open so a late close can't mark the next batch.
+        let mut written_and_heard = || {
             std::fs::write(&state, b"{}").unwrap();
-            let until = std::time::Instant::now() + within;
-            while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
-                match heard.recv_timeout(left) {
-                    Ok(paths) if paths.contains(&state) => return true,
-                    Ok(_) => continue,
-                    Err(_) => return false,
+            marker.write_all(b" ").unwrap();
+            let mut saw_state = false;
+            loop {
+                let paths = heard.recv_timeout(MARKER_HANG_GUARD).expect("the watch missed the settings write");
+                saw_state |= paths.contains(&state);
+                if paths.contains(&settings) {
+                    return saw_state;
                 }
             }
-            false
         };
         let following = Mutex::new(false);
-        assert!(!written_and_heard(Duration::from_millis(400)), "followed before it showed");
+        assert!(!written_and_heard(), "followed before it showed");
         follow_while(&watch, &following, || true, &state);
         assert!(*following.lock().unwrap());
-        assert!(written_and_heard(Duration::from_secs(5)), "not followed once it shows");
+        assert!(written_and_heard(), "not followed once it shows");
         follow_while(&watch, &following, || false, &state);
         assert!(!*following.lock().unwrap());
-        assert!(!written_and_heard(Duration::from_millis(400)), "still followed once it doesn't show");
-        drop(watch);
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(!written_and_heard(), "still followed once it doesn't show");
     }
 
     /// What the supervisor writes every few seconds and the bar doesn't
@@ -1496,20 +1494,40 @@ mod tests {
     }
 
     #[test]
+    fn dates_one_road_deskbar_uses_the_desktop_language() {
+        test_language::in_language("de", || {
+            // Sunday, December 13, 2026 at 15:21:09 UTC.
+            let at = 1_797_175_269;
+            // SAFETY: all fields of tm accept zero.
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            (tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_wday, tm.tm_mon, tm.tm_mday) = (15, 21, 9, 0, 11, 13);
+            tm.tm_year = 126;
+            let clock = ClockSettings { twenty_four_hour: true, show_day: true, show_seconds: true };
+            assert_eq!(day(&tm).named(true, false), "So. 13. Dez.");
+            assert_eq!(format_clock(&tm, &clock), "So. 15:21:09");
+            assert_eq!(long_date(at, true), "Sonntag, 13. Dezember 2026");
+            assert_eq!(time_of_day(at as u64, &clock), "15:21");
+        });
+    }
+
+    #[test]
     fn formats() {
-        // SAFETY: an all-zero tm is a valid value.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        (tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_wday, tm.tm_mon, tm.tm_mday) = (13, 5, 9, 1, 9, 26);
-        let mut c = ClockSettings::default();
-        assert_eq!(format_clock(&tm, false, &c), "1:05 PM");
-        assert_eq!(format_clock(&tm, true, &c), "Mon Oct 26");
-        c.twenty_four_hour = true;
-        c.show_seconds = true;
-        assert_eq!(format_clock(&tm, false, &c), "13:05:09");
-        c.show_day = true;
-        tm.tm_hour = 0;
-        assert_eq!(format_clock(&tm, false, &c), "Mon 00:05:09");
-        c.twenty_four_hour = false;
-        assert_eq!(format_clock(&tm, false, &c), "Mon 12:05:09 AM");
+        test_language::in_language("en", || {
+            // SAFETY: an all-zero tm is a valid value.
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            (tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_wday, tm.tm_mon, tm.tm_mday) = (13, 5, 9, 1, 9, 26);
+            tm.tm_year = 126;
+            let mut c = ClockSettings::default();
+            assert_eq!(format_clock(&tm, &c), "1:05 PM");
+            assert_eq!(day(&tm).named(true, false), "Mon Oct 26");
+            c.twenty_four_hour = true;
+            c.show_seconds = true;
+            assert_eq!(format_clock(&tm, &c), "13:05:09");
+            c.show_day = true;
+            tm.tm_hour = 0;
+            assert_eq!(format_clock(&tm, &c), "Mon 00:05:09");
+            c.twenty_four_hour = false;
+            assert_eq!(format_clock(&tm, &c), "Mon 12:05:09 AM");
+        });
     }
 }

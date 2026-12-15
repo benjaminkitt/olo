@@ -1,12 +1,12 @@
 //! Change a coding agent's launch settings on behalf of a person or the project's lead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort, HarnessPreview, HarnessSettings, RemovedLaunch, supports_effort};
-use olo_armada_proto::{AgentState, CallerContext, CliKind, ConversationChange, InboxItem, MessageEnvelope, Request, ResponseData, UserIdentity, now_ms};
+use olo_armada_proto::{AgentState, CallerContext, CliKind, ConversationChange, InboxItem, InboxKind, MessageEnvelope, Request, ResponseData, UserIdentity, now_ms};
 use serde_json::json;
 
-use super::{ArmadaEngine, RunHeld, RunWork, settle_model};
+use super::{ArmadaEngine, RunHeld, RunWork, persons_terminal, settle_model};
 use crate::db::StoredAgent;
 
 type Refusal = (String, String);
@@ -69,6 +69,7 @@ impl ArmadaEngine {
                 if preview.changes_harness() {
                     return self.take_over(caller, &actor, agent, &preview, &mut held);
                 }
+                let mut continuation = None;
                 if restart_now {
                     if !preview.restart_now {
                         return Err(refused("harness_next_start", "This agent can take the model at its next start. Restart Now is unavailable."));
@@ -79,6 +80,18 @@ impl ArmadaEngine {
                     let id = agent.lineage.conversation_id.as_deref().or(agent.manifest.conversation_id.as_deref())
                         .ok_or_else(|| refused("harness_next_start", "This agent has no conversation to resume."))?;
                     self.its_conversation(&agent, &self.store_of(&agent.manifest), id)?;
+                    if self.managed_launch(agent.manifest.cli) {
+                        held.outside_run(|| self.before_restart(&agent)).map_err(|why| ("account_hold".to_owned(), why))?;
+                    }
+                    let (was_working, unsent_ids) = self.codex_mid_turn_before_restart(&agent);
+                    if was_working {
+                        let envelope = self.caller_envelope(caller)?;
+                        continuation = Some((restart_continuation_words(&preview.target), envelope));
+                    }
+                    if let Some(ids) = unsent_ids {
+                        let _ = self.db.put_back(&ids);
+                        self.mark_kept(&tree_id, &handle);
+                    }
                     self.withdraw_start(&mut held);
                     self.stop_run_held(&tree_id, &handle, agent.manifest.cli, &agent.state);
                 }
@@ -92,10 +105,21 @@ impl ArmadaEngine {
                         }
                     })
                     .map_err(|e| e.refusal())?;
+                if restart_now {
+                    // An explicit model/effort restart by a person or lead begins a fresh
+                    // operator-initiated resume, clearing any open content-filter episode.
+                    self.clear_codex_filter_episode(&tree_id, &handle);
+                }
                 self.told(&agent);
                 self.harness_changed(caller, &actor, &agent, &preview);
                 if restart_now {
-                    return self.start_held(&tree_id, &handle, caller, &held, &actor).map(ResponseData::Agent).map_err(|(code, why)| (code, format!("The new settings were saved. {handle} is stopped: {why}")));
+                    let view = self.start_held(&tree_id, &handle, caller, &held, &actor).map_err(|(code, why)| (code, format!("The new settings were saved. {handle} is stopped: {why}")))?;
+                    if !matches!(view.state, AgentState::ResumeMismatch { .. })
+                        && let Some((body, envelope)) = continuation
+                    {
+                        let _ = self.keep_entry(&tree_id, &handle, &body, &envelope, InboxKind::Message, &crate::db::EntryOf::default());
+                    }
+                    return Ok(ResponseData::Agent(view));
                 }
                 Ok(ResponseData::Agent(self.view_of(&agent)))
             }
@@ -181,14 +205,60 @@ impl ArmadaEngine {
         self.handover_source(&old)?;
         // A lead may replace itself. Verify the sender while its socket
         // still belongs to the run that confirmed the change.
-        let claim = MessageEnvelope::Human {
-            user: caller.user.clone().unwrap_or_else(|| UserIdentity {
-                handle: "operator".into(), display_name: "Operator".into(), email: String::new(),
-                auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: caller.peer_uid.unwrap_or(0) },
-            }),
-            place: None,
-        };
-        let envelope = self.verified_envelope(caller, &claim, None)?;
+        let envelope = self.caller_envelope(caller)?;
+        let (new, _handover) = self.commit_fresh_handover(old, &envelope, ConversationChange::Harness, held, |new| {
+            let manifest = &mut new.manifest;
+            manifest.cli = preview.target.cli;
+            manifest.model.clone_from(&preview.target.model);
+            manifest.effort = preview.target.effort;
+            manifest.flags.clear();
+            manifest.env.retain(|key, _| !source_env(key));
+            manifest.provider_account = None;
+            if preview.auto_approve_off {
+                manifest.policy.auto_approve = false;
+            }
+            if preview.removed.allow_rules > 0 {
+                manifest.policy.auto_allow.clear();
+            }
+            if preview.token_pool_off {
+                manifest.policy.allow_token_pool = false;
+            }
+            if preview.account_connectors_off {
+                manifest.policy.account_mcp = false;
+            }
+        })?;
+        // A manual harness change by a person or lead begins an explicit new run,
+        // clearing any open Codex content-filter handover episode.
+        self.clear_codex_filter_episode(&tree, &handle);
+        self.harness_changed(caller, actor, &new, preview);
+        self.start_held(&tree, &handle, caller, held, actor).map(ResponseData::Agent).map_err(|(code, why)| {
+            (code, format!("{handle}'s harness was changed. The handover is kept for its next start. {why}"))
+        })
+    }
+
+    /// Stop an active agent run and commit a same-harness fresh session with a
+    /// neutral transcript handover while keeping all harness settings intact
+    /// (`cli`, `model`, `effort`, `flags`, `env`, `provider_account`, and `policy`).
+    ///
+    /// Used by `codex_filter_handover` to give a Codex agent one clean retry in an
+    /// unmodified fresh session after a frequent false positive on legitimate work,
+    /// without attempting to bypass genuine security blocks (which flag again in the
+    /// fresh session and stop for a person).
+    pub(super) fn fresh_same_harness_handover(
+        &self, old: StoredAgent, envelope: &MessageEnvelope, held: &mut RunHeld<'_>,
+    ) -> Result<(StoredAgent, olo_armada_proto::InboxItem), Refusal> {
+        self.commit_fresh_handover(old, envelope, ConversationChange::New, held, |_| {})
+    }
+
+    /// Shared stop, transcript snapshot, handover commit, and lineage reset used by
+    /// both cross-harness replacement (`take_over`) and same-harness fresh-session
+    /// handover (`fresh_same_harness_handover`).
+    fn commit_fresh_handover(
+        &self, old: StoredAgent, envelope: &MessageEnvelope, change: ConversationChange, held: &mut RunHeld<'_>,
+        mutate_manifest: impl FnOnce(&mut StoredAgent),
+    ) -> Result<(StoredAgent, olo_armada_proto::InboxItem), Refusal> {
+        let (tree, handle) = (old.manifest.tree_id.clone(), old.manifest.handle.clone());
+        let dbe = |e: crate::db::DbError| e.refusal();
         self.withdraw_start(held);
         self.stop_run_held(&tree, &handle, old.manifest.cli, &old.state);
         let at = now_ms();
@@ -215,9 +285,8 @@ impl ArmadaEngine {
             left.transcript_path.clone_from(path);
         }
         let body = handover_words(&old, at, record.as_ref().map(|(_, path)| path), copy.as_ref());
-        let (new, handover) = self.db.commit_handover(&old, &envelope, |reminders| with_reminders(body, reminders), |new| {
-            let manifest = &mut new.manifest;
-            let cli = manifest.cli;
+        let (new, handover) = self.db.commit_handover(&old, envelope, |reminders| with_reminders(body, reminders), |new| {
+            let cli = new.manifest.cli;
             let mut lineage = std::mem::take(&mut new.lineage);
             for (left, path) in lineage.left.iter_mut().zip(paths) {
                 left.cli.get_or_insert(cli);
@@ -225,45 +294,25 @@ impl ArmadaEngine {
             }
             lineage.conversation_id = record.as_ref().map(|(id, _)| id.clone());
             lineage.transcript_path = record.as_ref().map(|(_, path)| path.to_string_lossy().into_owned());
-            lineage.begin_afresh(ConversationChange::Harness, at, cli);
+            lineage.begin_afresh(change, at, cli);
             if let (Some(last), Some((path, _))) = (lineage.left.last_mut(), &copy) {
                 last.plain_copy = Some(path.to_string_lossy().into_owned());
             }
             new.lineage.left = lineage.left;
             new.lineage.prior_session_ids = lineage.prior_session_ids;
             new.lineage.opened_by_person = lineage.opened_by_person;
-            manifest.cli = preview.target.cli;
-            manifest.model.clone_from(&preview.target.model);
-            manifest.effort = preview.target.effort;
-            manifest.conversation_id = None;
-            manifest.flags.clear();
-            manifest.env.retain(|key, _| !source_env(key));
-            manifest.provider_account = None;
-            if preview.auto_approve_off {
-                manifest.policy.auto_approve = false;
-            }
-            if preview.removed.allow_rules > 0 {
-                manifest.policy.auto_allow.clear();
-            }
-            if preview.token_pool_off {
-                manifest.policy.allow_token_pool = false;
-            }
-            if preview.account_connectors_off {
-                manifest.policy.account_mcp = false;
-            }
+            new.manifest.conversation_id = None;
+            mutate_manifest(new);
             new.usage = Default::default();
             new.resources = Default::default();
         }).map_err(dbe).map_err(stopped)?;
         self.keep_long_text(&tree, &handle, &handover);
         self.mark_kept(&tree, &handle);
         self.told(&new);
-        self.harness_changed(caller, actor, &new, preview);
-        self.start_held(&tree, &handle, caller, held, actor).map(ResponseData::Agent).map_err(|(code, why)| {
-            (code, format!("{handle}'s harness was changed. The handover is kept for its next start. {why}"))
-        })
+        Ok((new, handover))
     }
 
-    fn handover_source(&self, old: &StoredAgent) -> Result<Option<(String, PathBuf)>, Refusal> {
+    pub(super) fn handover_source(&self, old: &StoredAgent) -> Result<Option<(String, PathBuf)>, Refusal> {
         let cli = old.manifest.cli;
         let id = old.lineage.conversation_id.as_ref().or(old.manifest.conversation_id.as_ref());
         let store = self.store_of(&old.manifest);
@@ -286,6 +335,75 @@ impl ArmadaEngine {
         Ok(None)
     }
 
+    fn caller_envelope(&self, caller: &CallerContext) -> Result<MessageEnvelope, Refusal> {
+        let claim = MessageEnvelope::Human {
+            user: caller.user.clone().unwrap_or_else(|| UserIdentity {
+                handle: "operator".into(), display_name: "Operator".into(), email: String::new(),
+                auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: caller.peer_uid.unwrap_or(0) },
+            }),
+            place: None,
+        };
+        self.verified_envelope(caller, &claim, None)
+    }
+
+    /// Inspect a live Codex run right before `AgentHarnessChange { restart_now: true }`
+    /// stops its PTY. Returns `(was_working, unsent_ids)`:
+    /// - `was_working`: true when a turn is actively running or just submitted (including
+    ///   `Starting` with a pending Codex Return waiting for acceptance), so stopping the
+    ///   PTY will abort the turn and leave `codex resume` stranded at "Conversation
+    ///   interrupted" unless a neutral continuation prompt is queued.
+    /// - `unsent_ids`: unconfirmed inbox IDs from a pasted-but-not-yet-submitted draft
+    ///   that must be put back into inbox before stopping so the resumed run delivers them.
+    fn codex_mid_turn_before_restart(&self, agent: &StoredAgent) -> (bool, Option<Vec<String>>) {
+        if agent.manifest.cli != CliKind::Codex
+            || agent.lineage.read_only_fork
+            || persons_terminal(agent)
+            || agent.state.on_box()
+            || matches!(
+                agent.state,
+                AgentState::Paused { .. }
+                    | AgentState::Draining { .. }
+                    | AgentState::Stopped
+                    | AgentState::Exited { .. }
+                    | AgentState::QuotaExhausted { .. }
+                    | AgentState::AuthExpired { .. }
+                    | AgentState::ContentFiltered { .. }
+            )
+        {
+            return (false, None);
+        }
+        let (tree, handle) = (&agent.manifest.tree_id, &agent.manifest.handle);
+        let Some(sess) = self.ptys.get(tree, handle).filter(|s| s.is_alive() && !s.personal) else {
+            return (false, None);
+        };
+        let key = (tree.clone(), handle.clone());
+        let (bottom, record, submitted, unsent, return_waiting) = {
+            // Wait for any in-flight key write to finish so m.typed and m.codex_return are settled.
+            let send = self.with_run(&key, |m| m.codex_send.clone());
+            let _writer = send.lock().unwrap_or_else(|e| e.into_inner());
+            let bottom = sess.active_bottom_text(u16::MAX);
+            let (record, submitted, unsent, return_waiting) = self.with_run(&key, |m| {
+                let record = m.turn_record.as_ref().map(|(_, r)| std::sync::Arc::clone(r));
+                let submitted = m.typed.as_ref().is_some_and(|t| t.is_submitted());
+                let unsent = m.typed.as_ref().and_then(|t| t.unsent_ids());
+                let return_waiting = m.codex_return.as_ref().is_some_and(|first| first.waiting_for_acceptance(&bottom, agent));
+                (record, submitted, unsent, return_waiting)
+            });
+            (bottom, record, submitted, unsent, return_waiting)
+        };
+        // Lock TurnRecord outside `self.runs` and `codex_send` to match the watch loop's lock order.
+        let rollout_busy = record.is_some_and(|r| r.lock().unwrap_or_else(|e| e.into_inner()).under_way_now());
+        let screen_working = olo_agent_screen::classify(olo_agent_screen::Agent::Codex, &bottom) == olo_agent_screen::State::Working;
+        // When an unsubmitted draft is present, `type_kept` sets a synthetic Working state
+        // before pressing Return; only treat it as an active turn if Codex itself is working.
+        let was_working = if unsent.is_some() {
+            rollout_busy || screen_working || return_waiting
+        } else {
+            matches!(agent.state, AgentState::Working) || rollout_busy || screen_working || submitted || return_waiting
+        };
+        (was_working, unsent)
+    }
+
     fn harness_changed(&self, caller: &CallerContext, actor: &super::activity::Actor, agent: &StoredAgent, preview: &HarnessPreview) {
         let tree = &agent.manifest.tree_id;
         let handle = &agent.manifest.handle;
@@ -296,6 +414,12 @@ impl ArmadaEngine {
             &format!("changed {handle} from {} ({from_model}) to {} ({to_model})", preview.source.cli.display_name(), preview.target.cli.display_name()), detail.clone());
         let _ = self.db.record_audit(caller.user.as_ref(), "agent_harness_change", &format!("{tree}/{handle}"), detail);
     }
+}
+
+fn restart_continuation_words(target: &HarnessSettings) -> String {
+    let model = target.model.as_deref().unwrap_or("its default model");
+    let effort = target.effort.map_or_else(|| "default effort".to_owned(), |e| format!("{} effort", e.as_str()));
+    format!("Armada restarted this Codex session with {model} ({effort}) while a turn was in progress. Review the interrupted turn above and continue your work.")
 }
 
 fn handover_words(
@@ -336,4 +460,45 @@ fn with_reminders(mut text: String, reminders: &[&InboxItem]) -> String {
         }
     }
     text
+}
+
+impl ArmadaEngine {
+    // The terminal was stopped and the native and readable copies were
+    // verified by the outgoing worker. Never reopen the incoming store
+    // to find a conversation from the other account.
+    pub(super) fn account_handover(&self, old: &StoredAgent, previous: &str, copy: &str) -> Result<String, Refusal> {
+        let m = &old.manifest;
+        let tree = &m.tree_id;
+        let handle = &m.handle;
+        let path = Path::new(copy);
+        let valid = |p: &Path| p.symlink_metadata().is_ok_and(|s| s.is_file() && s.len() != 0);
+        if !path.is_absolute() || !valid(path) || !valid(&path.with_extension("jsonl")) || previous.is_empty() {
+            return Err(refused("account_copy", "The saved handoff needs repair."));
+        }
+        let body = format!("You are taking over as {handle}. Read the previous session’s transcript at {copy}, including the handoff if present. Check the work on disk and continue where the previous session stopped.");
+        if old.lineage.conversation_id.is_none() && old.lineage.left.last().is_some_and(|l| l.id == previous && l.plain_copy.as_deref() == Some(copy)) {
+            let items = self.db.list_inbox(tree, handle, false).map_err(|e| e.refusal())?;
+            return items.into_iter().find(|item| item.kind == olo_armada_proto::InboxKind::HarnessHandover && item.body.starts_with(&body))
+                .map(|item| item.id).ok_or_else(|| refused("account_copy", "Check the first message before retrying."));
+        }
+        if old.lineage.conversation_id.as_deref() != Some(previous) || !matches!(old.state, AgentState::Stopped) {
+            return Err(refused("account_copy", "The stopped conversation changed."));
+        }
+        let at = self.clock_ms();
+        let (next, item) = self.db.commit_handover(old, &crate::db::unknown_sender(), |reminders| with_reminders(body, reminders), |new| {
+            let lineage = &mut new.lineage;
+            lineage.transcript_path = Some(path.with_extension("jsonl").to_string_lossy().into_owned());
+            lineage.begin_afresh(ConversationChange::New, at, m.cli);
+            if let Some(left) = lineage.left.last_mut() {
+                left.plain_copy = Some(copy.into());
+            }
+            new.manifest.conversation_id = None;
+            new.usage = Default::default();
+            new.resources = Default::default();
+        }).map_err(|e| e.refusal())?;
+        self.keep_long_text(tree, handle, &item);
+        self.mark_kept(tree, handle);
+        self.told(&next);
+        Ok(item.id)
+    }
 }

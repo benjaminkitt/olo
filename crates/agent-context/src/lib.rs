@@ -32,6 +32,10 @@
 //!   rule file whole (`install` writes it, `remove` deletes it) without
 //!   touching any `GEMINI.md` or `AGENTS.md` of the person's.
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 mod block;
 mod text;
 
@@ -608,31 +612,6 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
 
-    struct Scratch {
-        dir: PathBuf,
-    }
-
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            static SEQ: AtomicU64 = AtomicU64::new(0);
-            let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let dir = PathBuf::from(format!("/var/tmp/olo-agent-context-ut-{tag}-{}-{n}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            Self { dir }
-        }
-
-        fn path(&self) -> &Path {
-            &self.dir
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.dir);
-        }
-    }
-
     #[test]
     fn section_size_facts_and_privacy() {
         let s = section();
@@ -708,7 +687,7 @@ mod tests {
 
     #[test]
     fn absent_harness_creates_nothing() {
-        let sb = Scratch::new("absent");
+        let sb = crate::test_dir::new("olo-context-absent-");
         let home = sb.path();
         let env = Env::default();
 
@@ -732,7 +711,7 @@ mod tests {
 
     #[test]
     fn fresh_install_idempotent_mtime_and_clean_remove_for_all_harnesses() {
-        let sb = Scratch::new("fresh");
+        let sb = crate::test_dir::new("olo-context-fresh-");
         let home = sb.path();
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(home.join(".codex")).unwrap();
@@ -769,7 +748,7 @@ mod tests {
 
     #[test]
     fn preserves_user_text_before_and_after_no_trailing_nl_and_crlf() {
-        let sb = Scratch::new("preserve");
+        let sb = crate::test_dir::new("olo-context-preserve-");
         let home = sb.path();
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(home.join(".codex")).unwrap();
@@ -827,7 +806,7 @@ mod tests {
 
     #[test]
     fn symlink_and_permissions_preserved() {
-        let sb = Scratch::new("symlink-perms");
+        let sb = crate::test_dir::new("olo-context-symlink-perms-");
         let home = sb.path();
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(home.join(".codex")).unwrap();
@@ -909,7 +888,7 @@ mod tests {
 
     #[test]
     fn block_positions_adjacent_versions_and_crlf_repairs() {
-        let sb = Scratch::new("edge-blocks");
+        let sb = crate::test_dir::new("olo-context-edge-blocks-");
         let home = sb.path();
         fs::create_dir_all(home.join(".claude")).unwrap();
         let env = Env::default();
@@ -967,7 +946,7 @@ mod tests {
 
     #[test]
     fn repairs_damaged_blocks_without_losing_user_content() {
-        let sb = Scratch::new("repair");
+        let sb = crate::test_dir::new("olo-context-repair-");
         let home = sb.path();
         fs::create_dir_all(home.join(".claude")).unwrap();
         let env = Env::default();
@@ -1046,7 +1025,7 @@ mod tests {
 
     #[test]
     fn antigravity_owned_rule_file_lifecycle() {
-        let sb = Scratch::new("agy");
+        let sb = crate::test_dir::new("olo-context-agy-");
         let home = sb.path();
         fs::create_dir_all(home.join(".gemini")).unwrap();
         let env = Env::default();
@@ -1080,7 +1059,7 @@ mod tests {
 
     #[test]
     fn env_overrides_drive_install_and_status() {
-        let sb = Scratch::new("env-override");
+        let sb = crate::test_dir::new("olo-context-env-override-");
         let home = sb.path().join("home");
         let alt_claude = sb.path().join("custom-claude");
         let alt_codex = sb.path().join("custom-codex");
@@ -1103,7 +1082,7 @@ mod tests {
 
     #[test]
     fn batch_helpers_report_every_harness() {
-        let sb = Scratch::new("batch");
+        let sb = crate::test_dir::new("olo-context-batch-");
         let home = sb.path();
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(home.join(".gemini")).unwrap();
@@ -1133,7 +1112,7 @@ mod tests {
     /// makes an override one, which would hide the person's `AGENTS.md`.
     #[test]
     fn codex_is_told_in_the_file_it_reads() {
-        let sb = Scratch::new("codex-override");
+        let sb = crate::test_dir::new("olo-context-codex-override-");
         let home = sb.path();
         let codex = home.join(".codex");
         fs::create_dir_all(&codex).unwrap();
@@ -1184,7 +1163,7 @@ mod tests {
     fn a_codex_override_that_cant_be_read_is_said() {
         use std::os::fd::AsRawFd as _;
         use std::os::unix::fs::PermissionsExt as _;
-        let sb = Scratch::new("codex-override-unread");
+        let sb = crate::test_dir::new("olo-context-codex-override-unread-");
         let home = sb.path().to_path_buf();
         let codex = home.join(".codex");
         fs::create_dir_all(&codex).unwrap();
@@ -1240,7 +1219,7 @@ mod tests {
     /// person's words kept to the byte (Astra, round 2).
     #[test]
     fn an_override_with_no_room_for_olos_section_is_left() {
-        let sb = Scratch::new("codex-override-full");
+        let sb = crate::test_dir::new("olo-context-codex-override-full-");
         let home = sb.path();
         let codex = home.join(".codex");
         fs::create_dir_all(&codex).unwrap();
@@ -1282,7 +1261,7 @@ mod tests {
     #[test]
     fn codex_removal_says_its_failing_file_and_does_the_override_first() {
         use std::os::unix::fs::PermissionsExt as _;
-        let sb = Scratch::new("codex-remove-order");
+        let sb = crate::test_dir::new("olo-context-codex-remove-order-");
         let home = sb.path();
         let codex = home.join(".codex");
         fs::create_dir_all(&codex).unwrap();

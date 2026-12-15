@@ -95,9 +95,97 @@ pub struct DirEntryInfo {
     pub is_dir: bool,
 }
 
+/// The pool socket and Armada advertise this capability separately.
+/// A peer that omits it can serve an ordinary Token Pool.
+pub const ACCOUNT_POOL_REVISION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountReason {
+    Missing,
+    Unreadable,
+    Unfinished,
+    Managed,
+    CodexStatus,
+    ClaudeStatus,
+    AgyStatus,
+    CheckRepair,
+    Unreachable,
+    Incompatible,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckFile {
+    Auth,
+    Profile,
+    Revision,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckRepair {
+    pub account: u64,
+    pub file: CheckFile,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountHold {
+    pub programs: Vec<crate::CliKind>,
+    pub reason: AccountReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<CheckRepair>,
+}
+
+impl AccountHold {
+    pub fn names(&self) -> String {
+        self.programs.iter().map(|cli| cli.display_name()).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn template(&self) -> &'static str {
+        match self.reason {
+            AccountReason::CheckRepair if self.repair.is_some() => "{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.",
+            AccountReason::Missing => "{} cannot start because pool.accounts is missing. Restore the file from backup.",
+            AccountReason::Unreadable => "{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.",
+            AccountReason::CheckRepair | AccountReason::Unknown => "{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.",
+            AccountReason::Unfinished => "{} cannot start because an account change is unfinished. Resume the change in Providers.",
+            AccountReason::Managed => "{} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.",
+            AccountReason::CodexStatus => "{} cannot start. Armada’s settings in config.toml changed. Restore the previous tui.status_line list with five-hour-limit and weekly-limit first.",
+            AccountReason::ClaudeStatus => "{} cannot start. Armada’s settings in settings.json changed. Restore statusLine.type and statusLine.command to the values Armada set.",
+            AccountReason::AgyStatus => "{} cannot start. Armada’s settings in .gemini/antigravity-cli/settings.json changed. Restore statusLine.command and usageIndicators to the values Armada set.",
+            AccountReason::Unreachable => "{} cannot start because the pool host cannot confirm ownership. Restart the pool host.",
+            AccountReason::Incompatible => "{} cannot start because the pool host cannot report ownership. Update the pool host.",
+        }
+    }
+
+    pub fn line(&self) -> String {
+        self.describe(self.template())
+    }
+
+    pub fn describe(&self, template: &str) -> String {
+        let text = template.replace("{}", &self.names());
+        let Some(repair) = self.repair else { return text };
+        let file = match repair.file {
+            CheckFile::Revision => ".revision",
+            CheckFile::Profile => ".claude.json",
+            CheckFile::Auth => match self.programs.first() {
+                Some(crate::CliKind::Codex) => "auth.json",
+                Some(crate::CliKind::Claude) => ".credentials.json",
+                _ => "antigravity-oauth-token",
+            },
+        };
+        text.replace("{account}", &format!("{:016x}", repair.account)).replace("{file}", file)
+    }
+}
+
 /// Daemon status & hold info.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_pool_revision: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub account_holds: Vec<AccountHold>,
     /// The highest wire level this host understands. Older hosts omit it.
     #[serde(default)]
     pub wire: u32,
@@ -213,6 +301,8 @@ pub struct DaemonStatus {
     /// manager says the host is to be updated.)
     #[serde(default)]
     pub home_files: bool,
+    #[serde(default)]
+    pub ports: u8,
     /// Supports the File Manager's operator-only batch upload over FILES.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub home_upload: bool,
@@ -297,6 +387,12 @@ pub struct DaemonStatus {
     /// Release archive version (`2026.12.10-12345678`), or `None` for a dev build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_version: Option<String>,
+    /// GitHub repository (`owner/name`) that publishes this daemon's release, where its
+    /// build was stamped with one. The app installs Agent Screens by this daemon's tag from
+    /// this repository. `None` for a dev build, an older daemon, and a release built
+    /// without the stamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_repo: Option<String>,
     /// Status of every piece Armada puts on this host (Agent Screens, Token Pool, Helper,
     /// Skills) and any pending, held, or failed updates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -607,6 +703,9 @@ pub struct PinLooked {
     /// most, what doesn't show as itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caps: Vec<String>,
+    /// Advice to the pin's author, even when no app can draw the pin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// Its pictures: the narrowest the Pins tab gives a pin first, then the width it has in
     /// front of the person, where another.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -881,11 +980,48 @@ impl VaultPrivateImport {
     }
 }
 
+/// The daemon supplies the caller's identity separately. The public key
+/// fingerprint pins the expected SubjectPublicKeyInfo at the point of use.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReleaseSigning {
+    pub role: crate::VaultReleaseRole,
+    pub repo: String,
+    pub tag: String,
+    pub fingerprint: String,
+    /// Base64 of the CRX SHA-256 digest or the exact manifest. None checks permission only.
+    pub input: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SigningGrant {
+    pub handle: String,
+    pub repo: String,
+    pub tag: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GrantedKey {
+    pub item_id: String,
+    pub role: crate::VaultReleaseRole,
+    pub fingerprint: String,
+}
+
 /// RPC request frame (`olo-armada` / `oa` → `olo-armadad`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum Request {
+    Mcp { tree_id: String, scope: crate::integrations::Scope, change: crate::integrations::Mcp },
+    Skill { tree_id: String, scope: crate::integrations::Scope, change: crate::integrations::Skill },
+    AnswerCurrent(crate::quick::Answer),
+    Port {
+        tree_id: String,
+        change: crate::ports::Change,
+    },
+    AppPort {
+        ticket: String,
+        change: crate::ports::FromApp,
+    },
     /// Handshake identifying client/user and returning initial state & queued notifications.
     Hello {
         protocol_version: u32,
@@ -1970,6 +2106,7 @@ pub enum Request {
 
     // --- Per-Harness Provider Pool Mode & Direct Sign-In (`claude`, `codex`, `agy`, `pi`) ---
     ProviderList,
+    ProviderAccounts(crate::provider_accounts::Command),
     ProviderSetPoolEnabled {
         cli: CliKind,
         enabled: bool,
@@ -2035,6 +2172,28 @@ pub enum Request {
         tree_id: String,
         item_ids: Vec<String>,
         share: VaultShare,
+    },
+    VaultReserve {
+        tree_id: String,
+        item_id: String,
+        role: crate::VaultReleaseRole,
+    },
+    VaultAllowSsh {
+        fingerprint: String,
+    },
+    VaultSigningGrant {
+        tree_id: String,
+        item_id: Option<String>,
+        grant: Option<SigningGrant>,
+    },
+    VaultPublicKey {
+        tree_id: String,
+        item_id: String,
+    },
+    VaultSign {
+        tree_id: String,
+        item_id: String,
+        signing: ReleaseSigning,
     },
     VaultActivate,
     /// (An older sender's, from when an item was shared with one agent at a time: answered
@@ -2216,6 +2375,11 @@ pub fn wire_of(line: &str) -> u32 {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ResponseData {
+    McpServers(crate::integrations::Servers),
+    McpSignIn(crate::integrations::SignIn),
+    ManagedSkills(crate::integrations::Skills),
+    CurrentAnswer(crate::quick::Status),
+    Ports(Vec<crate::ports::Listed>),
     Ok,
     HarnessPreview(crate::harness_change::HarnessPreview),
     /// An agent's conversations (`SessionList`).
@@ -2332,6 +2496,21 @@ pub enum ResponseData {
     AgyAuthStatus(AgyAuthStatus),
     AgyLoginSession(AgyLoginSession),
     Providers(Vec<ProviderConfigInfo>),
+    ProviderAccounts(crate::provider_accounts::Snapshot),
+    ProviderPreview(crate::provider_accounts::Preview),
+    VaultPublicKey {
+        role: crate::VaultReleaseRole,
+        fingerprint: String,
+        spki: String,
+    },
+    VaultSigningGrants(Vec<GrantedKey>),
+    VaultSignature {
+        signature: String,
+        digest: String,
+    },
+    VaultReserved {
+        ssh_fingerprint: Option<String>,
+    },
     VaultSnapshot(VaultSnapshot),
     VaultItem(VaultItemSummary),
     Pins(Vec<PinInfo>),
@@ -2424,6 +2603,11 @@ impl RpcReply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "push", content = "data", rename_all = "snake_case")]
 pub enum ServerPush {
+    Quick(crate::quick::Notice),
+    Ports {
+        ticket: String,
+        forwards: Vec<crate::ports::Forward>,
+    },
     Event(ArmadaEvent),
     AgentUpdated(AgentView),
     PresenceUpdated(Vec<PresenceEntry>),

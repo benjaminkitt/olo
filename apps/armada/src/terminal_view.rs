@@ -142,6 +142,14 @@ pub struct LockSay {
     pub redirect: Redirect,
 }
 
+impl LockSay {
+    pub fn confirm(&self, cx: &mut WindowCx, answer: impl Fn(&Option<usize>, &mut WindowCx) + 'static) -> Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>> {
+        // Cancel stays last so Return and Escape both cancel.
+        let message = format!("{}\n\n{}", self.ask, self.means);
+        olo_kit::widgets::open_alert(cx, &self.title, "warning", &message, &[self.unlock.as_str(), "Cancel"], answer)
+    }
+}
+
 /// Where what is typed in a locked terminal goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Redirect {
@@ -160,6 +168,8 @@ pub enum TerminalEvent {
     /// stops is stopped all the same (Olo Agent Armada's Auto Approve countdown, as Rex
     /// Terminal's), the key itself kept from the program.
     Refused,
+    /// The Agent window owns the confirmation for the selected run.
+    AskUnlock,
     /// Unlocked (`false`) or locked again (`true`) by the person.
     LockChanged { locked: bool },
     /// Where its rows lie changed ([`TerminalView::row_grid`]: its text's size, a new
@@ -302,6 +312,7 @@ pub struct TerminalView {
     /// The height of the band its standing words had when it was last prepared, in points
     /// ([`TerminalView::band`]): where it changes, its rows have moved.
     band_was: f32,
+    allow_debug_dump: bool,
     /// How many times its text was measured ([`Self::metrics_at`]).
     #[cfg(test)]
     measured: Cell<u32>,
@@ -349,9 +360,16 @@ impl TerminalView {
             blank: false,
             waiting: None,
             band_was: 0.0,
+            allow_debug_dump: true,
             #[cfg(test)]
             measured: Cell::new(0),
         }
+    }
+
+    /// Sign-in screens must stay private even during a terminal check.
+    pub fn without_debug_dump(mut self) -> Self {
+        self.allow_debug_dump = false;
+        self
     }
 
     /// Where a key pressed goes with its name ([`OnKey`]).
@@ -474,12 +492,10 @@ impl TerminalView {
     /// Locked, asks to unlock it; unlocked, locks it again (which asks nothing).
     pub fn toggle_lock(&mut self, cx: &mut Cx<Self>) {
         match self.lock.clone() {
+            Lock::Locked(say) if say.redirect == Redirect::Bar => cx.emit(TerminalEvent::AskUnlock),
             Lock::Locked(say) => {
-                // (Cancel last, the default and Escape's: unlocking is the choice to make
-                // on purpose. `open_alert`.)
                 let view = cx.view_ref();
-                let message = format!("{}\n\n{}", say.ask, say.means);
-                let _ = olo_kit::widgets::open_alert(cx, &say.title, "warning", &message, &[say.unlock.as_str(), "Cancel"], move |choice, wcx| {
+                let _ = say.confirm(cx, move |choice, wcx| {
                     if *choice == Some(0) {
                         view.send(wcx, TermMsg::Command("unlocked".into()));
                     }
@@ -491,6 +507,16 @@ impl TerminalView {
                 cx.invalidate();
             }
             Lock::Open | Lock::Fork | Lock::Ended { .. } => {}
+        }
+    }
+
+    pub(super) fn unlock(&mut self, cx: &mut Cx<Self>) {
+        if let Lock::Locked(say) = self.lock.clone() {
+            self.put_lock(Lock::Unlocked(say));
+            self.clear_notice(cx);
+            self.focus.focus(cx);
+            cx.emit(TerminalEvent::LockChanged { locked: false });
+            cx.invalidate();
         }
     }
 
@@ -1052,6 +1078,12 @@ impl TerminalView {
             self.command_chord = Some(keys.key.clone());
             return;
         }
+        // The window captures these first. A focused terminal must
+        // also leave them to the window when the menu item is disabled.
+        if crate::navigation::chord(keys).is_some() {
+            self.command_chord = Some(keys.key.clone());
+            return;
+        }
         self.take_size_back(cx);
         // The window's tab keys (Ctrl+Tab, Ctrl+Page Up/Down) are the window's, to go to
         // another tab; Tab alone is the program's. (Sent to the program, Ctrl+Tab never
@@ -1484,16 +1516,7 @@ impl View for TerminalView {
                 "select-all" => self.select_all(cx),
                 "show-path" => self.show_menu_path(cx),
                 "toggle-lock" => self.toggle_lock(cx),
-                // (The question answered Unlock.)
-                "unlocked" => {
-                    if let Lock::Locked(say) = self.lock.clone() {
-                        self.put_lock(Lock::Unlocked(say));
-                        self.clear_notice(cx);
-                        self.focus.focus(cx);
-                        cx.emit(TerminalEvent::LockChanged { locked: false });
-                        cx.invalidate();
-                    }
-                }
+                "unlocked" if matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::None) => self.unlock(cx),
                 _ => {}
             },
             TermMsg::ScrollTo(to) => self.scroll_to(to, cx),
@@ -1540,7 +1563,9 @@ impl View for TerminalView {
             }))
             .child(
                 cx.canvas(move |this, g, b| {
-                    this.dump();
+                    if this.allow_debug_dump {
+                        this.dump();
+                    }
                     let (Some(theme), Some(metrics)) = (&this.theme, &this.metrics) else { return };
                     let inner = style::inset(g, b, BORDER_INSET);
                     let (copy, whole) = this.copy_rect(inner, metrics);

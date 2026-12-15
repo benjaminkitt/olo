@@ -677,6 +677,7 @@ fn entry(host: &str, place: &str, item: FolderItem) -> Entry {
         app_icon: None,
         downloading: None,
         leads_out: if item.kind == ItemKind::Out { item.link.clone() } else { None },
+        launcher: None,
         shown: Default::default(),
     }
 }

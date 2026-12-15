@@ -89,6 +89,9 @@ pub enum Who {
     Clients(fn(SocketAddr, SocketAddr) -> Option<crate::peer::Program>),
     /// Any program (tests that are the client themselves).
     Anyone,
+    /// In a test, send raw tunnels only to this loopback listener.
+    #[cfg(test)]
+    Loopback(u16),
 }
 
 /// Listen on `port` (loopback; 0: any), on the current runtime; where it
@@ -145,11 +148,18 @@ async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>
         return Err(format!("not a CONNECT: {method}"));
     }
     let (host, port) = target.rsplit_once(':').map(|(h, p)| (h.trim_matches(['[', ']']).to_ascii_lowercase(), p.parse::<u16>().unwrap_or(443))).unwrap_or((target.to_ascii_lowercase(), 443));
-    let provider = provider_of(&host);
+    let work = match crate::ownership::destination(&host).map(crate::ownership::admit).transpose() {
+        Ok(work) => work,
+        Err(why) => {
+            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+            return Err(why);
+        }
+    };
     // A raw tunnel would keep the client's own sign-in for the life
     // of the connection, even after a handover opens the accounts.
     let mut opened = port == 443 && intercepts_host(&host);
     if opened && let Who::Clients(lookup) = who {
+        let provider = provider_of(&host);
         // (Read from /proc, off the async threads.)
         let local = client.local_addr().map_err(|e| e.to_string())?;
         let Some(program) = tokio::task::spawn_blocking(move || lookup(peer, local)).await.ok().flatten() else {
@@ -165,7 +175,13 @@ async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>
     }
     if !opened {
         // (Tests keep off the network: `OLO_POOL_NO_TUNNEL`.)
-        if std::env::var_os("OLO_POOL_NO_TUNNEL").is_some() {
+        let disabled = std::env::var_os("OLO_POOL_NO_TUNNEL").is_some();
+        #[cfg(test)]
+        let (host, port, disabled) = match who {
+            Who::Loopback(port) => ("127.0.0.1".to_owned(), port, false),
+            _ => (host, port, disabled),
+        };
+        if disabled {
             let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
             return Err(format!("not tunnelling to {host}:{port} (OLO_POOL_NO_TUNNEL)"));
         }
@@ -177,6 +193,9 @@ async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>
                 return Err(format!("couldn’t reach {host}:{port}"));
             }
         };
+        // The tunnel carries the client’s own sign-in. A change waits
+        // only for the connection to open.
+        drop(work);
         let _ = upstream.set_nodelay(true);
         client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.map_err(|e| e.to_string())?;
         if !rest.is_empty() {
@@ -186,6 +205,8 @@ async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>
         return Ok(());
     }
     client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.map_err(|e| e.to_string())?;
+    // The proxy admits each request on this connection separately.
+    drop(work);
     // (What came after the head, if the client didn't wait for the
     // answer, is the start of its TLS.)
     // (What its handshake offers, written down: the pool offers the host
@@ -400,11 +421,15 @@ fn operation(host: &str, method: &Method, path: &str, query: Option<&str>) -> Op
 /// One request on an opened connection to `host`: the pool's to serve, or
 /// passed through as it is.
 async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::body::Incoming>) -> Response {
+    let work = match crate::ownership::admit(provider_of(host)) {
+        Ok(work) => work,
+        Err(why) => return (StatusCode::FORBIDDEN, why).into_response(),
+    };
     let (mut parts, body) = req.into_parts();
     let path = parts.uri.path().to_owned();
     let query = parts.uri.query().map(str::to_owned);
     let upgrade = upgrading(&parts.headers);
-    let underway = crate::drain::Underway::request(&shared, !upgrade && host == "chatgpt.com" && path == "/backend-api/codex/responses");
+    let underway = crate::drain::Underway::request(&shared, !upgrade && host == "chatgpt.com" && path == "/backend-api/codex/responses").admitted(work);
     let pooled = if let Some((provider, operation)) = operation(host, &parts.method, &path, query.as_deref()) {
         match route(&shared, provider).await {
             Route::Pool => Some((provider, operation)),
@@ -486,6 +511,10 @@ fn hop(name: &str) -> bool {
 /// own sign-in, its encodings) and answered as it is.
 #[allow(clippy::too_many_arguments)]
 async fn through(shared: &Shared, host: &str, path: &str, query: Option<&str>, method: Method, headers: HeaderMap, ext: hyper::http::Extensions, body: Bytes) -> Response {
+    let _work = match crate::ownership::admit(provider_of(host)) {
+        Ok(work) => work,
+        Err(why) => return (StatusCode::FORBIDDEN, why).into_response(),
+    };
     // Anthropic's: exactly as it came, each name in its case, over
     // HTTP/1.1 as Claude Code speaks it there, on connections of the
     // client's own sign-in's (`relay`).
@@ -569,6 +598,10 @@ fn upgrading(h: &HeaderMap) -> bool {
 /// agrees (101), the two connections joined byte for byte until either
 /// ends.
 async fn upgrade_through(shared: &Arc<Shared>, host: &str, path: &str, query: Option<&str>, method: Method, headers: HeaderMap, on: hyper::upgrade::OnUpgrade) -> Response {
+    let work = match crate::ownership::admit(provider_of(host)) {
+        Ok(work) => work,
+        Err(why) => return (StatusCode::FORBIDDEN, why).into_response(),
+    };
     // HTTP/1.1 (HTTP/2 has no 101), and no read timeout: a socket may be
     // quiet for long. (Made again for a new network: `olo_net`.)
     static CLIENT: OnceLock<olo_net::PerNetwork<reqwest::Client>> = OnceLock::new();
@@ -614,6 +647,7 @@ async fn upgrade_through(shared: &Arc<Shared>, host: &str, path: &str, query: Op
     let shared = shared.clone();
     let model = pooled(host, path);
     tokio::spawn(async move {
+        let _work = work;
         match tokio::join!(on, r.upgrade()) {
             (Ok(theirs), Ok(host)) => {
                 let client = hyper_util::rt::TokioIo::new(theirs);

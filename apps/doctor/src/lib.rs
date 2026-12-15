@@ -2,11 +2,20 @@
 //! app of its own), the steps that fix or apply them, the privileged
 //! helper, the session's watch, and the window and command line (`run`).
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
 mod app;
 pub mod applied;
 pub mod checks;
 pub mod crashes;
 pub mod demo;
+pub mod distro;
 pub mod fans;
 pub mod fix;
 pub mod helper;

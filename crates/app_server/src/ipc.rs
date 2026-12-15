@@ -15,29 +15,42 @@ use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction,
     generic::{Generic, NoIoDrop},
 };
+use smithay::utils::IsAlive;
 use tracing::{debug, info, warn};
 
 use crate::state::{AnvilState, Backend};
 
-/// The running program can outlive its installed copy across an upgrade.
-pub(crate) fn sibling(pid: i32, names: &[&str]) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-
-    let (Ok(theirs), Ok(mine)) = (std::fs::read_link(format!("/proc/{pid}/exe")), std::env::current_exe()) else { return false };
-    let Some(name) = theirs.file_name() else { return false };
-    let bytes = name.as_bytes();
-    let name = bytes.strip_suffix(b" (deleted)").unwrap_or(bytes);
-    theirs.parent() == mine.parent() && names.iter().any(|n| n.as_bytes() == name)
-}
+pub(crate) use olo_protocol::passwords_link::sibling;
 
 /// One client connection. Writes are blocking; replies are small.
 pub struct Conn {
     stream: UnixStream,
     dead: RefCell<bool>,
+    tabs: RefCell<Option<Box<crate::shell::bundles::Offer>>>,
     launch: RefCell<Option<crate::state::LaunchReceipt>>,
+    /// A test's stand-in for the peer's process and whether it is Olo's
+    /// own program (`Some(None)`: no pid could be told).
+    #[cfg(test)]
+    peer: std::cell::Cell<Option<Option<i32>>>,
+    #[cfg(test)]
+    ours: std::cell::Cell<Option<bool>>,
 }
 
 impl Conn {
+    #[cfg(test)]
+    pub(crate) fn test_pair() -> (Rc<Self>, UnixStream) {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        let conn = Rc::new(Self { stream, dead: RefCell::new(false), tabs: RefCell::default(), launch: RefCell::default(), peer: std::cell::Cell::new(None), ours: std::cell::Cell::new(None) });
+        (conn, peer)
+    }
+
+    /// What `peer_pid` and `peer_is_ours` are told in a test.
+    #[cfg(test)]
+    pub(crate) fn test_peer(&self, pid: Option<i32>, ours: bool) {
+        self.peer.set(Some(pid));
+        self.ours.set(Some(ours));
+    }
+
     pub fn send(&self, reply: &Reply) {
         if *self.dead.borrow() {
             return;
@@ -64,6 +77,15 @@ impl Conn {
         *self.dead.borrow()
     }
 
+    /// The peer can close its end before the event loop reports it.
+    /// Check again before answering a password prompt on its behalf.
+    pub(crate) fn still_waiting(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut fd = libc::pollfd { fd: self.stream.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
+        // SAFETY: one initialized pollfd for a live descriptor. Never wait.
+        !self.is_dead() && unsafe { libc::poll(&mut fd, 1, 0) == 0 }
+    }
+
     /// Whether the process at the other end is ours, running Olo's
     /// program `name` from beside app_server (the same user, by
     /// `SO_PEERCRED`, and its executable).
@@ -72,6 +94,10 @@ impl Conn {
     }
 
     fn peer_is_one_of(&self, names: &[&str]) -> bool {
+        #[cfg(test)]
+        if let Some(ours) = self.ours.get() {
+            return ours;
+        }
         use std::os::fd::AsRawFd;
         // SAFETY: as in `peer`.
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -93,6 +119,10 @@ impl Conn {
 
     /// The process at the other end (`SO_PEERCRED`).
     pub fn peer_pid(&self) -> Option<i32> {
+        #[cfg(test)]
+        if let Some(pid) = self.peer.get() {
+            return pid;
+        }
         use std::os::fd::AsRawFd;
         // SAFETY: an all-zero ucred is valid, and getsockopt writes at
         // most `len` bytes into it.
@@ -100,6 +130,17 @@ impl Conn {
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let got = unsafe { libc::getsockopt(self.stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len) };
         (got == 0).then_some(cred.pid)
+    }
+
+    /// Whether the peer has already closed its end, though the event loop
+    /// may not have processed that connection's end yet (an app that
+    /// re-executed on the same process id, connecting again at once).
+    pub fn peer_closed(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut byte = 0u8;
+        // SAFETY: a peek at our own socket; the kernel writes nothing.
+        let n = unsafe { libc::recv(self.stream.as_raw_fd(), (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+        n == 0
     }
 }
 
@@ -109,6 +150,13 @@ pub enum HeldInput {
     Key(u32),
     Keysym(u32),
     Button(u32),
+    /// A touchpad swipe's fingers (`SwipeBegin`): when its owner goes,
+    /// the swipe is called off, and a workspace it held half switched
+    /// goes back. Another's begin takes it from the owner, the touchpad's
+    /// too (`on_gesture_swipe_begin`), so an owner going never calls off
+    /// a swipe it didn't begin. Only the owner's own lift lets it go, as
+    /// only the hand that began a swipe ends it (`swipe::Hand`).
+    Swipe,
 }
 
 /// The most one connection is kept as holding (a keyboard has fewer
@@ -124,6 +172,8 @@ impl HeldInput {
             S::Key { key, pressed } => Some((Self::Key(*key), *pressed)),
             S::Keysym { keysym, pressed } => Some((Self::Keysym(*keysym), *pressed)),
             S::Button { button, pressed } | S::ButtonOn { button, pressed, .. } => Some((Self::Button(*button), *pressed)),
+            S::SwipeBegin { .. } => Some((Self::Swipe, true)),
+            S::SwipeEnd { .. } => Some((Self::Swipe, false)),
             // (Not a finger on a touch screen: lifting one for a
             // connection that has gone can press and let go the button
             // under the pointer, wherever that is by then, and a finger
@@ -140,6 +190,7 @@ impl HeldInput {
             Self::Key(key) => S::Key { key, pressed: false },
             Self::Keysym(keysym) => S::Keysym { keysym, pressed: false },
             Self::Button(button) => S::Button { button, pressed: false },
+            Self::Swipe => S::SwipeEnd { cancelled: true, ms: None },
         }
     }
 }
@@ -147,7 +198,10 @@ impl HeldInput {
 /// What one synthetic event makes of what the connections that own
 /// their input hold (`owners`), sent by one of them (`sender`, its
 /// place there) or by a connection that owns nothing. A letting go
-/// takes the thing from whoever had it. A press: the sender's own
+/// takes the thing from whoever had it, but a swipe's lift only from
+/// its sender: from any other it ends nothing (`swipe_end`), and the
+/// owner that has the swipe must still call it off as it goes. A press:
+/// the sender's own
 /// where it is this press that puts it down, or where another owner had
 /// it (whoever pressed last has it: two owners that both pressed Shift
 /// left it down for good, the second having found it down and the
@@ -162,7 +216,11 @@ impl HeldInput {
 pub fn owners_after<T>(owners: &mut [(T, Vec<HeldInput>)], sender: Option<usize>, event: &olo_protocol::SyntheticEvent, seat_down: impl FnOnce() -> bool) -> bool {
     let Some((what, down)) = HeldInput::of(event) else { return true };
     if !down {
-        owners.iter_mut().for_each(|(_, held)| held.retain(|h| *h != what));
+        match sender {
+            Some(at) if what == HeldInput::Swipe => owners[at].1.retain(|h| *h != what),
+            _ if what == HeldInput::Swipe => {}
+            _ => owners.iter_mut().for_each(|(_, held)| held.retain(|h| *h != what)),
+        }
         return true;
     }
     if let Some(at) = sender
@@ -364,6 +422,9 @@ pub struct IpcState {
     /// Keys other programs took (`GrabKeys`, grabs.rs): who, the id they
     /// gave, the chord.
     pub key_grabs: Vec<(Rc<Conn>, String, olo_protocol::shortcuts::Chord)>,
+    /// The applications that announced themselves (`Request::Announce`,
+    /// roster.rs), by connection.
+    pub roster: crate::roster::Roster,
     /// Connections whose synthetic input is their own
     /// (`Request::OwnInput`), each with what of it is down now: let go
     /// when the connection ends (`input_closed`). Empty but while
@@ -405,7 +466,7 @@ impl Subscriber {
         match &self.kinds {
             Some(k) => k.contains(&kind),
             // (Frames only by name: they come as often as frames do.)
-            None => !matches!(kind, EventKind::Painted | EventKind::TouchContacts | EventKind::PowerButton | EventKind::Chord | EventKind::UsableAreas),
+            None => !matches!(kind, EventKind::Painted | EventKind::TouchContacts | EventKind::PowerButton | EventKind::Chord | EventKind::UsableAreas | EventKind::Apps),
         }
     }
 }
@@ -433,6 +494,17 @@ impl IpcState {
         let mut line: Option<Vec<u8>> = None;
         for s in &mut self.subscribers {
             if s.wants(kind) {
+                // Only Deskbar needs the reason. Other subscribers see
+                // the usual change from approving to asking.
+                if let Event::PowerChanged { status } = &event
+                    && status.auto_approve_rejected
+                    && !s.conn.peer_is_ours("olo-deskbar")
+                {
+                    let mut status = status.clone();
+                    status.auto_approve_rejected = false;
+                    s.conn.send(&Reply::Event { event: Event::PowerChanged { status } });
+                    continue;
+                }
                 let line = line.get_or_insert_with(|| {
                     let mut l = serde_json::to_vec(&Reply::Event { event: event.clone() }).expect("serialize event");
                     l.push(b'\n');
@@ -530,6 +602,7 @@ pub fn init<B: Backend + 'static>(handle: &LoopHandle<'static, AnvilState<B>>, w
         _file: file,
         subscribers: Vec::new(),
         key_grabs: Vec::new(),
+        roster: Default::default(),
         owned_input: Vec::new(),
         put_down: PutDown::default(),
         pending_screenshots: Vec::new(),
@@ -559,7 +632,16 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
         return;
     };
     let _ = read_half.set_nonblocking(true);
-    let conn = Rc::new(Conn { stream, dead: RefCell::new(false), launch: RefCell::default() });
+    let conn = Rc::new(Conn {
+        stream,
+        dead: RefCell::new(false),
+        tabs: RefCell::default(),
+        launch: RefCell::default(),
+        #[cfg(test)]
+        peer: std::cell::Cell::new(None),
+        #[cfg(test)]
+        ours: std::cell::Cell::new(None),
+    });
     let mut buf = Vec::<u8>::new();
     let res = state.handle.insert_source(Generic::new(read_half, Interest::READ, Mode::Level), move |_, stream: &mut NoIoDrop<UnixStream>, state| {
         let mut chunk = [0u8; 4096];
@@ -633,8 +715,13 @@ fn accept<B: Backend + 'static>(state: &mut AnvilState<B>, stream: UnixStream) {
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
-    /// Handle one request. `None` means the reply is sent later (screenshots).
+    /// Handle one request. `None` means the reply is sent later (screenshots or command shortcuts).
     pub fn handle_ipc(&mut self, req: Request, conn: &Rc<Conn>) -> Option<Reply> {
+        // Several requests can arrive in one read, with no desktop tick
+        // between them. Even a window list or a shortcut can use the tree.
+        if self.auto.dirty {
+            self.auto_tick();
+        }
         let not_found = || Reply::Error { message: "no such window".into() };
         // A request may change what shows (or want a screenshot); one only
         // asking doesn't.
@@ -643,15 +730,23 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Ping
                 | Request::OwnInput
                 | Request::ListWindows
+                | Request::Announce { .. }
+                | Request::ListApps
+                | Request::QuitApp { .. }
+                | Request::Overview { show: None, .. }
+                | Request::PaletteContext
                 | Request::LayerClients
                 | Request::Subscribe
                 | Request::SubscribeTo { .. }
                 | Request::GetSettings
+                | Request::CommandKeys
+                | Request::Commands
                 | Request::Workspaces
                 | Request::Outputs
                 | Request::UsableAreas
                 | Request::PointerDisplay
                 | Request::PowerStatus
+                | Request::ApproveOnePasswordUnlock { .. }
                 | Request::ActivationToken
                 | Request::DesktopActivationToken { .. }
                 | Request::DesktopChild { .. }
@@ -695,6 +790,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Ok
             }
             Request::ListWindows => Reply::Windows { windows: self.window_infos_with_frames() },
+            Request::Announce { app_id } => self.announce_app(conn, app_id),
+            Request::ListApps => Reply::Apps { apps: self.ipc.roster.list() },
+            Request::QuitApp { pid } => self.quit_app(pid),
+            Request::PaletteContext => Reply::PaletteContext { windows: self.window_infos_with_frames(), output: self.active_output().map(|o| o.name()) },
             Request::LayerClients => {
                 use smithay::reexports::wayland_server::Resource;
                 let dh = self.display_handle.clone();
@@ -758,10 +857,22 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Close { id } => match self.window_by_id(id) {
                 Some(w) => {
                     // Apps may ask before closing; this says who wanted it.
-                    info!(id, title = %w.title(), by = %conn.peer(), "asked to close a window");
+                    info!(id, app_id = w.app_id(), by = %conn.peer(), "asked to close a window");
                     self.close_window(&w);
                     Reply::Ok
                 }
+                None => not_found(),
+            },
+            Request::RenameWindow { id, name, emoji } => match self.window_by_id(id).filter(|w| w.alive()) {
+                Some(w) => match w.rename(name, emoji) {
+                    Ok(()) => {
+                        self.check_window_names();
+                        self.tab_tip_hide();
+                        self.backend_data.wake(None);
+                        Reply::Ok
+                    }
+                    Err(reason) => Reply::Error { message: reason.into() },
+                },
                 None => not_found(),
             },
             Request::ToggleZoom { id } => match self.window_by_id(id) {
@@ -775,6 +886,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::SharedWindows { ids } => {
                 if self.shared_windows != ids {
                     self.shared_windows = ids;
+                    self.bundles.changed();
                     self.backend_data.wake(None);
                 }
                 Reply::Ok
@@ -799,6 +911,32 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 None => not_found(),
             },
+            Request::TabMenu { id, show, ticket } => {
+                conn.tabs.take();
+                if !conn.peer_is_ours("olo-palette") {
+                    return Some(Reply::Error { message: "Only the window menu can ask about tabs.".into() });
+                }
+                let Some(w) = self.window_by_id(id) else { return Some(not_found()) };
+                let offered = match ticket {
+                    Some(ticket) => self.claim_bundle_menu(&w, ticket),
+                    None => self.offer_tabs(&w, show),
+                };
+                let menu = match offered {
+                    Ok((offer, menu)) => {
+                        conn.tabs.replace(Some(Box::new(offer)));
+                        menu
+                    }
+                    Err(reason) => olo_protocol::TabMenu::Blocked(reason),
+                };
+                Reply::TabMenu { menu }
+            }
+            Request::ChooseTabs { choice } => {
+                let Some(offer) = conn.tabs.take() else { return Some(Reply::Error { message: "No tab menu on this connection.".into() }) };
+                match self.choose_tabs(*offer, choice, conn.peer_pid()) {
+                    Ok(()) => Reply::Ok,
+                    Err(reason) => Reply::TabMenu { menu: olo_protocol::TabMenu::Blocked(reason) },
+                }
+            }
             Request::GroupWindow { id, with, index } => match (self.window_by_id(id), self.window_by_id(with)) {
                 (Some(w), Some(t)) if self.space.element_location(&w).is_some() && self.space.element_location(&t).is_some() => {
                     if self.put_in_group(&w, &t, index.map(|i| i as usize)) {
@@ -887,7 +1025,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Place { id, frame } => match self.window_by_id(id) {
                 Some(w) if self.space.element_location(&w).is_some() => {
-                    w.meta().moved_on_purpose.set(true);
+                    w.meta().moved_by_hand();
                     // (No smaller than its app can draw it: its least, with
                     // the tab and border.)
                     let least = crate::shell::groups::least_frame(&w);
@@ -930,6 +1068,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 };
                 let ws = workspace.or_else(|| o.clone().or_else(|| self.active_output()).map(|o| self.showing(&o))).unwrap_or(0);
                 self.set_windowing_mode(mode, workspace, o);
+                // This reply itself names the main window on each display.
+                if self.auto.dirty {
+                    self.auto_tick();
+                }
                 Reply::WindowingMode { workspace: ws, displays: self.windowing_mode_infos(workspace) }
             }
             Request::SetTilingLayout { layout, workspace, output } => {
@@ -1082,7 +1224,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::MoveToWorkspace { id, index, output } => match (self.window_by_id(id), output) {
                 (Some(w), None) => {
-                    w.meta().moved_on_purpose.set(true);
+                    w.meta().moved_by_hand();
                     if self.workspace_of(&w) != index {
                         self.remember_moves(std::slice::from_ref(&w), &format!("Move to Workspace {}", index + 1));
                     }
@@ -1093,7 +1235,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     let to = self.space.outputs().find(|o| o.name() == name).cloned();
                     match to {
                         Some(to) => {
-                            w.meta().moved_on_purpose.set(true);
+                            w.meta().moved_by_hand();
                             let other = self.display_of(&w).as_ref() != Some(&to);
                             if other || self.workspace_of(&w) != index {
                                 self.remember_moves(std::slice::from_ref(&w), &if other { "Move to Display".to_owned() } else { format!("Move to Workspace {}", index + 1) });
@@ -1120,7 +1262,11 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::InputDevices => Reply::InputDevices { devices: self.backend_data.input_devices() },
             Request::Keyboards => {
                 let all = self.backend_data.keyboards();
-                Reply::Keyboards { fn_row: all.iter().filter(|(_, row)| *row).map(|(n, _)| n.clone()).collect(), names: all.into_iter().map(|(n, _)| n).collect() }
+                Reply::Keyboards {
+                    asus_display_key: self.asus_rows.has_asus(),
+                    fn_row: all.iter().filter(|(_, row)| *row).map(|(n, _)| n.clone()).collect(),
+                    names: all.into_iter().map(|(n, _)| n).collect(),
+                }
             }
             Request::Gpus => {
                 let now = self.backend_data.render_node();
@@ -1240,6 +1386,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Some(reply) => reply,
                 None => return None,
             },
+            Request::ApproveOnePasswordUnlock { cookie } => return self.approve_unlock(conn, &cookie.0),
             Request::AutoApproveSecret => self.auto_approve_secret(&conn),
             Request::RemoteControl { session, devices } => match conn.peer_pid().filter(|_| conn.peer_is_ours("olo-portal")) {
                 Some(pid) => {
@@ -1293,10 +1440,30 @@ impl<B: Backend + 'static> AnvilState<B> {
                 (Some(_), Some(_)) => Reply::Error { message: "a window can't be tiled with itself".into() },
                 _ => Reply::Error { message: "no such window".into() },
             },
-            Request::RunShortcut { id, window } => match olo_protocol::shortcuts::by_id(&id) {
+            Request::RunShortcut { id, window, output } => match olo_protocol::shortcuts::by_id(&id) {
                 Some(info) => {
-                    let target = window.and_then(|w| self.window_by_id(w));
-                    self.run_shortcut(info.action, target);
+                    if let Some(name) = output.filter(|_| window.is_none() && info.uses_opening_output()) {
+                        // Closing the Palette can restore focus on another display.
+                        // If the original display went away, leave that one alone.
+                        let output = self.space.outputs().find(|o| o.name() == name).cloned();
+                        if let Some(output) = output {
+                            self.run_shortcut_at(info.action, None, Some(output));
+                        }
+                    } else {
+                        match window.map(|w| self.window_by_id(w).filter(smithay::utils::IsAlive::alive)) {
+                            // The Palette names its original window even for global
+                            // actions like Lock. Refuse a stale ID only if the action
+                            // would use a different window or display in its place.
+                            Some(None)
+                                if info.acts_on_window()
+                                    || info.uses_opening_output()
+                                    || matches!(info.action, olo_protocol::Shortcut::ScreenshotWindow | olo_protocol::Shortcut::CascadeOthers | olo_protocol::Shortcut::FanOutOthers) =>
+                            {
+                                return Some(not_found());
+                            }
+                            target => self.run_shortcut(info.action, target.flatten()),
+                        }
+                    }
                     Reply::Ok
                 }
                 None => Reply::Error { message: format!("no shortcut {id:?}") },
@@ -1310,6 +1477,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Err(message) => Reply::Error { message },
             },
             Request::GetSettings => Reply::Settings { settings: self.told_settings() },
+            Request::CommandKeys => Reply::CommandKeys { keys: self.keymap.command_keys().map(|(keys, i)| (self.commands[i].name.clone(), keys.to_string())).collect() },
+            Request::Commands => Reply::Commands { commands: self.commands.clone() },
+            Request::SetCommands { commands } => match self.set_commands(commands, conn.clone()) {
+                Ok(()) => return None,
+                Err(message) => Reply::Error { message },
+            },
             Request::Looks => Reply::Looks {
                 themes: olo_protocol::LookInfo::all(&self.settings.appearance),
                 icon_sets: olo_protocol::IconSetInfo::all(),
@@ -1321,9 +1494,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Palette { palette: a.palette_of(theme.as_deref().unwrap_or(&a.look), mode.unwrap_or(a.effective_theme)) }
             }
             Request::Hints => Reply::Hints { hints: self.hints.infos() },
-            Request::Overview { show } => {
+            Request::Overview { show, app } => {
                 match show {
-                    Some(true) => self.open_overview(),
+                    Some(true) => match app {
+                        Some(app) => self.open_app_overview(app),
+                        None => self.open_overview(),
+                    },
                     Some(false) => self.close_overview(None),
                     None => {}
                 }
@@ -1375,7 +1551,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                     // window that has gone wasn't, and kept, it was down on
                     // the list with nothing down on the seat.)
                     let what = e.clone();
-                    if self.synthetic_input(e) {
+                    let hand = self.hand_of(conn);
+                    if self.synthetic_input_by(e, hand) {
                         self.ipc.put_down.made(conn, &what);
                     }
                 }
@@ -1406,7 +1583,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Ok
             }
             Request::Screenshot { path, output, window, border, pointer, format, as_shown } => {
-                let shot = crate::screenshot::Shot { path: PathBuf::from(path), conn: Some(conn.clone()), output, window, border, pointer, format, as_shown };
+                let shot = crate::screenshot::Shot { path: PathBuf::from(path), conn: Some(conn.clone()), output, window, border, pointer, format, as_shown, withdrawn: None };
                 match self.request_screenshot(shot) {
                     Ok(()) => return None,
                     Err(message) => Reply::Error { message },
@@ -1499,7 +1676,7 @@ fn inherited_ipc_socket() -> Option<UnixListener> {
 
 #[cfg(test)]
 mod sift_tests {
-    use std::{cell::RefCell, os::unix::net::UnixStream, rc::Rc};
+    use std::rc::Rc;
 
     use olo_protocol::SyntheticEvent as S;
 
@@ -1563,8 +1740,7 @@ mod sift_tests {
     }
 
     fn conn() -> Rc<Conn> {
-        let (ours, _theirs) = UnixStream::pair().expect("a socket pair");
-        Rc::new(Conn { stream: ours, dead: RefCell::new(false), launch: RefCell::default() })
+        Conn::test_pair().0
     }
 
     /// A named press where its window is: made, and its letting go, even
@@ -1665,6 +1841,20 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn another_power_subscriber_sees_approval_end_without_the_reason() {
+        let mut ipc = IpcState::default();
+        let (conn, peer) = Conn::test_pair();
+        peer.set_nonblocking(true).unwrap();
+        ipc.subscribe(&conn, Some(vec![EventKind::Power]));
+        let status = olo_protocol::PowerStatus { auto_approve_rejected: true, ..Default::default() };
+        ipc.broadcast(Event::PowerChanged { status });
+        let mut line = String::new();
+        BufReader::new(peer).read_line(&mut line).unwrap();
+        let Reply::Event { event: Event::PowerChanged { status } } = serde_json::from_str(&line).unwrap() else { panic!("missing power change") };
+        assert!(status.auto_approve_until.is_none() && !status.auto_approve_rejected);
+    }
+
     /// What each kind of subscriber is sent as windows change: everything
     /// for `Windows`, our own only when they move for `OwnWindows`, the
     /// focused one only when the focus moves for `Focus`.
@@ -1676,7 +1866,19 @@ mod tests {
         for kinds in [None, Some(vec![EventKind::OwnWindows]), Some(vec![EventKind::Focus]), Some(vec![EventKind::Settings])] {
             let (ours, theirs) = UnixStream::pair().unwrap();
             theirs.set_nonblocking(true).unwrap();
-            ipc.subscribe(&Rc::new(Conn { stream: ours, dead: RefCell::new(false), launch: RefCell::default() }), kinds);
+            ipc.subscribe(
+                &Rc::new(Conn {
+                    stream: ours,
+                    dead: RefCell::new(false),
+                    tabs: RefCell::default(),
+                    launch: RefCell::default(),
+                    #[cfg(test)]
+                    peer: std::cell::Cell::new(None),
+                    #[cfg(test)]
+                    ours: std::cell::Cell::new(None),
+                }),
+                kinds,
+            );
             readers.push(BufReader::new(theirs));
         }
         let mut sent = |ipc: &mut IpcState, windows: Vec<WindowInfo>| -> Vec<Option<Vec<u64>>> {

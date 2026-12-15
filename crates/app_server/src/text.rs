@@ -99,6 +99,38 @@ fn shaped(fonts: &mut Fonts, text: &str, size: f32, bold: bool) -> Buffer {
     buffer
 }
 
+/// Hit a single line after shaping it once, including ligatures.
+pub(crate) fn hit_line(text: &str, size: f32, x: f32) -> usize {
+    with_fonts(|fonts| shaped(fonts, text, size, false).hit(x, size / 2.).map_or(text.len(), |c| c.index))
+}
+
+/// Break a single public label at the display edge. The caller paints
+/// the lines independently so the tip can never grow past the screen.
+pub(crate) fn wrap_label(text: &str, size: f32, bold: bool, width: f32, limit: usize) -> Vec<&str> {
+    with_fonts(|fonts| {
+        let mut buffer = shaped(fonts, text, size, bold);
+        let mut b = buffer.borrow_with(&mut fonts.system);
+        b.set_size(Some(width), None);
+        b.shape_until_scroll(true);
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for run in buffer.layout_runs() {
+            if lines.len() + 1 == limit {
+                break;
+            }
+            let Some(end) = run.glyphs.iter().map(|g| g.end).max() else { continue };
+            if end > start {
+                lines.push(text[start..end].trim_end());
+                start = end;
+            }
+        }
+        if start < text.len() {
+            lines.push(&text[start..]);
+        }
+        lines
+    })
+}
+
 /// Width in pixels of `text` at `size` pixels.
 pub fn measure(text: &str, size: f32, bold: bool) -> f32 {
     with_fonts(|fonts| {
@@ -129,6 +161,36 @@ pub fn top_for_centre(centre: f32, size: f32, bold: bool) -> f32 {
         // `draw` puts the baseline at the top plus `line_y`, cut to a pixel.
         (centre + cap * size / 2.0).round() - run.line_y.trunc()
     })
+}
+
+/// Keep the end of a path, window number or distinguishing suffix.
+pub(crate) fn middle(value: &str, size: f32, bold: bool, available: i32) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let width = |s: &str| measure(s, size, bold).ceil() as i32;
+    if width(value) <= available {
+        return value.to_owned();
+    }
+    if available < width("…") {
+        return String::new();
+    }
+    let chars: Vec<_> = value.graphemes(true).collect();
+    let both = |n: usize| format!("{}…{}", chars[..n / 2].concat(), chars[chars.len() - n.div_ceil(2)..].concat());
+    // No need to shape a long title over and over. Grow the part
+    // we keep until it reaches the edge, then narrow the interval.
+    let (mut lo, mut hi) = (0, chars.len().min(8));
+    while hi < chars.len() && width(&both(hi)) <= available {
+        lo = hi;
+        hi = (hi * 2).min(chars.len());
+    }
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if width(&both(mid)) <= available {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    both(lo)
 }
 
 /// Truncate with an ellipsis so the text fits in `max_width` pixels.
@@ -188,9 +250,54 @@ fn draw_with(fonts: &mut Fonts, pixmap: &mut Pixmap, text: &str, x: f32, y: f32,
     });
 }
 
+/// A bitmap or outline fallback must draw the whole sequence as one mark.
+pub(crate) fn window_glyph(sequence: &str, side: u32, ink: u8) -> Option<Pixmap> {
+    with_fonts(|fonts| {
+        for height in (1..=side).rev() {
+            let size = height as f32;
+            let buffer = shaped(fonts, sequence, size, false);
+            let run = buffer.layout_runs().next()?;
+            let mut visible = run.glyphs.iter().filter(|g| g.w > 0.);
+            if visible.next()?.glyph_id == 0 || visible.next().is_some() {
+                return None;
+            }
+            let mut canvas = Pixmap::new(3 * side, 3 * side)?;
+            draw_with(fonts, &mut canvas, sequence, side as f32, side as f32, size, false, [ink, ink, ink, 255]);
+            let (mut x, mut y, mut r, mut b) = (canvas.width(), canvas.height(), 0, 0);
+            for (i, pixel) in canvas.pixels().iter().enumerate() {
+                if pixel.alpha() > 0 {
+                    let (col, row) = (i as u32 % canvas.width(), i as u32 / canvas.width());
+                    x = x.min(col);
+                    y = y.min(row);
+                    r = r.max(col + 1);
+                    b = b.max(row + 1);
+                }
+            }
+            if r == 0 {
+                return None;
+            }
+            if r - x <= side && b - y <= side {
+                return canvas.clone_rect(tiny_skia::IntRect::from_xywh(x as i32, y as i32, r - x, b - y)?);
+            }
+        }
+        None
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_shortens_titles_without_splitting_accents_or_joined_emoji() {
+        let title = "e\u{301}👩🏽‍💻".repeat(6);
+        for width in (8..140).step_by(4) {
+            let shown = middle(&title, 12., false, width);
+            assert!(measure(&shown, 12., false) <= width as f32);
+            assert!(shown.replace("e\u{301}", "").replace("👩🏽‍💻", "").trim_matches('…').is_empty(), "{shown}");
+        }
+        assert_eq!(middle(&title, 12., false, 70).matches('…').count(), 1);
+    }
 
     /// Tabs' titles at every scale, light and dark, bold and plain,
     /// written out to look at (`cargo test -p app_server --lib

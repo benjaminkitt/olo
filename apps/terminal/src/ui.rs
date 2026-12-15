@@ -937,6 +937,7 @@ impl Terminal {
             Some(Win::Find { .. }) => return self.render_find(sh, cx),
             Some(Win::NameGroup { .. }) => return self.render_name_group(sh, cx),
             Some(Win::KeepGoingMessage { .. }) => return self.render_keep_going_message(sh, cx),
+            Some(Win::RenameTab { .. }) => return self.render_rename_tab(sh, cx),
             Some(Win::Daemon(_)) => return self.render_daemon(sh, cx),
             Some(Win::Sudo(_)) => return self.render_sudo(sh, cx),
             Some(Win::Worktree(_)) => return self.render_worktree(sh, cx),
@@ -1177,7 +1178,7 @@ impl Terminal {
         } else {
             (behind, fore)
         };
-        let mut strip = TabStrip::new(format!("terminal-tabs-{}", id.0), tabs, t.active).groups(strip_groups).content(front, front_ink).in_window(cx.surface_id());
+        let mut strip = TabStrip::new(format!("terminal-tabs-{}", id.0), tabs, t.active).groups(strip_groups).content(front, front_ink).tint_chosen(self.tint_tabs).in_window(cx.surface_id());
         if tiled {
             strip = strip.closed();
             // Tile All Tabs: a group's chip chooses which are tiled; each
@@ -1839,7 +1840,11 @@ impl Terminal {
             StripAction::Menu(i, pos) => {
                 let shell = t.tabs[i].session.id;
                 let (place, label) = if side { ("tabs-top", "Tabs Along the Top") } else { ("tabs-side", "Tabs Down the Side") };
-                let menu = Menu::new("").item("New Tab", "new-tab").separator().item(olo_kit_base::tracker::LABEL, format!("{}:{shell}", olo_kit_base::tracker::COMMAND));
+                let menu = Menu::new("")
+                    .item("New Tab", "new-tab")
+                    .item("Rename Tab\u{2026}", format!("tab-rename:{shell}"))
+                    .separator()
+                    .item(olo_kit_base::tracker::LABEL, format!("{}:{shell}", olo_kit_base::tracker::COMMAND));
                 let Some(Win::Term(t)) = self.windows.get(&id) else { return };
                 let menu = self
                     .tab_repo_menu(&t.tabs[i], menu)
@@ -2020,6 +2025,32 @@ impl Terminal {
                 .child(TextControl::new(cx, field))
                 .child(div().h(px(m::TIGHT)).flex_shrink_0())
                 .child(widgets::paragraph(default).text_color(style::disabled_text(&p)))
+                .child(div().flex_1().min_h(px(m::SPACING)))
+                .child(row),
+        )
+    }
+}
+
+impl Terminal {
+    /// Rename Tab…: the name a tab goes by, whatever runs in it.
+    fn render_rename_tab(&mut self, sh: &mut Shell, cx: &mut ShellCx) -> Element {
+        let id = sh.id;
+        let Some(Win::RenameTab { about, .. }) = self.windows.get(&id) else { return div() };
+        let Some(field) = &sh.field else { return div() };
+        let about = about.clone();
+        let p = theme::palette();
+        let row = widgets::button_row()
+            .child(Button::new("Cancel").on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.tab_name_done(&mut Cx, id, false))))
+            .child(Button::new("Rename").default(true).on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.tab_name_done(&mut Cx, id, true))));
+        Terminal::sheet(sh, Terminal::tab_name_done).child(
+            widgets::AlertFrame::new("terminal")
+                .child(widgets::alert::alert_title("Rename Tab"))
+                .child(div().h(px(m::TIGHT)).flex_shrink_0())
+                .child(widgets::paragraph(about))
+                .child(div().h(px(m::SPACING)).flex_shrink_0())
+                .child(TextControl::new(cx, field))
+                .child(div().h(px(m::TIGHT)).flex_shrink_0())
+                .child(widgets::paragraph(olo_kit::words::tr(crate::RENAME_TAB_NOTE)).text_color(style::disabled_text(&p)))
                 .child(div().flex_1().min_h(px(m::SPACING)))
                 .child(row),
         )

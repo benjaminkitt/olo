@@ -14,7 +14,9 @@
 //! it is now isn't read again, besides those the last finished one holds.
 //! Once one finishes, the unfinished ones go.
 
+use olo_files::mounts::{MOUNTINFO, Mounts};
 use std::{
+    collections::HashSet,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     sync::{
@@ -70,44 +72,118 @@ pub const CHECKING: u8 = 3;
 /// Stopped: what's done so far being kept.
 pub const STOPPING: u8 = 4;
 
+/// The default home and any folders the person chose. Count and backup
+/// can be far apart, so each takes its own snapshot before probing a path.
+pub struct Sources {
+    paths: Vec<(PathBuf, bool)>,
+    table: PathBuf,
+}
+
+impl Sources {
+    pub fn new(settings: &[String], expand: impl Fn(&str) -> PathBuf) -> Self {
+        Self { paths: settings.iter().map(|s| (expand(s), s == "~")).collect(), table: MOUNTINFO.into() }
+    }
+
+    pub fn with_table(mut self, table: PathBuf) -> Self {
+        self.table = table;
+        self
+    }
+
+    fn plan(&self, action: &str) -> Result<Plan> {
+        let mounts = Mounts::read(&self.table).map_err(|e| std::io::Error::new(e.kind(), format!("Could not read the mount table at {} while {action} ({e})", self.table.display())))?;
+        let mut plan = Plan::default();
+        for (path, default_home) in &self.paths {
+            let chosen = (!*default_home).then_some(path.as_path());
+            if let Some(mount) = mounts.blocked(path, chosen) {
+                let reason = mount_error(&mount);
+                plan.errors.push(if path == &mount { reason } else { format!("Skipped {}. {reason}", path.display()) });
+                continue;
+            }
+            match path.try_exists() {
+                Ok(true) if !plan.paths.contains(path) => {
+                    plan.out.extend(mounts.below(path));
+                    plan.paths.push(path.clone());
+                }
+                Ok(true) => {}
+                Ok(false) => plan.errors.push(format!("{}: not there", path.display())),
+                Err(e) => plan.errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        // A drive can be listed alongside its parent. Start a fresh
+        // device check there even when walking down from the parent.
+        for path in &plan.paths {
+            plan.out.remove(path);
+        }
+        if plan.paths.is_empty() {
+            return Err(no_source(&plan.errors));
+        }
+        Ok(plan)
+    }
+}
+
+#[derive(Default)]
+struct Plan {
+    paths: Vec<PathBuf>,
+    out: HashSet<PathBuf>,
+    errors: Vec<String>,
+}
+
+fn no_source(errors: &[String]) -> Error {
+    let message = if errors.is_empty() { "No backup folders were selected.".to_owned() } else { format!("No backup source could be read. {}", errors.join("\n")) };
+    tracing::warn!("DiskBackup: {message}");
+    std::io::Error::other(message).into()
+}
+
+fn mount_error(path: &Path) -> String {
+    format!("{} is a FUSE drive, network share or automount. List the drive or a folder on it as a backup source.", path.display())
+}
+
+fn omitted(summary: &mut Summary, message: String) {
+    tracing::warn!("DiskBackup: {message}");
+    summary.errors.push(message);
+}
+
 /// What `opts` would back up, counted (files, and their bytes) into
 /// `progress`'s totals as it goes: a first backup's plan, with nothing
 /// before it to go by. Only the folders' entries are read (no file's
 /// content), with the backup's own rules (left out, one file system).
 pub fn count(opts: &Options, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
     progress.stage.store(COUNTING, Relaxed);
-    fn walk(dir: &Path, dev: u64, opts: &Options, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
+    fn walk(dir: &Path, dev: u64, plan: &Plan, opts: &Options, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
         if cancel.load(Relaxed) {
             return Err(Error::Cancelled);
         }
         let Ok(rd) = std::fs::read_dir(dir) else { return Ok(()) };
         for e in rd.flatten() {
             let p = e.path();
+            if plan.out.contains(&p) || plan.paths.contains(&p) {
+                continue;
+            }
             let Ok(md) = std::fs::symlink_metadata(&p) else { continue };
             let ft = md.file_type();
-            if !(ft.is_file() || ft.is_dir()) || opts.excludes.excluded(&p, ft.is_dir()) {
+            if !(ft.is_file() || ft.is_dir()) || opts.excludes.excluded(&p, ft.is_dir(), &plan.out) {
                 continue;
             }
             if ft.is_file() {
                 progress.total_files.fetch_add(1, Relaxed);
                 progress.total_bytes.fetch_add(md.len(), Relaxed);
             } else if !(opts.one_file_system && md.dev() != dev) {
-                walk(&p, dev, opts, cancel, progress)?;
+                walk(&p, dev, plan, opts, cancel, progress)?;
             }
         }
         Ok(())
     }
-    for p in &opts.paths {
+    let plan = opts.sources.plan("counting files")?;
+    for p in &plan.paths {
         if let Ok(md) = std::fs::symlink_metadata(p) {
-            walk(p, md.dev(), opts, cancel, progress)?;
+            walk(p, md.dev(), &plan, opts, cancel, progress)?;
         }
     }
     Ok(())
 }
 
 pub struct Options<'a> {
-    /// The folders to back up (absolute).
-    pub paths: Vec<PathBuf>,
+    pub sources: Sources,
     pub excludes: &'a Excludes,
     pub host: String,
     /// Stay on each folder's own file system.
@@ -150,6 +226,7 @@ impl Before {
 struct Walk<'a, 'r> {
     repo: &'r mut Repo,
     opts: &'a Options<'a>,
+    plan: &'a Plan,
     cancel: &'a AtomicBool,
     progress: &'a Progress,
     started: Instant,
@@ -178,10 +255,14 @@ struct Walk<'a, 'r> {
     reading: Vec<Id>,
 }
 
-/// Back up `opts.paths` into `repo`, taking unchanged files from `parent`
+/// Back up `opts.sources` into `repo`, taking unchanged files from `parent`
 /// (the last finished snapshot), and going on from where an unfinished one
 /// of this computer's since got to; the snapshot kept, and its id.
 pub fn backup(repo: &mut Repo, opts: &Options, parent: Option<(Id, &Snapshot)>, cancel: &AtomicBool, progress: &Progress) -> Result<(Id, Snapshot)> {
+    backup_plan(repo, opts, parent, cancel, progress, opts.sources.plan("backing up files")?)
+}
+
+fn backup_plan(repo: &mut Repo, opts: &Options, parent: Option<(Id, &Snapshot)>, cancel: &AtomicBool, progress: &Progress, plan: Plan) -> Result<(Id, Snapshot)> {
     let started = Instant::now();
     let stored = repo.stored;
     progress.stage.store(READING, Relaxed);
@@ -192,14 +273,19 @@ pub fn backup(repo: &mut Repo, opts: &Options, parent: Option<(Id, &Snapshot)>, 
     let after = parent.map_or(i64::MIN, |(_, s)| s.time);
     let resume = unfinished.iter().filter(|(_, s)| s.time > after).max_by_key(|(_, s)| (s.summary.files, s.time));
     progress.resuming.store(resume.is_some(), Relaxed);
+    let mut summary = Summary::default();
+    for error in &plan.errors {
+        omitted(&mut summary, error.clone());
+    }
     let mut w = Walk {
+        plan: &plan,
         repo,
         opts,
         cancel,
         progress,
         started,
         stored_from: stored,
-        summary: Summary::default(),
+        summary,
         buf: Vec::new(),
         levels: Vec::new(),
         parent: parent.map(|(id, _)| id),
@@ -233,7 +319,15 @@ pub fn backup(repo: &mut Repo, opts: &Options, parent: Option<(Id, &Snapshot)>, 
     };
     let before = Before { done: parent_root, unfinished: resume.and_then(|(_, s)| w.repo.tree(&s.tree).ok()), frontier: resume.is_some() };
     w.enter(None);
-    let root = match w.ancestors(Path::new("/"), before, &opts.paths).and_then(|()| w.leave()) {
+    let walked = w.ancestors(Path::new("/"), before, &plan.paths).and_then(|()| {
+        // A source can disappear after the plan. Only a folder that we
+        // actually listed counts, including a readable empty one.
+        if w.summary.dirs == 0 {
+            return Err(no_source(&w.summary.errors));
+        }
+        w.leave()
+    });
+    let root = match walked {
         Ok(root) => root,
         Err(e) => {
             // Stopped: what's done so far kept, so the next goes on from
@@ -258,7 +352,7 @@ pub fn backup(repo: &mut Repo, opts: &Options, parent: Option<(Id, &Snapshot)>, 
     let snapshot = Snapshot {
         time: now(),
         host: opts.host.clone(),
-        paths: opts.paths.iter().map(|p| p.display().to_string()).collect(),
+        paths: plan.paths.iter().map(|p| p.display().to_string()).collect(),
         tree: root,
         parent: parent.map(|(id, _)| id),
         summary,
@@ -380,7 +474,7 @@ impl Walk<'_, '_> {
         let s = Snapshot {
             time: now(),
             host: self.opts.host.clone(),
-            paths: self.opts.paths.iter().map(|p| p.display().to_string()).collect(),
+            paths: self.plan.paths.iter().map(|p| p.display().to_string()).collect(),
             tree,
             parent: self.parent,
             summary,
@@ -414,35 +508,62 @@ impl Walk<'_, '_> {
             }
         }
         if whole {
-            let dev = std::fs::symlink_metadata(at)?.dev();
-            return self.dir(at, prev, dev);
+            return match std::fs::symlink_metadata(at) {
+                Ok(md) => self.dir(at, prev, md.dev()),
+                Err(e) => {
+                    self.summary.errors.push(format!("{}: {e}", at.display()));
+                    Ok(())
+                }
+            };
         }
         for (name, paths) in below {
             self.passing(&prev, &name);
             let path = at.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&name));
-            let Ok(md) = std::fs::symlink_metadata(&path) else {
-                self.summary.errors.push(format!("{}: not there", path.display()));
-                continue;
-            };
-            let sub = prev.child(self.repo, &name, true)?;
-            self.enter(Some(node(&name, &md, Kind::Dir)));
-            self.ancestors(&path, sub, &paths)?;
-            self.leave()?;
+            self.towards(&prev, &name, &path, &paths)?;
         }
+        Ok(())
+    }
+
+    /// Record the folder itself and follow only the names leading to sources.
+    fn towards(&mut self, prev: &Before, name: &[u8], path: &Path, paths: &[PathBuf]) -> Result<()> {
+        let md = match path.symlink_metadata() {
+            Ok(md) => md,
+            Err(e) => {
+                self.summary.errors.extend(paths.iter().map(|p| format!("{}: {e}", p.display())));
+                return Ok(());
+            }
+        };
+        let sub = prev.child(self.repo, name, true)?;
+        self.enter(Some(node(name, &md, Kind::Dir)));
+        self.ancestors(path, sub, paths)?;
+        self.leave()?;
         Ok(())
     }
 
     /// Folder `path`, everything in it, into its level (entered).
     fn dir(&mut self, path: &Path, prev: Before, dev: u64) -> Result<()> {
         self.check()?;
-        self.summary.dirs += 1;
-        let mut names: Vec<std::ffi::OsString> = match std::fs::read_dir(path) {
-            Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.file_name())).collect(),
+        let entries = match std::fs::read_dir(path) {
+            Ok(rd) => rd,
             Err(e) => {
                 self.summary.errors.push(format!("{}: {e}", path.display()));
-                Vec::new()
+                return Ok(());
             }
         };
+        let mut names = Vec::new();
+        let mut failed = false;
+        for entry in entries {
+            match entry {
+                Ok(e) => names.push(e.file_name()),
+                Err(e) => {
+                    failed = true;
+                    self.summary.errors.push(format!("{}: {e}", path.display()));
+                }
+            }
+        }
+        if !failed || !names.is_empty() {
+            self.summary.dirs += 1;
+        }
         names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
         for name in names {
             self.check()?;
@@ -453,6 +574,19 @@ impl Walk<'_, '_> {
             let bytes = name.as_encoded_bytes();
             self.passing(&prev, bytes);
             let p = path.join(&name);
+            if self.plan.out.contains(&p) {
+                // Home and a folder on this drive can both be sources.
+                // Get to the folder by name without listing the drive.
+                let listed: Vec<_> = self.plan.paths.iter().filter(|source| source.starts_with(&p)).cloned().collect();
+                if listed.is_empty() {
+                    omitted(&mut self.summary, mount_error(&p));
+                } else {
+                    let names = listed.iter().map(|s| s.display().to_string()).collect::<Vec<_>>().join(", ");
+                    omitted(&mut self.summary, format!("On the mounted drive {}, DiskBackup includes only the listed folders ({names}).", p.display()));
+                    self.towards(&prev, bytes, &p, &listed)?;
+                }
+                continue;
+            }
             let md = match std::fs::symlink_metadata(&p) {
                 Ok(md) => md,
                 Err(e) => {
@@ -470,7 +604,7 @@ impl Walk<'_, '_> {
             } else {
                 continue; // sockets, pipes, devices: nothing to keep
             };
-            if self.opts.excludes.excluded(&p, kind == Kind::Dir) {
+            if self.opts.excludes.excluded(&p, kind == Kind::Dir, &self.plan.out) {
                 continue;
             }
             let mut n = node(bytes, &md, kind);
@@ -484,6 +618,7 @@ impl Walk<'_, '_> {
                     }
                 }
                 Kind::Dir => {
+                    let dev = if self.plan.paths.contains(&p) { md.dev() } else { dev };
                     if self.opts.one_file_system && md.dev() != dev {
                         continue;
                     }
@@ -603,4 +738,44 @@ pub fn unchanged_since(kept: &Node, path: &Path) -> bool {
 fn open_gently(p: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOATIME).open(p).or_else(|_| std::fs::File::open(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Key, LocalStore, test_dir};
+    use std::{fs, sync::Arc};
+
+    #[test]
+    fn no_source_left_after_planning_saves_nothing() {
+        let scratch = test_dir::new("source-gone-");
+        let dir = scratch.path();
+        let table = dir.join("mountinfo");
+        fs::write(&table, "").unwrap();
+        let paths = ["first".into(), "second".into()];
+        let sources = Sources::new(&paths, |name| dir.join(name)).with_table(table);
+        let opts = Options { sources, excludes: &Excludes::none(), host: "test".into(), one_file_system: true };
+        let mut repo = Repo::init(Arc::new(LocalStore::new(dir.join("store"))), Key::generate(), Some(dir.join("cache"))).unwrap();
+        let cancel = AtomicBool::new(false);
+        let progress = Progress::default();
+        for name in &paths {
+            fs::create_dir(dir.join(name)).unwrap();
+        }
+        let plan = opts.sources.plan("backing up files").unwrap();
+        fs::remove_dir(dir.join("first")).unwrap();
+        fs::remove_dir(dir.join("second")).unwrap();
+        // read_dir now fails even if the backup can still stat this path.
+        fs::write(dir.join("second"), "replaced").unwrap();
+        let result = backup_plan(&mut repo, &opts, None, &cancel, &progress, plan);
+        assert!(repo.snapshots().unwrap().is_empty(), "saved a snapshot without a readable source");
+        let error = result.unwrap_err().to_string();
+        for name in &paths {
+            assert!(error.contains(&dir.join(name).display().to_string()), "{error}");
+        }
+        fs::create_dir(dir.join("first")).unwrap();
+        let (_, empty) = backup(&mut repo, &opts, None, &cancel, &progress).unwrap();
+        assert_eq!(empty.summary.files, 0);
+        assert_eq!(empty.summary.dirs, 1);
+        assert_eq!(empty.summary.errors.len(), 1);
+    }
 }

@@ -27,6 +27,9 @@ pub const SERVICE: &str = "olo-fans.service";
 /// Its program, beside ours.
 pub const PROGRAM: &str = "olo-fans";
 
+/// Where there is nothing to set.
+const CANT: &str = "This computer's fans can't be set (a ThinkPad's can, through thinkpad_acpi, and an ASUS laptop's, through its firmware's fan curves).";
+
 /// Whether two files hold the same bytes (neither missing).
 fn same(a: &Path, b: &Path) -> bool {
     match (std::fs::read(a), std::fs::read(b)) {
@@ -83,8 +86,9 @@ pub fn steps_with(profile: Profile, bin: &Path, places: &Places, units: &dyn Fn(
     // Kept whether or not the driver takes levels now: it may only do so
     // because someone loaded it again by hand, which the computer's next
     // start undoes (Ben's P1, 2026-11-12: Cool chosen, the service
-    // running, and nothing set since that morning's restart).
-    if std::fs::read_to_string(places.modprobe()).ok().as_deref() != Some(CONF) {
+    // running, and nothing set since that morning's restart). A
+    // ThinkPad's alone: an ASUS laptop's curves need no driver option.
+    if places.fan().exists() && std::fs::read_to_string(places.modprobe()).ok().as_deref() != Some(CONF) {
         steps.push(Step::WriteFile { path: places.modprobe(), content: CONF.to_owned(), mode: 0o644 });
     }
     word(&mut steps);
@@ -108,8 +112,8 @@ pub fn steps_with(profile: Profile, bin: &Path, places: &Places, units: &dyn Fn(
 /// line. As root where it needs to be (the helper, through pkexec: the
 /// password is asked once), and not at all where nothing is to change.
 pub fn apply(profile: Profile, places: &Places, progress: &mut dyn FnMut(String)) -> Result<String, String> {
-    if look(places).is_none() {
-        return Err("This computer's fans can't be set (a ThinkPad's can, through thinkpad_acpi).".into());
+    if !places.available() {
+        return Err(CANT.into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = std::path::PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
@@ -141,14 +145,14 @@ pub fn from_the_command_line(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         None => {
             match look(&places) {
-                None => println!("This computer's fans can't be set (a ThinkPad's can, through thinkpad_acpi)."),
+                None => println!("{CANT}"),
                 Some(s) => {
                     println!("profile: {}", s.profile.word());
                     println!("service: {}", if s.installed { "installed" } else { "not installed" });
                     if let Some((level, why)) = &s.held {
                         println!("level: {level}{}", if why.is_empty() { String::new() } else { format!(" ({why})") });
                     }
-                    if !s.control {
+                    if !s.control && places.fan().exists() {
                         println!("thinkpad_acpi doesn't take levels (fan_control): a profile waits for the next start of the computer.");
                     }
                 }
@@ -186,15 +190,15 @@ mod tests {
 
     /// A made-up ThinkPad under a scratch folder, and a bin with a
     /// program to install.
-    fn thinkpad(name: &str, control: &str) -> (PathBuf, Places, PathBuf) {
-        let root = PathBuf::from(format!("/var/tmp/olo-doctor-fans-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+    fn thinkpad(name: &str, control: &str) -> (tempfile::TempDir, Places, PathBuf) {
+        let scratch = crate::test_dir::new(&format!("doctor-fans-{name}-"));
+        let root = scratch.path().to_owned();
         let places = Places::under(&root.join("root"));
         put(places.fan(), "status:\t\tenabled\nspeed:\t\t2880\nlevel:\t\tauto\n");
         put(places.fan_control(), control);
         let bin = root.join("bin");
         put(bin.join(PROGRAM), "the program, build one");
-        (root, places, bin)
+        (scratch, places, bin)
     }
 
     fn run(steps: &[Step]) {
@@ -203,9 +207,27 @@ mod tests {
         }
     }
 
+    /// An ASUS laptop (its firmware's curves, no thinkpad_acpi): Cool
+    /// installs the service and says the word, and leaves the
+    /// ThinkPad driver's option alone.
+    #[test]
+    fn an_asus_laptop_gets_the_service_without_a_driver_option() {
+        let scratch = crate::test_dir::new("doctor-fans-asus-");
+        let root = scratch.path();
+        let places = Places::under(&root.join("root"));
+        put(root.join("root/sys/class/hwmon/hwmon8/name"), "asus_custom_fan_curve\n");
+        let bin = root.join("bin");
+        put(bin.join(PROGRAM), "the program");
+        let first = steps(Profile::Cooler, &bin, &places);
+        assert!(!first.iter().any(|s| matches!(s, Step::WriteFile { path, .. } if *path == places.modprobe())), "{first:?}");
+        run(&first);
+        let s = look(&places).unwrap();
+        assert_eq!((s.profile, s.installed, s.control), (Profile::Cooler, true, true));
+    }
+
     #[test]
     fn cool_installs_the_service_once_and_auto_only_says_so() {
-        let (root, places, bin) = thinkpad("cool", "Y\n");
+        let (_scratch, places, bin) = thinkpad("cool", "Y\n");
         // Nothing installed: the firmware's curve is what there is.
         assert!(steps(Profile::Auto, &bin, &places).is_empty());
         let first = steps(Profile::Cool, &bin, &places);
@@ -232,18 +254,16 @@ mod tests {
         put(bin.join(PROGRAM), "the program, build two");
         let newer = steps(Profile::Cool, &bin, &places);
         assert!(newer.iter().any(|s| matches!(s, Step::CopyFile { .. })), "{newer:?}");
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn a_driver_that_takes_no_levels_is_told_to_from_the_next_start() {
-        let (root, places, bin) = thinkpad("control", "N\n");
+        let (_scratch, places, bin) = thinkpad("control", "N\n");
         let first = steps(Profile::Cool, &bin, &places);
         assert!(first.iter().any(|s| matches!(s, Step::WriteFile { path, .. } if *path == places.modprobe())), "{first:?}");
         run(&first);
         assert!(std::fs::read_to_string(places.modprobe()).unwrap().contains("options thinkpad_acpi fan_control=1"));
         assert!(steps(Profile::Cool, &bin, &places).is_empty());
         assert_eq!(look(&places).unwrap().now(), "Starts with the computer's next start.");
-        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -685,9 +685,8 @@ mod tests {
 
     #[test]
     fn save_shot_zooms_png_accurately() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-pane-shot-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-pane-shot-");
+        let dir = folder.path();
         let frame = Frame { width: 2, height: 2, rgba: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255] };
         let path = dir.join("shot.png");
         save_shot(&frame, 2, &path).unwrap();
@@ -699,21 +698,20 @@ mod tests {
         assert_eq!(&buf[0..4], &[255, 0, 0, 255]);
         assert_eq!(&buf[4..8], &[255, 0, 0, 255]);
         assert_eq!(&buf[8..12], &[0, 255, 0, 255]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A screen's colours come out as they were (red stays red: the
     /// pictures go to the encoder in BGRA), and a skip's badge over it.
     #[test]
     fn colours_come_out_as_they_were() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-export-colours-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-export-colours-");
+        let dir = folder.path();
         let (w, h) = (320usize, 200usize);
         let base = 1_700_000_000_000u64;
         let red = Frame { width: w, height: h, rgba: [230u8, 60, 40, 255].repeat(w * h) };
-        record::write_for_test(&dir, vec![(red.clone(), base, false), (red, base + 100_000, true)]);
+        record::write_for_test(dir, vec![(red.clone(), base, false), (red, base + 100_000, true)]);
         let out = dir.join("out.mp4");
-        export_from(&[(base + 1_000, 100), (base + 99_000, 100)], &record::index_dir(&dir), olo_video::Choice::Cpu, 1, &out, &mut |_| true).unwrap();
+        export_from(&[(base + 1_000, 100), (base + 99_000, 100)], &record::index_dir(dir), olo_video::Choice::Cpu, 1, &out, &mut |_| true).unwrap();
         let px = |at: f64, x: usize, y: usize| {
             let image = olo_preview::video::picture_at(&olo_preview::input::Input::file(&out), at).unwrap();
             let i = (y * image.size[0] + x) * 4;
@@ -729,7 +727,6 @@ mod tests {
         assert!(badge.iter().all(|&c| c < 90), "the badge came out {badge:?}");
         let under = px(8.0, 20, h / 2);
         assert!(near(under, [230, 60, 40]), "the screen under the badge came out {under:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Twelve hours of a screen changing by itself (a keyframe every 30
@@ -738,8 +735,8 @@ mod tests {
     /// encoded.
     #[test]
     fn twelve_hours_are_what_was_done_and_cost_little() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-export-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-export-test-");
+        let dir = folder.path();
         let (w, h) = (320usize, 200usize);
         let base = 1_700_000_000_000u64;
         let screen = |block: usize, clock: u8| {
@@ -768,8 +765,8 @@ mod tests {
         for i in 0..50u64 {
             frames.push((screen(150 - i as usize * 3, 200), base + quiet + i * 100, false));
         }
-        record::write_for_test(&dir, frames);
-        let segments = record::index_dir(&dir);
+        record::write_for_test(dir, frames);
+        let segments = record::index_dir(dir);
         // (The second's result: the screen still for its last 2.3 s.)
         let actions = [(base + 1_000, 300), (base + 5_500, 300), (base + quiet + 2_000, 400)];
         let out = dir.join("out.mp4");
@@ -791,14 +788,12 @@ mod tests {
         assert_eq!(zooms(320, 200), [1, 2, 3]);
         assert_eq!(zooms(2160, 1350), [1], "4320 wide is past H.264's 4096");
         assert_eq!(zooms(1440, 900), [1, 2]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn review2_f2_exclusive_part_preserves_existing_part_and_refuses_symlink() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-pane-r2-f2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-pane-r2-f2-");
+        let dir = folder.path();
 
         // Pre-existing sibling `shot.png.part` belonging to someone else must
         // NEVER be truncated or deleted by `save_shot` (success or failure).
@@ -816,21 +811,18 @@ mod tests {
         let p1 = ExclusivePartFile::create_beside(&target).unwrap();
         let p2 = ExclusivePartFile::create_beside(&target).unwrap();
         assert_ne!(p1.path(), p2.path());
-        assert!(p1.path().starts_with(&dir) && p2.path().starts_with(&dir));
+        assert!(p1.path().starts_with(dir) && p2.path().starts_with(dir));
         let p2_path = p2.path().to_path_buf();
         drop(p1);
         assert!(p2_path.is_file(), "dropping p1 must not unlink p2's temp file");
         drop(p2);
         assert!(!p2_path.exists(), "dropping p2 must unlink its own temp file");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn review2_f22_save_shot_rejects_oversize_zoom_without_allocating() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-pane-r2-f22-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-pane-r2-f22-");
+        let dir = folder.path();
         let out = dir.join("huge.png");
 
         // 8192x8192 @ 3x = 24576x24576 (2.25 GiB RGBA) must be refused before allocating.
@@ -842,8 +834,6 @@ mod tests {
         // Short/corrupt source buffer is also refused without panicking.
         let bad = Frame { width: 100, height: 100, rgba: vec![0u8; 16] };
         assert!(save_shot(&bad, 1, &out).is_err());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

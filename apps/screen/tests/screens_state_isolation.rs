@@ -4,6 +4,9 @@
 //! `rename`, `list`, and `stop`, and is recognised as isolating by `olo-armada-core`'s
 //! `ScreenManager`.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use std::os::unix::fs::DirBuilderExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -13,23 +16,6 @@ use std::time::{Duration, Instant};
 
 /// Upper bound guarding wait loops against a hang (never a timing assertion).
 const HANG_GUARD: Duration = Duration::from_secs(60);
-
-struct ScratchDir(PathBuf);
-
-impl ScratchDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("os-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Harmless `olo-session` stand-in (`sleep 600` invoked through a symlink named `olo-session`
 /// in its own process group) representing a live screen session for `olo-screen list` and
@@ -216,9 +202,9 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
     if let Err(bytes) = check_chrome_tmpdir(&tmpdir) {
         panic!("TMPDIR is too long for Chrome's socket ({bytes} bytes, 107 at most). Use a shorter TMPDIR.");
     }
-    let dir = ScratchDir::new(tag);
-    let home = dir.0.join("home");
-    let rt = dir.0.join("r");
+    let dir = test_dir::new(&format!("os-{tag}-"));
+    let home = dir.path().join("home");
+    let rt = dir.path().join("r");
     for folder in [&home, &rt] {
         std::fs::DirBuilder::new().mode(0o700).create(folder).unwrap();
     }
@@ -226,12 +212,12 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
     let runtime = std::fs::File::open(rt).unwrap();
     let rt = PathBuf::from(format!("/proc/{}/fd/{}", std::process::id(), runtime.as_raw_fd()));
     // Give the CLI no siblings so it finds olo-session in the complete bundle on PATH.
-    let bin = dir.0.join("olo-screen");
+    let bin = dir.path().join("olo-screen");
     let built = env!("CARGO_BIN_EXE_olo-screen");
     if std::fs::hard_link(built, &bin).is_err() {
         std::fs::copy(built, &bin).unwrap();
     }
-    let page = dir.0.join("index.html");
+    let page = dir.path().join("index.html");
     let html = r#"<!doctype html>
 <title>Garden</title>
 <style>#email { position:fixed; left:25%; top:25%; width:50%; height:50% }</style>
@@ -363,14 +349,14 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
 #[test]
 fn real_olo_screen_isolates_same_named_screens_by_olo_screens_state() {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_olo-screen"));
-    let dir = ScratchDir::new("iso");
-    let home = dir.0.join("home");
-    let rt_acct = dir.0.join("rt-acct");
-    let rt_a = dir.0.join("rt-a");
-    let rt_b = dir.0.join("rt-b");
+    let dir = test_dir::new("os-iso-");
+    let home = dir.path().join("home");
+    let rt_acct = dir.path().join("rt-acct");
+    let rt_a = dir.path().join("rt-a");
+    let rt_b = dir.path().join("rt-b");
     let acct_state = home.join(".local/state/olo/screens");
-    let state_a = dir.0.join("state-a");
-    let state_b = dir.0.join("state-b");
+    let state_a = dir.path().join("state-a");
+    let state_b = dir.path().join("state-b");
     for d in [&home, &rt_acct, &rt_a, &rt_b, &acct_state, &state_a, &state_b] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).unwrap();
     }
@@ -405,16 +391,16 @@ fn real_olo_screen_isolates_same_named_screens_by_olo_screens_state() {
 #[test]
 fn two_agents_with_real_olo_screen_keep_same_named_screens_apart_across_list_rename_and_stop() {
     let real_bin = PathBuf::from(env!("CARGO_BIN_EXE_olo-screen"));
-    let dir = ScratchDir::new("two-agents");
-    let home = dir.0.join("home");
-    let state_dir = dir.0.join("armada-state");
+    let dir = test_dir::new("os-two-agents-");
+    let home = dir.path().join("home");
+    let state_dir = dir.path().join("armada-state");
     let desktop = home.join(".local/share/olo/desktop");
-    let rt_acct = dir.0.join("rt-acct");
-    let rt_a = dir.0.join("rt-a");
-    let rt_b = dir.0.join("rt-b");
+    let rt_acct = dir.path().join("rt-acct");
+    let rt_a = dir.path().join("rt-a");
+    let rt_b = dir.path().join("rt-b");
     let acct_state = home.join(".local/state/olo/screens");
-    let state_a = dir.0.join("state-a");
-    let state_b = dir.0.join("state-b");
+    let state_a = dir.path().join("state-a");
+    let state_b = dir.path().join("state-b");
     for d in [&home, &state_dir, &desktop.join("bin"), &desktop.join("share/olo"), &rt_acct, &rt_a, &rt_b, &acct_state, &state_a, &state_b] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).unwrap();
     }
@@ -435,7 +421,7 @@ fn two_agents_with_real_olo_screen_keep_same_named_screens_apart_across_list_ren
     seed_stopped(&state_a, "same");
     seed_stopped(&state_b, "same");
 
-    let session_bin = dir.0.join("olo-session");
+    let session_bin = dir.path().join("olo-session");
     std::os::unix::fs::symlink("/bin/sleep", &session_bin).unwrap();
     let mut sess_a = FakeSession::spawn(&session_bin, &rt_a, "same");
     let mut sess_b = FakeSession::spawn(&session_bin, &rt_b, "same");

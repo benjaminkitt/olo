@@ -129,11 +129,16 @@ fn own_folders() -> Option<&'static PathBuf> {
 /// there, never another run's), `runtime` and `state/screens` in it,
 /// removed as the process ends.
 fn fresh_folders() -> PathBuf {
-    let mut template = *b"/var/tmp/olo-screens-own-XXXXXX\0";
-    // SAFETY: `template` is a writable NUL-terminated buffer, as mkdtemp wants.
-    let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
-    assert!(!made.is_null(), "a folder of this run's own under /var/tmp: {}", std::io::Error::last_os_error());
-    let root = PathBuf::from(std::str::from_utf8(&template[..template.len() - 1]).expect("ASCII"));
+    #[cfg(test)]
+    let root = crate::test_dir::new("screens.").keep();
+    #[cfg(not(test))]
+    let root = {
+        let mut template = *b"/var/tmp/olo-screens-own-XXXXXX\0";
+        // SAFETY: `template` is a writable NUL-terminated buffer, as mkdtemp wants.
+        let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
+        assert!(!made.is_null(), "a folder of this run's own under /var/tmp: {}", std::io::Error::last_os_error());
+        PathBuf::from(std::str::from_utf8(&template[..template.len() - 1]).expect("ASCII"))
+    };
     std::fs::create_dir_all(root.join("runtime")).expect("its runtime folder");
     std::fs::create_dir_all(root.join("state/screens")).expect("its state folder");
     extern "C" fn remove_own() {
@@ -1119,6 +1124,15 @@ pub fn archive(name: &str, on: bool) -> Result<(), String> {
     crate::history::set_archived(name, on)
 }
 
+/// The lifecycle lock keeps another start from reusing the name during
+/// deletion. Stop and Clear History keep the screen's shortcuts.
+fn forget_commands(rt: &Path, name: &str) -> Result<(), String> {
+    match std::fs::remove_file(rt.join(format!("{name}-settings.commands.json"))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove command shortcuts for {name}: {e}")),
+        _ => Ok(()),
+    }
+}
+
 /// Stop the screen, erase its history, then move its remaining files to Trash.
 pub fn delete(name: &str) -> Result<(), String> {
     let rt_dir = dir();
@@ -1133,6 +1147,7 @@ pub fn delete(name: &str) -> Result<(), String> {
         InspectScreen::Stopped => {}
     }
     purge_stopped_history(&rt_dir, &state_root, name, None)?;
+    forget_commands(&rt_dir, name)?;
     crate::history::trash_in(&state_root, name)?;
     let _ = std::fs::remove_file(rt_dir.join(format!("{name}.owner.json")));
     Ok(())
@@ -1235,6 +1250,7 @@ pub(crate) fn delete_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, na
         return Err(format!("there's no screen {name:?} (olo-screen list)"));
     }
     purge_stopped_history(rt_dir, state_root, name, expected_last_used)?;
+    forget_commands(rt_dir, name)?;
     crate::history::trash_in(state_root, name)?;
     let _ = std::fs::remove_file(rt_dir.join(format!("{name}.owner.json")));
     Ok(())
@@ -1357,6 +1373,10 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     let _life = lock_lifecycle_in(&dir, name)?;
     if get_in(&dir, name).is_ok() {
         return Err(format!("there's already a screen {name:?}"));
+    }
+    // An older session could leave a command file after deleting a screen.
+    if !crate::history::has_screen_marker_in(&crate::history::root_dir(), name)? {
+        forget_commands(&dir, name)?;
     }
     let _ = std::fs::File::create(dir.join("no-sound"));
     let person: Option<Settings> = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok());
@@ -2109,17 +2129,16 @@ mod tests {
         assert_eq!(named(&["agent-2"]), "agent");
         // What's kept counts: a stopped screen's folder, an archived
         // one's, and one with only a browser's profile left in it.
-        let dir = std::path::Path::new("/var/tmp").join(format!("olo-screen-names-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-screen-names-");
+        let dir = folder.path();
         for (name, file) in [("agent", "screen.json"), ("agent-2", "archived"), ("agent-3", "chrome/Default/Preferences")] {
             let path = dir.join(name).join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"{}").unwrap();
         }
-        assert_eq!(new_name_among(Vec::new(), &dir), "agent-4");
-        assert_eq!(new_name_among(vec!["agent-4".to_owned()], &dir), "agent-5");
+        assert_eq!(new_name_among(Vec::new(), dir), "agent-4");
+        assert_eq!(new_name_among(vec!["agent-4".to_owned()], dir), "agent-5");
         assert_eq!(new_name_among(Vec::new(), &dir.join("none")), "agent");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2160,61 +2179,59 @@ mod tests {
     /// runs there rather than handing its window to the person's Chrome.
     #[test]
     fn an_agent_waits_while_the_person_controls() {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-control-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(!controlled_in(&dir, "agent"));
-        let mut lock = try_acquire_control_in(&dir, "agent").unwrap();
-        assert!(controlled_in(&dir, "agent") && !controlled_in(&dir, "agent-2"));
+        let folder = crate::test_dir::new("olo-screen-pane-control-");
+        let dir = folder.path();
+        assert!(!controlled_in(dir, "agent"));
+        let mut lock = try_acquire_control_in(dir, "agent").unwrap();
+        assert!(controlled_in(dir, "agent") && !controlled_in(dir, "agent-2"));
         lock.release();
-        assert!(!controlled_in(&dir, "agent"));
+        assert!(!controlled_in(dir, "agent"));
         // A viewer that has gone (another program on that pid, or none)
         // controls nothing.
-        std::fs::write(control_file(&dir, "agent"), "1").unwrap();
-        assert!(!controlled_in(&dir, "agent"));
+        std::fs::write(control_file(dir, "agent"), "1").unwrap();
+        assert!(!controlled_in(dir, "agent"));
         // Started again (an upgrade's exec: the same pid), it forgets
         // an unlocked leftover lock file with its own pid.
-        std::fs::write(control_file(&dir, "agent"), std::process::id().to_string()).unwrap();
-        clear_controlled_in(&dir);
-        assert!(!controlled_in(&dir, "agent"));
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::write(control_file(dir, "agent"), std::process::id().to_string()).unwrap();
+        clear_controlled_in(dir);
+        assert!(!controlled_in(dir, "agent"));
     }
 
     #[test]
     fn astra_f2_control_lock_excludes_second_viewer_and_preserves_owner() {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-f2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut first = try_acquire_control_in(&dir, "qa").expect("first viewer acquires lock");
-        let ctrl_path = control_file(&dir, "qa");
-        assert!(ctrl_path.starts_with(&dir));
+        let folder = crate::test_dir::new("olo-screen-pane-f2-");
+        let dir = folder.path();
+        let mut first = try_acquire_control_in(dir, "qa").expect("first viewer acquires lock");
+        let ctrl_path = control_file(dir, "qa");
+        assert!(ctrl_path.starts_with(dir));
         assert_eq!(std::fs::read_to_string(&ctrl_path).unwrap().trim(), std::process::id().to_string());
 
         // Second viewer fails without truncating or removing the first's lock.
-        let second = try_acquire_control_in(&dir, "qa");
+        let second = try_acquire_control_in(dir, "qa");
         assert!(second.is_err(), "second viewer must be refused while first holds lock");
         assert!(ctrl_path.is_file(), "refused acquisition must leave lock file intact");
         assert_eq!(std::fs::read_to_string(&ctrl_path).unwrap().trim(), std::process::id().to_string());
 
         // `clear_controlled_in` must not remove an actively flocked file either.
-        clear_controlled_in(&dir);
+        clear_controlled_in(dir);
         assert!(ctrl_path.is_file(), "active flocked control file must survive clear_controlled_in");
 
         // Releasing first removes the file and allows another viewer to acquire.
         first.release();
         assert!(!ctrl_path.exists());
-        let third = try_acquire_control_in(&dir, "qa").expect("lock free after first releases");
+        let third = try_acquire_control_in(dir, "qa").expect("lock free after first releases");
         drop(third);
         assert!(!ctrl_path.exists());
 
         // Invalid/path-shaped screen name is refused before touching disk.
-        assert!(try_acquire_control_in(&dir, "../escape").is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(try_acquire_control_in(dir, "../escape").is_err());
     }
 
     #[test]
     fn astra_f28_non_executable_sibling_does_not_mask_path_recorder() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-f28-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-screen-pane-f28-");
+        let dir = folder.path();
         let sib_dir = dir.join("sib");
         let path_dir = dir.join("bin");
         std::fs::create_dir_all(&sib_dir).unwrap();
@@ -2231,7 +2248,6 @@ mod tests {
 
         let found = resolve_recorder_candidates_from(Some(&fake_rex), Some(path_dir.as_os_str()));
         assert_eq!(found.first().map(PathBuf::as_path), Some(good_bin.as_path()), "non-executable sibling must not mask executable on PATH");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2346,15 +2362,14 @@ mod tests {
     #[test]
     fn review2_f5_and_f10_control_lock_safety_and_fifo_symlink_rejection() {
         use std::os::unix::fs::MetadataExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-r2-f5-f10-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-screen-pane-r2-f5-f10-");
+        let dir = folder.path();
 
         // 1. Finding #5: if a replacement `.control` inode appears while an old
         //    `ControlLock` still exists, dropping the old handle MUST NOT unlink
         //    the new controller's marker.
-        let mut old = try_acquire_control_in(&dir, "qa").unwrap();
-        let ctrl = control_file(&dir, "qa");
+        let mut old = try_acquire_control_in(dir, "qa").unwrap();
+        let ctrl = control_file(dir, "qa");
         // Simulate an external replacement moving the old path aside and creating
         // a brand-new `.control` inode.
         let moved = dir.join("qa.control.old");
@@ -2369,9 +2384,9 @@ mod tests {
 
         // 2. Finding #10: FIFO at `.control` must be rejected immediately (never hang)
         //    and a symlink at `.control` must be rejected (never truncate target).
-        let fifo = control_file(&dir, "fifo");
+        let fifo = control_file(dir, "fifo");
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-        let dir_c = dir.clone();
+        let dir_c = dir.to_owned();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(try_acquire_control_in(&dir_c, "fifo").is_err());
@@ -2380,47 +2395,42 @@ mod tests {
 
         let victim = dir.join("victim.txt");
         std::fs::write(&victim, b"untouched").unwrap();
-        std::os::unix::fs::symlink(&victim, control_file(&dir, "sym")).unwrap();
-        assert!(try_acquire_control_in(&dir, "sym").is_err(), "symlink .control must be rejected");
+        std::os::unix::fs::symlink(&victim, control_file(dir, "sym")).unwrap();
+        assert!(try_acquire_control_in(dir, "sym").is_err(), "symlink .control must be rejected");
         assert_eq!(std::fs::read(&victim).unwrap(), b"untouched", "symlink target must not be truncated");
 
         // 3. Finding #8: stale PID-reuse start_ticks mismatch is treated as NOT controlled.
-        let stale = control_file(&dir, "stale");
-        let stale_lock = control_lock_file(&dir, "stale");
+        let stale = control_file(dir, "stale");
+        let stale_lock = control_lock_file(dir, "stale");
         std::fs::write(&stale, std::process::id().to_string()).unwrap();
         std::fs::write(&stale_lock, format!("{} 1", std::process::id())).unwrap();
-        assert!(!controlled_in(&dir, "stale"), "mismatched start_ticks in lock sidecar must not report controlled");
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!controlled_in(dir, "stale"), "mismatched start_ticks in lock sidecar must not report controlled");
     }
 
     #[ignore = "live: screens, real processes and signals"]
     #[test]
     fn review2_f36_action_lease_serializes_with_take_control() {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-r2-f36-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-screen-pane-r2-f36-");
+        let dir = folder.path();
 
         // While an agent CLI action holds `ActionLease` (`LOCK_SH`), Take Control
         // (`LOCK_EX`) must be refused.
-        let lease = acquire_action_lease_in(&dir, "qa").expect("action lease");
-        assert!(try_acquire_control_in(&dir, "qa").is_err(), "Take Control must not preempt an in-flight agent action");
+        let lease = acquire_action_lease_in(dir, "qa").expect("action lease");
+        assert!(try_acquire_control_in(dir, "qa").is_err(), "Take Control must not preempt an in-flight agent action");
         drop(lease);
 
         // Once the action finishes, Take Control succeeds and blocks new actions.
-        let ctrl = try_acquire_control_in(&dir, "qa").expect("Take Control after action ends");
-        assert!(acquire_action_lease_in(&dir, "qa").is_err(), "agent action must not start while Take Control holds LOCK_EX");
+        let ctrl = try_acquire_control_in(dir, "qa").expect("Take Control after action ends");
+        assert!(acquire_action_lease_in(dir, "qa").is_err(), "agent action must not start while Take Control holds LOCK_EX");
         drop(ctrl);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[ignore = "live: screens, real processes and signals"]
     #[test]
     fn review2_f3_generation_guards_refuse_replaced_stop_and_running_clear_delete() {
         use std::os::unix::process::CommandExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-r2-f3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::with_limit("olo-screen-pane-r2-f3-", 107 - "/rt/olo-test.sock".len());
+        let dir = folder.path();
         let rt = dir.join("rt");
         let state = dir.join("state");
         std::fs::create_dir_all(&rt).unwrap();
@@ -2430,7 +2440,7 @@ mod tests {
         // Spawn a real dummy process whose argv[0] ends with `olo-session` and
         // `OLO_SCREEN=qa` so `Screen::running()` validates it identically to a
         // live session.
-        let mut fake_session = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", &dir).spawn().expect("spawn dummy session");
+        let mut fake_session = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", dir).spawn().expect("spawn dummy session");
         let sock = rt.join("olo-test.sock");
         let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let scr = Screen {
@@ -2458,7 +2468,74 @@ mod tests {
 
         let _ = fake_session.kill();
         let _ = fake_session.wait();
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_screen_forgets_its_commands_before_reuse() {
+        // Give even the Trash its own home. No session runs in this fixture.
+        let root = crate::test_dir::new("del.");
+        if std::env::var_os("OLO_DELETE_FIXTURE").is_none() {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "screens::tests::deleting_a_screen_forgets_its_commands_before_reuse"])
+                .env_clear()
+                .env("OLO_DELETE_FIXTURE", root.path())
+                .stdin(std::process::Stdio::null())
+                .env("TMPDIR", root.path())
+                .env("HOME", root.path())
+                .env("XDG_DATA_HOME", root.path().join("data"))
+                .spawn().unwrap();
+            use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+            // SAFETY: the kernel returns a new descriptor for this child.
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
+            assert!(fd >= 0);
+            // SAFETY: this process owns the returned descriptor.
+            let pid = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+            let mut p = libc::pollfd { fd: pid.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: poll has one valid entry for the whole wait.
+            if unsafe { libc::poll(&mut p, 1, crate::test_wait::HANG_GUARD.as_millis() as i32) } <= 0 {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("screen deletion did not finish");
+            }
+            let status = child.wait().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("OLO_DELETE_FIXTURE").unwrap());
+        assert_eq!(home, crate::test_dir::root());
+        assert_eq!(std::env::var_os("HOME").unwrap(), home);
+        assert_eq!(std::env::var_os("XDG_DATA_HOME").unwrap(), home.join("data"));
+        let rt = root.path().join("run");
+        let state = root.path().join("screens");
+        std::fs::create_dir(&rt).unwrap();
+        let file = |name: &str| rt.join(format!("{name}-settings.commands.json"));
+        for name in ["dana", "kim"] {
+            std::fs::create_dir_all(state.join(name)).unwrap();
+            std::fs::write(state.join(name).join("actions.jsonl"), "").unwrap();
+            std::fs::write(file(name), name).unwrap();
+        }
+        assert!(delete_if_stopped_expected_in(&rt, &state, "dana", Some(42), None).is_err());
+        assert_eq!(std::fs::read_to_string(file("dana")).unwrap(), "dana");
+        delete_if_stopped_in(&rt, &state, "dana").unwrap();
+        assert!(!file("dana").exists(), "a new screen would inherit a shortcut");
+        assert_eq!(std::fs::read_to_string(file("kim")).unwrap(), "kim");
+        std::fs::remove_file(file("kim")).unwrap();
+        std::fs::create_dir(file("kim")).unwrap();
+        assert!(delete_if_stopped_in(&rt, &state, "kim").is_err(), "cleanup failure must be visible");
+        assert!(state.join("kim").exists());
+
+        // The ordinary Delete action also accepts a stopped screen.
+        let runtime = dir();
+        let history = crate::history::root_dir();
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(history.join("dana")).unwrap();
+        std::fs::write(history.join("dana/screen.json"), "{}").unwrap();
+        let commands = runtime.join("dana-settings.commands.json");
+        std::fs::write(&commands, "saved").unwrap();
+        clear_history_if_stopped("dana").unwrap();
+        assert!(commands.is_file());
+        delete("dana").unwrap();
+        assert!(!commands.exists());
     }
 
     #[test]
@@ -2474,9 +2551,8 @@ mod tests {
     #[test]
     fn review2_f57_recorder_spawn_falls_through_failing_candidate() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-r2-f57-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let folder = crate::test_dir::new("olo-screen-pane-r2-f57-");
+        let dir = folder.path();
 
         // First candidate has +x bit but invalid ELF/shebang (spawn returns ENOEXEC).
         let bad = dir.join("bad-screen");
@@ -2495,13 +2571,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(marker.is_file(), "working fallback candidate must have executed");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn round3_f2_f3_f4_expected_guards_enforce_last_used_and_zero_empty_under_lock() {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-r3-f234-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-screen-pane-r3-f234-");
+        let dir = folder.path();
         let rt = dir.join("rt");
         let state = dir.join("state");
         std::fs::create_dir_all(&rt).unwrap();
@@ -2546,14 +2621,12 @@ mod tests {
         // whereas `Some(0)` matches empty cleanly!
         assert!(clear_history_if_stopped_expected_in(&rt, &state, "qa", Some(0), Some(9000)).unwrap_err().contains("changed"));
         clear_history_if_stopped_expected_in(&rt, &state, "qa", Some(0), Some(0)).unwrap();
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn final_pass_b3_f2_f3_corrupt_descriptor_history_missing_marker_and_strict_flags() {
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-b3-f23-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-screen-pane-b3-f23-");
+        let dir = folder.path();
         let rt = dir.join("rt");
         let state = dir.join("state");
         std::fs::create_dir_all(&rt).unwrap();
@@ -2594,33 +2667,21 @@ mod tests {
         assert!(parse_expected_flags_strict(&s(&["--bogus"]), false).is_err());
         assert_eq!(parse_expected_flags_strict(&s(&["--expected-started", "10", "--expected-last-used", "20"]), false).unwrap(), (false, Some(10), Some(20)));
         assert_eq!(parse_expected_flags_strict(&s(&["--clear", "--expected-started", "0", "--expected-last-used", "0"]), true).unwrap(), (true, Some(0), Some(0)));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[ignore = "live: screens, real processes and signals"]
     #[test]
     fn final_pass_b5_deadline_timeout_and_pidfd_stop() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-b5-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = crate::test_dir::with_limit("olo-screen-pane-b5-", 107 - "/stalled.sock".len());
+        let dir = folder.path();
 
         // 1. Stalled Unix socket that accepts and never replies must time out promptly under deadline.
         let sock = dir.join("stalled.sock");
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let srv = std::thread::spawn(move || {
-            let (_conn, _) = listener.accept().unwrap();
-            let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        crate::test_wait::silent(listener, Request::Ping, move || {
+            let err = request_unix_deadline(&sock, &Request::Ping, Duration::from_millis(120)).unwrap_err();
+            assert!(err.contains("timed out"), "expected a timeout, got {err}");
         });
-        let t0 = Instant::now();
-        let err = request_unix_deadline(&sock, &Request::Ping, Duration::from_millis(120)).unwrap_err();
-        let elapsed = t0.elapsed();
-        assert!(elapsed < Duration::from_secs(1), "stalled request took too long: {elapsed:?} ({err})");
-        let _ = done_tx.send(());
-        srv.join().unwrap();
 
         // 2. pidfd pins and signals ONLY the exact process instance.
         let mut child = std::process::Command::new("/usr/bin/sleep").arg("30").spawn().expect("spawn sleep");
@@ -2631,8 +2692,6 @@ mod tests {
         assert!(!status.success());
         // Signalling the already-exited pidfd returns ESRCH -> true without touching any recycled PID.
         assert!(signal_and_wait_pidfd(&pidfd, libc::SIGTERM, Duration::from_millis(100)));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2641,8 +2700,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         use std::os::unix::process::CommandExt as _;
 
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-agyr1-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::with_limit("olo-screen-pane-agyr1-", 107 - "/rt-0755/stalled-fast.sock".len());
+        let dir = folder.path();
         let dir_0755 = dir.join("rt-0755");
         std::fs::create_dir_all(&dir_0755).unwrap();
         std::fs::set_permissions(&dir_0755, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2669,11 +2728,6 @@ mod tests {
         // 2. Finding #3: `fastest` honours its bounded deadline against a stalled socket.
         let stalled_sock = dir_0755.join("stalled-fast.sock");
         let stalled_listener = std::os::unix::net::UnixListener::bind(&stalled_sock).unwrap();
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let stalled_srv = std::thread::spawn(move || {
-            let (_conn, _) = stalled_listener.accept().unwrap();
-            let _ = done_rx.recv_timeout(Duration::from_secs(3));
-        });
         let dummy_screen = Screen {
             name: "qa".into(),
             wayland_display: "wayland-test".into(),
@@ -2687,11 +2741,8 @@ mod tests {
             bus: None,
             a11y: None,
         };
-        let t0 = Instant::now();
-        fastest(&dummy_screen, Duration::from_millis(120));
-        assert!(t0.elapsed() < Duration::from_secs(1), "fastest() must respect deadline");
-        let _ = done_tx.send(());
-        stalled_srv.join().unwrap();
+        let stalled = dummy_screen.clone();
+        crate::test_wait::silent(stalled_listener, Request::Outputs, move || fastest(&stalled, Duration::from_millis(120)));
 
         // 3. Finding #5a: `open_pidfd` distinguishes `ESRCH` (`Exited`) so when a
         //    session exits between `get_in` and `open_pidfd`, `stop_resolved_screen_locked`
@@ -2731,16 +2782,14 @@ mod tests {
         publish_started_screen_in(&dir_0755, &dummy_screen).expect("publish started screen");
         assert!(!dir_0755.join("qa.owner.json").exists(), "stale owner.json must be removed on start");
         assert!(dir_0755.join("qa.json").is_file(), "new screen.json must be published");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[ignore = "live: screens, real processes and signals"]
     #[test]
     fn astra_r2_f2_cross_runtime_and_start_ticks_identity_check() {
         use std::os::unix::process::CommandExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-astra-f2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-screen-pane-astra-f2-");
+        let dir = folder.path();
         let rt_a = dir.join("run-a").join("olo-screens");
         let rt_b = dir.join("run-b").join("olo-screens");
         std::fs::create_dir_all(&rt_a).unwrap();
@@ -2806,15 +2855,14 @@ mod tests {
 
         let _ = sess.kill();
         let _ = sess.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[ignore = "live: screens, real processes and signals"]
     #[test]
     fn r3_polish_astra_f2_stop_if_expected_refuses_while_control_lock_held() {
         use std::os::unix::process::CommandExt as _;
-        let dir = PathBuf::from("/var/tmp").join(format!("olo-screen-pane-r3-f2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-screen-pane-r3-f2-");
+        let dir = folder.path();
         let rt_dir = dir.join("run/olo-screens");
         let state_root = dir.join("state/screens");
         std::fs::create_dir_all(&rt_dir).unwrap();
@@ -2850,6 +2898,5 @@ mod tests {
         stop_if_expected_in(&rt_dir, &state_root, "qa", Some(1_000), Some(0)).expect("stop after control release");
         let _ = sess.wait();
         assert!(!rt_dir.join("qa.json").exists(), "screen descriptor removed on stop");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

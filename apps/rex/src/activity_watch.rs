@@ -952,14 +952,6 @@ fn open_demo_transcript(bk: BlockKey, title: String) {
 mod tests {
     use super::*;
 
-    /// A scratch folder of this test's own, in /var/tmp (never /tmp: it
-    /// is memory).
-    fn scratch(what: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-{what}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// What is in `dir` besides `path` (an extraction's temporary, if one
     /// was left).
     fn left_besides(dir: &Path, path: &Path) -> Vec<String> {
@@ -980,7 +972,8 @@ mod tests {
     /// written again beside itself, and not replaced.
     #[test]
     fn a_helper_already_there_whole_is_taken_as_it_is() {
-        let dir = scratch("whole");
+        let scratch = crate::test_dir::new("whole-");
+        let dir = scratch.path().to_owned();
         let first = write_helper(&dir, "olo-rex-link", b"a helper").expect("written");
         assert!(can_be_run(&first), "{} can't be run", first.display());
         let there = (inode(&first), std::fs::metadata(&first).unwrap().modified().unwrap());
@@ -989,7 +982,6 @@ mod tests {
         assert_eq!(std::fs::read(&first).unwrap(), b"a helper");
         assert_eq!((inode(&first), std::fs::metadata(&first).unwrap().modified().unwrap()), there, "it was replaced or written again");
         assert!(left_besides(&dir, &first).is_empty(), "{:?}", left_besides(&dir, &first));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A file that is all there but can't be run (a write whose mode was
@@ -999,7 +991,8 @@ mod tests {
     #[test]
     fn a_cached_helper_that_cannot_be_run_is_written_again() {
         use std::os::unix::fs::PermissionsExt as _;
-        let dir = scratch("not-runnable");
+        let scratch = crate::test_dir::new("runnable-");
+        let dir = scratch.path().to_owned();
         let path = dir.join("olo-rex-link");
         std::fs::write(&path, b"a helper").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -1008,7 +1001,6 @@ mod tests {
         assert!(can_be_run(&written), "{} still can't be run", written.display());
         assert_eq!(std::fs::read(&written).unwrap(), b"a helper");
         assert!(left_besides(&dir, &written).is_empty(), "{:?}", left_besides(&dir, &written));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The helper Rex carries answers for agents: `agent` says its usage,
@@ -1036,9 +1028,8 @@ mod tests {
             eprintln!("olo-rex: no helper is carried for this machine (its target isn't installed); not checked");
             return;
         };
-        // (In /var/tmp, as all scratch is: /tmp is memory.)
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-carried-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("carried-");
+        let dir = scratch.path().to_owned();
         let helper = dir.join("olo-rex-link");
         std::fs::write(&helper, build.bytes).unwrap();
         {
@@ -1047,7 +1038,6 @@ mod tests {
         }
         let out = std::process::Command::new(&helper).arg("agent").stdin(std::process::Stdio::null()).output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
-        let _ = std::fs::remove_dir_all(&dir);
         assert_ne!(out.status.code(), Some(126), "the helper Rex carries was built without agents: {err}");
         assert!(!err.contains("built without agent support"), "{err}");
         assert!(err.contains("usage: olo agent"), "it says what it is for: {err}");
