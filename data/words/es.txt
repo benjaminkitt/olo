@@ -19056,6 +19056,9 @@ Esta página es de un inicio de sesión que ya no se espera. Ciérrala y empieza
 This page shows a one-time code for {}. Add it to which login?
 Esta página muestra un código de un solo uso para {}. ¿A qué inicio de sesión añadirlo?
 
+This picture can’t be copied ({}).
+Esta imagen no se puede copiar ({}).
+
 This picture can’t be shown: {}.
 Esta imagen no se puede mostrar: {}.
 

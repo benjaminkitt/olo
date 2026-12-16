@@ -19056,6 +19056,9 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 इस पेज पर {} का एकबारगी कोड है। किस लॉगिन में जोड़ें?
 
+This picture can’t be copied ({}).
+यह चित्र कॉपी नहीं किया जा सकता ({})।
+
 This picture can’t be shown: {}.
 यह चित्र दिखाया नहीं जा सकता: {}।
 

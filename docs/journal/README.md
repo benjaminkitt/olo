@@ -30,6 +30,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Doctor used English commas in German](2026-12-17/112627-doctor-used-english-commas-in-german.png)
 
+### Viewer copies a picture to the clipboard
+
+*11:04* — Image ▸ Copy to Clipboard (⇧⌘C) puts the picture on screen on the clipboard as a PNG, with any rotation, flip, crop or new size already applied.
+
+![Viewer copies a picture to the clipboard](2026-12-17/110415-viewer-copies-a-picture-to-the-clipboard.png)
+
 ### Counts and lock buttons in the kit
 
 *11:02* — The kit’s counts example shows a count beside a name, in a segment, in a menu field, on an icon and on a tab. The lock button is square: 24 points beside regular buttons and 20 beside small ones.
