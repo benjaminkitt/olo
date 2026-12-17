@@ -279,7 +279,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// is (`chord`); the app the keymap has them for; and a count that
     /// tells one group's wait from the next (its timers').
     pub app_chords: Vec<(olo_protocol::Keys, Option<&'static str>, &'static str)>,
-    pub chord_app: Option<String>,
+    pub chord_app: Option<(String, bool)>,
     pub chord_turn: u64,
     /// A window being moved by its tab, and the places it can be let go
     /// into (`shell::snap`); and the key that chose one, till it's let up.
@@ -631,6 +631,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
         self.tab_tip_hide();
         // The keyboard taken by the Palette, a layer, a menu, the lock

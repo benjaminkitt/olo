@@ -63,6 +63,12 @@ const REX: Option<&str> = Some("olo.rex");
 /// them apart is the keyboard path's to do, for both: docs/TODO.md,
 /// "The command key's Shift in a terminal".
 pub const OLO_TERMINALS: &[&str] = &["olo.terminal", "olo.rex", "olo.armada"];
+
+/// These apps can collect two-step menu shortcuts in the focused window.
+/// A running copy must also advertise the tag, since it may predate the server.
+pub const LOCAL_CHORDS: &[&str] = &["olo.armada"];
+pub const LOCAL_CHORDS_TAG: &str = "local-chords-v1";
+
 const STYLED_EDIT: Option<&str> = Some("olo.styled-edit");
 const VIEWER: Option<&str> = Some("olo.viewer");
 const PASSWORDS: Option<&str> = Some("olo.passwords");

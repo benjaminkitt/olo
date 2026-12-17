@@ -29,7 +29,7 @@
 //! Nothing here runs but at a key: a profile with no app's keys of two
 //! parts (as they come) costs a key press one test of an empty list.
 
-use std::time::Duration;
+use olo_protocol::shortcuts::CHORD_SHOW_AFTER as SHOW_AFTER;
 
 use olo_protocol::{Chord, ChordInfo, ChordOption, Keys, app_keys, shortcuts};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -38,9 +38,6 @@ use crate::{
     keymap::CHORD_WAIT,
     state::{AnvilState, Backend},
 };
-
-/// How long a group waits before what it can be finished with is shown.
-const SHOW_AFTER: Duration = Duration::from_millis(350);
 
 /// Every app's command with keys of two parts in `profile`: its keys,
 /// whose it is (None: every app's) and its entry's id.
@@ -63,13 +60,12 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Before a key goes to the keymap: the keys of two parts of the app
     /// that has the keyboard (told the keymap when that app changes).
-    pub fn chord_focus(&mut self, app_id: &str) {
-        if self.app_chords.is_empty() || self.chord_app.as_deref() == Some(app_id) {
+    pub fn chord_focus(&mut self, app_id: &str, local: bool) {
+        if self.app_chords.is_empty() || self.chord_app.as_ref().is_some_and(|(id, owns)| id == app_id && *owns == local) {
             return;
         }
-        self.chord_app = Some(app_id.to_owned());
-        let own = self.app_chords.iter().filter(|(_, app, _)| app.is_none_or(|a| a == app_id)).map(|&(k, _, id)| (k, id)).collect();
-        self.keymap.set_app_chords(own);
+        self.chord_app = Some((app_id.to_owned(), local));
+        self.keymap.window_chords(&self.app_chords, app_id, local);
     }
 
     /// A group's first chord went down: listeners are told, what it can
@@ -155,9 +151,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             checked: id == "float-app" && app_floats,
         };
         // The focused app's own (and every app's) that begin with it.
-        let app = self.chord_app.as_deref();
-        let apps: Vec<(Chord, shortcuts::Entry)> =
-            self.app_chords.iter().filter(|(k, of, _)| k.first == chord && of.is_none_or(|a| Some(a) == app)).filter_map(|(keys, _, id)| Some((keys.then?, shortcuts::entry(id)?))).collect();
+        let apps: Vec<_> = self.keymap.app_choices(chord).filter_map(|(then, id)| Some((then, shortcuts::entry(id)?))).collect();
         // (A name only for a group that's all one menu's, apps' aside:
         // settled before its options are named, so a group with an app's
         // command in it says the shortcuts' own titles throughout: Astra's

@@ -239,6 +239,8 @@ pub(crate) struct WindowCore {
     /// itself, `click_at`).
     pub(crate) mouse_from: u64,
     input_keycode: Option<u32>,
+    pub(crate) captured_keys: Vec<(Option<u32>, String)>,
+    key_cancel: Option<fn(&mut WindowCx)>,
     /// Where the pointer last moved, kept by the stage: moves that
     /// mattered nowhere weren't sent (`pointer_at`).
     pub(crate) pointer: Arc<PointerPlace>,
@@ -757,6 +759,8 @@ impl WindowCore {
             mouse: Point::default(),
             mouse_from: 0,
             input_keycode: None,
+            captured_keys: Vec::new(),
+            key_cancel: None,
             pointer: opened.pointer,
             pointer_in: false,
             modifiers: Modifiers::default(),
@@ -1487,6 +1491,9 @@ impl<'a> WindowCx<'a> {
             WindowEvent::Sized => self.core.awaits_size = false,
             WindowEvent::Active(active) => {
                 self.core.active = active;
+                if !active {
+                    self.cancel_pending_key();
+                }
                 let by_it: Vec<ViewId> = self.core.views.iter().filter(|(_, slot)| slot.reads_active).map(|(id, _)| id).collect();
                 for view in by_it {
                     self.core.invalidate_view(view);
@@ -1522,7 +1529,7 @@ impl<'a> WindowCx<'a> {
                     crate::app::close_refused();
                 }
             }
-            WindowEvent::Closed => self.core.closed = true,
+            WindowEvent::Closed => self.close_window(),
             WindowEvent::TextRendering(rendering) => {
                 if self.core.gfx.text_rendering != rendering {
                     self.core.gfx.text_rendering = rendering;
@@ -2319,6 +2326,26 @@ impl<'a> WindowCx<'a> {
     /// Input method commits and synthetic kit events have no hardware key.
     pub fn physical_keycode(&self) -> Option<u32> {
         self.core.input_keycode
+    }
+
+    /// Take this press through its repeats and release, even if a shortcut
+    /// hands the keyboard to another view. Call during key-down capture.
+    pub fn capture_press(&mut self, event: &crate::KeyDownEvent) {
+        let code = self.physical_keycode();
+        self.core.captured_keys.push((code, if code.is_some() { String::new() } else { event.keystroke.key.clone() }));
+        self.stop_propagation();
+    }
+
+    /// Forget a pending key sequence if its view loses the keyboard,
+    /// the input method takes over or the window closes.
+    pub fn on_key_cancel(&mut self, cancel: Option<fn(&mut WindowCx)>) {
+        self.core.key_cancel = cancel;
+    }
+
+    pub(crate) fn cancel_pending_key(&mut self) {
+        if let Some(cancel) = self.core.key_cancel.take() {
+            cancel(self);
+        }
     }
 
     /// Tells the input method where the text being typed is (its caret,
@@ -3340,6 +3367,7 @@ impl<'a> WindowCx<'a> {
 
     /// Closes the window.
     pub fn close_window(&mut self) {
+        self.cancel_pending_key();
         self.core.closed = true;
     }
 

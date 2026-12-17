@@ -312,11 +312,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.pressed_display = None;
         }
         // (The focused app's own keys of two parts, if the profile has any.)
+        let app = focused.as_ref().map(|w| w.app_id());
         if !self.app_chords.is_empty() {
-            let app = focused.as_ref().map(|w| w.app_id()).unwrap_or_default();
-            self.chord_focus(&app);
+            let id = app.as_deref().unwrap_or_default();
+            let local = olo_protocol::app_keys::LOCAL_CHORDS.contains(&id) && focused.as_ref().and_then(|w| w.wl_surface()).is_some_and(|surface| {
+                use smithay::wayland::{compositor, xdg_toplevel_tag::XdgToplevelTagSurfaceData};
+                compositor::with_states(&surface, |s| s.data_map.get::<XdgToplevelTagSurfaceData>().is_some_and(|d| d.tag().is_some_and(|t| t.split_whitespace().any(|t| t == olo_protocol::app_keys::LOCAL_CHORDS_TAG))))
+            });
+            self.chord_focus(id, local);
         }
-        let focus = focused.map_or(crate::keymap::Focus::Olo, |w| crate::keymap::Focus::of(&w.app_id(), &self.settings.keyboard.terminal_apps, &self.settings.keyboard.browser_apps));
+        let focus = app.as_deref().map_or(crate::keymap::Focus::Olo, |id| crate::keymap::Focus::of(id, &self.settings.keyboard.terminal_apps, &self.settings.keyboard.browser_apps));
         let outs = self.keymap.feed(key, pressed, std::time::Instant::now(), opts, focus);
         // ⌘ on a tab's cut title: its tip at once (`tabtip`).
         if pressed && self.keymap.command_held() {

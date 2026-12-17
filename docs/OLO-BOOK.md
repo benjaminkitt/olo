@@ -1042,9 +1042,14 @@ review holds the wording for every bar's submenus
 the window menu's does). Items' keys are drawn in a straight column,
 the last key in a cell (`style::key_combo_column`), and a command can
 have keys of two parts, the first pressed, then the second ("⌃⌥⌘Z  V":
-HACKING, "Shortcuts of two parts"): the person gives them in
-Preferences, app_server takes both and chooses your command from your
-menus, so your code does nothing for them.
+HACKING, "Shortcuts of two parts"). By default app_server takes both
+presses and chooses the menu item. In apps listed in
+`app_keys::LOCAL_CHORDS`, the kit handles those presses before the
+focused view. In the menu builder call
+`menu::chord_context(cx, Some(destination), top)` if a change of
+destination should cancel a group. Use a stable ID for the destination
+and the bottom of the head row for `top`. Pass `None` for the
+destination to send the keys through to a remote screen.
 
 **A window's menus are asked of its view** (`MenuBar::of(self, cx,
 |v, cx| v.menus(cx))`; with no bar, `menu::offer`), at every body and

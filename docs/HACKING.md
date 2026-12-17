@@ -13522,10 +13522,9 @@ core and its two wakeups a second at rest, as before; the panel's
 program 0.0%).
 
 **What's shown while it waits**: `olo-palette --chord FIRST OUTPUT`,
-started once a group has waited `SHOW_AFTER` (350 ms: keys typed
+started once a group has waited `CHORD_SHOW_AFTER` (350 ms: keys typed
 straight through show nothing), handed to the running palette: a panel
-at the foot of the display, as wide as what it says (220 to 420
-points), with the group's name, the chord that began it, each second
+at the foot of the display, with the group's name, the chord that began it, each second
 key on a cap with what it does, and "Esc cancels" under a rule. A
 group that is one of the window menu's says each key in the menu's
 words for the focused window as it is (`shortcuts::menu_name` with its
@@ -13563,16 +13562,40 @@ each shortcut is, in the words Preferences and the shortcuts sheet use
 the menu's words ("Unfloat"). TODO, "The chord panel in the menu's
 words".
 
-**An app's commands** can have keys of two parts too. The app never
-sees them: app_server takes both (`app_chords`, the profile's entries
-for the app that has the keyboard, told the keymap when that app
-changes; an empty list, as profiles come, costs a key one test) and
-chooses the command from the app's menus over its commands socket, as
-an agent would (`window_drop::invoke`, the kit's `invoke_in`, from the
-worker thread that already tells apps where a window was dropped);
-Chrome's is pressed as what Chrome takes for it (`CHROME_NATIVE`). The
-kit shows such keys beside the item (`keys::Known`: words, and no
-`Shortcut` to press).
+**Two-step menu shortcuts.** By default app_server takes both presses
+and chooses the command over the app's commands socket
+(`window_drop::invoke`, the kit's `invoke_in`). Chrome gets the keys
+it expects (`CHROME_NATIVE`). The menu shows both steps in either case.
+
+A terminal window may need the same keys for a remote computer.
+Apps in `app_keys::LOCAL_CHORDS` advertise `local-chords-v1` in the
+toplevel tag. Only for those windows does app_server leave both app
+and shared menu groups to the kit. Desktop and session groups stay
+with the server, including any app command under the same first key.
+When you hold the modifiers, app_server passes a matching second
+key to the window. Other desktop shortcuts such as Cmd+Tab still
+work. A new server still handles groups for old windows.
+An old server keeps both keys of a group it recognises. The kit starts
+a group only when it receives the first press. On older servers,
+release the modifiers before the second key of a new group so that
+a desktop shortcut such as Cmd+H cannot hide the app.
+
+The frame asks the menu bar for the group on the first press.
+Disabled commands stay in the panel, dimmed. A command must be
+enabled on both presses. The focused view gets neither press,
+including repeats and releases, even if the whole group is disabled.
+Escape and an unknown or disabled choice end the group without running a
+command. A click or a change of keyboard focus cancels it too.
+Use `menu::chord_context` when the destination can change without
+focus moving. Pass `None` while the remote computer owns the keys.
+
+The kit and Palette draw the same `chord_panel::Panel`. Up to 14
+choices fit in one column (220 to 420 points including the sides).
+Longer groups fill balanced columns down, then across. Each column
+cuts long titles with an ellipsis at the same limit. If the display
+is too narrow for the panel, the hint stays hidden. Without Olo the
+panel sits below the window's head row when it fits inside the
+window inset. The keys work even when the hint stays hidden.
 
 **In Preferences ▸ Keyboard ▸ Shortcuts**: a shortcut's keys read
 "⌃⌥↵,  ⌃⌥⌘Z Z" (a comma between its keys, a space between the two

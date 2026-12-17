@@ -249,6 +249,9 @@ impl WindowOptions {
         let restore = self.restore_key.as_ref().map(|k| format!("restore:{}", k.split_whitespace().collect::<String>()));
         let mut tags: Vec<&str> = [(self.floating, "floating"), (self.under_pointer, "under-pointer")].into_iter().filter_map(|(on, tag)| on.then_some(tag)).collect();
         tags.extend(restore.as_deref());
+        if crate::chord::local() {
+            tags.push(olo_protocol::app_keys::LOCAL_CHORDS_TAG);
+        }
         WindowSpec {
             title: self.title.clone(),
             size: (w, h),
@@ -789,7 +792,10 @@ impl View for Frame {
         if self.fit.as_ref().is_some_and(|fit| !fit.held && fit.need.is_some() && fit.room != frame_room(cx)) {
             cx.after(Duration::ZERO, FrameMessage::Displays);
         }
-        let shown = self.shown(cx);
+        let mut shown = self.shown(cx);
+        if crate::chord::local() && let Some(panel) = crate::chord::inline(cx) {
+            shown = shown.relative().child(panel);
+        }
         // Over all of it: a control lit to say "here" (`spotlight`).
         match self.lit {
             Some((bounds, since)) => shown.relative().child(crate::spotlight::ring(bounds, since)),
@@ -810,6 +816,9 @@ impl Frame {
             // (and a cut text's tip).
             .on_window_mouse_down(|e, cx| {
                 crate::cut::left(cx, true);
+                if crate::chord::local() {
+                    crate::chord::cancel(cx);
+                }
                 crate::menu::press_in(e.position, cx)
             })
             // Text cut short: its whole in a tip (`cut`), at once with ⌘.
@@ -835,7 +844,7 @@ impl Frame {
             })
             // A chord's menus said as it comes, before anything in the
             // window has it (`menu::chord_coming`).
-            .capture_key_down(|e, cx| crate::menu::chord_coming(cx, &e.keystroke))
+            .capture_key_down(crate::menu::chord_coming)
             // The menu bar's keys, when nothing in the window took them
             // (a text field's ⌘C is its own).
             .on_key_down(|e, cx| {

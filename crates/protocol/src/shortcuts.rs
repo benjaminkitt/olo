@@ -16,6 +16,11 @@ use std::{collections::BTreeMap, fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
+/// Both the desktop and kit windows wait this long before showing the choices.
+pub const CHORD_SHOW_AFTER: std::time::Duration = std::time::Duration::from_millis(350);
+/// After this interval the next key starts a new shortcut or goes to the view.
+pub const CHORD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// A key with modifiers. `key` is an evdev code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Chord {
@@ -268,10 +273,15 @@ impl Keys {
     /// itself, or `pressed` with the first's modifiers still held (⌃⌥⌘Z,
     /// then V before the fingers are off ⌃⌥⌘, is ⌃⌥⌘Z V).
     pub fn picked_by(&self, pressed: Chord) -> bool {
-        let Some(then) = self.then else { return false };
+        self.seconds().is_some_and(|(then, held)| pressed == then || pressed == held)
+    }
+
+    /// The two ways of pressing a group's second key, before the
+    /// window system translates the command key for the app.
+    pub fn seconds(&self) -> Option<(Chord, Chord)> {
+        let then = self.then?;
         let f = self.first;
-        let held = Chord { ctrl: then.ctrl || f.ctrl, alt: then.alt || f.alt, shift: then.shift || f.shift, cmd: then.cmd || f.cmd, key: then.key };
-        pressed == then || pressed == held
+        Some((then, Chord { ctrl: then.ctrl || f.ctrl, alt: then.alt || f.alt, shift: then.shift || f.shift, cmd: then.cmd || f.cmd, key: then.key }))
     }
 }
 
@@ -1234,9 +1244,7 @@ pub fn refuse_command_keys(keys: &Keys, profile: &KeyboardProfile) -> Option<Str
     // both as written and with the first's modifiers still held (the
     // keymap takes either: `Keys::picked_by`).
     let mut pressed = vec![(true, keys.first)];
-    if let Some(then) = keys.then {
-        let f = keys.first;
-        let held = Chord { ctrl: then.ctrl || f.ctrl, alt: then.alt || f.alt, shift: then.shift || f.shift, cmd: then.cmd || f.cmd, key: then.key };
+    if let Some((then, held)) = keys.seconds() {
         pressed.push((false, then));
         pressed.push((false, held));
     }
@@ -1269,7 +1277,7 @@ pub fn refuse_command_keys(keys: &Keys, profile: &KeyboardProfile) -> Option<Str
 /// a command alone: F1 to F24, Print, and the spare launch keys
 /// (Prog1 to Prog4). Not media, brightness or other keys with jobs of
 /// their own.
-fn assignable_alone(key: u32) -> bool {
+pub fn assignable_alone(key: u32) -> bool {
     const PRINT: u32 = 99;
     matches!(key, 59..=68 | 87 | 88 | 183..=194 | PRINT | 148 | 149 | 202 | 203)
 }

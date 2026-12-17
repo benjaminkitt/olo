@@ -35,6 +35,8 @@ pub mod go_to;
 pub mod history;
 pub mod icons;
 mod kept;
+mod chord;
+pub mod chord_panel;
 pub mod keys;
 pub mod links;
 #[cfg(feature = "lint")]

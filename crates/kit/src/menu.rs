@@ -613,8 +613,8 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
         for item in items {
             match item {
                 MenuItem::Action(a) => match olo_kit_base::keys::known(crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)), raw) {
-                    // (Keys of two parts are shown, and pressed nowhere in
-                    // the app: app_server takes both and chooses the item.)
+                    // Both steps appear in the label. Only single keys
+                    // belong in the bar's ordinary shortcut lookup.
                     Some(known) if known.own || a.keyed_as.is_some() || a.shortcut.is_some() => {
                         a.shortcut = known.keys.as_ref().and_then(|(s, _)| *s);
                         a.keys = known.keys.map(|(_, label)| label.into());
@@ -2246,18 +2246,41 @@ pub(crate) fn bar_shortcut(cx: &mut WindowCx, k: &olo_interface::Keystroke) -> O
 /// chord up itself ([`shortcut_command`]: a terminal, whose program has
 /// the chords the bar hasn't) finds them as things are, and its window's
 /// menus are never said from inside it.
-pub(crate) fn chord_coming(cx: &mut WindowCx, k: &olo_interface::Keystroke) {
+pub(crate) fn chord_coming(event: &KeyDownEvent, cx: &mut WindowCx) {
+    let k = &event.keystroke;
     let m = &k.modifiers;
-    if !(m.control || m.alt || m.platform) {
+    let local = crate::chord::local();
+    let waiting = local && crate::chord::waiting(cx);
+    if !(m.control || m.alt || m.platform || waiting || (local && olo_protocol::shortcuts::assignable_alone(cx.physical_keycode().unwrap_or_else(|| crate::keys::evdev(&k.key))))) {
         return;
     }
     menus_now(cx);
+    // A refresh can change the destination. Never type the second
+    // key into the new one.
+    if waiting && !crate::chord::waiting(cx) {
+        cx.capture_press(event);
+        return;
+    }
+    if local && crate::chord::press(event, cx) {
+        return;
+    }
     cx.window_state::<Bar>().said_for = Some(k.clone());
     // (For this chord alone: forgotten once it has gone where it goes.)
     let window = cx.window_id();
     cx.looper().defer(move |looper| {
         olo_interface::with_window_on(looper, window, |cx| cx.window_state::<Bar>().said_for = None);
     });
+}
+
+/// Scope two-step shortcuts to the current destination. Pass None while
+/// sending keys to another computer. The standalone hint starts at `top`.
+pub fn chord_context(cx: &mut WindowCx, destination: Option<u64>, top: f32) {
+    crate::chord::context(cx, destination, top);
+}
+
+pub(crate) fn chord_bar<'a>(cx: &'a mut WindowCx) -> Option<(&'a [Menu], bool, &'a OnChoose)> {
+    let bar = cx.window_state::<Bar>();
+    (bar.open.is_none() && !bar.menus.is_empty()).then_some((&bar.menus, bar.raw, &bar.on_command))
 }
 
 /// Some window of this app has Quit in its menu bar: the app can be quit

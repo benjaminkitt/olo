@@ -141,7 +141,7 @@ const ALT: [u32; 2] = [LEFTALT, RIGHTALT];
 /// How long a group begun waits for its second chord before it's let go
 /// of (app_server's timer takes it down then, `chord`; here, for a key
 /// that comes later all the same).
-pub const CHORD_WAIT: Duration = Duration::from_secs(5);
+pub use olo_protocol::shortcuts::CHORD_WAIT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -283,6 +283,10 @@ pub struct Keymap {
     /// The focused app's commands with keys of two parts in the profile
     /// (every app's and its own), by their entries' ids.
     app_chords: Vec<(Keys, &'static str)>,
+    /// A window that collects its own groups needs the next key even
+    /// if a modifier is still down (Cmd+D then H would hide the app).
+    local_prefixes: HashMap<Chord, Vec<Keys>>,
+    forwarded: Option<(Chord, Instant)>,
     /// A group begun and waiting for its second chord: its first, and
     /// when that went down.
     pending: Option<(Chord, Instant)>,
@@ -392,7 +396,8 @@ impl Keymap {
         }
         let (bindings, grabs, recording, chrome) = (std::mem::take(&mut self.bindings), std::mem::take(&mut self.grabs), self.recording, std::mem::take(&mut self.chrome));
         let app_chords = std::mem::take(&mut self.app_chords);
-        *self = Keymap { bindings, grabs, recording, chrome, app_chords, ..Keymap::default() };
+        let local_prefixes = std::mem::take(&mut self.local_prefixes);
+        *self = Keymap { bindings, grabs, recording, chrome, app_chords, local_prefixes, ..Keymap::default() };
         out
     }
 
@@ -425,7 +430,33 @@ impl Keymap {
 
     /// The focused app's commands that have keys of two parts.
     pub fn set_app_chords(&mut self, chords: Vec<(Keys, &'static str)>) {
+        self.forwarded = None;
+        self.local_prefixes.clear();
         self.app_chords = chords;
+    }
+
+    pub fn window_chords(&mut self, apps: &[(Keys, Option<&str>, &'static str)], app_id: &str, local: bool) {
+        self.set_app_chords(Vec::new());
+        for &(keys, app, id) in apps {
+            if app.is_some_and(|a| a != app_id) {
+                continue;
+            }
+            // A desktop group takes the first key before it reaches
+            // the window. Its panel and dispatch must include app choices.
+            if !local || self.bindings.iter().any(|(k, _)| k.first == keys.first && k.then.is_some()) {
+                self.app_chords.push((keys, id));
+            } else {
+                self.local_prefixes.entry(keys.first).or_default().push(keys);
+            }
+        }
+    }
+
+    pub fn app_choices(&self, first: Chord) -> impl Iterator<Item = (Chord, &'static str)> + '_ {
+        self.app_chords.iter().filter_map(move |(k, id)| (k.first == first).then_some((k.then?, *id)))
+    }
+
+    pub fn cancel_forwarded(&mut self) {
+        self.forwarded = None;
     }
 
     /// The first chord of the group that's waiting for its second.
@@ -436,6 +467,7 @@ impl Keymap {
     /// The group that's waiting is let go of (it waited too long, the
     /// pointer was pressed): true if one was.
     pub fn chord_let_go(&mut self) -> bool {
+        self.cancel_forwarded();
         self.pending.take().is_some()
     }
 
@@ -729,7 +761,14 @@ impl Keymap {
         // keys like any other.)
         // Right Alt can select a character on the current layout (AltGr).
         let commands = opts.commands && !self.is_held(&[RIGHTALT]);
-        let live = |(_, s): &&(Keys, Shortcut)| commands || !matches!(s, Shortcut::Command(_));
+        // Keep desktop safety keys even while the app waits. The kit
+        // decides whether the command is available in this window.
+        let second = !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key)
+            && self.forwarded.take().is_some_and(|(first, since)| {
+                now.duration_since(since) < CHORD_WAIT && self.local_prefixes.get(&first).is_some_and(|choices| choices.iter().any(|keys| keys.picked_by(chord)))
+            })
+            && !olo_protocol::shortcuts::desktop_keeps(chord, &self.bindings);
+        let live = |(_, s): &&(Keys, Shortcut)| !second && (commands || !matches!(s, Shortcut::Command(_)));
         // A group begun, waiting for its second chord: this key picks
         // from it (pressed alone, or with the first's modifiers still
         // held), or lets go of it (Escape, a key that's none of the
@@ -794,7 +833,7 @@ impl Keymap {
         }
         // The first chord of a group (one of app_server's, or of the
         // focused app's commands): it waits for its second.
-        if self.bindings.iter().filter(|b| live(b)).any(|(k, _)| k.then.is_some() && k.first == chord) || self.app_chords.iter().any(|(k, _)| k.first == chord) {
+        if self.bindings.iter().filter(|b| live(b)).any(|(k, _)| k.then.is_some() && k.first == chord) || (!second && self.app_chords.iter().any(|(k, _)| k.first == chord)) {
             self.pending = Some((chord, now));
             out.push(Out::Action(Action::ChordBegun(chord)));
             self.held.insert(key, h);
@@ -802,7 +841,7 @@ impl Keymap {
         }
         let mut shortcut = self.bindings.iter().filter(|b| live(b)).find(|(c, _)| *c == chord).map(|&(_, s)| s);
         let mut back = false;
-        if shortcut.is_none() && chord.shift {
+        if !second && shortcut.is_none() && chord.shift {
             // A switcher's keys with Shift: the one before.
             let plain = Chord { shift: false, ..chord };
             if let Some(&(_, s)) = self.bindings.iter().find(|(c, s)| *c == plain && switcher(*s)) {
@@ -825,7 +864,7 @@ impl Keymap {
         }
         // Another program's global shortcut (`GrabKeys`): its press and
         // release go to that program, not to the focused window.
-        if shortcut.is_none() && self.grabs.contains(&chord) {
+        if !second && shortcut.is_none() && self.grabs.contains(&chord) {
             out.push(Out::Grabbed(chord, true));
             h.grab = Some(chord);
             self.held.insert(key, h);
@@ -859,6 +898,9 @@ impl Keymap {
             }
             self.held.insert(key, h);
             return;
+        }
+        if !second && self.local_prefixes.contains_key(&chord) {
+            self.forwarded = Some((chord, now));
         }
         if self.cmd_keys > 0 {
             let (shift, ctrl) = (self.shift(), self.ctrl());
@@ -1750,6 +1792,95 @@ mod tests {
         assert!(outs.contains(&Key(LEFTCTRL, true)) && outs.contains(&Key(T, true)) && !outs.iter().any(|o| matches!(o, Out::Action(Action::AppCommand(_)))), "{outs:?}");
         let outs = r.up(T);
         assert!(outs.contains(&Key(T, false)), "{outs:?}");
+    }
+
+    #[test]
+    fn only_a_window_that_takes_its_own_groups_gets_both_keys() {
+        let apps = [("Cmd+K A".parse().unwrap(), Some("example"), "mine"), ("Cmd+K B".parse().unwrap(), None, "shared")];
+        let mut r = Rig::new();
+        for local in [false, true] {
+            r.k.window_chords(&apps, "example", local);
+            for (key, command) in [(30, "mine"), (48, "shared")] {
+                r.down(LEFTMETA);
+                let first = r.down(37);
+                r.up(37);
+                r.up(LEFTMETA);
+                let second = r.down(key);
+                r.up(key);
+                if local {
+                    assert!(first.contains(&Key(37, true)));
+                    assert_eq!(second, [Key(key, true)]);
+                } else {
+                    assert_eq!(first, [Out::Action(Action::ChordBegun("Cmd+K".parse().unwrap()))]);
+                    assert_eq!(second, [Out::Action(Action::ChordEnded), Out::Action(Action::AppCommand(command))]);
+                }
+            }
+            for key in [LEFTCTRL, LEFTALT, LEFTMETA] {
+                r.down(key);
+            }
+            assert_eq!(r.down(44), [Out::Action(Action::ChordBegun("Ctrl+Alt+Cmd+Z".parse().unwrap()))]);
+            for key in [44, LEFTMETA, LEFTALT, LEFTCTRL] {
+                r.up(key);
+            }
+            assert_eq!(r.down(47), [Out::Action(Action::ChordEnded), Out::Action(Action::Shortcut(Shortcut::ZoomVertical))]);
+            r.up(47);
+        }
+    }
+
+    #[test]
+    fn a_desktop_group_still_runs_an_app_choice_in_a_window_with_local_groups() {
+        let mut r = Rig::new();
+        r.k.window_chords(&[("Ctrl+Alt+Cmd+Z A".parse().unwrap(), Some("example"), "app.choice")], "example", true);
+        for key in [LEFTCTRL, LEFTALT, LEFTMETA, 44] {
+            r.down(key);
+        }
+        for key in [44, LEFTMETA, LEFTALT, LEFTCTRL] {
+            r.up(key);
+        }
+        assert_eq!(r.down(30), [Out::Action(Action::ChordEnded), Out::Action(Action::AppCommand("app.choice"))]);
+    }
+
+    #[test]
+    fn holding_the_first_modifiers_cannot_hide_the_window_or_toggle_deskbar() {
+        const D: u32 = 32;
+        const H: u32 = 35;
+        const M: u32 = 50;
+        const V: u32 = 47;
+        let mut r = Rig::new();
+        r.focus = Focus::Terminal;
+        r.k.window_chords(&[("Cmd+D H".parse().unwrap(), Some("example"), "host"), ("Cmd+D M".parse().unwrap(), None, "menu")], "example", true);
+        r.down(LEFTMETA);
+        for letter in [H, M] {
+            assert!(r.down(D).contains(&Key(D, true)));
+            r.up(D);
+            assert!(r.down(letter).contains(&Key(letter, true)));
+            r.up(letter);
+        }
+        for end in 0..3 {
+            r.down(D);
+            r.up(D);
+            match end {
+                0 => r.k.cancel_forwarded(), // Focus moved to another window of the same app.
+                1 => assert!(!r.k.chord_let_go()), // Click, no desktop panel to dismiss.
+                _ => r.t += CHORD_WAIT,
+            }
+            assert_eq!(r.down(H), [Out::Action(Action::Shortcut(Shortcut::HideApp))]);
+            r.up(H);
+        }
+
+        r.down(D);
+        r.up(D);
+        assert_eq!(r.down(TAB), [Out::Action(Action::NextApp { back: false, all: true })]);
+
+        let mut r = Rig::with(&KeyboardProfile::builtin(Platform::Beos));
+        r.k.window_chords(&[("Alt+Cmd+V D".parse().unwrap(), None, "dark")], "example", true);
+        r.down(LEFTALT);
+        r.down(LEFTMETA);
+        r.down(V);
+        r.up(V);
+        assert_eq!(r.down(D), [Key(D, true)]);
+        r.up(D);
+        assert_eq!(r.down(D), [Out::Action(Action::Shortcut(Shortcut::ToggleDeskbar))]);
     }
 
     /// What a key costs the keymap (`cargo test --release -p app_server

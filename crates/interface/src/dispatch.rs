@@ -353,7 +353,9 @@ impl WindowCx<'_> {
             PlatformInput::KeyDown(event) => self.key_down(event),
             PlatformInput::KeyUp(event) => {
                 self.core.modifiers = event.keystroke.modifiers;
-                self.to_focus_path(|i| i.key_up.iter().cloned().collect(), &event);
+                if !self.captured(&event.keystroke, true) {
+                    self.to_focus_path(|i| i.key_up.iter().cloned().collect(), &event);
+                }
             }
             PlatformInput::ModifiersChanged(event) => {
                 self.core.modifiers = event.modifiers;
@@ -526,6 +528,9 @@ impl WindowCx<'_> {
     /// What an input method did goes to what takes typing where the
     /// keyboard is.
     pub(crate) fn dispatch_ime(&mut self, ime: ImeInput) {
+        if matches!(&ime, ImeInput::SetMarkedText(text) if !text.is_empty()) {
+            self.cancel_pending_key();
+        }
         let event = match ime {
             ImeInput::InsertText(text) => crate::TextInputEvent::Insert(text),
             ImeInput::SetMarkedText(text) => crate::TextInputEvent::Mark(text),
@@ -788,8 +793,21 @@ impl WindowCx<'_> {
         }
     }
 
+    fn captured(&mut self, key: &crate::Keystroke, remove: bool) -> bool {
+        let code = self.physical_keycode();
+        let Some(i) = self.core.captured_keys.iter().position(|(k, name)| *k == code && (code.is_some() || *name == key.key)) else { return false };
+        if remove {
+            self.core.captured_keys.swap_remove(i);
+        }
+        true
+    }
+
     fn key_down(&mut self, event: KeyDownEvent) {
         self.core.modifiers = event.keystroke.modifiers;
+        // A fresh press supersedes a release lost while another window had focus.
+        if self.captured(&event.keystroke, !event.is_held) && event.is_held {
+            return;
+        }
         let path = self.core.focus.map(|f| self.core.path_to(f)).unwrap_or_else(|| self.core.unfocused_path());
         // Down to what has the keyboard, for those that take keys first.
         for id in &path {
@@ -973,6 +991,7 @@ impl WindowCx<'_> {
         if from == to {
             return;
         }
+        self.cancel_pending_key();
         self.core.ime_surrounding = None;
         self.core.focus = to;
         for (id, focused) in [(from, false), (to, true)] {
