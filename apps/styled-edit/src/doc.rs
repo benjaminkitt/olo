@@ -1245,9 +1245,20 @@ fn formatting(file: &File) -> io::Result<Formatting> {
     })
 }
 
-pub fn styles_unreadable(path: &Path) -> bool {
+pub fn styles_unreadable(path: &Path) -> io::Result<bool> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).is_ok_and(|file| file.metadata().is_ok_and(|m| m.is_file()) && formatting(&file).is_err())
+    let file = match File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
+    };
+    if !file.metadata()?.is_file() {
+        return Ok(false);
+    }
+    match formatting(&file) {
+        Ok(_) => Ok(false),
+        Err(e) if e.raw_os_error().is_some() => Err(e),
+        Err(_) => Ok(true),
+    }
 }
 
 /// Read a file (on a worker thread).
@@ -1682,7 +1693,7 @@ mod tests {
                 first[offset] ^= 1;
                 attributes::set_raw(&file, ATTR_STYLES, &first).unwrap();
                 let damaged = load(&path).unwrap();
-                assert!(styles_unreadable(&path));
+                assert!(styles_unreadable(&path).unwrap());
                 assert_eq!(damaged.text, text);
                 assert!(damaged.styles_unreadable && damaged.runs.is_none());
                 assert_eq!(damaged.align, Align::Left);
@@ -1765,6 +1776,21 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Vec<Run>>(&json).unwrap(), runs);
         testing::damage_styles(&path);
         assert!(load(&path).unwrap().styles_unreadable);
+    }
+
+    #[test]
+    fn a_write_only_document_cannot_be_cleared_for_saving_on_restore() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = styled_folder();
+        let path = dir.path().join("note.txt");
+        assert!(!styles_unreadable(&path).unwrap());
+        let file = File::create_new(&path).unwrap();
+        attributes::set_raw(&file, ATTR_STYLES, b"OSZ").unwrap();
+        assert!(styles_unreadable(&path).unwrap());
+        file.set_permissions(std::fs::Permissions::from_mode(0o200)).unwrap();
+        if file.metadata().unwrap().uid() != 0 {
+            assert_eq!(styles_unreadable(&path).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
     }
 
     #[test]

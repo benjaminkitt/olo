@@ -146,7 +146,11 @@ pub(super) fn raw(file: &File, name: &str) -> io::Result<Option<Vec<u8>>> {
     }
     let mut bytes = vec![0; size as usize];
     // SAFETY: bytes has room for the requested size.
-    if unsafe { libc::fgetxattr(file.as_raw_fd(), key.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) } != size {
+    let read = unsafe { libc::fgetxattr(file.as_raw_fd(), key.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) };
+    if read < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if read != size {
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(Some(bytes))
