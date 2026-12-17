@@ -30308,20 +30308,26 @@ Linux detecta los chips de sonido ({}), pero desconoce cómo están conectados e
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Hace falta un núcleo más reciente y linux-firmware con los ajustes de los altavoces de este equipo. Olo Doctor ofrecerá la actualización cuando esté disponible.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Hay un núcleo y un firmware más recientes que podrían resolverlo ({}). Actualice todo el sistema en Actualizaciones del sistema y reinicie para usar el nuevo núcleo.
+A kernel update may restore sound.
+Una actualización del núcleo podría restablecer el sonido.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Hay un firmware más reciente que podría resolverlo ({}). Actualice todo el sistema en Actualizaciones del sistema.
+A firmware update may restore sound.
+Una actualización del firmware podría restablecer el sonido.
+
+Kernel and firmware updates may restore sound.
+Las actualizaciones del núcleo y del firmware podrían restablecer el sonido.
+
+Update the whole system in OS Updates to install {}.
+Actualice todo el sistema en Actualizaciones del sistema para instalar {}.
 
 Open OS Updates
 Abrir Actualizaciones del sistema
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Un núcleo y un firmware más recientes podrían resolverlo. La reparación instala {}. Reinicie después para usar el nuevo núcleo.
+Olo Doctor will install {}.
+Olo Doctor instalará {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Un firmware más reciente podría resolverlo. La reparación instala {}.
+Restart the computer to use the new kernel.
+Reinicie el equipo para usar el nuevo núcleo.
 
 Install Driver Updates
 Instalar actualizaciones de controladores

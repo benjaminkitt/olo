@@ -30025,20 +30025,26 @@ Linuxはオーディオチップ（{}）を検出しましたが、このコン�
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 この機種のスピーカー調整データを含むlinux-firmwareと、まだ提供されていない新しいカーネルが必要です。入手可能になるとOlo Doctorから更新できます。
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-新しいカーネルとファームウェア（{}）で使えるようになる可能性があります。「OSアップデート」でシステム全体を更新し、再起動して新しいカーネルを使ってください。
+A kernel update may restore sound.
+カーネルの更新で音が出るようになる可能性があります。
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-新しいファームウェア（{}）で使えるようになる可能性があります。「OSアップデート」でシステム全体を更新してください。
+A firmware update may restore sound.
+ファームウェアの更新で音が出るようになる可能性があります。
+
+Kernel and firmware updates may restore sound.
+カーネルとファームウェアの更新で音が出るようになる可能性があります。
+
+Update the whole system in OS Updates to install {}.
+{}をインストールするには、「OSアップデート」でシステム全体を更新してください。
 
 Open OS Updates
 OSアップデートを開く
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-新しいカーネルとファームウェアで使えるようになる可能性があります。修正すると{}をインストールします。その後、再起動して新しいカーネルを使ってください。
+Olo Doctor will install {}.
+Olo Doctor が {}をインストールします。
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-新しいファームウェアで使えるようになる可能性があります。修正すると{}をインストールします。
+Restart the computer to use the new kernel.
+新しいカーネルを使うにはコンピューターを再起動してください。
 
 Install Driver Updates
 ドライバーの更新をインストール

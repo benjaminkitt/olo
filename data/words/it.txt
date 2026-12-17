@@ -30308,20 +30308,26 @@ Linux rileva i chip audio ({}), ma non sa come sono collegati su questo computer
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Servono un kernel più recente e linux-firmware con le impostazioni degli altoparlanti di questo computer. Olo Doctor proporrà l’aggiornamento appena disponibile.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Sono disponibili nuove versioni del kernel e del firmware ({}) che potrebbero risolvere il problema. Aggiorna tutto il sistema in Aggiornamenti di sistema, poi riavvia per usare il nuovo kernel.
+A kernel update may restore sound.
+Un aggiornamento del kernel potrebbe ripristinare l’audio.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Sono disponibili versioni più recenti del firmware ({}) che potrebbero risolvere il problema. Aggiorna tutto il sistema in Aggiornamenti di sistema.
+A firmware update may restore sound.
+Un aggiornamento del firmware potrebbe ripristinare l’audio.
+
+Kernel and firmware updates may restore sound.
+Gli aggiornamenti del kernel e del firmware potrebbero ripristinare l’audio.
+
+Update the whole system in OS Updates to install {}.
+Per installare {}, aggiorna tutto il sistema in Aggiornamenti di sistema.
 
 Open OS Updates
 Apri Aggiornamenti di sistema
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Un kernel e un firmware più recenti potrebbero risolvere il problema. La correzione installa le versioni aggiornate ({}). Poi riavvia per usare il nuovo kernel.
+Olo Doctor will install {}.
+Olo Doctor installerà {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Un firmware più recente potrebbe risolvere il problema. La correzione installa le versioni aggiornate ({}).
+Restart the computer to use the new kernel.
+Riavvia il computer per usare il nuovo kernel.
 
 Install Driver Updates
 Installa aggiornamenti dei driver

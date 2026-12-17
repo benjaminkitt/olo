@@ -30303,20 +30303,26 @@ Linux erkennt die Audiochips ({}), kennt aber die Verkabelung dieses Computers n
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Dafür braucht dieser Computer einen neueren Kernel und linux-firmware mit der Abstimmung für seine Lautsprecher. Olo Doctor bietet die Aktualisierung an, sobald sie verfügbar ist.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Ein neuerer Kernel und neuere Firmware könnten helfen ({}). Aktualisieren Sie das ganze System über Betriebssystem-Updates und starten Sie den Computer danach mit dem neuen Kernel neu.
+A kernel update may restore sound.
+Ein Kernel-Update könnte den Ton wiederherstellen.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Neuere Firmware könnte helfen ({}). Aktualisieren Sie das ganze System über Betriebssystem-Updates.
+A firmware update may restore sound.
+Ein Firmware-Update könnte den Ton wiederherstellen.
+
+Kernel and firmware updates may restore sound.
+Updates für Kernel und Firmware könnten den Ton wiederherstellen.
+
+Update the whole system in OS Updates to install {}.
+Aktualisieren Sie das gesamte System über Betriebssystem-Updates, um {} zu installieren.
 
 Open OS Updates
 Betriebssystem-Updates öffnen
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Ein neuerer Kernel und neuere Firmware könnten helfen. Die Korrektur installiert {}. Starten Sie den Computer danach neu, um den neuen Kernel zu verwenden.
+Olo Doctor will install {}.
+Olo Doctor installiert {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Neuere Firmware könnte helfen. Die Korrektur installiert {}.
+Restart the computer to use the new kernel.
+Starten Sie den Computer neu, um den neuen Kernel zu verwenden.
 
 Install Driver Updates
 Treiberupdates installieren

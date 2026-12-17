@@ -32,6 +32,20 @@ fn finding(id: &str, severity: Severity, title: &str, detail: &str, fix: Option<
 }
 
 pub fn report() -> Report {
+    if let Some(offer) = std::env::var("OLO_DOCTOR_DEMO").unwrap_or_default().strip_prefix("sound-") {
+        let mut r = Report::default();
+        let arch = offer.starts_with("arch-");
+        let (kernel, firmware) = if arch { ("linux-zen", "linux-firmware-cirrus") } else { ("kernel", "cirrus-audio-firmware") };
+        let updates = match offer.trim_start_matches("arch-") {
+            "kernel" => vec![kernel.into()],
+            "firmware" => vec![firmware.into()],
+            _ => vec![kernel.into(), firmware.into()],
+        };
+        if !FIXED.lock().unwrap_or_else(PoisonError::into_inner).contains("sound:builtin") {
+            crate::checks::sound_finding(&mut r, vec!["Cirrus Logic CS42L43"], updates, arch.then_some(kernel), arch);
+        }
+        return r;
+    }
     if std::env::var("OLO_DOCTOR_DEMO").as_deref() == Ok("nvidia") {
         let mut r = Report::default();
         crate::checks::nvidia_demo(&mut r);

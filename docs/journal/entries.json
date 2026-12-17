@@ -1419,4 +1419,6 @@
 ,{"time": "2026-12-17T02:32:29", "title": "Doctor now shows when the NVIDIA package is installed but no driver is active", "caption": "", "image": "2026-12-17/023229-doctor-now-shows-when-the-nvidia-package-is-inst.png"}
 ,{"time": "2026-12-17T02:58:27", "title": "Keyboard shows both steps of a shortcut", "caption": "In Keyboard ▸ Shortcuts, select a command and press Return to change its keys. Here, Control+Shift+I followed by A moves the window to the left half of the screen.", "image": "2026-12-17/025827-keyboard-shows-both-steps-of-a-shortcut.png"}
 ,{"time": "2026-12-17T02:58:27", "title": "Touchpad gestures have their own tab", "caption": "The Gestures tab in Touchpad & Mouse groups scrolling, dragging and swiping. You can choose what happens when you swipe with three fingers and see which gestures switch workspaces.", "image": "2026-12-17/025827-touchpad-gestures-have-their-own-tab.png"}
+,{"time": "2026-12-17T03:33:47", "title": "Doctor used to promise firmware too", "caption": "", "image": "2026-12-17/033347-doctor-used-to-promise-firmware-too.png"}
+,{"time": "2026-12-17T03:33:47", "title": "Doctor identifies the kernel update", "caption": "", "image": "2026-12-17/033347-doctor-identifies-the-kernel-update.png"}
 ]

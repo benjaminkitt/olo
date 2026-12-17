@@ -30308,20 +30308,26 @@ O Linux detecta os chips de áudio ({}), mas não sabe como estão conectados ne
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Este computador precisa de um kernel mais recente e do linux-firmware com os ajustes dos alto-falantes. O Olo Doctor oferecerá a atualização assim que estiver disponível.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Há um kernel e um firmware mais recentes que podem resolver o problema ({}). Atualize o sistema inteiro em Atualizações do sistema e reinicie para usar o novo kernel.
+A kernel update may restore sound.
+Uma atualização do kernel pode restaurar o som.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Há um firmware mais recente que pode resolver o problema ({}). Atualize o sistema inteiro em Atualizações do sistema.
+A firmware update may restore sound.
+Uma atualização do firmware pode restaurar o som.
+
+Kernel and firmware updates may restore sound.
+As atualizações do kernel e do firmware podem restaurar o som.
+
+Update the whole system in OS Updates to install {}.
+Para instalar {}, atualize todo o sistema em Atualizações do sistema.
 
 Open OS Updates
 Abrir Atualizações do sistema
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Um kernel e um firmware mais recentes podem resolver o problema. O reparo instala {}. Depois, reinicie para usar o novo kernel.
+Olo Doctor will install {}.
+Olo Doctor instalará {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Um firmware mais recente pode resolver o problema. O reparo instala {}.
+Restart the computer to use the new kernel.
+Reinicie o computador para usar o novo kernel.
 
 Install Driver Updates
 Instalar atualizações de drivers

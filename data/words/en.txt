@@ -10011,11 +10011,13 @@ Linux finds its sound chips ({}; {}) but doesn't know how this computer wires th
 {n} amplifiers
 Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
+A kernel update may restore sound.
+A firmware update may restore sound.
+Kernel and firmware updates may restore sound.
+Update the whole system in OS Updates to install {}.
 Open OS Updates
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-A newer firmware is waiting, which may know it: the fix installs {}.
+Olo Doctor will install {}.
+Restart the computer to use the new kernel.
 Install Driver Updates
 Sound plays through Bluetooth, USB and HDMI meanwhile.
 The built-in speakers and microphones have no driver

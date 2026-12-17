@@ -21531,12 +21531,16 @@ What it looks for:
   to do by hand. Fine once it's there ("Intel graphics decodes every
   video"). Olo's player decodes all four codecs there then
   (`olo_vaapi::decode`).
-- **Built-in sound with no driver** (critical: no sound at all, nor
-  calls; Intel's SOF bound, no sound card made of it: a new laptop's SoundWire codecs, named from
-  `/sys/bus/soundwire/devices`): a newer kernel and firmware installed
-  when PackageKit has updates for them (`DRIVER_PACKAGES`: the kernel,
-  linux-firmware, alsa-sof, Cirrus and Intel audio firmware, GPU and
-  Wi-Fi firmware), else said plainly that there isn't one yet.
+- **Built-in sound with no driver** (critical). Intel's SOF driver
+  recognises the sound chips but creates no sound card. Doctor names
+  the codecs from `/sys/bus/soundwire/devices` and checks which kernel
+  and firmware packages have updates. It describes the full offer even
+  when the card lists only the first three packages. On Arch it opens
+  OS Updates for a full system update. Elsewhere the fix installs the
+  packages it found. Doctor recommends restarting only if the kernel
+  will change. Try the three cases with `OLO_DOCTOR_DEMO=sound-kernel`,
+  `sound-firmware` or `sound-both`. Insert `arch-` after `sound-` to
+  see the OS Updates action.
 - **Temporary files in memory** (`temp_files`, Ben 2026-11-05): /tmp a
   tmpfs (`olo_system::env::in_memory`, statfs) and the session's
   `TMPDIR` (systemd's user manager's, `env::manager_environment`, else

@@ -30025,20 +30025,26 @@ Linux 偵測到音效晶片（{}），但不知道這台電腦的接線方式，
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 需要更新的核心，以及含有這台電腦喇叭調校資料的 linux-firmware。更新推出後，Olo Doctor 會提供更新選項。
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-已有新核心和韌體（{}），可能解決這個問題。請在「系統更新」中更新整個系統，然後重新啟動以使用新核心。
+A kernel update may restore sound.
+更新核心可能會恢復聲音。
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-已有新韌體（{}），可能解決這個問題。請在「系統更新」中更新整個系統。
+A firmware update may restore sound.
+更新韌體可能會恢復聲音。
+
+Kernel and firmware updates may restore sound.
+更新核心和韌體可能會恢復聲音。
+
+Update the whole system in OS Updates to install {}.
+若要安裝 {}，請在「系統更新」中更新整個系統。
 
 Open OS Updates
 開啟系統更新
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-新核心和韌體可能解決這個問題。修復會安裝 {}。安裝後請重新啟動以使用新核心。
+Olo Doctor will install {}.
+Olo Doctor 會安裝 {}。
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-新韌體可能解決這個問題。修復會安裝 {}。
+Restart the computer to use the new kernel.
+請重新啟動電腦以使用新核心。
 
 Install Driver Updates
 安裝驅動程式更新

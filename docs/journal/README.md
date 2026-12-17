@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Doctor identifies the kernel update
+
+*03:33*
+
+![Doctor identifies the kernel update](2026-12-17/033347-doctor-identifies-the-kernel-update.png)
+
+### Doctor used to promise firmware too
+
+*03:33*
+
+![Doctor used to promise firmware too](2026-12-17/033347-doctor-used-to-promise-firmware-too.png)
+
 ### Touchpad gestures have their own tab
 
 *02:58* — The Gestures tab in Touchpad & Mouse groups scrolling, dragging and swiping. You can choose what happens when you swipe with three fingers and see which gestures switch workspaces.

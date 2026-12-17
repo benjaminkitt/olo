@@ -6115,7 +6115,7 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     if has_card {
         return;
     }
-    let mut parts: Vec<&str> = std::fs::read_dir(roots.fs.join("sys/bus/soundwire/devices"))
+    let parts = std::fs::read_dir(roots.fs.join("sys/bus/soundwire/devices"))
         .into_iter()
         .flatten()
         .flatten()
@@ -6125,6 +6125,17 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             (f.len() >= 5).then(|| soundwire_part(f[3], f[4])).flatten()
         })
         .collect();
+    // On Arch the running kernel has its own package name, and firmware
+    // updates can be split by maker.
+    let kernel_package = crate::distro::kernel_package(&roots.fs);
+    let drivers: Vec<String> = DRIVER_PACKAGES.iter().filter_map(|n| crate::distro::package(&roots.fs, n)).collect();
+    let is_driver = |n: &str| drivers.iter().any(|d| d == n) || (kernel_package.is_some() && n.starts_with("linux-firmware"));
+    let waiting: Vec<String> = (roots.updates)().unwrap_or_default().into_iter().filter(|n| is_driver(n)).collect();
+    let arch = !waiting.is_empty() && crate::distro::of(&roots.fs) == crate::distro::System::Arch;
+    sound_finding(r, parts, waiting, kernel_package.as_deref(), arch);
+}
+
+pub(crate) fn sound_finding(r: &mut Report, mut parts: Vec<&str>, waiting: Vec<String>, kernel_package: Option<&str>, arch: bool) {
     let amps = parts.iter().filter(|p| p.contains("CS35") || p.contains("RT13")).count();
     parts.sort();
     parts.dedup();
@@ -6139,43 +6150,40 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     } else {
         Phrase(en!("Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack."), vec![names])
     };
-    // A newer kernel and firmware waiting: they may know it.
-    // (By the names they have here: on Arch, the running kernel's own
-    // package and the firmware's, which Arch splits by maker.)
-    let kernel_package = crate::distro::kernel_package(&roots.fs);
-    let drivers: Vec<String> = DRIVER_PACKAGES.iter().filter_map(|n| crate::distro::package(&roots.fs, n)).collect();
-    let is_driver = |n: &str| drivers.iter().any(|d| d == n) || (kernel_package.is_some() && n.starts_with("linux-firmware"));
-    let waiting: Vec<String> = (roots.updates)().unwrap_or_default().into_iter().filter(|n| is_driver(n)).collect();
-    let kernel = waiting.iter().any(|n| n.starts_with("kernel") || Some(n) == kernel_package.as_ref());
-    let packages = List(Join::Names, waiting.iter().take(3).cloned().map(Data).collect());
-    let packages = if waiting.len() > 3 {
-        List(Join::Sentences, vec![packages, Count(en!("and {n} more"), (waiting.len() - 3) as u64)])
-    } else {
-        packages
-    };
-    let (then, fix) = if waiting.is_empty() {
-        (Phrase(en!("It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes."), vec![]), None)
-    } else if crate::distro::of(&roots.fs) == crate::distro::System::Arch {
-        // Arch updates these packages with the rest of the system.
-        let how = if kernel {
-            en!("A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.")
-        } else {
-            en!("A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.")
-        };
-        (
-            Phrase(how, vec![packages]),
-            Some(Fix { label: en!("Open OS Updates").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }] }),
-        )
-    } else {
-        let how = if kernel {
-            en!("A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.")
-        } else {
-            en!("A newer firmware is waiting, which may know it: the fix installs {}.")
-        };
-        (Phrase(how, vec![packages]), Some(Fix { label: en!("Install Driver Updates").into(), root: true, steps: vec![Step::UpdatePackages { names: waiting }] }))
-    };
     let meanwhile = Phrase(en!("Sound plays through Bluetooth, USB and HDMI meanwhile."), vec![]);
-    let detail = r.describe("sound:builtin", List(Join::Sentences, vec![sound, meanwhile, then]));
+    let mut detail = vec![sound, meanwhile];
+    let fix = if waiting.is_empty() {
+        detail.push(Phrase(en!("It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes."), vec![]));
+        None
+    } else {
+        // Count the whole offer, even when only three package names fit on the card.
+        let is_kernel = |n: &String| n.starts_with("kernel") || Some(n.as_str()) == kernel_package;
+        let kernel = waiting.iter().any(is_kernel);
+        let update = if !kernel {
+            en!("A firmware update may restore sound.")
+        } else if waiting.iter().all(is_kernel) {
+            en!("A kernel update may restore sound.")
+        } else {
+            en!("Kernel and firmware updates may restore sound.")
+        };
+        detail.push(Phrase(update, vec![]));
+        let mut packages = List(Join::Names, waiting.iter().take(3).cloned().map(Data).collect());
+        if waiting.len() > 3 {
+            packages = List(Join::Sentences, vec![packages, Count(en!("and {n} more"), (waiting.len() - 3) as u64)]);
+        }
+        let fix = if arch {
+            detail.push(Phrase(en!("Update the whole system in OS Updates to install {}."), vec![packages]));
+            Fix { label: en!("Open OS Updates").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }] }
+        } else {
+            detail.push(Phrase(en!("Olo Doctor will install {}."), vec![packages]));
+            Fix { label: en!("Install Driver Updates").into(), root: true, steps: vec![Step::UpdatePackages { names: waiting }] }
+        };
+        if kernel {
+            detail.push(Phrase(en!("Restart the computer to use the new kernel."), vec![]));
+        }
+        Some(fix)
+    };
+    let detail = r.describe("sound:builtin", List(Join::Sentences, detail));
     r.findings.push(Finding {
         id: "sound:builtin".into(),
         // (No sound at all, nor calls: critical.)
@@ -9510,7 +9518,7 @@ WantedBy=multi-user.target
     }
 
     #[test]
-    fn device_words_keep_the_arch_sound_update_and_package_count_together() {
+    fn sound_updates_name_only_what_is_offered_in_the_report_and_window() {
         crate::test_language::in_language("de", || {
             let (fs, mut roots) = machine("sound-words");
             let w = |p: &str, text: &str| {
@@ -9518,19 +9526,42 @@ WantedBy=multi-user.target
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, text).unwrap();
             };
-            w("etc/os-release", "ID=arch");
-            w("proc/sys/kernel/osrelease", "7.3-zen");
-            w("usr/lib/modules/7.3-zen/pkgbase", "linux-zen");
             w("sys/bus/pci/devices/0000:00:1f.3/class", "0x040100");
             w("sys/bus/pci/devices/0000:00:1f.3/vendor", "0x8086");
             std::os::unix::fs::symlink("sof-audio-pci", fs.join("sys/bus/pci/devices/0000:00:1f.3/driver")).unwrap();
             std::fs::create_dir_all(fs.join("sys/bus/soundwire/devices/sdw:0:2:ffff:1234")).unwrap();
-            roots.updates = Box::new(|| Some(["linux-zen", "linux-firmware-intel", "linux-firmware-cirrus", "linux-firmware-amdgpu", "linux-firmware-realtek"].map(String::from).to_vec()));
+            for (system, kernel, firmware) in [("fedora", "kernel", "cirrus-audio-firmware"), ("arch", "linux-zen", "linux-firmware-cirrus")] {
+                w("etc/os-release", &format!("ID={system}"));
+                if system == "arch" {
+                    w("proc/sys/kernel/osrelease", "7.3-zen");
+                    w("usr/lib/modules/7.3-zen/pkgbase", "linux-zen");
+                }
+                for (names, english, german) in [
+                    (vec![kernel], "A kernel update", "Ein Kernel-Update"),
+                    (vec![firmware], "A firmware update", "Ein Firmware-Update"),
+                    (vec![kernel, firmware], "Kernel and firmware updates", "Updates für Kernel und Firmware"),
+                ] {
+                    let restart = names.contains(&kernel);
+                    let updates: Vec<_> = names.into_iter().map(String::from).collect();
+                    roots.updates = Box::new(move || Some(updates.clone()));
+                    let mut report = Report::default();
+                    builtin_sound(&roots, &pci_devices(&fs), &mut report);
+                    let json = serde_json::to_value(&report).unwrap();
+                    let detail = json["findings"][0]["detail"].as_str().unwrap();
+                    let de = crate::app::shown(&report, "de");
+                    assert!(detail.contains(english) && detail.contains("Restart the computer") == restart, "{system}: {detail}");
+                    assert!(de.contains(german) && de.contains("Starten Sie den Computer neu") == restart, "{system}: {de}");
+                }
+            }
+            // Only the first three names fit. The kernel still needs a restart.
+            roots.updates = Box::new(|| Some(["linux-firmware-intel", "linux-firmware-amdgpu", "linux-firmware-cirrus", "linux-firmware-realtek", "linux-zen"].map(String::from).to_vec()));
             let mut report = Report::default();
             builtin_sound(&roots, &pci_devices(&fs), &mut report);
             let sound = report.find("sound:builtin").unwrap();
+            assert!(sound.detail.contains("Kernel and firmware updates") && sound.detail.contains("Restart the computer"));
             assert!(sound.detail.contains("linux-firmware-cirrus and 2 more") && sound.fix.as_ref().unwrap().label == "Open OS Updates");
             let de = crate::app::shown(&report, "de");
+            assert!(de.contains("Updates für Kernel und Firmware") && de.contains("Starten Sie den Computer neu"), "{de}");
             assert!(de.contains("Lautsprecher") && de.contains("linux-firmware-cirrus und 2 weitere") && de.contains("Betriebssystem-Updates öffnen") && !de.contains("ffff"), "{de}");
         });
     }
@@ -10199,7 +10230,7 @@ WantedBy=multi-user.target
             let report = inspect();
             let advice = report.find(id).unwrap();
             assert!(!advice.detail.contains("No driver is installed"), "{}", advice.detail);
-            assert!(advice.fix.is_none() && advice.detail.contains("akmod-nvidia") && advice.detail.contains("Restart"));
+            assert!(advice.fix.is_none() && advice.detail.contains("akmod-nvidia") && advice.detail.contains("Restart the computer"));
             assert!(!advice.detail.contains("Secure Boot"));
             let de = crate::app::shown(&report, "de");
             assert!(de.contains("kein Treiber aktiv") && de.contains("akmod-nvidia") && de.contains("ist installiert") && !de.contains("kein Treiber installiert"), "{de}");
@@ -10445,7 +10476,7 @@ WantedBy=multi-user.target
         let fix = r.find("gpu:driver:0000:01:00.0").unwrap().fix.clone().expect("an install");
         assert_eq!((fix.label.as_str(), fix.steps), ("Install NVIDIA's Driver", vec![Step::InstallPackages { names: vec!["akmod-nvidia".into()] }]));
         let sound = r.find("sound:builtin").unwrap();
-        assert!(sound.detail.contains("installs kernel, cirrus-audio-firmware; restart afterwards"), "{}", sound.detail);
+        assert!(sound.detail.contains("will install kernel, cirrus-audio-firmware. Restart"), "{}", sound.detail);
         assert_eq!(sound.fix.as_ref().unwrap().steps, vec![Step::UpdatePackages { names: vec!["kernel".into(), "cirrus-audio-firmware".into()] }]);
         // On Arch, never the kernel and firmware alone (a partial upgrade,
         // which Arch doesn't support): OS Updates, which updates them with
@@ -10455,7 +10486,7 @@ WantedBy=multi-user.target
         w("usr/lib/modules/7.3.6-zen1-1-zen/pkgbase", "linux-zen\n");
         let arch = Roots { updates: Box::new(|| Some(vec!["linux-zen".into(), "firefox".into(), "linux-firmware-cirrus".into()])), ..roots };
         let sound = scan(&arch).find("sound:builtin").unwrap().clone();
-        assert!(sound.detail.contains("(linux-zen, linux-firmware-cirrus): update the whole system in OS Updates, then restart"), "{}", sound.detail);
+        assert!(sound.detail.contains("Update the whole system in OS Updates to install linux-zen, linux-firmware-cirrus. Restart"), "{}", sound.detail);
         let fix = sound.fix.unwrap();
         assert_eq!((fix.label.as_str(), fix.root), ("Open OS Updates", false));
         assert_eq!(fix.steps, vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }]);

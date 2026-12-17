@@ -30307,20 +30307,26 @@ Linux détecte les puces audio ({}), mais ignore comment elles sont raccordées 
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Il faut un noyau plus récent et linux-firmware avec les réglages des haut-parleurs de cet ordinateur. Olo Doctor proposera la mise à jour dès sa disponibilité.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Un noyau et un micrologiciel plus récents pourraient résoudre le problème ({}). Mettez tout le système à jour dans Mises à jour du système, puis redémarrez pour utiliser le nouveau noyau.
+A kernel update may restore sound.
+Une mise à jour du noyau pourrait rétablir le son.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Un micrologiciel plus récent pourrait résoudre le problème ({}). Mettez tout le système à jour dans Mises à jour du système.
+A firmware update may restore sound.
+Une mise à jour du micrologiciel pourrait rétablir le son.
+
+Kernel and firmware updates may restore sound.
+Des mises à jour du noyau et du micrologiciel pourraient rétablir le son.
+
+Update the whole system in OS Updates to install {}.
+Pour installer {}, mettez tout le système à jour dans Mises à jour du système.
 
 Open OS Updates
 Ouvrir Mises à jour du système
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Un noyau et un micrologiciel plus récents pourraient résoudre le problème. La correction installe {}. Redémarrez ensuite pour utiliser le nouveau noyau.
+Olo Doctor will install {}.
+Olo Doctor installera {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Un micrologiciel plus récent pourrait résoudre le problème. La correction installe {}.
+Restart the computer to use the new kernel.
+Redémarrez l’ordinateur pour utiliser le nouveau noyau.
 
 Install Driver Updates
 Installer les mises à jour des pilotes

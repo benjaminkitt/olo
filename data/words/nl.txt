@@ -30303,20 +30303,26 @@ Linux vindt de audiochips ({}) maar weet niet hoe ze in deze computer zijn aange
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Er zijn een nieuwere kernel en linux-firmware met de luidsprekerinstellingen voor deze computer nodig. Olo Doctor biedt de update aan zodra die beschikbaar is.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Er staan een nieuwere kernel en firmware klaar die dit kunnen oplossen ({}). Werk het hele systeem bij via Systeemupdates en start daarna opnieuw op om de nieuwe kernel te gebruiken.
+A kernel update may restore sound.
+Een kernelupdate kan het geluid herstellen.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Er staat nieuwere firmware klaar die dit kan oplossen ({}). Werk het hele systeem bij via Systeemupdates.
+A firmware update may restore sound.
+Een firmware-update kan het geluid herstellen.
+
+Kernel and firmware updates may restore sound.
+Updates voor de kernel en de firmware kunnen het geluid herstellen.
+
+Update the whole system in OS Updates to install {}.
+Werk het hele systeem bij via Systeemupdates om {} te installeren.
 
 Open OS Updates
 Systeemupdates openen
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Een nieuwere kernel en firmware kunnen dit oplossen. Het herstel installeert {}. Start daarna opnieuw op om de nieuwe kernel te gebruiken.
+Olo Doctor will install {}.
+Olo Doctor installeert {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Nieuwere firmware kan dit oplossen. Het herstel installeert {}.
+Restart the computer to use the new kernel.
+Start de computer opnieuw op om de nieuwe kernel te gebruiken.
 
 Install Driver Updates
 Stuurprogramma-updates installeren

@@ -30862,20 +30862,26 @@ Linux обнаруживает звуковые чипы ({}), но не зна�
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Нужны более новое ядро и linux-firmware с настройками динамиков этого компьютера. Olo Doctor предложит обновление, как только оно появится.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Доступны более новое ядро и прошивка, которые могут помочь ({}). Обновите всю систему в разделе «Обновления ОС» и перезагрузите компьютер для запуска нового ядра.
+A kernel update may restore sound.
+Обновление ядра может вернуть звук.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Доступна более новая прошивка, которая может помочь ({}). Обновите всю систему в разделе «Обновления ОС».
+A firmware update may restore sound.
+Обновление прошивки может вернуть звук.
+
+Kernel and firmware updates may restore sound.
+Обновления ядра и прошивки могут вернуть звук.
+
+Update the whole system in OS Updates to install {}.
+Чтобы установить {}, обновите всю систему в разделе «Обновления ОС».
 
 Open OS Updates
 Открыть «Обновления ОС»
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Могут помочь более новое ядро и прошивка. При исправлении будут установлены следующие пакеты ({}). Для запуска нового ядра перезагрузите компьютер.
+Olo Doctor will install {}.
+Olo Doctor установит {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Может помочь более новая прошивка. При исправлении будут установлены следующие пакеты ({}).
+Restart the computer to use the new kernel.
+Перезагрузите компьютер, чтобы использовать новое ядро.
 
 Install Driver Updates
 Установить обновления драйверов
