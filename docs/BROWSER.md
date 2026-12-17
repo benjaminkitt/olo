@@ -497,6 +497,12 @@ last page after eviction. This Ladybird revision keeps Cache Storage
 in memory. A new window after exit cannot recover its entries, even
 when the HTTP cache has room.
 
+In Site Permissions, Clear Site Data removes cached HTTP responses and
+their validators for the top-level site in the current session. That
+includes requests from embedded frames and workers. Another site that
+embeds the same frame keeps its own copy. The page stays open and
+can fetch or save data again.
+
 ### Compare web platform results
 
 `tools/browser/platform-check "$TMPDIR/platform"` serves selected

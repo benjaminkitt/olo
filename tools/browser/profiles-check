@@ -46,6 +46,12 @@ async function visit() {
         document.cookie = 'station=' + label + '; path=/; max-age=3600'
     }
     const page = await (await fetch('/map')).text()
+    if (label === 'Second') {
+        const legend = async () => (await fetch('/legend')).text()
+        await legend()
+        await legend()
+        addEventListener('click', async () => { document.title = 'Legend ' + await legend() }, {once: true})
+    }
     await fetch('/report' + location.pathname + '/' + prior + '/' + before + '/' + page)
     document.title = label
 }
@@ -59,6 +65,13 @@ class Station(fixture["Site"]):
         if self.path == "/map":
             self.server.maps.append((cookie, self.headers.get("If-None-Match")))
             self.send(cookie.encode(), "text/plain", {"ETag": f'"{cookie}"', "Cache-Control": "public, max-age=0, must-revalidate"})
+        elif self.path == "/legend":
+            self.server.legends.append(cookie)
+            self.send_response(200)
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.send_header("Content-Length", str(len(cookie)))
+            self.end_headers()
+            self.wfile.write(cookie.encode())
         elif self.path.startswith("/report/"):
             _, _, action, label, prior, note, tile = self.path.split("/")
             self.server.reports[action, label].append((prior, note, tile, cookie))
@@ -213,8 +226,14 @@ def check(desk, server, data, phase):
     desk.button("Clear Site Data…")
     desk.button("Clear Data")
     until(lambda: any(n.get("name") == "Browser cleared this site’s data." for n in desk.nodes()))
+    # The same document read a fresh response twice. Read it again before navigating away.
+    assert server.legends == ["Birch"], server.legends
+    desk.point(200, 200)
+    desk.wait_title("Legend -")
+    assert server.legends == ["Birch", "-"], server.legends
     desk.navigate(base + "/read/Empty")
     report("read", "Empty")
+    assert server.maps[3] == ("-", None), server.maps
     desk.navigate(base + "/save/BirchAgain")
     report("save", "BirchAgain")
     assert desk.ipc("activate", id=one["id"])["type"] == "ok"
@@ -251,6 +270,7 @@ if __name__ == "__main__":
         port.write_text(str(server.server_port))
         server.reports = defaultdict(list)
         server.maps = []
+        server.legends = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with desktop["private"]() as desk:
             check(desk, server, data, sys.argv[2])

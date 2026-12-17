@@ -1,0 +1,171 @@
+diff --git a/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h b/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h
+index f9116b481f440f3cb5e1fdc2479226190daa0e5a..6db8938bae9b649a38901524193a170019a85372 100644
+--- a/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h
++++ b/Libraries/LibFetch/Fetch/Fetching/EngineFetching.h
+@@ -83,6 +83,7 @@ FETCH_API Utf16String network_request_failed_error_message(Optional<StringView>
+ FETCH_API void set_http_memory_cache_enabled(bool enabled);
+ FETCH_API bool http_memory_cache_enabled();
+ FETCH_API void clear_http_memory_cache_entries();
++FETCH_API void clear_http_memory_cache_for_site(Utf16String const& top_level_site);
+ FETCH_API size_t http_memory_cache_partition_count_for_testing();
+ bool http_memory_cache_can_hold_body_in_memory(size_t);
+ void evict_http_memory_cache_entries_over_limits();
+diff --git a/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp b/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
+index e47fb7f6c5555bab542074a95b24beb42110a62d..c56c8f3c72b7f4591b95df0c1ae17dcea339cf34 100644
+--- a/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
++++ b/Libraries/LibFetch/Fetch/Fetching/Fetching.cpp
+@@ -108,6 +108,16 @@ public:
+ 
+     size_t partition_count() const { return m_cache.size(); }
+ 
++    void clear_for_site(Utf16String const& top_level_site)
++    {
++        // NetworkIsolationKey::disk_cache_partition() starts with the top-level site and a space.
++        // Include the space so clearing example.org leaves example.org.uk alone.
++        auto prefix = Utf16String::formatted("{} ", top_level_site);
++        m_cache.remove_all_matching([&](auto const& key, auto const&) { return key.starts_with(prefix); });
++        if (m_cache.is_empty())
++            m_usage = nullptr;
++    }
++
+     // NB: Each agent has one, as a cache entry can only be used on one thread.
+     static HTTPCache& the()
+     {
+@@ -3051,4 +3061,9 @@ void clear_http_memory_cache_entries()
+     HTTPCache::the().clear_cache();
+ }
+ 
++void clear_http_memory_cache_for_site(Utf16String const& top_level_site)
++{
++    HTTPCache::the().clear_for_site(top_level_site);
++}
++
+ }
+diff --git a/Libraries/LibRequests/RequestClient.cpp b/Libraries/LibRequests/RequestClient.cpp
+index c76a6fb58dc9bf39d2fc47e75c82111c496e051b..5e305605c6c80e4c6c5852a1541926d1c7c2999e 100644
+--- a/Libraries/LibRequests/RequestClient.cpp
++++ b/Libraries/LibRequests/RequestClient.cpp
+@@ -179,6 +179,12 @@ void RequestClient::looked_up_known_hsts_host(u64 lookup_id, bool is_known)
+         (*on_answer)(is_known);
+ }
+ 
++void RequestClient::cache_cleared()
++{
++    if (on_cache_cleared)
++        on_cache_cleared();
++}
++
+ void RequestClient::request_requires_network(u64 request_id)
+ {
+     RefPtr<Request> request = m_requests.get(request_id).value_or(nullptr);
+diff --git a/Libraries/LibRequests/RequestClient.h b/Libraries/LibRequests/RequestClient.h
+index cec061c696b0b23ce902f321a61770ff4300b12f..7ba9419420b4386b4d9300f73277eed6a10e3557 100644
+--- a/Libraries/LibRequests/RequestClient.h
++++ b/Libraries/LibRequests/RequestClient.h
+@@ -71,10 +71,12 @@ public:
+     // Stores the data in the HTTP cache, and returns it mapped read-only from the cache's file, or nothing when it wasn't stored.
+ 
+     Function<void()> on_request_server_died;
++    Function<void()> on_cache_cleared;
+ 
+ private:
+     virtual void die() override;
+ 
++    virtual void cache_cleared() override;
+     virtual void request_requires_network(u64 request_id) override;
+     virtual void request_upload_progress(u64 request_id, u64 bytes_sent) override;
+     virtual void request_started(u64 request_id, IPC::File) override;
+diff --git a/Libraries/LibWeb/Loader/ResourceLoader.cpp b/Libraries/LibWeb/Loader/ResourceLoader.cpp
+index 60c5aeb790acf190a1ce77cb8211b160137c34af..c6cef10da56bac73eab8b430707d0ca6f847f5e2 100644
+--- a/Libraries/LibWeb/Loader/ResourceLoader.cpp
++++ b/Libraries/LibWeb/Loader/ResourceLoader.cpp
+@@ -13,6 +13,7 @@
+ #include <LibCore/Resource.h>
+ #include <LibCore/System.h>
+ #include <LibFetch/Fetch/Engine/NetworkTransportHandle.h>
++#include <LibFetch/Fetch/Fetching/EngineFetching.h>
+ #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
+ #include <LibFetch/Fetch/Infrastructure/NetworkPartitionKey.h>
+ #include <LibFetch/Loader/ContentBlocker.h>
+@@ -131,6 +132,8 @@ void ResourceLoader::set_navigator_compatibility_mode(NavigatorCompatibilityMode
+ 
+ void ResourceLoader::set_client(Optional<Utf16String> const& top_level_site, NonnullRefPtr<Requests::RequestClient> request_client)
+ {
++    if (top_level_site.has_value())
++        request_client->on_cache_cleared = [site = *top_level_site] { Fetch::Fetching::clear_http_memory_cache_for_site(site); };
+     request_client->on_request_server_died = [this, top_level_site, disconnected_client = request_client->make_weak_ptr<Requests::RequestClient>()]() {
+         auto& client = ensure_client_for(top_level_site);
+         if (client.ptr() == disconnected_client.ptr())
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+index 81aea1b6768bae23247e53757e1daab9ec1caee0..2e1277d64b3c7242a0120f94cddd3c3ee9c9b539 100644
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -24,6 +24,7 @@
+ #include <LibWebView/CookieJar.h>
+ #include <LibWebView/FileSystemStore.h>
+ #include <LibWebView/IndexedDBRegistry.h>
++#include <LibWebView/RequestServerManager.h>
+ #include <LibWebView/StorageJar.h>
+ #include <LibWebView/CaptureAuthorizer.h>
+ #include <LibWebView/CrashReportStore.h>
+@@ -1413,7 +1414,8 @@ void ConnectionFromUI::view_clear_site_data(u64 view_id, String origin)
+     auto& session = view->session();
+     // A third-party bottle belongs to the top-level site after the separator.
+     // Preserve that same embedded origin under every other top-level site.
+-    auto suffix = MUST(String::formatted("|{}", URL::Site::obtain(view->permission_origin()).serialize()));
++    auto site = URL::Site::obtain(view->permission_origin()).serialize();
++    auto suffix = MUST(String::formatted("|{}", site));
+     Function<bool(String const&)> matches = [&](String const& key) {
+         return key == origin || key.ends_with_bytes(suffix);
+     };
+@@ -1428,7 +1430,21 @@ void ConnectionFromUI::view_clear_site_data(u64 view_id, String origin)
+     if (auto& store = session.file_system_store)
+         store->remove_storage_keys_modified_since(since, matches);
+     auto databases = WebView::IndexedDBRegistry::the().clear_site_data_since(session, since, matches);
+-    async_view_site_data_cleared(view_id, origin, cookies && databases);
++
++    // An instance with no site can serve several sites. Never clear it for a single page.
++    auto top_level_site = Utf16String::from_utf8(site);
++    auto server = WebView::RequestServerManager::the().instance_for_site(session, top_level_site);
++    if (server.is_error() || server.value()->site() != top_level_site) {
++        async_view_site_data_cleared(view_id, origin, false);
++        return;
++    }
++    auto finish = [view_id, origin = move(origin), cleared = cookies && databases](bool cache_cleared) {
++        if (auto* ui = ConnectionFromUI::the())
++            ui->async_view_site_data_cleared(view_id, origin, cleared && cache_cleared);
++    };
++    server.value()->control_client().clear_cache(UnixDateTime::earliest())
++        ->when_resolved([finish](Empty) { finish(true); })
++        .when_rejected([finish](Error&) { finish(false); });
+ }
+ 
+ void ConnectionFromUI::view_set_shield(u64 view_id, String origin, bool enabled)
+diff --git a/Services/RequestServer/RequestClient.ipc b/Services/RequestServer/RequestClient.ipc
+index 685466630e3c4de45c488eec54f3abc10f88170b..230ba28dc519adb21e92c9d0d707b91585112782 100644
+--- a/Services/RequestServer/RequestClient.ipc
++++ b/Services/RequestServer/RequestClient.ipc
+@@ -29,4 +29,5 @@ endpoint RequestClient
+     websocket_closed(u64 websocket_id, u16 code, ByteString reason, bool clean) =|
+     websocket_ready_state_changed(u64 websocket_id, u32 ready_state) =|
+     websocket_subprotocol(u64 websocket_id, ByteString subprotocol) =|
++    cache_cleared() =|
+ }
+diff --git a/Services/RequestServer/Rust/src/server.rs b/Services/RequestServer/Rust/src/server.rs
+index 316791ae5451a98969a0c9c0381b6dcc46d848ce..4a9b385a57248e72b813e4a16b6df725f68a148f 100644
+--- a/Services/RequestServer/Rust/src/server.rs
++++ b/Services/RequestServer/Rust/src/server.rs
+@@ -695,6 +695,13 @@ impl Server {
+                 self.alternative_services
+                     .borrow_mut()
+                     .remove_entries_received_since(message.since.0);
++                // Each renderer and worker keeps its own fresh responses, even in private sessions.
++                // Notify them on the site's own connections before acknowledging the clear.
++                if self.process_top_level_site.borrow().is_some() {
++                    for client in self.clients.borrow().values() {
++                        client.post(request_client::messages::CacheCleared);
++                    }
++                }
+                 self.post_to_control(request_server_control_client::messages::RemovedCacheEntries {
+                     clear_cache_request_id: message.clear_cache_request_id,
+                 });
