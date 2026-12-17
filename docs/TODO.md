@@ -117,6 +117,21 @@ something nobody here has is in "Blocked", with what it waits for.
   missing-window fragment takes the first sentence. Nothing may
   match on these sentences, and a caller from the last release still
   gets a reply it can show.
+  Approved with the design review at 16:45 UTC on 2026-12-17 (an
+  app that can move neither way, such as Deskbar, says "Deskbar
+  stays on this desktop." to both requests); it lands after the
+  refused-move notice.
+- **olo-screen's own reasons reach the notice as English fragments
+  (P3).** The notice shows the first window's reason as it comes, and
+  five of them are olo-screen's own (`crates/screen-pane/src/
+  moving.rs`): "its program can't be moved: it connected to
+  app_server itself, not through Olo", "its program is unknown", "it
+  couldn't move", "app_server doesn't say which surface is its
+  window's" and "it was sent to … but hasn't shown a window there
+  yet". None names the app, and each is English in every language.
+  `olo-screen` prints the same words for agents and a terminal, so
+  the plan says what its JSON keeps. Next for the bugs lane; the
+  sentences are the lead's to write.
 - **A second request for a cached address waits behind a reader that
   stopped reading (P3).** Olo's engine patch caps a request's
   buffered body at 224 KiB (`0002-olo-engine.patch:14184`), and the
