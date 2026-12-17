@@ -68,7 +68,7 @@ use smithay::{
         },
         drm::{
             Device as _,
-            control::{AtomicCommitFlags, Device, ModeTypeFlags, connector, crtc},
+            control::{AtomicCommitFlags, Device, Mode as DrmMode, ModeTypeFlags, connector, crtc},
         },
         input::{DeviceCapability, Libinput},
         rustix::fs::OFlags,
@@ -2134,6 +2134,8 @@ struct BackendData {
     /// Connectors with a monitor not yet telling who it is, since when
     /// (`connector_connected` waits for its EDID).
     identifying: HashMap<connector::Handle, Instant>,
+    /// Connected monitors whose first probe returned no modes.
+    waiting_for_modes: std::collections::HashSet<connector::Handle>,
     /// Displays set up by their connector after that wait, still looked
     /// at for their EDID (`look_for_edid`): connector, its screen, since.
     unidentified: Vec<(connector::Handle, crtc::Handle, String, Instant)>,
@@ -2235,6 +2237,46 @@ fn get_surface_dmabuf_feedback(
         .unwrap();
 
     Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
+}
+
+/// Select the saved mode if the monitor still offers it, and keep its
+/// preferred mode for the initial scale.
+fn prepare_output(name: String, mut physical: PhysicalProperties, modes: &[DrmMode], config: Option<&olo_protocol::OutputConfig>) -> Option<(Output, DrmMode, WlMode)> {
+    let preferred = *modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| modes.first())?;
+    let native = WlMode::from(preferred);
+    let selected = config
+        .and_then(|c| c.mode.as_ref())
+        .and_then(|m| {
+            modes.iter().copied().find(|d| {
+                let w = WlMode::from(*d);
+                (w.size.w, w.size.h, w.refresh) == (m.width, m.height, m.refresh)
+            })
+        })
+        .unwrap_or(preferred);
+    let mode = WlMode::from(selected);
+    // Tell clients the configured subpixel order, while keeping what
+    // the monitor reported for Preferences.
+    let told = physical.subpixel;
+    let panel = crate::desktop::panel(&name, &physical.make, &physical.model, physical.size.into(), Some(mode.size.w), mode.refresh, told, 1.0, 0, config);
+    physical.subpixel = crate::desktop::from_panel_subpixel(panel.subpixel);
+    let output = Output::new(name, physical);
+    output.user_data().insert_if_missing(|| crate::desktop::DrmSubpixel(told));
+    for &m in modes {
+        output.add_mode(WlMode::from(m));
+    }
+    output.set_preferred(native);
+    output.change_current_state(Some(mode), None, None, None);
+    Some((output, selected, native))
+}
+
+/// The window layout and Wayland clients can both start using the
+/// output as soon as we publish it. Wait for the driver to accept it.
+fn initialize_and_publish<B: Backend + 'static, T, E>(dh: &DisplayHandle, space: &mut Space<WindowElement>, output: &Output, initialize: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let initialized = initialize()?;
+    let global = output.create_global::<AnvilState<B>>(dh);
+    output.user_data().insert_if_missing(|| crate::desktop::OutputGlobal(std::cell::RefCell::new(Some(global))));
+    space.map_output(output, output.current_location());
+    Ok(initialized)
 }
 
 impl AnvilState<UdevData> {
@@ -2370,6 +2412,7 @@ impl AnvilState<UdevData> {
                 active_leases: Vec::new(),
                 ctm: Default::default(),
                 identifying: HashMap::new(),
+                waiting_for_modes: Default::default(),
                 unidentified: Vec::new(),
             },
         );
@@ -2455,6 +2498,7 @@ impl AnvilState<UdevData> {
             })
             .unwrap_or(false);
 
+        device.waiting_for_modes.remove(&connector.handle());
         if !non_desktop && !device.pending_outputs.setup_now(connector.handle(), self.backend_data.displays_off) {
             return;
         }
@@ -2514,62 +2558,34 @@ impl AnvilState<UdevData> {
                 lease_state.add_connector::<AnvilState<UdevData>>(connector.handle(), output_name, format!("{make} {model}"));
             }
         } else {
-            let preferred = connector.modes().iter().position(|mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED)).unwrap_or(0);
-            // The mode chosen in Preferences ▸ Display, while the display offers it.
             let key = olo_protocol::display_key(&output_name, &make, &model, &serial_number);
-            let saved = self.settings.display.config(&key, &output_name).and_then(|c| c.mode.clone());
-            let mode_id = saved
-                .and_then(|m| {
-                    connector.modes().iter().position(|d| {
-                        let w = WlMode::from(*d);
-                        (w.size.w, w.size.h, w.refresh) == (m.width, m.height, m.refresh)
-                    })
-                })
-                .unwrap_or(preferred);
-
-            let drm_mode = connector.modes()[mode_id];
-            let wl_mode = WlMode::from(drm_mode);
-
-            let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
-            // The order of its colour stripes for other programs too (in
-            // wl_output): the person's setting, else the display's own,
-            // else Olo's guess from what it is (`panels`).
-            let told: smithay::output::Subpixel = connector.subpixel().into();
             let config = self.settings.display.config(&key, &output_name);
-            let panel = crate::desktop::panel(&output_name, &make, &model, (phys_w as i32, phys_h as i32), Some(wl_mode.size.w), wl_mode.refresh, told, 1.0, 0, config.as_ref());
-            let output =
-                Output::new(output_name, PhysicalProperties { size: (phys_w as i32, phys_h as i32).into(), subpixel: crate::desktop::from_panel_subpixel(panel.subpixel), make, model, serial_number });
+            let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
+            let physical = PhysicalProperties { size: (phys_w as i32, phys_h as i32).into(), subpixel: connector.subpixel().into(), make, model, serial_number };
+            let Some((output, drm_mode, native)) = prepare_output(output_name, physical, connector.modes(), config.as_ref()) else {
+                device.waiting_for_modes.insert(connector.handle());
+                warn!(?crtc, connector = ?connector.handle(), "No modes available for the connected display");
+                return;
+            };
             let hdr_capable = crate::color::hdr_capable(&display_color, internal, takes_hdr);
             info!(output = output.name(), gamut = ?display_color.gamut(), peak = ?display_color.peak_nits, hdr_capable, "colours");
             let hdr_needs_boot = internal && takes_hdr && !hdr_capable && crate::color::panel_hdr(&display_color) && !display_color.pq;
             crate::color::init_waiting(&output, display_color, hdr_capable, hdr_needs_boot);
-            output.user_data().insert_if_missing(|| crate::desktop::DrmSubpixel(told));
-            let global = output.create_global::<AnvilState<UdevData>>(&self.display_handle);
-            output.user_data().insert_if_missing(|| crate::desktop::OutputGlobal(std::cell::RefCell::new(Some(global))));
-
             // Right of the others until the saved arrangement is applied.
             let x = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).map(|g| g.loc.x + g.size.w).max().unwrap_or(0);
             let position = (x, 0).into();
 
-            for m in connector.modes() {
-                output.add_mode(WlMode::from(*m));
-            }
-            output.set_preferred(WlMode::from(connector.modes()[preferred]));
-            output.change_current_state(Some(wl_mode), None, None, Some(position));
-            let key = crate::desktop::display_key(&output);
             // A display Olo hasn't used before: the scale for its size (a
             // 14" 1080p panel: 1.25×), kept in its settings
             // (`AnvilState::settle_scale`). The GPU's device is held here,
             // so the settings are saved and told once the loop is idle.
-            let native = WlMode::from(connector.modes()[preferred]);
             let fitted = olo_protocol::fitted_scale((native.size.w, native.size.h), (phys_w as i32, phys_h as i32));
             if crate::desktop::settle_scale(&mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, &output.name(), fitted) {
                 self.handle.insert_idle(|state| state.settings_changed());
             }
             let scale = self.settings.display.scale_for(&key, &output.name());
             let transform = crate::desktop::rotation_transform(self.settings.display.rotation_for(&key, &output.name()));
-            output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), None);
-            self.space.map_output(&output, position);
+            output.change_current_state(None, Some(transform), Some(smithay::output::Scale::Fractional(scale)), Some(position));
 
             output.user_data().insert_if_missing(|| UdevOutputId { crtc, device_id: node });
 
@@ -2642,15 +2658,18 @@ impl AnvilState<UdevData> {
 
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
             let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-            let drm_output = match device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
-                crtc,
-                drm_mode,
-                &[connector.handle()],
-                &output,
-                Some(planes),
-                &mut renderer,
-                &DrmOutputRenderElements::default(),
-            ) {
+            let initialized = initialize_and_publish::<UdevData, _, _>(&self.display_handle, &mut self.space, &output, || {
+                device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
+                    crtc,
+                    drm_mode,
+                    &[connector.handle()],
+                    &output,
+                    Some(planes),
+                    &mut renderer,
+                    &DrmOutputRenderElements::default(),
+                )
+            });
+            let drm_output = match initialized {
                 Ok(drm_output) => drm_output,
                 Err(err) => {
                     warn!("Failed to initialize drm output: {}", err);
@@ -2799,6 +2818,7 @@ impl AnvilState<UdevData> {
         };
 
         device.identifying.remove(&connector.handle());
+        device.waiting_for_modes.remove(&connector.handle());
         device.covered.retain(|(c, _)| *c != connector.handle());
         if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
             let _ = device.non_desktop_connectors.remove(pos);
@@ -2890,10 +2910,11 @@ impl AnvilState<UdevData> {
                     left = true;
                     self.connector_disconnected(node, connector, crtc);
                 }
-                // The connector's mode list changed while it stayed connected (e.g. EDID
-                // arrived after the initial probe returned empty/fallback modes). Compositors
-                // should re-evaluate the output's mode selection and recreate the surface here.
-                DrmScanEvent::Changed { .. } => {}
+                // A later probe can supply the missing modes without
+                // another plug event. Leave active outputs alone.
+                DrmScanEvent::Changed { connector, crtc: Some(crtc) } if !connector.modes().is_empty() && self.backend_data.backends[&node].waiting_for_modes.contains(&connector.handle()) => {
+                    self.connector_connected(node, connector, crtc);
+                }
                 _ => {}
             }
         }
@@ -3777,6 +3798,78 @@ mod tests {
         assert!(crtc != listed, "the kernel's own equality tells them apart");
         assert!(smithay::backend::drm::same_timings(&crtc, &listed));
         assert!(!smithay::backend::drm::same_timings(&crtc, &raw(938000, b"5120x2880", 0x48)));
+    }
+
+    #[test]
+    fn drm_output_with_no_modes_stays_unmapped() {
+        let physical =
+            super::PhysicalProperties { size: (300, 200).into(), subpixel: smithay::output::Subpixel::Unknown, make: "Test".into(), model: "Monitor".into(), serial_number: "HDMI-A-1".into() };
+        let config = olo_protocol::OutputConfig { mode: Some(olo_protocol::Mode { width: 1280, height: 720, refresh: 60_000 }), ..Default::default() };
+        let probe = |modes| super::prepare_output("HDMI-A-1".into(), physical.clone(), modes, Some(&config));
+        assert!(probe(&[]).is_none());
+
+        // When modes arrive, use the saved one and scale for the native one.
+        let modes = [(1280, 720, 1650, 750, 74250, 0), (1920, 1080, 2200, 1125, 148500, super::ModeTypeFlags::PREFERRED.bits())].map(|(w, h, ht, vt, clock, kind)| {
+            super::DrmMode::from(drm_ffi::drm_mode_modeinfo {
+                clock,
+                hdisplay: w,
+                hsync_start: w + 8,
+                hsync_end: w + 16,
+                htotal: ht,
+                hskew: 0,
+                vdisplay: h,
+                vsync_start: h + 3,
+                vsync_end: h + 6,
+                vtotal: vt,
+                vscan: 0,
+                vrefresh: 60,
+                flags: 0,
+                type_: kind,
+                name: [0; 32],
+            })
+        });
+        let (output, selected, native) = probe(&modes).unwrap();
+        assert_eq!(selected, modes[0]);
+        assert_eq!(output.current_mode(), Some(selected.into()));
+        assert_eq!(native, modes[1].into());
+    }
+
+    #[test]
+    fn drm_output_must_accept_the_mode_before_windows_return() {
+        use crate::{
+            desktop::OutputGlobal,
+            input_handler::touch_input_tests::Window,
+            test_panels::{Rig, TestBackend, isolated},
+        };
+        isolated("udev::tests::drm_output_must_accept_the_mode_before_windows_return", || {
+            let mut rig = Rig::start();
+            rig.state.settings.display.scale = 1.0;
+            rig.state.displays_changed();
+            let monitor = rig.attach_sized("HDMI-A-1", 1024, 768);
+            let _client = Window::framed(&mut rig, 1);
+            let w = rig.state.space.elements().next().unwrap().clone();
+            w.meta().placed.set(true);
+            rig.state.run_shortcut(olo_protocol::Shortcut::NextDisplay, Some(w.clone()));
+            assert_eq!(rig.state.display_of(&w).as_ref(), Some(&monitor));
+            rig.detach("HDMI-A-1");
+            let panel = rig.state.display_of(&w).unwrap();
+            assert_ne!(panel, monitor);
+
+            let returning = super::Output::new(monitor.name(), monitor.physical_properties());
+            returning.set_preferred(monitor.current_mode().unwrap());
+            returning.change_current_state(monitor.current_mode(), None, None, Some(monitor.current_location()));
+            for outcome in [Err("mode rejected"), Ok(())] {
+                let result = super::initialize_and_publish::<TestBackend, _, _>(&rig.state.display_handle, &mut rig.state.space, &returning, || outcome);
+                assert_eq!(result, outcome);
+                rig.state.displays_settled();
+                let published = returning.user_data().get::<OutputGlobal>().is_some_and(|g| g.0.borrow().is_some());
+                let mapped = rig.state.space.output_geometry(&returning).is_some();
+                let expected = if outcome.is_ok() { &returning } else { &panel };
+                assert_eq!(published, outcome.is_ok());
+                assert_eq!(mapped, outcome.is_ok());
+                assert_eq!(rig.state.display_of(&w).as_ref(), Some(expected));
+            }
+        });
     }
 
     #[test]
