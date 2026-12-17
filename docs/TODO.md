@@ -620,6 +620,14 @@ something nobody here has is in "Blocked", with what it waits for.
   unparseable content starts a new history. The form the notification
   centre accepts and both mixed-version pairs were read twice and are
   right.
+- **StyledEdit: opening a path that names a pipe waits without end (P3,
+  older fault, from `code-review` on 2026-12-17).** `doc::load` opens
+  the path with a blocking `File::open` on its worker thread, so a
+  document whose path has been replaced by a FIFO with no writer never
+  finishes opening and its window never says why. Open without blocking,
+  check the descriptor is a regular file and report anything else as an
+  error the window shows. The probe added with the styles fix already
+  does this.
 - **StyledEdit drops every style that does not fit one file attribute
   (P0, found reading Save All's writer; builder-23, as its own commit
   before the writer's).** Styles are saved as JSON in `user.olo.styles`,
