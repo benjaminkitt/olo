@@ -86,6 +86,105 @@ fn deskbar_raises_the_bundle_until_a_window_is_named() {
     });
 }
 
+fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>) {
+    use super::{InputTime, wl_pointer::ButtonState};
+    rig.state.warp_pointer(pos);
+    for phase in [ButtonState::Pressed, ButtonState::Released] {
+        rig.state.pointer_button(0x110, phase, InputTime::now());
+    }
+    rig.step();
+}
+
+fn check_bundle_owners(rig: &mut Rig) {
+    let state = &mut rig.state;
+    state.sync_groups();
+    state.sync_bundles(&state.window_infos(), true);
+    for w in state.all_windows() {
+        if w.has_bundle() || state.focused_bundle().as_ref() == Some(&w) {
+            assert!(state.bundles.of(w.id()).is_some_and(|b| b.count() > 0), "window {} kept a bundle decoration or keyboard focus without a live bundle", w.id());
+        }
+    }
+}
+
+enum Detach {
+    UngroupWindow,
+    TabMenu,
+    SeparateBeforeHide,
+}
+
+fn regroup_after_hide(detach: Detach) {
+    use olo_protocol::{Request, TabChoice};
+    let mut rig = Rig::start();
+    let mut clients = [Window::framed(&mut rig, 0), Window::framed(&mut rig, 1), Window::framed(&mut rig, 2)];
+    let windows: Vec<_> = rig.state.space.elements().cloned().collect();
+    let app_id = windows[0].app_id();
+    for (client, w) in clients.iter_mut().zip(&windows) {
+        client.app_id(&mut rig, &app_id);
+        w.meta().placed.set(true);
+        rig.state.space.map_element(w.clone(), (0, 0), false);
+    }
+    let ids: Vec<_> = windows.iter().map(|w| w.id()).collect();
+    rig.request_ok(Request::GroupApp { app_id: app_id.clone(), grouped: true });
+    let front = windows.last().unwrap();
+    let tabs = rig.state.bundle_frame(front).unwrap().candidates(None).unwrap();
+    rig.state.bundle_tabs(front, &tabs).unwrap();
+    check_bundle_owners(&mut rig);
+    let id = ids[0];
+    if matches!(detach, Detach::SeparateBeforeHide) {
+        panel_choice(&mut rig, Some(id), TabChoice::Separate);
+        check_bundle_owners(&mut rig);
+    }
+
+    // Hide All and a click on the active app row both minimize one window at a time.
+    for &id in &ids {
+        rig.request_ok(Request::Minimize { id });
+        check_bundle_owners(&mut rig);
+    }
+    rig.request_ok(Request::ActivateAll { ids });
+    check_bundle_owners(&mut rig);
+    if !matches!(detach, Detach::SeparateBeforeHide) {
+        if matches!(detach, Detach::TabMenu) {
+            // Pick the document in Deskbar before choosing Remove from Group on its tab.
+            rig.request_ok(Request::Activate { id });
+            check_bundle_owners(&mut rig);
+        }
+        rig.request_ok(Request::UngroupWindow { id });
+        check_bundle_owners(&mut rig);
+        rig.state.restore_visible_tab(front);
+        check_bundle_owners(&mut rig);
+    }
+    rig.request_ok(Request::GroupApp { app_id, grouped: true });
+    check_bundle_owners(&mut rig);
+
+    let front = rig.state.focused_window().expect("Group All must leave a document ready for typing");
+    let active = windows.iter().position(|w| *w == front).unwrap();
+    rig.state.press_physical(&[30]);
+    assert_eq!(clients[active].take_keys(&mut rig), [30, 30]);
+    for (client, w) in clients.iter_mut().zip(&windows) {
+        let info = rig.state.window_infos_with_frames().into_iter().find(|i| i.id == w.id()).unwrap();
+        let tab = info.tab_frame.unwrap();
+        click(&mut rig, ((tab.x + tab.width / 2) as f64, (tab.y + tab.height / 2) as f64).into());
+        check_bundle_owners(&mut rig);
+        rig.state.press_physical(&[36]);
+        assert_eq!(client.take_keys(&mut rig), [36, 36], "tab {} did not take typing", w.id());
+    }
+}
+
+#[test]
+fn group_all_after_hide_and_ungroup() {
+    isolated("input_handler::bundle_input_tests::group_all_after_hide_and_ungroup", || regroup_after_hide(Detach::UngroupWindow));
+}
+
+#[test]
+fn group_all_after_hide_and_remove_from_group() {
+    isolated("input_handler::bundle_input_tests::group_all_after_hide_and_remove_from_group", || regroup_after_hide(Detach::TabMenu));
+}
+
+#[test]
+fn group_all_after_separating_a_row_and_toggling_the_app() {
+    isolated("input_handler::bundle_input_tests::group_all_after_separating_a_row_and_toggling_the_app", || regroup_after_hide(Detach::SeparateBeforeHide));
+}
+
 #[test]
 fn cancelling_twitcher_leaves_a_bundled_tab_and_a_hidden_stack_alone() {
     isolated("input_handler::bundle_input_tests::cancelling_twitcher_leaves_a_bundled_tab_and_a_hidden_stack_alone", || {
@@ -242,18 +341,10 @@ fn typing_and_return_belong_to_the_panel_until_the_window_has_focus() {
 #[test]
 fn the_strip_and_rows_take_clicks_and_show_the_last_tab() {
     isolated("input_handler::bundle_input_tests::the_strip_and_rows_take_clicks_and_show_the_last_tab", || {
-        use super::{InputTime, wl_pointer::ButtonState};
         use crate::shell::{deco, groups};
         let mut rig = Rig::start();
         let (mut clients, windows) = bundle(&mut rig);
         let tabs = groups::in_tab_order(&windows);
-        let click = |rig: &mut Rig, pos| {
-            rig.state.warp_pointer(pos);
-            for phase in [ButtonState::Pressed, ButtonState::Released] {
-                rig.state.pointer_button(0x110, phase, InputTime::now());
-            }
-            rig.step();
-        };
         for (i, tab) in tabs.iter().enumerate() {
             rig.state.sync_groups();
             if i != 0 {

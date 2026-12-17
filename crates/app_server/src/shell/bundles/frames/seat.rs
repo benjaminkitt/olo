@@ -87,7 +87,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// A split or a close can leave an exposed window where the panel
     /// was. Only change focus if the keyboard was on that frame.
     pub(super) fn refresh_bundle_focus(&mut self) {
-        for w in self.space.elements() {
+        // Only a live bundle can draw a panel or take its keys. Deskbar
+        // can park every member before we discard the bundle.
+        for w in self.space.elements().chain(self.parked.0.borrow().iter()) {
             if w.has_bundle() && self.bundles.of(w.id()).is_none_or(|b| b.count() == 0) {
                 w.decoration().bundle = None;
             }
@@ -159,7 +161,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub(crate) fn bundle_input(&mut self, w: &WindowElement, input: Input) {
-        let Some(record) = self.bundles.record_mut(w.id()) else { return };
+        let Some(record) = self.bundles.record_mut(w.id()) else {
+            // A press can be cancelled because its window left the bundle.
+            if !matches!(input, Input::Cancel) {
+                tracing::error!(window = w.id(), "panel input reached a window without a bundle");
+            }
+            return;
+        };
         if record.bundle.target() != Target::Bundle {
             return;
         }
