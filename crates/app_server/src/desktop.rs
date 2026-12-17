@@ -1798,9 +1798,12 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// An app's windows brought forward together (Deskbar's row, as BeOS's
     /// roster activates an app; ⌘Tab's own is `twitch_show`): those on the
-    /// chosen one's workspace raised in their order without the keyboard,
+    /// chosen one's workspace, and those on the workspace each other
+    /// display shows, raised in their order without the keyboard,
     /// minimized ones there shown again, and the chosen one restored last,
-    /// in front, with the keyboard. Chosen: never a picture in picture
+    /// in front, with the keyboard. Only the chosen one's display changes
+    /// workspace; a window on a workspace another display isn't showing
+    /// stays there. Chosen: never a picture in picture
     /// where there is another, nor a tab behind its group's front; the one
     /// used last; where none has been since app_server started (`recent`
     /// is kept only while it runs), the one in front. (Each was restored
@@ -1829,8 +1832,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         {
             self.switch_workspace_on(&o, self.workspace_of(&front));
         }
+        // Each display shows a workspace of its own. On the chosen one's
+        // display the rest are those on its workspace, just gone to; on
+        // any other, those on the workspace that display shows, which
+        // stays as it is.
         let (ws, display) = (self.workspace_of(&front), self.display_of(&front));
-        let others: Vec<WindowElement> = ranked.into_iter().map(|(_, w)| w).filter(|w| self.workspace_of(w) == ws && self.display_of(w) == display).collect();
+        let others: Vec<WindowElement> = ranked.into_iter().map(|(_, w)| w).filter(|w| if self.display_of(w) == display { self.workspace_of(w) == ws } else { self.shows(w) }).collect();
         for w in &others {
             if self.parked.0.borrow().contains(w) {
                 self.unpark(w);

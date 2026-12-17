@@ -11518,9 +11518,13 @@ first configure, a tile's configures without it, ⌘Tab back with a
 keyboard enter and no configure), and checked the same way after:
 Alacritty switched away from and back to by ⌘Tab and by Deskbar, told
 each time. *Deskbar's row* brings an app forward as ⌘Tab does
-(`activate_app`): its windows on the chosen one's workspace raised in
-their order without the keyboard, minimized ones there shown again,
-and the chosen one restored last with the keyboard: never a picture in
+(`activate_app`): its windows on the chosen one's workspace, and on the
+workspace each other display shows, raised in their order without the
+keyboard, minimized ones there shown again, and the chosen one restored
+last with the keyboard. Only the chosen one's display changes
+workspace: a window on a workspace another display isn't showing stays
+there (`one_request_brings_back_the_windows_on_every_display`, on the
+rig's two panels). The chosen one is never a picture in
 picture where there is another, nor a tab behind its group's front;
 the one used last, else the one in front (`recent` is kept only while
 app_server runs). Each was restored in turn: every window had the

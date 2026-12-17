@@ -186,10 +186,12 @@ pub enum Request {
         id: WindowId,
     },
     /// Bring these windows forward together, as clicking an application
-    /// in Deskbar does: minimized ones come back, and if they are on
-    /// another workspace it goes there. Among themselves they keep the
-    /// order they were used in, so the one used last ends in front, with
-    /// the focus.
+    /// in Deskbar does. Among themselves they keep the order they were
+    /// used in, so the one used last ends in front, with the focus, and
+    /// its display goes to its workspace if it shows another. The rest
+    /// come back, minimized ones too, where they are on the workspace
+    /// their display shows: no other display changes workspace, and a
+    /// window on a workspace that isn't showing stays there.
     ActivateAll {
         ids: Vec<WindowId>,
     },
