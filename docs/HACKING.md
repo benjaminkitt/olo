@@ -11501,7 +11501,13 @@ to right, the one they're all on checked (`move:N:OUTPUT`, a
 `requests`), and with several displays (All) to the Next / Previous
 Display (the `next-display` shortcuts for each window), and Move (All)
 to Agent Screen ▸ (as the window menu's; a workspace heading's menu has
-Move All Windows to Agent Screen ▸ too).
+Move All Windows to Agent Screen ▸ too). Both menus act on the windows
+they listed when they opened: `team_command` and `heading_command` are
+given those ids (`drawn`) and take the ones still open (`still_open`).
+They never work the list out again at the choice, since a window that
+joined the row while the menu was open was closed by a Close that named
+one window (2026-12-17). A heading's Move All and Show on AirPlay name
+the workspace itself, whatever is on it.
 
 **A window activated is told so** (`WindowElement::set_activate`;
 Ben, 2026-11-24: switched to "by clicking on the app on the deskbar or
