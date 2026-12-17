@@ -90,6 +90,8 @@ use smithay_drm_extras::{
 use tracing::{debug, error, info, trace, warn};
 
 mod shared_probe;
+#[cfg(test)]
+mod sleep_tests;
 
 // we cannot simply pick the first supported format of the intersection of *all* formats, because:
 // - we do not want something like Abgr4444, which looses color information, if something better is available
@@ -735,7 +737,7 @@ impl Backend for UdevData {
         if on {
             // The next frame on each turns it back on.
             for &node in self.backends.keys() {
-                self.loop_handle.insert_idle(move |state| state.render(node, None, state.clock.now()));
+                self.loop_handle.insert_idle(move |state| state.wake_outputs(node));
             }
             info!("displays on");
             return;
@@ -2061,7 +2063,57 @@ impl Drop for SurfaceData {
     }
 }
 
+/// Smithay can commit a frame on any output on the card when setting up
+/// a connector or restoring modifiers. Even a black frame wakes a monitor.
+/// Keep only the handles. The scanner owns the current modes and CRTC map.
+#[derive(Default)]
+struct PendingOutputs {
+    connectors: Vec<connector::Handle>,
+    restore: bool,
+}
+
+enum WakeStep {
+    Restore,
+    Connect(connector::Handle),
+    Settle,
+    Draw,
+}
+
+impl PendingOutputs {
+    fn setup_now(&mut self, handle: connector::Handle, asleep: bool) -> bool {
+        if asleep {
+            if !self.connectors.contains(&handle) {
+                self.connectors.push(handle);
+            }
+            return false;
+        }
+        // A hotplug event can beat the idle callback on wake.
+        self.connectors.retain(|c| *c != handle);
+        true
+    }
+
+    fn restore_now(&mut self, handle: connector::Handle, asleep: bool) -> bool {
+        self.connectors.retain(|c| *c != handle);
+        self.restore = asleep;
+        !asleep
+    }
+
+    fn wake(self, mut run: impl FnMut(WakeStep)) {
+        if self.restore {
+            run(WakeStep::Restore);
+        }
+        if !self.connectors.is_empty() {
+            for handle in self.connectors {
+                run(WakeStep::Connect(handle));
+            }
+            run(WakeStep::Settle);
+        }
+        run(WakeStep::Draw);
+    }
+}
+
 struct BackendData {
+    pending_outputs: PendingOutputs,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
     non_desktop_connectors: Vec<(connector::Handle, crtc::Handle)>,
     leasing_global: Option<DrmLeaseState>,
@@ -2302,6 +2354,7 @@ impl AnvilState<UdevData> {
                 registration_token,
                 drm_output_manager,
                 drm_scanner: DrmScanner::new(),
+                pending_outputs: PendingOutputs::default(),
                 non_desktop_connectors: Vec::new(),
                 covered: Vec::new(),
                 looking_again: None,
@@ -2382,12 +2435,7 @@ impl AnvilState<UdevData> {
             return;
         };
 
-        let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-        let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-
         let output_name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
-        info!(?crtc, "Trying to setup connector {}", output_name,);
-
         let drm_device = device.drm_output_manager.device();
 
         let non_desktop = drm_device
@@ -2407,6 +2455,10 @@ impl AnvilState<UdevData> {
             })
             .unwrap_or(false);
 
+        if !non_desktop && !device.pending_outputs.setup_now(connector.handle(), self.backend_data.displays_off) {
+            return;
+        }
+        info!(?crtc, "Trying to setup connector {}", output_name,);
         let display_info = display_info::for_connector(drm_device, connector.handle());
         // The kernel's copy of the EDID when the DRM route gives nothing
         // (Apple Silicon's DCP).
@@ -2588,6 +2640,8 @@ impl AnvilState<UdevData> {
                 planes.overlay.clear();
             }
 
+            let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
+            let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
             let drm_output = match device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
                 crtc,
                 drm_mode,
@@ -2718,6 +2772,16 @@ impl AnvilState<UdevData> {
         true
     }
 
+    fn restore_modifiers(&mut self, node: DrmNode) {
+        let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
+        let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
+        let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
+        let _ = device
+            .drm_output_manager
+            .lock()
+            .try_to_restore_modifiers::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(&mut renderer, &DrmOutputRenderElements::default());
+    }
+
     fn connector_disconnected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
         // Its windows to the main display first, while it's still there
         // to leave, remembered for when it's plugged in again
@@ -2734,6 +2798,7 @@ impl AnvilState<UdevData> {
             return;
         };
 
+        device.identifying.remove(&connector.handle());
         device.covered.retain(|(c, _)| *c != connector.handle());
         if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
             let _ = device.non_desktop_connectors.remove(pos);
@@ -2751,14 +2816,9 @@ impl AnvilState<UdevData> {
             self.space.refresh();
         }
 
-        let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
-        let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-        let _ = device.drm_output_manager.lock().try_to_restore_modifiers::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
-            &mut renderer,
-            // FIXME: For a flicker free operation we should return the actual elements for this output..
-            // Instead we just use black to "simulate" a modeset :)
-            &DrmOutputRenderElements::default(),
-        );
+        if device.pending_outputs.restore_now(connector.handle(), self.backend_data.displays_off) {
+            self.restore_modifiers(node);
+        }
         // Any live fullscreen window that could not migrate (e.g. last
         // display unplugged) leaves fullscreen cleanly so it is never
         // stranded invisible when a display returns.
@@ -2782,6 +2842,27 @@ impl AnvilState<UdevData> {
                 self.connector_connected(node, info, crtc);
             }
         }
+    }
+
+    fn wake_outputs(&mut self, node: DrmNode) {
+        if self.backend_data.displays_off {
+            return;
+        }
+        let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
+        std::mem::take(&mut device.pending_outputs).wake(|step| match step {
+            WakeStep::Restore => self.restore_modifiers(node),
+            WakeStep::Connect(handle) => {
+                let scanner = &self.backend_data.backends[&node].drm_scanner;
+                if let Some(info) = scanner.connectors().get(&handle)
+                    && info.state() == connector::State::Connected
+                    && let Some(crtc) = scanner.crtc_for_connector(&handle)
+                {
+                    self.connector_connected(node, info.clone(), crtc);
+                }
+            }
+            WakeStep::Settle => self.displays_settled(),
+            WakeStep::Draw => self.render(node, None, self.clock.now()),
+        });
     }
 
     fn device_changed(&mut self, node: DrmNode) {

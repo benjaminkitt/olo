@@ -14879,8 +14879,13 @@ use Xcursor. Restart those apps to pick up the new pointer.
 
 When the displays sleep for idleness, `Backend::set_displays_on(false)`
 clears every CRTC on DRM (DPMS off) and rendering stops, since any frame
-would turn them back on; input, waking from sleep or a returning session
-calls it with `true` and renders again.
+would turn them back on. The DRM scanner still tracks plugs and unplugs.
+Setting up a connector or restoring modifiers after an unplug can send a
+frame to any display on the card, so app_server defers both until wake.
+A monitor plugged in for the first time during sleep lights at the next
+wake, as does one that reconnects. Input, resume or a returning session
+calls `set_displays_on(true)`. Each card uses the current connector and
+CRTC mappings, settles the layout and draws again.
 
 ### The pointer on a thread of its own (app_server input_thread.rs)
 
