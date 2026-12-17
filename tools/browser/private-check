@@ -66,8 +66,13 @@ def exercise(desk, server, destination):
             raise RuntimeError("The display launched another Browser")
         until(lambda: len(server.entries) > before, 30)
         expected = ["entry=" + prior if prior else "", prior, prior, MARK if private else "ordinary"]
-        if server.entries[before:] != [expected]:
-            raise RuntimeError("Cookies or site databases crossed profile boundaries")
+        actual = server.entries[before:]
+        if actual != [expected]:
+            kind = "private" if private else "ordinary"
+            raise RuntimeError(
+                f"Visit {before + 1} ({kind}) reported {actual!r}. "
+                f"Expected {[expected]!r} for the cookie, local storage, IndexedDB and page marker."
+            )
         if private:
             if desk.window()["title"] != "Browser (Private)" or desk.ask(tree=True):
                 raise RuntimeError("A private window exposed its title or controls")
