@@ -35754,3 +35754,21 @@ Group All Windows
 
 Ungroup All Windows
 Разгруппировать все окна
+
+{} couldn’t find that window.
+Приложение {} не нашло это окно.
+
+{} can’t move one window on its own. Move all its windows together.
+Приложение {} не может переместить одно окно отдельно. Переместите все его окна вместе.
+
+A copy of {} couldn’t start on the other screen.
+Не удалось запустить копию приложения {} на другом экране.
+
+{} stays on this desktop.
+Приложение {} остаётся на этом рабочем столе.
+
+{} stays on this desktop. Move its windows one at a time.
+Приложение {} остаётся на этом рабочем столе. Перемещайте его окна по одному.
+
+{} couldn’t restart on the other screen.
+Не удалось перезапустить приложение {} на другом экране.

@@ -34851,3 +34851,21 @@ Group All Windows
 
 Ungroup All Windows
 모든 창 그룹 해제
+
+{} couldn’t find that window.
+{}에서 해당 창을 찾지 못했습니다.
+
+{} can’t move one window on its own. Move all its windows together.
+{}에서는 창 하나만 옮길 수 없습니다. 모든 창을 함께 옮기세요.
+
+A copy of {} couldn’t start on the other screen.
+다른 화면에서 {}의 복사본을 시작할 수 없습니다.
+
+{} stays on this desktop.
+{} 앱은 이 데스크톱에 남습니다.
+
+{} stays on this desktop. Move its windows one at a time.
+{} 앱은 이 데스크톱에 남습니다. 창을 하나씩 옮기세요.
+
+{} couldn’t restart on the other screen.
+다른 화면에서 {} 앱을 다시 시작할 수 없습니다.

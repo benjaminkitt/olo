@@ -11615,3 +11615,9 @@ Agent Screens isn’t installed.
 Couldn’t move to an agent screen
 Group All Windows
 Ungroup All Windows
+{} couldn’t find that window.
+{} can’t move one window on its own. Move all its windows together.
+A copy of {} couldn’t start on the other screen.
+{} stays on this desktop.
+{} stays on this desktop. Move its windows one at a time.
+{} couldn’t restart on the other screen.

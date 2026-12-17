@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### StyledEdit explains how to move its windows
+
+*16:37* — The German notice names StyledEdit and says to move all its windows together.
+
+![StyledEdit explains how to move its windows](2026-12-17/163748-stylededit-explains-how-to-move-its-windows.png)
+
+### The move notice left out the app’s name
+
+*16:37* — The German notice gave the reason in English and didn’t say which app had refused the move.
+
+![The move notice left out the app’s name](2026-12-17/163748-the-move-notice-left-out-the-app-s-name.png)
+
 ### Deskbar shows why Browser couldn’t move
 
 *16:01* — The German notice now gives Browser’s reason in full under “Verschieben fehlgeschlagen”.

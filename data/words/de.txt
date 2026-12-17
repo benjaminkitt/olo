@@ -35151,3 +35151,21 @@ Alle Fenster gruppieren
 
 Ungroup All Windows
 Gruppierung aller Fenster aufheben
+
+{} couldn’t find that window.
+{} konnte dieses Fenster nicht finden.
+
+{} can’t move one window on its own. Move all its windows together.
+{} kann ein einzelnes Fenster nicht verschieben. Verschieben Sie alle Fenster zusammen.
+
+A copy of {} couldn’t start on the other screen.
+Eine Kopie von {} konnte auf dem anderen Bildschirm nicht gestartet werden.
+
+{} stays on this desktop.
+{} bleibt auf diesem Desktop.
+
+{} stays on this desktop. Move its windows one at a time.
+{} bleibt auf diesem Desktop. Verschieben Sie die Fenster einzeln.
+
+{} couldn’t restart on the other screen.
+{} konnte auf dem anderen Bildschirm nicht neu gestartet werden.

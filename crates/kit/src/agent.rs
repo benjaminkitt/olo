@@ -549,6 +549,34 @@ mod tests {
     use super::*;
     use olo_interface::{point, size};
 
+    #[test]
+    fn a_refused_move_names_the_app_and_keeps_the_system_error() {
+        use crate::moving::{MoveTo, Moved, ask};
+
+        // The app id, language, listener and restart check belong to the process.
+        const CHILD: &str = "OLO_TEST_REFUSED_MOVE";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = crate::test_dir::with_limit("move-", 80);
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        olo_kit_base::keys::set_app_id("olo.pool");
+        crate::words::set("de");
+        let _listener = commands::listen(answer).unwrap();
+        let pid = std::process::id();
+        assert_eq!(ask(pid, &MoveTo { surface: Some(42), ..Default::default() }), Moved::failed("Token Pool konnte dieses Fenster nicht finden."));
+        for (error, suffix) in [("  Permission denied.\n", " Permission denied."), ("  ", "")] {
+            crate::on_upgrade_check(move |_| Err(std::io::Error::other(error)), || {});
+            assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Pool konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));
+        }
+    }
+
     #[cfg(feature = "lint")]
     #[test]
     fn an_open_menu_follows_its_window_off_the_commands_socket() {

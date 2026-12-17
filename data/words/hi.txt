@@ -35154,3 +35154,21 @@ Group All Windows
 
 Ungroup All Windows
 सभी विंडो का समूह खोलें
+
+{} couldn’t find that window.
+{} को वह विंडो नहीं मिली।
+
+{} can’t move one window on its own. Move all its windows together.
+{} एक विंडो को अलग से नहीं खिसका सकता। इसकी सभी विंडो एक साथ खिसकाएँ।
+
+A copy of {} couldn’t start on the other screen.
+दूसरी स्क्रीन पर {} की कॉपी शुरू नहीं हो सकी।
+
+{} stays on this desktop.
+{} इसी डेस्कटॉप पर रहेगा।
+
+{} stays on this desktop. Move its windows one at a time.
+{} इसी डेस्कटॉप पर रहेगा। इसकी विंडो एक-एक करके खिसकाएँ।
+
+{} couldn’t restart on the other screen.
+दूसरी स्क्रीन पर {} फिर से शुरू नहीं हो सका।

@@ -29447,8 +29447,12 @@ a report, the notice shows the error instead.
   part of the desktop (a layer: Tracker's desktop; resident), goes by a
   copy of the app started there with that window's state
   (`on_move_window`, `moving::start_copy`) and let go here: Tracker's
-  folder and Find windows, Terminal's windows. Otherwise it says why it
-  stays.
+  folder and Find windows, Terminal's windows. If the app refuses, the
+  notice shows its reason verbatim. Name the app and translate the
+  sentence. A move hook can use `WindowMove::missing_window` if the
+  window has closed. The kit suggests moving all windows together only
+  when the app can leave this desktop, and moving them one at a time
+  only when the app has a hook for that.
 - Any other program is moved by the olo-wlproxy holding its connection
   (`move PID PATH SURFACE FROM`, above). All of the program on `from`
   goes together when every window there is moving (`SURFACE` `*`); one

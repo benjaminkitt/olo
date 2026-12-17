@@ -1249,7 +1249,8 @@ impl Hub {
 /// person's): a folder or Find window goes as a Tracker there opens it,
 /// as it was; the desktop and the rest stay.
 fn move_window(surface: u32) -> Result<olo_kit::WindowMove, String> {
-    let (id, info) = shared().infos.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, i)| i.surface == Some(surface)).map(|(id, i)| (*id, i.clone())).ok_or("it has no such window")?;
+    let (id, info) =
+        shared().infos.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, i)| i.surface == Some(surface)).map(|(id, i)| (*id, i.clone())).ok_or_else(olo_kit::WindowMove::missing_window)?;
     let mut saved = Saved { hidden: hidden(), folders: Vec::new(), find: 0, desktop_selected: Vec::new(), desktop: false };
     match (info.folder, info.find) {
         (Some(f), _) => saved.folders.push(f),

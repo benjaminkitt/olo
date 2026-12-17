@@ -35156,3 +35156,21 @@ Agrupar todas las ventanas
 
 Ungroup All Windows
 Desagrupar todas las ventanas
+
+{} couldn’t find that window.
+{} no encontró esa ventana.
+
+{} can’t move one window on its own. Move all its windows together.
+{} no puede mover una sola ventana. Mueve todas sus ventanas juntas.
+
+A copy of {} couldn’t start on the other screen.
+No se pudo iniciar una copia de {} en la otra pantalla.
+
+{} stays on this desktop.
+{} se queda en este escritorio.
+
+{} stays on this desktop. Move its windows one at a time.
+{} se queda en este escritorio. Mueve sus ventanas una por una.
+
+{} couldn’t restart on the other screen.
+No se pudo reiniciar {} en la otra pantalla.

@@ -143,12 +143,33 @@ pub struct WindowMove {
     pub gone: Box<dyn FnOnce() + Send>,
 }
 
+impl WindowMove {
+    /// The window was gone by the time the app looked for it.
+    pub fn missing_window() -> String {
+        crate::tr!("{} couldn’t find that window.", app_name())
+    }
+}
+
+fn app_name() -> crate::SharedString {
+    crate::words::of_text(&crate::app_menu::app_name())
+}
+
+fn with_error(mut reason: String, error: std::io::Error) -> String {
+    let detail = error.to_string();
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        reason.push(' ');
+        reason.push_str(detail);
+    }
+    reason
+}
+
 /// How the app moves one of its windows to another display (an agent
 /// screen's) while it keeps the others: what a copy of it there needs to
 /// open the window whose surface is given ([`WindowMove`]), or why that
 /// one can't go. Asked on the agents' thread (it may wait for a window's
-/// answer, never from a looper). Without it, only an app with one
-/// window can move (all of it).
+/// answer, never from a looper). Without it, an app can only move
+/// all its windows together.
 pub fn on_move_window(f: impl Fn(u32) -> Result<WindowMove, String> + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).move_window = Some(Arc::new(f));
 }
@@ -180,7 +201,7 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
         olo_interface::ask_windows(Duration::from_secs(1), |cx| (!cx.window_state::<crate::review::NotReviewed>().0 || cx.is_shell_surface()).then(|| (cx.surface_id(), cx.is_shell_surface())));
     let window = to.surface.filter(|s| windows.iter().any(|(id, _)| *id == Some(*s)));
     if to.surface.is_some() && window.is_none() {
-        let _ = reply.send(Moved::failed("it has no such window"));
+        let _ = reply.send(Moved::failed(WindowMove::missing_window()));
         return;
     }
     let shell = windows.iter().any(|(_, shell)| *shell);
@@ -191,13 +212,17 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
     // here). One with no such copy that Deskbar lists (Mail) moves whole,
     // as any other app: kept whole, it couldn't move at all.
     let stays = shell || (olo_interface::is_resident() && (crate::roster::is_background() || move_window.is_some()));
+    if stays && move_window.is_none() {
+        let _ = reply.send(Moved::failed(crate::tr!("{} stays on this desktop.", app_name())));
+        return;
+    }
     if let Some(surface) = window
         && (others > 0 || stays)
     {
         // One of several: a copy there opens it.
         let made = match &move_window {
             Some(f) => f(surface),
-            None => Err("it can't move one of its windows by itself yet".into()),
+            None => Err(crate::tr!("{} can’t move one window on its own. Move all its windows together.", app_name())),
         };
         let made = match made {
             Ok(m) => m,
@@ -212,13 +237,13 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
                 let _ = reply.send(Moved { ok: true, error: None, pid: Some(pid) });
             }
             Err(e) => {
-                let _ = reply.send(Moved::failed(format!("a copy of it couldn't be started there: {e}")));
+                let _ = reply.send(Moved::failed(with_error(crate::tr!("A copy of {} couldn’t start on the other screen.", app_name()), e)));
             }
         }
         return;
     }
     if stays {
-        let _ = reply.send(Moved::failed("it is part of the desktop here, so it stays whole: move its windows one by one"));
+        let _ = reply.send(Moved::failed(crate::tr!("{} stays on this desktop. Move its windows one at a time.", app_name())));
         return;
     }
     // The whole app: said first (it is under way), then re-executed there
@@ -226,7 +251,7 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
     let binary = match Binary::current().for_exec() {
         Ok(binary) => binary,
         Err(e) => {
-            let _ = reply.send(Moved::failed(e.to_string()));
+            let _ = reply.send(Moved::failed(with_error(crate::tr!("{} couldn’t restart on the other screen.", app_name()), e)));
             return;
         }
     };

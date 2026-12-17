@@ -35151,3 +35151,21 @@ Alle vensters groeperen
 
 Ungroup All Windows
 Groepering van alle vensters opheffen
+
+{} couldn’t find that window.
+{} kon dat venster niet vinden.
+
+{} can’t move one window on its own. Move all its windows together.
+{} kan geen los venster verplaatsen. Verplaats alle vensters tegelijk.
+
+A copy of {} couldn’t start on the other screen.
+Er kon geen kopie van {} worden gestart op het andere scherm.
+
+{} stays on this desktop.
+{} blijft op dit bureaublad.
+
+{} stays on this desktop. Move its windows one at a time.
+{} blijft op dit bureaublad. Verplaats de vensters een voor een.
+
+{} couldn’t restart on the other screen.
+{} kon niet opnieuw worden gestart op het andere scherm.

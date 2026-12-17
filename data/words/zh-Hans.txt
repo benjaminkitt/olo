@@ -34851,3 +34851,21 @@ Group All Windows
 
 Ungroup All Windows
 取消所有窗口的分组
+
+{} couldn’t find that window.
+{} 找不到该窗口。
+
+{} can’t move one window on its own. Move all its windows together.
+{} 无法单独移动一个窗口。请一起移动它的所有窗口。
+
+A copy of {} couldn’t start on the other screen.
+无法在另一块屏幕上启动 {} 的副本。
+
+{} stays on this desktop.
+{} 会留在此桌面上。
+
+{} stays on this desktop. Move its windows one at a time.
+{} 会留在此桌面上。请逐个移动它的窗口。
+
+{} couldn’t restart on the other screen.
+无法在另一块屏幕上重新启动 {}。

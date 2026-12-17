@@ -34851,3 +34851,21 @@ Group All Windows
 
 Ungroup All Windows
 すべてのウィンドウのグループ化を解除
+
+{} couldn’t find that window.
+{}はそのウィンドウを見つけられませんでした。
+
+{} can’t move one window on its own. Move all its windows together.
+{}のウィンドウは個別に移動できません。すべてのウィンドウをまとめて移動してください。
+
+A copy of {} couldn’t start on the other screen.
+もう一方の画面で{}のコピーを起動できませんでした。
+
+{} stays on this desktop.
+{}はこのデスクトップに残ります。
+
+{} stays on this desktop. Move its windows one at a time.
+{}はこのデスクトップに残ります。ウィンドウを1つずつ移動してください。
+
+{} couldn’t restart on the other screen.
+もう一方の画面で{}を再起動できませんでした。
