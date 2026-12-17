@@ -108,8 +108,13 @@ something nobody here has is in "Blocked", with what it waits for.
   window's" and "it was sent to … but hasn't shown a window there
   yet". None names the app, and each is English in every language.
   `olo-screen` prints the same words for agents and a terminal, so
-  the plan says what its JSON keeps. Next for the bugs lane; the
-  sentences are the lead's to write.
+  its JSON keeps a `code` beside each sentence. Approved with the
+  design review at 17:32 UTC on 2026-12-17: nine sentences that name
+  the app in all thirteen catalogs, each inside the banner's five
+  lines with an 18-character name at 1×, 1.5× and 2×, and the
+  viewer's two alerts with a bold first line. A Rex test that took
+  PID 1 for another account's (it is the test's own under stay-home)
+  lands with it.
 - **Clear Site Data misses a cache that was locked at launch (P2).**
   Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
   sends the validator. A site's RequestServer that is still closing
@@ -19768,6 +19773,23 @@ spaces when another filter changes. Four tests, each failing on main
   - The unknown-host warning's icon and title sit 2 to 3 px off level
     (`tsession review` says so before and after stage 3), and the
     Vault's Stop Sharing is lit for an item that is not shared (P3).
+  - Agent Screens' Vault Passwords tab cuts its first row in a
+    horizontal third at 2880 × 1800 at 2×. `pane.rs:3754` picks the
+    full controls at 291 pt and the compact ones only below 260, and
+    the full ones need more (P3, found by the tiled lint beside the
+    olo-screen reasons).
+  - The Agent Screens viewer shows the stop icon when some windows
+    stayed behind. That is a part result, and the warning icon says
+    so; the stop icon belongs to "The windows couldn't be moved."
+    (P3, `ScreenPane::alert`).
+  - A click on a kit button moves the keyboard to Armada's root,
+    because the root takes the keyboard on any click that nothing in
+    front takes. The kit's rule is that pressing a button leaves the
+    keyboard where it is, so a person typing a message who presses a
+    pin's button has to click the message field again. The mend is in
+    the kit's `mouse_down`: a Tab stop that takes no click focus keeps
+    the keyboard where it is, whatever is behind it. It changes the
+    input path, so it is its own item with its own tests (P3).
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
