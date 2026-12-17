@@ -36357,7 +36357,7 @@ people.
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
 - ~~**Six P2 entries that had landed and were never closed.**~~ Found
-  by pr-agent-2's sweep of "Not started" against `main` at 17:40 UTC
+  by pr-agent-2's sweep of "Not started" against `main` at 17:38 UTC
   on 2026-12-17, each checked against its commit: dates and times in
   the person's language and clock, all five stages (`b405f1a39` the
   last); two intermittent Armada tests (`275955ea1`); Activity
