@@ -660,7 +660,16 @@ something nobody here has is in "Blocked", with what it waits for.
   `app_server.json` was restored twice. The design agreed at 21:51 UTC:
   Backup refuses to export, import or make its automatic backup when its
   roots are the same folder or one lies inside the other, says so in one
-  sentence and touches nothing. `LEFT_OUT` stays by name.
+  sentence and touches nothing. `LEFT_OUT` stays by name. Amended at
+  22:18 UTC after two more reproductions with bind mounts: a check of
+  the two roots cannot see a folder inside one of them mounted onto the
+  other, so Backup also takes the device and inode of every place it
+  treats by name and refuses when the walk, or an import's target, meets
+  one of them under another name. Two protected names on one inode
+  refuse too, and a failed lookup refuses and is never read as no
+  overlap. Backup guards against mistakes in where Olo's folders point,
+  not against a file system arranged to mislead it; `docs/HACKING.md`
+  names the cases it does not detect.
 - **Backup writes through links (P1, older faults; found by
   `code-review` on the same patch; bugs queue, pr-agent-2).** Two faults
   that do not need overlapping roots. Export and import write each file
@@ -668,7 +677,9 @@ something nobody here has is in "Blocked", with what it waits for.
   link, so a `.NAME.partial` that is already there as a link (in a
   shared folder a backup is exported to, or below Olo's folders) has the
   file it points at emptied and written over, and on import given the
-  entry's mode (`backup.rs:836` and `:1494` on 717a9304b). And import
+  entry's mode (`backup.rs:836` and `:1494` on 717a9304b). A hard link
+  does the same: a `.NAME.partial` already linked to a file Backup
+  leaves out passes the walk's check of names and is emptied. And import
   follows a linked folder below a root, which export skips, so a
   backup's entry under that name is written outside Olo's folders into a
   place the backup made before the import never saved; `docs/HACKING.md`
@@ -677,6 +688,45 @@ something nobody here has is in "Blocked", with what it waits for.
   destination whose folder below the root is a link. Tests with a
   sentinel file that must stay as it was. It decides where a restore may
   write, so the lead reads it twice.
+- **Backup's import can prune the backup it made to undo itself (P0,
+  older fault; found by `code-review` on 2026-12-17; builder-23, its own
+  commit after the overlap refusal).** Import first saves what is there
+  as an automatic backup, then keeps the newest five. Where five older
+  automatic backups carry times in the future (a clock that was wrong
+  and has been corrected), the one just made is the oldest and is
+  removed with its key at once, and the import goes on to replace the
+  vault and its key and tells the person where to find a backup that is
+  gone (`apps/preferences/src/backup.rs:1131` to `:1151`, `:1354`,
+  `:1463` to `:1479` on 717a9304b). Two imports started in the same
+  second also share one name, and the second replaces the first's
+  backup. The backup an import makes gets a name of its own and is
+  never pruned by that import. Test: five older backups given future
+  times, an import with the private test keyring, then the backup the
+  import names is opened again.
+- **StyledEdit: a change made while a closing Save is written is lost
+  (P0, older fault; found by `code-review` on 2026-12-17;
+  design-saveall, its own commit after the styles window).** Close an
+  edited document and choose Save. While the worker writes generation N
+  the text can still be changed: a typed character, or a picture chosen
+  earlier that arrives now. When the save succeeds, `saved` records N
+  and `finish(After::Close)` closes the window although the document is
+  edited again, so the change goes without a question
+  (`apps/styled-edit/src/main.rs:2261` to `:2342` on 187b41150). The
+  window stays open and unsaved when the document has moved on from the
+  generation that was written, and asks again. Test: hold the answer
+  for N, make one edit, release it, and find the window open and
+  edited. Save All's close handling in stage 1 follows the same rule.
+- **The kit runs a command for an agent that its menu shows disabled
+  (P2, older fault, every app; found by `code-review` on 2026-12-17;
+  for ux-1).** `InvokeIn` gives a command's name to `View::command`
+  (`crates/kit/src/agent.rs:504`) without asking whether the window's
+  menu has that item enabled, so an agent can do what a person cannot:
+  in StyledEdit, Save while the file was still being read wrote an empty
+  document over it. StyledEdit checks for itself from the styles
+  window's third pass. The kit should refuse a command whose menu item
+  is disabled and say so in its answer, with a test through the
+  commands socket, and each app's own commands that no menu holds
+  (tool bar families such as a font size) need the app's check.
 - **A Codex saved-turn test sometimes waits out its guard (P3, found by
   pr-agent-2 on 2026-12-17).**
   `commentary_on_the_screen_never_becomes_the_answer`
