@@ -19855,6 +19855,9 @@ spaces when another filter changes. Four tests, each failing on main
   (`1fef3c1de`) and fit at Armada's default width. The rest is
   layout: leave the line out when it cannot be shown whole
   (`crates/screen-pane`).
+  Sweep of 2026-12-17: the shorter notice landed (`1fef3c1de`). Left:
+  the full footer still fits the text into whatever width Stop
+  Controlling leaves, even at 320 pt (`pane.rs:3404`).
 - **The layout lint lost Manage Hosts' first tab once (P3, flaky).**
   On 2026-12-17 one pre-push run failed at dark 1.5× with "tab in
   Manage Hosts ▸ Hosts: could not restore its own tab (button 272 not
@@ -19864,11 +19867,6 @@ spaces when another filter changes. Four tests, each failing on main
   finds it uncovered and then presses, so the dialog moved or was
   sized again between the two while the host was busy
   (`tools/dev/ui-lint`, `reach` and `press`).
-- **The Guide's phone swipe check fails on main (P3).**
-  `website/tools/check-manual.mjs:237` stops with "the listing fits:
-  nothing to test" for page 16, since nothing on that page is wider
-  than a phone any more. The other three swipe checks pass. Found on
-  2026-12-17 at `1fef3c1de`.
 - **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
   in every language (`apps/armada/src/attachments.rs`, with the words
   from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
@@ -19936,35 +19934,6 @@ spaces when another filter changes. Four tests, each failing on main
   the front window on another display. Asked the contributor to keep
   each display's selection independent. Check two displays when the
   revision arrives.
-- **Passwords' empty-store labels are English in German (P3)**: "No
-  items.", "No item selected" and the first-use heading "Sync with
-  1Password?" (builder-24's pictures on 53d9ee95c). The "0 items" count
-  seen earlier reads "0 Objekte" on main. builder-24, after Doctor's
-  buttons.
-- **Weather's widget waits 15 minutes when Passwords isn't running
-  (P3, after issue #61)**: the widget's read fails with "Passwords can't
-  be reached" and tries again a quarter of an hour later, even when
-  Passwords starts and unlocks meanwhile. The unlock counter Passwords
-  writes since #61 could end that wait too. Accepted; goes to main
-  with the batch of 18:55 UTC (builder-22).
-- **Activity Monitor's empty Tuning table runs past its header (P3)**:
-  with no readable settings the table is 6 points taller than its
-  18-point header. In a vertical third a 14-point horizontal scrollbar
-  covers the headings. Reproduced on the base and with the new decimal
-  formatter. With three rows the headings fit. See
-  `apps/activity/src/sections.rs` in the System tab.
-- **The picture review measures a splitter that draws nothing (P3)**:
-  `tsession review` reports a 4.5-point gap at 1.5× between a time and
-  Activity's preview splitter, which draws nothing
-  (`crates/kit/src/widgets/split.rs:156`). The review should measure
-  only what is drawn. The same review flags the folder's Undo and Redo
-  items in German and Japanese ("Widerrufen"): `crates/kit/src/app_menu.rs:428`
-  checks the translated label (`crates/kit/src/undo.rs:198`) against an
-  English prefix. The labels are right; the check should look at the
-  key.
-- **Kache's Settings are English in German (KACHE-SETTINGS-WORDS,
-  P3)**: 17 labels and help texts. builder-24, after Activity Monitor's
-  tabs.
 - **Weather's Days tip says "now" in English (WEATHER-TIP-NOW, P3)**:
   in `apps/weather/src/glance.rs`. In German the Days glance is cut at
   Deskbar's width ("Regen · Max. 12°, m…", whole in its tip): leave
@@ -19973,14 +19942,10 @@ spaces when another filter changes. Four tests, each failing on main
   P3)**: Backup's import and export notes, the counts in Notifications
   and Screenshot ("2 notifications"), Passwords' Apps Allowed,
   DiskBackup's actions and Touchpad's Train Again.
-- **Preferences sends a refused request twice (PREFS-RETRIES-REFUSAL,
-  P3)**: `send()` in `apps/preferences/src/server.rs` retries every
-  error once as a dropped connection, but the protocol's client returns
-  a server's refusal as an error too (`crates/protocol/src/lib.rs`), so
-  a refused request is sent again and its reason is never shown or
-  logged. Retry only a closed connection and show a refusal once. Pull
-  request #69 needs the same for a refused switch-off. Accepted; goes to
-  main with the batch of 18:55 UTC (builder-22).
+  Sweep of 2026-12-17: Train Again and Backup are translated
+  (`26d9adccf`, `4e5ed845d`). Left: Notifications still puts its
+  counts together in English (`history.rs:2144`); Screenshot, Apps
+  Allowed and DiskBackup need a fresh look.
 - **Deskbar's sharing and DiskBackup's progress lines aren't gathered
   (DESKBAR-PRODUCER-WORDS, P3)**: `SharingState::said`
   (`crates/protocol/src/sharing.rs:88`, shown at
@@ -20007,6 +19972,9 @@ spaces when another filter changes. Four tests, each failing on main
   blank; in German in a vertical third at 1.5×, its footer's last button
   ends 2.7 points past the list. Weather's half wasn't reproduced (its
   demo has no fixed clock). Both fixes went to main in `fdc58ac24`.
+  Sweep of 2026-12-17: Armada's blank quarter and German footer are
+  fixed (`8c704144f`). Left: Weather's tile, which did not reproduce;
+  check it with the same forecast time.
 - **The pre-push checks can't build a release on ARM Linux
   (PREPUSH-AARCH64, P3)**: their own checkout lacks
   `vendor/ghostty-vt/lib/aarch64-linux-gnu/libghostty-vt.a`, which is
@@ -20023,6 +19991,10 @@ spaces when another filter changes. Four tests, each failing on main
   column preview's Size, Created and Modified, the preview pane's
   Document and Open, the status bar's "N GB free" and sizes in "bytes"
   stay English (seen in dates stage four's pictures).
+  Sweep of 2026-12-17: folder counts, free space and sizes follow the
+  language (`23a7ce059`, `6dbe08d0e`). Left: Get Info still paints
+  its English keys (`panels.rs:112`, `:206`), the same fault as
+  "Tracker's Get Info labels stay English".
 - **Agent Screens' update waits for a person after a network failure
   (HOST-SYNC-RETRY, P3)**: when the install fails,
   `crates/armada-core/src/host_sync.rs` records `Failed` and tries again
@@ -20065,11 +20037,6 @@ spaces when another filter changes. Four tests, each failing on main
   by kind and pause state, not by placement, so a column widget hidden
   by a row Deskbar is still sampled. Idle cost. Found in design-2's
   read for widgets in a row.
-- **Rex Client's settings are partly English in German (P3)**: the
-  pre-push checks' German review lists "Connected", "Rex’s own server.
-  It can’t be disconnected or removed." and "Ask to run commands on this
-  computer" in Olo Rex Client-Einstellungen, and "Move Up" in Standard-
-  Apps ▸ Öffnen mit.
 - **Four Doctor SSH tests fail under umask 002
   (DOCTOR-SSH-FIXTURE-UMASK, P3)**: their fixture files and folders come
   out 0664 and 0775, which `apps/doctor/src/pqc/ssh.rs` (lines 150 and
@@ -20082,19 +20049,6 @@ spaces when another filter changes. Four tests, each failing on main
   wrong reason. Give fixture files and folders explicit private modes
   and leave the production checks as they are. (Reported with pull
   request #72; found by reading the code, not by running it.)
-- **Agent Screens can keep an old release tag after a handoff
-  (AGENT-SCREENS-STALE-TAG, P3)**: `place_prefix` in
-  `crates/release/src/lib.rs` writes `share/olo/version`, then
-  `release.sha256`, then `release.json`, after copying the payload. The
-  daemon's handoff stops host sync, which sends the helper SIGTERM
-  (`host_sync.rs`), so a signal between the version and the JSON leaves
-  the new version beside the old tag. Host sync reads the two tags
-  (`crates/armada-proto/src/release.rs:61`) and asks for the install
-  again, and `screen install` (`crates/rex-link/src/screens.rs:4538`)
-  skips it on the version alone, so the old tag stays. Write the
-  metadata as one step, or check both before skipping. Fixed in
-  `screen install`, which now checks both; on main since the batch of
-  19:54 UTC (builder-15).
 - **German ui-lint flags the Agent Screens icon in Armada's Activity and
   Fleet in a horizontal third (P3)**: `tools/dev/ui-lint --dev --tiles`
   in German marks the same icon in both, 21 points high in a 94 point
@@ -20108,12 +20062,6 @@ spaces when another filter changes. Four tests, each failing on main
   P3)**: the detail pane colours a run of digits only where it follows
   a non-letter, so in "午後3:21:00.007" only "21:00.007" is coloured.
   Colour the whole time.
-- **Preferences' pane names are English in other languages
-  (PREFS-PANE-NAMES, P3)**: the main window's grid draws `Panel::title()`
-  as given (`apps/preferences/src/main.rs:927`, also the agent button's
-  name at 928), and the titles are English literals (`panel.rs:514`),
-  though the catalogs have them ("Backgrounds" is "Hintergründe"); the
-  window title goes through the catalog.
 - **Armada builds need glibc 2.44 on a 2.44 host (GLIBC-244, P3)**: glibc
   2.44 gives `cosh` and `sinh` new versions, and
   `apps/armada/src/glibc_compat.rs` binds only six f32 functions to their
@@ -20134,6 +20082,10 @@ spaces when another filter changes. Four tests, each failing on main
   Each should use its test folder. Armada core's 42 socket tests build
   paths over 107 bytes under a 64-byte `TMPDIR` and should use shorter
   ones.
+  Sweep of 2026-12-17: Armada's socket paths are shorter
+  (`4a4dbba95`, `e4a723cff`). Left: To Do still writes beside its
+  executable (`crates/todo/src/demo.rs:111`); StyledEdit, Mesa,
+  Session and Rex need a run with a populated home.
 - **Worktrees handed out from a small pool (TREE-POOL, P3, lead
   tooling)**: after Ben's choice on 2026-12-12 to keep a worktree for
   each agent and make them cheap. Today the lead makes a worktree by
@@ -20147,12 +20099,6 @@ spaces when another filter changes. Four tests, each failing on main
   available. Retain checks for existing status settings and creating
   a missing Codex list.
 
-- **Doctor's older "Try Again" and the Installer's progress lines are
-  English in other languages (P3)**: seen while reading pull request
-  #24.
-- **The standalone Installer carries no word catalogs (P3)**:
-  `apps/installer`'s build script bundles none, so it runs in English
-  whatever the language. Found by builder-16.
 - **Preferences' backup tests name a real first name in a home path
   (P3)**: `apps/preferences/src/backup.rs` fixtures should use a made-up
   person, as every other test does. Test only.
@@ -23724,10 +23670,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Mail’s unread count at 1.25× (P3).** The number 5 and the label
   “5 unread” sit one pixel apart vertically. Align them in light and
   dark themes. The same offset appears in German and in v2026.12.16.2.
-- **StyledEdit’s ruler at 1.25× (P3).** The numbers have only 2.4 pt
-  below them in the 12 pt band. Check the space on both sides of the
-  numbers when fixing the one-pixel gap under the ruler at both
-  1.25× and 1.75×.
 - **Kit examples (P3, visual review 266).** After a live switch from
   light to dark, the Tools log still uses the text colours chosen when
   the example started. Check the colour runs against the new paper.
@@ -36356,6 +36298,22 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Thirteen P3 entries that had landed and were never closed.**~~
+  From the same sweep, its P3 part at 17:44 UTC on 2026-12-17, each
+  commit checked on `main`: the Guide's phone swipe check
+  (`aa9f2bbde`), Passwords' empty-store labels (`a0a9bec1a`),
+  Weather's wait when Passwords isn't running (`448b82764`),
+  Activity Monitor's empty Tuning table (`092f3b72f`), the picture
+  review's invisible grip (`ab47d3b2e`), Kache's Settings in German
+  (`4e5ed845d`), Preferences' refusal sent twice (`acb6be0d8`), Rex
+  Client's settings in German (`b4894189d`, `2acccd116`), Agent
+  Screens' stale release tag (`377f0efd5`), Preferences' pane names
+  (`baa0c0f93`), Doctor's "Try Again" and the Installer's progress
+  lines (`b291d1f79`, `13e14f461`, `474a68229`), the Installer's
+  word catalogs (`474a68229`) and StyledEdit's ruler at 1.25×
+  (`02eab6981`). Five more entries landed in part and say what is
+  left; 22 are open with a file and line in the sweep, and 8 need a
+  failing run or a picture before anyone can tell.
 - ~~**Six P2 entries that had landed and were never closed.**~~ Found
   by pr-agent-2's sweep of "Not started" against `main` at 17:38 UTC
   on 2026-12-17, each checked against its commit: dates and times in
