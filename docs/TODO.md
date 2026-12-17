@@ -54,7 +54,15 @@ something nobody here has is in "Blocked", with what it waits for.
   86 bindings landed the same day (`7b6f3e5cf`), with the Files
   menu's title in the person's language. Choose Host, Who's Here, New
   and Playback Speed open beside their menu row when called by key, as
-  Effort, Send Key and Colors do. Stage 3 is next.
+  Effort, Send Key and Colors do. Stage 3 was planned and given its
+  go the same day: 59 page actions under View › Actions (one name on
+  every page), the Job menu's own, Left and Right along a menu bar in
+  the kit, and a list's header taking keys for Sort by Column…. Its
+  design decisions: MCPs & Skills' Scope opens the page's three
+  filters and the page gets no new one, a row dims where it doesn't
+  apply, a bare Stop in a menu says what it stops, and the Vault's
+  Share menu becomes one level. The kit part lands first as its own
+  commit.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -67,7 +75,13 @@ something nobody here has is in "Blocked", with what it waits for.
   can open under itself with headings over its choices, a field of
   several keeps its menu open while its checks are turned, and typing
   in any open kit menu lights the item whose name starts so. Sidebar
-  rows are next.
+  rows landed the same day (`92bdf5776`): a row's count in the tab's
+  disc, a heading with a value, a bare list under the sidebar that
+  reads as one list with it, and a line across the list's top while
+  it is scrolled. Hover against selection in the light look is next,
+  then Armada's own commits. The first of those also gives the
+  keyboard to the agent's row before the Files selection is cleared
+  (the second cause of the keys that died after a click).
 - **A submenu opened in the same turn as its menu runs off the display
   (P2).** Seen on 2026-12-17 in the shortcut bindings' pictures: on a
   1440 × 900 display at 2×, Armada's Colors list opened by key ran off
@@ -19630,6 +19644,18 @@ spaces when another filter changes. Four tests, each failing on main
 
 - **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
   Each still needs its cause checked on `main`.
+  - The notice of a refused move to an Agent Screen shows the app's
+    id in front of the reason ("olo.browser …",
+    `apps/screen/src/main.rs:189`), and its headings "Agent Screens"
+    and "Couldn't move to an agent screen" are English in every
+    language (`crates/kit-base/src/moving.rs:376`, `:386`, `:388`).
+    Deskbar's "Ungroup All Windows" is English in German too. Found
+    by browser-1 while writing the refusal for private windows (P3).
+  - app_server places a submenu from each parent's committed
+    position, else the one it sent, else the one it is about to
+    send. A parent that was sent one position and then given another
+    before it drew is read at the one sent. The kit never does this
+    (P3).
   - Browser's Clear Site Data leaves the HTTP cache: after Site
     Permissions ▸ Clear Site Data ▸ Clear Data the cookies,
     localStorage and IndexedDB are empty, and the next request still
