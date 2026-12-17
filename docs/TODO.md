@@ -61,8 +61,13 @@ something nobody here has is in "Blocked", with what it waits for.
   design decisions: MCPs & Skills' Scope opens the page's three
   filters and the page gets no new one, a row dims where it doesn't
   apply, a bare Stop in a menu says what it stops, and the Vault's
-  Share menu becomes one level. The kit part lands first as its own
-  commit.
+  Share menu becomes one level. The kit part landed first, the same
+  day (`5e29efe94`): Right on a row with no submenu opens the next
+  title and Left the previous one, wrapping and walking through More
+  Menus, a bar with one title keeps its lit row, and a list lends
+  its Tab stop to its column titles (Left and Right move the ring,
+  Return or Space sorts, Escape or Down goes back to the rows).
+  Armada's page actions follow as the second commit.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -88,7 +93,42 @@ something nobody here has is in "Blocked", with what it waits for.
   which a click can still choose (`crates/kit/src/menu.rs:1236`;
   Armada's Colors on a 540 point display). The popup keeps its
   height, each end shows whole rows only, and what is left over
-  goes to that end's arrow band.
+  goes to that end's arrow band. The same lane then takes three
+  entries from the reviews below as one commit: the refused-move
+  notice (the reason alone, in the person's language), the success
+  reply a whole-app move loses, and Deskbar's two group labels. With
+  them go two German words seen in the same pictures: Move All is
+  "Alle bewegen" beside "Verschieben", and Agent Screen is
+  "Agent-Bildschirm" beside "Agenten-Bildschirme". After that, the
+  three flaky tests (the kit's menu tree under a one second deadline,
+  Armada's German Manage Hosts read after one flush, the Guide's
+  swipe test).
+- **Browser profiles (Ben's request).** Separate sets of history,
+  cookies, sign-ins and settings that a person can switch between,
+  in two parts. Part one is the engine and storage: each profile has
+  its own folder, Hub and library writer, the original profile stays
+  where it is with nothing copied, a new profile has a random id
+  under `Profiles/` and its name in `Profiles.json`, agents can list
+  and open profiles (`olo-browser profiles list`, `profiles open ID`),
+  and Browser refuses a move to an Agent Screen while a private
+  window or another profile's window is open. Its kit piece landed
+  on 2026-12-17 (`bffb2af85`): a kit app can leave its launch
+  arguments behind on restart. The rest was read the same day and
+  went back with three mends: the desktop's original profile opens
+  through a symlink as every release so far did, a return to an
+  older Browser keeps the windows when all of them are the
+  original's, and a restart with nothing to reopen leaves one Start
+  Page. Part two is the controls, designed by Claude Fable 5.2 at
+  `xhigh` after the Armada redesign ships. Decided for it already:
+  every window shows its profile's name in its tab and in Deskbar's
+  list; the two refusal sentences that say "its other profiles" are
+  reworded with the word the controls use; a launch that cannot open
+  its profile (a damaged or newer list, a missing folder) shows an
+  alert, where today it ends with a line on stderr; `olo-browser
+  --help` lists the profile commands; Preferences lists the dark
+  page exceptions of the profile it is asked about, where today it
+  always lists the original's; a profile's name has a length limit
+  and two profiles can't share one.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19700,11 +19740,15 @@ spaces when another filter changes. Four tests, each failing on main
     fit ("Getrennt" isn't shown, 1 run in 40 on a busy host). It is
     the same race as the Manage Hosts layout lint below: wait for the
     size, not for one flush (P3, flaky).
+  - In a private Browser window the "Private" label sits about 2
+    points from the address field's edge, with no gap, in English and
+    German (P3).
+  - Deskbar's third menu (Move ▸ Agent Screen ▸ a screen) opens over
+    the foot of the first and covers its last row ("Close All",
+    "Quit") wherever it opens to the right (P3).
   - German History in Armada's Screens keeps "Time:" in English, and
     at 1060 × 680 pt History's transport shows no speed field, so the
     chosen speed shows only in the Screen menu (P3).
-- **Browser profiles (Ben's request).** Separate sets of history,
-  cookies, sign-ins and settings that a person can switch between.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
