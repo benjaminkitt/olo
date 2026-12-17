@@ -1145,7 +1145,10 @@ mod tests {
 
         // Nothing selected: nothing to read, and the badge counts e1.
         assert!(nodes(&window).iter().any(|n| n.role == "Document" && n.value.is_none()), "the reader isn't empty");
-        assert!(nodes(&window).iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some("Status") && n.value.as_deref() == Some("1 decision for you")), "Status's badge doesn't count the decision");
+        assert!(
+            nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Status") && n.value.as_deref() == Some("1 decision for you")),
+            "Status's badge doesn't count the decision"
+        );
 
         // One of a's, by its row pressed: to a, about e1, read whole under the list.
         let row = nodes(&window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.starts_with("Push to origin?"))).expect("e1's row");

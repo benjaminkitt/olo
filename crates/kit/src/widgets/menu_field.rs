@@ -24,7 +24,8 @@
 //! long as they come (a Token Pool's quotas: Ben, 2026-11-13, his ran out
 //! of the window as a row of check boxes).
 
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 use olo_interface::{Bounds, ContentMask, Element, FontWeight, Hsla, IntoElement, Painter, PathBuilder, Pixels, SharedString, WindowCx, point, px};
 use olo_kit_base::metrics as m;
@@ -58,6 +59,45 @@ pub fn line_up(fields: Vec<MenuField>, least: f32) -> Vec<MenuField> {
 }
 
 type OnChange = Rc<dyn Fn(&usize, &mut WindowCx)>;
+type Open = Rc<dyn Fn(Bounds<Pixels>, &mut WindowCx)>;
+
+/// Opens a field's menu from the app's code, as a press on the field
+/// does: for a command that names the field (Agent Armada's "Switch
+/// Project…" opens its location field). The app keeps one, gives it to
+/// the field each time it builds it ([`MenuField::opener`]), and calls
+/// [`Opener::open`] from the command.
+#[derive(Clone, Default)]
+pub struct Opener(Rc<Opening>);
+
+#[derive(Default)]
+struct Opening {
+    /// Where the field was last drawn, in the window.
+    at: Cell<Option<Bounds<Pixels>>>,
+    /// What opens its menu from there, as the field was last built, and
+    /// that field's element: gone once the window is built without it.
+    field: RefCell<Option<(Open, Weak<()>)>>,
+}
+
+impl Opener {
+    pub fn new() -> Opener {
+        Opener::default()
+    }
+
+    /// Opens the menu where a press on the field opens it. False where
+    /// the window doesn't show the field (a sidebar that holds it is
+    /// hidden): show it first, then open it once the window has drawn
+    /// (`WindowCx::flush_then`).
+    pub fn open(&self, cx: &mut WindowCx) -> bool {
+        let field = self.0.field.borrow().as_ref().filter(|(_, shown)| shown.strong_count() > 0).map(|(open, _)| open.clone());
+        match (field, self.0.at.get()) {
+            (Some(open), Some(at)) => {
+                open(at, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+}
 type OnCommand = Rc<dyn Fn(&str, &mut WindowCx)>;
 type OnChosen = Rc<dyn Fn(&[bool], &mut WindowCx)>;
 
@@ -94,12 +134,16 @@ pub struct MenuField {
     mark: Option<(SharedString, olo_theme::Rgba, SharedString)>,
     /// Its menu opens under it ([`MenuField::opens_below`]).
     below: bool,
+    /// What opens its menu from the app's code ([`MenuField::opener`]).
+    opener: Option<Opener>,
     /// Headings in its menu, each with the choice it stands over
     /// ([`MenuField::headings`]).
     headings: Vec<(usize, SharedString)>,
     /// What it says for its choice in place of the menu's words
     /// ([`MenuField::said`]).
     said: Option<SharedString>,
+    /// What it says where `said` doesn't fit ([`MenuField::said_short`]).
+    short: Option<SharedString>,
     /// Several: the item that turns every choice on ([`MenuField::all`]).
     all: Option<SharedString>,
     /// Several: what gets the choices that are on, after each change
@@ -149,8 +193,10 @@ impl MenuField {
             tip: None,
             mark: None,
             below: false,
+            opener: None,
             headings: Vec::new(),
             said: None,
+            short: None,
             all: None,
             on_chosen: None,
         }
@@ -204,6 +250,12 @@ impl MenuField {
         self
     }
 
+    /// What the app opens its menu with from a command ([`Opener`]).
+    pub fn opener(mut self, opener: &Opener) -> Self {
+        self.opener = Some(opener.clone());
+        self
+    }
+
     /// Headings in its menu: each `(i, heading)` stands over choice `i`
     /// and those after it, until the next. Choices before the first
     /// heading are under none, and a line parts them from it (the Helm,
@@ -219,6 +271,16 @@ impl MenuField {
     /// under its host's heading. Agents read it as the field's value.
     pub fn said(mut self, text: impl Into<SharedString>) -> Self {
         self.said = Some(text.into());
+        self
+    }
+
+    /// What the closed field says where [`Self::said`]'s words don't
+    /// fit it: a shorter form of them, whole ("olo" for "olo on
+    /// harbor"), in place of the long form cut with an ellipsis. The
+    /// long form is its tip there, as a cut text's whole is, and agents
+    /// read the long form as its value at every width.
+    pub fn said_short(mut self, text: impl Into<SharedString>) -> Self {
+        self.short = Some(text.into());
         self
     }
 
@@ -398,7 +460,7 @@ impl IntoElement for MenuField {
         let (details, actions, tip) = (self.details.clone(), self.actions.clone(), self.tip.clone());
         let many = self.many.clone();
         let (below, headings, all, on_chosen) = (self.below, self.headings.clone(), self.all.clone(), self.on_chosen.clone());
-        let in_short = counted.clone();
+        let in_short = counted.clone().or_else(|| self.short.clone().filter(|_| self.said.is_some() && self.options.get(self.selected).is_some()));
         let label = self.label.clone();
         let name = self.label.clone().map(|l| SharedString::from(l.trim_end_matches(':').to_string())).or_else(|| self.name.clone()).unwrap_or_default();
         let (options, selected, on_change) = (self.options.clone(), self.selected, self.on_change.clone());
@@ -407,7 +469,14 @@ impl IntoElement for MenuField {
         let shown = current.clone();
         let quiet = self.quiet;
         let mark = self.mark.clone();
+        // (For its opener: where it is, and that this element is the
+        // window's.)
+        let built = Rc::new(());
+        let place = self.opener.as_ref().map(|opener| (opener.0.clone(), built.clone()));
         let field = control(self.id.clone(), width, m::CONTROL_HEIGHT, move |g, r, s| {
+            if let Some((opening, _)) = &place {
+                opening.at.set(Some(r));
+            }
             let p = theme::palette();
             let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
             let label_color = if quiet || !s.enabled { style::disabled_text(&p) } else { color };
@@ -438,7 +507,8 @@ impl IntoElement for MenuField {
                 let font = style::ui_font(FontWeight::NORMAL);
                 // (Several whose names don't fit: how many of them are
                 // on, whole, not the first name and a half. Their names
-                // are its tip, as a cut text's whole is.)
+                // are its tip, as a cut text's whole is. The same for
+                // words given a shorter form.)
                 match &in_short {
                     Some(counted) if style::text_width(shown.clone(), style::PLAIN_SIZE, font.clone()) > room => {
                         let at = style::label_fit(g, left, field.center().y, style::Align::Left, counted.clone(), style::PLAIN_SIZE, font, value_color, room);
@@ -454,12 +524,15 @@ impl IntoElement for MenuField {
                 super::buttons::focus_underline(g, named.unwrap_or(value), &p);
             }
         })
-        .look((&self.label, &current, &counted, quiet, label_w.to_bits(), unchosen, &self.mark))
+        .look((&self.label, &current, &counted, &self.short, quiet, label_w.to_bits(), unchosen, &self.mark))
         .shrinks()
         .focusable()
-        .agent_value("ComboBox", name, current)
-        .on_click(move |_, cx| {
-            let field = field_bounds(cx.listener_bounds(), label_w);
+        .agent_value("ComboBox", name, current);
+        let opener = self.opener.clone();
+        // What opens its menu, from where the whole control is: a press
+        // on it, and its opener.
+        let open: Open = Rc::new(move |control: Bounds<Pixels>, cx: &mut WindowCx| {
+            let field = field_bounds(control, label_w);
             let chosen = many.as_ref().map(|(chosen, _)| chosen);
             let on = |i: usize| chosen.is_some_and(|c| c.get(i).copied().unwrap_or(false));
             let mut menu = Menu::new(id.to_string());
@@ -581,6 +654,10 @@ impl IntoElement for MenuField {
                 menu::popup_over(cx, menu, field, over, on_choose);
             }
         });
+        if let Some(opener) = &opener {
+            *opener.0.field.borrow_mut() = Some((open.clone(), Rc::downgrade(&built)));
+        }
+        let field = field.on_click(move |_, cx| open(cx.listener_bounds(), cx));
         let field = enable_field(field, self.enabled);
         match tip {
             Some(tip) => field.tip(tip).into_element(),

@@ -1,6 +1,9 @@
-//! Navigation rows share the kit's selection colors and count badges.
-//! Each destination keeps its own key even when the sidebar folds.
+//! The sidebar's shell: its head row with Back, Forward and the location
+//! field, the project's pages as the kit's sidebar rows, and the Helm's
+//! own rows. Each destination keeps its own key even when the sidebar
+//! folds.
 use super::*;
+use olo_kit::widgets::sidebar;
 use olo_kit::words::tr;
 
 pub const ROW: f32 = 28.;
@@ -19,24 +22,28 @@ const ICON_X: f32 = 22.;
 pub const LABEL_X: f32 = 40.;
 pub const INSET: f32 = 14.;
 
+/// The sidebar's ground and the line down its right edge: the kit's, so
+/// the pages, the agents under them and the Helm's rows stand on one.
 pub fn ground() -> Hsla {
-    let p = theme::palette();
-    style::c(olo_theme::mix(p.panel_background, p.document_background, if p.is_dark() { 0.8 } else { 0.55 }))
+    sidebar::ground(&theme::palette())
 }
 
 fn edge() -> Hsla {
-    let p = theme::palette();
-    style::c(olo_theme::mix(p.panel_background, p.panel_text, 0.24))
+    sidebar::edge(&theme::palette())
 }
 
+/// The line from a tree row to the agent it is under.
+pub fn tree_guide(p: &olo_theme::Palette) -> Hsla {
+    style::c(olo_theme::mix(sidebar::row_behind(p, false, false), p.panel_text, 0.22))
+}
+
+/// Behind the sidebar: its head row on the window's own ground with a
+/// line under it, as the page's head row beside it, and its edge.
 pub fn backdrop(height: f32) -> Element {
     canvas(move |g, b| {
         let y = b.top() + px(height);
         style::fill_rect(g, Bounds::from_corners(b.origin, point(b.right(), y)), style::c(theme::palette().panel_background));
-        // In a short window the field below the switch supplies this edge.
-        if height >= HEADER {
-            style::hline(g, b.left(), b.right(), y, edge());
-        }
+        style::hline(g, b.left(), b.right(), y, edge());
         style::vline_left_of(g, b.right(), b.top(), b.bottom(), edge());
     })
     .paint_key(style::key(height.to_bits()))
@@ -50,7 +57,7 @@ pub fn separator() -> Element {
     div().h(px(1.)).w_full().flex_shrink_0().bg(style::c(olo_theme::mix(p.panel_background, p.panel_text, 0.12))).into_element()
 }
 
-fn symbol(g: &mut Painter, b: Bounds<Pixels>, icon: &str, ink: Hsla) {
+pub fn symbol(g: &mut Painter, b: Bounds<Pixels>, icon: &str, ink: Hsla) {
     let c = b.center();
     let at = |x, y| point(c.x + px(x), c.y + px(y));
     let mut path = PathBuilder::stroke(px(1.5));
@@ -157,16 +164,12 @@ impl Destination {
         let edge = style::line_pixels(cx.scale_factor()) / cx.scale_factor();
         let button = olo_kit::widgets::control(title, width + 2. * m::SPACING - edge, ROW, move |g, b, s| {
             let p = theme::palette();
+            // (On the sidebar's ground, in the bands of the kit's own rows.)
             let chosen = selected == Some(true);
-            let ink = if chosen {
-                style::fill_rect(g, b, style::c(style::selection_ground(&p, p.panel_background, true)));
-                style::c(style::selection_text(&p, p.panel_text, true))
-            } else {
-                if s.hovered || s.pressed {
-                    style::fill_rect(g, b, style::shade(&p, p.panel_background, 1.1));
-                }
-                style::c(p.panel_text)
-            };
+            if let Some(band) = sidebar::row_ground(&p, chosen, true, s.hovered || s.pressed) {
+                style::fill_rect(g, b, band);
+            }
+            let ink = sidebar::row_text(&p, chosen, true);
             let y = b.center().y;
             let mut end = b.right() - px(INSET - edge);
             if let Some((count, fill)) = &badge {
@@ -201,44 +204,58 @@ impl Destination {
     }
 }
 
+/// The kit sidebar that lists the project's pages, by its id: what
+/// `sidebar::focus` gives the keyboard.
+pub const PAGES: &str = "project-pages";
+
 impl ArmadaApp {
+    /// The sidebar's head row: Back and Forward, then the location field
+    /// in the room they leave, and Hide Sidebar where the sidebar is the
+    /// only pane showing.
     pub(super) fn mode_header(&self, width: f32, height: f32, alone: bool, cx: &Cx<Self>) -> Element {
-        use olo_kit::widgets::{Segment, SegmentedControl, segmented_width};
-        let modes = ["Helm", "Project"];
-        let room = width - 3. * m::SPACING - 2. * m::CONTROL_HEIGHT - if alone { m::CONTROL_HEIGHT + m::TIGHT } else { 0. };
-        let switch = SegmentedControl::new("armada-view", modes, usize::from(!self.helm.active))
-            .width(segmented_width(&modes.map(Segment::new)).min(room))
-            .enabled(!self.navigation_blocked())
-            .on_choose(cx.msg_with(|i: &usize| Msg::Helm(helm::Message::Switch(*i == 0))));
+        let hide = if alone { m::CONTROL_HEIGHT + m::TIGHT } else { 0. };
+        let room = (width - 2. * m::SPACING - 2. * m::CONTROL_HEIGHT - m::TIGHT - hide).max(60.);
         div().flex().items_center().w_full().h(px(height)).flex_shrink_0()
             .child(self.arrows(cx))
-            .child(div().pl(px(m::SPACING)).child(switch))
+            .child(div().pl(px(m::TIGHT)).child(self.location_field(room, cx)))
             .child(div().flex_1())
             .children(alone.then(|| ArrowButton::on("Hide Sidebar").on_click(cx.msg(Msg::Helm(helm::Message::Sidebar(false))))))
             .into_element()
     }
 
-    pub(super) fn project_sections(&self, width: f32, full: bool, menu_width: f32, cx: &Cx<Self>) -> (Element, Option<Element>) {
+    /// The project's pages as the kit sidebar's rows, each with the page
+    /// it shows (none for a heading): the project's own first, then what
+    /// is the host's under its name, and with `agents` the heading the
+    /// agents' list stands under, with how many of the project's run.
+    pub(super) fn page_rows(&self, agents: bool) -> (Vec<sidebar::Row>, Vec<Option<MainTab>>) {
+        use sidebar::Row;
         let (badges, tips) = self.tab_badges();
-        let w = width - 2. * m::SPACING;
-        let tab = |tab: MainTab, icon| {
+        let page = |tab: MainTab, icon: &'static str| {
             let i = tab.index();
-            Destination { title: LONG_TABS[i], icon, badge: badges[i].clone(), tip: tips[i].clone(), selected: Some(self.tab == tab), action: Msg::SelectTab(i) }.row(w, cx)
+            let mut row = Row::new(icon, LONG_TABS[i]);
+            if let Some((figures, fill)) = &badges[i] {
+                row = row.count(figures.clone(), *fill);
+            }
+            if let Some(tip) = &tips[i] {
+                row = row.tip(tip.clone());
+            }
+            (row, Some(tab))
         };
-        let stack = || div().flex().flex_col().w_full().flex_shrink_0();
-        if !full {
-            let menu = self.section_menu("project-sections", "Project views", &badges, cx).width(menu_width);
-            let alerts = (self.tab != MainTab::TokenPool && badges[MainTab::TokenPool.index()].is_some()).then(|| tab(MainTab::TokenPool, "key"));
-            return (menu.into_element(), alerts);
+        let host = self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id)).map(|h| h.shown_label()).unwrap_or_default();
+        let mut rows = vec![
+            page(MainTab::Board, "insert-table"),
+            page(MainTab::Pins, "document"),
+            page(MainTab::Activity, "activity"),
+            page(MainTab::Vault, "vault"),
+            page(MainTab::Integrations, "integrations"),
+            (Row::heading("Host").value(host), None),
+            page(MainTab::TokenPool, "key"),
+            page(MainTab::Screens, "agent-screens"),
+        ];
+        if agents {
+            let heading = Row::heading("Agents");
+            rows.push((self.shown_project().map_or(heading.clone(), |tree| heading.value(projects::running_said(tree))), None));
         }
-        let top = stack().child(tab(MainTab::Board, "insert-table")).child(tab(MainTab::Pins, "document")).child(tab(MainTab::Activity, "activity")).child(separator());
-        let bottom = stack()
-            .child(separator())
-            .child(div().pl(px(INSET - m::SPACING)).child(StringView::new("Tools").bold(true).height(ROW)))
-            .child(tab(MainTab::Vault, "vault"))
-            .child(tab(MainTab::Integrations, "integrations"))
-            .child(tab(MainTab::TokenPool, "key"))
-            .child(tab(MainTab::Screens, "agent-screens"));
-        (top.into_element(), Some(bottom.into_element()))
+        rows.into_iter().unzip()
     }
 }

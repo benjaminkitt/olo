@@ -18,6 +18,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![A blank error page in Browser](2026-12-17/191530-a-blank-error-page-in-browser.png)
 
+### Armada keeps its agents in a horizontal third
+
+*19:13* — Before and after, 1280 × 800 tiled in thirds. Main left the agents' list 8 points between the filter, the stopped strip and Providers. The sidebar now has no foot row there: the filter stands under the pages' menu, the strip folds into the filter's menu and the list has 102 points.
+
+![Armada keeps its agents in a horizontal third](2026-12-17/191358-armada-keeps-its-agents-in-a-horizontal-third.png)
+
+### Armada's project menu hangs under its field
+
+*19:13* — Before and after. The picker was a panel with a search field that opened over the sidebar. The location field's menu lists the Helm, then each host's projects with how many agents run and how many need you, then New Project… and Manage Hosts…. Typing a name goes to its row.
+
+![Armada's project menu hangs under its field](2026-12-17/191357-armada-s-project-menu-hangs-under-its-field.png)
+
+### Armada's sidebar is one list under a location field
+
+*19:13* — Before and after. Back, Forward and one field that says where the window is replace the Helm and Project switch and the project picker. The pages, the host's two and the agents are rows of one list with one selection, and New, the filter and its menu share the foot's row.
+
+![Armada's sidebar is one list under a location field](2026-12-17/191356-armada-s-sidebar-is-one-list-under-a-location-fi.png)
+
 ### Zoom in Quick Look and save pictures from Armada
 
 *19:07* — Press ⌘+ or ⌘− to zoom, ⌘0 for Actual Size and ⌘9 to fit the window. Save keeps the original picture from Agent Pins or Activity in the host’s folder under Downloads/Olo Agent Armada.

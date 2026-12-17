@@ -312,6 +312,12 @@ impl SearchField {
         let has_text = has_text && self.enabled;
         // (Not to be searched with now: the panel's ground, as a text
         // field that can't be typed in.)
+        // (The field is seen by its well, as a text field is: the review
+        // measures the gaps beside it from there. By its text alone, which
+        // starts past the glass and stops short of the clear button, a
+        // field set evenly between two buttons read as 33 and 30 points
+        // from them: Agent Armada's filter beside New.)
+        crate::review::frame(g, b);
         style::fill_rect(g, style::inset(g, b, 2.0), c(if self.enabled { p.document_background } else { p.panel_background }));
         style::sunken(g, b, &p, self.focused);
         let dim = style::disabled_text(&p);
@@ -1011,6 +1017,36 @@ fn rows_of(widths: &[(f32, bool)], most: f32, fill: bool) -> Vec<(usize, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search field with words in it, set evenly between two buttons,
+    /// is spaced evenly to the review too: it measures the field by its
+    /// well, not by its text between the glass and the clear button.
+    #[test]
+    fn the_review_measures_a_search_field_by_its_well() {
+        use crate::widgets::Button;
+        use olo_interface::{Element, IntoElement as _, ParentElement as _, Styled as _, View, div};
+        struct Row(Child<SearchField>);
+        impl View for Row {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let field = div().w(px(96.0)).h(px(m::CONTROL_HEIGHT)).child(&self.0);
+                div().size_full().p(px(m::WINDOW_INSET)).flex().flex_row().items_start().gap(px(m::TIGHT)).child(Button::new("New")).child(field).child(Button::new("Show")).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Filter", 320.0, 80.0), |cx| {
+            let field = search_field(cx, "Filter…");
+            field.update(cx, |s, cx| s.set_text("docs", cx));
+            Row(field)
+        });
+        // (Once its first frame is drawn: before it, there is nothing to review.)
+        let (review, _) = crate::lint::drawn(&window, |cx| crate::review::review_window(cx, false));
+        assert!(crate::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("Clear Search")), "the field shows no clear button");
+        let uneven: Vec<String> = review.findings.iter().filter(|f| f.kind == "uneven-gaps").map(|f| f.text.clone()).collect();
+        window.close();
+        assert!(uneven.is_empty(), "{uneven:?}");
+    }
 
     #[test]
     fn runs_colour_and_mark() {

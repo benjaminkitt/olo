@@ -61,6 +61,11 @@ pub const ROW: f32 = 24.0;
 pub const TWO_LINE_ROW: f32 = 2.0 * ROW - 8.0;
 /// A heading's.
 pub const HEADING: f32 = 22.0;
+/// How far over the foot of its row a heading's words have their middle:
+/// low in the row, over its own rows. For what an app sets on a
+/// heading's line beside its words (the marks of who else is in a
+/// project, on Agent Armada's Agents heading).
+pub const HEADING_MIDDLE: f32 = HEADING / 2.0 - 2.0;
 /// What a heading after other rows has over it besides, so its group
 /// stands apart from the one before (with a heading a row's step from
 /// the row over it, two groups read as one list with a small word in it:
@@ -229,6 +234,13 @@ pub fn row_ground(p: &olo_theme::Palette, selected: bool, focused: bool, hovered
     }
 }
 
+/// The colour behind a row's words, band or bare ground: for an ink that
+/// must be read against it (a failed agent's name in red on the
+/// selection), in a list drawn on a sidebar's ground.
+pub fn row_behind(p: &olo_theme::Palette, selected: bool, focused: bool) -> olo_theme::Rgba {
+    if selected { style::selection_ground(p, ground_rgba(p), focused) } else { ground_rgba(p) }
+}
+
 /// The colour of a row's words on [`row_ground`].
 pub fn row_text(p: &olo_theme::Palette, selected: bool, focused: bool) -> Hsla {
     style::c(if selected { style::selection_text(p, p.panel_text, focused) } else { p.panel_text })
@@ -236,6 +248,7 @@ pub fn row_text(p: &olo_theme::Palette, selected: bool, focused: bool) -> Hsla {
 
 type ChooseFn = Rc<dyn Fn(&usize, &mut WindowCx)>;
 type EndFn = Rc<dyn Fn(&bool, &mut WindowCx)>;
+type PressFn = Rc<dyn Fn(&usize, &mut WindowCx)>;
 type SymbolFn = Rc<dyn Fn(&mut olo_interface::Painter, Bounds<Pixels>, &str, Hsla)>;
 type PickFn = Rc<dyn Fn(&(usize, Modifiers), &mut WindowCx)>;
 type MenuFn = Rc<dyn Fn(&(usize, Point<Pixels>), &mut WindowCx)>;
@@ -255,12 +268,15 @@ pub struct Sidebar {
     also: Rc<[usize]>,
     on_choose: Option<ChooseFn>,
     on_past_end: Option<EndFn>,
+    on_press: Option<PressFn>,
     symbols: Option<SymbolFn>,
     on_pick: Option<PickFn>,
     on_menu: Option<MenuFn>,
     on_select_all: Option<AllFn>,
     on_reorder: Option<ReorderFn>,
     bare: bool,
+    /// Tab passes it by ([`Sidebar::tab_stop`]).
+    passed: bool,
     checked: Option<Pixels>,
     /// Its rows name pages (`sections`): one cut short is a fault.
     sections: bool,
@@ -294,12 +310,14 @@ impl Sidebar {
             also: Rc::from([]),
             on_choose: None,
             on_past_end: None,
+            on_press: None,
             symbols: None,
             on_pick: None,
             on_menu: None,
             on_select_all: None,
             on_reorder: None,
             bare: false,
+            passed: false,
             checked: None,
             sections: false,
         }
@@ -322,10 +340,30 @@ impl Sidebar {
         self
     }
 
+    /// A row pressed with the pointer, chosen before or by this press
+    /// (`on_choose` hears that first): the app gives the keyboard to what
+    /// the row shows, a page's own list. Chosen with the arrow keys, a
+    /// row leaves the keyboard in the sidebar, which goes on down its
+    /// rows. Without this a press leaves it in the sidebar too.
+    pub fn on_press(mut self, f: impl Fn(&usize, &mut WindowCx) + 'static) -> Self {
+        self.on_press = Some(Rc::new(f));
+        self
+    }
+
     /// Without its ground and edge: over what's behind it (a list's well:
     /// Passwords' sources).
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// Whether Tab stops at it (it does, unless told). A sidebar and the
+    /// list under it are one stop: the one that holds the selection takes
+    /// Tab (`ColumnListView::tab_stop` is the list's), so the keyboard
+    /// lands on the chosen row and never in a list with nothing chosen.
+    /// A press and the arrow keys still give it the keyboard.
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.passed = !stop;
         self
     }
 
@@ -465,7 +503,7 @@ impl Sidebar {
     pub fn build(self, cx: &mut WindowCx) -> Element {
         let state = kept(cx, &self.id);
         let focused = state.focus.contains_focused(cx);
-        let Sidebar { id, rows, chosen, also, on_choose, on_past_end, symbols, on_pick, on_menu, on_select_all, on_reorder, bare, checked, sections } = self;
+        let Sidebar { id, rows, chosen, also, on_choose, on_past_end, on_press, symbols, on_pick, on_menu, on_select_all, on_reorder, bare, passed, checked, sections } = self;
         let controls = checked.filter(|_| on_reorder.is_none() && !rows.iter().any(|r| r.heading));
         let checked = controls.is_some();
         let pitch = if checked { 28.0 } else { ROW };
@@ -496,7 +534,7 @@ impl Sidebar {
                 let row = &painted;
                 if row.heading {
                     // (Low in its row, where it's taller: over its own rows.)
-                    let middle = r.bottom() - px(HEADING / 2.0 - 2.0);
+                    let middle = r.bottom() - px(HEADING_MIDDLE);
                     let (left, right) = (r.left() + px(m::WINDOW_INSET), r.right() - px(m::WINDOW_INSET));
                     let t = style::label(g, left, middle, style::Align::Left, row.label.to_uppercase(), style::SMALL_SIZE, bold, style::secondary_text(&p));
                     if sections && t.right() > right + px(0.5) {
@@ -591,7 +629,7 @@ impl Sidebar {
             if row.heading {
                 return el;
             }
-            let (focus, choose, pick, menu) = (state.focus.clone(), on_choose.clone(), on_pick.clone(), on_menu.clone());
+            let (focus, choose, pick, menu, press) = (state.focus.clone(), on_choose.clone(), on_pick.clone(), on_menu.clone(), on_press.clone());
             let (kept, reorders) = (state.clone(), on_reorder.is_some());
             // (A row's tip waits for the pointer to rest on it: rows are
             // crossed on the way to others.)
@@ -618,9 +656,14 @@ impl Sidebar {
                     && let Some(f) = &pick
                 {
                     f(&(i, held), cx);
-                } else if (chosen != Some(i) || several)
+                    return;
+                }
+                if (chosen != Some(i) || several)
                     && let Some(f) = &choose
                 {
+                    f(&i, cx);
+                }
+                if let Some(f) = &press {
                     f(&i, cx);
                 }
             })
@@ -692,8 +735,10 @@ impl Sidebar {
         if reorders {
             sidebar = sidebar.on_drag_move(on_drag).on_mouse_up(MouseButton::Left, on_release).on_mouse_up_out(MouseButton::Left, on_release_out);
         }
+        if !passed {
+            sidebar = sidebar.tab_stop();
+        }
         sidebar
-            .tab_stop()
             // (Its chosen row shows whether it has the keyboard.)
             .on_focus_changed(|_, cx| cx.invalidate_owner())
             .relative()
@@ -707,23 +752,33 @@ impl Sidebar {
                     f(&(), cx);
                     return;
                 }
-                let step = match e.keystroke.key.as_str() {
-                    "up" if !e.keystroke.modifiers.modified() => -1,
-                    "down" if !e.keystroke.modifiers.modified() => 1,
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                // ↑ and ↓ step a row, and past an end hand on. Home and
+                // End go to its own first and last row, never past them.
+                let (to, past) = match e.keystroke.key.as_str() {
+                    "up" => (stepped(&keys_rows, chosen, -1), Some(false)),
+                    "down" => (stepped(&keys_rows, chosen, 1), Some(true)),
+                    "home" => (stepped(&keys_rows, None, 1), None),
+                    "end" => (stepped(&keys_rows, None, -1), None),
                     _ => return,
                 };
                 cx.stop_propagation();
-                match stepped(&keys_rows, chosen, step) {
-                    Some(to) => {
-                        if let Some(f) = &on_choose {
+                match (to, past) {
+                    (Some(to), _) => {
+                        if chosen != Some(to)
+                            && let Some(f) = &on_choose
+                        {
                             f(&to, cx);
                         }
                     }
-                    None => {
+                    (None, Some(down)) => {
                         if let Some(f) = &on_past_end {
-                            f(&(step > 0), cx);
+                            f(&down, cx);
                         }
                     }
+                    (None, None) => {}
                 }
             })
             .children((!bare).then_some(backdrop))
@@ -814,15 +869,19 @@ mod tests {
         fn body(&mut self, cx: &mut Cx<Self>) -> Element {
             let rows = pages();
             let tall = height(&rows);
+            // (One Tab stop between the two: the one with the chosen row.)
+            let agent = self.agents.state().single().is_some();
             let pages = Sidebar::new("pages", rows, 0)
                 .chosen(self.page)
                 .bare()
+                .tab_stop(!agent)
                 .on_choose(cx.msg_with(|row: &usize| Past::Page(*row)))
                 .on_past_end(cx.msg_with(|down: &bool| Past::Pages(*down)))
                 .build(cx);
             let agents = ColumnListView::new(cx, "agents", &self.agents, [Column::new("Agent", 120.0)], self.listed, |_: &Self, cell, g| cell.text(g, AGENTS[cell.row]))
                 .no_header()
                 .bare()
+                .tab_stop(agent)
                 .row_height(TWO_LINE_ROW)
                 .on_select(cx.msg(Past::Agent))
                 .on_past_end(cx.msg_with(|down: &bool| Past::Agents(*down)));
@@ -1084,6 +1143,33 @@ mod tests {
         });
         assert_eq!(rx.recv_timeout(HANG_GUARD).expect("the window answers"), [(true, false), (false, true)], "the ends with nothing past them");
         assert_eq!(selects(&window), ["reviewer"]);
+        window.close();
+    }
+
+    /// Tab lands on the chosen row, whichever of the two lists has it.
+    /// (With an agent chosen, Tab stopped at the pages first, where no
+    /// row was chosen and nothing showed the keyboard; with a page
+    /// chosen, a second Tab went into the agents with no agent chosen.)
+    #[test]
+    fn tab_stops_once_at_a_sidebar_and_its_list_on_the_chosen_row() {
+        let _lint = crate::lint::Lint::new();
+        let window = two();
+        at_scale(&window, 1.0);
+        // A page is chosen and nothing has the keyboard. Tab gives it to
+        // the pages, and a second Tab leaves it there: ↓ moves the page.
+        assert_eq!(selects(&window), ["Status"]);
+        key(&window, "tab");
+        key(&window, "tab");
+        key(&window, "down");
+        assert_eq!(selects(&window), ["Activity"], "Tab stays with the pages while a page is chosen");
+        // An agent is chosen, and the keyboard is taken away. Tab gives
+        // it to the agents: ↓ moves the agent, and no page is chosen.
+        point_at(&window, row(&read(&window), "builder").center(), true);
+        assert_eq!(selects(&window), ["builder"]);
+        crate::lint::on(&window, |cx| cx.blur()).expect("the window answers");
+        key(&window, "tab");
+        key(&window, "down");
+        assert_eq!(selects(&window), ["reviewer"], "Tab goes to the agents while an agent is chosen");
         window.close();
     }
 

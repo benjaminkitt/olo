@@ -235,15 +235,21 @@ fn helm_keeps_a_disconnected_host_but_releases_a_removed_host() {
         let at = point(px(n.x + 10.), px(n.y + n.height / 2.));
         ask(&window, move |_, cx| cx.headless_click(at));
     };
+    // The Helm is the first place in the location field's menu, over each host's projects.
+    let to_helm = || {
+        let menu = crate::projects::test_host::open_field(&window, "Switch project").expect("the location field opened no menu");
+        assert_eq!(crate::projects::test_host::read_menu(&menu)[..3], ["Helm", "-", "# Studio"]);
+        assert!(crate::projects::test_host::choose(&window, "0"), "Helm can't be chosen");
+    };
     assert!(!olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some("Needs You")));
-    click("Helm");
+    to_helm();
     assert!(comes_to_show(&window, "Overview"));
-    assert!(!olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("Switch project")));
+    assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Switch project") && n.value.as_deref() == Some("Helm")), "the field doesn't say Helm");
     click("Needs You");
     assert!(comes_to_show(&window, "Keep the old build?"));
     ask(&window, |app, cx| app.message(Msg::Go(-1), cx));
     assert!(comes_saying(&window, "a", "Studio", || ()));
-    click("Helm");
+    to_helm();
     assert!(comes_to_show(&window, "Keep the old build?"));
     click("Overview");
     assert!(comes_to_show(&window, "Packing"));
@@ -324,24 +330,24 @@ fn helm_filters_old_failures_and_switches_by_host_without_reading_activity() {
 
     ask(&window, |app, cx| app.command("project", cx));
     assert!(comes_saying(&window, "a", "Office", || ()));
-    let button = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Switch project")).unwrap();
-    let search_top = || {
-        assert!(comes_to_show(&window, "Find a project or host…"));
-        olo_kit::lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some("Find a project or host…")).unwrap().y
-    };
-    let at = point(px(button.x + 10.), px(button.y + 10.));
-    ask(&window, move |_, cx| cx.headless_click(at));
-    let clicked = search_top();
-    assert!(clicked >= button.y + button.height);
-    press("escape");
-    assert!(ask(&window, |app, _| !app.picker.open && !app.helm.active));
+    // The location field lists the Helm, then each host over its projects, the one shown
+    // checked. Choosing that one again goes nowhere. Switch Project… opens the same menu,
+    // and a project chosen under another host goes to that host. Closed, it counts what the
+    // other projects need on both hosts, from the Helm's live summary: Studio's two, a
+    // request each. (With the Helm a row of this menu, a count kept for hosts with no
+    // summary left a request elsewhere unseen until the menu was opened.)
+    use crate::projects::test_host::{choose, field_mark, open_field, read_menu};
+    assert_eq!(field_mark(&window, "Switch project"), Some(("2".into(), "2 other projects need you".into())));
+    let menu = open_field(&window, "Switch project").expect("the location field opened no menu");
+    let places = read_menu(&menu);
+    assert_eq!(places, ["Helm", "-", "# Office", "✓ Site", "# Studio", "Site", "Stopped", "-", "New Project…", "Manage Hosts…"]);
+    assert!(choose(&window, "1"), "the project shown can't be chosen");
+    assert!(ask(&window, |app, cx| olo_kit::menu::shown(cx).is_none() && !app.helm.active));
+    assert!(comes_saying(&window, "a", "Office", || ()));
     assert!(ask(&window, |app, cx| app.command("project.switch", cx)));
-    assert_eq!(search_top(), clicked, "Switch Project covered its own row");
-    ask(&window, |app, cx| {
-        app.picker.search.update(cx, |s, cx| s.set_text("Studio", cx));
-        cx.invalidate();
-    });
-    press("enter");
+    let again = ask(&window, |_, cx| olo_kit::menu::shown(cx)).expect("Switch Project… opened no menu");
+    assert_eq!(read_menu(&again), places, "Switch Project… opened another menu");
+    assert!(choose(&window, "2"), "Studio's project can't be chosen");
     assert!(comes_saying(&window, "c", "Studio", || ()));
     ask(&window, |app, cx| app.command("back", cx));
     assert!(comes_saying(&window, "a", "Office", || ()));

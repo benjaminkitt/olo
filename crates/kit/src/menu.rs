@@ -3317,6 +3317,10 @@ mod tests {
         turned: Vec<usize>,
         sets: Vec<Vec<bool>>,
         chose: Vec<String>,
+        /// What a command opens the field "below" with, and whether the
+        /// window is built without that field.
+        opener: crate::widgets::menu_field::Opener,
+        hid: bool,
     }
 
     enum FieldsMessage {
@@ -3357,10 +3361,11 @@ mod tests {
                 .name("below")
                 .said("olo on alpha")
                 .opens_below()
+                .opener(&self.opener)
                 .on_change(chose("below"))
                 .actions(Menu::new("").item("New Project…", "new"), cx.msg_with(|command: &str| FieldsMessage::Chose(command.to_owned())));
             let over = under(MenuField::new("over", places(), 1)).name("over").on_change(chose("over"));
-            div().size_full().flex().flex_col().gap(px(8.0)).p(px(12.0)).child(below).child(over).child(several("wide", 320.0)).child(several("narrow", 104.0)).into_element()
+            div().size_full().flex().flex_col().gap(px(8.0)).p(px(12.0)).children((!self.hid).then_some(below)).child(over).child(several("wide", 320.0)).child(several("narrow", 104.0)).into_element()
         }
     }
 
@@ -3368,7 +3373,14 @@ mod tests {
 
     /// (At 1×, as a window with no display opens.)
     fn fields() -> olo_interface::WindowHandle<Fields> {
-        crate::open_window(crate::WindowOptions::new("Fields", 420.0, 180.0), |_| Fields { leads: vec![true, false, true], turned: Vec::new(), sets: Vec::new(), chose: Vec::new() })
+        crate::open_window(crate::WindowOptions::new("Fields", 420.0, 180.0), |_| Fields {
+            leads: vec![true, false, true],
+            turned: Vec::new(),
+            sets: Vec::new(),
+            chose: Vec::new(),
+            opener: Default::default(),
+            hid: false,
+        })
     }
 
     /// `f` run on the window's looper, once what was sent it before has
@@ -3593,6 +3605,22 @@ mod tests {
         assert!(gone(&window), "chosen from, it stays open");
         assert_eq!(seen(&window, |fields| fields.chose.clone()), ["below 3"]);
 
+        // A command that names the field opens the same menu from the
+        // same place, through the field's opener.
+        let opened = |window: &olo_interface::WindowHandle<Fields>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |fields, cx| {
+                let _ = tx.send(fields.opener.open(cx));
+            });
+            rx.recv_timeout(HANG_GUARD).expect("the window answers")
+        };
+        assert!(opened(&window), "the opener says the field isn't in the window");
+        let put = in_menu(&window, |menu, _| menu.put).expect("the opener opened the field's menu");
+        assert!(same(put.0, below) && put.1 == Corner::BottomLeft, "the opener hung the menu at {put:?} for a field at {below:?}");
+        assert_eq!(lit(&window).as_deref(), Some("olo"));
+        press(&window, &["escape"]);
+        assert!(gone(&window));
+
         // Left as fields are: the choice over the field, its words on the
         // field's (up by the rows over it, left by the check column).
         let (over, _) = field(&window, "over");
@@ -3604,6 +3632,17 @@ mod tests {
         assert!(offset.y <= px(-over_it) && offset.y > px(-(over_it + ITEM_HEIGHT)) && offset.x < px(0.0), "the choice isn't over the field: {offset:?}");
         assert_eq!(lit(&window).as_deref(), Some("olo"));
         press(&window, &["escape"]);
+        assert!(gone(&window));
+
+        // With the field out of the window its opener opens nothing, and
+        // says so: the app shows what holds the field first.
+        window.update(|fields, cx| {
+            fields.hid = true;
+            cx.invalidate();
+        });
+        crate::lint::drawn(&window, |_| ());
+        assert!(!opened(&window), "the opener opened a field the window doesn't show");
+        assert!(asked(&window, shown).is_none(), "a menu opened for a field that isn't there");
         window.close();
     }
 

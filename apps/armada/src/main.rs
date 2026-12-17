@@ -56,7 +56,7 @@ mod provider_accounts;
 mod private_login;
 mod providers;
 mod project_dialog;
-mod project_picker;
+mod location;
 mod projects;
 mod pushed;
 mod quick_answers;
@@ -153,6 +153,8 @@ pub(crate) const TIGHT_WINDOW_H: f32 = 270.0;
 /// The least the sidebar's list of agents is given beside the host's warnings: three rows
 /// and its frame.
 const SIDEBAR_LIST_LEAST: f32 = 3.0 * 40.0 + 4.0;
+/// The room the sidebar's agents heading keeps for the marks of who else is in the project.
+const PEOPLE_ROOM: f32 = 42.0;
 /// The turning ring under a project's or a host's name while it is read, in points.
 const READING_RING: f32 = 16.0;
 
@@ -377,6 +379,14 @@ enum Msg {
     /// Activate the selected row and give its page the keyboard. Arrow keys stay in the tree.
     AgentRowChosen,
     SelectTab(usize),
+    /// A page chosen in the sidebar's rows, by a key or a press: its tab's index.
+    SidePage(usize),
+    /// A page's row pressed, after `SidePage` where the press chose it.
+    SidePagePressed,
+    /// ↑ on the first page (false) or ↓ on the last (true): on to the agents.
+    PastPages(bool),
+    /// ↑ on the first row of the agents' list (false) or ↓ on its last (true).
+    PastAgents(bool),
     PaneMoved,
     ShowSidebar,
     OpenManageHosts,
@@ -753,7 +763,8 @@ struct ArmadaApp {
     connected_host: Option<crate::config::HostEntry>,
     navigation: navigation::Navigation,
     helm: helm::Helm,
-    picker: project_picker::Picker,
+    /// What opens the location field's menu for Switch Project….
+    location: olo_kit::widgets::menu_field::Opener,
     new_project_host: Option<String>,
     connections: connections::Connections,
     /// Identifies the current visit, including a return to the same host.
@@ -901,6 +912,9 @@ struct ArmadaApp {
     /// Foldable rows currently open / folded in the active project (for View menu enablement).
     side_foldable_open: usize,
     side_foldable_closed: usize,
+    /// The sidebar last showed the pages as rows (not folded into their menu): ↑ from
+    /// the first agent has a row to go to.
+    side_pages: bool,
     /// Sidebar search field (`olo_kit::search::SearchField`) shared with the Filter menu.
     sidebar_search: Child<olo_kit::search::SearchField>,
     /// Whether the sidebar search field was drawn on the last frame (for `edit_field`).
@@ -1186,7 +1200,7 @@ impl ArmadaApp {
             connected_host_id: None,
             connected_host: None,
             helm: helm::Helm::new(helm_tiles, active_only, cx),
-            picker: project_picker::Picker::new(cx),
+            location: Default::default(),
             new_project_host: None,
             navigation: navigation::Navigation::new(saved.as_ref().filter(|_| settings_unread.is_none()).and_then(|s| s.navigation.clone())),
             connections: Default::default(),
@@ -1263,6 +1277,7 @@ impl ArmadaApp {
             side_hidden_stopped_matching: 0,
             side_foldable_open: 0,
             side_foldable_closed: 0,
+            side_pages: false,
             sidebar_search,
             sidebar_search_drawn: false,
             sidebar_find_requested: false,
@@ -1692,9 +1707,6 @@ impl ArmadaApp {
         if let Some(field) = shown.into_iter().find(|field| field.is_focused(cx)) {
             return Some(EditTarget::Field(field));
         }
-        if self.picker.open && self.picker.search.read(cx).is_focused(cx) {
-            return Some(EditTarget::Search(&self.picker.search));
-        }
         if self.helm.active && self.helm.search.read(cx).is_focused(cx) {
             return Some(EditTarget::Search(&self.helm.search));
         }
@@ -1712,11 +1724,7 @@ impl ArmadaApp {
 
     /// Whether any search field in the window (sidebar, Jobs, or Agent Screens) holds focus.
     pub(crate) fn any_search_focused(&self, cx: &Cx<Self>) -> bool {
-        self.picker.open
-            || (self.helm.active && self.helm.search.read(cx).is_focused(cx))
-            || self.sidebar_search.read(cx).is_focused(cx)
-            || self.jobs_pane.search_focused(cx)
-            || self.screens_pane.search_focused(cx)
+        (self.helm.active && self.helm.search.read(cx).is_focused(cx)) || self.sidebar_search.read(cx).is_focused(cx) || self.jobs_pane.search_focused(cx) || self.screens_pane.search_focused(cx)
     }
 
     /// Which tab's message bar is shown and eligible for Edit ▸ Earlier/Later Message right now.
@@ -2460,9 +2468,20 @@ impl ArmadaApp {
         self.selected_files.map(RowKey::Files).or_else(|| self.selected_agent.clone().map(RowKey::Agent))
     }
 
+    /// The tree's row that has the sidebar's one selection: the agent or file manager
+    /// shown, while the Agent page is in front, and a project's screen shown on Agent
+    /// Screens. On every other page a page's row has it, and no row of the tree.
+    fn banded_side_key(&self) -> Option<crate::sidebar_filter::RowKey> {
+        match self.tab {
+            MainTab::Agent => self.selected_side_key(),
+            MainTab::Screens => self.selected_side_key().filter(|key| matches!(key, crate::sidebar_filter::RowKey::Screen(_))),
+            _ => None,
+        }
+    }
+
     /// Highlight the current row, or its nearest folded ancestor. A filter can hide both.
     fn keep_agent_row(&mut self) {
-        let selected_key = self.selected_side_key();
+        let selected_key = self.banded_side_key();
         let query_active = !olo_kit::search::Query::parse(&self.sidebar_query, crate::sidebar_filter::SIDEBAR_KEYS).is_empty();
         let view = crate::sidebar_filter::TreeView {
             rows: self.side_rows.clone(),
@@ -3355,8 +3374,10 @@ impl ArmadaApp {
     /// has as much: [`Self::body`]); its tools at its foot are `menus`' commands.
     fn build_sidebar(&mut self, cx: &mut Cx<Self>, width: f32, height: f32, tight_v: bool, foot: f32, menus: &[Menu]) -> Element {
         use crate::sidebar_filter::{
-            AttentionSeverity, LATCH_W, RowKey, SIDEBAR_KEYS, agent_attention_severity, build_tree_view, fold_summary_fit, fold_summary_line, in_latch_hit_zone, query_wants_stopped, sidebar_facets,
+            AttentionSeverity, LATCH_W, RowKey, SIDEBAR_KEYS, TREE_INSET, TREE_MARK, TREE_TEXT, agent_attention_severity, build_tree_view, fold_summary_fit, fold_summary_line, in_latch_hit_zone,
+            query_wants_stopped, sidebar_facets,
         };
+        use olo_kit::widgets::sidebar::{self, Sidebar};
         // Project the unified row-kind tree through stopped-row hiding, search, and folding.
         let query = olo_kit::search::Query::parse(&self.sidebar_query, SIDEBAR_KEYS);
         let query_active = !query.is_empty();
@@ -3389,16 +3410,11 @@ impl ArmadaApp {
         let (edge, gap) = Self::sidebar_spacing(tight_v, height);
         let available = f32::from(cx.viewport_size().height) - olo_kit::menu::BAR_HEIGHT - if self.standalone_csd { CSD_BAR_HEIGHT } else { 0. };
         let header = shell::header_height(available);
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(px(gap))
-            .px(px(m::SPACING))
-            .pb(px(edge + foot))
-            .size_full()
-            .relative()
-            .bg(shell::ground())
-            .child(shell::backdrop(header));
+        // The column runs from edge to edge, as its pages' rows and its agents' do. What
+        // stands in from the edges (the head row, the host's notices, the foot) is padded
+        // on its own.
+        let padded = move || div().flex().flex_col().gap(px(gap)).px(px(m::SPACING)).w_full().flex_shrink_0();
+        let mut col = div().flex().flex_col().size_full().relative().bg(shell::ground()).child(shell::backdrop(header));
         let mut notices = Vec::new();
         // (A daemon older than `bridge` first: a warning, in its ink, with what it shows
         // every account there said under it in secondary ink, the same Update… on its row.)
@@ -3477,7 +3493,7 @@ impl ArmadaApp {
             }
             // Keep the full explanation in the tip and the agent tree
             // when a wrapped warning would crowd out the list.
-            let others = self.sidebar_fixed_h(tight_v, foot, width, height, true) + SIDEBAR_LIST_LEAST;
+            let others = self.sidebar_fixed_h(tight_v, foot, width, height, header) + SIDEBAR_LIST_LEAST;
             let wide = (width - 2.0 * m::SPACING).max(1.0);
             let font = style::ui_font(FontWeight::NORMAL);
             let wrapped: f32 = said
@@ -3550,75 +3566,103 @@ impl ArmadaApp {
             }
         }
         let hidden = !waiting.is_empty();
-        let budget = height - self.sidebar_fixed_h(tight_v, foot, width, height, true) - warned_h - SIDEBAR_LIST_LEAST;
-        // The fixed height includes the picker and one project menu.
-        let base = header - edge;
-        let tabs = 8. * shell::ROW + gap + 2. - m::CONTROL_HEIGHT;
-        let full = budget >= base + shell::picker_gap(header) + tabs;
-        // In a horizontal third, put the two project controls on one line
-        // if the host warnings would cut into the second agent row.
-        let row = m::CONTROL_HEIGHT + gap;
-        let fold_strip = stopped_in_filter && warned_h > 0. && budget < base;
-        let spare = budget - base - shell::picker_gap(header) + if filter_in_use || fold_strip { 0. } else { row };
-        let paired = tight_v && warned_h > 0. && spare < -40.;
-        let w = width - 2. * m::SPACING;
-        let menu_width = if paired { ((w - m::TIGHT) / 2.).floor().min(w - m::TIGHT - 100.) } else { w };
-        let (sections, tools) = self.project_sections(width, full, menu_width, cx);
-        let mut local = if full { tabs } else if tools.is_some() { shell::ROW + gap } else { 0. };
-        if hidden {
-            local += shell::ROW + if tools.is_none() { gap } else { 0. };
+
+        // The pages stand as rows while the agents under them keep three rows of their
+        // own. In a shorter window they fold into one menu, and the agents' heading goes.
+        let (page_rows, page_tabs) = self.page_rows(true);
+        let pages_h = sidebar::height(&page_rows);
+        let waiting_h = if hidden { sidebar::height(&[sidebar::Row::new("", "")]) } else { 0. };
+        let room = height - self.sidebar_fixed_h(tight_v, foot, width, height, header) - warned_h - waiting_h - SIDEBAR_LIST_LEAST;
+        let full = room >= pages_h;
+        let menu_h = m::CONTROL_HEIGHT + 2. * gap;
+        // A tight window (a horizontal third) has no foot row, where New and the filter
+        // would stand 4 points over the window's edge: the filter is a row under the
+        // pages' menu, New is left to the menu bar and the list's own menu, and the
+        // stopped strip folds into the filter's menu, which has Show Stopped. With the
+        // host's warnings over it an idle filter folds away too, so the list keeps two
+        // rows; Edit ▸ Find…, a query or Show Stopped brings it back.
+        let fold_strip = stopped_in_filter;
+        let filter_row = m::CONTROL_HEIGHT + gap;
+        // (`menu_h`: the pages' menu with the gap over it and the one over the list.)
+        let filter_fits = warned_h == 0. || header + warned_h + menu_h + filter_row + 2. * sidebar::TWO_LINE_ROW + edge + foot <= height;
+        let filter_under_pages = tight_v && (filter_in_use || fold_strip || filter_fits);
+        self.side_pages = full;
+
+        col = col.child(div().px(px(m::SPACING)).w_full().flex_shrink_0().child(self.mode_header(width, header, false, cx)));
+        if !notices.is_empty() {
+            // (A gap under them where the pages' rows follow; their menu brings its own.)
+            col = col.child(padded().pt(px(gap)).pb(px(if full { gap } else { 0. })).children(notices));
         }
-        let nav_extra = base + local + shell::picker_gap(header);
-        let nav = div().flex().flex_col().flex_shrink_0().w_full()
-            .child(self.mode_header(width, header, false, cx))
-            .child(div().h(px(shell::picker_gap(header))));
-        if paired {
-            let picker = self.project_bar(w - menu_width - m::TIGHT, cx);
-            let project = div().flex().items_center().gap(px(m::TIGHT)).child(picker).child(sections);
-            col = col.child(nav.child(project)).children(notices);
-        } else {
-            col = col.child(nav.child(self.project_bar(w, cx))).children(notices).child(sections);
-        }
-        let room = budget - nav_extra;
-        let new_fits = room >= m::CONTROL_HEIGHT + gap;
-        if new_fits {
-            let menu = side_new_menu(menus);
-            let can = menu.items.iter().any(|item| matches!(item,olo_kit::menu::MenuItem::Action(a) if a.enabled));
-            let view = cx.view_ref();
-            let mut header = div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(m::TIGHT))
-                .flex_shrink_0()
-                .h(px(m::CONTROL_HEIGHT))
-                .child(StringView::new("Agents").bold(true).height(HEAD_ROW))
-                .child(StringView::new(self.agents.len().to_string()).dim(true).height(HEAD_ROW));
+        // One selection for the pages and the tree: a row of the tree has it on the Agent
+        // page, and for a project's screen shown on Agent Screens; a page's row has it
+        // everywhere else. Tab stops at the one that has it.
+        let banded = self.banded_side_key().is_some();
+        if full {
+            let chosen = if banded { None } else { page_tabs.iter().position(|tab| *tab == Some(self.tab)) };
+            let tabs: Rc<[Option<MainTab>]> = page_tabs.into();
+            let pages = Sidebar::new(shell::PAGES, page_rows.clone(), 0)
+                .chosen(chosen)
+                .bare()
+                .tab_stop(!banded)
+                .symbols(shell::symbol)
+                .on_choose(cx.listener(move |app: &mut Self, row: &usize, cx| {
+                    if let Some(Some(tab)) = tabs.get(*row) {
+                        app.message(Msg::SidePage(tab.index()), cx);
+                    }
+                }))
+                .on_press(cx.msg(Msg::SidePagePressed))
+                .on_past_end(cx.msg_with(|down: &bool| Msg::PastPages(*down)))
+                .build(cx);
+            let mut held = div().relative().h(px(pages_h)).w_full().flex_shrink_0().child(pages);
+            // Who else is in the project, on the agents' heading: after its word, in the
+            // room its value leaves.
             let people = self.active_tree.as_deref().map(|t| self.people.in_tree(t).to_vec()).unwrap_or_default();
-            if !people.is_empty() && width >= 240. {
-                header = header.child(people_marks(people, olo_kit::person::MARK_ROW, style::Align::Left, Some(42.)));
+            if !people.is_empty()
+                && let Some(heading) = page_rows.last()
+            {
+                let word = f32::from(style::text_width(heading.label.to_uppercase(), style::SMALL_SIZE, style::ui_font(FontWeight::BOLD))).ceil();
+                let value = heading.value.as_ref().map_or(0., |v| f32::from(style::text_width(v.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + m::SPACING);
+                let left = m::WINDOW_INSET + word + m::SPACING;
+                if width - m::WINDOW_INSET - value - left >= PEOPLE_ROOM {
+                    // (On the middle of the heading's own line, as a row's marks are on its name's.)
+                    let size = olo_kit::person::MARK_ROW;
+                    let marks = people_marks_on(people, size, style::Align::Left, Some(PEOPLE_ROOM), true);
+                    held = held.child(div().absolute().left(px(left)).top(px(pages_h - sidebar::HEADING_MIDDLE - size / 2.0)).h(px(size)).child(marks));
+                }
             }
-            col = col.child(header.child(div().flex_1()).child(Button::new("New").id("side-new").menu().enabled(can).on_click(move |_: &olo_kit::ClickEvent, wcx| {
-                let b = wcx.listener_bounds();
-                olo_kit::menu::popup(wcx, menu.clone(), b, olo_kit::Corner::BottomLeft, move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())));
-            })));
+            col = col.child(held);
+        } else {
+            let (badges, tips) = self.tab_badges();
+            let menu = self.section_menu("project-sections", "Project views", &badges, cx).width(width - 2. * m::SPACING);
+            col = col.child(padded().pt(px(gap)).child(menu));
+            // (A fault on Providers stays in view while the pages are folded away.)
+            let pool = MainTab::TokenPool.index();
+            if self.tab != MainTab::TokenPool
+                && let Some((figures, fill)) = &badges[pool]
+                && room >= menu_h + waiting_h.max(sidebar::ROW + m::TIGHT)
+            {
+                let mut row = sidebar::Row::new("key", LONG_TABS[pool]).count(figures.clone(), *fill);
+                if let Some(tip) = &tips[pool] {
+                    row = row.tip(tip.clone());
+                }
+                let rows = [row];
+                let tall = sidebar::height(&rows);
+                let alert = Sidebar::new("project-alert", rows, 0).chosen(None).bare().symbols(shell::symbol).on_choose(cx.msg_with(move |_: &usize| Msg::SelectTab(pool))).build(cx);
+                col = col.child(div().h(px(tall)).w_full().flex_shrink_0().child(alert));
+            }
         }
-        let mut filter_shown = false;
+
+        // The filter: in the foot's row beside New, or in a tight window a row of its
+        // own under the pages' menu.
+        let mut filter = None;
         if !self.is_disconnected() && !self.connecting {
             let can_filter = self.shown_project().is_some() || !self.agents.is_empty() || self.project_file_managers().next().is_some();
-            // (In a very short tile with host warnings above, fold an idle filter row away
-            // so the agents' list keeps at least two rows; Edit ▸ Find… or any active query
-            // / Show Stopped brings it right back.)
-            let list_least = if tight_v { 2.0 * 40.0 + 4.0 + m::TIGHT } else { SIDEBAR_LIST_LEAST };
-            let filter_fits = warned_h == 0.0 || self.sidebar_fixed_h(tight_v, foot, width, height, false) + nav_extra + warned_h + m::CONTROL_HEIGHT + gap + list_least <= height;
-            if can_filter && (filter_in_use || fold_strip || filter_fits) {
-                filter_shown = true;
-
+            if can_filter && (!tight_v || filter_under_pages) {
                 let (v_toggle, v_query, v_down) = (cx.view_ref(), cx.view_ref(), cx.view_ref());
                 let show_stopped = self.sidebar_show_stopped;
                 let agent_list = self.agent_list.clone();
                 let has_rows = !self.side_rows.is_empty();
-                col = col.child(crate::sidebar_filter::filter_row(
+                filter = Some(crate::sidebar_filter::filter_row(
                     "sidebar",
                     &self.sidebar_search,
                     self.sidebar_query.clone(),
@@ -3639,9 +3683,21 @@ impl ArmadaApp {
                 ));
             }
         }
+        let filter_shown = filter.is_some();
         self.sidebar_search_drawn = filter_shown;
+        if tight_v && let Some(filter) = filter.take() {
+            col = col.child(padded().pt(px(gap)).child(filter));
+        }
+        if !full {
+            col = col.child(div().h(px(gap)).w_full().flex_shrink_0());
+        }
 
-        let agent_cols = vec![Column::new("Agent", (width - 2.0 * m::SPACING - 18.0).max(120.0))];
+        // (Its one column is given the least it needs: a list's last column takes the rest
+        // of its width, beside its scroll bar or without one.)
+        let agent_cols = vec![Column::new("Agent", 120.0)];
+        // (What is behind a row's marks and inks: the tree's band, in its colour with the
+        // keyboard or without, or the sidebar's ground.)
+        let tree_keys = self.agent_list.is_focused(cx);
         let row_count = self.side_rows.len();
         let list = ColumnListView::new(cx, "agent-tree-list", &self.agent_list, agent_cols, row_count, move |this: &Self, cell: &mut Cell, g: &mut Painter| {
             // (The row as built, as a press on it is taken: never the tree sorted again for
@@ -3667,19 +3723,20 @@ impl ArmadaApp {
             let depth = row_meta.depth;
             let Some(agent) = this.agents.iter().find(|a| &a.handle == handle) else { return };
             let p = theme::palette();
+            let behind = sidebar::row_behind(&p, cell.selected, tree_keys);
             let indent = (depth as f32) * 14.0;
-            let x0 = b.left() + px(m::CELL_INSET + indent);
+            let x0 = b.left() + px(TREE_INSET + indent);
 
+            // (The line to its parent runs down the parent's latch.)
             if depth > 0 {
-                let gx = b.left() + px(m::CELL_INSET + (depth as f32 - 0.5) * 14.0);
-                let guide = style::c(olo_theme::mix(p.document_background, p.document_text, 0.22));
-                style::vline(g, gx, b.top(), b.bottom(), guide);
+                let gx = b.left() + px(TREE_INSET + TREE_MARK + (depth as f32 - 1.0) * 14.0);
+                style::vline(g, gx, b.top(), b.bottom(), shell::tree_guide(&p));
             }
 
             let y1 = b.top() + px(13.0);
             // Disclosure latch only on rows with visible children; leaves keep zero gap.
             let mark_x0 = if row_meta.has_children {
-                let latch_r = Bounds::centered_at(point(x0 + px(5.0), y1), size(px(10.0), px(10.0)));
+                let latch_r = Bounds::centered_at(point(x0 + px(TREE_MARK), y1), size(px(10.0), px(10.0)));
                 let latch_ink = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
                 style::latch(g, latch_r, !row_meta.folded, latch_ink);
                 x0 + px(LATCH_W)
@@ -3700,10 +3757,10 @@ impl ArmadaApp {
             } else {
                 agent_state_mark(agent)
             };
-            paint_status_mark(g, point(mark_x0 + px(4.0), y1), 8.0, st_mark, if cell.selected { p.list_selected_background } else { p.document_background });
+            paint_status_mark(g, point(mark_x0 + px(TREE_MARK), y1), 8.0, st_mark, behind);
 
-            let text_x = mark_x0 + px(14.0);
-            let right = b.right() - px(m::CELL_INSET);
+            let text_x = mark_x0 + px(TREE_TEXT);
+            let right = b.right() - px(m::WINDOW_INSET);
 
             // At the row's right, quietly: which program the agent is (a terminal's says so).
             // (Where the tree's agents run different programs, or it is a terminal: the
@@ -3717,7 +3774,7 @@ impl ArmadaApp {
             // (A failed row's name in error ink, selected or not, as its line is: selected, it
             // went to plain ink and the row seen read as another kind of row.)
             let failed = matches!(agent.state, AgentState::AuthExpired { .. } | AgentState::ResumeMismatch { .. }) || matches!(agent.state, AgentState::Exited { code } if code != 0);
-            let name_color = if failed { style::c(olo_theme::readable(p.failure, if cell.selected { p.list_selected_background } else { p.document_background }, 4.5)) } else { cell.text_color };
+            let name_color = if failed { style::c(olo_theme::readable(p.failure, behind, 4.5)) } else { cell.text_color };
             // (Who else has its terminal in front of them, before the program's word: in the
             // room the name leaves, giving way before the name does.)
             let here = this.people.on_agent(&agent.tree_id, &agent.handle);
@@ -3732,8 +3789,7 @@ impl ArmadaApp {
             if !here.is_empty() {
                 let name_w = style::text_width(agent.handle.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD));
                 let room = f32::from(end - text_x - name_w) - m::TIGHT;
-                let ground = if cell.selected { p.list_selected_background } else { p.document_background };
-                if let Some(shown) = olo_kit::person::stack(g, end, y1, style::Align::Right, olo_kit::person::MARK_ROW, here, room, ground) {
+                if let Some(shown) = olo_kit::person::stack(g, end, y1, style::Align::Right, olo_kit::person::MARK_ROW, here, room, behind) {
                     name_end = shown.left() - px(m::TIGHT);
                 }
             }
@@ -3782,10 +3838,9 @@ impl ArmadaApp {
                 }
             };
             let sub_color = if is_error {
-                let behind = if cell.selected { p.list_selected_background } else { p.document_background };
                 style::c(olo_theme::readable(p.failure, behind, 4.5))
             } else if is_warn {
-                if cell.selected { warning_ink_on(p.list_selected_background, &p) } else { warning_ink_on(p.document_background, &p) }
+                warning_ink_on(behind, &p)
             } else if cell.selected {
                 cell.text_color.opacity(0.85)
             } else {
@@ -3806,7 +3861,9 @@ impl ArmadaApp {
             cell.say(format!("{} {} {elevated} {state}{}{with}{fold_tag}", agent.handle, badge_text, sub_said));
         })
         .no_header()
-        .row_height(40.0)
+        .bare()
+        .tab_stop(banded || !full)
+        .row_height(sidebar::TWO_LINE_ROW)
         .empty_text(if self.connecting {
             "Connecting to host…"
         } else if self.is_disconnected() {
@@ -3829,111 +3886,119 @@ impl ArmadaApp {
                 }
                 return true;
             }
-            // Other pages keep the selection. Pressing it again won't fire on_select.
-            if this.agent_list.state().single() == Some(row) && !cx.modifiers().modified() {
+            // A plain press on an agent selects its row and shows it, and only then gives
+            // the keyboard to where the person writes. (Given first, it went to what was
+            // still in front, a file manager that the press then put away, and the next
+            // key reached nothing.) A press on the row already selected does the same: its
+            // selection doesn't change, so the list says nothing.
+            // (A file manager's row and a screen's go the same way: each is shown, then
+            // given the keyboard.)
+            if !cx.modifiers().modified() && this.side_rows.get(row).is_some() {
+                this.agent_list.state_mut().select(row);
                 this.message(Msg::AgentRowChosen, cx);
                 return true;
-            }
-            if !matches!(this.side_rows.get(row).map(|meta| &meta.key), Some(RowKey::Screen(_))) {
-                this.give_agent_keyboard(cx);
             }
             false
         }))
         .on_open(cx.msg_with(|_: &usize| Msg::AgentRowChosen))
+        .on_past_end(cx.msg_with(|down: &bool| Msg::PastAgents(*down)))
         .on_context(cx.msg_with(|(row, at): &(usize, olo_kit::Point<Pixels>)| Msg::AgentRowContext(*row, *at)))
         .on_context_past_rows(cx.msg_with(|at: &olo_kit::Point<Pixels>| Msg::SideListContext(*at)));
 
-        let under = if tight_v { (m::WINDOW_INSET - edge - foot).max(0.0) } else { 0.0 };
         if std::mem::take(&mut self.reveal_side_selection)
             && let Some(row) = self.agent_list.state().single()
         {
             self.agent_list.reveal(cx, row);
         }
-        let extra = if new_fits { m::CONTROL_HEIGHT + gap } else { 0. };
-        let shortcuts = full && room > extra + 2. * shell::ROW;
-        let new = (hidden || tools.is_some()).then(|| {
-            let mut group = div().w_full().flex().flex_col().flex_shrink_0();
-            let w = width - 2. * m::SPACING;
-            if hidden {
-                group = group
-                    .child(shell::Destination { title: "Waiting on you", icon: "requests", badge: shell::amber(pending), tip: None, selected: None, action: Msg::SidebarFiltered("state:waiting".into()) }.row(w, cx));
-            }
-            if shortcuts && self.conn.is_some() {
-                if self.shown_project().is_some() {
-                    group = group.child(shell::Destination { title: "New Terminal", icon: "terminal", badge: None, tip: None, selected: None, action: Msg::NewTerminal(None) }.row(w, cx));
-                }
-                group = group.child(shell::Destination { title: "New File Manager", icon: "tracker", badge: None, tip: None, selected: None, action: Msg::NewFileManager }.row(w, cx));
-            }
-            group.children(tools)
-        });
-        if self.is_disconnected() {
-            let empty_sidebar = armada_empty_well("agent-armada", "Not Connected", "Open Manage Hosts… to connect.", tight_v || width < 220.0);
-            return col.child(div().flex_1().min_h_0().w_full().child(empty_sidebar)).children(new).into_element();
-        }
-        // (The project chosen, or the host, while it is read: its own state, with the ring.)
-        if let Some((title, _)) = self.reading_said().filter(|_| self.side_rows.is_empty()) {
-            // (Its title and ring alone, with no icon: the Agent tab beside it says it whole.)
-            let reading = armada_empty_well_with("agent-armada", title, "", true, 300.0, vec![olo_kit::widgets::turning_of(READING_RING)]);
-            return col.child(div().flex_1().min_h_0().w_full().child(reading)).children(new).into_element();
-        }
-        if self.project_unread.is_some() && self.side_rows.is_empty() {
-            let unread = armada_empty_well("agent-armada", "Couldn’t Read Project", "", true);
-            return col.child(div().flex_1().min_h_0().w_full().child(unread)).children(new).into_element();
-        }
-        // Empty states when search or stopped-hiding leaves no rows in the tree.
-        if self.side_rows.is_empty() && query_active {
+
+        // Where the list would be, with nothing to list: said on the sidebar's own ground.
+        let small = width < 220.0 || tight_v;
+        let measure = (width - 2.0 * m::SPACING - 16.0).max(120.0);
+        let nothing = if self.is_disconnected() {
+            Some(side_empty("agent-armada", "Not Connected", "Open Manage Hosts… to connect.", small, 300.0, Vec::new()))
+        } else if let Some((title, _)) = self.reading_said().filter(|_| self.side_rows.is_empty()) {
+            // (The project chosen, or the host, while it is read: its title and ring alone,
+            // with no icon. The Agent page beside it says it whole.)
+            Some(side_empty("agent-armada", title, "", true, 300.0, vec![olo_kit::widgets::turning_of(READING_RING)]))
+        } else if self.project_unread.is_some() && self.side_rows.is_empty() {
+            Some(side_empty("agent-armada", "Couldn’t Read Project", "", true, 300.0, Vec::new()))
+        } else if self.side_rows.is_empty() && query_active {
+            // A search or the stopped rows hidden left no rows in the tree.
             let typed = self.sidebar_query.trim();
             let detail = olo_kit::tr!("Nothing matches “{}”.", typed);
             let mut acts = vec![Button::new("Clear Filter").small().on_click(cx.msg(Msg::SidebarFiltered(String::new()))).into_element()];
             if self.side_hidden_stopped > 0 {
                 acts.push(Button::new("Show Stopped").small().on_click(cx.msg(Msg::SidebarShowStopped(true))).into_element());
             }
-            let empty = armada_empty_well_with("agent-armada", "No Agent Matches", detail, width < 220.0 || tight_v, (width - 2.0 * m::SPACING - 16.0).max(120.0), acts);
-            return col.child(div().flex_1().min_h_0().w_full().child(empty)).children(new).into_element();
-        }
-        if self.side_rows.is_empty() && self.side_hidden_stopped > 0 {
+            Some(side_empty("agent-armada", "No Agent Matches", detail, small, measure, acts))
+        } else if self.side_rows.is_empty() && self.side_hidden_stopped > 0 {
             let detail = olo_kit::words::count(self.side_hidden_stopped as u64, "1 stopped, hidden.", "{n} stopped, hidden.");
             let acts = vec![Button::new("Show Stopped").small().on_click(cx.msg(Msg::SidebarShowStopped(true))).into_element()];
-            let empty = armada_empty_well_with("agent-armada", "All Agents Are Stopped", detail, width < 220.0 || tight_v, (width - 2.0 * m::SPACING - 16.0).max(120.0), acts);
-            return col.child(div().flex_1().min_h_0().w_full().child(empty)).children(new).into_element();
-        }
-
-        let tree_view = cx.view_ref();
-        let list_wrap = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .on_key_down(move |e: &olo_kit::KeyDownEvent, wcx| {
-                if !e.keystroke.modifiers.modified() {
-                    match e.keystroke.key.as_str() {
-                        "space" => {
-                            tree_view.send(wcx, Msg::AgentRowChosen);
-                            wcx.stop_propagation();
+            Some(side_empty("agent-armada", "All Agents Are Stopped", detail, small, measure, acts))
+        } else {
+            None
+        };
+        let listed = nothing.is_none();
+        col = col.child(match nothing {
+            Some(said) => div().flex_1().min_h_0().w_full().child(said).into_element(),
+            None => {
+                let tree_view = cx.view_ref();
+                // (The list keeps a device pixel clear of the sidebar's edge line, as the
+                // pages' rows do.)
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .mr(px(1.0 / cx.scale_factor()))
+                    .on_key_down(move |e: &olo_kit::KeyDownEvent, wcx| {
+                        if !e.keystroke.modifiers.modified() {
+                            match e.keystroke.key.as_str() {
+                                "space" => {
+                                    tree_view.send(wcx, Msg::AgentRowChosen);
+                                    wcx.stop_propagation();
+                                }
+                                "right" => {
+                                    tree_view.send(wcx, Msg::TreeStep(true));
+                                    wcx.stop_propagation();
+                                }
+                                "left" => {
+                                    tree_view.send(wcx, Msg::TreeStep(false));
+                                    wcx.stop_propagation();
+                                }
+                                _ => {}
+                            }
                         }
-                        "right" => {
-                            tree_view.send(wcx, Msg::TreeStep(true));
-                            wcx.stop_propagation();
-                        }
-                        "left" => {
-                            tree_view.send(wcx, Msg::TreeStep(false));
-                            wcx.stop_propagation();
-                        }
-                        _ => {}
-                    }
-                }
-            })
-            .child(list);
-
-        let strip_under = if new.is_none() { under } else { 0.0 };
-        let hidden_strip = (self.side_hidden_stopped > 0 && !(fold_strip && filter_shown)).then(|| {
-            let strip = crate::sidebar_filter::stopped_hidden_strip(self.side_hidden_stopped, cx.msg(Msg::SidebarShowStopped(true)));
-            if strip_under > 0.0 {
-                div().w_full().flex_shrink_0().pb(px(strip_under)).child(strip).into_element()
-            } else {
-                strip
+                    })
+                    .child(list)
+                    .into_element()
             }
         });
-        col.child(list_wrap).children(hidden_strip).children(new).into_element()
+        if listed && self.side_hidden_stopped > 0 && !(fold_strip && filter_shown) {
+            let strip = crate::sidebar_filter::stopped_hidden_strip(self.side_hidden_stopped, cx.msg(Msg::SidebarShowStopped(true)));
+            col = col.child(padded().pt(px(gap)).child(strip));
+        }
+        // Agents that wait on the person and that the filter hides: one row finds them.
+        if hidden {
+            let rows = [sidebar::Row::new("requests", "Waiting on you").count(pending.to_string(), WARNING_AMBER)];
+            let tall = sidebar::height(&rows);
+            let waiting = Sidebar::new("side-waiting", rows, 0).chosen(None).bare().symbols(shell::symbol).on_choose(cx.msg_with(|_: &usize| Msg::SidebarFiltered("state:waiting".into()))).build(cx);
+            col = col.child(div().h(px(tall)).w_full().flex_shrink_0().child(waiting));
+        }
+        if tight_v {
+            return col.child(div().h(px(edge + foot)).w_full().flex_shrink_0()).into_element();
+        }
+        // The foot: New, and the filter beside it.
+        let menu = side_new_menu(menus);
+        let can = menu.items.iter().any(|item| matches!(item, olo_kit::menu::MenuItem::Action(a) if a.enabled));
+        let view = cx.view_ref();
+        let new = Button::new("New").id("side-new").menu().enabled(can).on_click(move |_: &olo_kit::ClickEvent, wcx| {
+            let b = wcx.listener_bounds();
+            olo_kit::menu::popup(wcx, menu.clone(), b, olo_kit::Corner::BottomLeft, move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())));
+        });
+        let mut row = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(new);
+        if let Some(filter) = filter {
+            row = row.child(div().flex_1().min_w_0().child(filter));
+        }
+        col.child(div().px(px(m::SPACING)).pt(px(gap)).pb(px(edge + foot)).w_full().flex_shrink_0().child(row)).into_element()
     }
 
     /// What the sidebar says of the passwordless sudo an earlier Set Up gave the agents'
@@ -3960,30 +4025,35 @@ impl ArmadaApp {
         Self::command_line_notice().lines_at(width - 2.0 * m::SPACING)
     }
 
-    /// What the sidebar's column takes but its list, the host's warnings and New ▾ at its
-    /// foot: its edges, the host's bar and what is set under it, each with its gap.
-    fn sidebar_fixed_h(&self, tight_v: bool, foot: f32, width: f32, height: f32, with_filter: bool) -> f32 {
+    /// What the sidebar's column takes but its pages, its list and the host's warnings:
+    /// its head row `header` tall, the foot's row with its edge, and what is set between
+    /// them, each with its gap. A tight window has no foot row, and its filter's row is
+    /// counted where it is set ([`Self::build_sidebar`]).
+    fn sidebar_fixed_h(&self, tight_v: bool, foot: f32, width: f32, height: f32, header: f32) -> f32 {
         let (edge, gap) = Self::sidebar_spacing(tight_v, height);
-        let mut h = 2.0 * edge + foot + m::CONTROL_HEIGHT + gap;
-        h += m::CONTROL_HEIGHT + gap;
+        let mut h = header + edge + foot;
+        if !tight_v {
+            h += gap + m::CONTROL_HEIGHT;
+        }
+        let mut notices = 0.0;
         // (The sudo line's two buttons, under the host's warnings.)
         if self.conn.is_some() && self.status.is_some() && self.agents_sudo_said().is_some() {
-            h += olo_kit::widgets::SMALL_BUTTON_HEIGHT + gap;
+            notices += olo_kit::widgets::SMALL_BUTTON_HEIGHT + gap;
         }
         if let Some(update) = self.update_said_h(width) {
-            h += update + gap;
+            notices += update + gap;
         }
         if self.conn.is_some() && self.status.as_ref().is_some_and(|s| !s.path_limits_unkept.is_empty()) {
-            h += 2.0 * style::SMALL_SIZE * style::LINE_HEIGHT + gap;
+            notices += 2.0 * style::SMALL_SIZE * style::LINE_HEIGHT + gap;
         }
-        // (The project picker, shown with no project too, plus the filter row and stopped-hidden strip.)
-        if !self.is_disconnected() && !self.connecting {
-            if with_filter && (self.shown_project().is_some() || !self.agents.is_empty() || self.project_file_managers().next().is_some()) {
-                h += m::CONTROL_HEIGHT + gap;
-            }
-            if !self.side_rows.is_empty() && self.side_hidden_stopped > 0 {
-                h += m::CONTROL_HEIGHT + gap;
-            }
+        // (The notices stand a gap under the head row's line.)
+        if notices > 0.0 {
+            h += notices + gap;
+        }
+        // (The stopped-hidden strip, over the foot: a tight window folds it into the
+        // filter's menu.)
+        if !tight_v && !self.is_disconnected() && !self.connecting && !self.side_rows.is_empty() && self.side_hidden_stopped > 0 {
+            h += m::CONTROL_HEIGHT + gap;
         }
         h
     }
@@ -4334,6 +4404,10 @@ impl ArmadaApp {
         if let Some(said) = people::typing_here(typing).filter(|_| !compact_h) {
             let who: Vec<olo_kit::person::Someone> = typing.iter().map(|(s, _)| s.clone()).collect();
             let w = olo_kit::person::stack_width(olo_kit::person::stack_fit(who.len(), olo_kit::person::MARK_ROW, f32::MAX), olo_kit::person::MARK_ROW);
+            let mut said = StringView::new(said).small(true).dim(true).cut_words(true).height(m::LABEL_ROW);
+            if is_shell {
+                said = said.beside(style::PLAIN_SIZE);
+            }
             col = col.child(
                 div()
                     .flex()
@@ -4342,8 +4416,11 @@ impl ArmadaApp {
                     .gap(px(m::TIGHT))
                     .w_full()
                     .flex_shrink_0()
+                    // (Under a shell it is the page's last row, beside the sidebar's New and
+                    // filter: as tall as they are, its words on their words' line.)
+                    .h(px(if is_shell { m::CONTROL_HEIGHT } else { m::LABEL_ROW }))
                     .child(people_marks(who, olo_kit::person::MARK_ROW, style::Align::Left, Some(w)))
-                    .child(div().flex_1().min_w_0().child(StringView::new(said).small(true).dim(true).cut_words(true).height(m::LABEL_ROW))),
+                    .child(div().flex_1().min_w_0().child(said)),
             );
         }
         // The message bar, under every agent's terminal, always (Ben, 2026-12-08: "let's
@@ -4858,7 +4935,6 @@ impl View for ArmadaApp {
             "terminal.copy" => self.terminal.update(cx, |t, cx| t.copy(cx)),
             "terminal.paste" => self.terminal.update(cx, |t, cx| t.paste(cx)),
             "terminal.select_all" => self.terminal.update(cx, |t, cx| t.select_all(cx)),
-            "edit.find" if self.picker.open => self.picker.search.update(cx, |s, cx| s.focus(cx)),
             "edit.find" if self.helm.active => {
                 self.helm_message(helm::Message::Sidebar(true), cx);
                 self.helm.search.update(cx, |s, cx| s.focus(cx));
@@ -5161,6 +5237,10 @@ impl View for ArmadaApp {
         };
 
         let main_h = win_h - olo_kit::menu::BAR_HEIGHT - if show_status_bar { 22.0 } else { 0.0 };
+        // (A tight window has no status line, so the sidebar's foot is the window's. Its
+        // list of agents runs to 4 points over the window's edge, as a list may; what it
+        // says with no host has the window's inset under it.)
+        let side_foot = if tight_v && (self.conn.is_none() || self.is_disconnected()) { m::WINDOW_INSET - 4. } else { 0. };
         self.sidebar_search_drawn = false;
         let main_row: Element = match panes {
             Panes::Both(sw) => {
@@ -5169,13 +5249,7 @@ impl View for ArmadaApp {
                     sw,
                     main_h,
                     tight_v,
-                    if tight_v && self.conn.is_some() && !self.is_disconnected() {
-                        0.
-                    } else if tight_v {
-                        m::WINDOW_INSET - 4.
-                    } else {
-                        0.
-                    },
+                    side_foot,
                     &tool_menus,
                 ));
                 let divider = side_divider_within(&self.side_pane, sw, "Agents Sidebar", cx.msg(Msg::PaneMoved));
@@ -5190,13 +5264,7 @@ impl View for ArmadaApp {
                     win_w,
                     main_h,
                     tight_v,
-                    if tight_v && self.conn.is_some() && !self.is_disconnected() {
-                        0.
-                    } else if tight_v {
-                        m::WINDOW_INSET - 4.
-                    } else {
-                        0.
-                    },
+                    side_foot,
                     &tool_menus,
                 ))
                 .into_element(),
@@ -5251,8 +5319,7 @@ impl View for ArmadaApp {
             let shadow = canvas(|g, b| style::soft_shadow(g, b, &theme::palette())).paint_key(style::key("settings-notice-shadow")).absolute().inset_0();
             div().absolute().top(px(below_bar)).left(px(m::SPACING)).right(px(m::SPACING)).child(shadow).child(whole)
         }));
-        root.children(self.project_popup(cx))
-            .track_focus(&self.navigation.fallback)
+        root.track_focus(&self.navigation.fallback)
             .capture_key_down(cx.listener(Self::capture_navigation))
             .on_mouse_down(MouseButton::Navigate(olo_kit::NavigationDirection::Back), cx.listener(Self::navigate_mouse))
             .on_mouse_down(MouseButton::Navigate(olo_kit::NavigationDirection::Forward), cx.listener(Self::navigate_mouse))
@@ -5456,6 +5523,11 @@ impl ArmadaApp {
                 // what the person saw.)
                 let picked = self.agent_list.state().single().and_then(|idx| self.side_rows.get(idx)).map(|r| r.key.clone());
                 use crate::sidebar_filter::RowKey;
+                // (The arrow keys keep the keyboard in the tree, whatever kind of row they
+                // come to: a file manager and a screen take it as they are shown, and the
+                // next arrow went to them. A press gives it to what the row shows after,
+                // `AgentRowChosen`.)
+                let in_tree = self.agent_list.is_focused(cx);
                 match picked {
                     Some(RowKey::Screen(id)) => self.open_tree_screen(&id, cx),
                     Some(RowKey::Files(id)) => self.show_file_manager(id, cx),
@@ -5475,6 +5547,9 @@ impl ArmadaApp {
                         cx.invalidate();
                     }
                     None => {}
+                }
+                if in_tree && self.side_pane.showing() {
+                    self.agent_list.focus(cx);
                 }
             }
             Msg::SidebarSearched => {
@@ -5633,8 +5708,38 @@ impl ArmadaApp {
             }
             Msg::AgentRowChosen => {
                 self.handle(Msg::SelectAgentRow, cx);
-                if self.tab == MainTab::Agent {
-                    self.give_agent_keyboard(cx);
+                match self.tab {
+                    MainTab::Agent => self.give_agent_keyboard(cx),
+                    // (A project's screen, shown on Agent Screens: its list there.)
+                    MainTab::Screens => self.give_tab_keyboard(cx),
+                    _ => {}
+                }
+            }
+            Msg::SidePage(i) => {
+                // (The keyboard stays in the sidebar's rows, which the arrow keys go on
+                // down; a press gives it to the page after, `SidePagePressed`. Where the
+                // sidebar and the page show one at a time, the page has come in front
+                // and has it.)
+                self.handle(Msg::SelectTab(i), cx);
+                if self.side_pane.showing() {
+                    olo_kit::widgets::sidebar::focus(cx, shell::PAGES);
+                }
+            }
+            Msg::SidePagePressed => self.give_tab_keyboard(cx),
+            Msg::PastPages(down) => {
+                // (↓ on the last page: the first row of the agents' list, which takes
+                // the keyboard. Nothing is over the first page.)
+                if down && !self.side_rows.is_empty() {
+                    self.agent_list.state_mut().select(0);
+                    self.handle(Msg::SelectAgentRow, cx);
+                    self.agent_list.focus(cx);
+                    cx.invalidate();
+                }
+            }
+            Msg::PastAgents(down) => {
+                // (↑ on the first agent: the last page, where the pages stand as rows.)
+                if !down && self.side_pages {
+                    self.handle(Msg::SidePage(MainTab::Screens.index()), cx);
                 }
             }
             Msg::PaneMoved => {
@@ -8249,6 +8354,16 @@ fn armada_empty_well(icon: &'static str, title: impl Into<SharedString>, detail:
 /// language, words made as it runs (a reason, a path, a name) as they are. (Every well
 /// in Armada was in English: they were made strings, which nothing looks up.)
 fn armada_empty_well_with(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>) -> Element {
+    empty_state(icon, title, detail, compact, measure, more, true)
+}
+
+/// The same words where the agents' list would be, on the sidebar's own ground: the list
+/// has no well there, and neither has what stands in for it.
+fn side_empty(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>) -> Element {
+    empty_state(icon, title, detail, compact, measure, more, false)
+}
+
+fn empty_state(icon: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, compact: bool, measure: f32, more: Vec<Element>, well: bool) -> Element {
     let title_s = olo_kit::words::of(title);
     let detail: SharedString = detail.into();
     // (No words under the title, and something under them: no empty line between, which
@@ -8300,8 +8415,8 @@ fn armada_empty_well_with(icon: &'static str, title: impl Into<SharedString>, de
         .flex()
         .flex_col()
         .items_center()
-        .px(px(m::SECTION))
-        .child(bg)
+        .px(px(if well { m::SECTION } else { m::SPACING }))
+        .children(well.then_some(bg))
         .child(div().flex_1())
         .child(content)
         .child(div().flex_1())
@@ -9074,10 +9189,16 @@ const TYPING_QUIET: std::time::Duration = std::time::Duration::from_millis(olo_a
 /// A stack of `people`'s marks `size` across, on the panel: `width` wide (else in the room
 /// left it, giving way), at its start or its end (`align`).
 fn people_marks(people: Vec<olo_kit::person::Someone>, size: f32, align: style::Align, width: Option<f32>) -> Element {
+    people_marks_on(people, size, align, width, false)
+}
+
+/// [`people_marks`], on the sidebar's ground where `side`.
+fn people_marks_on(people: Vec<olo_kit::person::Someone>, size: f32, align: style::Align, width: Option<f32>, side: bool) -> Element {
     let painted = canvas(move |g, b| {
         let p = theme::palette();
         let x = if matches!(align, style::Align::Right) { b.right() } else { b.left() };
-        olo_kit::person::stack(g, x, b.center().y, align, size, &people, f32::from(b.size.width), p.panel_background);
+        let ground = if side { olo_kit::widgets::sidebar::row_behind(&p, false, false) } else { p.panel_background };
+        olo_kit::person::stack(g, x, b.center().y, align, size, &people, f32::from(b.size.width), ground);
     })
     .h(px(size));
     match width {
@@ -9398,6 +9519,7 @@ fn main() {
 mod tree_rows {
     mod project_menu;
     mod quick_visits;
+    mod side_rows;
     use super::*;
     use olo_kit::{MouseButton, WindowHandle};
     use std::{sync::mpsc, time::Duration};
@@ -9838,7 +9960,7 @@ mod tree_rows {
         let before: SavedWindowState = serde_json::from_value(serde_json::json!({ "host_id": null, "tree_id": null, "agent_handle": null, "tab": "board", "sidebar_width": 240.0, "sidebar_collapsed": false, "board_view": 2 })).unwrap();
         let window = open(Some(before));
         assert_eq!(ask(&window, |app, _| (app.tab, app.board_pane.view)), (MainTab::Board, crate::board::BoardView::Fleet));
-        assert!(nodes(&window).iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some("Status") && n.selected == Some(true)), "the tab isn't “Status”, chosen");
+        assert!(nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Status") && n.selected == Some(true)), "the page isn't “Status”, chosen");
         window.close();
     }
 
@@ -10066,25 +10188,30 @@ mod tree_rows {
         window.close();
     }
 
-    /// The closed project picker marks, in amber, how many of the other projects' agents and
+    /// The closed location field marks, in amber, how many of the other projects' agents and
     /// pins need the person, the project it shows left out: its tip (what agents read of
     /// it) names the one project, or says how many; with no other project needing them, no
     /// mark. (Fault: a decision waiting in another project was seen only by opening the
     /// picker, request 94.)
     #[test]
-    fn the_closed_project_picker_counts_what_other_projects_need() {
+    fn the_closed_location_field_counts_what_other_projects_need() {
         let (window, _asked, _dir) = app_on_a_host(1060.0, 680.0);
         let project = |id: &str, name: &str, agents: usize, pins: usize| TreeSummary { attention_count: agents, pins_wanting: pins, ..crate::projects::test_host::project(id, name, 2) };
+        // (The field lists a host's projects under the host: the stand-in is one of the
+        // person's hosts, the one connected.)
+        ask(&window, |app, _| {
+            let host = serde_json::from_value(serde_json::json!({"id": "lab", "label": "Lab", "address": "dana@lab.example.invalid"})).unwrap();
+            app.config.hosts = vec![host];
+            app.config.active_host_id = Some("lab".into());
+            app.connected_host_id = Some("lab".into());
+        });
         let shown = |trees: Vec<TreeSummary>, front: &'static str| {
             ask(&window, move |app, cx| {
                 app.trees = trees;
                 app.active_tree = Some(front.into());
                 cx.invalidate();
             });
-            let nodes = olo_kit::lint::nodes(&window);
-            let field = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Switch project")).expect("the project picker").clone();
-            let inside = |n: &&olo_kit_base::commands::UiNode| n.x >= field.x && n.x + n.width <= field.x + field.width && n.y >= field.y && n.y + n.height <= field.y + field.height;
-            nodes.iter().filter(|n| n.role == "Status").find(inside).map(|n| (n.value.clone().unwrap_or_default(), n.name.clone().unwrap_or_default()))
+            crate::projects::test_host::field_mark(&window, "Switch project")
         };
         let (website, docs) = (project("t", "website", 1, 1), project("docs", "docs", 0, 0));
         assert_eq!(shown(vec![website.clone(), project("billing", "billing", 2, 1), docs.clone()], "t"), Some(("3".into(), "“billing” needs you".into())), "website's own two left out");
@@ -10572,10 +10699,10 @@ mod tree_rows {
         advanced.close();
     }
 
-    /// Pin and activity counts change without moving the next destination
+    /// Pin and activity counts change without moving the next page's row
     /// under the pointer. A narrow window keeps Section on the same edge.
     #[test]
-    fn the_tabs_show_each_name_whole_at_every_width_and_count() {
+    fn the_pages_show_each_name_whole_at_every_width_and_count() {
         let _lint = olo_kit::lint::Lint::new();
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 550.0, 800.0), move |cx| ArmadaApp::with_config(None, config, cx));
@@ -10592,10 +10719,9 @@ mod tree_rows {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         enum Form {
             PopUp,
-            Short,
-            Long,
+            Rows,
         }
-        // (At `width` and `scale`, with `unseen` items on Activity: the form, every tab's
+        // (At `width` and `scale`, with `unseen` items on Activity: the form, every page's
         // name drawn whole.)
         let at = |width: f32, scale: f32, unseen: u32| -> Form {
             let until = std::time::Instant::now() + WAIT;
@@ -10616,16 +10742,15 @@ mod tree_rows {
                 });
                 rx.recv_timeout(WAIT).expect("the window's looper answers")
             };
-            let tabs: Vec<String> = olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect();
-            for name in &tabs {
+            let pages: Vec<String> = olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "ListItem").filter_map(|n| n.name).filter(|name| LONG_TABS.contains(&name.as_str())).collect();
+            for name in &pages {
                 assert!(drawn.iter().any(|(said, _, _)| said == name), "{scale}× at {width} with {unseen} unseen: “{name}” cut: {:?}", drawn.iter().map(|d| &d.0).collect::<Vec<_>>());
             }
-            if tabs.is_empty() {
-                Form::PopUp
-            } else if tabs.iter().any(|t| t == "Agent Pins") {
-                Form::Long
-            } else {
-                Form::Short
+            // (All seven, or folded into their menu: Providers alone is the row its fault keeps in view.)
+            match pages.len() {
+                0 | 1 => Form::PopUp,
+                7 => Form::Rows,
+                n => panic!("{scale}× at {width}: {n} pages listed: {pages:?}"),
             }
         };
         let list_away = |away: bool| {
@@ -10656,8 +10781,8 @@ mod tree_rows {
                 at(width, scale, 136);
             }
             let positions = |n| {
-                assert_eq!(at(1200., scale, n), Form::Long);
-                olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "Tab").map(|n| (n.name, n.x, n.y)).collect::<Vec<_>>()
+                assert_eq!(at(1200., scale, n), Form::Rows);
+                olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "ListItem").map(|n| (n.name, n.x, n.y)).collect::<Vec<_>>()
             };
             assert_eq!(positions(0), positions(136));
             list_away(true);
@@ -10799,7 +10924,7 @@ mod tree_rows {
             rx.recv_timeout(Duration::from_secs(10)).expect("the window's looper answers")
         };
         let picker = |window: &WindowHandle<ArmadaApp>| {
-            olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Switch project"))).and_then(|n| n.value).unwrap_or_default()
+            olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::tr("Switch project"))).and_then(|n| n.value).unwrap_or_default()
         };
         let said = drawn(&window);
         // (The board's line drawn in parts, each with the "·" before or after it.)
@@ -12008,14 +12133,16 @@ mod tree_rows {
                     // (Beside it, on its baseline to the device pixel; else under it.)
                     let under = (olo_kit::widgets::SMALL_BUTTON_HEIGHT * scale) as i32;
                     assert!(u[0] == l[0] || u[0] >= l[0] + under, "{at}: “{line}” and its button's label apart by {} device pixels: {drawn:?}", u[0] - l[0]);
-                    // Measure the notice between the picker and the next row.
-                    let named_in_sidebar = |name: &str| {
-                        nodes.iter().find(|n| n.role == "Button" && n.x < sidebar && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{at}: no sidebar button {name}: {nodes:?}"))
+                    // Measure the notice between the head row's line and the pages' first row:
+                    // a gap over it and under it, and the rows' own inset from their top.
+                    let named_in_sidebar = |role: &str, name: &str| {
+                        nodes.iter().find(|n| n.role == role && n.x < sidebar && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{at}: no sidebar {role} {name}: {nodes:?}"))
                     };
-                    let (hosts, button) = (named_in_sidebar(olo_kit::words::tr("Switch project")), named_in_sidebar(update));
+                    let (field, button) = (named_in_sidebar("ComboBox", olo_kit::words::tr("Switch project")), named_in_sidebar("Button", update));
                     let theirs = |n: &olo_kit::commands::UiNode| n.id == button.id || n.name.as_deref().is_some_and(|name| name == line || name == notice);
                     let next = nodes.iter().filter(|n| n.x < sidebar && n.y >= button.y + button.height - 0.5 && !theirs(n)).map(|n| n.y).fold(f32::MAX, f32::min);
-                    let tall = next - (hosts.y + hosts.height) - 2.0 * gap;
+                    let head = field.y + field.height + (shell::HEADER - m::CONTROL_HEIGHT) / 2.0;
+                    let tall = next - m::TIGHT - head - 2.0 * gap;
                     assert!((tall - said_h.unwrap_or(0.0)).abs() < 1.0, "{at}: drawn {tall} points tall, counted {said_h:?}: {nodes:?}");
                     assert!(drawn.iter().any(|(w, _, _)| w.trim().chars().count() > 3 && notice.contains(w.trim())), "{at}: the notice isn't drawn: {drawn:?}");
                     assert!(!cut.iter().any(|c| c == notice), "{at}: the notice is cut, its end in a tip: {drawn:?}");
@@ -13662,8 +13789,10 @@ mod tree_rows {
                 .unwrap_or_else(|| panic!("no button New: {:?}", nodes.iter().filter_map(|n| n.name.clone()).collect::<Vec<_>>()))
         };
 
-        // Whole, at the list's inset, the list beside the page at its narrowest (the window
-        // that page's least and the list's) and alone in the window at its least.
+        // Whole, from the sidebar's inset at its foot, the list beside the page at its
+        // narrowest (the window that page's least and the list's) and alone in the window
+        // at its least: within the insets there, and as wide as with room to spare.
+        let mut widths = Vec::new();
         for (width, alone) in [(SIDEBAR_MIN + REST_MIN, false), (MIN_WIDTH, true)] {
             ask(&window, move |app, cx| {
                 if alone {
@@ -13691,15 +13820,12 @@ mod tree_rows {
             };
             assert_eq!(room, if alone { MIN_WIDTH } else { SIDEBAR_MIN }, "not the list's narrowest");
             assert!(
-                button.x >= m::SPACING - 0.5 && (button.x + button.width - (room - m::SPACING)).abs() < 0.5,
-                "New isn't whole within the list's insets, {room} wide: {:.1} to {:.1}",
+                (button.x - m::SPACING).abs() < 0.5 && button.x + button.width <= room - m::SPACING + 0.5,
+                "New isn't whole within the sidebar's insets, {room} wide: {:.1} to {:.1}",
                 button.x,
                 button.x + button.width
             );
-        }
-        if again {
-            window.close();
-            return;
+            widths.push(button.width);
         }
         ask(&window, |app, cx| {
             app.side_pane.show_rest();
@@ -13708,6 +13834,12 @@ mod tree_rows {
         let until = std::time::Instant::now() + WAIT;
         while ask(&window, |_, cx| cx.resize_pending() || f32::from(cx.viewport_size().width) != 1060.0) {
             assert!(std::time::Instant::now() < until, "the window never came back to 1060 wide");
+        }
+        let roomy = new(&window).width;
+        assert!(widths.iter().all(|w| (w - roomy).abs() < 0.5), "New is {widths:?} wide at the sidebar's narrowest and {roomy} with room: its word is cut");
+        if again {
+            window.close();
+            return;
         }
 
         // (The bar's own items for what New makes, in the bar's order, with the keys it shows
@@ -13784,8 +13916,12 @@ mod tree_rows {
         window.close();
     }
 
+    /// From another page the agent last shown comes back by a press on its row, by its
+    /// place's command (the eighth, under the seven pages) and by Focus Agent Tree, which
+    /// puts the keyboard on its row. On the other page no row of the tree is selected: the
+    /// page's row has the sidebar's one selection.
     #[test]
-    fn the_selected_agent_reopens_its_terminal_from_status() {
+    fn the_agent_last_shown_comes_back_from_status() {
         let _lint = olo_kit::lint::Lint::new();
         let window = files_window();
         connect_files(&window, "sidebar", crate::test_dir::nowhere(), false);
@@ -13796,8 +13932,12 @@ mod tree_rows {
             app.board_pane.view = crate::board::BoardView::Board;
             app.message(Msg::ShowAgent("builder".into()), cx);
         });
+        let row = |role: &str, name: &str| {
+            ask(&window, |_, _| ());
+            olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == role && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap()
+        };
         let press = |role: &str, name: &str| {
-            let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == role && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap();
+            let row = row(role, name);
             let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
             let sent = ask(&window, move |_, cx| {
                 cx.headless_click(at);
@@ -13806,16 +13946,18 @@ mod tree_rows {
             sent.recv_timeout(WAIT).expect("the display thread sent the click");
             ask(&window, |_, _| ());
         };
-        for action in ["click", "enter", "space"] {
-            press("Tab", olo_kit::words::tr("Status"));
+        for action in ["click", "tab.agent", "focus.tree"] {
+            press("ListItem", olo_kit::words::tr("Status"));
             assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
+            assert_eq!((row("ListItem", "Status").selected, row("Row", "builder").selected), (Some(true), Some(false)), "two rows chosen on Status");
             if action == "click" {
                 press("Row", "builder");
             } else {
-                ask(&window, |app, cx| app.agent_list.focus(cx));
-                crate::projects::test_host::press_key(&window, action);
+                assert!(ask(&window, move |app, cx| app.command(action, cx)), "{action} isn't a command");
             }
-            assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Terminal"), "{action} did not reopen the selected terminal");
+            assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Terminal"), "{action} did not bring the agent's terminal back");
+            assert_eq!((row("ListItem", "Status").selected, row("Row", "builder").selected), (Some(false), Some(true)), "{action}: the agent's row isn't the one chosen");
+            assert_eq!(ask(&window, |app, cx| app.agent_list.is_focused(cx)), action == "focus.tree", "{action}: where the keyboard is");
         }
         window.close();
     }
@@ -14234,6 +14376,37 @@ mod tree_rows {
         }
         window.close();
     }
+
+    /// The first press on an agent's row with a file manager in front shows the agent and
+    /// gives the keyboard to its message bar (its terminal is locked), so the next command
+    /// key is the app's. (Fault: the press gave the keyboard to the file manager still in
+    /// front, the selection then put that away, and the first command key did nothing
+    /// until a second press.)
+    #[test]
+    fn the_first_press_on_an_agent_behind_a_file_manager_gives_its_message_the_keyboard() {
+        use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+        if !crate::projects::test_host::alone_in("en", "tree_rows::the_first_press_on_an_agent_behind_a_file_manager_gives_its_message_the_keyboard") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_kit_base::keys::set_app_id(APP_ID);
+        olo_kit_base::keys::set(&KeyboardProfile::builtin(Platform::Windows));
+        let dir = crate::test_dir::TestDir::new("files-press-test");
+        let window = agent_then_files("files-press-test", dir.join("d.sock"), |_, _| ());
+        let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().and_then(|said| said.split(' ').next()) == Some("a")).expect("the agent's row");
+        let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(WAIT).expect("the display thread takes the button");
+        }
+        ask(&window, |_, _| ());
+        let after = ask(&window, |app, cx| (app.shown_file_manager().is_some(), app.agent_in_front().map(str::to_owned), app.agent_message.field.is_focused(cx)));
+        assert_eq!(after, (false, Some("a".to_owned()), true), "after one press: a file manager shown, the agent in front, Message with the keyboard");
+        ask(&window, |_, cx| cx.headless_key("ctrl-shift-1")).recv_timeout(WAIT).expect("the display thread takes the key");
+        ask(&window, |_, _| ());
+        assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board, "the first command key after the press did nothing");
+        window.close();
+    }
 }
 
 /// The window's projects (ARMADA-HOST-12): every agent and terminal is in one, made first.
@@ -14337,7 +14510,7 @@ mod projects_shown {
         let window = window_on(vec![local_host("box", &sock)], None);
         assert!(comes_to(&window, "box", None), "the window isn't on the host, with no project");
         assert!(shows(&window, "No Projects Yet") && shows(&window, "New Project…"), "the window doesn't say to make a project first");
-        assert!(shows(&window, "No Project"), "the empty tree of terminals is listed as a project");
+        assert!(shows(&window, "No Project on box"), "the empty tree of terminals is listed as a project");
         for command in ["terminal.new", "lead.launch", "terminal.new_in"] {
             ask(&window, move |app, cx| app.command(command, cx));
             assert!(comes_to_show(&window, "Create a project first: Project ▸ New Project…"), "{command} with no project said nothing");
@@ -14349,7 +14522,7 @@ mod projects_shown {
         *trees.lock().unwrap() = vec![project("site", "Site", 0)];
         ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::TreesUpdated(vec![project("site", "Site", 0)]))), cx));
         assert!(comes_to(&window, "box", Some("site")));
-        assert!(comes_to_show(&window, "Site") && comes_to_show(&window, "Launch Lead Agent…"));
+        assert!(comes_to_show(&window, "Site on box") && comes_to_show(&window, "Launch Lead Agent…"));
         ask(&window, |app, cx| app.command("terminal.new", cx));
         let until = std::time::Instant::now() + WAIT;
         let mut seen = Vec::new();
@@ -14386,7 +14559,7 @@ mod projects_shown {
         // every host, its Vault items out of the app's reach.)
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
         assert!(comes_to(&window, "kept", Some("terminals")), "the Terminals its daemon kept can't be chosen");
-        assert!(comes_to_show(&window, "Terminals"));
+        assert!(comes_to_show(&window, "Terminals on kept"));
         window.close();
     }
 
@@ -14532,7 +14705,7 @@ mod projects_shown {
         ask(&window, |app, cx| app.message(Msg::SelectTree(1), cx));
         assert_eq!(rows_and_front(&window), (Vec::new(), false, None), "the frame after Shop was chosen lists Website's agents, or shows one");
         assert!(!shows_any(&window, "site-"), "the frame after Shop was chosen shows something of Website's agents");
-        assert!(shows(&window, "Shop") && shows(&window, "Reading Project…"), "the frame after Shop was chosen doesn't say it is read");
+        assert!(shows(&window, "Shop on box") && shows(&window, "Reading Project…"), "the frame after Shop was chosen doesn't say it is read");
 
         // News of an agent of each, heard before Shop's listing.
         ask(&window, |app, cx| {
@@ -15957,7 +16130,6 @@ mod command_keys {
     /// The keyboard to the Agent tab's terminal, shown.
     fn to_terminal(window: &WindowHandle<ArmadaApp>) {
         ask(window, |app, cx| {
-            app.close_picker(cx);
             app.tab = MainTab::Agent;
             app.terminal.focus(cx);
             cx.invalidate();
@@ -16075,7 +16247,8 @@ mod command_keys {
         assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
         press_command(&window, if platform == Platform::Windows { "ctrl-alt-4" } else { "ctrl-alt-shift-4" }, platform);
         assert_eq!(ask(&window, |app, _| app.board_pane.view), board::BoardView::Jobs);
-        press_command(&window, &chord_of(&window, "tab.agent"), platform);
+        // (The eighth place, under the seven pages: the agent shown.)
+        press_command(&window, "ctrl-shift-8", platform);
         assert_eq!(ask(&window, |app, _| app.tab), MainTab::Agent);
         press_command(&window, "ctrl-shift-9", platform);
         assert!(ask(&window, |app, _| app.helm.active));

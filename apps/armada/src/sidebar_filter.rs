@@ -30,6 +30,16 @@ pub(crate) const SIDEBAR_KEYS: &[&str] = &["state", "harness", "tag"];
 /// Width reserved for the disclosure latch at the start of rows that have children.
 pub(crate) const LATCH_W: f32 = 14.0;
 
+/// Where a tree row's first column starts from the list's left edge: a
+/// latch or a state mark there is centred where a page's icon is in the
+/// kit's sidebar rows over the tree (a 16 point icon from the window's
+/// inset), and the name beside a mark starts where a page's name does.
+pub(crate) const TREE_INSET: f32 = m::WINDOW_INSET + 3.0;
+/// From a column's start to the centre of the latch or mark in it.
+pub(crate) const TREE_MARK: f32 = 5.0;
+/// From a column's start to the words beside its mark.
+pub(crate) const TREE_TEXT: f32 = 19.0;
+
 /// Width of the compact Filter menu button beside the search field.
 const FILTER_BTN_W: f32 = 32.0;
 
@@ -1008,7 +1018,7 @@ pub(crate) fn stopped_hidden_strip(hidden_stopped: usize, on_show: impl Fn(&Clic
 /// zone for a row at `depth`.
 pub(crate) fn in_latch_hit_zone(row_left: Pixels, click_x: Pixels, depth: usize) -> bool {
     let indent = (depth as f32) * 14.0;
-    let x0 = f32::from(row_left) + m::CELL_INSET + indent;
+    let x0 = f32::from(row_left) + TREE_INSET + indent;
     let cx = f32::from(click_x);
     cx >= x0 - 4.0 && cx <= x0 + LATCH_W + 2.0
 }
@@ -1348,7 +1358,7 @@ mod tests {
         // Search opens folded b-mid to show matching b-work, then clearing restores the fold.
         ask(&window, |app, cx| app.message(Msg::SidebarFiltered("b-work".into()), cx));
         assert_eq!(tree_row_handles(&window), vec!["lead", "b-mid", "b-work"]);
-        let waiting = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Waiting on you"));
+        let waiting = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("Waiting on you"));
         let shortcut = waiting().expect("the filter hid a pending approval");
         assert_eq!(shortcut.value.as_deref(), Some("1"));
         let at = point(px(shortcut.x + 12.), px(shortcut.y + shortcut.height / 2.));
@@ -1414,7 +1424,7 @@ mod tests {
             .into_iter()
             .find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("b-mid")))
             .expect("b-mid row must be drawn");
-        let latch_x = b_mid_row.x + m::CELL_INSET + 14.0 + 5.0;
+        let latch_x = b_mid_row.x + TREE_INSET + 14.0 + TREE_MARK;
         let latch_y = b_mid_row.y + 13.0;
         let at = point(px(latch_x), px(latch_y));
         ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();

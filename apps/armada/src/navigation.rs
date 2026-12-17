@@ -155,9 +155,6 @@ impl ArmadaApp {
         if !k.is_ime_in_progress() && self.screen_key(event, cx) {
             return;
         }
-        if self.picker_key(k, cx) {
-            return;
-        }
         if self.helm.active && self.helm.sidebar && k.key == "escape" && !k.is_ime_in_progress() {
             self.helm_message(helm::Message::Sidebar(false), cx);
             cx.stop_propagation();
@@ -179,9 +176,6 @@ impl ArmadaApp {
             cx.stop_propagation();
             if !event.is_held {
                 self.navigation.held = Some(k.key.clone());
-                if command != "edit.find" && command != "project.switch" {
-                    self.close_picker(cx);
-                }
                 self.command(&command, cx);
             }
             return;

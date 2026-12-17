@@ -451,9 +451,11 @@ fn screen_actions<'a>(screens: &[&'a HostScreen]) -> (Vec<&'a HostScreen>, Vec<&
 pub(crate) fn paint_tree_screen(screen: &HostScreen, depth: usize, owner: Option<&str>, cell: &mut Cell, g: &mut Painter) {
     let p = theme::palette();
     let b = cell.bounds;
-    let mark = b.left() + px(m::CELL_INSET + depth as f32 * 14.0);
-    let guide = style::c(olo_theme::mix(p.document_background, p.document_text, 0.22));
-    style::vline(g, mark - px(7.0), b.top(), b.bottom(), guide);
+    // (Its picture is 14 points wide round where an agent's mark is; the
+    // line to its agent runs down that agent's latch.)
+    use crate::sidebar_filter::{TREE_INSET, TREE_MARK, TREE_TEXT};
+    let mark = b.left() + px(TREE_INSET + TREE_MARK - 7.0 + depth as f32 * 14.0);
+    style::vline(g, mark - px(7.0), b.top(), b.bottom(), shell::tree_guide(&p));
 
     let y = b.top() + px(13.0);
     let (l, r, t, bottom) = (mark, mark + px(14.0), y - px(5.0), y + px(4.0));
@@ -469,8 +471,8 @@ pub(crate) fn paint_tree_screen(screen: &HostScreen, depth: usize, owner: Option
     let state = olo_kit::words::tr(if stopped { "stopped" } else { "running" });
     let detail = if screen.width > 0 && screen.height > 0 { format!("{} · {state}", olo_kit::tr!("{} × {}", screen.width, screen.height)) } else { state.to_owned() };
     let title = screen.title.as_deref().unwrap_or(&screen.name);
-    let text = mark + px(14.0 + m::TIGHT);
-    let available = (b.right() - px(m::CELL_INSET) - text).max(px(1.0));
+    let text = mark + px(7.0 + TREE_TEXT - TREE_MARK);
+    let available = (b.right() - px(m::WINDOW_INSET) - text).max(px(1.0));
     let secondary = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
     style::label_fit(g, text, y, style::Align::Left, title.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), if stopped { secondary } else { cell.text_color }, available);
     style::label_fit(g, text, b.top() + px(28.0), style::Align::Left, detail.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), secondary, available);

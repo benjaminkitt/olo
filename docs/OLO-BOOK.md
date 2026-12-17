@@ -888,7 +888,7 @@ lets the user accept the checked substitute.
 | `BCheckBox`, `BRadioButton` | `CheckBox::new(label, on).on_toggle(..)`, `RadioButton::new(label, on).on_select(..)` | `.mixed(true)` |
 | `BTextControl` | `TextControl::new(cx, &field).label("Name:")` | the field is a `Child<TextField>` from `text_field(cx, ..)` |
 | `BTextView` | `text_view`, `olo_kit::editor` | the editor: documents, undo, find, spelling, source code |
-| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it |
+| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole |
 | the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content |
 | `BSlider` | `Slider::new(id, value, range).on_change(..)` | `.step`, `.limits`, `.value_text` |
 | `BStatusBar` | `StatusBar::new(fraction).label(..).trailing(..)` | |
@@ -939,9 +939,11 @@ asked for it.
 
 In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
 or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
-1 through 8 follow the sidebar, even in Files. In Helm, 1 through 5
+1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
+its pages and 8 is the agent last shown. In Helm, 1 through 5
 select Overview, Needs You, Job History, Table and Tiles.
-Press P to switch projects. The View and Go menus show the keys for
+Press P to open the location field's menu, which lists the Helm and
+each host's projects. The View and Go menus show the keys for
 the current window.
 
 In Files, press Alt+Command+G on Mac or BeOS, or Ctrl+Alt+G on

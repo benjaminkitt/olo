@@ -60,19 +60,24 @@ pub(crate) fn requests(n: usize) -> Option<String> {
     }
 }
 
-/// What the closed picker's amber mark says of the projects other than the one shown (`shown`,
-/// none with no project): how many of their agents and pins want the person, all told, and
-/// its tip: how many projects that is ("2 other projects need you"), or the one by name.
-/// None where none of them want the person.
-pub(crate) fn others_need<'a>(trees: impl IntoIterator<Item = &'a TreeSummary>, shown: Option<&str>) -> Option<(String, String)> {
-    let needing: Vec<&TreeSummary> = trees.into_iter().filter(|t| Some(t.tree_id.as_str()) != shown && t.attention_count + t.pins_wanting > 0).collect();
-    let count: usize = needing.iter().map(|t| t.attention_count + t.pins_wanting).sum();
+/// What the closed location field's amber mark says of the projects other than the one shown
+/// (`others`: each one's name and how many of its agents and pins want the person): how
+/// many that is, all told, and its tip: how many projects ("2 other projects need you"),
+/// or the one by name. None where none of them want the person.
+pub(crate) fn others_need<'a>(others: impl IntoIterator<Item = (&'a str, usize)>) -> Option<(String, String)> {
+    let needing: Vec<(&str, usize)> = others.into_iter().filter(|(_, n)| *n > 0).collect();
+    let count: usize = needing.iter().map(|(_, n)| n).sum();
     let tip = match needing.as_slice() {
         [] => return None,
-        [one] => olo_kit::tr!("“{}” needs you", name(one)),
+        [(one, _)] => olo_kit::tr!("“{}” needs you", one),
         many => olo_kit::words::count(many.len() as u64, "1 other project needs you", "{n} other projects need you"),
     };
     Some((count.to_string(), tip))
+}
+
+/// How many of a project's agents run, as the sidebar's heading over them says it.
+pub(crate) fn running_said(tree: &TreeSummary) -> String {
+    running_words(tree)
 }
 
 fn running_words(tree: &TreeSummary) -> String {
@@ -322,6 +327,52 @@ pub(crate) mod test_host {
     pub(crate) fn press_key<V: View>(window: &WindowHandle<V>, key: &'static str) {
         ask(window, move |_, cx| cx.headless_key(key)).recv_timeout(WAIT).expect("the display thread takes the key");
         ask(window, |_, _| ());
+    }
+
+    /// The pop-up field agents call `name` pressed, as a person presses it, and the menu it
+    /// opened: none where the window shows no such field, or it opened nothing.
+    pub(crate) fn open_field<V: View>(window: &WindowHandle<V>, name: &str) -> Option<olo_kit::Menu> {
+        ask(window, |_, _| ());
+        let field = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name))?;
+        let at = olo_kit::point(olo_kit::px(field.x + field.width / 2.0), olo_kit::px(field.y + field.height / 2.0));
+        ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+        for down in [true, false] {
+            ask(window, move |_, cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(WAIT).expect("the display thread takes the button");
+        }
+        ask(window, |_, cx| olo_kit::menu::shown(cx))
+    }
+
+    /// Chooses `command` in the menu open over `window`, as a press on its row does: whether
+    /// it could be chosen. Asked of the window between the view's turns: a field hands its
+    /// choice to its view, which takes nothing more while it answers a test (`ask`).
+    pub(crate) fn choose<V: View>(window: &WindowHandle<V>, command: &'static str) -> bool {
+        olo_kit::lint::drawn(window, move |cx| olo_kit::menu::choose_shown(cx, command))
+    }
+
+    /// The count on the closed pop-up field agents call `name`: its figures and what it says
+    /// it counts. None where the field shows no count.
+    pub(crate) fn field_mark<V: View>(window: &WindowHandle<V>, name: &str) -> Option<(String, String)> {
+        ask(window, |_, _| ());
+        let nodes = olo_kit::lint::nodes(window);
+        let field = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name)).expect("the field").clone();
+        let inside = |n: &&olo_kit_base::commands::UiNode| n.x >= field.x && n.x + n.width <= field.x + field.width && n.y >= field.y && n.y + n.height <= field.y + field.height;
+        nodes.iter().filter(|n| n.role == "Status").find(inside).map(|n| (n.value.clone().unwrap_or_default(), n.name.clone().unwrap_or_default()))
+    }
+
+    /// A menu's items as a person reads them down it: a check before one that's checked,
+    /// "#" before a heading, "-" for a line.
+    pub(crate) fn read_menu(menu: &olo_kit::Menu) -> Vec<String> {
+        use olo_kit::menu::MenuItem;
+        menu.items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Action(a) if a.heading => format!("# {}", a.label),
+                MenuItem::Action(a) if a.checked => format!("✓ {}", a.label),
+                MenuItem::Action(a) => a.label.to_string(),
+                MenuItem::Submenu(m) => format!("{} ▸", m.title),
+                MenuItem::Separator => "-".to_owned(),
+            })
+            .collect()
     }
 
     /// The buttons in `window`'s alert titled `title` (as agents read it), left to right, as

@@ -316,15 +316,16 @@ impl ArmadaApp {
     /// row's secondary ink (the palette's, so each theme has it), its folder's name, and
     /// where it is in the host's home (or why it shows nothing).
     pub(crate) fn paint_file_manager_row(&self, fm: &FileManager, cell: &mut Cell, g: &mut Painter) {
+        use crate::sidebar_filter::{TREE_INSET, TREE_MARK, TREE_TEXT};
         let p = theme::palette();
         let b = cell.bounds;
-        let x0 = b.left() + px(m::CELL_INSET);
+        let x0 = b.left() + px(TREE_INSET);
         let y1 = b.top() + px(13.0);
         let ink = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-        paint_folder_mark(g, point(x0 + px(4.0), y1), ink);
+        paint_folder_mark(g, point(x0 + px(TREE_MARK), y1), ink);
 
-        let text_x = x0 + px(14.0);
-        let right = b.right() - px(m::CELL_INSET);
+        let text_x = x0 + px(TREE_TEXT);
+        let right = b.right() - px(m::WINDOW_INSET);
         let name = if fm.place == "~" { olo_kit::words::tr("Home").to_owned() } else { fm.place.rsplit('/').next().unwrap_or(&fm.place).to_owned() };
         // (A name cut in its middle, its end kept: "billing-api-…-v2" told from "-v1".)
         style::label_fit_name(g, text_x, y1, style::Align::Left, name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), cell.text_color, (right - text_x).max(px(20.0)));

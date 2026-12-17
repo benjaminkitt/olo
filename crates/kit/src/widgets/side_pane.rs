@@ -267,7 +267,7 @@ fn grip(pane: &SidePane, x: f32, name: &'static str, on_change: impl Fn(&(), &mu
         // (Nothing drawn: the panes' edges are the divider.)
         canvas(move |g, b| {
             let (collapsed, width) = (said.collapsed(), said.width());
-            crate::review::undrawn_grip(g);
+            crate::review::side_divider(g, b);
             g.agent(agent::Node {
                 role: "Splitter",
                 name: Some(name.into()),

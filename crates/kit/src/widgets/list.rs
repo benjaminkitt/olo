@@ -797,6 +797,8 @@ pub struct ColumnListView<V> {
     focused: bool,
     /// Without its well ([`ColumnListView::bare`]).
     bare: bool,
+    /// Tab passes it by ([`ColumnListView::tab_stop`]).
+    passed: bool,
 }
 
 impl<V: View> ColumnListView<V> {
@@ -818,6 +820,7 @@ impl<V: View> ColumnListView<V> {
             over: Vec::new(),
             focused: model.is_focused(cx),
             bare: false,
+            passed: false,
         }
     }
 
@@ -862,6 +865,15 @@ impl<V: View> ColumnListView<V> {
     /// keys.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// Whether Tab stops at it (it does, unless told). A bare list under
+    /// a sidebar's rows is one stop with them: the one that holds the
+    /// selection takes Tab (`Sidebar::tab_stop` is the rows'). A press
+    /// and the arrow keys still give it the keyboard.
+    pub fn tab_stop(mut self, stop: bool) -> Self {
+        self.passed = !stop;
         self
     }
 
@@ -1329,26 +1341,29 @@ impl<V: View> IntoElement for ColumnListView<V> {
         .paint_key(style::key((bare, in_header)))
         .relative()
         .size_full()
-        .track_focus(&focus)
-        .tab_stop()
+        .track_focus(&focus);
+        if !self.passed {
+            root = root.tab_stop();
+        }
         // (A selected row shows whether the list has the keyboard.)
-        .on_focus_changed(move |focused, cx| {
-            if !focused {
-                focus_model.0.borrow_mut().header_cursor = None;
-            }
-            cx.invalidate_owner();
-        })
-        .child(
-            div()
-                .absolute()
-                .left(px(edge))
-                .top(px(parts.head))
-                .right(px(parts.bar))
-                .bottom(px(hbar))
-                .child(ground)
-                .child(list.child(content).children(over.into_iter().map(|(_, e)| e)))
-                .child(pointer),
-        );
+        root = root
+            .on_focus_changed(move |focused, cx| {
+                if !focused {
+                    focus_model.0.borrow_mut().header_cursor = None;
+                }
+                cx.invalidate_owner();
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(edge))
+                    .top(px(parts.head))
+                    .right(px(parts.bar))
+                    .bottom(px(hbar))
+                    .child(ground)
+                    .child(list.child(content).children(over.into_iter().map(|(_, e)| e)))
+                    .child(pointer),
+            );
         if self.header {
             root = root.child(div().absolute().left(px(edge)).top(px(edge)).right(px(edge)).h(px(parts.head - edge)).child(header(&self.id, &model, &columns, &handlers, parts, sideways)));
         }

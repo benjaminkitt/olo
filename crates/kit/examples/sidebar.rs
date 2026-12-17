@@ -107,9 +107,12 @@ impl View for Demo {
             (None, None) => "Nothing chosen".into(),
         };
         let tall = sidebar::height(&rows);
+        // One Tab stop between the two: the list with the chosen row.
+        let agent = self.agents.state().single().is_some();
         let pages = Sidebar::new("pages", rows, 0)
             .chosen(self.page)
             .bare()
+            .tab_stop(!agent)
             .symbols(|g, icon, name, _| {
                 icons::paint_grey(g, icon, name);
             })
@@ -136,6 +139,7 @@ impl View for Demo {
         })
         .no_header()
         .bare()
+        .tab_stop(agent)
         .row_height(sidebar::TWO_LINE_ROW)
         .row_key(|_, row| row as u64)
         .type_select(|_, row| AGENTS[row % AGENTS.len()].0.into())

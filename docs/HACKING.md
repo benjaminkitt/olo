@@ -3974,8 +3974,17 @@ it.
   then each host over its projects. `said(text)` is what the closed
   field says for its choice where that is more than the menu's words
   ("olo on harbor" for "olo" under its host's heading), and what
-  agents read as its value. The kit's `fields` example shows each of
-  these.
+  agents read as its value. `said_short(text)` is a shorter form of
+  those words for a field too narrow for them ("olo"): the field says
+  it whole in place of the long form cut with "…", the long form is its
+  tip there, and agents read the long form at every width.
+  `opener(&opener)` lets a command open the field's menu where a press
+  on the field opens it: the app keeps a `menu_field::Opener`, gives it
+  to the field each time it builds it, and calls `opener.open(cx)`,
+  which answers false where the field isn't in the window as last
+  built (its pane put away). The app then shows the pane and opens it
+  once the window has drawn (`cx.flush_then`), as Agent Armada's Switch
+  Project… does. The kit's `fields` example shows each of these.
   An open menu in a dark look is a step lighter than what it opens over,
   as what is above shows in the dark (`MenuPopup`'s paint); `MenuField::many(id,
   options, chosen, none)` for any number of choices (a `BMenu` out of
@@ -4010,7 +4019,8 @@ it.
   right before its drop-down mark, drawn as every count is
   (`style::count`), the choice cut short before it, `tip`
   its own tip where the pointer rests on it and its words to agents (a
-  `Status` node): a project picker's "2 other projects need you"),
+  `Status` node): the "2 other projects need you" on Armada's location
+  field),
   `TextControl` (label, divider,
   the sunken well around a `TextField`), `StringView` (`dim`, `bold`;
   `line(height)` a label beside a paragraph, on its first line's
@@ -4628,7 +4638,10 @@ it.
   where it went down the words stood a pixel above the labels (at 1×, a
   row whose top was whole). A test reads where labels were drawn with
   `review::drawn_lines(cx)`, asked through `WindowHandle::with` (in a
-  view's update the view isn't drawn), and where a paragraph's line is
+  view's update the view isn't drawn; `review::drawn_fills(cx)` is
+  everything the window fills, each with its colour, for a test that
+  two bands are filled alike from the same edge to the same edge), and
+  where a paragraph's line is
   with `style::paragraph_baseline_with(text_system, scale, …)` from its
   node's top, and holds them equal in device pixels. Armada's pins'
   `grid` is one.
@@ -5911,6 +5924,10 @@ it.
   the same dot elsewhere). A heading after other rows has
   `HEADING_OVER` more over it, so its group stands apart from the one
   before (`tall_at`), and headings and values are in `secondary_text`.
+  A heading's words stand low in its row, their middle
+  `HEADING_MIDDLE` over the row's foot: what an app sets on a
+  heading's line beside its words is centred there (Agent Armada's
+  marks of who else is in a project, on its Agents heading).
   For a flat list of filters below the pages, `Sidebar::checked_scope(controls)`
   marks the current filter with a check and keeps the page selection
   visible. Pass the height of controls that appear above the list
@@ -5963,7 +5980,19 @@ it.
     last (`true`). The app moves the selection and gives the keyboard
     to the other list: `ListModel::focus(cx)` for the list,
     `sidebar::focus(cx, id)` for the sidebar. Without a handler the
-    keys stop at the ends as before.
+    keys stop at the ends as before. Home and End go to the first and
+    last row of the list the keyboard is in and never cross to the
+    other one: choosing a row shows it, so a Home that crossed would
+    change the page.
+  - `Sidebar::tab_stop(on)` and `ColumnListView::tab_stop(on)` make
+    the two one Tab stop. The app turns the stop on for the one that
+    has the selection and off for the other, so Tab lands on the
+    chosen row and never in a list with nothing chosen. A click still
+    gives either the keyboard.
+  - `Sidebar::on_press(f)` tells the app of a plain press on a row,
+    chosen already or not, after `on_choose`. A page chosen with the
+    arrow keys keeps the keyboard in the sidebar, and a page pressed
+    gives it to the page: the app does the second in `on_press`.
   - `ColumnListView::bare()` draws the list without its well, on the
     ground behind it, with a scroll bar only while its rows don't fit.
     Scrolled off its top it draws the sidebar's edge line across its
@@ -5977,7 +6006,10 @@ it.
     lines at `style::two_line_centres`. Lay the list a device pixel
     short of the sidebar's edge line
     (`.mr(px(1.0 / cx.scale_factor()))`), as the sidebar's own rows
-    stop, so the bands end together.
+    stop, so the bands end together. A cell that draws a mark with a
+    cut-out, or an ink made readable against what is behind it, asks
+    `sidebar::row_behind(p, selected, focused)` for that colour: the
+    row's band, or the sidebar's ground.
   `crates/kit/examples/sidebar.rs` shows the two together
   (`SIDEBAR_AGENTS=N` for a list that scrolls).
   **The chosen row is the strongest band in a sidebar**, in every look,
@@ -9210,12 +9242,14 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
     the control directly over it, none between: Activity Monitor's
     filters, set in to put their words over its list's, under its search
     field under the pop-up of its pages), `uneven-gaps` (a row of controls spaced unevenly by a
-    point or few), `after-commit` (a commit row, push buttons Apply,
+    point or few; a dimmed control stands in its row, so the stretch
+    across it is no gap), `after-commit` (a commit row, push buttons Apply,
     Revert, Save or Done, not a toolbar's icons, with anything under it
     in its own column (the innermost box it's in, as wide, or where no
-    box is round it the tab view's pane it's in: a column beside it
-    isn't what follows it, Preferences ▸ Integrations' Mail rows beside
-    Telegram's Save, Armada's agent tree beside Activity's footer)
+    box is round it the tab view's pane it's in, or its side of a side
+    pane's divider: a column beside it isn't what follows it,
+    Preferences ▸ Integrations' Mail rows beside Telegram's Save,
+    Armada's agent tree beside Activity's footer)
     closer than `metrics::SECTION`,
     two spacings: the row ends its group, so what follows is a new
     section; as close as the rows above, the row reads as the start of
@@ -9279,7 +9313,8 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
   device pixel apart: text set from its right starts on a pixel.
 
 A view tells it what it can't see: `review::frame(g, bounds)`, a
-control's frame (a field's well, a segmented control's plate);
+control's frame (a text field's or a search field's well, a segmented
+control's plate);
 `review::container(g, bounds)`, a box what's in it is judged in and
 not against what is beside it (a count's disc, whose numerals are
 centred in it and not held to the line of the name beside them);
@@ -14855,7 +14890,11 @@ Chrome, GTK 4.16 text), and how Olo does it:
     draws text in a box of its own). At 1.5× Armada's “· 1 blocked”, hung
     off its tab's right edge, ran a quarter of a pixel past it, under the
     window's inset (2026-12-09).
-  - The review measures a text field by its frame.
+  - The review measures a text field by its frame, and a search field
+    too (`search.rs`, 2026-12-17): by its text alone, which starts past
+    the glass and stops short of the clear button, a search field set
+    evenly between two buttons read as 33 and 30 points from them
+    (Agent Armada's filter beside New, `uneven-gaps`).
 - **A node's place is its cumulative place rounded** (2026-11-26; the
   layout engine itself, `vendor/taffy/src/compute/mod.rs`,
   `round_layout`). Layout is worked out in device pixels and rounded:
@@ -44732,16 +44771,86 @@ words a person reads say project; commands, the environment
 once, in the rules it gets as it starts (`hooks::agent_rules`), and the
 skill says it once.
 
-**Helm and Project.** Back, Forward and the Helm / Project switch
-stay above both sidebars. The switch resumes the last view in each
-mode. Helm lists projects across hosts. Its sidebar has Overview,
-Needs You, Job History and filters. In Project, the picker searches
-project and host names.
-The picker also opens New Project and Manage Hosts. A project row
-opens the lead, or Status when the project has no lead. Back returns
-to the same Helm filter and selection. The window saves row keys and
-the offset within the first visible row so a refresh can insert or
-remove rows above it.
+**Helm and Project.** Back, Forward and the location field stay
+above both sidebars (`shell::mode_header`, `location.rs`). The field
+says where the window is, "website on harbor" or "Helm", and its menu
+lists every place to go: the Helm first, then each host as a heading
+over its projects, then New Project… and Manage Hosts…. The
+connected host's projects come from its own list and another host's
+from the Helm's summary. Each says how many of its agents run and
+what needs the person. A host with nothing listed has one row, No
+Project, which goes to that host. The field is a kit `MenuField` that
+opens below itself. Switch Project… opens the same menu through the
+field's `Opener` and brings a hidden sidebar back first. In a sidebar
+too narrow for "website on harbor" the field says the project alone.
+In a project its amber count is what the other projects listed need,
+on every host: from the Helm's summary where a host has one, else from
+the host's own list. (While a Helm | Project switch stood over the
+picker, the picker left the count to the Helm's Needs You once the
+summary was live. The Helm is a row of this menu now, so without the
+count a request in another project was seen only by opening the menu,
+request 94's fault.) In the Helm the field has no count: Needs You
+lists every request there. The Helm's key (9) still goes
+between the Helm and the project last shown, with the last view of
+each. (Until 2026-12-17 a Helm | Project switch stood here over a
+picker with a search field of its own, which opened as a sheet over
+the sidebar.) Helm lists projects across hosts. Its sidebar has
+Overview, Needs You, Job History and filters. A project row opens the
+lead, or Status when the project has no lead. Back returns to the
+same Helm filter and selection. The window saves row keys and the
+offset within the first visible row so a refresh can insert or remove
+rows above it.
+
+**The project's sidebar is one list.** Under the head row the
+project's pages are a kit `Sidebar` (`shell::page_rows`): Status,
+Agent Pins, Activity, Vault and MCPs & Skills, then Providers and
+Agent Screens under a heading with the host's name, then the heading
+Agents with how many of the project's agents run. The agents' tree
+under it is a bare `ColumnListView` on the same ground. Its rows are
+`sidebar::TWO_LINE_ROW` tall, a name over what the agent is doing,
+and set in as the pages are (`sidebar_filter::TREE_INSET`): a leaf's
+light stands where a page's icon does and its name where a page's
+name does, and a row with agents under it has its latch there with
+the light and the name a step further in.
+- *One selection* (`banded_side_key`). A row of the tree has the band
+  while the Agent page shows its agent or file manager, or Agent
+  Screens shows its screen. On every other page the page's row has it
+  and no row of the tree is selected. The agent last shown is kept
+  (`selected_agent`), and its place brings it back.
+- *One list to the keyboard.* ↓ on the last page goes to the first
+  row of the tree and ↑ on that row goes back (`Msg::PastPages`,
+  `Msg::PastAgents`). Each row the arrows come to is shown, and the
+  keyboard stays in the list. Tab stops once, at the one with the
+  selection. Home and End stay in the list the keyboard is in, and
+  typing a name finds an agent only (the pages have their numbers). A
+  press on a row gives the keyboard to what it shows
+  (`Msg::SidePagePressed`, `Msg::AgentRowChosen`): the first press on
+  an agent behind a file manager gave it to the file manager, which
+  the press then put away, and the next command key did nothing.
+- *The numbers follow the list.* 1 to 7 are the pages from the top
+  and 8 is the agent last shown (`shortcuts::SECTIONS`). Focus Agent
+  Tree from another page shows that agent first, so the keyboard
+  lands on a row that is lit.
+- *The foot* has New ▾ and the agents' filter on one row. A row over
+  it, Waiting on you with its count, shows only while the filter hides
+  an agent that waits for the person, and finds them.
+- *A short window* folds the pages into one pop-up, Project views, in
+  the numbers' order, and drops the Agents heading
+  (`sidebar_fixed_h`: the pages stand as rows while the tree keeps
+  three rows of its own). A fault on Providers keeps a row of its own
+  under the pop-up.
+- *A tight window* (under `TIGHT_WINDOW_H`, 270 points: a horizontal
+  third) has no status line and no foot row, where New and the filter
+  would stand 4 points over the window's edge. The filter is a row
+  under the pop-up, New is left to the menu bar and the list's own
+  menu, and the stopped strip folds into the filter's menu, which has
+  Show Stopped. With the host's warnings over it an idle filter folds
+  away too, so the tree keeps two rows in 201 points; Edit ▸ Find…, a
+  query or Show Stopped brings it back, and the two warnings then
+  share a line.
+With nothing to list (no host, a project being read, a filter that
+matches nothing), the words that say so stand on the sidebar's own
+ground with no well round them (`side_empty`).
 
 Active projects only shows projects with a working, idle or blocked
 agent or a running job. Needs You still lists requests from stopped
@@ -44932,13 +45041,15 @@ fits. Losing access ends that watch instead.
   folders are by their agent's id, endpoints by their run's name. At
   most 40 letters of at most four bytes: 160 bytes (120 in a three-byte
   script).
-- **The other projects that need the person, on the closed picker**
-  (request 94): an amber count (`MenuField::mark`) of their agents and
-  pins that want the person (`attention_count` + `pins_wanting`), the
-  project the field shows left out, its tip naming the one project
-  ("“billing” needs you") or saying how many ("2 other projects need
-  you") (`projects::others_need`); each project's row in the open menu
-  says its own ("1 needs you"), as `oa project list` does. A lead's list
+- **The other projects that need the person, on the closed location
+  field** (request 94): an amber count (`MenuField::mark`) of their
+  agents and pins that want the person (`attention_count` +
+  `pins_wanting`, or the requests the Helm's summary lists where a host
+  has one), the project the field shows left out, its tip naming the
+  one project ("“billing” needs you") or saying how many ("2 other
+  projects need you") (`projects::others_need`, given each other
+  place's name and count by `location.rs`); each project's row in the
+  open menu says its own ("1 needs you"), as `oa project list` does. A lead's list
   of the projects says none of another's (`access`: its folder, its
   owner, both counts cleared).
 - **The window's project is its host's own**: asked for again only of
@@ -47719,17 +47830,17 @@ the words in `armada-proto`'s `wait.rs`):
 The Armada app has a file manager of a host's home: Tracker's folder
 view (`olo-folder-view`, "Tracker", "A folder's view") over the
 connected host's account, opened by Armada ▸ New File Manager (⌘N) or
-New ▾ at the side list's foot. New ▾ is a menu button right under the
-list's well, at its inset and as wide as its word, whose menu is the
+New ▾ at the sidebar's foot. New ▾ is a menu button at the left of
+the foot's row, as wide as its word, with the agents' filter taking
+the rest of the row. Its menu is the
 menu bar's own New File Manager, New Terminal, New Terminal in Folder…
 and, after a line, the Project menu's Launch Lead Agent…: each the
 bar's item as it is (its words, keys and whether it can be chosen),
 with its icon, in the bar's order, from one list (`SIDE_NEW`,
 `side_new_menu`); the list's context menu past its rows is the same
-menu. New is dimmed with no host, and folded away where the agents'
-list wouldn't keep its three rows beside it and the host's warnings
-(`sidebar_fixed_h`). In a short window, with no status line under it,
-it keeps the window's inset under it. (It was three 16-point icons with no words, in a
+menu. New is dimmed with no host. A tight window, with no status
+line, has no foot row: New is in the menu bar and the list's menu
+there. (It was three 16-point icons with no words, in a
 corner of their own, until Ben's "we need some other kind of widget
 here for this that's actually intuitive", 2026-12-10.) New File
 Manager opens the host's home. Its row belongs to the project shown
@@ -50584,7 +50695,8 @@ in it is a fixture, a demo or a painted stand-in):
   `MainTab::ALL` when reordering the sidebar. The keyboard profile uses
   Command on Mac, Ctrl+Shift on Windows and Alt on BeOS. Hold that
   modifier and press 9 to switch between Project and Helm. In Project,
-  1 through 8 follow the sidebar even in Files. In Helm, 1 through 5
+  1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
+  its pages and 8 is the agent last shown. In Helm, 1 through 5
   show Overview, Needs You, Job History, Table and Tiles. In Files,
   Alt+Command+G (Ctrl+Alt+G on Windows) then 1 through 4 changes
   folder views. Remapping Icon View leaves Section 1 alone.
@@ -53103,7 +53215,7 @@ of its own, in the lint's made-up home, seeded with a made-up tree (a
 lead waiting for three builders by `oa wait`, builders, a board, jobs,
 slots, a vault, two pins in the columns and a wide one of decisions),
 and a second project, Billing, whose decision waits on the person (the
-closed project picker's amber count; dana's profile names Website,
+closed location field's amber count; dana's profile names Website,
 which Billing comes before by name, so the window opens on Website):
 `armada-lint seed` starts and seeds it and says its process id,
 `armada-lint end PID` ends it and its agents and cancels its jobs (a

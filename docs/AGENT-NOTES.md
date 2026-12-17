@@ -8321,6 +8321,30 @@ above is of the days before). What met:
   `a` is empty: a patch script made `tools/release.sh` 32,000 lines.
   Find the end from the start (`s.index(end, a)`) and assert the piece
   is what you mean before replacing it.
+- **Two Armada apps on one seeded daemon change each other's pictures
+  (2026-12-17).** The app keeps the project in front and the sidebar's
+  width in the person's profile on the daemon (`ProfileSave`), not in
+  its home. Eight picture jobs at once on one `tools/dev/armada-lint
+  seed` daemon, each with a fresh home, all opened Cedar Market until
+  one of them chose Billing, and then every job after it opened
+  Billing. Give each job a seed of its own (a short `HOME`, since its
+  sockets must fit; `ARMADA_LINT_FOLLOW=PID` ends it with the script)
+  and end it with `armada-lint end PID`, with `ARMADA_BIN` set as for
+  the seed so its jobs are cancelled too.
+- **A tiling finding can depend on the layout before it (2026-12-17).**
+  `ui-lint --tiles` puts one window through every layout in turn, so
+  what it did in one (a page shown, so Back lit and Forward dimmed)
+  is still there in the next. Armada's uneven-gaps finding in a
+  horizontal third was gone with `--layouts "a horizontal third"` and
+  back with `--layouts "a vertical third,a horizontal third"`. Add
+  `--shots DIR` and look at the picture of the layout named.
+- **Choose a kit menu's row in a test outside the view's turn
+  (2026-12-17).** A `MenuField`'s `on_change` is a `cx.listener`. Inside
+  `ask(&window, |_, cx| menu::choose_shown(cx, command))` the view is
+  already held, so the listener cannot enter it: the row is chosen and
+  nothing changes. Use `olo_kit::lint::drawn(&window, move |cx|
+  olo_kit::menu::choose_shown(cx, command))` (Armada's
+  `test_host::choose`).
 - **A test daemon takes up a new build in place with `kill -URG PID`
   (2026-12-05).** `tools/dev/armada-lint seed` leaves a daemon of its
   own running the carried static build

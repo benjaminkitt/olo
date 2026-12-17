@@ -1,4 +1,5 @@
-//! Project order can change without renumbering saved tabs.
+//! Project order can change without renumbering saved tabs. The numbers
+//! follow the sidebar from its top: the seven pages, then the agent shown.
 use super::*;
 use attachments::{AttachFor, AttachMsg};
 use message_row::MessageFrom;
@@ -6,7 +7,7 @@ use screens_tab::ScreensMsg;
 
 use MainTab::*;
 #[rustfmt::skip]
-pub(super) const SECTIONS: [MainTab; 8] = [Board, Pins, Activity, Agent, Vault, Integrations, TokenPool, Screens];
+pub(super) const SECTIONS: [MainTab; 8] = [Board, Pins, Activity, Vault, Integrations, TokenPool, Screens, Agent];
 
 const NUMBERS: [&str; 8] = ["section.1", "section.2", "section.3", "section.4", "section.5", "section.6", "section.7", "section.8"];
 const STATUS: [&str; 5] = ["status.list", "status.board", "status.fleet", "status.jobs", "status.ports"];
@@ -210,7 +211,6 @@ impl ArmadaApp {
     }
 
     pub(super) fn find_agents(&mut self, cx: &mut Cx<Self>) {
-        self.close_picker(cx);
         if self.side_pane.collapsed() {
             self.side_pane.toggle();
         }
@@ -271,16 +271,21 @@ impl ArmadaApp {
                     }
                 }
                 "focus.tree" => {
-                    self.close_picker(cx);
                     if self.side_pane.collapsed() {
                         self.side_pane.toggle();
+                    }
+                    // (A row of the tree has the sidebar's selection only while what it
+                    // names is shown. From another page the agent last shown comes back
+                    // first, as the eighth place brings it, so the keyboard lands on a
+                    // row that is lit.)
+                    if self.banded_side_key().is_none() && (self.selected_agent.is_some() || self.selected_files.is_some()) {
+                        self.handle(Msg::SelectTab(Agent.index()), cx);
                     }
                     self.side_pane.show_pane();
                     self.agent_list.focus(cx);
                     cx.invalidate();
                 }
                 "focus.main" => {
-                    self.close_picker(cx);
                     self.side_pane.show_rest();
                     self.give_tab_keyboard(cx);
                     cx.invalidate();
@@ -314,11 +319,10 @@ impl ArmadaApp {
                 "filter.stopped" => self.message(Msg::SidebarShowStopped(!self.sidebar_show_stopped), cx),
                 "message.remove" => self.focus_remove(cx),
                 c if c.starts_with("screens.") => return self.screen_shortcut(c, cx),
-                "project.switch" => self.open_picker(cx),
+                "project.switch" => self.open_location(cx),
                 "edit.agents" => self.find_agents(cx),
                 "message.focus" => {
                     if let Some(from) = self.visible_bar() {
-                        self.close_picker(cx);
                         self.message_row(from).field.focus(cx);
                     }
                 }

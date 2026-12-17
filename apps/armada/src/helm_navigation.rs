@@ -35,7 +35,6 @@ impl ArmadaApp {
 
     pub(super) fn enter_helm(&mut self, view: ViewState, cx: &mut Cx<Self>) {
         self.navigation.leaving_mode(false);
-        self.close_picker(cx);
         self.selected_files = None;
         self.navigation.restoring = false;
         self.leave_host(cx);
