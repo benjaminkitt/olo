@@ -394,6 +394,38 @@ ErrorOr<void> Connection::dispatch(JsonObject const& command, Vector<IPC::File> 
         return {};
     }
     auto request = command.get_u64("request"sv).value_or(0);
+    if (type == "theme_sites"sv) {
+        if (auto hosts = command.get_array("hosts"sv); hosts.has_value()) {
+            for (auto const& host : hosts->values()) {
+                if (host.is_string())
+                    m_theme_exceptions.append(host.as_string());
+            }
+        }
+        return {};
+    }
+    if (type == "theme"sv) {
+        auto dark = flag("dark"sv);
+        auto scheme = dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light;
+        auto& info = m_engine.info;
+        if (!m_system_theme.is_valid() || scheme != info.interface_color_scheme) {
+            auto path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, dark ? "Dark.ini"sv : "Default.ini"sv);
+            m_system_theme = TRY(Gfx::load_system_theme(path.string()));
+            if (scheme != info.interface_color_scheme) {
+                info.interface_color_scheme = scheme;
+                async_ui_info_changed(info);
+            }
+            for (auto const& [id, page] : m_pages) {
+                if (page->closing)
+                    continue;
+                async_view_set_system_theme(id, m_system_theme);
+                async_view_set_page_background_color_to_system_canvas(id, dark);
+            }
+        }
+        // The IPC encoder borrows the hosts. The next list may be empty.
+        async_set_page_theme(dark, flag("force_dark"sv), m_theme_exceptions);
+        m_theme_exceptions.clear();
+        return {};
+    }
     if (type == "download_path"sv) {
         Optional<ByteString> path;
         if (auto name = command.get_string("path"sv); name.has_value())
@@ -443,18 +475,16 @@ ErrorOr<void> Connection::dispatch(JsonObject const& command, Vector<IPC::File> 
             if (!m_pages.contains(view))
                 return Error::from_string_literal("The new view was closed");
         } else {
-            bool dark = flag("dark"sv);
-            auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, dark ? "Dark.ini"sv : "Default.ini"sv);
             auto created = create_view({
                 .is_private = m_engine.options.private_session ? WebView::IsPrivate::Yes : WebView::IsPrivate::No,
                 .device_pixel_ratio = ratio,
                 .maximum_frames_per_second = command.get_double_with_precision_loss("hz"sv).value_or(60),
                 .display_id = {},
                 .high_dynamic_range_headroom = {},
-                .system_theme = TRY(Gfx::load_system_theme(theme_path.string())),
+                .system_theme = m_system_theme,
                 .screen_rects = {},
                 .owner_view_id = {},
-                .websites_prefer_dark = dark,
+                .websites_prefer_dark = m_engine.info.interface_color_scheme == Web::CSS::PreferredColorScheme::Dark,
                 .is_tab = true,
             });
             view = created.view_id();
@@ -633,11 +663,6 @@ ErrorOr<void> Connection::dispatch(JsonObject const& command, Vector<IPC::File> 
         if (auto value = command.get_string("response"sv); value.has_value())
             response = TRY(Utf16String::try_from_utf8(*value));
         async_view_prompt_closed(view, move(response));
-    } else if (type == "theme"sv) {
-        bool dark = flag("dark"sv);
-        auto path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, dark ? "Dark.ini"sv : "Default.ini"sv);
-        async_view_set_system_theme(view, TRY(Gfx::load_system_theme(path.string())));
-        async_view_set_page_background_color_to_system_canvas(view, dark);
     } else if (type == "destroy"sv) {
         async_view_prepare_for_immediate_close(view);
         async_destroy_view(view);

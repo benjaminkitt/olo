@@ -69,6 +69,9 @@ pub struct BrowserSettings {
     /// Zero means Automatic. Older clients send no page limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_limit_mib: Option<u32>,
+    /// Darken pages that have no dark style when Olo uses its dark theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_dark: Option<bool>,
     pub visits: bool,
     pub accounts: bool,
     pub save_logins: bool,
@@ -88,6 +91,7 @@ impl Default for BrowserSettings {
             sleep: Sleep::default(),
             release_sleepers: true,
             page_limit_mib: Some(0),
+            auto_dark: Some(true),
             visits: true,
             accounts: true,
             save_logins: true,

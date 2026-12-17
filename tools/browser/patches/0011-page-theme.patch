@@ -1,0 +1,133 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 617504cbf4a36a16551e6f78c7014fbab40abd45..c2dc4e363b3090a094b9b63ce8301ff60b268546 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -3351,7 +3351,7 @@ Web::CSS::PreferredColorScheme Application::interface_color_scheme() const
+ void Application::update_website_color_scheme()
+ {
+     auto const& appearance = m_settings->appearance();
+-    auto color_scheme = preferred_color_scheme_for(appearance.website_color_scheme);
++    auto color_scheme = preferred_color_scheme_for(m_settings->website_color_scheme());
+     if (color_scheme == Web::CSS::PreferredColorScheme::Auto)
+         color_scheme = preferred_color_scheme_for(appearance.interface_theme);
+     if (color_scheme == m_color_scheme)
+diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
+index 10979ca4dbfa1efb867161eb864cba5c6da8cd31..db5de6b61c9cbddc87713fd63fc4a06838b76862 100644
+--- a/Libraries/LibWebView/Settings.cpp
++++ b/Libraries/LibWebView/Settings.cpp
+@@ -1247,11 +1247,26 @@ void Settings::set_content_settings(ContentSettings content_settings)
+         observer.content_settings_changed();
+ }
+ 
++void Settings::set_page_theme(bool dark, bool darken, Vector<String> exceptions)
++{
++    PageTheme theme { dark ? ThemePreference::Dark : ThemePreference::Light, darken, {} };
++    for (auto& host : exceptions)
++        theme.per_host.set(move(host), false);
++    bool scheme_changed = theme.scheme != website_color_scheme();
++    m_page_theme = move(theme);
++
++    for (auto& observer : m_observers) {
++        if (scheme_changed)
++            observer.appearance_changed();
++        observer.content_settings_changed();
++    }
++}
++
+ bool Settings::force_dark_for_host(StringView host) const
+ {
+     if (host.is_empty())
+-        return m_content_settings.enable_force_dark;
+-    return m_content_settings.force_dark_per_host.get(host).value_or(m_content_settings.enable_force_dark);
++        return force_dark_enabled();
++    return force_dark_per_host().get(host).value_or(force_dark_enabled());
+ }
+ 
+ void Settings::set_force_dark_for_host(String const& host, bool enabled)
+diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
+index 6f52a4b5047cd405ccb1eaab61fa7e5072c3138c..6fad4faa95122427912acf936054c1d499a0631d 100644
+--- a/Libraries/LibWebView/Settings.h
++++ b/Libraries/LibWebView/Settings.h
+@@ -328,6 +328,11 @@ public:
+     ContentSettings const& content_settings() const { return m_content_settings; }
+     void set_content_settings(ContentSettings);
+ 
++    void set_page_theme(bool dark, bool darken, Vector<String> exceptions);
++    ThemePreference website_color_scheme() const { return m_page_theme.has_value() ? m_page_theme->scheme : m_appearance.website_color_scheme; }
++    bool force_dark_enabled() const { return m_page_theme.has_value() ? m_page_theme->darken : m_content_settings.enable_force_dark; }
++    HashMap<String, bool> const& force_dark_per_host() const { return m_page_theme.has_value() ? m_page_theme->per_host : m_content_settings.force_dark_per_host; }
++
+     bool force_dark_for_host(StringView host) const;
+     void set_force_dark_for_host(String const& host, bool enabled);
+ 
+@@ -431,6 +436,15 @@ private:
+     bool m_last_save_failed { false };
+     bool m_dns_override_by_command_line { false };
+ 
++    // The UI owns these choices. A private window can change them without
++    // putting a host in SettingsData or a later save of unrelated settings.
++    struct PageTheme {
++        ThemePreference scheme;
++        bool darken;
++        HashMap<String, bool> per_host;
++    };
++    Optional<PageTheme> m_page_theme;
++
+     Vector<SettingsObserver&> m_observers;
+ };
+ 
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index bf484589884e5db306a4de97dbf4f18871c32ac6..ac6c6ec751d51061f9782415d02a8a8dff75acdd 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -2257,8 +2257,8 @@ static void send_offers_to_trust_certificates(WebContentPage const& page)
+ // embedding an out-of-process iframe doesn't have.
+ static void send_force_dark(WebContentPage const& page)
+ {
+-    auto const& settings = Application::settings().content_settings();
+-    page.async_set_force_dark_settings(settings.enable_force_dark, settings.force_dark_per_host);
++    auto const& settings = Application::settings();
++    page.async_set_force_dark_settings(settings.force_dark_enabled(), settings.force_dark_per_host());
+ }
+ 
+ void ViewImplementation::send_preferences_to_page(WebContentPage& page)
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+index 1617cad583072daa933570678bdf86de5498c99a..81aea1b6768bae23247e53757e1daab9ec1caee0 100644
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -1139,6 +1139,11 @@ Messages::HubServer::ViewPageDescriptionResponse ConnectionFromUI::view_page_des
+     return { move(page.url), move(page.user_agent), page.viewport_size, page.device_pixel_ratio, page.zoom_level };
+ }
+ 
++void ConnectionFromUI::set_page_theme(bool dark, bool darken, Vector<String> exceptions)
++{
++    Application::settings().set_page_theme(dark, darken, move(exceptions));
++}
++
+ void ConnectionFromUI::update_settings(u64 change_id, ByteString changes_json)
+ {
+     auto changes = JsonValue::from_string(changes_json);
+diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
+index a7cb3c21863c55e9fb7055699ba913bbd7254ce1..32e7762f496c739f584c1c4a8babb468701ef3d1 100644
+--- a/Services/Hub/ConnectionFromUI.h
++++ b/Services/Hub/ConnectionFromUI.h
+@@ -173,6 +173,7 @@ private:
+     virtual void answer_clipboard_text(u64 request_id, Utf16String text) override;
+     virtual void answer_clipboard_item(u64 request_id, Web::Clipboard::SystemClipboardItem item) override;
+     virtual void answer_download_path(u64 request_id, Optional<ByteString> path) override;
++    virtual void set_page_theme(bool dark, bool darken, Vector<String> exceptions) override;
+     virtual void update_settings(u64 change_id, ByteString changes_json) override;
+     virtual void view_choose_display(u64 view_id, u64 ticket, IPC::File, u32 node, bool window) override;
+     virtual void view_stop_display(u64 view_id, u64 ticket) override;
+diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
+index d4f000b97d77f04c7282d1d0038fb51aeff7bd32..0429c8f0ee3617154418d2c6d03c1b4d9de0d270 100644
+--- a/Services/Hub/HubServer.ipc
++++ b/Services/Hub/HubServer.ipc
+@@ -254,6 +254,7 @@ endpoint HubServer
+     answer_clipboard_text(u64 request_id, Utf16String text) =|
+     answer_clipboard_item(u64 request_id, Web::Clipboard::SystemClipboardItem item) =|
+     answer_download_path(u64 request_id, Optional<ByteString> path) =|
++    set_page_theme(bool dark, bool darken, Vector<String> exceptions) =|
+     update_settings(u64 change_id, ByteString changes_json) =|
+     view_choose_display(u64 view_id, u64 ticket, IPC::File remote, u32 node, bool window) =|
+     view_stop_display(u64 view_id, u64 ticket) =|

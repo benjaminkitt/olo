@@ -1,0 +1,286 @@
+Upstream: https://github.com/LadybirdBrowser/ladybird/commit/07f998ef3f454669ae7696041c4bcd4ef1226029
+Author: sideshowbarker
+LibWeb: Keep photos blended with multiply visible under force dark
+
+diff --git a/Libraries/LibCompositing/Rust/src/visual_context/ffi_types.rs b/Libraries/LibCompositing/Rust/src/visual_context/ffi_types.rs
+index 9ec008039c9fcb692eb191381931b08061a55566..fb1e14f53fa2b1fff5ddb7f81759ac13c6a99721 100644
+--- a/Libraries/LibCompositing/Rust/src/visual_context/ffi_types.rs
++++ b/Libraries/LibCompositing/Rust/src/visual_context/ffi_types.rs
+@@ -17,6 +17,8 @@ pub struct FfiVisualContextTreeInputs {
+     pub visual_viewport_offset_x: f64,
+     pub visual_viewport_offset_y: f64,
+     pub visual_viewport_scale: f64,
++    /// Whether force-dark applies to the document, which changes how some blend modes resolve.
++    pub force_dark: bool,
+ }
+ 
+ #[derive(Clone, Copy, Debug)]
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 2a4de00714ba050f7e75efb9b900afa5a445c82f..d2e653ab1964c7d6f22773180827dae1fd8d3bbd 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -3389,6 +3389,7 @@ Layout::RustFFI::FfiPaintPreparationHostCallbacks Document::paint_preparation_ho
+             auto& document = *static_cast<Document*>(context);
+             viewport->visual_context_tree_inputs = Painting::visual_context_tree_inputs(document);
+             auto navigable = document.navigable();
++            viewport->visual_context_tree_inputs.force_dark = navigable && navigable->force_dark_applies_to_active_document();
+             viewport->device_viewport_size = navigable ? navigable->viewport_size_in_device_pixels() : Gfx::IntSize {}; },
+         .resolve_svg_filter = [](void* context, Layout::BegunRead const* read, Compositing::RustFFI::NodeSlotId slot, void const* url_value, void* sink) { return Painting::push_svg_filter_reference(*read, *static_cast<Document*>(context), slot, url_value, sink); },
+         .resolve_svg_paint_server = [](void* context, Layout::BegunRead const* read, Compositing::RustFFI::NodeSlotId slot, bool is_stroke, void* sink) { return Painting::push_svg_paint_server_description(*read, *static_cast<Document*>(context), slot, is_stroke, sink); },
+diff --git a/Libraries/LibWeb/Rust/src/painting/host/mod.rs b/Libraries/LibWeb/Rust/src/painting/host/mod.rs
+index ed29d9266771980aad09b1fc336ddda545b92090..103362ab04d165abb9aa5e3528b3a0bc4e738910 100644
+--- a/Libraries/LibWeb/Rust/src/painting/host/mod.rs
++++ b/Libraries/LibWeb/Rust/src/painting/host/mod.rs
+@@ -117,6 +117,7 @@ impl FfiPaintPreparationHostCallbacks {
+                 visual_viewport_offset_x: 0.0,
+                 visual_viewport_offset_y: 0.0,
+                 visual_viewport_scale: 1.0,
++                force_dark: false,
+             },
+             device_viewport_size: libgfx_rust::IntSize::default(),
+         };
+diff --git a/Libraries/LibWeb/Rust/src/painting/paint_passes.rs b/Libraries/LibWeb/Rust/src/painting/paint_passes.rs
+index ecaafc24a65869ce6b0678e8afdb5a1f7cce5809..8531094821e811b4f4f6b313cf4b2a35b57319a7 100644
+--- a/Libraries/LibWeb/Rust/src/painting/paint_passes.rs
++++ b/Libraries/LibWeb/Rust/src/painting/paint_passes.rs
+@@ -379,13 +379,25 @@ pub(crate) fn prepare_paint_properties(main_thread: &MainThread, host: &Document
+ 
+     settle_scrollable_overflow_and_root_background(main_thread, host, read, &callbacks);
+ 
++    // A change in the page background alone can switch force-dark on or off.
++    let viewport = callbacks.viewport(main_thread);
++    let force_dark_changed = run(read, host, PassEffect::KeepsPaintPreparation, |arena| {
++        arena
++            .paint_state()
++            .visual_context
++            .last_tree_inputs
++            .is_some_and(|last| last.force_dark != viewport.visual_context_tree_inputs.force_dark)
++    });
++    if force_dark_changed {
++        notes.visual_contexts_need_update.set(true);
++    }
++
+     if notes.visual_contexts_need_update.replace(false) {
+         update_visual_contexts(main_thread, host, read, &callbacks);
+     }
+ 
+     // Scroll nodes are (re)created by the visual context tree build above, so scroll offsets and the snapshot must be
+     // derived only after structure work is done.
+-    let viewport = callbacks.viewport(main_thread);
+     let refreshed = run(read, host, PassEffect::RewritesRows, |arena| {
+         committed_viewport(arena)?;
+         Some(refresh_scroll_state(
+@@ -706,7 +718,9 @@ pub(crate) fn update_accumulated_visual_contexts(
+         arena.note_everything_paints_anew();
+     }
+     if state.last_tree_inputs.is_some_and(|last| {
+-        last.device_pixels_per_css_pixel != inputs.device_pixels_per_css_pixel || viewport_overflow_changed
++        last.device_pixels_per_css_pixel != inputs.device_pixels_per_css_pixel
++            || last.force_dark != inputs.force_dark
++            || viewport_overflow_changed
+     }) {
+         scope = scope.max(VisualContextUpdateScope::EveryBox);
+     }
+diff --git a/Libraries/LibWeb/Rust/src/painting/record/svg_resources.rs b/Libraries/LibWeb/Rust/src/painting/record/svg_resources.rs
+index 8a70309539ea38ec6ae5a4750f1b303258758843..750401a41d5cd519eae2b41a7714f93117d487e7 100644
+--- a/Libraries/LibWeb/Rust/src/painting/record/svg_resources.rs
++++ b/Libraries/LibWeb/Rust/src/painting/record/svg_resources.rs
+@@ -368,8 +368,12 @@ impl<O: Observer> PaintRecorder<'_, O> {
+         let walk = self
+             .svg_resource_walk
+             .expect("resource content paints inside a resource walk");
+-        let (facts, svg_filter_bounds) =
+-            BoxFacts::gather_for_resource_content(self.source, svg_box, self.inputs.device_pixels_per_css_pixel);
++        let (facts, svg_filter_bounds) = BoxFacts::gather_for_resource_content(
++            self.source,
++            svg_box,
++            self.inputs.device_pixels_per_css_pixel,
++            self.recorder.force_dark_settings().is_some(),
++        );
+         if facts.is_hidden_by_empty_svg_mask_or_clip() {
+             return;
+         }
+diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
+index fb1ed0dbc5ee5afb20877e94ba604daa3d0344e2..c3dd042393fa1c5410c58f283fea5467ffd5c251 100644
+--- a/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
++++ b/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
+@@ -16,6 +16,7 @@ use libgfx_rust::FloatPoint;
+ pub(crate) struct BoxBuildEnvironment<'a, Arena> {
+     pub layout_arena: &'a Arena,
+     pub pixel_ratio: f64,
++    pub force_dark: bool,
+ }
+ 
+ pub(crate) trait AnchorScrollShiftResolver {
+@@ -249,7 +250,8 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+     anchor_scroll_shift_resolver: &dyn AnchorScrollShiftResolver,
+ ) -> PaintableVisualContextAssignment {
+     let layout_arena = env.layout_arena;
+-    let (facts, svg_filter_bounds) = super::build::BoxFacts::gather(layout_arena, slot, env.pixel_ratio, true);
++    let (facts, svg_filter_bounds) =
++        super::build::BoxFacts::gather(layout_arena, slot, env.pixel_ratio, env.force_dark, true);
+     let position = crate::painting::style_queries::position(layout_arena, slot);
+     let is_fixed = position == crate::css::css_enums::positioning::FIXED;
+     let is_absolute = position == crate::css::css_enums::positioning::ABSOLUTE;
+diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/build.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/build.rs
+index 615d9db5a42e419548fdd8443716c7671e440753..d7711f616903eb9a6e7b1112fbeaa35949c669c8 100644
+--- a/Libraries/LibWeb/Rust/src/painting/visual_context/build.rs
++++ b/Libraries/LibWeb/Rust/src/painting/visual_context/build.rs
+@@ -127,6 +127,7 @@ impl BoxFacts {
+         layout_arena: &impl PaintableRowsRead,
+         slot: NodeSlotId,
+         pixel_ratio: f64,
++        force_dark: bool,
+         consults_default_scroll_shift_anchors: bool,
+     ) -> (Self, Option<crate::layout::used_values::FfiCssPixelRect>) {
+         let default_scroll_shift_anchor = if consults_default_scroll_shift_anchors {
+@@ -141,7 +142,7 @@ impl BoxFacts {
+             pixel_ratio,
+             default_scroll_shift_anchor,
+             |layout_arena| {
+-                let resolved = super::node_values::resolve_effects_data(layout_arena, slot, pixel_ratio)?;
++                let resolved = super::node_values::resolve_effects_data(layout_arena, slot, pixel_ratio, force_dark)?;
+                 svg_filter_bounds = resolved.svg_filter_bounds;
+                 resolved.effects
+             },
+@@ -155,10 +156,11 @@ impl BoxFacts {
+         layout_arena: &impl PaintRead,
+         slot: NodeSlotId,
+         pixel_ratio: f64,
++        force_dark: bool,
+     ) -> (Self, Option<crate::layout::used_values::FfiCssPixelRect>) {
+         let mut svg_filter_bounds = None;
+         let facts = Self::gather_with_effects(layout_arena, slot, pixel_ratio, NodeSlotId::INVALID, |layout_arena| {
+-            let resolved = super::node_values::resolve_effects_data(layout_arena, slot, pixel_ratio)?;
++            let resolved = super::node_values::resolve_effects_data(layout_arena, slot, pixel_ratio, force_dark)?;
+             svg_filter_bounds = resolved.svg_filter_bounds;
+             resolved.effects
+         });
+diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs
+index e605754588ce3cb360c001cb42dd8ec320d534e4..ec6c1787bdc994acb6812594cd52f825bbb2361c 100644
+--- a/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs
++++ b/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs
+@@ -138,6 +138,7 @@ fn expand_dirty_entries(
+     layout_arena: &impl PaintableRowsRead,
+     dirty: &VisualContextDirtySet,
+     offset_path_boxes: &crate::cow_map::CowSet<NodeSlotId>,
++    force_dark: bool,
+ ) -> Result<WorkPlan, VisualContextUpdateScope> {
+     let mut work: HashMap<NodeSlotId, BoxDirtyBits> = HashMap::default();
+     let mut svg_resource_users = SvgResourceUsers::default();
+@@ -208,6 +209,17 @@ fn expand_dirty_entries(
+                     .insert(VisualContextBoxDirtyKind::StyleValueChange);
+                 break;
+             }
++            // A blended SVG group can isolate its children under force-dark
++            // even if the group has no stacking context.
++            if force_dark
++                && layout_arena.node_style_if_live(parent).is_some_and(|style| {
++                    style.effects().mix_blend_mode != crate::css::css_enums::mix_blend_mode::NORMAL
++                })
++            {
++                work.entry(parent)
++                    .or_default()
++                    .insert(VisualContextBoxDirtyKind::StyleValueChange);
++            }
+             ancestor = layout_arena.node_parent_if_live(parent);
+         }
+     }
+@@ -597,7 +609,12 @@ pub(crate) fn update_visual_context_tree<Arena: PaintableRowsWrite>(
+     let plan = if scope.rebuilds_every_box() {
+         WorkPlan::default()
+     } else {
+-        match expand_dirty_entries(&*layout_arena, &state.dirty_boxes, &state.offset_path_boxes) {
++        match expand_dirty_entries(
++            &*layout_arena,
++            &state.dirty_boxes,
++            &state.offset_path_boxes,
++            tree_inputs.force_dark,
++        ) {
+             Ok(plan) => plan,
+             Err(reason) => return IncrementalUpdateResult::NeedsFullBuild(reason),
+         }
+@@ -736,6 +753,7 @@ pub(crate) fn update_visual_context_tree<Arena: PaintableRowsWrite>(
+             let environment = BoxBuildEnvironment {
+                 layout_arena: &*layout_arena,
+                 pixel_ratio: tree_inputs.device_pixels_per_css_pixel,
++                force_dark: tree_inputs.force_dark,
+             };
+             let mut assignment = build_box_visual_context_nodes(
+                 &environment,
+diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/node_values.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/node_values.rs
+index 6125c421e61e0463491de844b00a664e5baf38bd..0fce48a5f21b911752ba9e6ee3bfe04fcbaff2a9 100644
+--- a/Libraries/LibWeb/Rust/src/painting/visual_context/node_values.rs
++++ b/Libraries/LibWeb/Rust/src/painting/visual_context/node_values.rs
+@@ -869,7 +869,11 @@ fn stacking_context_needs_isolation(arena: &impl PaintRead, slot: NodeSlotId) ->
+         return false;
+     }
+     // NB: A group without blending descendants can paint directly into its backdrop.
+-    let mut needs_isolation = false;
++    has_blending_descendants(arena, slot)
++}
++
++fn has_blending_descendants(arena: &impl PaintRead, slot: NodeSlotId) -> bool {
++    let mut found = false;
+     arena.for_each_node_in_layout_subtree_in_pre_order_with_pruning(slot, |descendant| {
+         if descendant == slot {
+             return true;
+@@ -878,11 +882,11 @@ fn stacking_context_needs_isolation(arena: &impl PaintRead, slot: NodeSlotId) ->
+             .node_style_if_live(descendant)
+             .is_some_and(|style| style.effects().mix_blend_mode != crate::css::css_enums::mix_blend_mode::NORMAL)
+         {
+-            needs_isolation = true;
++            found = true;
+         }
+-        !needs_isolation && !style_queries::establishes_stacking_context(arena, descendant)
++        !found && !style_queries::establishes_stacking_context(arena, descendant)
+     });
+-    needs_isolation
++    found
+ }
+ 
+ /// Resolves a box's effects, or `None` for a box without style.
+@@ -890,11 +894,24 @@ pub(crate) fn resolve_effects_data(
+     layout_arena: &impl PaintRead,
+     slot: NodeSlotId,
+     device_pixels_per_css_pixel: f64,
++    force_dark: bool,
+ ) -> Option<ResolvedEffects> {
+     use crate::css::css_enums::mix_blend_mode;
+     let style = layout_arena.node_style_if_live(slot)?;
+     let effects_values = style.effects();
+-    let isolation = stacking_context_needs_isolation(layout_arena, slot);
++    // Multiplying a photo into a newly darkened background can turn it
++    // black. Keep authored tints and the grouping of blended descendants.
++    let blend_darkens = matches!(
++        effects_values.mix_blend_mode,
++        mix_blend_mode::MULTIPLY | mix_blend_mode::DARKEN | mix_blend_mode::COLOR_BURN | mix_blend_mode::PLUS_DARKER
++    );
++    let mix_blend_mode = if force_dark && blend_darkens && libgfx_rust::Color(style.background_color()).alpha() == 0 {
++        mix_blend_mode::NORMAL
++    } else {
++        effects_values.mix_blend_mode
++    };
++    let isolation = stacking_context_needs_isolation(layout_arena, slot)
++        || (mix_blend_mode != effects_values.mix_blend_mode && has_blending_descendants(layout_arena, slot));
+     let mut svg_filter_bounds = None;
+     let filter = if crate::painting::css_filter::contains_url(&effects_values.filter) {
+         let resolved_svg_filter = published_svg_filter(
+@@ -926,7 +943,7 @@ pub(crate) fn resolve_effects_data(
+         && filter.is_none()
+         && backdrop_filter.is_none()
+         && effects_values.opacity == 1.0
+-        && effects_values.mix_blend_mode == mix_blend_mode::NORMAL
++        && mix_blend_mode == mix_blend_mode::NORMAL
+         && !keeps_effects_node_for_later_values
+     {
+         return Some(ResolvedEffects {
+@@ -937,7 +954,7 @@ pub(crate) fn resolve_effects_data(
+     let effects = EffectsData {
+         isolation,
+         opacity: effects_values.opacity,
+-        blend_mode: mix_blend_mode_to_compositing_and_blending_operator(effects_values.mix_blend_mode),
++        blend_mode: mix_blend_mode_to_compositing_and_blending_operator(mix_blend_mode),
+         filter,
+         backdrop_filter,
+     };

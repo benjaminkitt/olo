@@ -79,6 +79,7 @@ enum Open {
 
 enum AppEvent {
     Preferences,
+    Theme(Option<u64>, bool),
     StopCapture(Option<u64>),
     Video(Weak<Profile>, u64, media::Event),
     PlayerDone(Identity, u64, bool),
@@ -161,6 +162,13 @@ impl Application {
             AppEvent::Preferences => {
                 for handle in self.windows.values() {
                     handle.messenger().send(Msg::Preferences);
+                }
+            }
+            AppEvent::Theme(profile, first) => {
+                for owner in self.ordinary.iter().cloned().chain(self.private.upgrade()) {
+                    if profile.is_none_or(|number| number == owner.number) {
+                        owner.update_theme(first);
+                    }
                 }
             }
             AppEvent::DisplayEnded(id, generation, ticket) => {
@@ -268,6 +276,7 @@ enum Msg {
     EngineCheck(Weak<()>, about::Status),
     Accessibility(u64, accessibility::Event),
     Preferences,
+    Theme(bool),
     VideoBudget,
     Inspect(Identity, u64, Box<inspector::Event>),
     InspectorClosed(u64),
@@ -294,7 +303,7 @@ enum Msg {
     Display(Identity, u64, u64, share::Choice),
     Clipboard(Identity, u64, u64, String),
     ChooseDownload(u64, String, std::path::PathBuf),
-    Geometry(u64, Viewport, bool),
+    Geometry(u64, Viewport),
     Present(Identity, u64, Presentation),
     Rejected(Identity, u64, ExternalMemory, Viewport),
     Checking(u8),
@@ -681,14 +690,13 @@ impl Browser {
         }
     }
 
-    fn geometry(&mut self, tab: u64, viewport: Viewport, dark: bool, cx: &mut Cx<Self>) {
+    fn geometry(&mut self, tab: u64, viewport: Viewport, cx: &mut Cx<Self>) {
         if !self.showing_page() || self.tab().id.tab != tab {
             return;
         }
         let hz = cx.display_refresh_hz().unwrap_or(60.);
         let moved = std::mem::replace(&mut self.page.hz, hz) != hz;
         let resized = self.page.viewport.replace(viewport) != Some(viewport);
-        let recolor = std::mem::replace(&mut self.page.dark, dark) != dark;
         if self.tab().requested {
             if moved {
                 self.action(Action::Display { hz }, cx);
@@ -699,15 +707,12 @@ impl Browser {
                 // document even if focus stays put and the page is static.
                 self.reader_after_draw(cx);
             }
-            if recolor {
-                self.action(Action::Theme { dark }, cx);
-            }
             if std::mem::take(&mut self.page.redisplay) {
                 self.action(Action::Visibility { visible: true }, cx);
             }
             return;
         }
-        self.tabs[self.selected].open(&self.profile, viewport, dark, hz, true);
+        self.tabs[self.selected].open(&self.profile, viewport, hz, true);
         self.reschedule(cx);
         cx.invalidate();
     }
@@ -766,6 +771,15 @@ impl View for Browser {
             Msg::Upload(tab, request, result) => self.upload_ready(tab, request, result, cx),
             Msg::Accessibility(session, event) => self.reader_event(session, event, cx),
             Msg::Preferences => self.preferences_changed(cx),
+            Msg::Theme(first) => {
+                if first
+                    && !self.tab().requested
+                    && let Some(viewport) = self.page.viewport
+                {
+                    self.geometry(self.tab().id.tab, viewport, cx);
+                }
+                cx.invalidate();
+            }
             Msg::VideoBudget => cx.invalidate(),
             Msg::StopCapture(target) => self.stop_capture(target, cx),
             Msg::Display(id, generation, ticket, choice) => self.display_choice(id, generation, ticket, Some(choice), cx),
@@ -802,7 +816,7 @@ impl View for Browser {
                             && self.showing_page()
                             && let Some(viewport) = self.page.viewport
                         {
-                            self.tabs[self.selected].open(&self.profile, viewport, self.page.dark, self.page.hz, false);
+                            self.tabs[self.selected].open(&self.profile, viewport, self.page.hz, false);
                             cx.invalidate();
                         }
                     }
@@ -839,7 +853,7 @@ impl View for Browser {
             Msg::Command(command) => {
                 self.command(&command, cx);
             }
-            Msg::Geometry(tab, viewport, dark) => self.geometry(tab, viewport, dark, cx),
+            Msg::Geometry(tab, viewport) => self.geometry(tab, viewport, cx),
             Msg::Event(event) => self.event(*event, cx),
             Msg::Present(id, view, presentation) => {
                 if self.tab().id != id || self.tab().view != view || !self.showing_page() {

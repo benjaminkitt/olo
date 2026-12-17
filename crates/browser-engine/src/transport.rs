@@ -33,6 +33,14 @@ impl Outbox {
         if state.closed {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
+        // One pending theme serves the whole Hub. Even during a burst of
+        // input, its next view should open with the current colours.
+        if matches!(command.action, Action::Theme(_))
+            && let Some(pending) = state.queue.iter_mut().find(|item| matches!(item.action, Action::Theme(_)))
+        {
+            *pending = command;
+            return Ok(());
+        }
         // If Open is still waiting on package verification, the page
         // has no renderer. Don't fetch its URL after the tab has gone.
         if matches!(command.action, Action::Destroy)
@@ -55,7 +63,11 @@ impl Outbox {
             *last = command;
             return Ok(());
         }
-        let limit = if matches!(command.action, Action::Release { .. } | Action::VideoGrant { .. }) { CAPACITY + RESERVED } else { CAPACITY };
+        let limit = match command.action {
+            Action::Theme(_) => CAPACITY + RESERVED + 1,
+            Action::Release { .. } | Action::VideoGrant { .. } => CAPACITY + RESERVED,
+            _ => CAPACITY,
+        };
         if state.queue.len() >= limit {
             return Err(io::ErrorKind::WouldBlock.into());
         }
@@ -347,7 +359,17 @@ fn exchange(parent: &OwnedFd, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Even
     let sender = parent.try_clone()?;
     let pending = outbox.clone();
     thread::Builder::new().name("Browser input".into()).spawn(move || {
-        while let Some(command) = pending.take() {
+        'commands: while let Some(command) = pending.take() {
+            if let Action::Theme(theme) = &command.action {
+                // A host is at most 270 ASCII bytes. Even escaped, 128
+                // fit a packet. Only the final theme changes the Hub.
+                for hosts in theme.exceptions.chunks(128) {
+                    let packet = serde_json::json!({"type":"theme_sites", "hosts":hosts});
+                    if wire::send(&sender, &Zeroizing::new(packet.to_string().into_bytes()), &[]).is_err() {
+                        break 'commands;
+                    }
+                }
+            }
             let Ok(bytes) = serde_json::to_vec(&command) else { break };
             let descriptors = match &command.action {
                 Action::Print { output, .. } => vec![output.as_fd()],

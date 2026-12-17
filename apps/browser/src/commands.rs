@@ -314,7 +314,7 @@ impl Browser {
         if let Some(viewport) = viewport
             && self.showing_page()
         {
-            self.geometry(self.tab().id.tab, viewport, olo_kit::theme::palette().is_dark(), cx);
+            self.geometry(self.tab().id.tab, viewport, cx);
         }
     }
 

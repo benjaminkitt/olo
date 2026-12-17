@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use olo_protocol::{Client, Event, EventKind, PowerStatus, Reply, Request, Settings};
 
+pub mod light_sites;
+
 /// The settings now, asked once (a local round trip; fine at startup).
 pub fn current() -> Option<Settings> {
     olo_protocol::socket_path()?;

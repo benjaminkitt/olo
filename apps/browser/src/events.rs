@@ -39,7 +39,7 @@ impl Browser {
                 } else {
                     if !active && let Some(viewport) = self.page.viewport {
                         tab.hidden = Some(std::time::Instant::now());
-                        tab.open(&self.profile, viewport, self.page.dark, self.page.hz, false);
+                        tab.open(&self.profile, viewport, self.page.hz, false);
                     }
                     self.insert_tab(tab, active, cx);
                 }

@@ -1,0 +1,376 @@
+Upstream: https://github.com/LadybirdBrowser/ladybird/commit/035c51e64cf9c341c206722fef87e023968847d0
+Author: sideshowbarker
+LibWeb: Leave force dark off for a page that's already dark
+
+diff --git a/Libraries/LibCompositing/Rust/src/ffi.rs b/Libraries/LibCompositing/Rust/src/ffi.rs
+index 247814083c5c744a56bf359981c10b2fe9945b67..45b951431f3a1ba7d0ced55969d64343867c7ef0 100644
+--- a/Libraries/LibCompositing/Rust/src/ffi.rs
++++ b/Libraries/LibCompositing/Rust/src/ffi.rs
+@@ -33,6 +33,11 @@ pub unsafe extern "C" fn ladybird_web_force_dark_should_filter_image(
+     crate::force_dark::should_filter(&features)
+ }
+ 
++#[unsafe(no_mangle)]
++pub extern "C" fn ladybird_web_force_dark_canvas_is_already_dark(red: u8, green: u8, blue: u8) -> bool {
++    crate::force_dark::canvas_is_already_dark(libgfx_rust::Color::from_rgb(red, green, blue))
++}
++
+ #[unsafe(no_mangle)]
+ pub extern "C" fn smooth_scroll_animation_create(
+     start_offset: FloatPoint,
+diff --git a/Libraries/LibCompositing/Rust/src/force_dark.rs b/Libraries/LibCompositing/Rust/src/force_dark.rs
+index a672db0e239f8e4104091f2f329d5ee94ae16011..beafef4c49966499b924e6a298791dffb7552999 100644
+--- a/Libraries/LibCompositing/Rust/src/force_dark.rs
++++ b/Libraries/LibCompositing/Rust/src/force_dark.rs
+@@ -57,6 +57,11 @@ pub fn brightness(color: Color) -> i32 {
+     weighted / 1000
+ }
+ 
++/// Keep the mid-gray cutoff for detecting dark pages independent of the filter's inversion thresholds.
++pub fn canvas_is_already_dark(canvas: Color) -> bool {
++    brightness(canvas) < 128
++}
++
+ /// The two thresholds read in opposite directions, and so do their degenerate ends: a foreground threshold of 255
+ /// inverts everything, while a background threshold of 255 inverts nothing.
+ pub fn should_invert(color: Color, role: ForceDarkRole, settings: &ForceDarkSettings) -> bool {
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 73d2f8a77513f7cc493a7fc9762100eaf9075dcf..2a4de00714ba050f7e75efb9b900afa5a445c82f 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -2019,6 +2019,22 @@ Color Document::background_color(Layout::BegunRead const& read) const
+     return Color::Transparent;
+ }
+ 
++bool Document::body_background_propagates_to_canvas(Layout::BegunRead const& read) const
++{
++    auto* html_layout_node = html_element() ? html_element()->unsafe_layout_node(read) : nullptr;
++    // https://drafts.csswg.org/css-backgrounds-3/#body-background
++    // [...] if the computed value of 'background-image' on the root element is none and its 'background-color' is
++    // transparent, user agents must instead propagate the computed values of the background properties from that
++    // element's first HTML BODY or XHTML body child element.
++    if (html_layout_node && (html_layout_node->background_color().alpha() || any_of(html_layout_node->background_images(), [](auto const& image) { return image; })))
++        return false;
++    auto* body_element = body();
++    auto* body_layout_node = body_element ? body_element->unsafe_layout_node(read) : nullptr;
++    if (!body_layout_node)
++        return false;
++    return !(html_layout_node && has_any_containment(*html_layout_node)) && !has_any_containment(*body_layout_node);
++}
++
+ Color Document::canvas_background_color(Layout::BegunRead const& read) const
+ {
+     return CSS::SystemColor::canvas(canvas_color_scheme(read)).blend(background_color(read));
+diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
+index d8f20fde8f64135824b361e2db2bcd9b534d14f4..e114a44d0dbacf1908dcf4f67cd102ce804ee51d 100644
+--- a/Libraries/LibWeb/DOM/Document.h
++++ b/Libraries/LibWeb/DOM/Document.h
+@@ -572,6 +572,7 @@ public:
+     GC::Ref<EventTarget> relevant_global_event_target() const { return m_relevant_global_event_target; }
+ 
+     Color background_color(Layout::BegunRead const& read) const;
++    bool body_background_propagates_to_canvas(Layout::BegunRead const& read) const;
+     Color canvas_background_color(Layout::BegunRead const& read) const;
+     CSS::PreferredColorScheme canvas_color_scheme(Layout::BegunRead const& read) const;
+ 
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+index 5426177b0911fbe92b3b36ec42fa82f6179c0ced..084446645a5f8de58cb5971aa544119919245541 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -15,6 +15,7 @@
+ #include <AK/Utf16String.h>
+ #include <AK/Utf16StringBuilder.h>
+ #include <AK/Variant.h>
++#include <LibCompositing/RustFFI.h>
+ #include <LibCore/Timer.h>
+ #include <LibFetch/ContentSecurityPolicy/Directives/DirectiveOperations.h>
+ #include <LibFetch/Fetch/Fetching/Checks.h>
+@@ -85,6 +86,7 @@
+ #include <LibWeb/HTML/StructuredSerialize.h>
+ #include <LibWeb/HTML/Window.h>
+ #include <LibWeb/HTML/WindowProxy.h>
++#include <LibWeb/Layout/LayoutRustFFI.h>
+ #include <LibWeb/Layout/Node.h>
+ #include <LibWeb/Layout/NodeArena.h>
+ #include <LibWeb/Layout/Viewport.h>
+@@ -5259,11 +5261,170 @@ bool LocalNavigable::active_document_opts_out_of_force_dark() const
+     return false;
+ }
+ 
+-// Whether the active document's paint goes through the filter: The user has force-dark on, and the document hasn't
+-// opted out of it.
++// An opaque wrapper can hide the canvas. Ignore translucent overlays and leave the result
++// unknown if an image covers the visible color.
++static Optional<Color> visible_page_background(DOM::Document const& document, Layout::BegunRead const& read)
++{
++    Optional<Color> background = document.canvas_background_color(read);
++    auto const* viewport = document.layout_node(read);
++    if (!viewport)
++        return background;
++
++    auto viewport_rect = Painting::absolute_rect(*viewport);
++    auto document_rect = Painting::scrollable_overflow_rect(*viewport).value_or(viewport_rect).united(viewport_rect);
++    auto covers_the_document = [&](Layout::NodeWithStyle const& box) {
++        auto rect = Painting::absolute_border_box_rect(box);
++        return box.is_fixed_position() ? rect.contains(viewport_rect) : rect.contains(document_rect);
++    };
++
++    // The root's and the body's backgrounds are already in the canvas color.
++    auto const* html_element = document.html_element();
++    auto body_background_propagates = document.body_background_propagates_to_canvas(read);
++    auto is_in_the_canvas_color = [&](Layout::Node const& node) {
++        auto const* dom_node = node.dom_node();
++        return dom_node && (dom_node == html_element || (body_background_propagates && dom_node == document.body()));
++    };
++    auto has_background_image = [](Layout::NodeWithStyle const& box) {
++        return any_of(box.background_images(), [](auto const& image) { return image != nullptr; });
++    };
++    auto paints_an_image_over_the_canvas = [&](DOM::Element const* element) {
++        auto const* box = element ? element->layout_node(read) : nullptr;
++        return box && is_in_the_canvas_color(*box) && has_background_image(*box);
++    };
++    if (paints_an_image_over_the_canvas(html_element) || paints_an_image_over_the_canvas(document.body()))
++        background = {};
++
++    // Compare the boxes in their nearest shared painting group. Negative z-indices paint first,
++    // then unpositioned content, then positioned boxes and stacking contexts in z-index order.
++    // Break ties using order-modified document order.
++    auto establishes_stacking_context = [](Layout::NodeWithStyle const& box) {
++        return Layout::RustFFI::layout_row_establishes_stacking_context(box.document_host(), Layout::Node::slot_id(&box));
++    };
++    auto order_for_painting = [](Layout::NodeWithStyle const& box) {
++        return Layout::RustFFI::layout_row_order_for_painting(box.document_host(), Layout::Node::slot_id(&box));
++    };
++    struct StackLevel {
++        int tier { 0 };
++        i32 z_index { 0 };
++    };
++    auto stack_level = [&](Layout::NodeWithStyle const& box) -> StackLevel {
++        i32 z_index_value = 0;
++        Optional<i32> z_index;
++        if (Layout::RustFFI::layout_row_effective_z_index(box.document_host(), Layout::Node::slot_id(&box), &z_index_value))
++            z_index = z_index_value;
++        if (z_index.has_value() && *z_index < 0)
++            return { 0, *z_index };
++        if (!z_index.has_value() && !box.is_positioned() && !establishes_stacking_context(box))
++            return { 1, 0 };
++        return { 2, z_index.value_or(0) };
++    };
++    // https://drafts.csswg.org/css-display-3/#order-modified-document-order
++    auto comes_later_in_order_modified_document_order = [&](Layout::NodeWithStyle const& box, Layout::NodeWithStyle const& other) {
++        Vector<Layout::NodeWithStyle const*, 16> other_and_ancestors;
++        for (auto const* node = &other; node; node = node->parent())
++            other_and_ancestors.append(node);
++        Layout::NodeWithStyle const* child = nullptr;
++        for (auto const* node = &box; node; child = node, node = node->parent()) {
++            auto index = other_and_ancestors.find_first_index(node);
++            if (!index.has_value())
++                continue;
++            if (!child)
++                return false;
++            if (*index == 0)
++                return true;
++            auto const& other_child = *other_and_ancestors[*index - 1];
++            if (auto order = order_for_painting(*child), other_order = order_for_painting(other_child); order != other_order)
++                return order > other_order;
++            auto const* dom_node = child->dom_node();
++            auto const* other_dom_node = other_child.dom_node();
++            return !dom_node || !other_dom_node || other_dom_node->is_before(*dom_node);
++        }
++        return true;
++    };
++    // A positioned box groups its in-flow descendants. Positioned descendants can paint separately.
++    auto box_and_painting_groups = [&](Layout::NodeWithStyle const& box) {
++        Vector<Layout::NodeWithStyle const*, 8> chain { &box };
++        for (auto const* ancestor = box.parent(); ancestor; ancestor = ancestor->parent()) {
++            auto const* innermost = chain.last();
++            auto in_flow = !innermost->is_positioned() && !establishes_stacking_context(*innermost);
++            if (establishes_stacking_context(*ancestor) || (in_flow && ancestor->is_positioned()))
++                chain.append(ancestor);
++        }
++        return chain;
++    };
++    Layout::NodeWithStyle const* covering_box = nullptr;
++    auto paints_after_covering_box = [&](Layout::NodeWithStyle const& box) {
++        if (!covering_box)
++            return true;
++        auto covering_chain = box_and_painting_groups(*covering_box);
++        auto chain = box_and_painting_groups(box);
++        if (chain.contains_slow(covering_box))
++            return true;
++        if (covering_chain.contains_slow(&box))
++            return false;
++        for (size_t i = 1; i < chain.size(); ++i) {
++            auto shared = covering_chain.find_first_index(chain[i]);
++            if (!shared.has_value())
++                continue;
++            auto const& covering_stand_in = *covering_chain[*shared - 1];
++            auto const& stand_in = *chain[i - 1];
++            auto covering_level = stack_level(covering_stand_in);
++            auto level = stack_level(stand_in);
++            if (level.tier != covering_level.tier)
++                return level.tier > covering_level.tier;
++            if (level.z_index != covering_level.z_index)
++                return level.z_index > covering_level.z_index;
++            return comes_later_in_order_modified_document_order(stand_in, covering_stand_in);
++        }
++        return true;
++    };
++
++    // Look near the root first. A fixed box can cover the page even inside a collapsed wrapper.
++    // Skip subtrees where the layout rectangle and color alone cannot tell us what shows.
++    static constexpr size_t box_budget = 256;
++    size_t visited_boxes = 0;
++    Vector<Layout::Node const*, 32> queue { viewport };
++    for (size_t index = 0; index < queue.size(); ++index) {
++        for (auto const* child = queue[index]->first_child(); child; child = child->next_sibling()) {
++            if (!child->is_box() && !child->is_inline_node())
++                continue;
++            if (++visited_boxes > box_budget)
++                return background;
++            auto const& box = as<Layout::NodeWithStyle>(*child);
++            if (box.opacity() != 1 || Layout::RustFFI::layout_row_has_css_transform(box.document_host(), Layout::Node::slot_id(&box))
++                || Layout::RustFFI::layout_row_alters_what_it_paints(box.document_host(), Layout::Node::slot_id(&box)))
++                continue;
++            auto color = box.background_color();
++            if (box.is_box() && (color.alpha() == 255 || has_background_image(box)) && box.visibility() == CSS::Visibility::Visible
++                && !is_in_the_canvas_color(box) && covers_the_document(box)) {
++                if (paints_after_covering_box(box)) {
++                    background = has_background_image(box) ? Optional<Color> {} : color;
++                    covering_box = &box;
++                }
++            }
++            queue.append(&box);
++        }
++    }
++    return background;
++}
++
++// Inverting light text and controls on a dark page would make them hard to read.
++bool LocalNavigable::active_document_is_already_dark() const
++{
++    auto document = active_document();
++    if (!document)
++        return false;
++    Layout::ForcedReadScope read { *document };
++
++    auto background = visible_page_background(*document, read);
++    if (!background.has_value())
++        return false;
++    return Compositing::RustFFI::ladybird_web_force_dark_canvas_is_already_dark(background->red(), background->green(), background->blue());
++}
++
+ bool LocalNavigable::force_dark_applies_to_active_document() const
+ {
+-    return m_force_dark_enabled && !active_document_opts_out_of_force_dark();
++    return m_force_dark_enabled && !active_document_opts_out_of_force_dark() && !active_document_is_already_dark();
+ }
+ 
+ bool LocalNavigable::commit_frame(PaintConfig paint_config)
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.h b/Libraries/LibWeb/HTML/LocalNavigable.h
+index 1848a328cc53564cca255da0ac62cbe873a844b8..442d6d11bcc0d68d1735d2d21f86bb06728de46a 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.h
++++ b/Libraries/LibWeb/HTML/LocalNavigable.h
+@@ -388,6 +388,7 @@ public:
+     void set_force_dark_enabled(bool);
+     void set_force_dark_thresholds(i32 foreground, i32 background);
+     bool active_document_opts_out_of_force_dark() const;
++    bool active_document_is_already_dark() const;
+     bool force_dark_applies_to_active_document() const;
+     bool force_dark_enabled() const { return m_force_dark_enabled; }
+     PaintConfig stamp_paint_config(PaintConfig) const;
+diff --git a/Libraries/LibWeb/Rust/src/css/style/mod.rs b/Libraries/LibWeb/Rust/src/css/style/mod.rs
+index 703bdd2081335092d4a65bc895d1b6560c2001b7..e20085b2d2a311374cd5b58298c3fdfe8a804175 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/mod.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/mod.rs
+@@ -96,7 +96,7 @@ mod resource_contexts;
+ pub(crate) mod rule_cache;
+ pub(crate) mod rule_writes;
+ mod style_invalidation;
+-pub(crate) use style_invalidation::SampleBounds;
++pub(crate) use style_invalidation::{SampleBounds, style_value_is_none};
+ pub(crate) mod pipeline;
+ mod transition_baselines;
+ pub(crate) use atoms::{AtomLease, AtomLeases, ProcessAtoms, process_atoms};
+diff --git a/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs b/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
+index cdf180dbaf6ccc9055a8effec3d4ff0e1e9df961..a60d794fd351c76087cde410891f5bf504bd02b7 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
+@@ -235,7 +235,7 @@ pub(super) fn unreadable_record_damage() -> u32 {
+     damage.pack()
+ }
+ 
+-fn style_value_is_none(value: Option<&StyleValueData>) -> bool {
++pub(crate) fn style_value_is_none(value: Option<&StyleValueData>) -> bool {
+     match value {
+         Some(StyleValueData::Keyword { keyword }) => *keyword == crate::css::css_enums::keyword::NONE,
+         Some(StyleValueData::ValueList { values, .. }) => values
+diff --git a/Libraries/LibWeb/Rust/src/layout/shell_reads.rs b/Libraries/LibWeb/Rust/src/layout/shell_reads.rs
+index 3161c2dc029d58b1fb5ef9a555f66405a5e7a8dd..22f5574f4fb4aed8ecfb1e8057e4c984b31565ff 100644
+--- a/Libraries/LibWeb/Rust/src/layout/shell_reads.rs
++++ b/Libraries/LibWeb/Rust/src/layout/shell_reads.rs
+@@ -354,6 +354,40 @@ pub extern "C" fn layout_row_paintable_is_chrome_mirrored(host: &DocumentHost, s
+     })
+ }
+ 
++/// The top layer paints above every ordinary z-index.
++#[unsafe(no_mangle)]
++pub extern "C" fn layout_row_effective_z_index(host: &DocumentHost, id: NodeSlotId, z_index: &mut i32) -> bool {
++    read_rows(host, |rows| {
++        match crate::painting::style_queries::effective_z_index(rows, id) {
++            Some(value) => {
++                *z_index = value;
++                true
++            }
++            None => false,
++        }
++    })
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn layout_row_order_for_painting(host: &DocumentHost, id: NodeSlotId) -> i32 {
++    read_rows(host, |rows| crate::painting::paint_order::order_for_painting(rows, id))
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn layout_row_alters_what_it_paints(host: &DocumentHost, id: NodeSlotId) -> bool {
++    read_rows(host, |rows| {
++        rows.node_style_if_live(id)
++            .is_some_and(crate::painting::style_queries::alters_what_it_paints)
++    })
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn layout_row_establishes_stacking_context(host: &DocumentHost, id: NodeSlotId) -> bool {
++    read_rows(host, |rows| {
++        crate::painting::style_queries::establishes_stacking_context(rows, id)
++    })
++}
++
+ #[unsafe(no_mangle)]
+ pub extern "C" fn layout_row_has_css_transform(host: &DocumentHost, id: NodeSlotId) -> bool {
+     read_rows(host, |rows| {
+diff --git a/Libraries/LibWeb/Rust/src/painting/style_queries.rs b/Libraries/LibWeb/Rust/src/painting/style_queries.rs
+index bdf544945118ab71a52c0d407a2c86e3eb180611..886ce00d399d62d373ce27e36fce842cc594fdad 100644
+--- a/Libraries/LibWeb/Rust/src/painting/style_queries.rs
++++ b/Libraries/LibWeb/Rust/src/painting/style_queries.rs
+@@ -453,6 +453,19 @@ pub(crate) fn any_ancestor_establishes_a_fixed_position_containing_block(
+     false
+ }
+ 
++/// Whether a filter, a blend mode, a clip, a clip path, or a mask can change or hide some of what a box paints.
++pub(crate) fn alters_what_it_paints(style: ComputedValuesView<'_>) -> bool {
++    use crate::css::style::style_value_is_none;
++    let effects = style.effects();
++    let mask = style.mask();
++    filter_has_filters(&effects.filter)
++        || effects.mix_blend_mode != crate::css::css_enums::mix_blend_mode::NORMAL
++        || (effects.clip_is_rect && style.is_absolutely_positioned())
++        || !style_value_is_none(mask.clip_path.data())
++        || !style_value_is_none(mask.mask_image.data())
++        || !style_value_is_none(mask.mask_border_source.data())
++}
++
+ pub(crate) fn has_css_transform(arena: &impl PaintRead, node: NodeSlotId, style: ComputedValuesView<'_>) -> bool {
+     let transform = style.transform();
+     let has_transform = !transform.transformations.pointer.is_null()

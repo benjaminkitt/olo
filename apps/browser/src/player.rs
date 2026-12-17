@@ -147,7 +147,7 @@ impl View for Player {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
-            Msg::Geometry(_, viewport, _) => self.resize(viewport, cx),
+            Msg::Geometry(_, viewport) => self.resize(viewport, cx),
             Msg::Event(event) if event.id == Some(self.id) && event.view == self.view => match event.change {
                 Change::PipSize { width, height } => {
                     let (w, h) = player_size(width, height);
@@ -237,7 +237,7 @@ impl View for Player {
             let pixels = |p: Pixels| (f32::from(p) * scale).round() as u32;
             let viewport = Viewport { width: pixels(bounds.size.width), height: pixels(bounds.size.height), scale: scale.into() };
             if v.measured.replace(Some((viewport, hz))) != Some((viewport, hz)) {
-                target.send(Msg::Geometry(v.id.tab, viewport, false));
+                target.send(Msg::Geometry(v.id.tab, viewport));
             }
             style::fill_rect(g, bounds, style::c(theme::palette().document_background));
             g.place_external(v.surface, place);

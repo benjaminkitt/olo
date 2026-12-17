@@ -107,6 +107,14 @@ Each note: what to do, then why (what happened), then how to apply it.
   `namespace_id` and `local_id` from `HTML::CrossProcessId`. Counting
   only the local number made two different documents look like one
   document destroyed twice in the [port check](../tools/browser/port-check).
+- **Check Ladybird patches in order.** Later patches can change a
+  line added by an earlier one. Checking each patch backwards against
+  a finished checkout then fails even when the tree is right. Give
+  Git the whole series in one stream with
+  `cat "$here"/patches/*.patch | git apply --reverse --check` in the
+  engine checkout, with `here` set to Olo's `tools/browser` directory.
+  [The build script](../tools/browser/build-engine) also recognises a
+  checkout with only the first few patches applied.
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

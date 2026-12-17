@@ -1,8 +1,8 @@
 //! A profile owns its Hub. Window loopers can move tabs between one
 //! another without giving a page access to another profile's process.
 
-use crate::{Msg, next_id, session::Store};
-use olo_browser_engine::{Action, Change, Command, Engine, Event, Frame, Identity, Launch, Viewport};
+use crate::{Msg, next_id, preferences, session::Store};
+use olo_browser_engine::{Action, Change, Command, Engine, Event, Frame, Identity, Launch, PageTheme, Viewport};
 use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger};
 use std::{
     collections::{HashMap, HashSet},
@@ -18,6 +18,7 @@ use std::{
 struct Running {
     generation: u64,
     engine: Engine,
+    theme: PageTheme,
 }
 
 #[derive(Default)]
@@ -62,6 +63,7 @@ pub struct Profile {
     pub number: u64,
     pub watch: Arc<crate::watchdog::Watch>,
     pub private: bool,
+    pub light_sites: Arc<olo_kit::settings::light_sites::List>,
     pub store: Option<Store>,
     pub recent: crate::passwords::Recent,
     pub hub: AtomicU32,
@@ -109,8 +111,10 @@ pub fn engine_directory() -> io::Result<PathBuf> {
 impl Profile {
     pub fn new(private: bool, home: &Home, store: Option<Store>, watch: Arc<crate::watchdog::Watch>) -> Arc<Self> {
         assert!(!private || store.is_none());
+        let number = next_id();
         Arc::new(Self {
-            number: next_id(),
+            number,
+            light_sites: olo_kit::settings::light_sites::List::open(&home.root, private, move |first| crate::app(crate::AppEvent::Theme(Some(number), first))),
             watch,
             private,
             agent: home.agent,
@@ -183,13 +187,24 @@ impl Profile {
         self.routes.lock().unwrap().active = Some(window);
     }
 
-    pub fn start(self: &Arc<Self>, dark: bool, check: Option<olo_browser_engine::Verification>) -> io::Result<()> {
+    pub fn update_theme(&self, first: bool) {
+        self.broadcast(|| Msg::Theme(first));
+        let mut running = self.engine.lock().unwrap();
+        let Some(running) = running.as_mut() else { return };
+        let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
+        if running.theme != theme && running.engine.send(Command { id: None, view: 0, request: next_id(), action: Action::Theme(theme.clone()) }).is_ok() {
+            running.theme = theme;
+        }
+    }
+
+    pub fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<()> {
         let mut running = self.engine.lock().unwrap();
         if running.is_some() {
             return Ok(());
         }
         let root = engine_directory()?;
         let profile = self.directory.clone();
+        let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
         let modifiers = olo_kit::external_modifiers(u32::from_le_bytes(*b"XR24"));
         let options = Launch {
             root,
@@ -198,7 +213,7 @@ impl Profile {
             private: self.private,
             agent: self.agent,
             spelling: !self.private && !self.agent,
-            dark,
+            dark: theme.dark,
             language: olo_kit::words::current().code.to_owned(),
             modifiers: modifiers.clone(),
         };
@@ -215,7 +230,10 @@ impl Profile {
         };
         let watch = self.watch.clone();
         let engine = Engine::start(options, check, move |pid| watch.attach(pid), move |event| receiver.receive(event))?;
-        *running = Some(Running { generation, engine });
+        // The first window to start the Hub queues its theme before any
+        // window can open a view, even while verification is in progress.
+        engine.send(Command { id: None, view: 0, request: next_id(), action: Action::Theme(theme.clone()) })?;
+        *running = Some(Running { generation, engine, theme });
         Ok(())
     }
 

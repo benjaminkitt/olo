@@ -13,14 +13,13 @@ use std::cell::Cell;
 pub struct Page {
     pub focus: FocusHandle,
     pub viewport: Option<Viewport>,
-    measured: Cell<Option<(u64, Viewport, bool, f64)>>,
+    measured: Cell<Option<(u64, Viewport, f64)>>,
     window_size: Cell<Option<olo_kit::Size<Pixels>>>,
     pub redisplay: bool,
     pub hz: f64,
     bounds: Cell<Bounds<Pixels>>,
     pressed: u8,
     preedit: String,
-    pub dark: bool,
 }
 
 impl Page {
@@ -33,7 +32,7 @@ impl Page {
     }
 
     pub fn current_viewport(&self, tab: u64, cx: &Cx<Browser>) -> Option<Viewport> {
-        let (measured_tab, viewport, _, _) = self.measured.get()?;
+        let (measured_tab, viewport, _) = self.measured.get()?;
         let size = cx.viewport_size();
         (measured_tab == tab
             && self.viewport == Some(viewport)
@@ -106,10 +105,9 @@ impl Browser {
             let viewport = Viewport { width: pixels(bounds.size.width), height: pixels(bounds.size.height), scale: scale.into() };
             let palette = theme::palette();
             let tab = v.tab();
-            let dark = palette.is_dark();
-            let key = (tab.record.tab, viewport, dark, hz);
+            let key = (tab.record.tab, viewport, hz);
             if v.page.measured.replace(Some(key)) != Some(key) {
-                target.send(Msg::Geometry(key.0, viewport, dark));
+                target.send(Msg::Geometry(key.0, viewport));
             }
             v.page.window_size.set(Some(window_size));
             v.page.bounds.set(bounds);

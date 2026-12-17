@@ -65,6 +65,17 @@ pub fn save_bytes(path: impl Into<PathBuf>, bytes: Vec<u8>) {
     STORE.save(path.into(), bytes);
 }
 
+/// Keep a read, edit and write together on the store thread. Quitting
+/// or upgrading the app must finish these edits too.
+pub(crate) fn edit(f: impl FnOnce() + Send + 'static) {
+    STORE.push(Job::Edit(Box::new(f)));
+}
+
+enum Job {
+    Save(PathBuf, Vec<u8>),
+    Edit(Box<dyn FnOnce() + Send>),
+}
+
 /// Everything saved so far written, on this thread, before it returns:
 /// what the store's thread is writing, waited for; what it hasn't taken
 /// yet, written here, as it would have written it. Bounded by the disk
@@ -81,7 +92,7 @@ static STORE: Store = Store::new();
 /// thread, or [`flush`] on the thread that asks.
 struct Store {
     /// Saved and not yet written, in the order saved.
-    saved: Mutex<Vec<(PathBuf, Vec<u8>)>>,
+    saved: Mutex<Vec<Job>>,
     /// Something saved: its thread woken.
     more: Condvar,
     /// Held by whoever writes, while it takes what is saved and writes it:
@@ -107,7 +118,11 @@ impl Store {
     }
 
     fn save(&'static self, path: PathBuf, bytes: Vec<u8>) {
-        locked(&self.saved).push((path, bytes));
+        self.push(Job::Save(path, bytes));
+    }
+
+    fn push(&'static self, job: Job) {
+        locked(&self.saved).push(job);
         self.more.notify_one();
         self.thread.call_once(|| {
             // (Without its thread, what's saved is written by the next flush.)
@@ -138,17 +153,24 @@ impl Store {
 
     fn write_saved_by(&self, _thread: bool) {
         let _pen = locked(&self.pen);
-        let jobs = std::mem::take(&mut *locked(&self.saved));
-        for (i, (path, bytes)) in jobs.iter().enumerate() {
-            // Saved again since: only the last is written.
-            if jobs[i + 1..].iter().any(|(p, _)| p == path) {
+        let mut jobs = std::mem::take(&mut *locked(&self.saved)).into_iter();
+        while let Some(job) = jobs.next() {
+            let (path, bytes) = match job {
+                Job::Edit(edit) => {
+                    edit();
+                    continue;
+                }
+                Job::Save(path, bytes) => (path, bytes),
+            };
+            // An edit may need to read the preceding save.
+            if jobs.as_slice().iter().take_while(|j| matches!(j, Job::Save(..))).any(|j| matches!(j, Job::Save(p, _) if *p == path)) {
                 continue;
             }
             #[cfg(test)]
             if _thread {
-                self.hold.here(Some(path));
+                self.hold.here(Some(&path));
             }
-            if let Err(e) = write(path, bytes) {
+            if let Err(e) = write(&path, &bytes) {
                 tracing::warn!("keeping {}: {e}", path.display());
             }
         }

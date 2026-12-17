@@ -143,8 +143,8 @@ impl Tab {
         }
     }
 
-    pub fn open(&mut self, profile: &std::sync::Arc<Profile>, viewport: olo_browser_engine::Viewport, dark: bool, hz: f64, recheck: bool) {
-        if self.requested || self.url().is_empty() {
+    pub fn open(&mut self, profile: &std::sync::Arc<Profile>, viewport: olo_browser_engine::Viewport, hz: f64, recheck: bool) {
+        if self.requested || self.url().is_empty() || !crate::preferences::ready() || profile.light_sites.hosts().is_none() {
             return;
         }
         if self.url().len() > olo_browser_engine::MAX_ADDRESS {
@@ -160,8 +160,8 @@ impl Tab {
         }
         let entries = self.record.entries.iter().map(|e| crate::HistoryEntry { url: Some(e.url.as_str().to_owned()), x: e.x, y: e.y }).collect();
         let passwords = !profile.private && !profile.agent && *crate::passwords::AVAILABLE;
-        let open = Action::Open { url, passwords, reading: self.record.reading.flags(), at: self.record.at, entries, dark, hz, viewport, related: self.related, visible: self.hidden.is_none() };
-        let result = grant.and_then(|_| profile.start(dark, check)).and_then(|()| profile.send(Some(self.id), 0, next_id(), open));
+        let open = Action::Open { url, passwords, reading: self.record.reading.flags(), at: self.record.at, entries, hz, viewport, related: self.related, visible: self.hidden.is_none() };
+        let result = grant.and_then(|_| profile.start(check)).and_then(|()| profile.send(Some(self.id), 0, next_id(), open));
         match result {
             Ok(()) => {
                 self.requested = true;
