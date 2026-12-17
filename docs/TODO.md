@@ -132,6 +132,16 @@ something nobody here has is in "Blocked", with what it waits for.
   subscribed and send changes only. The plan says what an older peer
   does, the bound for 50 agents and the cost at rest, which is zero
   for quiet terminals.
+- **Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture (Ben's
+  requests).** Ben, 2026-12-17 at 17:50 UTC: "feat req: when in the
+  quick viewer -- including when viewing a file in armada in eg agent
+  pin or the tracker -- cmd+/- should work for zoom". And at 17:51
+  UTC: "also, in armada in an agent pin when i click a picture and it
+  opens in the quick viewer thing there should be a button to save
+  the image locally too". With builder-23 since 17:53 UTC, plan
+  first. The design is the lead's: the keys in each keyboard profile,
+  what returns to the opening size, how pictures, text and documents
+  each zoom, and where Save sits and what it is called.
 - **Clear Site Data misses a cache that was locked at launch (P2).**
   Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
   sends the validator. A site's RequestServer that is still closing
@@ -143,7 +153,8 @@ something nobody here has is in "Blocked", with what it waits for.
   (`server.rs:691`): Browser says "Browser cleared this site's
   data.", the site's files stay, and after a restart the page sends
   `If-None-Match` with the old tag. It predates 0012 and 0013. The
-  fix is engine patch 0014, with GO given at 17:19 UTC: the new
+  fix is engine patch 0014, with GO given at 17:19 UTC and approved
+  at 17:52 UTC with one change to its check: the new
   service's first open waits for the old writer through SQLite's own
   busy handler for 500 ms at most, a cache that failed to open is
   tried again at the next request, and the clear opens with the same
@@ -19830,13 +19841,6 @@ spaces when another filter changes. Four tests, each failing on main
   - On Providers in German, "Studio · The host did not answer." is
     English. It may be the fixture's or the daemon's text; find which
     (P3, seen in stage 3's pictures).
-- **Quick viewer: ⌘+ and ⌘− zoom (Ben's request).** Ben, 2026-12-17
-  at 17:50 UTC: "feat req: when in the quick viewer -- including when
-  viewing a file in armada in eg agent pin or the tracker -- cmd+/-
-  should work for zoom". Next for the features lane after shortcuts
-  stage 3. The design is the lead's: the keys in each keyboard
-  profile, what returns to the opening size, and how pictures, text
-  and documents each zoom.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
