@@ -647,31 +647,29 @@ impl OutputDamageTracker {
 
         let mut force_effect_redraw = false;
 
-        // add the damage for elements gone that are not covered an opaque region
-        let mut elements_gone = self
-            .last_state
-            .elements
-            .iter()
-            .filter(|(id, _)| {
-                element_render_states
-                    .states
-                    .get(id)
-                    .map(|state| state.presentation_state == RenderElementPresentationState::Skipped)
-                    .unwrap_or(true)
-            })
-            .peekable();
-
-        if elements_gone.peek().is_some() {
-            force_effect_redraw = true;
-        }
-
-        for (_, state) in elements_gone {
-            self.damage.extend(
-                state
-                    .last_instances
-                    .iter()
-                    .filter_map(|i| i.last_geometry.intersection(output_geo)),
-            );
+        // A visible ID can lose one of its copies. The pass above handles changes
+        // at a matching z-index, but never visits a slot that disappeared.
+        for (id, state) in &self.last_state.elements {
+            let visible = element_render_states
+                .states
+                .get(id)
+                .is_some_and(|s| s.presentation_state != RenderElementPresentationState::Skipped);
+            if visible && state.last_instances.len() == 1 {
+                continue;
+            }
+            for instance in &state.last_instances {
+                if visible
+                    && render_elements
+                        .get(instance.last_z_index)
+                        .is_some_and(|e| e.id() == id)
+                {
+                    continue;
+                }
+                if let Some(rect) = instance.last_geometry.intersection(output_geo) {
+                    force_effect_redraw = true;
+                    self.damage.push(rect);
+                }
+            }
         }
 
         // damage regions no longer covered by opaque regions

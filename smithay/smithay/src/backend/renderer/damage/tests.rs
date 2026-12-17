@@ -8,6 +8,7 @@ struct Surface {
     updates: RefCell<DamageBag<i32, Physical>>,
     incoming: Cell<Option<Rectangle<i32, Physical>>>,
     opaque: bool,
+    transform: Transform,
     effect: bool,
 }
 
@@ -39,6 +40,10 @@ impl Element for Surface {
         damage
     }
 
+    fn transform(&self) -> Transform {
+        self.transform
+    }
+
     fn is_framebuffer_effect(&self) -> bool {
         self.effect
     }
@@ -59,6 +64,7 @@ fn surface(x: i32, y: i32, w: i32, h: i32) -> Surface {
         updates: RefCell::new(DamageBag::new(2)),
         incoming: Cell::new(None),
         opaque: true,
+        transform: Transform::Normal,
         effect: false,
     }
 }
@@ -126,4 +132,38 @@ fn a_visible_commit_arriving_during_a_covered_update_is_not_lost() {
     assert!(tracker.damage_output(1, &scene).unwrap().0.is_none());
     let next = tracker.damage_output(1, &scene).unwrap().0.unwrap();
     assert!(next.iter().any(|r| r.contains((70, 20))));
+}
+
+#[test]
+fn removing_the_last_translucent_copy_repairs_its_crop_on_older_buffers() {
+    use crate::backend::renderer::element::utils::CropRenderElement;
+
+    for (transform, visible) in [
+        (Transform::Normal, (20, 10)),
+        (Transform::_90, (10, 20)),
+        (Transform::Flipped90, (10, 20)),
+    ] {
+        let mut source = surface(0, 0, 100, 100);
+        source.opaque = false;
+        source.transform = transform;
+        let crop =
+            |at| CropRenderElement::from_element(&source, 1.0, Rectangle::new(at, (20, 20).into())).unwrap();
+        let scene = [crop((5, 5).into()), crop((70, 70).into())];
+        let mut tracker = OutputDamageTracker::new((100, 80), 1.0, transform);
+        tracker.damage_output(0, &scene).unwrap();
+        assert!(tracker.damage_output(1, &scene).unwrap().0.is_none());
+
+        // The first crop keeps its ID and position. Only the part of the second
+        // crop inside the output needs repair, including on reused buffers.
+        let vacated = Rectangle::new((70, 70).into(), visible.into());
+        for age in [1, 2, 3] {
+            let damage = tracker.damage_output(age, &scene[..1]).unwrap().0;
+            assert_eq!(
+                damage.map(Vec::as_slice),
+                Some(&[vacated][..]),
+                "{transform:?} age {age}"
+            );
+        }
+        assert!(tracker.damage_output(1, &scene[..1]).unwrap().0.is_none());
+    }
 }
