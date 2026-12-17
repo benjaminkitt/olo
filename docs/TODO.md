@@ -19940,16 +19940,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Armada tests.** Check whether the automatic answer counts and
   German Host Wizard coverage reports recur after the Antigravity
   and socket fixes. Keep the live layout checks in both languages.
-- **Armada terminal size after a Command.** Returning to an agent
-  briefly requests the Command's 109 × 31 cells before the message
-  bar brings the pane to 109 × 28. This happens with an empty draft.
-  Two matching agent views keep the grid. Check the first layout
-  before sending the attach size.
-- **A disappearing translucent copy in Smithay.** A test with two
-  visible instances of one element leaves old pixels when the last
-  instance in drawing order disappears. Cover the vacated rectangle
-  even when the ID survives. Check rotated crops and older buffers.
-  No desktop reproduction yet.
 - **Armada spacing (P3).** A picture and its caption have a four-point
   gap that the kit reports as crowded. In a German quarter tile at
   1.5×, the project name and Providers heading differ by four points.
@@ -20224,19 +20214,6 @@ spaces when another filter changes. Four tests, each failing on main
       folders first, then the six that name the test desktop or a
       shared work area. Keep each tool's isolation checks and opt-in
       paths.
-- **Armada's Activity shows the daemon's own lines in English in every
-  language** (found in German pictures, 2026-12-12): "dana changed
-  studio from Claude Code (claude-sonnet-5-5) to Pi (CLI default)",
-  "dana added a reminder for studio: …". The daemon writes them as text.
-  The app needs each line's kind and parts to say it in the person's
-  language.
-- **Dates and times aren't said the same way in every app** (found in
-  the German pictures, 2026-12-12). `crates/kit/src/when.rs` `ahead`
-  writes the month with a fixed `%b %-d`, so German Armada says "Kein
-  Kontingent mehr bis Dec 18, 3:21 AM". Armada's Activity follows the
-  Deskbar clock's 12 or 24 hour choice; Token Pool writes `%H:%M`
-  whatever that choice is. One kit road for a date and a time, in the
-  person's language and clock choice.
 - **Smaller things found 2026-12-11 and 12**: fold the Vault service's
   update into the host update, so the Vault tab doesn't offer Update
   after every Armada update; the layout lint's work folders and menu
@@ -20362,14 +20339,6 @@ spaces when another filter changes. Four tests, each failing on main
   `/var/tmp` for the live tests' tracer (7.3 ends of a race about one
   stop in twenty; fixed upstream in 3a4f0c7c3969, unreleased); nothing
   is installed outside `/var/tmp`.
-- **A test daemon ended builder-2 too (2026-12-08 04:37, exit 137)**:
-  it ran a copy of the installed release's `olo-armadad` for a picture
-  of an older daemon, and that release is from before `fcc526d35`
-  (ARMADA-HOST-0). Its own log: "ended what the daemon's builds from
-  before started … ended=7". Started again, nothing lost. Until a
-  release with the fix is installed here, no agent runs the installed
-  daemon from its session (in every builder's brief; a line for
-  AGENT-NOTES in builder-2's commit).
 - **ARMADA-HOST-11: a host's temp folder is its user's own, `~/tmp`**
   (Ben, 2026-12-08, request 54: "have armada server
   provisioning/setup setup everything to use $HOME/tmp (and create
@@ -23223,20 +23192,6 @@ spaces when another filter changes. Four tests, each failing on main
   rotated in Passwords), which also makes a removal's "unless another
   “Sam's key” imported from the same place holds it too" rare; or
   name the second apart.
-- **Three tests fail in the full suite on a busy disk, and pass alone**
-  (the release run of 2026-12-07, load over 100 from another project's
-  builds, 48 of 64 cores): the Token Pool's
-  `gateway::tests::a_failed_save_is_the_vaults_and_clears_once_it_goes`
-  ("Saving the pool’s accounts is taking longer than it should.": its
-  `keep` waits 5 s for a save that syncs the file and its folder),
-  `crates/pool/tests/saves.rs` ("a flush writes what waits"), and
-  Tracker's `ops::tests::a_read_only_folder_moved_to_another_disk_leaves_nothing_behind`
-  ("Move: the worker didn't finish within 20s"). Each passed alone at
-  once, under the same load (0.01 s, 1.85 s, 8 s). Each waits on a
-  write synced to disk against a wall clock: make each wait for its
-  event, or give the release's judgement of a busy machine (which
-  already excuses the suite's time) to deadlines too. The release was
-  run again meanwhile, and its suite passed.
 - **Armada's live host tests: "the daemon still does not answer" right
   after a setup that said it answered**, twice in four runs of both VM
   suites on 2026-12-07, each in a different test that starts from a
@@ -23277,7 +23232,6 @@ spaces when another filter changes. Four tests, each failing on main
   - "The keychain child test can write into an existing session. When selected directly with ignored tests enabled, the helper accepts any `XDG_STATE_HOME` under `/var/tmp`." (10, an ignored test)
   - *From the second review (`astra-0d053e65da`; its 1, 3, 8, 9, 12 and the wider half of 2 are fixed), there before unless said:* "Explicit unit-test fixtures still delete by PID outside the fresh run directory … `/var/tmp/olo-screen-pane-history-<pid>` … Put these fixtures in distinct subdirectories of `keep_in_own_folders()`" (4); "Window moves still resolve the person's kit socket and Chrome profile … `chrome_has_a_profile_of_its_own` calls `Screen::env` with sound off. The kit probes the real runtime registry … Pass the effective runtime and state paths into the kit environment builder and the move request itself" (5: `crates/kit-base`); "Two direct runtime probes bypass the scratch folder … two ordinary tests call `fallback_runtime_dir()` and create the account's real `/var/tmp/olo-runtime-<uid>` … the successful fake-session stop runs `strays`, which reads live sessions' command lines and environments before filtering by runtime" (6); "The local pane and CLI disagree on which screens can be renamed … The pane's `rename_in` accepts any state directory … Share the CLI's checked rename with the local pane" (7); "The production history root lost its regression test, and a successful runtime-only stop still has no CLI test" (10: a child process with a private `XDG_STATE_HOME`; the dummy-session fixture stopped through `cli`); the ignored Rex export probe and the inherited `OLO_REX_SCREENS_DIR`/`SOCKET` (13); "The export tests also read account files … fonts … `~/.local/share/olo/build-dir`" (14). Of its 2, the race that stays: a Delete landing between `rename`'s check and its write, or between the last check and the append ("Pin the verified history directory … the same lifecycle lock as Delete").
   - Its note: a refused click or stop on a name that names nothing "can still leave `.control.lock` and `.lifecycle.lock` files" in the runtime folder. And Opus's: phantoms made before the fix on other hosts stay until deleted (a folder with `actions.jsonl` is a screen); `archive` and `unarchive` of a made-up name are not looked at.
-- **Terminal asks GitHub about each open tab's branch once a minute for as long as the tab sits there (found by the README's builder, 2026-11-29; read by the lead, `apps/terminal/src/git.rs`, the `github` thread: `PR_EVERY` 60 s with a token, `PR_EVERY_ANON` 300 s without):** a request a branch a minute at rest, whether or not the window shows, the branch has moved, or a pull request could have changed; against "idle costs nothing (no polling)". GitHub tells nobody, so some asking stays: ask when the branch's head changes (a push, a fetch: the files the `git` thread already follows), when the window comes to the front, and otherwise far apart and by `If-None-Match` (a 304 costs none of the hourly allowance); nothing while the window is hidden. Measure before and after (`tools/dev/cost PID`, requests an hour). (The same report said Terminal "looks at every tab's folder each second": it does not: that thread sleeps until a shell prints or a followed file changes, and then looks at most once a second.) Also from it: DeskCalc keeps its last sum across launches (scripts picturing it should clear it); the Installer's message off Fedora says "(44 or 45)" while it accepts newer (`apps/installer/src/plan.rs:153`).
 - **Wave 2's Tracker, Notifications and Screenshot pass: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; the patches apply in this order on what landed, each beside its `*.findings.md` with three rounds' findings in the reviewers' words, and the builder's report, in `/var/tmp/olo-hs/wave2-patches/tracker/`; they were not built one at a time):**
   - `trash-moves.patch` (Tracker's moves to the Trash: the first cut; its findings in the report's "What the split took out").
   - `notifications-holds.patch` (the put-away holds round a capture, early actions kept, the due timer): Astra R3 14 to 17 certain ("Screenshot's normal client cannot release a hold"; "Successful early releases defeat the one-timer bound"; "A departed sender becomes live again on its second queued note"; "One slow notification serializes unrelated senders and disconnects"), and 15's "Configuration I/O still blocks the loopers".
@@ -36326,6 +36280,22 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Seven unmarked entries that had landed and were never closed.**~~
+  The sweep's third part, at 17:49 UTC on 2026-12-17, each commit
+  checked on `main`: Armada's terminal size after a Command
+  (`6c7b2cd46`), the translucent copy that vanished in Smithay
+  (`f7c527029`), the daemon's own lines in English in Armada's
+  Activity (`daca6fed7`, `53070f85b`, `f63b3da72`), dates and times
+  said the same way in every app (`4b33787f3` to `5f3d7043f`), the
+  test daemon that ended builder-2 (`fcc526d35`), three tests that
+  failed on a busy disk (`bec16c2fb`, `971861f01`, `ae0194bd1`) and
+  Terminal asking GitHub about each tab's branch every minute
+  (`3be593eac`). That last entry carried two more notes. The
+  Installer's message off Fedora now says "(44 or newer)"
+  (`apps/installer/src/plan.rs:167`). DeskCalc keeps its last sum
+  across launches, so a script that pictures it clears it first.
+  The other 99 unmarked entries each have a check or a follow-up
+  outstanding.
 - ~~**Thirteen P3 entries that had landed and were never closed.**~~
   From the same sweep, its P3 part at 17:44 UTC on 2026-12-17, each
   commit checked on `main`: the Guide's phone swipe check
