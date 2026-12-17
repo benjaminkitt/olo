@@ -122,30 +122,26 @@ something nobody here has is in "Blocked", with what it waits for.
   only while the unacknowledged preview bytes stay under a fixed
   bound. Until the live terminal is in, the cursor is drawn as an
   unfocused terminal draws it and keys typed in an unlocked pane are
-  held; they are sent when the live terminal arrives at the
-  picture's sequence and dropped when the screen has changed. The
-  attach answer is packed (LZ4, then base64) for a peer that says it
-  can read it. An older peer on either side keeps today's wire. The
-  release waits for both stages.
-- **Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture (Ben's
-  requests).** Ben, 2026-12-17 at 17:50 UTC: "feat req: when in the
-  quick viewer -- including when viewing a file in armada in eg agent
-  pin or the tracker -- cmd+/- should work for zoom". And at 17:51
-  UTC: "also, in armada in an agent pin when i click a picture and it
-  opens in the quick viewer thing there should be a button to save
-  the image locally too". GO with the lead's design at 18:09 UTC,
-  built by builder-23. The keys and names are Viewer's: Zoom In,
-  Zoom Out, Actual Size on 0 and Zoom to Fit on 9, in Tracker's
-  Quick Look (pictures, SVG, a PDF's first page) and Armada's
-  picture window. A text preview takes Bigger and Smaller text on
-  the same keys. The picture window's footer gets Save at the left,
-  which becomes Show in Folder, and a percent while the picture
-  isn't fitted. A right click on the picture offers the commands.
-  Formatted documents, sheets, slides and fonts don't zoom yet.
-  Reviewed by the lead at 19:17 UTC: the design passes in dark,
-  light and night at three scales, and two things went back in the
-  code (three tests the brief named, and Save staying dimmed for an
-  Activity file of a kind this build doesn't know).
+  held. The attach answer is packed (LZ4, then base64) for a peer
+  that says it can read it. An older peer on either side keeps
+  today's wire. The release waits for both stages.
+  Both stages came for review at 19:30 UTC and the lead answered at
+  19:38 UTC with six points. The first was the lead's own rule: held
+  keys were sent only if the screen had not changed, and on a
+  terminal that writes every 80 ms the builder then measured 0 of 12
+  typed lines arriving. Held keys are now written in order once the
+  live terminal for the same terminal is in, and dropped on a lock,
+  another terminal, an overflow, a failed attach or two seconds
+  after the first key. The others: a failed attach left the picture
+  up; terminal requests and the liveness probe shared one ordered
+  line with list reads, so on a 1 Mbit/s link a refresh held an
+  attach for 1.7 s and a slow list could read as a dead host (they
+  get a line of their own); the shown terminal's frames reset the
+  hidden terminals' turn; three colour fields rode on every frame
+  unread; and a host's connect read fourteen requests one after
+  another, which took Helm's first rows from 3.3 s to 5.2 s on QUIC
+  at 100 ms each way (the reads are batched). The held picture and
+  its hollow cursor passed the design review.
 - **Armada: Helm tiles become small agent views (Ben's request).**
   Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
   "when in helm view and we show the tiled lead terminals, for each
@@ -180,22 +176,24 @@ something nobody here has is in "Blocked", with what it waits for.
   so all three show at scroll 0 in the horizontal third at 1×, 1.5×
   and 2×; more than fits scrolls from the heading; no words change.
   Engine patch 0016, browser-1's after 0015, facts and plan first.
+  Approved at 19:23 UTC, design and code, on pictures of every
+  tiling at 1×, 1.5× and 2× in light, dark and night.
   It joins a release only once approved and frozen. Until then the
   release input is browser-1's frozen fifteen-patch copy
   (`ladybird-d43984ad2`), which passed engine-check, internal-check,
   tls-check and cache-lock-check on 2026-12-17.
-- **Browser: an ordinary cookie missing after a restart (found by
-  browser-1's new session check at 19:13 UTC on 2026-12-17).** On
-  the build with patch 0016, visit 6 of the private check read an
-  empty value where the ordinary window's cookie should be. All
-  four private visits were right, and the same check passed on a
-  retry, in four traced runs and in twelve pairs of windows closed
-  on the first POST. The earlier unreproduced mismatch on fifteen
-  printed no values, so it may be the same fault. It is not part of
-  0016. browser-1 root-causes it right after the 0016 package and
-  ahead of the profiles controls: how often it fails, whether
-  v2026.12.17 has it, and which step loses the cookie (the write at
-  close, the read at restart, or the check's own timing).
+- **Browser: a new profile's first cookie can miss the disk (P2,
+  found by browser-1's new session check at 19:13 UTC on
+  2026-12-17).** Visit 6 of the private check read an empty value
+  where the ordinary window's cookie should be. Counted at 19:28 UTC:
+  1 run of 12 on v2026.12.17 and 1 of 12 on the sixteen-patch set, so
+  the fault is older than patch 0016 and is in the published release.
+  All 24 first POSTs sent the cookie. In both failures Browser's
+  first exit left a 4,096-byte database and a 144,232-byte
+  write-ahead log with no cookie row, so the write is lost before
+  the restart, and the page's other two stores survived. browser-1
+  isolates which step of exit drops it, right after 0016 lands and
+  ahead of the profiles controls.
 - **Every app: Save All when quitting with unsaved documents (Ben's
   request).** Ben, 2026-12-17 at 19:03 UTC: "feat request: i just
   quit StyledEdit and had a bunch of unsaved tabs/windows open. i
@@ -215,6 +213,39 @@ something nobody here has is in "Blocked", with what it waits for.
   started at 19:05 UTC) surveys which apps hold unsaved work and
   draws the dialog, the names and the preference for the pin
   `save-all-design`. Nothing is built until Ben has chosen.
+  The design came at 19:49 UTC on two pins. `save-all-design` asks
+  once: one question lists every unsaved document and where it is
+  saved, with Cancel, Don't Save and Save All, and a new document's
+  window takes a free name when it opens (Untitled, Untitled 2, by
+  Tracker's rule), so the tab, the row and the file agree.
+  `save-all-fourth-button` is Ben's own wording, a fourth button on
+  each document's question. Ben chooses between them (SAVEALL1 on
+  his decisions pin; the lead and the designer recommend asking
+  once). The same under either: StyledEdit gets "Save new documents
+  in:" in Preferences, one notification says where the new files
+  went, a failed save closes nothing, and Log Out, Restart and Shut
+  Down ask each app before the session ends.
+- **Log Out, Restart and Shut Down end every app without asking
+  (P1 once confirmed; found by design-saveall on 2026-12-17).**
+  Deskbar's Log Out sends the session `Request::Quit`
+  (`apps/deskbar/src/main.rs`) and the session's `shutdown`
+  (`crates/session/src/lib.rs`) ends its children, so an app with
+  unsaved documents is never asked and the work is lost. Read in the
+  code by the designer and the lead, not yet seen in a run: confirm
+  it on a test desktop first. The mend is in the Save All design:
+  the session asks each app in turn and ends none until all agree.
+- **The save question is in no word catalog (P3).** “Save changes
+  to … before closing?” and its buttons are English in every
+  language. The Save All design's table has the sentences and their
+  German, with "Nicht sichern" for Don't Save.
+- **Viewer closes a window with unexported video edits without
+  asking (P2, to confirm by a run; found by design-saveall on
+  2026-12-17).**
+- **A notification that stays outlives the program that posted it
+  (P3, found by design-saveall on 2026-12-17).** A sticky note was
+  still shown after its program ended. Whatever posts one must
+  withdraw it, and the notification service should drop the notes
+  of a program that has gone.
 - **Armada: an accent colour for each project (Ben's request, in the
   next release).** Ben, 2026-12-17 at 19:06 UTC: "it can be hard
   sometimes to remember what project i'm in when working in armada
@@ -237,7 +268,8 @@ something nobody here has is in "Blocked", with what it waits for.
   (`apps/armada/src/vault_signing.rs`), which waits for an answer
   from a window that Escape has just closed, and ends with
   Disconnected in `apps/armada/src/projects.rs`. builder-23 hit it
-  once in a full run on 2026-12-17 and it passed alone. The mend:
+  once in a full run on 2026-12-17 and it passed alone, and
+  design-fable hit it once the same day in A1's full run. The mend:
   send what closes a window with `WindowHandle::update` and then
   wait for the window to close.
 - **Armada words a failed save in the system's English (P3).** A
@@ -274,6 +306,13 @@ something nobody here has is in "Blocked", with what it waits for.
     logged, and so do a refused Restart and Shut Down on `main`:
     all three now show an alert with the reason, and nothing more
     when the person cancels the password prompt themselves.
+    Stay Awake's sleep lock becomes `block-weak`, so Sleep chosen by
+    the person sleeps with Stay Awake on (approved at 19:45 UTC).
+    Sent back the same hour: when another program's lock refuses,
+    systemd 259 answers "Operation denied due to active block
+    inhibitor", so the alert names the program and its reason from
+    the login service's list of locks; a plain denial reads "you
+    don't have permission" in the person's language.
   - **#125, Deskbar on the main display only.** A Displays choice in
     Preferences ▸ Deskbar ▸ Layout, Every display by default. With
     Main display only, a bar along the top or bottom lists the apps
@@ -36531,6 +36570,29 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture
+  (Ben's requests).**~~ Ben, 2026-12-17 at 17:50 UTC: "feat req: when
+  in the quick viewer -- including when viewing a file in armada in
+  eg agent pin or the tracker -- cmd+/- should work for zoom". And at
+  17:51 UTC: "also, in armada in an agent pin when i click a picture
+  and it opens in the quick viewer thing there should be a button to
+  save the image locally too". On `main` (`1ab9ede04`), built by
+  builder-23 on the lead's design. The keys and names are Viewer's:
+  Zoom In, Zoom Out, Actual Size on 0 and Zoom to Fit on 9, in
+  Tracker's Quick Look (pictures, SVG, a PDF's first page) and in
+  Armada's picture window, where a pinch or the wheel keeps the
+  controls and the menu's checks in step. A text preview takes Bigger
+  and Smaller text on the same keys. The picture window's footer has
+  Save at the left, which writes the pin's picture with its own name
+  and bytes to Downloads under Olo Agent Armada and the host's label,
+  never over an existing file, and then offers Show in Folder. A
+  right click on the picture offers the commands. Two reviews: the
+  design passed in dark, light and night at three scales, and the
+  code gained four tests and a mend for Save staying dimmed on an
+  Activity file of a kind this build doesn't know. Not yet zoomed:
+  formatted documents, tables and sheets, slides, fonts, folders,
+  audio and video.
 
 - ~~**Browser: a web link could open the engine's own pages (P2,
   #56).**~~ Found on 2026-12-17: a link, a script or a window opened
