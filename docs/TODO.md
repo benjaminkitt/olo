@@ -99,22 +99,6 @@ something nobody here has is in "Blocked", with what it waits for.
   Armada's own commits follow, the first being built. It also gives
   the keyboard to the agent's row before the Files selection is
   cleared (the second cause of the keys that died after a click).
-- **olo-screen's own reasons reach the notice as English fragments
-  (P3).** The notice shows the first window's reason as it comes, and
-  five of them are olo-screen's own (`crates/screen-pane/src/
-  moving.rs`): "its program can't be moved: it connected to
-  app_server itself, not through Olo", "its program is unknown", "it
-  couldn't move", "app_server doesn't say which surface is its
-  window's" and "it was sent to … but hasn't shown a window there
-  yet". None names the app, and each is English in every language.
-  `olo-screen` prints the same words for agents and a terminal, so
-  its JSON keeps a `code` beside each sentence. Approved with the
-  design review at 17:32 UTC on 2026-12-17: nine sentences that name
-  the app in all thirteen catalogs, each inside the banner's five
-  lines with an 18-character name at 1×, 1.5× and 2×, and the
-  viewer's two alerts with a bold first line. A Rex test that took
-  PID 1 for another account's (it is the test's own under stay-home)
-  lands with it.
 - **Armada: a switch waits 1 to 3 seconds on a remote host (P1, Ben's
   request).** Ben, 2026-12-17 at 17:49 UTC: "in armada, there's a 1-3s
   delay when navigating back and forth between screens or clicking on
@@ -36280,6 +36264,17 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**olo-screen's own reasons reach the notice as English fragments
+  (P3).**~~ On `main` since 17:42 UTC on 2026-12-17 (`8d74549ee`).
+  Each of olo-screen's own refusals is now a sentence that names the
+  app, in all thirteen catalogs, with advice where there is some
+  ("Quit it and open it again from Deskbar."). The viewer's two
+  alerts put the question in a bold first line. `olo-screen take`
+  and `give` keep a `code` beside each sentence for agents
+  (`not_through_olo`, `no_answer`, `proxy_silent`, `unknown_program`,
+  `no_reason`, `one_window`, `old_proxy`, `not_arrived`), listed in
+  `apps/screen/SKILL.md`. A Rex test that took PID 1 for another
+  account's landed with it (`2b57d8d20`).
 - ~~**Seven unmarked entries that had landed and were never closed.**~~
   The sweep's third part, at 17:49 UTC on 2026-12-17, each commit
   checked on `main`: Armada's terminal size after a Command
