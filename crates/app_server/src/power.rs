@@ -466,7 +466,7 @@ impl LidInhibitor for olo_system::power::LidSwitch {
 
 /// What the worker keeps between jobs.
 struct Worker<L> {
-    inhibitor: Option<olo_system::power::Inhibitor>,
+    inhibitor: Option<olo_system::power::StayAwake>,
     lid_switch: L,
     /// Whether logind's lid switch is to be held for an external display.
     lid_wanted: bool,
@@ -643,11 +643,7 @@ fn run<L: LidInhibitor>(job: Job, w: &mut Worker<L>) {
     let Worker { inhibitor, lid_switch, lid_wanted, lid_renew, lid_retries, lid_ok, feedback, found, warned } = w;
     let volume_key = matches!(job, Job::Volume(_) | Job::ToggleMute);
     let r: Result<(), String> = match job {
-        Job::Caffeinate { on: true, lid } => {
-            *inhibitor = None;
-            let what = if lid { "sleep:idle:handle-lid-switch" } else { "sleep:idle" };
-            power::inhibit(what, "Olo", "Caffeinated", true).map(|i| *inhibitor = Some(i)).map_err(|e| e.to_string())
-        }
+        Job::Caffeinate { on: true, lid } => power::stay_awake(lid).map(|locks| *inhibitor = Some(locks)).map_err(|e| e.to_string()),
         Job::Caffeinate { on: false, .. } => {
             *inhibitor = None;
             Ok(())
@@ -1842,6 +1838,34 @@ impl<B: Backend> AnvilState<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn stay_awake_stops_automatic_sleep_even_when_the_lid_closes() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("power::tests::stay_awake_stops_automatic_sleep_even_when_the_lid_closes", || {
+            let mut rig = Rig::start();
+            let state = &mut rig.state;
+            let (tx, rx) = channel();
+            state.power.jobs = Some(tx);
+            state.settings.screen_saver.enabled = false;
+            state.settings.power.set_idle_minutes(false, true, 1);
+            state.settings.power.set_idle_minutes(true, true, 1);
+            state.set_caffeinated(true, None, true);
+            assert!(rx.try_iter().any(|job| matches!(job, Job::Caffeinate { on: true, lid: true })));
+            for closed in [false, true] {
+                state.lid_changed(closed);
+                state.power.last_activity = Instant::now() - Duration::from_secs(120);
+                state.power_tick();
+                assert!(!rx.try_iter().any(|job| matches!(job, Job::Suspend)));
+            }
+            state.lid_changed(false);
+            state.set_caffeinated(false, None, false);
+            state.power.last_activity = Instant::now() - Duration::from_secs(120);
+            state.power_tick();
+            assert_eq!(rx.try_iter().filter(|job| matches!(job, Job::Suspend)).count(), 1);
+        });
+    }
 
     /// A closed lid stays ignored by logind while an external display is
     /// connected, including after the displays sleep for idleness or one
