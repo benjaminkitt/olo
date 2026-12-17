@@ -26,6 +26,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Self; 15] = [
+        Self::Folder,
+        Self::Text,
+        Self::Image,
+        Self::Audio,
+        Self::Video,
+        Self::Archive,
+        Self::Pdf,
+        Self::Application,
+        Self::Executable,
+        Self::Document,
+        Self::WordDocument,
+        Self::Spreadsheet,
+        Self::Presentation,
+        Self::Font,
+        Self::SettingsBackup,
+    ];
+
     pub fn icon(self) -> &'static str {
         match self {
             Kind::Folder => "folder",
@@ -46,6 +64,11 @@ impl Kind {
         }
     }
 
+    /// The noun shown in Kind columns. “Archive” also names a command.
+    pub fn display_name(self) -> &'static str {
+        if self == Self::Archive { crate::words::tr_keyed("File Archive", "Archive") } else { crate::words::tr(self.name()) }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Kind::Folder => "Folder",
@@ -64,6 +87,15 @@ impl Kind {
             Kind::Font => "Font",
             Kind::SettingsBackup => "Olo Settings Backup",
         }
+    }
+}
+
+/// Look up each name once during a sort, even in a folder of thousands of files.
+pub fn kind_names() -> impl FnMut(Kind) -> &'static str {
+    let mut names = [None; Kind::ALL.len()];
+    move |kind: Kind| match names.get_mut(kind as usize) {
+        Some(slot) => *slot.get_or_insert_with(|| kind.display_name()),
+        None => kind.display_name(),
     }
 }
 

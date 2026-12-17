@@ -34925,3 +34925,36 @@ El módulo de Olo (olo_gpu_pages) está activo en el núcleo. El controlador gr�
 {} of {n} items
 one: {} de {n} elemento
 other: {} de {n} elementos
+
+Broken Link
+Enlace roto
+
+Downloading, {}
+Descargando, {}
+
+Executable
+Ejecutable
+
+File Archive
+Archivo comprimido
+
+File Downloading
+Descargando
+
+Loading… {}
+Cargando… {}
+
+Olo Settings Backup
+Copia de los ajustes de Olo
+
+PDF Document
+Documento PDF
+
+Spreadsheet
+Hoja de cálculo
+
+Word Document
+Documento de Word
+
+{} free
+{} libres

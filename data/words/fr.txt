@@ -34924,3 +34924,36 @@ Le module d’Olo (olo_gpu_pages) est actif dans le noyau. Le pilote graphique I
 {} of {n} items
 one: {} sur {n} élément
 other: {} sur {n} éléments
+
+Broken Link
+Lien rompu
+
+Downloading, {}
+Téléchargement en cours, {}
+
+Executable
+Exécutable
+
+File Archive
+Archive
+
+File Downloading
+Téléchargement en cours
+
+Loading… {}
+Chargement… {}
+
+Olo Settings Backup
+Sauvegarde des réglages d’Olo
+
+PDF Document
+Document PDF
+
+Spreadsheet
+Feuille de calcul
+
+Word Document
+Document Word
+
+{} free
+{} libres

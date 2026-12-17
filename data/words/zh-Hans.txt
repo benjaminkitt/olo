@@ -34620,3 +34620,36 @@ Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）�
 
 {} of {n} items
 other: {} / {n} 项
+
+Broken Link
+失效链接
+
+Downloading, {}
+正在下载，{}
+
+Executable
+可执行文件
+
+File Archive
+压缩包
+
+File Downloading
+正在下载
+
+Loading… {}
+正在加载… {}
+
+Olo Settings Backup
+Olo 设置备份
+
+PDF Document
+PDF 文档
+
+Spreadsheet
+电子表格
+
+Word Document
+Word 文档
+
+{} free
+可用 {}

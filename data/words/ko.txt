@@ -34620,3 +34620,36 @@ Olo의 커널 모듈(olo_gpu_pages)이 작동 중입니다. Intel 그래픽 드�
 
 {} of {n} items
 other: 항목 {n}개 중 {}개
+
+Broken Link
+끊어진 링크
+
+Downloading, {}
+다운로드 중, {}
+
+Executable
+실행 파일
+
+File Archive
+압축 파일
+
+File Downloading
+다운로드 중
+
+Loading… {}
+불러오는 중… {}
+
+Olo Settings Backup
+Olo 설정 백업
+
+PDF Document
+PDF 문서
+
+Spreadsheet
+스프레드시트
+
+Word Document
+Word 문서
+
+{} free
+{} 사용 가능

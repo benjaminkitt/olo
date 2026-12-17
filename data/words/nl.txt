@@ -34920,3 +34920,36 @@ De kernelmodule van Olo (olo_gpu_pages) is actief. Het grafische stuurprogramma 
 {} of {n} items
 one: {} van {n} onderdeel
 other: {} van {n} onderdelen
+
+Broken Link
+Verbroken koppeling
+
+Downloading, {}
+Wordt gedownload, {}
+
+Executable
+Uitvoerbaar bestand
+
+File Archive
+Archief
+
+File Downloading
+Wordt gedownload
+
+Loading… {}
+Laden… {}
+
+Olo Settings Backup
+Back-up van Olo-instellingen
+
+PDF Document
+PDF-document
+
+Spreadsheet
+Spreadsheet
+
+Word Document
+Word-document
+
+{} free
+{} vrij

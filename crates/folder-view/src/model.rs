@@ -52,14 +52,20 @@ pub struct Loader {
 
 /// Put `v` in place of `entries`, keeping the selection (by path) and
 /// selecting `extra` too.
-pub fn replace_entries(entries: &mut Vec<Entry>, list: &mut ListState, mut v: Vec<Entry>, sort: Order, extra: &mut Vec<PathBuf>) {
+pub fn replace_entries(entries: &mut Vec<Entry>, list: &mut ListState, v: Vec<Entry>, sort: Order, extra: &mut Vec<PathBuf>) {
+    reorder(entries, list, Some(v), sort, extra);
+}
+
+fn reorder(entries: &mut Vec<Entry>, list: &mut ListState, replacement: Option<Vec<Entry>>, sort: Order, extra: &mut Vec<PathBuf>) {
     let mut keep: Vec<PathBuf> = list.selected.iter().filter_map(|&i| entries.get(i)).map(|e| e.path.clone()).collect();
     keep.append(extra);
     // Where a ⇧ range starts and the keyboard is, by item too.
     let path = |row: Option<usize>| row.and_then(|i| entries.get(i)).map(|e| e.path.clone());
     let (anchor, cursor) = (path(list.anchor), path(list.cursor));
-    sort_entries(&mut v, sort);
-    *entries = v;
+    if let Some(v) = replacement {
+        *entries = v;
+    }
+    sort_entries(entries, sort);
     list.selected = entries.iter().enumerate().filter(|(_, e)| keep.contains(&e.path)).map(|(i, _)| i).collect();
     let row = |p: Option<PathBuf>| p.and_then(|p| entries.iter().position(|e| e.path == p));
     list.anchor = row(anchor);
@@ -80,20 +86,14 @@ pub enum SortKey {
 /// first.
 pub type Order = Option<(SortKey, bool)>;
 
-/// The kind an item sorts by in its Kind column: "Broken Link" for a
-/// broken link, as the column says; else its kind, a download's the kind
-/// it will be (its column says "Downloading, 31%": it sorts with the
-/// finished ones of its kind, not by those words).
-fn shown_kind(e: &Entry) -> &'static str {
-    match &e.launcher {
-        _ if e.broken => olo_kit::tr!("Broken Link"),
-        Some(l) if l.missing.is_some() => olo_kit::tr!("Broken Launcher"),
-        Some(_) => olo_kit::tr!("Launcher"),
-        None => e.kind.name(),
-    }
+/// A download stays with its destination kind as its percentage changes.
+/// Links and launchers sort by the description in the Kind column.
+fn shown_kind<'a>(e: &'a Entry, name: &mut impl FnMut(fs::Kind) -> &'static str) -> &'a str {
+    if e.broken || e.launcher.is_some() || e.leads_out.is_some() { e.shown().kind.as_str() } else { name(e.kind) }
 }
 
 pub fn sort_entries(entries: &mut [Entry], order: Order) {
+    let mut kind_name = olo_kit_base::files::kind_names();
     entries.sort_by(|a, b| {
         // Folders first, then the chosen key; names break ties, compared
         // as shown (a launcher by its application's name).
@@ -107,9 +107,7 @@ pub fn sort_entries(entries: &mut [Entry], order: Order) {
             SortKey::Name => name(),
             SortKey::Size => a.size.cmp(&b.size).then_with(name),
             SortKey::Modified => a.modified.cmp(&b.modified).then_with(name),
-            // (A broken link's is "Broken Link", whatever its name says it
-            // was; a download's the kind it will be: `shown_kind`.)
-            SortKey::Kind => shown_kind(a).cmp(shown_kind(b)).then_with(name),
+            SortKey::Kind => shown_kind(a, &mut kind_name).cmp(shown_kind(b, &mut kind_name)).then_with(name),
         };
         folders.then(if asc { o } else { o.reverse() })
     });
@@ -274,11 +272,9 @@ impl FolderWin {
     pub fn resort(&mut self) {
         self.stamp += 1;
         let sort = self.sort;
-        let v = std::mem::take(&mut self.entries);
-        replace_entries(&mut self.entries, &mut self.list, v, sort, &mut Vec::new());
+        reorder(&mut self.entries, &mut self.list, None, sort, &mut Vec::new());
         for p in &mut self.panes {
-            let v = std::mem::take(&mut p.entries);
-            replace_entries(&mut p.entries, &mut p.list, v, sort, &mut Vec::new());
+            reorder(&mut p.entries, &mut p.list, None, sort, &mut Vec::new());
         }
     }
 
@@ -691,6 +687,75 @@ mod tests {
         assert_eq!(names(&v), ["z.txt", "b.pdf", "d.pdf.part", "a.txt", "c.txt"]);
         sort_entries(&mut v, Some((SortKey::Kind, false)));
         assert_eq!(names(&v), ["c.txt", "a.txt", "d.pdf.part", "b.pdf", "z.txt"]);
+    }
+
+    #[test]
+    fn german_folder_kinds_sort_as_shown_and_keep_the_selected_file() {
+        crate::test_language::in_language("en", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("kinds-");
+            let path = dir.path().to_owned();
+            let entries = vec![
+                Entry { kind: fs::Kind::Document, ..item("a.bin", false, 1) },
+                Entry { is_link: true, broken: true, leads_out: Some("/etc".into()), ..item("outside", false, 0) },
+                Entry { kind: fs::Kind::Image, ..item("b.png", false, 1) },
+                Entry { kind: fs::Kind::Archive, ..item("c.zip", false, 1) },
+                Entry { kind: fs::Kind::Pdf, downloading: Some(Some(100)), ..item("d.pdf.part", false, 5) },
+                item("last.txt", false, 1),
+            ];
+            let nodes = lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, path.clone(), ViewMode::List, false, cx),
+                move |view, cx| {
+                    view.root_generation += 1;
+                    view.loading = false;
+                    view.entries = entries;
+                    view.sort = Some((SortKey::Kind, true));
+                    view.resort();
+                    assert_eq!(view.entries[1].shown().kind.as_str(), "Document");
+                    view.list.select(1);
+                    olo_kit::words::set("de");
+                    cx.invalidate();
+                },
+            );
+            let rows = nodes.iter().filter(|node| node.role == "Row").collect::<Vec<_>>();
+            let expected = ["Archiv", "Bild", "Dokument", "Link zu /etc", "Wird heruntergeladen, 5\u{a0}%", "Text"];
+            assert_eq!(rows.len(), expected.len());
+            for (row, kind) in rows.iter().zip(expected) {
+                assert!(row.name.as_deref().unwrap().ends_with(kind), "expected {kind} in {:?}", row.name);
+            }
+            assert_eq!(rows[2].selected, Some(true));
+        });
+    }
+
+    #[test]
+    fn german_folder_counts_during_and_after_loading() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("counts-");
+            let window = olo_kit::WindowOptions::new("Files", 560.0, 380.0);
+            for loading in [true, false] {
+                let path = dir.path().to_owned();
+                let nodes = lint.tree_after(
+                    &window,
+                    move |cx| FolderWin::new(1, path.clone(), ViewMode::List, false, cx),
+                    move |view, cx| {
+                        // Ignore any late reply from the initial directory scan.
+                        view.root_generation += 1;
+                        view.loading = loading;
+                        view.listed = Arc::new(1206.into());
+                        if !loading {
+                            view.entries = vec![item("file", false, 1); 1206];
+                        }
+                        view.free_bytes = Some(1024);
+                        cx.invalidate();
+                    },
+                );
+                let shows = |label| nodes.iter().any(|node| node.name.as_deref() == Some(label));
+                assert!(shows(if loading { "Wird geladen … 1.206 Objekte" } else { "1.206 Objekte" }));
+                assert!(shows("1,0 KB frei"));
+            }
+        });
     }
 
     #[test]

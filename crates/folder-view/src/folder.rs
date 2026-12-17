@@ -408,6 +408,7 @@ pub struct FolderWin {
     pub list: ListState,
     /// Its folder's order (`sorts`: the one chosen for it, else Olo's).
     pub sort: Order,
+    language: &'static str,
     /// Changed on disk while being listed: list again when it lands.
     pub dirty: bool,
     pub error: Option<String>,
@@ -568,6 +569,7 @@ impl FolderWin {
             view,
             list: ListState { multiple: true, ..Default::default() },
             sort,
+            language: olo_kit::words::current().code,
             dirty: false,
             error: None,
             editing: None,
@@ -2646,15 +2648,16 @@ impl FolderWin {
         let is_connecting = matches!(self.remote_state, Some(crate::remote::HostState::Connecting | crate::remote::HostState::Reconnecting));
         let path_error = self.path_edit.as_ref().and_then(|pe| pe.error.clone());
         let path_pending = self.path_edit.as_ref().is_some_and(|pe| pe.pending_shown);
+        let items = |n| olo_kit::words::grouped_count(n, "1 item", "{n} items");
         let (count, muted_count, error_count) = if let Some(err) = path_error {
             (err, false, true)
         } else if path_pending {
             (olo_kit::tr!("Opening…").to_owned(), true, false)
         } else if self.error.is_some() {
             let status = if is_connecting {
-                "Connecting…".to_owned()
+                olo_kit::tr!("Connecting…").to_owned()
             } else if fs::is_remote(&self.path) {
-                "Not connected".to_owned()
+                olo_kit::tr!("Not connected").to_owned()
             } else {
                 String::new()
             };
@@ -2662,18 +2665,17 @@ impl FolderWin {
         } else if loading {
             let found = self.listed.load(std::sync::atomic::Ordering::Relaxed);
             let label = if is_connecting {
-                "Connecting…".to_owned()
+                olo_kit::tr!("Connecting…").to_owned()
             } else if found == 0 {
-                "Loading…".to_owned()
+                olo_kit::tr!("Loading…").to_owned()
             } else {
-                format!("Loading… {found} items")
+                olo_kit::tr!("Loading… {}", items(found))
             };
             (label, true, false)
         } else {
             let text = match (n, list.selected.len()) {
-                (1, 0) => "1 item".to_owned(),
-                (n, 0) => format!("{n} items"),
-                (n, s) => olo_kit::tr!("{} of {} selected", s, n),
+                (n, 0) => items(n as u64),
+                (n, s) => olo_kit::tr!("{} of {} selected", style::integer(s as u64), style::integer(n as u64)),
             };
             (text, false, false)
         };
@@ -2716,7 +2718,7 @@ impl FolderWin {
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(count.clone(), at));
             }
             if let Some(free) = free {
-                let text = format!("{} free", fs::format_size(free));
+                let text = olo_kit::tr!("{} free", fs::format_size(free));
                 let at = style::label(g, b.right() - px(m::CELL_INSET), cy, Align::Right, text.clone(), style::SMALL_SIZE, font, quiet_ink);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(text, at));
             }
@@ -3628,6 +3630,17 @@ impl View for FolderWin {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let language = olo_kit::words::current().code;
+        if self.language != language {
+            self.language = language;
+            // The cached sizes and kinds belong to the previous language.
+            for entry in self.entries.iter_mut().chain(self.panes.iter_mut().flat_map(|pane| &mut pane.entries)) {
+                entry.shown = Default::default();
+            }
+            if matches!(self.sort, Some((SortKey::Kind, _))) {
+                self.resort();
+            }
+        }
         self.surface = cx.surface_id().or(self.surface);
         let vs = cx.viewport_size();
         self.size = (f32::from(vs.width).round() as u32, f32::from(vs.height).round() as u32);

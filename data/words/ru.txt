@@ -35523,3 +35523,36 @@ one: {} из {n} элемента
 few: {} из {n} элементов
 many: {} из {n} элементов
 other: {} из {n} элементов
+
+Broken Link
+Нерабочая ссылка
+
+Downloading, {}
+Скачивается, {}
+
+Executable
+Исполняемый файл
+
+File Archive
+Архив
+
+File Downloading
+Скачивается
+
+Loading… {}
+Загрузка… {}
+
+Olo Settings Backup
+Резервная копия настроек Olo
+
+PDF Document
+Документ PDF
+
+Spreadsheet
+Таблица
+
+Word Document
+Документ Word
+
+{} free
+Свободно {}

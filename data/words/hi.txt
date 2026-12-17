@@ -34923,3 +34923,36 @@ Olo का कर्नेल मॉड्यूल (olo_gpu_pages) सक्र
 {} of {n} items
 one: {n} आइटम में से {}
 other: {n} आइटम में से {}
+
+Broken Link
+टूटा हुआ लिंक
+
+Downloading, {}
+डाउनलोड हो रहा है, {}
+
+Executable
+निष्पादन योग्य फ़ाइल
+
+File Archive
+संग्रह
+
+File Downloading
+डाउनलोड हो रहा है
+
+Loading… {}
+लोड हो रहा है… {}
+
+Olo Settings Backup
+Olo सेटिंग का बैकअप
+
+PDF Document
+PDF दस्तावेज़
+
+Spreadsheet
+स्प्रेडशीट
+
+Word Document
+Word दस्तावेज़
+
+{} free
+{} खाली

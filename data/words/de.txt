@@ -31066,7 +31066,7 @@ Limit per page
 Limit pro Seite
 
 Loading…
-Wird geladen…
+Wird geladen …
 
 Local matches
 Lokale Treffer
@@ -34920,3 +34920,36 @@ Olos Kernelmodul (olo_gpu_pages) ist aktiv. Der Intel-Grafiktreiber (xe) verwend
 {} of {n} items
 one: {} von {n} Objekt
 other: {} von {n} Objekten
+
+Broken Link
+Defekter Link
+
+Downloading, {}
+Wird heruntergeladen, {}
+
+Executable
+Ausführbare Datei
+
+File Archive
+Archiv
+
+File Downloading
+Wird heruntergeladen
+
+Loading… {}
+Wird geladen … {}
+
+Olo Settings Backup
+Sicherung der Olo-Einstellungen
+
+PDF Document
+PDF-Dokument
+
+Spreadsheet
+Tabelle
+
+Word Document
+Word-Dokument
+
+{} free
+{} frei

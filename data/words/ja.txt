@@ -34620,3 +34620,36 @@ Oloのカーネルモジュール（olo_gpu_pages）が有効です。Intelの�
 
 {} of {n} items
 other: {} / {n}件
+
+Broken Link
+リンク切れ
+
+Downloading, {}
+ダウンロード中、{}
+
+Executable
+実行ファイル
+
+File Archive
+アーカイブ
+
+File Downloading
+ダウンロード中
+
+Loading… {}
+読み込み中… {}
+
+Olo Settings Backup
+Olo設定バックアップ
+
+PDF Document
+PDF書類
+
+Spreadsheet
+スプレッドシート
+
+Word Document
+Word書類
+
+{} free
+空き容量 {}

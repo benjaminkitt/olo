@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Tracker sorts by the file kinds it shows
+
+*13:27* — Bild now comes before Dokument. The footer shows the item count and free space in German.
+
+![Tracker sorts by the file kinds it shows](2026-12-17/132716-tracker-sorts-by-the-file-kinds-it-shows.png)
+
+### Tracker showed English file kinds in German folders
+
+*13:27* — The Kind column mixed English and German. The count and free space stayed in English.
+
+![Tracker showed English file kinds in German folders](2026-12-17/132715-tracker-showed-english-file-kinds-in-german-fold.png)
+
 ### Dark pages in Browser Preferences
 
 *12:54* — Appearance lists the sites Browser leaves alone. Remove the selected site to darken its light pages again. Turning off automatic darkening keeps the list and lets sites with a dark version continue to follow the desktop.

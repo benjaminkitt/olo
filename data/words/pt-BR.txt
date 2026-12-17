@@ -34925,3 +34925,36 @@ O módulo do Olo para o kernel (olo_gpu_pages) está ativo. O driver gráfico da
 {} of {n} items
 one: {} de {n} item
 other: {} de {n} itens
+
+Broken Link
+Link quebrado
+
+Downloading, {}
+Baixando, {}
+
+Executable
+Executável
+
+File Archive
+Arquivo compactado
+
+File Downloading
+Baixando
+
+Loading… {}
+Carregando… {}
+
+Olo Settings Backup
+Backup das configurações do Olo
+
+PDF Document
+Documento PDF
+
+Spreadsheet
+Planilha
+
+Word Document
+Documento do Word
+
+{} free
+{} livres
