@@ -28438,6 +28438,12 @@ Controleer de netwerkverbinding en probeer het opnieuw. Gedownloade gegevens bli
 Try again: if the archive was damaged, it's downloaded again.
 Probeer het opnieuw. Een beschadigd archief wordt opnieuw gedownload.
 
+Another Olo installation is running.
+Er wordt al een andere installatie van Olo uitgevoerd.
+
+Wait for it to finish, then try again.
+Wacht tot deze klaar is en probeer het dan opnieuw.
+
 Make some room in your home folder, then try again.
 Maak ruimte vrij in uw persoonlijke map en probeer het opnieuw.
 

@@ -80,8 +80,8 @@ strip --strip-debug -o "$STAGE/olo/bin/libpam_olo_face.so" target/release/libpam
 # not in the repository), which went into the bundle and made it 4.7 GB
 # (2026-11-17; GitHub takes 2 GiB a file).
 SHARE="$STAGE/olo/share/olo"
-# An older updater copies regular files under share/olo. A receipt for
-# this release leaves every previous version available for rollback.
+# Older updaters copy regular files under share/olo. Each release gets
+# its own receipt so the updater can keep the previous set for rollback.
 engine="$SHARE/Browser/Engine"
 setdir=target/browser-release
 cmp "$STAGE/olo/bin/olo-browser" "$setdir/bin/olo-browser"

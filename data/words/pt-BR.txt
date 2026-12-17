@@ -28443,6 +28443,12 @@ Verifique a conexão de rede e tente novamente. Os dados já baixados serão man
 Try again: if the archive was damaged, it's downloaded again.
 Tente novamente. Se o arquivo estiver danificado, será baixado de novo.
 
+Another Olo installation is running.
+Outra instalação do Olo está em andamento.
+
+Wait for it to finish, then try again.
+Aguarde o término da instalação e tente novamente.
+
 Make some room in your home folder, then try again.
 Libere espaço na pasta pessoal e tente novamente.
 

@@ -28442,6 +28442,12 @@ Vérifiez la connexion réseau et réessayez. Les données téléchargées sont 
 Try again: if the archive was damaged, it's downloaded again.
 Réessayez. Si l’archive est endommagée, elle sera téléchargée à nouveau.
 
+Another Olo installation is running.
+Une autre installation d’Olo est en cours.
+
+Wait for it to finish, then try again.
+Attendez la fin de cette installation, puis réessayez.
+
 Make some room in your home folder, then try again.
 Libérez de l’espace dans votre dossier personnel et réessayez.
 

@@ -336,6 +336,14 @@ pub fn computer_note(c: &Computer) -> String {
     olo_kit::tr!("{}, {}; {} GB free.", system, bundle::arch(), format_args!("{:.0}", c.free as f64 / (1u64 << 30) as f64))
 }
 
+pub fn placement_failure(what: &str, error: bundle::PlacementError) -> Event {
+    let (why, advice) = match error {
+        bundle::PlacementError::Busy => (olo_kit::tr!("Another Olo installation is running.").into(), olo_kit::tr!("Wait for it to finish, then try again.")),
+        bundle::PlacementError::Copy(why) => (why, olo_kit::tr!("Make some room in your home folder, then try again.")),
+    };
+    Event::Failed { what: what.into(), why, advice: advice.into() }
+}
+
 /// Install Olo: `choices`, the archive `given` (else the latest
 /// release), telling `tell` how it goes; stopped when `stop` is set.
 pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, tell: impl Fn(Event) + Send + Sync + 'static) {
@@ -468,14 +476,15 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
 
     let what = stage();
     let mut last = 0u64;
-    if let Err(e) = bundle::place_files(&olo, &c.home, &mut |done, total| {
+    let placement = match bundle::place_files(&olo, &c.home, &mut |done, total| {
         if done == total || done >= last + 25 {
             last = done;
             say(Event::Progress { share: Some(done as f32 / total.max(1) as f32), text: olo_kit::tr!("{} of {} files", done, total) });
         }
     }) {
-        return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again.")));
-    }
+        Ok(placement) => placement,
+        Err(e) => return say(placement_failure(what, e)),
+    };
 
     let what = stage();
     let steps = match session_steps(&c, &olo) {
@@ -539,7 +548,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
         Err(e) => say(Event::Note(olo_kit::tr!("Olo couldn't be made your session ({}): choose it from the login screen's gear.", e))),
     }
     let _ = std::fs::remove_dir_all(&staging);
-    if let Err(e) = bundle::record_install(&c.home.join(".local"), &version, release.as_ref()) {
+    if let Err(e) = placement.record_install(release.as_ref()) {
         return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again.")));
     }
     say(Event::Done { version, restart });

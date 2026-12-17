@@ -29864,6 +29864,39 @@ engine, [input methods](BROWSER.md#check-typing-and-composition), screen
 commands, the local journeys and recovery after a partial update. A
 normal Olo build only builds the Rust side.
 
+### Old Browser engines
+
+After Setup or `olo-release install` commits `~/.local/share/olo/release.json`,
+it keeps the Browser engine for the installed Olo version and the one
+it replaced. Reinstalling the same version leaves that rollback choice
+alone. The updater already on disk performs the upgrade. On v2026.12.17
+the first upgrade installs the updater with cleanup. The second upgrade
+is the first that can remove an old engine, even if you skip releases.
+
+Under `~/.local/share/olo/Browser/Engine`, each `Releases/VERSION`
+file names a `Versions/DIGEST` directory by the SHA-256 of its
+`Browser.json`. Versions can share a digest. Cleanup drops obsolete
+receipts and keeps any set still in use. An open Browser holds a shared
+lock even on the Start Page. For an older set that still has a lock or
+that the standalone `Current` link names, the updater keeps one receipt
+and tries again on the next install. If cleanup stops partway through
+a set, the next install finishes removing it.
+The updater logs the digests, what it kept and why, and the bytes
+removed. Browser never scans old versions at startup.
+
+To free space by hand before then, quit Browser and wait for all its
+workers to exit. Leave Setup and upgrades stopped. Read the installed
+version in `~/.local/share/olo/version` and identify the last distinct
+Olo version you installed before it. Keep both receipts and the
+directories they name. If you cannot identify both versions, wait
+for automatic cleanup. Leave `Current` and its target alone. In the
+Engine directory, substitute the 64 hex digits from an obsolete
+receipt for `DIGEST` in `sha256sum Versions/DIGEST/Browser.json`.
+Check that the result matches the receipt. In Tracker, move that
+directory to the Trash only if all receipts naming it are obsolete.
+Move the obsolete receipts from `Releases` to the Trash too. Leave
+links, unfamiliar files and directories without a receipt alone.
+
 ## Google Chrome (apps/chrome)
 
 `olo-chrome` starts Google Chrome from Olo's applications (`OUR_APPS`).

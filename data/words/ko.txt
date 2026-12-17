@@ -28174,6 +28174,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 다시 시도하세요. 압축 파일이 손상된 경우 다시 다운로드합니다.
 
+Another Olo installation is running.
+다른 Olo 설치가 진행 중입니다.
+
+Wait for it to finish, then try again.
+설치가 끝나면 다시 시도하세요.
+
 Make some room in your home folder, then try again.
 홈 폴더에 여유 공간을 확보하고 다시 시도하세요.
 

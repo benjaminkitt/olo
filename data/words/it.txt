@@ -28443,6 +28443,12 @@ Controlla la connessione di rete e riprova. I dati scaricati vengono conservati.
 Try again: if the archive was damaged, it's downloaded again.
 Riprova. Se l’archivio è danneggiato, verrà scaricato di nuovo.
 
+Another Olo installation is running.
+È in corso un’altra installazione di Olo.
+
+Wait for it to finish, then try again.
+Attendi che finisca e riprova.
+
 Make some room in your home folder, then try again.
 Libera spazio nella cartella personale e riprova.
 

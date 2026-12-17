@@ -28174,6 +28174,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 请重试。如果压缩包损坏，将重新下载。
 
+Another Olo installation is running.
+另一个 Olo 安装程序正在运行。
+
+Wait for it to finish, then try again.
+请等它完成安装后再试。
+
 Make some room in your home folder, then try again.
 请释放主文件夹中的空间后重试。
 

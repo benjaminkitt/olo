@@ -28438,6 +28438,12 @@ Prüfen Sie die Netzwerkverbindung und versuchen Sie es erneut. Bereits geladene
 Try again: if the archive was damaged, it's downloaded again.
 Versuchen Sie es erneut. Ein beschädigtes Archiv wird erneut heruntergeladen.
 
+Another Olo installation is running.
+Eine weitere Olo-Installation läuft.
+
+Wait for it to finish, then try again.
+Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es dann erneut.
+
 Make some room in your home folder, then try again.
 Geben Sie Speicherplatz in Ihrem persönlichen Ordner frei und versuchen Sie es erneut.
 

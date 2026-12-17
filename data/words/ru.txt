@@ -28969,6 +28969,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 Повторите попытку. Если архив повреждён, он загрузится заново.
 
+Another Olo installation is running.
+Установка Olo уже идёт.
+
+Wait for it to finish, then try again.
+Дождитесь её завершения и повторите попытку.
+
 Make some room in your home folder, then try again.
 Освободите место в домашней папке и повторите попытку.
 

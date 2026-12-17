@@ -28174,6 +28174,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 もう一度お試しください。アーカイブが破損している場合は再ダウンロードします。
 
+Another Olo installation is running.
+別の Olo のインストールが進行中です。
+
+Wait for it to finish, then try again.
+完了してからもう一度お試しください。
+
 Make some room in your home folder, then try again.
 ホームフォルダーの空き容量を増やして、もう一度お試しください。
 

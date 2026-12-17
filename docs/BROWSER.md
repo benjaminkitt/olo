@@ -621,7 +621,8 @@ installation with a test desktop, run
 `tools/browser/installed-check --prefix PREFIX --pictures DIRECTORY`.
 Add `--https` to visit Example Domain. To roll back, reinstall the
 previous Olo archive with its matching Browser executable and receipt.
-Keep the previous directory until all its windows and workers exit.
+[Cleanup after an upgrade](HACKING.md#old-browser-engines) keeps the
+previous version and any set still serving an open Browser.
 
 For a standalone set, download and unpack beside the intended store.
 Run `olo-browser-package activate DIRECTORY STORE` on the same filesystem.

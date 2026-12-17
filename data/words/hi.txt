@@ -28441,6 +28441,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 फिर कोशिश करें। दूषित आर्काइव दोबारा डाउनलोड होगा।
 
+Another Olo installation is running.
+Olo की एक और स्थापना चल रही है।
+
+Wait for it to finish, then try again.
+इसके पूरा होने तक प्रतीक्षा करें, फिर दोबारा कोशिश करें।
+
 Make some room in your home folder, then try again.
 होम फ़ोल्डर में जगह खाली करके फिर कोशिश करें।
 

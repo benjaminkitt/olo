@@ -18,6 +18,7 @@
 //! (`place_prefix`: only the programs that differ, what was installed
 //! recorded, a part it already has not fetched again).
 
+mod browser;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -915,15 +916,37 @@ fn count_files(dir: &Path) -> u64 {
 /// `pbcopy` and `pbpaste` beside the programs (never over the person's
 /// own). `progress` gets (files so far, of how many).
 pub fn place(olo: &Path, home: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
-    place_files(olo, home, progress)?;
-    record_install(&home.join(".local"), &version_of(olo), None)
+    place_files(olo, home, progress)?.record_install(None)
+}
+
+/// Setup can offer a retry when another installer holds the write lock.
+#[derive(Debug)]
+pub enum PlacementError {
+    Busy,
+    Copy(String),
+}
+
+impl From<String> for PlacementError {
+    fn from(message: String) -> Self {
+        Self::Copy(message)
+    }
+}
+
+impl From<PlacementError> for String {
+    fn from(error: PlacementError) -> Self {
+        match error {
+            PlacementError::Busy => "Another Olo installation is running. Wait for it to finish, then try again.".into(),
+            PlacementError::Copy(message) => message,
+        }
+    }
 }
 
 /// Setup finishes configuring the session before committing the receipt.
-pub fn place_files(olo: &Path, home: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
+pub fn place_files(olo: &Path, home: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<Placement, PlacementError> {
     let (bin, share) = (home.join(".local/bin"), home.join(".local/share/olo"));
     let err = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(&bin).map_err(err)?;
+    let placement = Placement::begin(olo, &home.join(".local"))?;
     let total = count_files(&olo.join("bin")) + count_files(&olo.join("share/olo"));
     let mut n = 0u64;
     // Install the engine and its receipt before exposing the new Browser.
@@ -950,7 +973,7 @@ pub fn place_files(olo: &Path, home: &Path, progress: &mut dyn FnMut(u64, u64)) 
             let _ = std::os::unix::fs::symlink(ours, &link);
         }
     }
-    Ok(())
+    Ok(placement)
 }
 
 /// The version installed in `home`, if any.
@@ -1072,6 +1095,7 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
     let (bin, share) = (prefix.join("bin"), prefix.join("share/olo"));
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     std::fs::create_dir_all(&bin).map_err(|e| err(&bin, e))?;
+    let placement = Placement::begin(olo, prefix)?;
     let total = count_files(&olo.join("bin")) + count_files(&olo.join("share/olo"));
     let mut n = 0u64;
     let mut changed = Vec::new();
@@ -1115,7 +1139,7 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
         }
     }
     std::fs::create_dir_all(&share).map_err(|e| err(&share, e))?;
-    record_install(prefix, &version_of(olo), release)?;
+    placement.record_install(release)?;
     for (name, ours) in [("op", "olo-op"), ("pbcopy", "olo-pbcopy"), ("pbpaste", "olo-pbpaste")] {
         let link = bin.join(name);
         if bin.join(ours).is_file() && std::fs::symlink_metadata(&link).is_err() {
@@ -1125,30 +1149,52 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
     Ok(changed)
 }
 
-/// Keep an archive of unknown origin distinct from any earlier publisher.
-/// Older sessions still read the version file. Publish the receipt last.
-pub fn record_install(prefix: &Path, version: &str, release: Option<&Release>) -> Result<(), String> {
-    use olo_protocol::updates::write_atomic;
-    let share = prefix.join("share/olo");
-    let record = serde_json::json!({
-        "recorded": true, "version": version, "tag": release.map(|r| &r.tag),
-        "repo": release.map(|r| &r.repo), "committed": release.and_then(|r| r.committed),
-        "published": release.map(|r| r.published),
-    });
-    let put = |name: &str, body: &str| write_atomic(&share.join(name), body.as_bytes()).map_err(|e| format!("{name}: {e}"));
-    let previous = ["version", "release.sha256"].map(|name| (share.join(name), std::fs::read(share.join(name)).ok()));
-    put("release.sha256", release.map_or("", |r| r.sums.as_str()))?;
-    if let Err(e) = put("version", &format!("{version}\n")).and_then(|_| put("release.json", &record.to_string())) {
-        for (path, old) in previous {
-            if let Some(bytes) = old {
-                let _ = write_atomic(&path, &bytes);
-            } else {
-                let _ = std::fs::remove_file(path);
-            }
-        }
-        return Err(e);
+/// Keep the rollback choice across Setup's remaining steps. Dropping
+/// this without committing leaves all the older Browser sets in place.
+pub struct Placement {
+    prefix: PathBuf,
+    version: String,
+    browser: Option<std::io::Result<browser::Update>>,
+}
+
+impl Placement {
+    fn begin(olo: &Path, prefix: &Path) -> Result<Self, PlacementError> {
+        let version = version_of(olo);
+        let browser = browser::begin(olo, prefix, &version)?;
+        Ok(Self { prefix: prefix.to_owned(), version, browser })
     }
-    Ok(())
+
+    /// Older sessions still read the version file. Publish the receipt last.
+    pub fn record_install(self, release: Option<&Release>) -> Result<(), String> {
+        use olo_protocol::updates::write_atomic;
+        let Self { prefix, version, browser } = self;
+        let share = prefix.join("share/olo");
+        let mut record = serde_json::json!({
+            "recorded": true, "version": version, "tag": release.map(|r| &r.tag),
+            "repo": release.map(|r| &r.repo), "committed": release.and_then(|r| r.committed),
+            "published": release.map(|r| r.published),
+        });
+        if let Some(Ok(update)) = &browser {
+            update.record(&mut record);
+        }
+        let put = |name: &str, body: &str| write_atomic(&share.join(name), body.as_bytes()).map_err(|e| format!("{name}: {e}"));
+        let previous = ["version", "release.sha256"].map(|name| (share.join(name), std::fs::read(share.join(name)).ok()));
+        put("release.sha256", release.map_or("", |r| r.sums.as_str()))?;
+        if let Err(e) = put("version", &format!("{version}\n")).and_then(|_| put("release.json", &record.to_string())) {
+            for (path, old) in previous {
+                if let Some(bytes) = old {
+                    let _ = write_atomic(&path, &bytes);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            return Err(e);
+        }
+        if let Some(update) = browser {
+            browser::finish(update, &prefix, &record);
+        }
+        Ok(())
+    }
 }
 
 /// What [`install`] is asked.
