@@ -78,3 +78,32 @@ fn a_menu_group_takes_both_presses_before_the_focused_view_and_checks_the_live_c
     assert_eq!(ask(&w, |v, _| v.seen.clone()), ["mode.switch", "agent.toggle_lock", "down l", "up l"]);
     w.close();
 }
+
+#[test]
+fn a_picture_without_a_bar_takes_the_terminal_command_key_on_first_offer_and_refresh() {
+    use olo_kit::{WindowCx, menu};
+
+    struct Picture;
+    impl View for Picture {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            menu::offer(self, cx, |_, _| vec![Menu::new("View").item("Actual Size", "zoom-100")]);
+            div().size_full()
+        }
+    }
+
+    let _lint = Lint::new();
+    keys::set_app_id("olo.armada");
+    keys::set(&olo_protocol::KeyboardProfile::default());
+    let w = olo_kit::open_window(WindowOptions::new("Picture", 320., 240.), |_| Picture);
+    olo_kit::lint::drawn(&w, |_| ());
+    let lookup = |cx: &mut WindowCx| menu::shortcut_command(cx, &Keystroke::parse("ctrl-shift-0").unwrap());
+    // In the view, lookup reads the first offer. Outside it the kit asks
+    // for fresh menus, as it does when the key arrives from app_server.
+    let (tx, rx) = mpsc::channel();
+    w.update(move |_, cx| { let _ = tx.send(lookup(cx)); });
+    assert_eq!(rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap().as_deref(), Some("zoom-100"));
+    assert_eq!(olo_kit::lint::drawn(&w, lookup).as_deref(), Some("zoom-100"));
+    w.close();
+}

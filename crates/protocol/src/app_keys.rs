@@ -100,6 +100,7 @@ pub const APPS: &[(&str, &str)] = &[
     ("olo.rex", "Olo Rex Client"),
     ("olo.styled-edit", "StyledEdit"),
     ("olo.viewer", "Viewer"),
+    ("olo.quick-look", "Quick Look"),
     ("olo.passwords", "Passwords"),
     ("olo.logs", "Logs"),
     ("olo.activity", "Activity Monitor"),
@@ -335,6 +336,11 @@ pub const APP_KEYS: &[AppKey] = &[
     k("styled-edit.bold", STYLED_EDIT, "bold", "Bold", &["Cmd+B"], &["Ctrl+B"], &["Alt+B"]),
     k("styled-edit.italic", STYLED_EDIT, "italic", "Italic", &["Cmd+I"], &["Ctrl+I"], &["Alt+I"]),
     k("styled-edit.underline", STYLED_EDIT, "underline", "Underline", &["Cmd+U"], &["Ctrl+U"], &["Alt+U"]),
+    // Tracker and Armada share these keys in their picture windows.
+    k("quick-look.zoom-in", Some("olo.quick-look"), "zoom-in", "Zoom In", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
+    k("quick-look.zoom-out", Some("olo.quick-look"), "zoom-out", "Zoom Out", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
+    k("quick-look.zoom-100", Some("olo.quick-look"), "zoom-100", "Actual Size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),
+    k("quick-look.zoom-fit", Some("olo.quick-look"), "zoom-fit", "Zoom to Fit", &["Cmd+9"], &["Ctrl+9"], &["Alt+9"]),
     // Viewer: Preview's on a Mac.
     k("viewer.zoom-in", VIEWER, "zoom-in", "Zoom In", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
     k("viewer.zoom-out", VIEWER, "zoom-out", "Zoom Out", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
@@ -759,7 +765,13 @@ pub fn chrome_keys(profile: &crate::shortcuts::KeyboardProfile) -> Vec<(crate::K
 
 /// The entry for `command` in app `app`: the app's own, else every app's.
 pub fn app_key(app: &str, command: &str) -> Option<&'static AppKey> {
-    APP_KEYS.iter().find(|e| e.app == Some(app) && e.command == command).or_else(|| APP_KEYS.iter().find(|e| e.app.is_none() && e.command == command))
+    let find = |group| APP_KEYS.iter().find(|e| e.app == group && e.command == command);
+    find(Some(app))
+        .or_else(|| match app {
+            "olo.tracker" | "olo.armada" => find(Some("olo.quick-look")),
+            _ => None,
+        })
+        .or_else(|| find(None))
 }
 
 /// The entry with this id.

@@ -6619,9 +6619,6 @@ Fit Page Width
 Fit Width
 창에 너비 맞춤
 
-Fit in Window
-윈도우에 맞추기
-
 Fix
 수정
 
@@ -18312,6 +18309,9 @@ The phone’s messages stopped ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 {} 선택 시 데스크톱에 표시할 그림입니다. 이후 ‘배경’에서 작업 공간별로 바꿀 수 있습니다.
+
+The picture couldn’t be saved.
+그림을 저장할 수 없었습니다.
 
 The picture couldn’t be saved to attach it ({}).
 첨부할 그림을 저장할 수 없었습니다({}).

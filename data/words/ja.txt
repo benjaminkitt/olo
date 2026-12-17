@@ -6619,9 +6619,6 @@ Fit Page Width
 Fit Width
 幅に合わせる
 
-Fit in Window
-ウインドウに合わせる
-
 Fix
 修正
 
@@ -18312,6 +18309,9 @@ The phone’s messages stopped ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 {}を選んだときのデスクトップ画像です。後から「デスクトップ背景」でワークスペースごとに変更できます。
+
+The picture couldn’t be saved.
+画像を保存できませんでした。
 
 The picture couldn’t be saved to attach it ({}).
 添付するための画像を保存できませんでした（{}）。

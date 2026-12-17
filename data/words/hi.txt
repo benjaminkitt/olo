@@ -6661,9 +6661,6 @@ Fit Page Width
 Fit Width
 चौड़ाई के अनुरूप
 
-Fit in Window
-विंडो में फ़िट करें
-
 Fix
 ठीक करें
 
@@ -18380,6 +18377,9 @@ The phone’s messages stopped ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 {} चुनने पर दिखने वाली डेस्कटॉप तस्वीर। बाद में “पृष्ठभूमियाँ” में हर कार्यक्षेत्र की तस्वीर बदल सकते हैं।
+
+The picture couldn’t be saved.
+चित्र सहेजा नहीं जा सका।
 
 The picture couldn’t be saved to attach it ({}).
 चित्र को संलग्न करने के लिए सहेजा नहीं जा सका ({})।

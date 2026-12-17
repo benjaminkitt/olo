@@ -4399,6 +4399,15 @@ it.
   two fingers on an Olo app both come so. `ImageView` (Viewer's
   pictures, Quick Look) and Viewer's PDF view zoom by `step` about the
   fingers.
+  Tracker's Quick Look and Armada's picture window share the Quick Look
+  keys in Preferences ▸ Keyboard. The View menu and a secondary click
+  offer `zoom-in`, `zoom-out`, `zoom-100` and `zoom-fit`. The agent's
+  Image value gives the scale, for example `150%` or `42% (fit)`.
+  Quick Look starts each picture and PDF page fitted. As you enlarge it,
+  a worker can replace the first copy with a sharper one without moving
+  the selection. Double-clicking a recognized word selects it. In text
+  and code previews, `bigger`, `smaller` and `default-size` change the
+  type size for that file.
 - `widgets::list_height(rows, row_height, header)`: how tall a
   `ColumnListView` is that shows exactly so many rows, at the scale
   now, as the list places its own parts on device pixels. Give a list
@@ -51779,8 +51788,12 @@ in it is a fixture, a demo or a painted stand-in):
   costs one a place. A size no place drew at the last drawing is let
   go once another of the picture is made. In a wide pin its cells are
   `PICTURE_CELL` across, not stretched. A click opens it whole
-  (`PictureWindow`, the kit's `ImageView`: Fit in Window, Actual
-  Size), decoded for it on a worker. A `command` block shows its
+  in `PictureWindow`, which uses the kit's `ImageView` and the Quick Look
+  keys. A worker decodes the picture. Save (`save`) writes the original
+  bytes under the file name in the same folder as a pin's files. For a
+  picture from Activity, the window uses the row's Save File. Show in
+  Folder (`show-in-folder`) replaces Save and gives the path in the
+  button's value and tip. A `command` block shows its
   lines (by `\n`; blank lines at its end dropped) whole, a dozen high
   and scrolled both ways past that, puts exactly those lines on the
   clipboard, a `\n` between each and none after the last (Copy,

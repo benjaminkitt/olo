@@ -65,7 +65,7 @@ pub struct Button {
     id: SharedString,
     label: SharedString,
     default: bool,
-    pushed: bool,
+    pushed: Option<bool>,
     small: bool,
     enabled: bool,
     min_width: f32,
@@ -77,6 +77,7 @@ pub struct Button {
     height: Option<f32>,
     /// What it does, said when the pointer rests on it (`Button::tip`).
     tip: Option<SharedString>,
+    agent_value: Option<SharedString>,
     /// The size of the text beside it, whose baseline its label stands on (`Button::beside`).
     beside: Option<f32>,
     /// The widest it may be (`Button::max_width`).
@@ -122,7 +123,7 @@ impl Button {
             label,
             mark: None,
             default: false,
-            pushed: false,
+            pushed: None,
             small: false,
             enabled: true,
             min_width: m::BUTTON_MIN_WIDTH,
@@ -130,6 +131,7 @@ impl Button {
             menu: false,
             height: None,
             tip: None,
+            agent_value: None,
             beside: None,
             max_width: None,
             on_click: None,
@@ -168,6 +170,12 @@ impl Button {
         self
     }
 
+    /// Extra information for agents, such as the file a button will reveal.
+    pub fn agent_value(mut self, value: impl Into<SharedString>) -> Self {
+        self.agent_value = Some(value.into());
+        self
+    }
+
     /// Its id, when two buttons share a label.
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
@@ -181,7 +189,7 @@ impl Button {
 
     /// Drawn held down: the chosen one of a set of tool buttons.
     pub fn pushed(mut self, on: bool) -> Self {
-        self.pushed = on;
+        self.pushed = Some(on);
         self
     }
 
@@ -313,7 +321,7 @@ impl IntoElement for Button {
         let w = self.max_width.map_or(natural, |most| natural.min(((most / 2.0).floor() * 2.0).max(2.0 * pad + 12.0)));
         let cut = w < natural && !self.menu;
         let h = self.height.unwrap_or(if self.small { SMALL_BUTTON_HEIGHT } else { m::CONTROL_HEIGHT });
-        let (label, default, pushed, working, menu, beside) = (self.label.clone(), self.default, self.pushed, self.working, self.menu, self.beside);
+        let (label, default, pushed, working, menu, beside) = (self.label.clone(), self.default, self.pushed.unwrap_or(false), self.working, self.menu, self.beside);
         let mark = self.mark.clone();
         let mut c = control(self.id.clone(), w, h, move |g, r, s| {
             // (The box moved by the difference between two baselines on the pixels: whole
@@ -358,7 +366,10 @@ impl IntoElement for Button {
                     Some(mark) => c.agent_value("Button", self.label.clone(), mark.name()),
                     None => c.agent("Button", self.label.clone(), None),
                 },
-                _ => c.agent("Button", self.label.clone(), None),
+                _ => match self.agent_value {
+                    Some(value) => c.agent_value("Button", self.label.clone(), value),
+                    None => c.agent("Button", self.label.clone(), self.pushed),
+                },
             },
         };
         if default {

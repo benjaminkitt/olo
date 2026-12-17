@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Zoom in Quick Look and save pictures from Armada
+
+*19:07* — Press ⌘+ or ⌘− to zoom, ⌘0 for Actual Size and ⌘9 to fit the window. Save keeps the original picture from Agent Pins or Activity in the host’s folder under Downloads/Olo Agent Armada.
+
+![Zoom in Quick Look and save pictures from Armada](2026-12-17/190706-zoom-in-quick-look-and-save-pictures-from-armada.png)
+
 ### Agent Screens names the app that did not answer
 
 *17:12* — Deskbar now suggests retrying the move or reopening StyledEdit. Agents can read no_answer in the JSON report in any language.

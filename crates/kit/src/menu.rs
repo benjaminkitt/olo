@@ -2507,7 +2507,7 @@ fn menus_now(cx: &mut WindowCx) {
     if let Some(now) = cx.window_state::<Offered>().1.clone()
         && let Some(mut menus) = now(cx)
     {
-        resolve(&mut menus, false);
+        resolve(&mut menus, olo_kit_base::keys::terminal_app());
         cx.window_state::<Offered>().0 = menus;
     }
 }
@@ -2717,7 +2717,7 @@ pub fn offer<V: olo_interface::View>(view: &mut V, cx: &mut olo_interface::Cx<V>
 /// now, and `now` when they're used (None: it can't just then, and they
 /// stay as last said), as [`MenuBar::asked`].
 pub fn offer_asked(cx: &mut WindowCx, mut said: Vec<Menu>, now: impl Fn(&mut WindowCx) -> Option<Vec<Menu>> + 'static) {
-    resolve(&mut said, false);
+    resolve(&mut said, olo_kit_base::keys::terminal_app());
     *cx.window_state::<Offered>() = Offered(said, Some(Rc::new(now)));
 }
 

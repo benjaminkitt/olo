@@ -208,6 +208,9 @@ pub struct Asked {
 
 /// Items being saved: how far, and the way to stop.
 pub struct Saving {
+    host: String,
+    tree: String,
+    pub(crate) picture: Option<olo_kit::Messenger<crate::picture_window::PictureMsg>>,
     pub stop: Arc<AtomicBool>,
     pub progress: Progress,
 }
@@ -1418,15 +1421,21 @@ impl ArmadaApp {
                 }
             }
             ActivityMsg::Saved(id, path) => {
-                if let Some(tree) = self.activity.tree_id.clone() {
-                    let host = self.activity.host.clone();
-                    self.activity.saved.put(&host, &tree, &id, path);
+                if let Some(saving) = &self.activity.saving {
+                    self.activity.saved.put(&saving.host, &saving.tree, &id, path);
+                    self.update_picture_windows();
                 }
                 cx.invalidate();
             }
             ActivityMsg::SavingEnded(failed, stopped) => {
-                self.activity.saving = None;
+                let picture = self.activity.saving.take().and_then(|s| s.picture);
+                self.update_picture_windows();
                 if let Some(why) = failed {
+                    if let Some(window) = picture {
+                        window.send(crate::picture_window::PictureMsg::Failed(why));
+                        cx.invalidate();
+                        return;
+                    }
                     say(self, why, true, cx);
                 } else if stopped {
                     say(self, olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx);
@@ -1448,7 +1457,7 @@ impl ArmadaApp {
     }
 
     /// `files` saved from the host, one after another, on a thread of their own.
-    fn activity_save(&mut self, files: Vec<Delivery>, cx: &mut Cx<Self>) {
+    pub(crate) fn activity_save(&mut self, files: Vec<Delivery>, cx: &mut Cx<Self>) {
         let files: Vec<Delivery> = files.into_iter().filter(|f| f.kind == DeliveryKind::File).collect();
         let Some(conn) = self.conn.clone() else { return };
         if files.is_empty() || self.activity.saving.is_some() {
@@ -1456,10 +1465,17 @@ impl ArmadaApp {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let first = files[0].name.clone();
-        self.activity.saving = Some(Saving { stop: stop.clone(), progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() } });
+        self.activity.saving = Some(Saving {
+            host: self.activity.host.clone(),
+            tree: files[0].tree_id.clone(),
+            picture: None,
+            stop: stop.clone(),
+            progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() },
+        });
         let folder = save_folder(&self.saves_under());
         let to = cx.messenger();
-        let _ = std::thread::Builder::new().name("armada-save".into()).spawn(move || {
+        self.update_picture_windows();
+        let worker = std::thread::Builder::new().name("armada-save".into()).spawn(move || {
             let (told, saved_to) = (to.clone(), to.clone());
             let failed = save_items(
                 &conn,
@@ -1475,6 +1491,9 @@ impl ArmadaApp {
             );
             to.send(Msg::Activity(ActivityMsg::SavingEnded(failed, stop.load(Ordering::Relaxed))));
         });
+        if let Err(e) = worker {
+            cx.send(Msg::Activity(ActivityMsg::SavingEnded(Some(e.to_string()), false)));
+        }
         cx.invalidate();
     }
 

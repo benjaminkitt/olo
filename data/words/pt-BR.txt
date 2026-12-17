@@ -6661,9 +6661,6 @@ Ajustar à largura da página
 Fit Width
 Ajustar à largura
 
-Fit in Window
-Ajustar à janela
-
 Fix
 Corrigir
 
@@ -18380,6 +18377,9 @@ As mensagens do celular foram interrompidas ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 Imagem da área de trabalho ao escolher {}. Em Planos de fundo, você pode alterá-la para cada espaço de trabalho.
+
+The picture couldn’t be saved.
+Não foi possível salvar a imagem.
 
 The picture couldn’t be saved to attach it ({}).
 Não foi possível salvar a imagem para anexá-la ({}).

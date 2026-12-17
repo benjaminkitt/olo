@@ -6745,9 +6745,6 @@ Fit Page Width
 Fit Width
 По ширине страницы
 
-Fit in Window
-По размеру окна
-
 Fix
 Исправить
 
@@ -18516,6 +18513,9 @@ The phone’s messages stopped ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 Изображение рабочего стола для оформления «{}». После выбора в разделе «Фон рабочего стола» можно задать фон отдельно для каждого рабочего пространства.
+
+The picture couldn’t be saved.
+Не удалось сохранить изображение.
 
 The picture couldn’t be saved to attach it ({}).
 Не удалось сохранить изображение, чтобы прикрепить его ({}).

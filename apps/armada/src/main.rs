@@ -44,6 +44,7 @@ mod navigation;
 mod page_actions;
 mod people;
 mod pin_draw;
+mod picture_window;
 mod pin_pictures;
 mod pins;
 mod ports;
@@ -567,6 +568,7 @@ enum Msg {
     RemoveBoardEntry(String),
     Board(crate::board::BoardMsg),
     Pins(crate::pins::PinsMsg),
+    Picture(picture_window::Request),
     Attach(crate::attachments::AttachMsg),
     Activity(crate::activity_tab::ActivityMsg),
     /// What arrived for the person and was gathered for a moment: said now ([`arrivals`]).
@@ -941,6 +943,7 @@ struct ArmadaApp {
     vault_setting_up: Option<String>,
     /// The tree's Agent Pins, and what the person has put in their controls.
     pins: Vec<olo_armada_proto::PinInfo>,
+    pictures: picture_window::Windows,
     pins_pane: crate::pins::PinsPane,
     /// Pins the daemon asked this app to draw for their agents (`pin_draw`).
     pin_drawing: crate::pin_draw::Drawing,
@@ -1287,6 +1290,7 @@ impl ArmadaApp {
             vault_pane: crate::vault_tab::VaultPane::new(cx),
             integrations: integrations_tab::Pane::new(saved.as_ref().map(|s| s.integrations.clone()).unwrap_or_default(), cx),
             pins: Vec::new(),
+            pictures: Default::default(),
             pins_pane: crate::pins::PinsPane::sorted(
                 saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default(),
             ),
@@ -7013,6 +7017,7 @@ impl ArmadaApp {
             }
             Msg::Board(msg) => self.board_message(msg, cx),
             Msg::Pins(msg) => self.pins_message(msg, cx),
+            Msg::Picture(msg) => self.picture_message(msg, cx),
             Msg::Activity(msg) => self.activity_message(msg, cx),
             Msg::Attach(msg) => self.attach_message(msg, cx),
             Msg::ArrivalsDue => self.arrivals_due(cx),

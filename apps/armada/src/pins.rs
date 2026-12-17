@@ -49,7 +49,7 @@ use olo_kit::{
 use serde_json::Value;
 
 use super::*;
-use crate::pin_pictures::{self, Decoded, Failure, PictureWindow, PinPictures, Shown, Start};
+use crate::pin_pictures::{self, Failure, PinPictures, Shown, Start};
 
 // (A pin's files: their rows, their saving.)
 #[path = "pin_files.rs"]
@@ -661,9 +661,7 @@ pub enum PinsMsg {
     Made(String, (u32, u32), Result<Arc<olo_kit::RenderImage>, String>),
     /// A picture's size (by its SHA-256) has rested.
     Rested(String, (u32, u32)),
-    /// A picture opened whole (by its SHA-256), titled; and its window's, decoded.
-    OpenPicture(String, String),
-    Opened(String, Result<Arc<Decoded>, String>),
+    OpenPicture(Arc<olo_armada_proto::PinPicture>, String, String),
     /// A command block's Copy: its id, and its words.
     Copy(String, String),
     CopiedEnd(String),
@@ -1037,16 +1035,11 @@ impl ArmadaApp {
                 self.pins_pane.pictures.rested(&sha256, device);
                 self.pins_pane.make_pictures(cx);
             }
-            PinsMsg::OpenPicture(sha256, title) => {
-                // (Decoded for its window on a worker; the window holds it while it is open.)
-                if let Some(bytes) = self.pins_pane.pictures.bytes(&sha256) {
-                    cx.work(move || pin_pictures::decode(&bytes).map(Arc::new), move |decoded| Msg::Pins(PinsMsg::Opened(title, decoded)));
+            PinsMsg::OpenPicture(pic, tree, title) => {
+                if let Some(bytes) = self.pins_pane.pictures.bytes(&pic.sha256) {
+                    self.open_pin_picture(pic, tree, title, bytes, cx);
                 }
             }
-            PinsMsg::Opened(title, decoded) => match decoded {
-                Ok(decoded) => PictureWindow::open(decoded, title),
-                Err(why) => self.say(olo_kit::tr!("This picture can’t be shown: {}.", why), true, cx),
-            },
             PinsMsg::Copy(id, words) => {
                 olo_kit::clipboard::write(ClipboardItem::new_string(words));
                 self.pins_pane.copied = Some(id.clone());
@@ -2539,7 +2532,7 @@ impl PinsPane {
         .absolute()
         .inset_0();
         if ready {
-            let open = PinsMsg::OpenPicture(pic.sha256.clone(), name.to_string());
+            let open = PinsMsg::OpenPicture(Arc::new(pic.clone()), pin.tree_id.clone(), name.to_string());
             if let Some(keys) = self.keys.last_mut() {
                 let h = olo_kit::FocusHandle::new();
                 face = face.with_focus_handle(&h);

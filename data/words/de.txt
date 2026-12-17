@@ -6661,9 +6661,6 @@ Seitenbreite
 Fit Width
 Breite anpassen
 
-Fit in Window
-An Fenster anpassen
-
 Fix
 Beheben
 
@@ -18380,6 +18377,9 @@ Die Nachrichten des Telefons sind abgebrochen ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 Das Bild auf dem Schreibtisch, wenn {} gewählt ist. „Hintergründe“ ändert danach den des Schreibtischs, je eine Arbeitsfläche.
+
+The picture couldn’t be saved.
+Das Bild konnte nicht gesichert werden.
 
 The picture couldn’t be saved to attach it ({}).
 Das Bild konnte nicht gesichert werden, um es anzuhängen ({}).

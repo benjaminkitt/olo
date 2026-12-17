@@ -6619,9 +6619,6 @@ Fit Page Width
 Fit Width
 适合宽度
 
-Fit in Window
-适合窗口
-
 Fix
 修复
 
@@ -18312,6 +18309,9 @@ The phone’s messages stopped ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 选择{}时显示的桌面图片。之后可在“桌面背景”中为各工作区分别更换。
+
+The picture couldn’t be saved.
+无法保存图片。
 
 The picture couldn’t be saved to attach it ({}).
 无法保存图片以作为附件（{}）。

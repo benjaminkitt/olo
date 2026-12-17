@@ -289,7 +289,7 @@ impl ArmadaApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::{WAIT, ask, conn_to, inside, named, on_pins, pin, pins_host, until_nodes};
     use super::*;
     use olo_kit_base::commands::UiNode;
@@ -307,7 +307,7 @@ mod tests {
     /// Test `name` run again in a process of its own, whose home (its Downloads, the app's
     /// state) is a folder of the test's: that home, there, where the test goes on; none
     /// here, once that run has passed.
-    fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
+    pub(crate) fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
         if let Some(home) = std::env::var_os(CHILD_HOME) {
             return Some(home.into());
         }

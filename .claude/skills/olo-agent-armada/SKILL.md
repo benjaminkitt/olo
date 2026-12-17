@@ -910,7 +910,14 @@ oa pin file <TREE_ID> docs --get report.md --out DIR   # fetched back (its owner
   pin (`oa pin rm`) and with you (`oa prune`, whose list says so: your pins stay). Putting or
   taking off one is a change of the pin, told as one. Nobody but its owner, its lead and the
   person gets its bytes; no other project ever.
-- No small picture of it is shown: to have one seen, pin it as a picture as well.
+- To show a thumbnail, pin the file as a picture too.
+
+Open a picture in Agent Pins or Activity to see it in its own window.
+The Image node's value shows the zoom, for example `42% (fit)` or `150%`.
+As in Tracker's Quick Look, use `zoom-in`, `zoom-out`, `zoom-100` and
+`zoom-fit`. In Armada, `save` writes the original picture to the host's
+folder under Downloads/Olo Agent Armada on this computer. The Show in
+Folder button's value gives the path. Use `show-in-folder` to reveal the file.
 
 **A pin that updates itself** (a source): instead of setting its data each time, give your pin a
 command of yours that prints its data as JSON; the daemon runs it every so many seconds while

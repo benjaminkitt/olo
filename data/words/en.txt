@@ -2204,7 +2204,6 @@ Fish
 Fit Page
 Fit Page Width
 Fit Width
-Fit in Window
 Fix
 Fix and apply what's checked
 Fix in Olo Doctor…
@@ -6102,6 +6101,7 @@ The phone service wouldn’t say.
 The phone went.
 The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
+The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 The place search answered {}.

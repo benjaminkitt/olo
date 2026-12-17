@@ -75,6 +75,8 @@ pub enum PreviewEvent {
     /// What it shows arrived, or it failed: the window may want another
     /// size (see [`PreviewView::ideal_size`]).
     Shown,
+    /// A picture changed scale, or a PDF’s first page arrived.
+    Zoom,
     /// The text in its picture was read, or some of it became selected
     /// or none ([`PreviewView::has_picture_text`],
     /// [`PreviewView::has_text_selection`]): a menu saying so is drawn
@@ -101,6 +103,7 @@ pub enum PreviewEvent {
 pub enum Msg {
     /// Something loaded, of the item of that generation.
     Loaded(u64, Update),
+    Sharper(u64, u64, Option<load::Image>),
     /// Loading that item has taken a while: say so.
     Slow(u64),
     /// A video's poster, as a picture to draw.
@@ -186,6 +189,10 @@ pub struct PreviewView {
     started: Instant,
     want: load::Want,
     image: Child<ImageView>,
+    text_size: f32,
+    quick_look: bool,
+    more_pixels: bool,
+    page_pixels: usize,
     player: Option<audio::Player>,
     video: Option<video::Video>,
     video_zoom: VideoZoom,
@@ -287,6 +294,10 @@ impl PreviewView {
             started: Instant::now(),
             want: load::Want { max_image: if zoomable { load::MAX_ZOOMABLE } else { load::MAX_IMAGE } },
             image,
+            text_size: style::MONO_SIZE,
+            quick_look: false,
+            more_pixels: false,
+            page_pixels: 0,
             player: None,
             video: None,
             video_zoom: VideoZoom::default(),
@@ -350,6 +361,66 @@ impl PreviewView {
         v
     }
 
+    /// Quick Look starts with the smaller preview and requests more
+    /// pixels on the first zoom that needs them.
+    pub fn quick_look(&mut self, cx: &mut Cx<Self>) {
+        self.quick_look = true;
+        self.image.update(cx, |v, _| v.enable_pan_and_zoom());
+        cx.subscribe(&self.image, |v, _: &image_view::ZoomChanged, cx| {
+            v.sharpen(cx);
+            cx.emit(PreviewEvent::Zoom);
+        });
+    }
+
+    fn sharpen(&mut self, cx: &mut Cx<Self>) {
+        let view = self.image.read(cx);
+        if view.fitted() || self.more_pixels {
+            return;
+        }
+        let need = view.wanted_pixels(cx.scale_factor()).min(load::MAX_ZOOMABLE as usize);
+        match &self.body {
+            Some(Body::Image { image, full, .. }) => {
+                let drawing = self.item.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
+                let available = if drawing { (load::MAX_ZOOMABLE / 2) as usize } else { full[0].max(full[1]) as usize };
+                if need.min(available) <= image.size[0].max(image.size[1]) {
+                    return;
+                }
+                self.more_pixels = true;
+                let (item, generation, picture) = (self.item.clone(), self.generation, view.generation());
+                cx.work(move || load::sharper(&item, drawing), move |copy| Msg::Sharper(generation, picture, copy));
+            }
+            Some(Body::Pages { want, px, every: false, .. }) if self.first_page && need > self.page_pixels => {
+                // The PDF worker already has the document open. Coalesce
+                // pinch events while it draws, then check the latest size.
+                self.page_pixels = need.next_power_of_two();
+                px.store(self.page_pixels as u64, Ordering::Relaxed);
+                self.more_pixels = want.send(0).is_ok();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn shows_picture(&self) -> bool {
+        self.is_image() || self.first_page
+    }
+
+    /// Only plain text and source code use the monospace rows.
+    pub fn plain_text_size(&self) -> Option<f32> {
+        (self.failed.is_none() && matches!(self.body, Some(Body::Text(_)))).then_some(self.text_size)
+    }
+
+    pub fn size_text(&mut self, size: f32, cx: &mut Cx<Self>) {
+        let top = self.text_scroll.offset();
+        let row = f32::from(top.y) / self.row_height();
+        self.text_size = size;
+        self.text_scroll.set_offset(cx, point(top.x, px(row * self.row_height())));
+        cx.invalidate();
+    }
+
+    fn row_height(&self) -> f32 {
+        (TEXT_ROW * self.text_size / style::MONO_SIZE).ceil()
+    }
+
     fn spawn(&mut self, cx: &mut Cx<Self>) {
         let (item, cancel, generation, want) = (self.item.clone(), self.cancel.clone(), self.generation, self.want);
         let to = cx.messenger();
@@ -376,6 +447,8 @@ impl PreviewView {
         self.generation = generation;
         self.failed = None;
         self.first_page = false;
+        self.more_pixels = false;
+        self.page_pixels = 0;
         self.pages.clear();
         self.pages_asked.clear();
         *self.pages_seen.lock().unwrap_or_else(|e| e.into_inner()) = PagesSeen::default();
@@ -439,6 +512,8 @@ impl PreviewView {
             Update::Body(mut b) => {
                 self.forget_pictures();
                 self.font = None;
+                self.text_size = style::MONO_SIZE;
+                self.more_pixels = false;
                 match &mut b {
                     Body::Text(t) => {
                         self.text = Some(text_rows(t));
@@ -491,6 +566,9 @@ impl PreviewView {
                     self.image.update(cx, |v, cx| {
                         v.set_name(note);
                         v.set_picture(picture, full, cx);
+                        if self.quick_look && !v.fitted() {
+                            v.zoom(None, cx);
+                        }
                     });
                     self.read_text_soon(cx);
                 }
@@ -511,13 +589,22 @@ impl PreviewView {
                 );
             }
             Update::Page(0, page) => {
-                if let Some(Body::Pages { note, .. }) = &self.body {
+                self.page_pixels = self.page_pixels.max(page.size[0].max(page.size[1]));
+                if self.first_page {
+                    self.more_pixels = false;
+                    self.image.update(cx, |v, cx| v.sharpen(page, cx));
+                    self.sharpen(cx);
+                } else if let Some(Body::Pages { note, .. }) = &self.body {
                     let (full, note) = ([page.size[0] as f32, page.size[1] as f32], note.clone());
                     self.image.update(cx, |v, cx| {
                         v.set_name(note);
                         v.set_picture(page, full, cx);
+                        if self.quick_look && !v.fitted() {
+                            v.zoom(None, cx);
+                        }
                     });
                     self.first_page = true;
+                    cx.emit(PreviewEvent::Zoom);
                     cx.invalidate();
                 }
             }
@@ -1044,6 +1131,16 @@ impl View for PreviewView {
                     self.apply(u, cx);
                 }
             }
+            Msg::Sharper(generation, picture, copy) => {
+                if generation == self.generation
+                    && self.image.read(cx).generation() == picture
+                    && let Some(copy) = copy
+                    && let Some(Body::Image { image, .. }) = &mut self.body
+                {
+                    *image = copy.clone();
+                    self.image.update(cx, |v, cx| v.sharpen(copy, cx));
+                }
+            }
             Msg::Slow(generation) => {
                 if generation == self.generation && self.body.is_none() {
                     cx.invalidate();
@@ -1529,7 +1626,7 @@ impl PreviewView {
         self.text_sel = Some(((line, a), (line, b)));
         let view = f32::from(self.text_scroll.bounds().size.height);
         let x = self.text_scroll.offset().x;
-        self.text_scroll.set_offset(cx, point(x, px(-((line as f32 + 0.5) * TEXT_ROW - view / 2.0).max(0.0))));
+        self.text_scroll.set_offset(cx, point(x, px(-((line as f32 + 0.5) * self.row_height() - view / 2.0).max(0.0))));
     }
 
     fn find_bar(&self, cx: &mut Cx<Self>) -> Option<Element> {
@@ -1545,9 +1642,9 @@ impl PreviewView {
     }
 
     /// A line shaped as the text view draws it.
-    fn shape_text_line(text: &SharedString) -> olo_kit::ShapedLine {
+    fn shape_text_line(text: &SharedString, size: f32) -> olo_kit::ShapedLine {
         let run = TextRun { len: text.len(), font: style::mono_font(FontWeight::NORMAL), color: olo_kit::black(), background_color: None, underline: None, strikethrough: None, size: None };
-        olo_kit::thread_text_system().shape_line(text.clone(), px(style::MONO_SIZE), &[run], None)
+        olo_kit::thread_text_system().shape_line(text.clone(), px(size), &[run], None)
     }
 
     /// The place in the text under window point `at`, its rows' top
@@ -1559,7 +1656,7 @@ impl PreviewView {
             return None;
         }
         let left = origin.x + px(self.text_left);
-        let row = f32::from(at.y - origin.y) / TEXT_ROW;
+        let row = f32::from(at.y - origin.y) / self.row_height();
         if row < 0.0 {
             return Some((0, 0));
         }
@@ -1568,7 +1665,7 @@ impl PreviewView {
             return Some((n - 1, lines.0[n - 1].len()));
         }
         let line = &lines.0[row];
-        Some((row, Self::shape_text_line(line).closest_index_for_x(at.x - left)))
+        Some((row, Self::shape_text_line(line, self.text_size).closest_index_for_x(at.x - left)))
     }
 
     fn text_press(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
@@ -1611,10 +1708,11 @@ impl PreviewView {
     fn text_view(&mut self, cx: &mut Cx<Self>) -> Element {
         let Some(lines) = self.text.clone() else { return div().into_any_element() };
         let p = theme::palette();
+        let (font_size, row_height) = (self.text_size, self.row_height());
         let digits = lines.0.len().max(1).to_string().len();
         let longest = lines.0.iter().map(|l| l.chars().count()).max().unwrap_or(0);
         // The face's advance: one width for every character.
-        let char_w = style::text_width_app("0000000000", style::MONO_SIZE, &style::mono_font(FontWeight::NORMAL)) / 10.0;
+        let char_w = style::text_width_app("0000000000", font_size, &style::mono_font(FontWeight::NORMAL)) / 10.0;
         let gutter = (digits as f32 * char_w + 2.0 * GUTTER_PAD).ceil();
         let content_w = gutter + longest as f32 * char_w + 2.0 * GUTTER_PAD;
         let rows = lines.0.len();
@@ -1630,17 +1728,17 @@ impl PreviewView {
             let gutter_bg = style::shade(&p, p.document_background, 1.04);
             let dim = style::disabled_text(&p);
             g.paint_quad(olo_kit::fill(Bounds::new(b.origin, size(px(gutter), b.size.height)), gutter_bg));
-            let first = ((f32::from(view.top() - b.top()) / TEXT_ROW).floor().max(0.0)) as usize;
-            let last = (((f32::from(view.bottom() - b.top())) / TEXT_ROW).ceil().max(0.0) as usize).min(rows);
+            let first = ((f32::from(view.top() - b.top()) / row_height).floor().max(0.0)) as usize;
+            let last = (((f32::from(view.bottom() - b.top())) / row_height).ceil().max(0.0) as usize).min(rows);
             let left = b.left() + px(gutter + GUTTER_PAD);
             // Found, in view, behind its text.
             if !found.is_empty() {
                 let ink = style::c(p.hue(olo_theme::Hue::Yellow)).opacity(0.45);
                 let from = found.partition_point(|m| m.0 < first);
                 for &(i, a, z) in found[from..].iter().take_while(|m| m.0 < last) {
-                    let shaped = Self::shape_text_line(&lines.0[i]);
-                    let top = b.top() + px(i as f32 * TEXT_ROW);
-                    style::fill_rect(g, Bounds::from_corners(point(left + shaped.x_for_index(a), top), point(left + shaped.x_for_index(z), top + px(TEXT_ROW))), ink);
+                    let shaped = Self::shape_text_line(&lines.0[i], font_size);
+                    let top = b.top() + px(i as f32 * row_height);
+                    style::fill_rect(g, Bounds::from_corners(point(left + shaped.x_for_index(a), top), point(left + shaped.x_for_index(z), top + px(row_height))), ink);
                 }
             }
             // The selection in view, behind its text (past a line's
@@ -1649,14 +1747,14 @@ impl PreviewView {
                 let ink = style::selection_behind(&p, active);
                 for i in first.max(a.0)..last.min(z.0 + 1) {
                     let line = &lines.0[i];
-                    let shaped = Self::shape_text_line(line);
+                    let shaped = Self::shape_text_line(line, font_size);
                     let from = if i == a.0 { a.1.min(line.len()) } else { 0 };
                     let to = if i == z.0 { z.1.min(line.len()) } else { line.len() };
                     let x0 = left + shaped.x_for_index(from);
                     let x1 = left + shaped.x_for_index(to) + if i < z.0 { px(char_w) } else { px(0.0) };
                     if x1 > x0 {
-                        let top = b.top() + px(i as f32 * TEXT_ROW);
-                        style::fill_rect(g, Bounds::from_corners(point(x0, top), point(x1, top + px(TEXT_ROW))), ink);
+                        let top = b.top() + px(i as f32 * row_height);
+                        style::fill_rect(g, Bounds::from_corners(point(x0, top), point(x1, top + px(row_height))), ink);
                     }
                 }
             }
@@ -1665,25 +1763,25 @@ impl PreviewView {
             // place found for each (half the time of drawing them).
             g.paint_layer(view, |g| {
                 for i in first..last {
-                    let cy = b.top() + px(i as f32 * TEXT_ROW + TEXT_ROW / 2.0);
-                    style::label(g, b.left() + px(gutter - GUTTER_PAD), cy, Align::Right, (i + 1).to_string(), style::MONO_SIZE, font.clone(), dim);
+                    let cy = b.top() + px(i as f32 * row_height + row_height / 2.0);
+                    style::label(g, b.left() + px(gutter - GUTTER_PAD), cy, Align::Right, (i + 1).to_string(), font_size, font.clone(), dim);
                     let line = &lines[i];
                     if line.is_empty() {
                         continue;
                     }
                     let runs = code_runs(line, spans.get(i).map_or(&[][..], Vec::as_slice), &p, &font);
-                    let at = style::label_runs(g, b.left() + px(gutter + GUTTER_PAD), cy, Align::Left, line.clone(), style::MONO_SIZE, &runs);
+                    let at = style::label_runs(g, b.left() + px(gutter + GUTTER_PAD), cy, Align::Left, line.clone(), font_size, &runs);
                     agent::record(g, agent::Node::label(line.clone(), at));
                 }
             });
         })
         .w(px(content_w))
-        .h(px(rows as f32 * TEXT_ROW));
+        .h(px(rows as f32 * row_height));
         let scroller = div()
             .id("ql-text-rows")
             .min_w_full()
             .w(px(content_w))
-            .h(px(rows as f32 * TEXT_ROW))
+            .h(px(rows as f32 * row_height))
             .cursor(olo_kit::CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(|v: &mut PreviewView, e: &MouseDownEvent, cx| v.text_press(e, cx)))
             .on_mouse_move(cx.listener(|v: &mut PreviewView, e: &MouseMoveEvent, cx| v.text_moved(e, cx)))

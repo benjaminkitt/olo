@@ -6661,9 +6661,6 @@ Aanpassen aan paginabreedte
 Fit Width
 Aanpassen aan breedte
 
-Fit in Window
-Passend in venster
-
 Fix
 Verhelpen
 
@@ -18380,6 +18377,9 @@ De berichtenstroom van de telefoon is gestopt ({}).
 
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 De bureaubladafbeelding als u {} kiest. In Achtergronden kunt u deze daarna per werkblad wijzigen.
+
+The picture couldn’t be saved.
+De afbeelding kon niet worden bewaard.
 
 The picture couldn’t be saved to attach it ({}).
 De afbeelding kon niet worden bewaard om bij te voegen ({}).
