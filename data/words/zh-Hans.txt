@@ -35115,3 +35115,18 @@ Olo 的设置文件夹和状态文件夹重叠（{} 位于 {} 内），备份无
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 两个路径指向同一个受保护的文件或文件夹（{} 与 {} 相同），备份无法区分它们。未写入任何内容。
+
+“{}” can’t be saved here with its styles.
+无法在此处保留“{}”的样式并保存。
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+此磁盘无法保存文档的字体、颜色和图片，因此未保存任何内容。要保留它们，请选择 文件 ▸ 导出 以使用 OpenDocument 等格式，或将文档保存到另一块磁盘。
+
+The styles of “{}” couldn’t be read.
+无法读取“{}”的样式。
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+这些样式不完整或已损坏，因此文档以纯文本显示且无法在此处修改。要继续编辑，请选择 文件 ▸ 另存为… 并保存一份副本。
+
+Styles unreadable
+样式无法读取

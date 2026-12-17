@@ -35420,3 +35420,18 @@ As pastas de configurações e de estado do Olo se sobrepõem ({} está dentro d
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Dois caminhos levam ao mesmo arquivo ou pasta protegida ({} é o mesmo que {}), então o Backup não consegue distingui-los. Nada foi gravado.
+
+“{}” can’t be saved here with its styles.
+Não é possível salvar “{}” aqui com seus estilos.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Este disco não consegue guardar as fontes, cores e imagens do documento, então nada foi salvo. Para mantê-los, escolha Arquivo ▸ Exportar para um formato como OpenDocument ou salve o documento em outro disco.
+
+The styles of “{}” couldn’t be read.
+Não foi possível ler os estilos de “{}”.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Eles estão incompletos ou danificados, então o documento é mostrado como texto simples e não pode ser alterado aqui. Para trabalhar nele, escolha Arquivo ▸ Salvar como… e salve uma cópia.
+
+Styles unreadable
+Estilos ilegíveis

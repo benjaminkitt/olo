@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### StyledEdit says when styles can’t be kept or read
+
+*21:50* — Left: a save on a disk that can’t hold a document’s styles writes nothing and says what to do. Before, it saved the text and dropped the styles without a word. Right: a file whose stored styles are damaged opens as plain text that can’t be changed, with “Styles unreadable” in its status line, so a save can’t replace what is left of them.
+
+![StyledEdit says when styles can’t be kept or read](2026-12-17/215017-stylededit-says-when-styles-can-t-be-kept-or-rea.png)
+
 ### Sleep in Deskbar’s Olo menu
 
 *19:40* — Sleep asks the login service to suspend the computer. If the service refuses, Deskbar shows the reason.

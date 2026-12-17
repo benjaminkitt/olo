@@ -19426,6 +19426,56 @@ the window read-only. On write, any failure to store a required
 attribute returns an error that `doc::style_error` recognises before
 publication and leaves the existing file untouched.
 
+The window (`DocView`) shows both to the person. When a save returns a
+`doc::style_error`, it opens the alert “… can’t be saved here with its
+styles.” and the document stays unsaved, so closing it still asks. When
+`Loaded.styles_unreadable` is set, the window shows the text read-only,
+opens the alert “The styles of … couldn’t be read.” once, and adds
+“Styles unreadable” to its status line. That holds for a file opened, a
+file read again after another program wrote it, and a window restored
+after an upgrade. Save on a read-only window asks where to save. A Save
+As that succeeds writes the file whole and makes the window editable
+again.
+
+A look at a file (`Stamp`) finds one of three things: the file is there
+(its write time, change time and length), it is missing, or it couldn't
+be looked at. A look that failed equals no other look, not even another
+that failed. Each worker takes the file's stamp before it reads the file
+or looks at its styles, and sends the stamp with its answer. When the
+answer arrives, the window looks again. It shows a read that succeeded
+and keeps its stamp, and reads the file again when the stamp now
+differs, even when only the file's attributes changed. A read that found
+no file makes a new document only when the file is still missing. When a
+file is there by then, the window reads it, and when the window can't
+look, it treats the file as one that couldn't be opened.
+
+A window restored with unsaved changes is not read from its file, so it
+calls `doc::styles_unreadable` on a worker (`DocView::check_styles`).
+Until the worker answers, Save asks where to save, as it does on a
+read-only window. The window uses the answer only when the file's stamp
+is still the one the worker took, and has the worker look again when it
+differs. When the worker can't look at a file that is there (`Err`), or
+the window can't look when the answer arrives, the window becomes
+read-only without an alert and keeps what it knew about the styles.
+After the answer the window does not follow the file while it has
+unsaved changes: two writers of one file are settled for the window, as
+they always were, and its Save replaces what another program wrote
+meanwhile. The stamp a save records is still taken after the write,
+which is left for Save All's `doc::Written`.
+
+`DocView::may_run` decides whether a command may run now, and
+`DocView::run` asks it first, so a menu, a tool bar and an agent's
+command all pass it. A command that changes the document, or how it is
+laid out and shown, needs a document that has been read and can be
+changed. Save and Save As need a document that has been read and has no
+save under way. A spelling command needs the last right-clicked word to
+still match the text at its recorded position. The menus grey what
+`may_run` refuses (`as_runs`), and `DocView::command` answers false for
+it, so an agent hears that its command was not taken. A file that can't
+be read is a new document only when the system reports it missing
+(`ErrorKind::NotFound`). After any other error the window says that the
+file couldn't be opened, and closes.
+
 `doc.rs` is the model and is unit-tested. The app is on olo-kit, laid
 out as the Viewer: each document is its window's own view, `DocView`,
 on a looper of its own, and does for itself what its file needs (reads
@@ -19456,8 +19506,8 @@ brings its styles back. Undo is our own (snapshots, typing and deleting
 coalesced within 2 s); ⌘Z/⌘⇧Z/⌘Y are consumed before the editor sees
 them, and what they change goes to the editor with `replaced`. Replace
 All splices each match so the styles between them survive. A read-only
-document's Font, Paragraph and Document menus are disabled
-(`Menu::all_enabled`): its styles are saved with it.
+document's Font, Paragraph, Table and Document menus are disabled
+(`as_runs`): its styles and layout are saved with it.
 
 Paragraphs (`doc::Para`, one per paragraph, kept with `para_starts` by
 `Doc::splice`): a kind (`Kind`: Body, Title, Heading 1–3, Quote, Code;

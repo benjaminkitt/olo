@@ -1261,11 +1261,13 @@ pub fn styles_unreadable(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Read a file (on a worker thread).
-pub fn load(path: &Path) -> Result<Loaded, String> {
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
+/// Read a file (on a worker thread). An error keeps its kind: a file
+/// that isn't there is a new document, and any other failure is a file
+/// that couldn't be opened.
+pub fn load(path: &Path) -> io::Result<Loaded> {
+    let mut file = File::open(path)?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    file.read_to_end(&mut bytes)?;
     let (text, latin1) = match String::from_utf8(bytes) {
         Ok(t) => (t, false),
         Err(e) => (e.into_bytes().iter().map(|&b| b as char).collect(), true),

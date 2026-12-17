@@ -11703,3 +11703,8 @@ Stop Agents and Jobs…
 Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
 Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+“{}” can’t be saved here with its styles.
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+The styles of “{}” couldn’t be read.
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Styles unreadable

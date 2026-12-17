@@ -35115,3 +35115,18 @@ Olo の設定フォルダーと状態フォルダーが重なっているため�
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 2 つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。
+
+“{}” can’t be saved here with its styles.
+「{}」はスタイルを保ったままここへ保存できません。
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+このディスクはドキュメントのフォント、色、画像を保持できないため、何も保存されませんでした。これらを保つには、ファイル ▸ エクスポート で OpenDocument などの形式を選ぶか、別のディスクに保存してください。
+
+The styles of “{}” couldn’t be read.
+「{}」のスタイルを読み込めませんでした。
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+スタイルが不完全または破損しているため、ドキュメントはプレーンテキストとして表示され、ここでは編集できません。編集するには、ファイル ▸ 名前を付けて保存… でコピーを保存してください。
+
+Styles unreadable
+スタイル読込不可

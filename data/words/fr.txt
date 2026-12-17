@@ -35419,3 +35419,18 @@ Les dossiers des réglages et d’état d’Olo se chevauchent ({} est dans {}),
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Deux chemins mènent au même fichier ou dossier protégé ({} est identique à {}), si bien que Sauvegarde ne peut pas les distinguer. Rien n’a été écrit.
+
+“{}” can’t be saved here with its styles.
+« {} » ne peut pas être enregistré ici avec ses styles.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Ce disque ne peut pas conserver les polices, les couleurs et les images du document ; rien n’a donc été enregistré. Pour les garder, choisissez Fichier ▸ Exporter dans un format tel qu’OpenDocument, ou enregistrez le document sur un autre disque.
+
+The styles of “{}” couldn’t be read.
+Les styles de « {} » n’ont pas pu être lus.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Ils sont incomplets ou endommagés ; le document s’affiche donc en texte brut et ne peut pas être modifié ici. Pour y travailler, choisissez Fichier ▸ Enregistrer sous… et enregistrez une copie.
+
+Styles unreadable
+Styles illisibles

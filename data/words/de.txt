@@ -35415,3 +35415,18 @@ Olos Einstellungs- und Zustandsordner überschneiden sich ({} liegt in {}), soda
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Zwei Pfade führen zu derselben geschützten Datei oder demselben geschützten Ordner ({} ist dasselbe wie {}), sodass Backup sie nicht auseinanderhalten kann. Es wurde nichts geschrieben.
+
+“{}” can’t be saved here with its styles.
+„{}“ kann hier nicht mit seinen Stilen gesichert werden.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Dieses Laufwerk kann die Schriften, Farben und Bilder des Dokuments nicht aufnehmen, daher wurde nichts gesichert. Um sie zu behalten, wählen Sie Ablage ▸ Exportieren für ein Format wie OpenDocument oder sichern Sie das Dokument auf einem anderen Laufwerk.
+
+The styles of “{}” couldn’t be read.
+Die Stile von „{}“ konnten nicht gelesen werden.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Sie sind unvollständig oder beschädigt, daher wird das Dokument als reiner Text angezeigt und kann hier nicht geändert werden. Um daran zu arbeiten, wählen Sie Ablage ▸ Sichern unter … und sichern Sie eine Kopie.
+
+Styles unreadable
+Stile unlesbar

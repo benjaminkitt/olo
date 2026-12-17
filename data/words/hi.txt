@@ -35418,3 +35418,18 @@ Olo के सेटिंग और स्टेट फ़ोल्डर आ�
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 दो रास्ते एक ही सुरक्षित फ़ाइल या फ़ोल्डर तक जाते हैं ({} और {} एक ही हैं), इसलिए बैकअप उनमें अंतर नहीं कर सकता। कुछ भी लिखा नहीं गया।
+
+“{}” can’t be saved here with its styles.
+“{}” को उसकी शैलियों के साथ यहाँ सहेजा नहीं जा सकता।
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+यह डिस्क दस्तावेज़ के फ़ॉन्ट, रंग और चित्र नहीं रख सकती, इसलिए कुछ भी सहेजा नहीं गया। इन्हें बनाए रखने के लिए OpenDocument जैसे फ़ॉर्मैट के लिए फ़ाइल ▸ निर्यात करें चुनें, या दस्तावेज़ को किसी दूसरी डिस्क पर सहेजें।
+
+The styles of “{}” couldn’t be read.
+“{}” की शैलियाँ पढ़ी नहीं जा सकीं।
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+वे अधूरी या क्षतिग्रस्त हैं, इसलिए दस्तावेज़ सादे टेक्स्ट के रूप में दिखाया जा रहा है और यहाँ बदला नहीं जा सकता। इस पर काम करने के लिए फ़ाइल ▸ इस नाम से सहेजें… चुनकर एक प्रति सहेजें।
+
+Styles unreadable
+शैलियाँ पठनीय नहीं

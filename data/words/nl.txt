@@ -35415,3 +35415,18 @@ De instellingen- en statusmap van Olo overlappen elkaar ({} ligt in {}), zodat B
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Twee paden leiden naar hetzelfde beveiligde bestand of dezelfde beveiligde map ({} is hetzelfde als {}), zodat Back-up ze niet uit elkaar kan houden. Er is niets geschreven.
+
+“{}” can’t be saved here with its styles.
+‘{}’ kan hier niet met zijn stijlen worden opgeslagen.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Deze schijf kan de lettertypen, kleuren en afbeeldingen van het document niet bewaren, dus er is niets opgeslagen. Kies Bestand ▸ Exporteren voor een indeling zoals OpenDocument om ze te behouden, of sla het document op een andere schijf op.
+
+The styles of “{}” couldn’t be read.
+De stijlen van ‘{}’ konden niet worden gelezen.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Ze zijn onvolledig of beschadigd, dus het document wordt als platte tekst getoond en kan hier niet worden gewijzigd. Kies Bestand ▸ Opslaan als… en sla een kopie op om eraan te werken.
+
+Styles unreadable
+Stijlen onleesbaar

@@ -36018,3 +36018,18 @@ Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t 
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Два пути ведут к одному и тому же защищённому файлу или папке ({} совпадает с {}), поэтому Резервное копирование не может их отличить. Ничего не было записано.
+
+“{}” can’t be saved here with its styles.
+Не удалось сохранить «{}» здесь вместе со стилями.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Этот диск не может хранить шрифты, цвета и изображения документа, поэтому ничего не было сохранено. Чтобы сохранить их, выберите Файл ▸ Экспортировать в формат вроде OpenDocument или сохраните документ на другой диск.
+
+The styles of “{}” couldn’t be read.
+Не удалось прочитать стили «{}».
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Они неполные или повреждены, поэтому документ открыт как обычный текст и его нельзя здесь изменить. Чтобы работать с ним, выберите Файл ▸ Сохранить как… и сохраните копию.
+
+Styles unreadable
+Стили нечитаемы
