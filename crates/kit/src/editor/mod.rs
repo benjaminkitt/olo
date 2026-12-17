@@ -101,6 +101,12 @@ pub trait Document {
     fn paste(&mut self, item: &ClipboardItem, _selection: Range<usize>) -> Option<String> {
         item.text()
     }
+    /// Whether a Paste here takes a picture (its [`Self::paste`] is
+    /// given the picture on the clipboard first, then its text; a copied
+    /// picture file read as the picture). No by default: text alone.
+    fn takes_pictures(&self) -> bool {
+        false
+    }
     /// A key the document takes before the editor (a list's Tab), with
     /// the selection; whether it did.
     fn key(&mut self, _key: EditKey, _selection: Range<usize>) -> bool {
@@ -2401,14 +2407,21 @@ pub fn edit<V: EditorHost>(host: &mut V, key: usize, edit: Edit, cx: &mut Cx<V>)
 fn run<V: EditorHost>(host: &mut V, key: usize, k: Cmd, cx: &mut Cx<V>) {
     if k == Cmd::Paste {
         let doer = cx.doer();
-        olo_interface::clipboard::paste_item(move |item| {
+        let mut pictures = false;
+        host.editor(key, cx, &mut |_, doc, _| pictures = doc.takes_pictures());
+        let then = move |item: Option<ClipboardItem>| {
             let Some(item) = item else { return };
             doer.run(move |host, cx| {
                 let mut item = Some(item);
                 host.editor(key, cx, &mut |ed, _, _| ed.pasted = item.take());
                 run_now(host, key, Cmd::Paste, cx);
             });
-        });
+        };
+        if pictures {
+            olo_interface::clipboard::paste_with_picture(then);
+        } else {
+            olo_interface::clipboard::paste_item(then);
+        }
         return;
     }
     run_now(host, key, k, cx);

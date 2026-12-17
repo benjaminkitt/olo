@@ -567,6 +567,10 @@ impl editor::Document for Styled<'_> {
         }
     }
 
+    fn takes_pictures(&self) -> bool {
+        self.editable && self.mode.is_styled()
+    }
+
     fn paste(&mut self, item: &ClipboardItem, _: Range<usize>) -> Option<String> {
         // Source code and Markdown take text alone.
         if !self.mode.is_styled() {
