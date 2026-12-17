@@ -30929,6 +30929,15 @@ DNS {} · Conexão {} · Espera {} · Recebimento {} ms
 DOM
 DOM
 
+Dark Pages
+Páginas escuras
+
+Darken light pages when the desktop is dark
+Escurecer páginas claras quando a área de trabalho estiver escura
+
+Darken This Site
+Escurecer este site
+
 Default camera
 Câmera padrão
 
@@ -31027,6 +31036,9 @@ Oculta há {} s
 
 High resolution · 256 MiB
 Alta resolução · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Se um site ficar estranho ao escurecer, desmarque “Escurecer este site” no menu Exibir do Browser. O site aparecerá nesta lista.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Se uma página usar mais memória, o Browser a interrompe. Você pode recarregá-la. Mesmo o limite mais alto deixa espaço para outros apps.
@@ -31127,6 +31139,9 @@ Sem renderizador
 No saved account has a one-time code for this site.
 Nenhuma conta salva tem um código de uso único para este site.
 
+No sites yet.
+Ainda não há sites.
+
 Node
 Nó
 
@@ -31213,6 +31228,9 @@ Página indisponível
 
 Pages
 Páginas
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+As páginas que têm uma versão escura usam essa versão. O Browser escurece as demais e mantém as fotos e os vídeos como estão.
 
 Parent
 Pai
@@ -31453,6 +31471,9 @@ Entrar com chave de acesso ({})
 
 Site Permissions
 Permissões de sites
+
+Sites left as they are
+Sites sem alterações
 
 Sleep Tab
 Suspender aba

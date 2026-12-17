@@ -201,6 +201,7 @@ impl Browser {
     }
 
     pub fn more_menu(&self) -> Menu {
+        let (darken, can_darken) = self.darkening_item();
         Menu::new("More")
             .item("Site Permissions", "site")
             .enabled(!self.tab().origin().is_empty())
@@ -227,6 +228,10 @@ impl Browser {
             .key("0")
             .enabled(self.tab().requested)
             .submenu(self.reading_menu())
+            .item("Darken This Site", "darken-site")
+            .shift_key("d")
+            .checked(darken)
+            .enabled(can_darken)
             .item("Web Inspector", "inspector")
             .enabled(self.can_inspect())
             .item("Task Manager", "tasks")
@@ -238,6 +243,7 @@ impl Browser {
         let tab = self.tab();
         let s = &tab.state;
         let live = tab.requested;
+        let (darken, can_darken) = self.darkening_item();
         let clipboard = live && self.page_clipboard();
         let edit = self.address.is_focused(cx) || self.search.is_focused(cx) || self.response.is_focused(cx);
         let normal = !self.profile.private;
@@ -306,6 +312,10 @@ impl Browser {
             .key("0")
             .enabled(live)
             .submenu(self.reading_menu())
+            .item("Darken This Site", "darken-site")
+            .shift_key("d")
+            .checked(darken)
+            .enabled(can_darken)
             .separator()
             .item("Site Permissions", "site")
             .enabled(!tab.origin().is_empty())

@@ -30927,6 +30927,15 @@ DNS {} · कनेक्शन {} · प्रतीक्षा {} · प्�
 DOM
 DOM
 
+Dark Pages
+गहरे रंग वाले पेज
+
+Darken light pages when the desktop is dark
+डेस्कटॉप का रंग गहरा हो तो हल्के पेजों का रंग भी गहरा करें
+
+Darken This Site
+इस साइट का रंग गहरा करें
+
 Default camera
 डिफ़ॉल्ट कैमरा
 
@@ -31025,6 +31034,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 उच्च रिज़ॉल्यूशन · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+अगर रंग गहरा करने पर कोई साइट ठीक नहीं दिखती, तो Browser के दृश्य मेन्यू में “इस साइट का रंग गहरा करें” बंद करें। वह साइट इस सूची में दिखाई देगी।
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 कोई पेज इससे ज़्यादा मेमोरी ले तो Browser उसे रोक देता है। आप उसे फिर से लोड कर सकते हैं। सबसे ऊँची सीमा पर भी दूसरे ऐप के लिए जगह बचती है।
@@ -31125,6 +31137,9 @@ No renderer
 No saved account has a one-time code for this site.
 किसी भी सहेजे गए खाते में इस साइट के लिए एक बार का कोड नहीं है।
 
+No sites yet.
+अभी कोई साइट नहीं है।
+
 Node
 नोड
 
@@ -31211,6 +31226,9 @@ Page unavailable
 
 Pages
 पेज
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+जिन पेजों का अपना गहरा रूप है, वे उसी रूप में दिखते हैं। Browser बाकी पेजों का रंग गहरा करता है। फ़ोटो और वीडियो नहीं बदलते।
 
 Parent
 मूल
@@ -31451,6 +31469,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 साइट की अनुमतियाँ
+
+Sites left as they are
+बिना बदलाव के दिखने वाली साइटें
 
 Sleep Tab
 टैब सुलाएँ

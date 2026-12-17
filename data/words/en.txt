@@ -10212,6 +10212,9 @@ Create Passkey
 Create a passkey for “{}”?
 DNS {} · Connect {} · Wait {} · Receive {} ms
 DOM
+Dark Pages
+Darken light pages when the desktop is dark
+Darken This Site
 Default camera
 Default microphone
 Discarded
@@ -10245,6 +10248,7 @@ Handles
 Hidden for {} min
 Hidden for {} s
 High resolution · 256 MiB
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Image decoder
 Inactive Tabs
@@ -10278,6 +10282,7 @@ No matching passkey was found.
 No recent pages.
 No renderer
 No saved account has a one-time code for this site.
+No sites yet.
 Node
 Not Now
 Notify me when a download finishes
@@ -10307,6 +10312,7 @@ Page did not respond
 Page is busy
 Page unavailable
 Pages
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
 Parent
 Passwords couldn’t complete this request.
 Passwords couldn’t save this login.
@@ -10387,6 +10393,7 @@ Show or Hide Controls
 Sign In with Passkey
 Sign In with Passkey ({})
 Site Permissions
+Sites left as they are
 Sleep Tab
 Start Page
 Stop Capture

@@ -404,6 +404,8 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "workspaces", tab: "", group: "", name: "Workspaces", role: "Slider" },
     Setting { panel: "browser", tab: "General", group: "Address Bar", name: "Search provider", role: "ComboBox" },
     Setting { panel: "browser", tab: "General", group: "Address Bar", name: "Suggest tabs, bookmarks and history as I type", role: "CheckBox" },
+    Setting { panel: "browser", tab: "Appearance", group: "Dark Pages", name: "Darken light pages when the desktop is dark", role: "CheckBox" },
+    Setting { panel: "browser", tab: "Appearance", group: "Dark Pages", name: "Remove", role: "Button" },
     Setting { panel: "browser", tab: "Tabs and Memory", group: "Memory", name: "Limit per page", role: "ComboBox" },
     Setting { panel: "browser", tab: "Tabs and Memory", group: "Inactive Tabs", name: "Put tabs to sleep after", role: "ComboBox" },
     Setting { panel: "browser", tab: "Tabs and Memory", group: "Inactive Tabs", name: "Free memory after 20 minutes in the background", role: "CheckBox" },

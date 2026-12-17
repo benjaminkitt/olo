@@ -30643,6 +30643,15 @@ DNS {} · 연결 {} · 대기 {} · 수신 {}ms
 DOM
 DOM
 
+Dark Pages
+어두운 페이지
+
+Darken light pages when the desktop is dark
+데스크톱이 어두울 때 밝은 페이지도 어둡게 표시
+
+Darken This Site
+이 사이트를 어둡게 표시
+
 Default camera
 기본 카메라
 
@@ -30741,6 +30750,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 고해상도 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+어둡게 표시한 사이트가 이상해 보이면 Browser의 보기 메뉴에서 ‘이 사이트를 어둡게 표시’를 끄세요. 해당 사이트가 이 목록에 표시됩니다.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 페이지가 이보다 많은 메모리를 쓰면 Browser가 페이지를 중지합니다. 페이지를 다시 불러올 수 있습니다. 최댓값을 선택해도 다른 앱이 쓸 메모리가 남습니다.
@@ -30841,6 +30853,9 @@ No renderer
 No saved account has a one-time code for this site.
 이 사이트에 저장한 계정 중 일회용 코드가 있는 계정이 없습니다.
 
+No sites yet.
+아직 사이트가 없습니다.
+
 Node
 노드
 
@@ -30927,6 +30942,9 @@ Page unavailable
 
 Pages
 페이지
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+자체 어두운 버전이 있는 페이지는 해당 버전으로 표시됩니다. Browser는 나머지 페이지를 어둡게 표시하고 사진과 동영상은 그대로 둡니다.
 
 Parent
 상위 항목
@@ -31167,6 +31185,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 사이트 권한
+
+Sites left as they are
+원래대로 표시하는 사이트
 
 Sleep Tab
 탭 절전 모드

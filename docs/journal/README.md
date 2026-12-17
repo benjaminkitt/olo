@@ -6,6 +6,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Dark pages in Browser Preferences
+
+*12:54* — Appearance lists the sites Browser leaves alone. Remove the selected site to darken its light pages again. Turning off automatic darkening keeps the list and lets sites with a dark version continue to follow the desktop.
+
+![Dark pages in Browser Preferences](2026-12-17/125458-dark-pages-in-browser-preferences.png)
+
+### Browser darkens the article
+
+*12:54* — Browser now darkens light pages on a dark desktop. Uncheck Darken This Site in View to restore the original colours in every tab on this host.
+
+![Browser darkens the article](2026-12-17/125457-browser-darkens-the-article.png)
+
+### Browser before automatic darkening
+
+*12:54* — The desktop is dark, but this article has no dark version. Browser used to show it on cream paper.
+
+![Browser before automatic darkening](2026-12-17/125457-browser-before-automatic-darkening.png)
+
 ### Kache shows the full time saved
 
 *12:53* — A shorter German label leaves room for the value. In a narrow card, Kache puts each value below its label.

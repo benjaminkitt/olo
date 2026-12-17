@@ -113,7 +113,7 @@ PANES = {
     "rex": ["General", "Appearance", "Agents", "Hosts", "Ports", "Remote Access", "Diagnostics"],
     "terminal": ["General", "Appearance", "Coding Agents", "GitHub"],
     "tracker": ["Windows", "Default Apps"],
-    "browser": ["General", "Tabs and Memory", "Privacy", "Site Permissions", "Downloads"],
+    "browser": ["General", "Appearance", "Tabs and Memory", "Privacy", "Site Permissions", "Downloads"],
     "chrome": ["General", "Default Apps"],
     "mail": ["Accounts", "Assistant"],
     "calendar": ["Accounts", "Assistant"],

@@ -30928,6 +30928,15 @@ DNS {} · Connexion {} · Attente {} · Réception {} ms
 DOM
 DOM
 
+Dark Pages
+Pages sombres
+
+Darken light pages when the desktop is dark
+Assombrir les pages claires quand le bureau est sombre
+
+Darken This Site
+Assombrir ce site
+
 Default camera
 Caméra par défaut
 
@@ -31026,6 +31035,9 @@ Masqué depuis {} s
 
 High resolution · 256 MiB
 Haute résolution · 256 Mio
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Si un site assombri s’affiche mal, décochez « Assombrir ce site » dans le menu Présentation de Browser. Le site apparaîtra dans cette liste.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Si une page utilise plus de mémoire, Browser l’arrête. Vous pouvez la recharger. Même la limite la plus élevée laisse de la place aux autres apps.
@@ -31126,6 +31138,9 @@ Aucun moteur de rendu
 No saved account has a one-time code for this site.
 Aucun compte enregistré n’a de code à usage unique pour ce site.
 
+No sites yet.
+Aucun site pour le moment.
+
 Node
 Nœud
 
@@ -31212,6 +31227,9 @@ Page indisponible
 
 Pages
 Pages
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+Les pages qui ont une version sombre l’utilisent. Browser assombrit les autres sans modifier les photos ni les vidéos.
 
 Parent
 Parent
@@ -31452,6 +31470,9 @@ Utiliser une clé d’accès ({})
 
 Site Permissions
 Autorisations des sites
+
+Sites left as they are
+Sites laissés tels quels
 
 Sleep Tab
 Mettre l’onglet en veille

@@ -31489,6 +31489,15 @@ DNS {} · Подключение {} · Ожидание {} · Приём {} мс
 DOM
 DOM
 
+Dark Pages
+Тёмные страницы
+
+Darken light pages when the desktop is dark
+Затемнять светлые страницы, когда рабочий стол тёмный
+
+Darken This Site
+Затемнять этот сайт
+
 Default camera
 Камера по умолчанию
 
@@ -31587,6 +31596,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 Высокое разрешение · 256 МиБ
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Если после затемнения сайт выглядит неправильно, снимите флажок «Затемнять этот сайт» в меню «Вид» в Browser. Сайт появится в этом списке.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Если странице нужно больше памяти, Browser остановит её. Страницу можно загрузить заново. Даже при наибольшем лимите останется место для других приложений.
@@ -31687,6 +31699,9 @@ No renderer
 No saved account has a one-time code for this site.
 Ни у одной сохранённой учётной записи нет одноразового кода для этого сайта.
 
+No sites yet.
+Сайтов пока нет.
+
 Node
 Узел
 
@@ -31773,6 +31788,9 @@ Page unavailable
 
 Pages
 Страницы
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+Страницы со своей тёмной версией используют её. Browser затемняет остальные страницы, сохраняя вид фотографий и видео.
 
 Parent
 Родительский узел
@@ -32013,6 +32031,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 Разрешения сайта
+
+Sites left as they are
+Сайты без изменений
 
 Sleep Tab
 Усыпить вкладку

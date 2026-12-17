@@ -30924,6 +30924,15 @@ DNS {} · Verbinden {} · Wachten {} · Ontvangen {} ms
 DOM
 DOM
 
+Dark Pages
+Donkere pagina’s
+
+Darken light pages when the desktop is dark
+Lichte pagina’s donker maken als het bureaublad donker is
+
+Darken This Site
+Deze site donker maken
+
 Default camera
 Standaardcamera
 
@@ -31022,6 +31031,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 Hoge resolutie · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Als een site er na het donker maken niet goed uitziet, schakelt u ‘Deze site donker maken’ uit in het menu Weergave van Browser. De site verschijnt in deze lijst.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Als een pagina meer geheugen gebruikt, stopt Browser de pagina. U kunt de pagina opnieuw laden. Ook bij de hoogste limiet blijft er ruimte voor andere apps.
@@ -31122,6 +31134,9 @@ Geen renderproces
 No saved account has a one-time code for this site.
 Geen bewaard account heeft een eenmalige code voor deze site.
 
+No sites yet.
+Nog geen sites.
+
 Node
 Knooppunt
 
@@ -31208,6 +31223,9 @@ Pagina niet beschikbaar
 
 Pages
 Pagina’s
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+Pagina’s met een eigen donkere versie gebruiken die. Browser maakt de andere pagina’s donker en laat foto’s en video’s ongemoeid.
 
 Parent
 Bovenliggend
@@ -31448,6 +31466,9 @@ Inloggen met passkey ({})
 
 Site Permissions
 Sitemachtigingen
+
+Sites left as they are
+Ongewijzigde sites
 
 Sleep Tab
 Tabblad laten slapen

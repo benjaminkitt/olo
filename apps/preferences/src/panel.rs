@@ -168,7 +168,7 @@ impl Page {
             // window is one width.)
             Page::Tracker => (Panel::DefaultApps.size().0, 222),
             Page::Browser(crate::browser::Page::Permissions) => (490, 338),
-            Page::Browser(crate::browser::Page::Tabs) => (490, 414),
+            Page::Browser(crate::browser::Page::Appearance | crate::browser::Page::Tabs) => (490, 414),
             Page::Browser(_) => (490, 290),
             Page::Chrome => (Panel::DefaultApps.size().0, 222),
             Page::Updates => (360, 80),
@@ -370,6 +370,7 @@ impl Panel {
         use crate::browser::Page as BrowserPage;
         const BROWSER: &[Section] = &[
             section("General", "browser", Page::Browser(BrowserPage::General)),
+            section("Appearance", "appearance", Page::Browser(BrowserPage::Appearance)),
             section("Tabs and Memory", "memory", Page::Browser(BrowserPage::Tabs)),
             section("Privacy", "security", Page::Browser(BrowserPage::Privacy)),
             section("Site Permissions", "internet", Page::Browser(BrowserPage::Permissions)),

@@ -567,6 +567,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("browser.zoom-out", BROWSER, "zoom-out", "Zoom Out", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
     k("browser.reset-zoom", BROWSER, "reset-zoom", "Actual Size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),
     k("browser.bookmark", BROWSER, "bookmark", "Bookmark This Tab", &["Cmd+D"], &["Ctrl+D"], &["Alt+D"]),
+    k("browser.darken-site", BROWSER, "darken-site", "Darken This Site", &["Shift+Cmd+D"], &["Ctrl+Shift+D"], &["Alt+Shift+D"]),
     k("browser.find-again", BROWSER, "find-again", "Find Again", &["Cmd+G"], &["Ctrl+G", "F3"], &["Alt+G"]),
     k("browser.find-previous", BROWSER, "find-previous", "Find Previous", &["Shift+Cmd+G"], &["Ctrl+Shift+G", "Shift+F3"], &["Alt+Shift+G"]),
     // Chrome's own, each platform's as Chrome has them there (BeOS's as a

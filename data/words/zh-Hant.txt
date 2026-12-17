@@ -30643,6 +30643,15 @@ DNS {} · 連線 {} · 等候 {} · 接收 {} 毫秒
 DOM
 DOM
 
+Dark Pages
+深色頁面
+
+Darken light pages when the desktop is dark
+桌面為深色時，將淺色頁面調暗
+
+Darken This Site
+調暗此網站
+
 Default camera
 預設相機
 
@@ -30741,6 +30750,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 高解析度 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+如果網站調暗後顯示異常，請在 Browser 的「檢視」選單中取消勾選「調暗此網站」。該網站就會出現在此列表中。
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 如果網頁使用的記憶體超過上限，Browser 會停止該網頁。你可以重新載入網頁。即使選擇最高上限，也會為其他 App 保留記憶體。
@@ -30841,6 +30853,9 @@ No renderer
 No saved account has a one-time code for this site.
 儲存的帳號中，沒有為此網站設定一次性驗證碼的帳號。
 
+No sites yet.
+還沒有網站。
+
 Node
 節點
 
@@ -30927,6 +30942,9 @@ Page unavailable
 
 Pages
 頁面
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+有深色版本的頁面會使用自己的深色版本。Browser 會調暗其他頁面，照片和影片維持原樣。
 
 Parent
 上層節點
@@ -31167,6 +31185,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 網站權限
+
+Sites left as they are
+維持原樣的網站
 
 Sleep Tab
 讓分頁休眠

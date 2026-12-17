@@ -23,6 +23,19 @@ pub struct Suggestion {
 }
 
 impl Browser {
+    fn darkening_host(&self) -> Option<String> {
+        if !self.tab().requested || !self.showing_page() || !crate::preferences::options().auto_dark.unwrap_or(true) {
+            return None;
+        }
+        url::Url::parse(&self.tab().origin()).ok()?.host_str().map(String::from)
+    }
+
+    pub fn darkening_item(&self) -> (bool, bool) {
+        let Some(host) = self.darkening_host() else { return (false, false) };
+        let Some(hosts) = self.profile.light_sites.hosts() else { return (false, false) };
+        (hosts.binary_search(&host).is_err(), crate::preferences::dark_desktop())
+    }
+
     pub fn suggestions(&self, cx: &Cx<Self>) -> Vec<Suggestion> {
         let input = self.address.read(cx).text().trim();
         let query = input.to_lowercase();
@@ -109,7 +122,7 @@ impl Browser {
         // different tab, possibly before its title reaches the screen.
         if e.is_held
             && (k.modifiers.control || k.modifiers.platform || k.modifiers.alt)
-            && matches!(menu::shortcut_command(cx, k).as_deref(), Some("close" | "close-window" | "quit" | "window" | "private" | "new-tab" | "reopen"))
+            && matches!(menu::shortcut_command(cx, k).as_deref(), Some("close" | "close-window" | "quit" | "window" | "private" | "new-tab" | "reopen" | "darken-site"))
         {
             cx.stop_propagation();
             return;
@@ -610,6 +623,9 @@ impl Browser {
             menu = menu.item("Select All", "select-all");
         } else {
             menu = menu.item("Back", "back").enabled(tab.state.back).item("Forward", "forward").enabled(tab.state.forward).item("Reload", "reload");
+            if let (checked, true) = self.darkening_item() {
+                menu = menu.separator().item("Darken This Site", "darken-site").checked(checked);
+            }
         }
         let at = cx.mouse_position();
         let expected = (tab.id, tab.generation);
@@ -841,6 +857,10 @@ impl Browser {
             "passwords" => self.open_logins(cx),
             "downloads" => self.show_panel(Some(Panel::Downloads), cx),
             "stop-capture" => self.stop_capture(Some(self.tab().id.tab), cx),
+            "darken-site" if crate::preferences::dark_desktop() => {
+                let Some(host) = self.darkening_host() else { return false };
+                self.profile.light_sites.toggle(host);
+            }
             "clear-site-data" if !self.profile.agent && self.tab().requested && !self.tab().origin().is_empty() => {
                 self.show_panel(None, cx);
                 self.ask(Question::ClearSite(self.tab().origin()), cx);

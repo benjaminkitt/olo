@@ -30643,6 +30643,15 @@ DNS {} · 连接 {} · 等待 {} · 接收 {} 毫秒
 DOM
 DOM
 
+Dark Pages
+深色页面
+
+Darken light pages when the desktop is dark
+桌面为深色时，将浅色页面调暗
+
+Darken This Site
+调暗此网站
+
 Default camera
 默认摄像头
 
@@ -30741,6 +30750,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 高分辨率 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+如果网站调暗后显示不正常，请在 Browser 的“视图”菜单中取消勾选“调暗此网站”。该网站就会出现在此列表中。
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 如果网页使用的内存超出上限，Browser 会停止该网页。你可以重新加载网页。即使选择最高上限，也会为其他应用留出内存。
@@ -30841,6 +30853,9 @@ No renderer
 No saved account has a one-time code for this site.
 已存账号中没有为此网站设置一次性验证码的账号。
 
+No sites yet.
+还没有网站。
+
 Node
 节点
 
@@ -30927,6 +30942,9 @@ Page unavailable
 
 Pages
 页面
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+有深色版本的页面会使用自己的深色版本。Browser 会调暗其他页面，照片和视频保持原样。
 
 Parent
 父节点
@@ -31167,6 +31185,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 网站权限
+
+Sites left as they are
+保持原样的网站
 
 Sleep Tab
 让标签页休眠

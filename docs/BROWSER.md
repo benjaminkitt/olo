@@ -22,6 +22,55 @@ read a long path or query. Browser sends only the address to Chrome.
 It leaves cookies and form entries in Browser. Private windows and
 Agent Screens do not offer that handoff.
 
+## Dark pages
+
+On a dark desktop, Browser asks sites for their dark version. By
+default it also darkens light pages. To stop that, open Preferences >
+Browser > Appearance and clear **Darken light pages when the desktop
+is dark**. Sites with their own dark version still follow the desktop.
+If a dark page declares no colour scheme, Browser still darkens its
+light panels and dims bright accent borders. Pages that require
+`color-scheme: only light` stay light. Browser leaves PDFs and printed
+pages alone.
+
+To make an exception for the site in front, uncheck **Darken This
+Site** in View, More or the page's menu. The shortcut is Shift+Cmd+D
+with Mac keys, Ctrl+Shift+D with Windows keys and Alt+Shift+D with BeOS
+keys. The change applies to open pages without a reload. It covers
+the host in the address bar, including its frames, on every port.
+`shop.example` and `www.shop.example` have separate choices.
+An external SVG in a dark colour can keep its colour and lose contrast
+on a darkened page, so uncheck **Darken This Site** if a logo is hard
+to see. In Preferences, select a site and click **Remove** to darken
+it again.
+Defaults and Revert leave the list alone.
+
+Each profile has its own `LightSites.json` beside `Library.sqlite`.
+The ordinary profile uses `$XDG_DATA_HOME/olo/Browser` (normally
+`~/.local/share/olo/Browser`). An Agent Screen uses the `browser`
+directory in that screen's state. Preferences lists the ordinary
+profile's sites even when you open it inside an Agent Screen. To
+change the screen's own list, use its Browser's View menu or the
+`darken-site` command. Private windows start with the saved list.
+Their changes last until the last private window closes and never
+appear in Preferences.
+
+Browser and Preferences watch the file. Version 1 stores a sorted
+array of exact hosts in `hosts` and the number 1 in `version`. A missing
+or unreadable JSON document supplies an empty list. Both apps leave
+malformed JSON in place until you edit the list, then log the
+replacement. Each edit reads the current list under a directory lock
+and replaces the file by renaming a private copy (0600). Older versions
+of Browser ignore the file.
+
+An agent can read the check mark in View and invoke the window command
+`darken-site`. The desktop setting is `browser.auto_dark` in
+`GetSettings`. To open the control, run
+
+```sh
+olo-preferences browser --tab "Appearance" --group "Dark Pages" --show "Darken light pages when the desktop is dark"
+```
+
 ## Build a test copy
 
 An Olo build needs no Ladybird checkout. These two packages build the
@@ -106,6 +155,7 @@ profile. Run the Python programs with the system interpreter.
 
 ```sh
 /usr/bin/python3 -I tools/browser/about-check "$TMPDIR/about"
+/usr/bin/python3 -I tools/browser/dark-check
 /usr/bin/python3 -I tools/browser/journey-check "$TMPDIR/journeys" \
     --video "$TMPDIR/browser-fixtures"
 /usr/bin/python3 -I tools/browser/layout-check "$TMPDIR/layouts" \

@@ -30643,6 +30643,15 @@ DNS {} · 接続 {} · 待機 {} · 受信 {} ミリ秒
 DOM
 DOM
 
+Dark Pages
+ダーク表示のページ
+
+Darken light pages when the desktop is dark
+デスクトップがダークのときに明るいページを暗くする
+
+Darken This Site
+このサイトを暗くする
+
 Default camera
 既定のカメラ
 
@@ -30741,6 +30750,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 高解像度 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+暗くしたサイトが見づらいときは、Browser の「表示」メニューで「このサイトを暗くする」をオフにしてください。そのサイトがこのリストに表示されます。
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 上限を超えたページは Browser が停止します。ページは再読み込みできます。上限を最大にしても、ほかのアプリ用のメモリが残ります。
@@ -30841,6 +30853,9 @@ No renderer
 No saved account has a one-time code for this site.
 このサイトのワンタイムコードを設定したアカウントは保存されていません。
 
+No sites yet.
+サイトはまだありません。
+
 Node
 ノード
 
@@ -30927,6 +30942,9 @@ Page unavailable
 
 Pages
 ページ
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+独自のダーク表示があるページではその表示を使います。ほかのページは Browser が暗くします。写真や動画はそのままです。
 
 Parent
 親
@@ -31167,6 +31185,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 サイトの権限
+
+Sites left as they are
+元の表示を使うサイト
 
 Sleep Tab
 タブをスリープ

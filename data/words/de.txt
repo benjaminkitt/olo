@@ -30924,6 +30924,15 @@ DNS {} · Verbindung {} · Wartezeit {} · Empfang {} ms
 DOM
 DOM
 
+Dark Pages
+Dunkle Seiten
+
+Darken light pages when the desktop is dark
+Helle Seiten dunkel darstellen, wenn der Schreibtisch dunkel ist
+
+Darken This Site
+Diese Website dunkel darstellen
+
 Default camera
 Standardkamera
 
@@ -31022,6 +31031,9 @@ Seit {} Sek. ausgeblendet
 
 High resolution · 256 MiB
 Hohe Auflösung · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Sieht eine dunkel dargestellte Website falsch aus, schalten Sie in Browser im Menü „Darstellung“ die Option „Diese Website dunkel darstellen“ aus. Die Website erscheint dann in dieser Liste.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Braucht eine Seite mehr Speicher, hält Browser sie an. Sie können die Seite neu laden. Auch beim höchsten Wert bleibt Platz für andere Apps.
@@ -31122,6 +31134,9 @@ Kein Renderer
 No saved account has a one-time code for this site.
 Keines der gespeicherten Konten hat einen Einmalcode für diese Website.
 
+No sites yet.
+Noch keine Websites.
+
 Node
 Knoten
 
@@ -31208,6 +31223,9 @@ Seite nicht verfügbar
 
 Pages
 Seiten
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+Seiten mit eigener dunkler Version verwenden diese. Alle anderen stellt Browser dunkel dar. Fotos und Videos bleiben unverändert.
 
 Parent
 Übergeordnet
@@ -31448,6 +31466,9 @@ Mit Passkey anmelden ({})
 
 Site Permissions
 Website-Berechtigungen
+
+Sites left as they are
+Unverändert angezeigte Websites
 
 Sleep Tab
 Tab ruhen lassen
