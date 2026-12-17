@@ -3665,8 +3665,16 @@ impl ScreenPane {
                 self.state.giving = false;
                 match r {
                     Ok(stayed) if stayed.is_empty() => {}
-                    Ok(stayed) => self.alert(&format!("Some windows stayed on the screen:\n{}", stayed.join("\n")), cx),
-                    Err(e) => self.alert(&format!("The windows couldn't be moved: {e}"), cx),
+                    Ok(stayed) => self.alert(&format!("{}\n\n{}", tr!("Some windows stayed on the agent screen."), stayed.join("\n\n")), cx),
+                    Err(e) => {
+                        let mut message = tr!("The windows couldn’t be moved.").to_owned();
+                        let detail = e.trim();
+                        if !detail.is_empty() {
+                            message.push_str("\n\n");
+                            message.push_str(detail);
+                        }
+                        self.alert(&message, cx);
+                    }
                 }
             }
             PaneMsg::Started(orig_id, r) => match *r {

@@ -21,6 +21,7 @@
 //! word (the proxy and the kit each notice).
 
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
@@ -29,6 +30,7 @@ use std::{
 };
 
 use olo_kit::moving::{self, MoveTo};
+use olo_kit::{tr, words};
 use olo_protocol::{Client, Reply, Request, WindowInfo};
 
 use crate::screens::Screen;
@@ -155,22 +157,20 @@ fn proxy_of(pid: u32) -> Option<PathBuf> {
     proxies().into_iter().find(|p| tell(p, "list").is_ok_and(|lines| lines.iter().any(|l| l.split(' ').next() == Some(&pid.to_string()))))
 }
 
-/// What a proxy that can't move one window says of being asked to: it
-/// is from before that (it serves the programs it had when Olo was last
-/// upgraded until they close).
-pub const OLD_PROXY: &str = "it was started before Olo could move one window of a program by itself: quit it and open it again, then move the window";
-
 /// Program `pid`'s windows on `from` to `to`, by the proxy that has its
 /// connection: the ones whose surfaces are `surfaces` (as `from`'s
 /// app_server knows them, `WindowInfo::surface`), each alone, or (None)
 /// all of it that is on `from`.
-fn proxy_move(pid: u32, from: &Place, to: &Place, surfaces: Option<&[u32]>) -> Result<(), String> {
-    let proxy = proxy_of(pid).ok_or("it connected to app_server itself rather than through olo-wlproxy, so it can't move (start it again from Olo)")?;
-    let ask = |line: String| -> Result<(), String> {
+fn proxy_move(pid: u32, from: &Place, to: &Place, surfaces: Option<&[u32]>, missing: Refusal) -> Result<(), Refusal> {
+    let proxy = proxy_of(pid).ok_or(missing)?;
+    let ask = |line: String| -> Result<(), Refusal> {
         match tell(&proxy, &line)?.first().map(String::as_str) {
             Some("ok") => Ok(()),
-            Some(e) => Err(e.strip_prefix("error: ").unwrap_or(e).to_owned()),
-            None => Err("olo-wlproxy didn't answer".into()),
+            Some(e) => {
+                let reason = e.strip_prefix("error: ").unwrap_or(e);
+                Err(if reason.trim().is_empty() { Refusal::ProxySilent } else { Refusal::Reported(reason.to_owned()) })
+            }
+            None => Err(Refusal::ProxySilent),
         }
     };
     let (from, to) = (from.proxied().display().to_string(), to.proxied().display().to_string());
@@ -180,7 +180,7 @@ fn proxy_move(pid: u32, from: &Place, to: &Place, surfaces: Option<&[u32]>) -> R
     match (surfaces, one_by_one) {
         (None, true) => ask(format!("move {pid} {to} * {from}")),
         (None, false) => ask(format!("move {pid} {to}")),
-        (Some(_), false) => Err(OLD_PROXY.into()),
+        (Some(_), false) => Err(Refusal::OldProxy),
         (Some(surfaces), true) => surfaces.iter().try_for_each(|s| ask(format!("move {pid} {to} {s} {from}"))),
     }
 }
@@ -213,6 +213,66 @@ pub struct Stayed {
     pub window: u64,
     pub app_id: String,
     pub why: String,
+    /// Stable for agents. Apps, the proxy and the OS supply their own text without a code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
+}
+
+#[derive(Clone)]
+enum Refusal {
+    NotThroughOlo,
+    NoAnswer,
+    ProxySilent,
+    UnknownProgram,
+    NoReason,
+    OneWindow,
+    OldProxy,
+    NotArrived,
+    Reported(String),
+}
+
+impl From<String> for Refusal {
+    fn from(error: String) -> Self {
+        Self::Reported(error)
+    }
+}
+
+impl Refusal {
+    fn report(self, window: u64, app_id: &str, to: &Place, entries: &OnceCell<Vec<olo_xdg::desktop_entry::DesktopEntry>>) -> Stayed {
+        let app = || {
+            if let Some((name, _)) = olo_xdg::apps::our_app(app_id) {
+                return words::of_text(name);
+            }
+            if !app_id.is_empty()
+                && let Some(entry) = olo_xdg::desktop_entry::find_among(entries.get_or_init(olo_xdg::desktop_entry::all), app_id)
+                && !entry.name.is_empty()
+            {
+                return entry.name.clone().into();
+            }
+            tr!("This app").into()
+        };
+        let (code, why) = match self {
+            Self::NotThroughOlo => (Some("not_through_olo"), tr!("{} can’t move as it is running now. Quit it and open it again from Deskbar.", app())),
+            Self::NoAnswer | Self::ProxySilent => {
+                let code = if matches!(self, Self::NoAnswer) { "no_answer" } else { "proxy_silent" };
+                (Some(code), tr!("{} didn’t answer. Try again, or quit it and open it again.", app()))
+            }
+            Self::UnknownProgram => (Some("unknown_program"), tr!("Agent Screens couldn’t tell which app that window belongs to.").to_owned()),
+            Self::NoReason => (Some("no_reason"), tr!("{} refused the move and gave no reason.", app())),
+            Self::OneWindow => (Some("one_window"), tr!("{} can’t move one window on its own. Move all its windows together.", app())),
+            Self::OldProxy => (Some("old_proxy"), tr!("{} needs a restart. After that you can move the window on its own.", app())),
+            Self::NotArrived => {
+                let why = if to.screen.is_some() {
+                    tr!("{} was sent to the agent screen but hasn’t opened a window there yet.", app())
+                } else {
+                    tr!("{} was sent to the desktop but hasn’t opened a window there yet.", app())
+                };
+                (Some("not_arrived"), why)
+            }
+            Self::Reported(why) => (None, why),
+        };
+        Stayed { window, app_id: app_id.to_owned(), why, code }
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -234,12 +294,15 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
     let before: Vec<u64> = to.windows().unwrap_or_default().iter().map(|w| w.id).collect();
     let mut by_pid: BTreeMap<u32, Vec<&WindowInfo>> = BTreeMap::new();
     let mut out = Outcome::default();
+    // Look up desktop entries only for a refusal from a program outside Olo.
+    let entries = OnceCell::new();
+    let stayed = |w: &WindowInfo, reason: Refusal| reason.report(w.id, &w.app_id, to, &entries);
     for id in ids {
         let Some(w) = all.iter().find(|w| w.id == *id) else { return Err(format!("{} has no window {id}", from.describe())) };
         match w.pid {
             Some(pid) if w.kept => by_pid.entry(pid as u32).or_default().push(w),
-            Some(_) => out.stayed.push(Stayed { window: w.id, app_id: w.app_id.clone(), why: "its program can't be moved: it connected to app_server itself, not through Olo".into() }),
-            None => out.stayed.push(Stayed { window: w.id, app_id: w.app_id.clone(), why: "its program is unknown".into() }),
+            Some(_) => out.stayed.push(stayed(w, Refusal::NotThroughOlo)),
+            None => out.stayed.push(stayed(w, Refusal::UnknownProgram)),
         }
     }
     // What each program's windows were before, to know they've come.
@@ -252,7 +315,7 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
         // there, as Tracker is), else window by window.
         let asks: Vec<(Option<&WindowInfo>, MoveTo)> =
             whole.then(|| (None, MoveTo { surface: None, ..to.env.clone() })).into_iter().chain(going.iter().map(|g| (Some(*g), MoveTo { surface: g.surface, ..to.env.clone() }))).collect();
-        let mut by_proxy = false;
+        let mut by_proxy = None;
         for (k, (window, ask)) in asks.iter().enumerate() {
             let answer = moving::ask(pid, ask);
             if answer.ok {
@@ -265,29 +328,30 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
                 }
                 continue;
             }
-            // (No socket, or Chrome's tree server's: not on the kit.)
-            let kit = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock")).exists()
-                && answer.error.as_deref() != Some(moving::NOT_KIT)
-                && !answer.error.as_deref().is_some_and(|e| e.starts_with("it didn't answer"));
-            if !kit {
-                by_proxy = k == 0;
+            let socket = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock")).exists();
+            let silent = answer.error.as_deref().is_some_and(|e| e.starts_with("it didn't answer"));
+            if !socket || answer.error.as_deref() == Some(moving::NOT_KIT) || silent {
+                if k == 0 {
+                    by_proxy = Some(if socket && silent { Refusal::NoAnswer } else { Refusal::NotThroughOlo });
+                }
                 break;
             }
             // The whole app refused: one window at a time, next.
             if let Some(w) = window {
-                out.stayed.push(Stayed { window: w.id, app_id: w.app_id.clone(), why: answer.error.unwrap_or_else(|| "it couldn't move".into()) });
+                let why = answer.error.filter(|e| !e.trim().is_empty()).map_or(Refusal::NoReason, Refusal::Reported);
+                out.stayed.push(stayed(w, why));
             }
         }
-        if by_proxy {
+        if let Some(missing) = by_proxy {
             // All of it that is here, or each window alone.
             let surfaces: Option<Vec<u32>> = if whole { None } else { Some(going.iter().filter_map(|w| w.surface).collect()) };
             let moved = match &surfaces {
-                Some(s) if s.len() < going.len() => Err("app_server doesn't say which surface is its window's".to_owned()),
-                _ => proxy_move(pid, from, to, surfaces.as_deref()),
+                Some(s) if s.len() < going.len() => Err(Refusal::OneWindow),
+                _ => proxy_move(pid, from, to, surfaces.as_deref(), missing),
             };
             match moved {
                 Ok(()) => waiting.push((Went { pid, now: pid, app_id, windows: Vec::new(), how: "proxy", note: None }, going.len())),
-                Err(why) => out.stayed.extend(going.iter().map(|w| Stayed { window: w.id, app_id: w.app_id.clone(), why: why.clone() })),
+                Err(why) => out.stayed.extend(going.iter().map(|w| stayed(w, why.clone()))),
             }
         }
     }
@@ -307,7 +371,7 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
     }
     for (went, _) in waiting {
         if went.windows.is_empty() {
-            out.stayed.push(Stayed { window: 0, app_id: went.app_id.clone(), why: format!("it was sent to {} but hasn't shown a window there yet", to.describe()) });
+            out.stayed.push(Refusal::NotArrived.report(0, &went.app_id, to, &entries));
         }
         out.went.push(went);
     }
@@ -433,6 +497,40 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "id": id, "app_id": "a", "title": "t", "pid": pid, "workspace": 0, "minimized": false, "focused": false, "kept": kept })).unwrap()
         };
         assert_eq!(movable(&[w(1, Some(10), true), w(2, None, true), w(3, Some(11), false)]), vec![1]);
+    }
+
+    #[test]
+    fn a_move_report_identifies_direct_and_unknown_windows() {
+        use serde_json::json;
+
+        crate::test_wait::guarded(|| {
+            let folder = crate::test_dir::with_limit("move-", 107 - "/server".len());
+            let path = folder.path().join("server");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let from = Place { screen: None, wayland_display: "local".into(), olo_socket: path, env: MoveTo::default() };
+            let to = Place { screen: Some("review".into()), ..from.clone() };
+            let server = std::thread::spawn(move || {
+                let window = |id, pid: Option<i32>| json!({"id":id,"app_id":"olo.tracker","title":"Project","pid":pid,"workspace":0,"minimized":false,"focused":false,"kept":false});
+                let windows = [window(1, Some(10)), window(2, None)];
+                loop {
+                    let (mut peer, _) = listener.accept().unwrap();
+                    let mut request = String::new();
+                    if BufReader::new(&peer).read_line(&mut request).unwrap() == 0 {
+                        break;
+                    }
+                    assert_eq!(serde_json::from_str::<Request>(&request).unwrap(), Request::ListWindows);
+                    writeln!(peer, "{}", json!({"type":"windows","windows":windows})).unwrap();
+                }
+            });
+            let report = serde_json::to_value(move_windows(&from, &[1, 2], &to).unwrap()).unwrap();
+            assert_eq!(report["stayed"][0]["code"], "not_through_olo");
+            assert_eq!(report["stayed"][0]["window"], 1);
+            assert_eq!(report["stayed"][0]["app_id"], "olo.tracker");
+            assert!(report["stayed"][0]["why"].as_str().unwrap().contains("Tracker"));
+            assert_eq!(report["stayed"][1]["code"], "unknown_program");
+            drop(UnixStream::connect(&from.olo_socket).unwrap());
+            server.join().unwrap();
+        });
     }
 
     #[test]

@@ -34869,3 +34869,33 @@ A copy of {} couldn’t start on the other screen.
 
 {} couldn’t restart on the other screen.
 もう一方の画面で{}を再起動できませんでした。
+
+This app
+このアプリ
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{}はこのままでは移動できません。終了してDeskbarから開き直してください。
+
+{} didn’t answer. Try again, or quit it and open it again.
+{}から応答がありません。もう一度試すか、アプリを終了して開き直してください。
+
+Agent Screens couldn’t tell which app that window belongs to.
+エージェント画面では、そのウィンドウがどのアプリのものか判別できませんでした。
+
+{} refused the move and gave no reason.
+{}が理由を示さずに移動を拒否しました。
+
+{} needs a restart. After that you can move the window on its own.
+{}を再起動すると、ウィンドウを個別に移動できます。
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{}をエージェント画面に送りましたが、まだ移動先でウィンドウを開いていません。
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{}をデスクトップに送りましたが、まだ移動先でウィンドウを開いていません。
+
+Some windows stayed on the agent screen.
+一部のウィンドウがエージェント画面に残りました。
+
+The windows couldn’t be moved.
+ウィンドウを移動できませんでした。

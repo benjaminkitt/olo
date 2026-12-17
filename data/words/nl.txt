@@ -35169,3 +35169,33 @@ Er kon geen kopie van {} worden gestart op het andere scherm.
 
 {} couldn’t restart on the other screen.
 {} kon niet opnieuw worden gestart op het andere scherm.
+
+This app
+Deze app
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} kan zo niet worden verplaatst. Sluit de app af en open deze opnieuw via Deskbar.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} reageerde niet. Probeer het opnieuw of sluit de app af en open deze opnieuw.
+
+Agent Screens couldn’t tell which app that window belongs to.
+Agentschermen kon niet vaststellen bij welke app dat venster hoort.
+
+{} refused the move and gave no reason.
+{} heeft de verplaatsing zonder opgave van reden geweigerd.
+
+{} needs a restart. After that you can move the window on its own.
+{} moet opnieuw starten. Daarna kunt u het venster apart verplaatsen.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} is naar het agentscherm gestuurd maar heeft daar nog geen venster geopend.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} is naar het bureaublad gestuurd maar heeft daar nog geen venster geopend.
+
+Some windows stayed on the agent screen.
+Sommige vensters zijn op het agentscherm gebleven.
+
+The windows couldn’t be moved.
+De vensters konden niet worden verplaatst.

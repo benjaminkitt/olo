@@ -11621,3 +11621,13 @@ A copy of {} couldn’t start on the other screen.
 {} stays on this desktop.
 {} stays on this desktop. Move its windows one at a time.
 {} couldn’t restart on the other screen.
+This app
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} didn’t answer. Try again, or quit it and open it again.
+Agent Screens couldn’t tell which app that window belongs to.
+{} refused the move and gave no reason.
+{} needs a restart. After that you can move the window on its own.
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} was sent to the desktop but hasn’t opened a window there yet.
+Some windows stayed on the agent screen.
+The windows couldn’t be moved.

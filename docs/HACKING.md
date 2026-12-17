@@ -29429,9 +29429,29 @@ both answer JSON (`went`: each program, how it went and its windows'
 new ids; `stayed`: what didn't, and why), go in the screen's history,
 and are allowed while the person controls the screen (they're the
 person's moves). When a menu command moves no windows, the notice
-shows the first reason in `stayed` as the app supplied it. The terminal
-also prints the app id. If the command couldn't start or didn't return
-a report, the notice shows the error instead.
+shows the first reason in `stayed`. The terminal also prints the app id.
+If the command couldn't start or didn't return a report, the notice
+shows the error instead. When the viewer gives windows back, its alert
+lists each distinct reason once, in report order.
+
+Each entry in `stayed` keeps `window`, `app_id` and `why`. Show `why`
+verbatim. For reasons supplied by `screen-pane`, it is a sentence in
+the user's language and `code` identifies the cause for agents. The
+command reads the language from app_server before calling the kit.
+Only a refusal that names the app needs a name lookup. Check Olo's
+app names first, then desktop entries, falling back to “This app”.
+An app, proxy or system error with its own text has no `code`.
+
+| Code | What happened |
+| --- | --- |
+| `not_through_olo` | The program connected directly or no Olo proxy holds its connection. |
+| `no_answer` | The kit socket didn't answer and no proxy holds the connection. |
+| `proxy_silent` | The proxy returned no answer to the move request. |
+| `unknown_program` | app_server supplied no process id for the window. |
+| `no_reason` | The app refused without giving a reason. |
+| `one_window` | The proxy needs a surface id to move one window and app_server supplied none. |
+| `old_proxy` | The proxy predates single-window moves. |
+| `not_arrived` | After 15 seconds no window had appeared at the destination. The program remains in `went` and the `stayed` entry has `window` 0. |
 
 `moving::move_windows` groups the windows by program:
 - An app on Olo's kit is asked over its command socket (`{"move":…}`,
@@ -29462,7 +29482,7 @@ a report, the notice shows the error instead.
   via `where PID` so choosing the app in Deskbar opens a new window
   where the program's own connection is). Olo's Chrome launches use
   the launcher’s display and workspace. A proxy from before `version`
-  2 refuses a single-window move (`OLD_PROXY`) and says to quit and
+  2 refuses a single-window move (`old_proxy`) and says to quit and
   reopen the program once.
 
 If the replayed geometry exceeds the screen’s usable area, app_server

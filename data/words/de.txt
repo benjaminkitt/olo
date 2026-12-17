@@ -35169,3 +35169,33 @@ Eine Kopie von {} konnte auf dem anderen Bildschirm nicht gestartet werden.
 
 {} couldn’t restart on the other screen.
 {} konnte auf dem anderen Bildschirm nicht neu gestartet werden.
+
+This app
+Diese App
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} kann so nicht verschoben werden. Beenden Sie die App und öffnen Sie sie erneut über Deskbar.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} hat nicht geantwortet. Versuchen Sie es erneut, oder beenden Sie die App und öffnen Sie sie erneut.
+
+Agent Screens couldn’t tell which app that window belongs to.
+Agenten-Bildschirme konnte nicht feststellen, zu welcher App dieses Fenster gehört.
+
+{} refused the move and gave no reason.
+{} hat das Verschieben abgelehnt und keinen Grund genannt.
+
+{} needs a restart. After that you can move the window on its own.
+{} muss neu gestartet werden. Danach können Sie das Fenster einzeln verschieben.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} hat auf dem Agenten-Bildschirm noch kein Fenster geöffnet.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} hat auf dem Desktop noch kein Fenster geöffnet.
+
+Some windows stayed on the agent screen.
+Einige Fenster sind auf dem Agenten-Bildschirm geblieben.
+
+The windows couldn’t be moved.
+Die Fenster konnten nicht verschoben werden.

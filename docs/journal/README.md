@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Agent Screens names the app that did not answer
+
+*17:12* — Deskbar now suggests retrying the move or reopening StyledEdit. Agents can read no_answer in the JSON report in any language.
+
+![Agent Screens names the app that did not answer](2026-12-17/171256-agent-screens-names-the-app-that-did-not-answer.png)
+
+### A silent app got the wrong move advice
+
+*17:12* — When StyledEdit did not answer, Agent Screens blamed the way the app connected. The German notice gave that explanation in English.
+
+![A silent app got the wrong move advice](2026-12-17/171255-a-silent-app-got-the-wrong-move-advice.png)
+
 ### StyledEdit explains how to move its windows
 
 *16:37* — The German notice names StyledEdit and says to move all its windows together.

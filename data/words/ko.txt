@@ -34869,3 +34869,33 @@ A copy of {} couldn’t start on the other screen.
 
 {} couldn’t restart on the other screen.
 다른 화면에서 {} 앱을 다시 시작할 수 없습니다.
+
+This app
+이 앱
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{}의 현재 실행 방식으로는 옮길 수 없습니다. 앱을 종료하고 Deskbar에서 다시 여세요.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{}에서 응답이 없습니다. 다시 시도하거나 앱을 종료하고 다시 여세요.
+
+Agent Screens couldn’t tell which app that window belongs to.
+에이전트 화면에서 해당 창이 어느 앱에 속하는지 확인할 수 없습니다.
+
+{} refused the move and gave no reason.
+{}에서 이유를 밝히지 않고 이동을 거부했습니다.
+
+{} needs a restart. After that you can move the window on its own.
+{}을(를) 다시 시작하면 창 하나만 옮길 수 있습니다.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{}의 이동 대상은 에이전트 화면이지만 아직 그곳에 창이 열리지 않았습니다.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{}의 이동 대상은 데스크톱이지만 아직 그곳에 창이 열리지 않았습니다.
+
+Some windows stayed on the agent screen.
+일부 창이 에이전트 화면에 남았습니다.
+
+The windows couldn’t be moved.
+창을 옮길 수 없습니다.

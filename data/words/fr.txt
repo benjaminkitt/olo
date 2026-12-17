@@ -35173,3 +35173,33 @@ Impossible de lancer une copie de {} sur l’autre écran.
 
 {} couldn’t restart on the other screen.
 Impossible de redémarrer {} sur l’autre écran.
+
+This app
+Cette application
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} ne peut pas être déplacée ainsi. Quittez l’application et rouvrez-la depuis Deskbar.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} n’a pas répondu. Réessayez ou quittez l’application et rouvrez-la.
+
+Agent Screens couldn’t tell which app that window belongs to.
+Écrans d’agents n’a pas pu déterminer à quelle application appartient cette fenêtre.
+
+{} refused the move and gave no reason.
+{} a refusé le déplacement sans en indiquer la raison.
+
+{} needs a restart. After that you can move the window on its own.
+{} doit redémarrer. Vous pourrez ensuite déplacer la fenêtre seule.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} a été envoyée sur l’écran de l’agent, mais n’y a pas encore ouvert de fenêtre.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} a été envoyée sur le bureau, mais n’y a pas encore ouvert de fenêtre.
+
+Some windows stayed on the agent screen.
+Certaines fenêtres sont restées sur l’écran de l’agent.
+
+The windows couldn’t be moved.
+Impossible de déplacer les fenêtres.

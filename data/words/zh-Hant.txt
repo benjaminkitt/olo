@@ -34869,3 +34869,33 @@ A copy of {} couldn’t start on the other screen.
 
 {} couldn’t restart on the other screen.
 無法在另一個螢幕上重新啟動 {}。
+
+This app
+此應用程式
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} 目前無法移動。請結束應用程式，再從 Deskbar 重新開啟。
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} 沒有回應。請再試一次，或結束應用程式後重新開啟。
+
+Agent Screens couldn’t tell which app that window belongs to.
+代理螢幕無法判斷該視窗屬於哪個應用程式。
+
+{} refused the move and gave no reason.
+{} 拒絕了移動要求，未說明原因。
+
+{} needs a restart. After that you can move the window on its own.
+{} 需要重新啟動。之後即可單獨移動視窗。
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} 已傳送到代理螢幕，但尚未在該處開啟視窗。
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} 已傳送到桌面，但尚未在該處開啟視窗。
+
+Some windows stayed on the agent screen.
+部分視窗仍在代理螢幕上。
+
+The windows couldn’t be moved.
+無法移動視窗。

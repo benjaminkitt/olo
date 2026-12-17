@@ -35172,3 +35172,33 @@ A copy of {} couldn’t start on the other screen.
 
 {} couldn’t restart on the other screen.
 दूसरी स्क्रीन पर {} फिर से शुरू नहीं हो सका।
+
+This app
+यह ऐप
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} को ऐसे नहीं खिसका सकते। ऐप बंद करके Deskbar से फिर खोलें।
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} ने जवाब नहीं दिया। फिर कोशिश करें या ऐप बंद करके दोबारा खोलें।
+
+Agent Screens couldn’t tell which app that window belongs to.
+एजेंट स्क्रीन पता नहीं लगा सका कि वह विंडो किस ऐप की है।
+
+{} refused the move and gave no reason.
+{} ने बिना कारण बताए खिसकने से इनकार कर दिया।
+
+{} needs a restart. After that you can move the window on its own.
+{} को फिर से शुरू करें। फिर आप विंडो को अलग से खिसका सकेंगे।
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} को एजेंट की स्क्रीन पर भेज दिया गया है, लेकिन ऐप ने वहाँ अभी तक कोई विंडो नहीं खोली है।
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} को डेस्कटॉप पर भेज दिया गया है, लेकिन ऐप ने वहाँ अभी तक कोई विंडो नहीं खोली है।
+
+Some windows stayed on the agent screen.
+कुछ विंडो एजेंट की स्क्रीन पर रह गईं।
+
+The windows couldn’t be moved.
+विंडो नहीं खिसकाई जा सकीं।

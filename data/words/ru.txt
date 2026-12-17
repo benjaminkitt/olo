@@ -35772,3 +35772,33 @@ A copy of {} couldn’t start on the other screen.
 
 {} couldn’t restart on the other screen.
 Не удалось перезапустить приложение {} на другом экране.
+
+This app
+Это приложение
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} нельзя переместить. Закройте приложение и откройте его через Deskbar.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} не ответило. Повторите попытку или закройте приложение и откройте его снова.
+
+Agent Screens couldn’t tell which app that window belongs to.
+Службе «Экраны агентов» не удалось определить, какому приложению принадлежит это окно.
+
+{} refused the move and gave no reason.
+{} отклонило запрос на перемещение без объяснения причин.
+
+{} needs a restart. After that you can move the window on its own.
+{} нужно перезапустить. После этого окно можно переместить отдельно.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} отправлено на экран агента, но ещё не открыло там ни одного окна.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} отправлено на рабочий стол, но ещё не открыло там ни одного окна.
+
+Some windows stayed on the agent screen.
+Некоторые окна остались на экране агента.
+
+The windows couldn’t be moved.
+Не удалось переместить окна.
