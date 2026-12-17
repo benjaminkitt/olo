@@ -154,6 +154,83 @@ something nobody here has is in "Blocked", with what it waits for.
   every internal page the engine has, each way in, and what Olo
   loses with the page gone. Fourteen patches stay the release input
   until a later one is approved and frozen.
+  Its plan at 18:22 UTC: the engine ships twelve such pages and Olo
+  uses none; a link, a script and a window opened by a click load
+  every one; no ordinary document reaches a page's handler without
+  the page itself; and a profile that once chose the engine's
+  certificate prompt gets `about:certificate` in place of Olo's own
+  Certificate error. GO at 18:23 UTC for engine patch 0015: the one
+  loader of such pages (`LocalResources.cpp::load_about_page`)
+  answers every name with the existing missing-page error, the
+  pages are left out of the staged engine, and both certificate
+  offers are sent as false. No new words. v2026.12.17's saved
+  session, with a Settings tab selected, came back on the Start
+  Page.
+- **Pull requests #123, #124 and #125 (one contributor, opened
+  2026-12-17 at 12:14 UTC).** They waited six hours for a first
+  answer: the watch reported them, ended, and the lead did not pick
+  it up until 18:17 UTC. The lead now gets a reminder after each
+  compaction to check that `pr-watch` runs. All three passed the
+  safety read and are taken with changes decided at 18:25 UTC, the
+  design parts being the lead's design review of the heads as
+  submitted. pr-agent-4 integrates them one at a time and shows
+  pictures of each before it lands.
+  - **#123, Viewer copies a picture.** The command moves to Edit on
+    the key every app uses: with recognized text selected the row
+    reads Copy and copies the text, with none it reads Copy Picture
+    and copies the picture with its applied steps. The Image menu
+    stays as it is and no new key is registered. A crop box not yet
+    taken stays out of the copy. Fixed on our side: a finished copy
+    can't reach a later editor or be lost to Next File, one copy at
+    a time, the clipboard payload made off the UI thread.
+  - **#124, Sleep in Deskbar's Olo menu.** The row sits between Log
+    Out and Restart with no confirmation. The hunk that adds
+    instructions for agents to `docs/AGENT-NOTES.md` is left out,
+    as are both submitted tests; ours run on a private system bus
+    with a stand-in for the login service. A refused Sleep only
+    logged, and so do a refused Restart and Shut Down on `main`:
+    all three now show an alert with the reason, and nothing more
+    when the person cancels the password prompt themselves.
+  - **#125, Deskbar on the main display only.** A Displays choice in
+    Preferences ▸ Deskbar ▸ Layout, Every display by default. With
+    Main display only, a bar along the top or bottom lists the apps
+    of every display's current workspace, since it is the only way
+    to reach them. No bar opens and no edge is reserved at startup
+    on a display the choice excludes.
+- **Token Pool: API accounts for any OpenAI-compatible provider
+  (TP2 and pull request #107, Ben's revised design).** Ben,
+  2026-12-17 at 18:20 UTC, after the first design: "for TP2 can you
+  revise the screens plan a bit so that there is no OpenRouter
+  account type, instead you add account -> there is an extra "OpenAI
+  Compat API" option, in there we have a dropdown for known
+  providers including OpenRouter, Fireworks, Baseten and the other
+  major providers (let's say top 10 open source providers) but
+  choosing one just prefills base api url and any other common
+  options needed for these kinds of apis and then for api key you
+  can click a button to choose a secret (and the specific field)
+  from the password manager (olo passwords or 1password depending on
+  which one is enabled) we should add this secret picker as a
+  standard reusable ui kit piece if we don't have it already, and
+  also make sure it'll work in armada too but in armada's token pool
+  the secret you pick is from armada's vault so you need to add in
+  there first or import from your local password manager. and the
+  default model and other request options should be in there too and
+  editable, with a test button to test a request, and should also
+  have a clone/duplicate option (maybe just in right click context
+  menu on an api account in the token pool) so that if you want to
+  make multiple variations it's easy. for spend tracking, add the
+  ability to add model pricing entries in the api account's config
+  where you can add any number of model names and their associated
+  cached/uncached/output per 1M tokens costs and optionally set a
+  5h/1d/7d sliding window spend budget (default unlimited). and
+  should also be able to add/customize arbitrary request params for
+  each too. please have fable mock this all up and design and put in
+  a new agent pin TP2-alt-design for me to review. don't reply to
+  the pr or anything yet." A design agent on Claude Fable 5.2 at
+  `xhigh` (design-tp2, started at 18:22 UTC) designs it and mocks
+  every state from kit controls for the pin `tp2-alt-design`.
+  Nothing is built and nothing is sent to the pull request until Ben
+  has reviewed it.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
@@ -19727,6 +19804,42 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **A layer hidden behind a window is still asked to draw (issue
+  #129, P2).** A layer-shell client that asks for a frame on every
+  redraw keeps getting a frame callback about once a second while an
+  opaque window covers all of it, for hours, which breaks the rule
+  that rest costs nothing. `crates/app_server/src/state.rs:2184`
+  passes a one-second fallback to every mapped layer, and Smithay
+  delivers pending callbacks when they are overdue. Hold a fully
+  hidden layer's frame requests and send them at its first exposure,
+  also when no more damage follows. The compositor sends callbacks
+  before it updates visibility, and on DRM only a drawn frame
+  updates it, so a quiet frame or a first map is no proof of cover.
+  Subsurfaces and visible popups are checked apart. Windows, the
+  pointer, drag icons and the lock keep their paths. Test by count
+  in a private session: callbacks before, during and after full
+  cover, partial cover, a popup that shows, Deskbar, a display
+  move. Accepted on 2026-12-17; found by reading, not yet measured.
+- **Desktop icons under a small surface above the desktop (issue
+  #128, P2).** Tracker's desktop is a Background layer and learns
+  only the space that panels reserve along an edge. A Bottom-layer
+  surface that reserves nothing (a desk clock) can sit over Trash or
+  another icon and take its clicks. The lead's rule: an icon steps
+  to a free cell only while such a surface takes clicks where the
+  icon sits. A surface that lets clicks through never counts, nor
+  one that covers the whole display (Rescue). Saved places are not
+  rewritten, the icon goes back when the surface moves or closes,
+  and it stays put when no cell is free. Tracker is told only when
+  a display's covered rectangles change. Nothing Olo ships makes
+  such a surface, so it needs another program to meet. Accepted on
+  2026-12-17.
+- **Armada offers Agent Screens on a host it can't set up (issue
+  #126, P3).** On an ARM64 Linux host Set Up starts and then stops,
+  since releases have no desktop archive for that processor
+  (`crates/rex-link/src/screens.rs:4580`). Say so before anything
+  starts, in words the lead designs, in all 13 catalogs. Whether
+  Olo publishes an ARM64 desktop is Ben's decision ARM1, asked on
+  2026-12-17.
 - **Two Doctor offers are still English in every language (P2).** The
   rest of "Doctor's findings are English in every language" landed in
   seven commits (`56fe1de16` to `e74aad79e`). Two suggestions are
@@ -19833,6 +19946,20 @@ spaces when another filter changes. Four tests, each failing on main
   - On Providers in German, "Studio · The host did not answer." is
     English. It may be the fixture's or the daemon's text; find which
     (P3, seen in stage 3's pictures).
+- **Show the drag guide from the keyboard (issue #127, feature).**
+  One shortcut, Ctrl+Alt+Cmd+G in every key profile, shows the
+  placement guide for the focused window on its display, in the
+  corner it has during a drag. The window stays put and the pointer
+  is left alone. The letters place, swap and unlock as in a drag, in
+  both tiling modes. Escape, a click, a change of focus or the
+  shortcut again closes it and changes nothing. It works with the
+  drag guide switched off in Preferences, has no timeout, and leaves
+  moving between displays to the Move keys. Opening it must not
+  start an Auto-Tiling move (`shell/snap.rs` `snap_begin` does). It
+  is listed with the tiling shortcuts and can be rebound, and agents
+  run it by name and read the guide's state. The reporter offered to
+  build it and has this design (2026-12-17); otherwise it is the
+  features lane's.
 - **Browser: one control that clears every site's cached files.**
   Found missing on 2026-12-17 while deciding to keep the engine's
   own settings page out of Olo: Clear History… removes visits and
