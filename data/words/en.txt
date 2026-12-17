@@ -11528,3 +11528,6 @@ Section 8
 Switch Project…
 Status Views
 {n} bytes
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+{} of {n} items

@@ -12,6 +12,9 @@
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
 
 mod appimages;
 mod archive_win;

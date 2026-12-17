@@ -25297,10 +25297,10 @@ No se importaron {}. «{}»: {}
 Queda un {} % (avisa por debajo del {} %)
 
 {}% of RAM
-{} % de RAM
+{} % de RAM
 
 {}% of a core
-{} % de un núcleo
+{} % de un núcleo
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
 {} % de palmas detectadas, {} % de dedos tomados por palmas, en toques apartados
@@ -33649,7 +33649,7 @@ Space limit
 Límite de espacio
 
 Auto (5%)
-Automático (5 %)
+Automático (5 %)
 
 Auto ({})
 Automático ({})
@@ -34894,3 +34894,13 @@ Vistas de estado
 {n} bytes
 one: {n} byte
 other: {n} bytes
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+El módulo de Olo (olo_gpu_pages) está activo en el núcleo. El controlador gráfico de Intel (xe) usa bloques libres de 2 MB o, si no hay, otros más pequeños. Así ningún programa espera para dibujar. Desde que se cargó, el número de solicitudes de bloques grandes asciende a 1, sin esperas.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+El módulo de Olo (olo_gpu_pages) está activo en el núcleo. El controlador gráfico de Intel (xe) usa bloques libres de 2 MB o, si no hay, otros más pequeños. Así ningún programa espera para dibujar. Desde que se cargó, el número de solicitudes de bloques grandes asciende a 1, sin esperas. El módulo se cargó a mano y dejará de estar activo al reiniciar.
+
+{} of {n} items
+one: {} de {n} elemento
+other: {} de {n} elementos

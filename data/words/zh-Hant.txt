@@ -34590,3 +34590,12 @@ Status Views
 
 {n} bytes
 other: {n} 位元組
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo 核心模組（olo_gpu_pages）已生效。Intel 圖形驅動程式（xe）會使用可用的 2 MB 記憶體區塊，如果沒有就改用較小的區塊，程式繪圖時無須等待。模組載入後，驅動程式共要求了 1 次大塊記憶體，從未等待。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo 核心模組（olo_gpu_pages）已生效。Intel 圖形驅動程式（xe）會使用可用的 2 MB 記憶體區塊，如果沒有就改用較小的區塊，程式繪圖時無須等待。模組載入後，驅動程式共要求了 1 次大塊記憶體，從未等待。這個模組是手動載入的，下次開機時將不再生效。
+
+{} of {n} items
+other: {} / {n} 項

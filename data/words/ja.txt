@@ -34590,3 +34590,12 @@ Status Views
 
 {n} bytes
 other: {n}バイト
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Oloのカーネルモジュール（olo_gpu_pages）が有効です。Intelのグラフィックドライバー（xe）は空いている2 MBの領域を使い、なければ小さな領域を使うので、描画が止まりません。読み込み後に大きな領域を要求した回数は1回で、待ち時間はありませんでした。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Oloのカーネルモジュール（olo_gpu_pages）が有効です。Intelのグラフィックドライバー（xe）は空いている2 MBの領域を使い、なければ小さな領域を使うので、描画が止まりません。読み込み後に大きな領域を要求した回数は1回で、待ち時間はありませんでした。手動で読み込んだため、次の起動時には無効になります。
+
+{} of {n} items
+other: {} / {n}件

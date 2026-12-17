@@ -140,6 +140,8 @@ struct Kache {
     /// Each stepped setting's steps (`data::steps`) and the one chosen;
     /// each switch's state.
     steps: Vec<Vec<(Option<String>, String)>>,
+    step_language: &'static str,
+    processors: u32,
     chosen: Vec<usize>,
     switches: Vec<bool>,
     saved_values: Vec<Option<String>>,
@@ -184,6 +186,8 @@ impl Kache {
             doing: None,
             note: None,
             steps,
+            step_language: olo_kit::words::current().code,
+            processors,
             chosen,
             switches,
             saved_values: values,
@@ -371,7 +375,7 @@ impl Kache {
                     None => row,
                 },
                 Section::Builds => match self.snap.day.rate() {
-                    Some(r) => row.value(format!("{}%", (r * 100.0).round())),
+                    Some(r) => row.value(style::percent((r * 100.0).round(), 0)),
                     None => row,
                 },
                 _ => row,
@@ -506,7 +510,7 @@ impl Kache {
             None => Card::new("kache-store", "Store").figure("—").caption("kache's daemon isn't answering").child(Facts::new(Vec::new())),
         };
         let day = &snap.day;
-        let rate = day.rate().map_or("—".to_owned(), |r| format!("{}%", (r * 100.0).round()));
+        let rate = day.rate().map_or("—".to_owned(), |r| style::percent((r * 100.0).round(), 0));
         let mut facts: Vec<(olo_kit::SharedString, olo_kit::SharedString)> =
             vec![("Hits".into(), style::thousands(day.hits as usize).into()), ("Misses".into(), style::thousands(day.misses as usize).into())];
         // (Built incrementally: kache's choice, for a crate being worked
@@ -525,17 +529,17 @@ impl Kache {
         let mut now: Vec<(olo_kit::SharedString, olo_kit::SharedString)> = Vec::new();
         let card = match &snap.pool {
             Some(p) => {
-                now.push(("Compiles".into(), olo_kit::words::count(p.compiles as u64, "1 slot", "{n} slots").into()));
-                now.push(("Tests".into(), olo_kit::words::count(p.tests as u64, "1 slot", "{n} slots").into()));
+                now.push(("Compiles".into(), olo_kit::words::grouped_count(p.compiles as u64, "1 slot", "{n} slots").into()));
+                now.push(("Tests".into(), olo_kit::words::grouped_count(p.tests as u64, "1 slot", "{n} slots").into()));
                 now.push(("Waiting".into(), style::thousands(p.waiting as usize).into()));
-                Card::new("kache-now", "Now").figure(olo_kit::tr!("{} of {}", p.compiles + p.tests, p.size)).caption("slots of the pool in use")
+                Card::new("kache-now", "Now").figure(olo_kit::tr!("{} of {}", style::integer(p.compiles + p.tests), style::integer(p.size))).caption("slots of the pool in use")
             }
             None => Card::new("kache-now", "Now").figure(compiling.len().to_string()).caption(if compiling.len() == 1 { "compile going on" } else { "compiles going on" }),
         };
         if !compiling.is_empty() {
             let more = compiling.len().saturating_sub(2);
             let names = compiling.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
-            now.push(("Compiling".into(), if more > 0 { olo_kit::tr!("{} and {} more", names, more) } else { names }.into()));
+            now.push(("Compiling".into(), if more > 0 { olo_kit::tr!("{} and {} more", names, style::thousands(more)) } else { names }.into()));
         }
         let hours =
             Card::new("kache-hours", "Builds by the hour").caption("the last 24 hours").child(div().flex().flex_col().gap(px(m::STACK)).child(hours_chart(&snap.day)).child(hours_legend(&snap.day)));
@@ -549,7 +553,7 @@ impl Kache {
                     "{}{} · {}{since} · {}",
                     h.name,
                     if h.project.is_empty() { String::new() } else { format!(" ({})", h.project) },
-                    olo_kit::words::count(h.slots as u64, "1 slot", "{n} slots"),
+                    olo_kit::words::grouped_count(h.slots as u64, "1 slot", "{n} slots"),
                     olo_kit::tr!("process {}", h.pid)
                 );
                 let pid = h.pid;
@@ -599,10 +603,7 @@ impl Kache {
             .iter()
             .map(|t| {
                 let n = t.hits + t.misses + t.incremental + t.others;
-                let mut builds = olo_kit::words::count(n, "1 build", "{n} builds");
-                if n >= 1000 {
-                    builds = builds.replace(&n.to_string(), &style::thousands(n as usize));
-                }
+                let builds = olo_kit::words::grouped_count(n, "1 build", "{n} builds");
                 let summary = if t.hits + t.misses > 0 { olo_kit::tr!("{}, {}% hits", builds, (t.hits as f64 * 100.0 / (t.hits + t.misses) as f64).round()) } else { builds };
                 (t.name.clone().into(), summary.into())
             })
@@ -655,6 +656,17 @@ impl Kache {
 
     fn settings(&mut self, cx: &mut Cx<Self>) -> Element {
         use olo_kit::widgets::{TabView, divider_for};
+        let language = olo_kit::words::current().code;
+        if self.step_language != language {
+            let values = self.values();
+            for (i, setting) in data::SETTINGS.iter().enumerate().filter(|(_, s)| !s.kind.is_switch()) {
+                let custom = self.saved_values[i].as_deref();
+                let current = values[i].as_deref();
+                self.steps[i] = data::steps(setting, custom.or(current), self.processors);
+                self.chosen[i] = data::step_of(&self.steps[i], current, setting.kind == data::Kind::Size);
+            }
+            self.step_language = language;
+        }
         let width = self.content_width(cx).min(548.0);
         let page_width = width - m::SPACING - 2.0 * m::WINDOW_INSET;
         let heading = |name: &'static str| div().flex().items_center().gap(px(m::SPACING)).child(StringView::new(name).bold(true)).child(div().flex_1().child(separator()));
@@ -789,7 +801,7 @@ fn running_for(a: std::time::Duration) -> String {
         0..60 => olo_kit::tr!("{} s", s),
         60..3600 => olo_kit::tr!("{} min", s / 60),
         3600..86_400 => olo_kit::tr!("{} h", s / 3600),
-        _ => olo_kit::words::count(s / 86_400, "1 day", "{n} days"),
+        _ => olo_kit::words::grouped_count(s / 86_400, "1 day", "{n} days"),
     }
 }
 

@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Doctor shows file limits in German
+
+*11:26* — Doctor shows 524.288 and 1.048.576 in the German window. Its English text report still uses commas.
+
+![Doctor shows file limits in German](2026-12-17/112627-doctor-shows-file-limits-in-german.png)
+
+### Doctor used English commas in German
+
+*11:26* — The file limit read 524,288 in the German window. The checks below also used commas to group thousands.
+
+![Doctor used English commas in German](2026-12-17/112627-doctor-used-english-commas-in-german.png)
+
 ### Activity Monitor uses German number formats
 
 *10:52* — The same display now shows 1.902 dropped frames and 16,7 ms per frame.

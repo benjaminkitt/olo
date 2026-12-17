@@ -34894,3 +34894,13 @@ Viste di stato
 {n} bytes
 one: {n} byte
 other: {n} byte
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Il modulo di Olo per il kernel (olo_gpu_pages) è attivo. Il driver grafico Intel (xe) usa i blocchi liberi da 2 MB o, se non ce ne sono, blocchi più piccoli. Nessun programma deve attendere per disegnare. Dal caricamento del modulo il numero di richieste di blocchi grandi è 1. Non ci sono state attese.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Il modulo di Olo per il kernel (olo_gpu_pages) è attivo. Il driver grafico Intel (xe) usa i blocchi liberi da 2 MB o, se non ce ne sono, blocchi più piccoli. Nessun programma deve attendere per disegnare. Dal caricamento del modulo il numero di richieste di blocchi grandi è 1. Non ci sono state attese. Il modulo è stato caricato a mano e non sarà più attivo al prossimo avvio.
+
+{} of {n} items
+one: {} di {n} elemento
+other: {} di {n} elementi

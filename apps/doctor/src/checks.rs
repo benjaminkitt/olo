@@ -233,7 +233,7 @@ pub struct Report {
     /// still fixable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored: Vec<Finding>,
-    /// Only for details made of several messages. A change of language
+    /// Keep translated titles and details with their numeric arguments. A change of language
     /// redraws the window without another scan. The report stays English.
     #[serde(skip)]
     pub(crate) details: BTreeMap<String, Detail>,
@@ -243,13 +243,17 @@ pub struct Report {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Detail {
     Data(String),
+    Number(u64),
+    Entries(u64),
+    Gigabytes(u64),
+    Swap(u64),
     Menu(&'static [&'static str]),
     Phrase(&'static str, Vec<Detail>),
     Count(&'static str, u64),
     List(Join, Vec<Detail>),
 }
 
-use Detail::{Count, Data, List, Menu, Phrase};
+use Detail::{Count, Data, Entries, Gigabytes, List, Menu, Number, Phrase, Swap};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Join {
@@ -277,9 +281,29 @@ impl Detail {
     fn text(&self, window: bool) -> String {
         match self {
             Data(s) => s.clone(),
+            Number(n) | Entries(n) if window => olo_kit::style::integer(*n),
+            Number(n) => olo_kit::style::english_integer(*n),
+            Entries(n) => n.to_string(),
+            Gigabytes(n) => {
+                let g = *n as f64 / 1e9;
+                let places = usize::from(g < 10.0);
+                let figure = if window { olo_kit::style::fixed(g, places) } else { format!("{g:.places$}") };
+                format!("{figure} GB")
+            }
+            Swap(n) if window => {
+                let b = *n as f64;
+                let (scale, places, unit) = match n {
+                    0..1000 => return olo_kit::files::byte_count(*n).replace(' ', "\u{a0}"),
+                    1000..1_000_000 => (1e3, 0, "KB"),
+                    1_000_000..1_000_000_000 => (1e6, 1, "MB"),
+                    _ => (1e9, 2, "GB"),
+                };
+                format!("{}\u{a0}{unit}", olo_kit::style::fixed(b / scale, places))
+            }
+            Swap(n) => olo_system::dnf::size_words(*n).replace(' ', "\u{a0}"),
             Menu(path) if window => words::menu_path(path),
             Menu(path) => path.join(" ▸ "),
-            Count(key, n) if window => words::count(*n, key, key),
+            Count(key, n) if window => words::grouped_count(*n, key, key),
             Count(key, n) => key.replace("{n}", &n.to_string()),
             List(join, items) => items.iter().map(|item| item.text(window)).collect::<Vec<_>>().join(&join.separator(window)),
             Phrase(key, parts) => {
@@ -298,9 +322,20 @@ impl Detail {
 }
 
 impl Report {
+    fn keep_detail(&mut self, key: &str, parts: Detail) {
+        let old = self.details.insert(key.into(), parts);
+        debug_assert!(old.is_none_or(|previous| previous == self.details[key]), "conflicting text for {key}");
+    }
+
     fn describe(&mut self, id: &str, parts: Detail) -> String {
         let english = parts.text(false);
-        self.details.insert(id.into(), parts);
+        self.keep_detail(id, parts);
+        english
+    }
+
+    fn describe_title(&mut self, parts: Detail) -> String {
+        let english = parts.text(false);
+        self.keep_detail(&english, parts);
         english
     }
 
@@ -1424,11 +1459,13 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
         let n = gc["entries_unreclaimable"].as_u64().unwrap_or(0);
         let detail = r.describe("kache:over-limit", Phrase(
             en!("Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders."),
-            vec![Data(gb(held)), Data(n.to_string()), Data(gb(limit)), Menu(&["Kache", "Settings", "Idle target folders"])],
+            vec![Gigabytes(held), Entries(n), Gigabytes(limit), Menu(&["Kache", "Settings", "Idle target folders"])],
         ));
         r.findings.push(Finding { id: "kache:over-limit".into(), severity: Severity::Advice, title: en!("The build cache can't keep under its limit").into(), detail, fix: open() });
     } else {
-        r.fine.push(Fine { title: en!("The build cache is running").into(), detail: en!("kache's daemon is running, and its store can keep under its {} limit.", gb(limit)) });
+        let title = en!("The build cache is running");
+        let detail = r.describe(title, Phrase(en!("kache's daemon is running, and its store can keep under its {} limit."), vec![Gigabytes(limit)]));
+        r.fine.push(Fine { title: title.into(), detail });
     }
     kache_index_settings(roots, &store, r);
 }
@@ -1495,9 +1532,9 @@ fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
                 let exts = olo_system::btrfs::extents(&index_db).ok();
                 let path = Data(index_db.display().to_string());
                 let about_file = match (bytes, exts) {
-                    (b, Some(1)) if b > 0 => Phrase(en!("{} ({}, 1 extent)"), vec![path, Data(gb(b))]),
-                    (b, Some(e)) if b > 0 && e > 1 => Phrase(en!("{} ({}, {} extents)"), vec![path, Data(gb(b)), Data(thousands(e))]),
-                    (b, _) if b > 0 => Data(format!("{} ({})", index_db.display(), gb(b))),
+                    (b, Some(1)) if b > 0 => Phrase(en!("{} ({}, 1 extent)"), vec![path, Gigabytes(b)]),
+                    (b, Some(e)) if b > 0 && e > 1 => Phrase(en!("{} ({}, {} extents)"), vec![path, Gigabytes(b), Number(e)]),
+                    (b, _) if b > 0 => Phrase(en!("{} ({})"), vec![path, Gigabytes(b)]),
                     _ => path,
                 };
                 let change = if has_service { en!("The fix briefly stops kache, rewrites index.db with NOCOW, and starts kache again.") } else { en!("The fix rewrites index.db with NOCOW.") };
@@ -1562,12 +1599,6 @@ fn size_of(v: &str) -> Option<u64> {
         _ => return None,
     };
     Some((n * factor) as u64)
-}
-
-/// Bytes, as people read them ("450 GB").
-fn gb(n: u64) -> String {
-    let g = n as f64 / 1e9;
-    if g >= 10.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB") }
 }
 
 fn diskbackup(roots: &Roots, r: &mut Report) {
@@ -2735,12 +2766,14 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
     if low.is_empty() && !older {
         if let Some(server) = ours.iter().find(|p| p.name == "olo-app-server") {
             let detail = match (server.soft, server.open) {
-                (u64::MAX, None) => en!("The window server may keep any number open, and has some.").into(),
-                (u64::MAX, Some(n)) => en!("The window server may keep any number open, and has {}.", thousands(n as u64)),
-                (limit, None) => en!("The window server may keep {} open, and has some.", thousands(limit)),
-                (limit, Some(n)) => en!("The window server may keep {} open, and has {}.", thousands(limit), thousands(n as u64)),
+                (u64::MAX, None) => Phrase(en!("The window server may keep any number open, and has some."), vec![]),
+                (u64::MAX, Some(n)) => Phrase(en!("The window server may keep any number open, and has {}."), vec![Number(n as u64)]),
+                (limit, None) => Phrase(en!("The window server may keep {} open, and has some."), vec![Number(limit)]),
+                (limit, Some(n)) => Phrase(en!("The window server may keep {} open, and has {}."), vec![Number(limit), Number(n as u64)]),
             };
-            r.fine.push(Fine { title: en!("Olo's programs may keep the files they need open").into(), detail });
+            let title = en!("Olo's programs may keep the files they need open");
+            let detail = r.describe(title, detail);
+            r.fine.push(Fine { title: title.into(), detail });
         }
         return;
     }
@@ -2759,7 +2792,7 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
             en!(
                 "Raise the Limit makes it {} for every program: at once for Olo's programs and what they start from now on; for the account's services and the system's as each next starts; and for every login from the next."
             ),
-            vec![Data(thousands(n))],
+            vec![Number(n)],
         )
     } else {
         Phrase(en!("Raise the Limit raises it now for those already running, and for what they start from now on."), vec![])
@@ -2787,8 +2820,11 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
         });
         return;
     };
-    let title =
-        if who.name == "olo-app-server" { en!("Olo's window server may keep only {} files open", thousands(who.soft)) } else { en!("{} may keep only {} files open", who.name, thousands(who.soft)) };
+    let title = r.describe_title(if who.name == "olo-app-server" {
+        Phrase(en!("Olo's window server may keep only {} files open"), vec![Number(who.soft)])
+    } else {
+        Phrase(en!("{} may keep only {} files open"), vec![Data(who.name.clone()), Number(who.soft)])
+    });
     let near = who.open.is_some_and(|n| n as u64 * 2 >= who.soft);
     let mut parts = vec![Phrase(
         en!(
@@ -2797,7 +2833,7 @@ fn open_files_said(uid: u32, wanted: (u64, u64), ours: &[Held], confs: Vec<Step>
         vec![],
     )];
     if let Some(n) = who.open {
-        parts.push(Phrase(en!("It has {} open now."), vec![Data(thousands(n as u64))]));
+        parts.push(Phrase(en!("It has {} open now."), vec![Number(n as u64)]));
     }
     parts.push(Phrase(en!("Past the limit, programs lose their windows (what they send is dropped on the way), or can't open what they're asked to."), vec![]));
     match low.len() - 1 {
@@ -2834,6 +2870,7 @@ pub(crate) fn file_limits_demo(r: &mut Report) {
     open_files_said(1000, (n, n), &[held("olo-app-server", n, 212)], Vec::new(), false, None, &mut fine);
     inotify_said(&all, 0, Vec::new(), false, &mut fine);
     r.fine.extend(fine.fine);
+    r.details.extend(fine.details);
     for f in r.findings.iter_mut().filter(|f| f.id == "open-files" || f.id == "inotify-instances") {
         if let Some(fix) = &mut f.fix {
             fix.steps.clear();
@@ -2949,49 +2986,51 @@ fn inotify_said(now: &[(&'static str, u64, u64)], used: u64, steps: Vec<Step>, o
     let of = |name: &str| now.iter().find(|(n, ..)| *n == name).map(|(_, is, _)| *is);
     if short.is_empty() && !older {
         let detail = match of("fs.inotify.max_queued_events") {
-            Some(q) => en!("Programs may follow as many files as they need as they change, with up to {} changes waiting for each.", thousands(q)),
-            None => en!("Programs may follow as many files as they need as they change.").into(),
+            Some(q) => Phrase(en!("Programs may follow as many files as they need as they change, with up to {} changes waiting for each."), vec![Number(q)]),
+            None => Phrase(en!("Programs may follow as many files as they need as they change."), vec![]),
         };
-        r.fine.push(Fine { title: en!("Programs may follow the files they need").into(), detail });
+        let title = en!("Programs may follow the files they need");
+        let detail = r.describe(title, detail);
+        r.fine.push(Fine { title: title.into(), detail });
         return;
     }
     let (severity, title, why) = match short.first().map(|(name, is, _)| (*name, *is)) {
         Some(("fs.inotify.max_user_instances", limit)) => (
             if used * 4 >= limit * 3 { Severity::Problem } else { Severity::Advice },
-            en!("Only {} programs may follow files at once", thousands(limit)),
+            Phrase(en!("Only {} programs may follow files at once"), vec![Number(limit)]),
             Phrase(
                 en!(
                     "Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) takes one of this account's {}, and {} are taken. With none left, a program that starts can't follow its files and doesn't see them change."
                 ),
-                vec![Data(thousands(limit)), Data(thousands(used))],
+                vec![Number(limit), Number(used)],
             ),
         ),
         Some(("fs.inotify.max_user_watches", limit)) => (
             Severity::Advice,
-            en!("Programs may follow only {} files and folders at once", thousands(limit)),
+            Phrase(en!("Programs may follow only {} files and folders at once"), vec![Number(limit)]),
             Phrase(
                 en!(
                     "Every program that follows files as they change (Tracker, Preferences, Calendar, DiskBackup, Chrome, and each agent screen's own) follows each file and folder with one of this account's {}. With none left, a program doesn't see what changes in those it couldn't follow."
                 ),
-                vec![Data(thousands(limit))],
+                vec![Number(limit)],
             ),
         ),
         Some(("fs.inotify.max_queued_events", limit)) => (
             Severity::Advice,
-            en!("Only {} changes may wait for a program that follows files", thousands(limit)),
+            Phrase(en!("Only {} changes may wait for a program that follows files"), vec![Number(limit)]),
             Phrase(
                 en!("A program that follows files as they change is told of each, and up to {} may wait for it to read them. Past that, it has to look at every file again."),
-                vec![Data(thousands(limit))],
+                vec![Number(limit)],
             ),
         ),
         Some((_, limit)) => (
             Severity::Advice,
-            en!("Only {} files may be open at once on this computer", thousands(limit)),
-            Phrase(en!("Every program's open files count towards this computer's {}. With none left, no program can open a file."), vec![Data(thousands(limit))]),
+            Phrase(en!("Only {} files may be open at once on this computer"), vec![Number(limit)]),
+            Phrase(en!("Every program's open files count towards this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
         ),
         None => (
             Severity::Advice,
-            en!("Olo's limits on following files are an older Olo's").into(),
+            Phrase(en!("Olo's limits on following files are an older Olo's"), vec![]),
             Phrase(
                 en!(
                     "Olo keeps how many programs may follow files as they change, and how many files, in /{}, which is read as the computer starts. What is there gives fewer than Olo gives now, so the next start would have fewer again."
@@ -3000,27 +3039,16 @@ fn inotify_said(now: &[(&'static str, u64, u64)], used: u64, steps: Vec<Step>, o
             ),
         ),
     };
+    let title = r.describe_title(title);
     let queued = of("fs.inotify.max_queued_events").unwrap_or(0).max(olo_crash::INOTIFY_QUEUED);
     let change = Phrase(
         en!(
             "Raise the Limit lets programs follow as many files as they need, with up to {} changes waiting for each, now and at every start (a file followed holds a little of the kernel's memory, and only while it's followed)."
         ),
-        vec![Data(thousands(queued))],
+        vec![Number(queued)],
     );
     let detail = r.describe("inotify-instances", List(Join::Sentences, vec![why, change]));
     r.findings.push(Finding { id: "inotify-instances".into(), severity, title, detail, fix: Some(Fix { label: en!("Raise the Limit").into(), root: true, steps }) });
-}
-
-fn thousands(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// The limits file for account `uid`: realtime up to Olo's most, and no
@@ -3212,7 +3240,6 @@ fn swap_size(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     if !generated || (xe && !graphics_memory_patched(fs)) {
         return;
     }
-    let words = |n: u64| olo_system::dnf::size_words(n).replace(' ', "\u{a0}");
     let steps = vec![
         Step::WriteFile { path: PathBuf::from("/").join(ZRAM_CONF_PATH), content: ZRAM_FULL_CONF.into(), mode: 0o644 },
         Step::Unit { name: "swap".into(), action: UnitAction::Reload },
@@ -3220,17 +3247,14 @@ fn swap_size(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         // memory first.)
         Step::RemakeZramSwap { device: "zram0".into() },
     ];
+    let detail = r.describe("swap-size", Phrase(en!(
+        "Swap is {} in compressed memory, and the computer has {} of memory. With swap as large as memory, what truly should be moved out when memory is short has room, where now the largest program is stopped once {} are full. Empty, it takes about {} for the kernel's own tables; beyond that, only what's in it, compressed. The fix sets its size to the computer's memory, now and at every start (what's in swap comes back into memory while it's made again)."
+    ), vec![Swap(total), Swap(memory), Swap(total), Swap(memory / 290)]));
     r.findings.push(Finding {
         id: "swap-size".into(),
         severity: Severity::Suggestion,
         title: en!("More swap, for what should be swapped").into(),
-        detail: en!(
-            "Swap is {} in compressed memory, and the computer has {} of memory. With swap as large as memory, what truly should be moved out when memory is short has room, where now the largest program is stopped once {} are full. Empty, it takes about {} for the kernel's own tables; beyond that, only what's in it, compressed. The fix sets its size to the computer's memory, now and at every start (what's in swap comes back into memory while it's made again).",
-            words(total),
-            words(memory),
-            words(total),
-            words(memory / 290)
-        ),
+        detail,
         fix: Some(Fix { label: en!("Make Swap as Large as Memory").into(), root: true, steps }),
     });
 }
@@ -4690,14 +4714,13 @@ fn graphics_swap(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         return;
     }
     let total: u64 = areas.iter().map(|(_, size)| size).sum();
-    let size = olo_system::dnf::size_words(total).replace(' ', "\u{a0}");
     let trouble = match (areas.iter().any(|(n, _)| n.starts_with("/dev/zram")), areas.iter().any(|(n, _)| !n.starts_with("/dev/zram"))) {
         (true, false) => en!("Swap is on ({} in compressed memory), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it."),
         (false, _) => en!("Swap is on ({} on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it."),
         (true, true) => en!("Swap is on ({} in compressed memory and on disk), and Intel's graphics driver (xe) moves windows' buffers out to it whenever the kernel tidies memory, even when it's only a build's or a copy's files filling it."),
     };
     let delay = en!("A window's next frame then waits in the kernel while its buffers come back, and everything on screen waits with it: windows stop drawing and keys arrive late (a letter typed twice), for up to seconds.");
-    let mut parts = vec![Phrase(trouble, vec![Data(size)]), Phrase(delay, vec![])];
+    let mut parts = vec![Phrase(trouble, vec![Swap(total)]), Phrase(delay, vec![])];
     let swap_off = en!("Without swap, a computer that runs out of memory has its largest program stopped rather than slowing down.");
     let secure_boot = read_bytes(&fs.join(SECURE_BOOT_VAR)).is_some_and(|b| b.last() == Some(&1));
     // How the service's last try went, where it has tried.
@@ -4805,8 +4828,10 @@ fn graphics_pages_where(roots: &Roots, pcis: &[Pci], r: &mut Report, offered: bo
         let text = match (kept, now.changed.filter(|&n| n > 0)) {
             (true, None) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one."), vec![]),
             (false, None) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one; it was put in by hand, and is out again at the next start."), vec![]),
-            (true, Some(n)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for)."), vec![Data(thousands(n))]),
-            (false, Some(n)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start."), vec![Data(thousands(n))]),
+            (true, Some(1)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for)."), vec![]),
+            (false, Some(1)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start."), vec![]),
+            (true, Some(n)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for)."), vec![Number(n)]),
+            (false, Some(n)) => Phrase(en!("Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2\u{a0}MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one ({} large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start."), vec![Number(n)]),
         };
         let detail = r.describe(title, text);
         r.fine.push(Fine { title: title.into(), detail });
@@ -7454,7 +7479,6 @@ mod tests {
         assert!(!held("etc/security/limits.d/99-site.conf", "* hard nofile 65536\n").contains(said));
         assert!(held("usr/lib/systemd/user.conf.d/99-site.conf", "[Manager]\nDefaultLimitNOFILE=1024:1048576\n").contains(&format!("/usr/lib/systemd/user.conf.d/99-site.conf {said}")));
         assert!(!held("etc/systemd/user.conf.d/10-site.conf", "[Manager]\nDefaultLimitNOFILE=1024:1048576\n").contains(said));
-        assert_eq!((thousands(7), thousands(1024), thousands(1_048_576)), ("7".into(), "1,024".into(), "1,048,576".into()));
     }
 
     /// Language: judged by what a program started now gets. Deskbar
@@ -7674,6 +7698,10 @@ mod tests {
     /// take the room for windows' buffers; not otherwise.
     #[test]
     fn swap_as_large_as_memory_is_suggested() {
+        crate::test_language::in_language("de", swap_as_large_as_memory_is_suggested_in_german);
+    }
+
+    fn swap_as_large_as_memory_is_suggested_in_german() {
         let (fs, roots) = machine("swap-size");
         let w = |p: &str, c: &str| {
             let path = fs.join(p);
@@ -7703,6 +7731,7 @@ mod tests {
         w("sys/kernel/livepatch/olo_gpu_memory/enabled", "1\n");
         let r = look(&roots);
         let f = r.find("swap-size").unwrap();
+        assert!(crate::app::shown(&r, "de").contains("8,59 GB"));
         assert_eq!((f.severity, f.title.as_str()), (Severity::Suggestion, "More swap, for what should be swapped"));
         assert!(f.detail.starts_with("Swap is 8.59\u{a0}GB in compressed memory, and the computer has 66.83\u{a0}GB of memory."), "{}", f.detail);
         assert!(f.detail.contains("Empty, it takes about 230.4\u{a0}MB for the kernel's own tables"), "{}", f.detail);
@@ -7910,11 +7939,12 @@ mod tests {
             language(&roots, &processes(&fs), &mut r);
             file_limits_demo(&mut r);
             let report = serde_json::to_value(&r).unwrap();
+            assert!(r.find("open-files").unwrap().title.contains("524,288"));
             assert!(r.find("language").unwrap().detail.contains("en_GB.UTF-8"));
             assert!(r.find("open-files").unwrap().detail.contains("2 other Olo programs"));
             assert!(r.find("inotify-instances").unwrap().detail.contains("101 are taken"));
             let de = crate::app::shown(&r, "de");
-            for text in ["Sprache festlegen", "en_GB.UTF-8", "Olos Fensterserver", "2 weitere Olo-Programme", "101 davon", "Grenze erhöhen"] {
+            for text in ["Sprache festlegen", "en_GB.UTF-8", "Olos Fensterserver", "524.288", "2 weitere Olo-Programme", "101 davon", "Grenze erhöhen"] {
                 assert!(de.contains(text), "missing {text} in {de}");
             }
             let ja = crate::app::shown(&r, "ja");
@@ -9575,13 +9605,15 @@ WantedBy=multi-user.target
             std::fs::write(card.join("class"), "0x030000").unwrap();
             std::fs::write(card.join("vendor"), "0x8086").unwrap();
             std::os::unix::fs::symlink("xe", card.join("driver")).unwrap();
-            std::fs::write(fs.join(SWAPS_PATH), "Filename Type Size Used Priority\n/dev/zram0 partition 1024 0 100\n/sample file 1024 0 1\n").unwrap();
+            std::fs::write(fs.join(SWAPS_PATH), "Filename Type Size Used Priority\n/dev/zram0 partition 527344 0 100\n/sample file 527344 0 1\n").unwrap();
             std::fs::create_dir_all(fs.join(LIVE_PATCHES)).unwrap();
             std::fs::write(roots.bin.join(GPU_MEMORY_PROGRAM), "sample").unwrap();
             std::fs::create_dir_all(fs.join("run/olo-gpu-memory")).unwrap();
             std::fs::write(fs.join("run/olo-gpu-memory/status"), "failed: sam's test (42)").unwrap();
             let mut report = Report::default();
             graphics_swap(&roots, &pci_devices(&fs), &mut report);
+            assert!(report.findings[0].detail.contains("1.08 GB"));
+            assert!(crate::app::shown(&report, "de").contains("1,08 GB"));
             let ja = crate::app::shown(&report, "ja");
             assert!(ja.contains("圧縮メモリとディスク") && ja.contains("sam's test (42)") && ja.contains("最も多く") && ja.contains("スワップを無効にする"), "{ja}");
         });
@@ -9912,6 +9944,10 @@ WantedBy=multi-user.target
     /// the module stays out, each with why. Nothing of another driver.
     #[test]
     fn xe_and_large_pieces_of_graphics_memory() {
+        crate::test_language::in_language("de", xe_and_large_pieces_of_graphics_memory_in_german);
+    }
+
+    fn xe_and_large_pieces_of_graphics_memory_in_german() {
         let (fs, roots) = machine("graphics-pages");
         let w = |p: &str, c: &str| {
             let path = fs.join(p);
@@ -9982,8 +10018,12 @@ WantedBy=multi-user.target
         w("sys/module/olo_gpu_pages/parameters/on", "Y\n");
         w("sys/module/olo_gpu_pages/parameters/changed", "20481\n");
         let r = look(&roots, false);
+        assert!(r.shown_detail(&r.fine[0].title).unwrap().contains("20.481"));
         assert!(r.find("graphics-pages").is_none() && r.find("graphics-pages:service").is_none());
         assert!(r.fine[0].detail.ends_with("(20,481 large pieces asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start."), "{}", r.fine[0].detail);
+        w("sys/module/olo_gpu_pages/parameters/changed", "1\n");
+        assert!(look(&roots, false).fine[0].detail.contains("(1 large piece asked for since it loaded,"));
+        w("sys/module/olo_gpu_pages/parameters/changed", "20481\n");
         // Offered: kept at every start by the fix.
         let f = look(&roots, true).find("graphics-pages:service").unwrap().clone();
         assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Keep It at Every Start"));
@@ -10003,6 +10043,8 @@ WantedBy=multi-user.target
                 fine.detail
             );
         }
+        w("sys/module/olo_gpu_pages/parameters/changed", "1\n");
+        assert!(look(&roots, true).fine[0].detail.contains("(1 large piece asked for since it loaded,"));
         // An older build's program there: brought up to date.
         w("usr/local/libexec/olo/olo-gpu-pages", "an older service");
         let f = look(&roots, true).find("graphics-pages:service").unwrap().clone();

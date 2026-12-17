@@ -25297,10 +25297,10 @@ Resté dans la corbeille : {}.
 {} % restants (alerte sous {} %)
 
 {}% of RAM
-{} % RAM
+{} % RAM
 
 {}% of a core
-{} % d’un cœur
+{} % d’un cœur
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
 {} % des paumes détectées, {} % des doigts pris pour des paumes, sur les touchers mis de côté
@@ -28795,7 +28795,7 @@ one: {n} compilation
 other: {n} compilations
 
 {}, {}% hits
-{}, {} % de succès
+{}, {} % de succès
 
 Its provider refused the sign-in.
 Le fournisseur a refusé la connexion.
@@ -33648,7 +33648,7 @@ Space limit
 Espace maximal
 
 Auto (5%)
-Auto (5 %)
+Auto (5 %)
 
 Auto ({})
 Auto ({})
@@ -34893,3 +34893,13 @@ Vues d’état
 {n} bytes
 one: {n} octet
 other: {n} octets
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Le module d’Olo (olo_gpu_pages) est actif dans le noyau. Le pilote graphique Intel (xe) utilise les blocs libres de 2 Mo ou, à défaut, des blocs plus petits. Aucun programme n’attend pour dessiner. Depuis le chargement, le nombre de demandes de grands blocs atteint 1, sans aucune attente.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Le module d’Olo (olo_gpu_pages) est actif dans le noyau. Le pilote graphique Intel (xe) utilise les blocs libres de 2 Mo ou, à défaut, des blocs plus petits. Aucun programme n’attend pour dessiner. Depuis le chargement, le nombre de demandes de grands blocs atteint 1, sans aucune attente. Le module a été chargé à la main et ne sera plus actif au prochain démarrage.
+
+{} of {n} items
+one: {} sur {n} élément
+other: {} sur {n} éléments

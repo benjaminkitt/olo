@@ -34590,3 +34590,12 @@ Status Views
 
 {n} bytes
 other: {n}바이트
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo의 커널 모듈(olo_gpu_pages)이 작동 중입니다. Intel 그래픽 드라이버(xe)는 비어 있는 2 MB 블록이 없으면 더 작은 블록을 써서 화면을 그릴 때 기다릴 필요가 없습니다. 모듈을 불러온 뒤 큰 블록을 1번 요청했고 한 번도 기다리지 않았습니다.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo의 커널 모듈(olo_gpu_pages)이 작동 중입니다. Intel 그래픽 드라이버(xe)는 비어 있는 2 MB 블록이 없으면 더 작은 블록을 써서 화면을 그릴 때 기다릴 필요가 없습니다. 모듈을 불러온 뒤 큰 블록을 1번 요청했고 한 번도 기다리지 않았습니다. 수동으로 불러온 모듈이므로 다음 부팅 때는 작동하지 않습니다.
+
+{} of {n} items
+other: 항목 {n}개 중 {}개

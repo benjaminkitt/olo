@@ -25297,10 +25297,10 @@ Im Papierkorb geblieben: {}.
 {} % übrig (warnt unter {} %)
 
 {}% of RAM
-{} % RAM
+{} % RAM
 
 {}% of a core
-{} % Kernlast
+{} % Kernlast
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
 {} % der Handballen erkannt, {} % der Finger für Handballen gehalten, bei zurückgehaltenen Berührungen
@@ -33644,7 +33644,7 @@ Space limit
 Speichergrenze
 
 Auto (5%)
-Automatisch (5 %)
+Automatisch (5 %)
 
 Auto ({})
 Automatisch ({})
@@ -34889,3 +34889,13 @@ Statusansichten
 {n} bytes
 one: {n} Byte
 other: {n} Byte
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olos Kernelmodul (olo_gpu_pages) ist aktiv. Der Intel-Grafiktreiber (xe) verwendet freie Blöcke von 2 MB oder weicht sofort auf kleinere aus. So wartet beim Zeichnen kein Programm. Seit dem Laden hat der Treiber einmal einen großen Block angefordert. Er musste nie warten.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olos Kernelmodul (olo_gpu_pages) ist aktiv. Der Intel-Grafiktreiber (xe) verwendet freie Blöcke von 2 MB oder weicht sofort auf kleinere aus. So wartet beim Zeichnen kein Programm. Seit dem Laden hat der Treiber einmal einen großen Block angefordert. Er musste nie warten. Das Modul wurde von Hand geladen und ist nach dem Neustart nicht mehr aktiv.
+
+{} of {n} items
+one: {} von {n} Objekt
+other: {} von {n} Objekten

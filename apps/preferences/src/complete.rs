@@ -180,10 +180,23 @@ fn lint_state(v: usize) -> (Shell, bool, bool, Option<Stats>, Option<String>) {
     }
 }
 
+#[test]
+fn locale_figures_in_the_training_summary() {
+    crate::test_language::in_language("de", || {
+        let stats = protocol::demo_stats();
+        let mut tune = stats.last_tune.unwrap();
+        tune.micros = 3200;
+        let summary = learned(&tune, stats.last_tune_at);
+        for reading in ["2.700", "3,2 ms", "85,9 %", "84,1 %"] {
+            assert!(summary.contains(reading), "{summary}");
+        }
+    });
+}
+
 /// "98.8%", "100%".
 fn percent(v: f32) -> String {
     let p = v * 100.0;
-    if p >= 99.95 || p <= 0.05 { format!("{p:.0}%") } else { format!("{p:.1}%") }
+    style::percent(f64::from(p), usize::from(p > 0.05 && p < 99.95))
 }
 
 /// "3 November at 23:24".
@@ -197,7 +210,7 @@ fn when(at: i64) -> String {
 fn learned(t: &Tuned, at: i64) -> String {
     let when = when(at);
     let ms = t.micros as f64 / 1000.0;
-    let took = if ms < 10.0 { format!("{ms:.1} ms") } else { format!("{ms:.0} ms") };
+    let took = format!("{} ms", style::fixed(ms, usize::from(ms < 10.0)));
     let (n, now, was) = (style::thousands(t.examples), percent(t.after.top1), percent(t.before.top1));
     if !t.kept {
         olo_kit::tr!("Learned {} from {} examples in {}, but did no better on your newest commands, so it kept what it had: its first suggestion right {} of the time.", when, n, took, was)

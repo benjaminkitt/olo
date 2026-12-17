@@ -25778,10 +25778,10 @@ Olo не удалось восстановить прежние настройк
 Осталось {} % (предупреждать ниже {} %)
 
 {}% of RAM
-{}% ОЗУ
+{} % ОЗУ
 
 {}% of a core
-{}% ядра
+{} % ядра
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
 Распознано {} % касаний ладонью. За ладонь принято {} % касаний пальцем. Данные проверочной выборки
@@ -34235,7 +34235,7 @@ Space limit
 Лимит места
 
 Auto (5%)
-Авто (5 %)
+Авто (5 %)
 
 Auto ({})
 Авто ({})
@@ -35490,3 +35490,15 @@ one: {n} байт
 few: {n} байта
 many: {n} байт
 other: {n} байта
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Модуль ядра Olo (olo_gpu_pages) работает. Графический драйвер Intel (xe) берёт свободные блоки по 2 МБ, а если их нет, сразу использует блоки поменьше. При отрисовке программы не ждут. С момента загрузки модуля число запросов крупных блоков составило 1. Ожидания не было.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Модуль ядра Olo (olo_gpu_pages) работает. Графический драйвер Intel (xe) берёт свободные блоки по 2 МБ, а если их нет, сразу использует блоки поменьше. При отрисовке программы не ждут. С момента загрузки модуля число запросов крупных блоков составило 1. Ожидания не было. Модуль загружен вручную и после перезагрузки работать не будет.
+
+{} of {n} items
+one: {} из {n} элемента
+few: {} из {n} элементов
+many: {} из {n} элементов
+other: {} из {n} элементов

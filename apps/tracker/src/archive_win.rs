@@ -420,9 +420,10 @@ impl View for ArchiveWin {
         let names = rows.clone();
         // An archive can open in a tab of a narrower folder window.
         let modified = file_panel::modified_width();
+        let size = file_panel::size_width().max(80.0);
         let room = f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET - olo_kit::widgets::SCROLL_BAR - 6.0;
-        let name = (room - 80.0 - modified).clamp(96.0, 300.0);
-        let columns: Rc<[Column]> = Rc::from(vec![Column::new("Name", name), Column::new("Size", 80.0).right(), Column::new("Modified", modified)]);
+        let name = (room - size - modified).clamp(96.0, 300.0);
+        let columns: Rc<[Column]> = Rc::from(vec![Column::new("Name", name), Column::new("Size", size).right(), Column::new("Modified", modified)]);
         let list = ColumnListView::new(cx, "archive-list", &self.list, columns, rows.len(), move |_: &ArchiveWin, cell, g| {
             let Some(n) = rows.get(cell.row) else { return };
             match cell.column {
@@ -477,7 +478,10 @@ impl View for ArchiveWin {
                 (if *failed { s.color(olo_kit::style::c(p.failure)) } else { s.dim(true) }).into_element()
             }
             (None, None) => StringView::new(
-                self.entries.as_ref().map(|e| olo_kit::tr!("{} items in it, {} unpacked", e.len(), olo_kit_base::files::format_size(e.iter().map(|x| x.size).sum()))).unwrap_or_default(),
+                self.entries
+                    .as_ref()
+                    .map(|e| olo_kit::tr!("{} items in it, {} unpacked", olo_kit::style::thousands(e.len()), olo_kit_base::files::format_size(e.iter().map(|x| x.size).sum())))
+                    .unwrap_or_default(),
             )
             .dim(true)
             .cut(true)

@@ -34892,3 +34892,13 @@ Status Views
 {n} bytes
 one: {n} बाइट
 other: {n} बाइट
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo का कर्नेल मॉड्यूल (olo_gpu_pages) सक्रिय है। Intel का ग्राफ़िक्स ड्राइवर (xe) 2 MB के खाली ब्लॉक लेता है। वे न मिलें तो छोटे ब्लॉक लेता है। इसलिए चित्र बनाने के लिए किसी को इंतज़ार नहीं करना पड़ता। मॉड्यूल लोड होने के बाद ड्राइवर ने एक बार एक बड़ा ब्लॉक माँगा और कभी इंतज़ार नहीं किया।
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo का कर्नेल मॉड्यूल (olo_gpu_pages) सक्रिय है। Intel का ग्राफ़िक्स ड्राइवर (xe) 2 MB के खाली ब्लॉक लेता है। वे न मिलें तो छोटे ब्लॉक लेता है। इसलिए चित्र बनाने के लिए किसी को इंतज़ार नहीं करना पड़ता। मॉड्यूल लोड होने के बाद ड्राइवर ने एक बार एक बड़ा ब्लॉक माँगा और कभी इंतज़ार नहीं किया। मॉड्यूल हाथ से लोड किया गया था। रीस्टार्ट के बाद यह सक्रिय नहीं रहेगा।
+
+{} of {n} items
+one: {n} आइटम में से {}
+other: {n} आइटम में से {}

@@ -34889,3 +34889,13 @@ Statusweergaven
 {n} bytes
 one: {n} byte
 other: {n} bytes
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+De kernelmodule van Olo (olo_gpu_pages) is actief. Het grafische stuurprogramma van Intel (xe) gebruikt vrije blokken van 2 MB of anders kleinere blokken. Geen enkel programma hoeft te wachten om te tekenen. Sinds het laden heeft het stuurprogramma eenmaal een groot blok aangevraagd zonder ooit te wachten.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+De kernelmodule van Olo (olo_gpu_pages) is actief. Het grafische stuurprogramma van Intel (xe) gebruikt vrije blokken van 2 MB of anders kleinere blokken. Geen enkel programma hoeft te wachten om te tekenen. Sinds het laden heeft het stuurprogramma eenmaal een groot blok aangevraagd zonder ooit te wachten. De module is handmatig geladen en is bij de volgende start niet meer actief.
+
+{} of {n} items
+one: {} van {n} onderdeel
+other: {} van {n} onderdelen
