@@ -234,6 +234,8 @@ pub struct Parts {
     /// Areas what's in them is centred across, though nothing fills
     /// them (a tab hanging in a strip).
     pub bands: Vec<Rect>,
+    /// Elements whose splitter grips take drags but draw nothing.
+    pub undrawn_grips: Vec<u64>,
     /// The controls (`Control`), from the agent tree.
     pub controls: Vec<Control>,
     /// Text a clip cut short.

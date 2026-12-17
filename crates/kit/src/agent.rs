@@ -311,11 +311,11 @@ pub(crate) fn reviews(menus: bool) -> Vec<WindowReview> {
         if protected(cx) || (menu && !menus) {
             return;
         }
-        crate::review::when_drawn(cx, move |cx, parts| {
+        crate::review::when_drawn(cx, move |cx, mut parts| {
             if protected(cx) {
                 return;
             }
-            let mut review = crate::review::review_parts(cx, dark, parts).0;
+            let mut review = crate::review::review_parts(cx, dark, &mut parts).0;
             // (A menu is a list along its window's edges, which sets its own insets (its pad,
             // `menu.rs`), as the window-edge check leaves a list's be: Telegram's More, its
             // first row 10 points under its top, was "inset it" at every scale, 2026-12-09.)

@@ -249,19 +249,16 @@ fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -
 fn check<V: View>(window: &WindowHandle<V>, dark: bool) -> (Vec<(String, String)>, f32, f32, f32) {
     let (tx, rx) = mpsc::channel();
     window.with(move |cx| {
-        crate::review::when_drawn(cx, move |cx, parts| {
-            let (review, (over, slack)) = crate::review::review_parts(cx, dark, parts);
-            let size = cx.viewport_size();
-            let lowest = cx
-                .agent_nodes()
+        crate::review::when_drawn(cx, move |cx, mut parts| {
+            let (review, (over, slack)) = crate::review::review_parts(cx, dark, &mut parts);
+            let height = f32::from(cx.viewport_size().height);
+            let lowest = parts
+                .controls
                 .iter()
-                .filter_map(|n| {
-                    let bottom = f32::from(n.bounds.bottom());
-                    let clip = n.clip?;
-                    // (The window's own clip is the window: overflowing it
-                    // counts.)
-                    let whole = clip.origin.y <= px(0.5) && clip.size.height >= size.height - px(0.5);
-                    Some(if whole { bottom } else { bottom.min(f32::from(clip.bottom())) })
+                .map(|c| {
+                    // A window clip still counts anything that runs past the bottom.
+                    let whole = c.clip.top() <= 0.5 && c.clip.height() >= height - 0.5;
+                    if whole { c.rect.bottom() } else { c.rect.bottom().min(c.clip.bottom()) }
                 })
                 .fold(0.0, f32::max);
             let errors = review

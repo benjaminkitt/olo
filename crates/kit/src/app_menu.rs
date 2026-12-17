@@ -611,6 +611,7 @@ mod tests {
     fn what_it_finds() {
         let menus = vec![
             Menu::new("File").item("New", "new").item("Find", "find").item("Close", "close").item("Print…", "print"),
+            Menu::new("Edit").item("Step Back", "undo").item("Step Forward", "redo"),
             Menu::new("View").item("Copy", "copy").item("Sound Preferences…", "pref:sound"),
         ];
         let found: Vec<String> = review(&menus).into_iter().map(|(_, t)| t).collect();
@@ -618,6 +619,8 @@ mod tests {
         assert!(found.iter().any(|t| t.contains("Quit isn't its last")), "{found:?}");
         assert!(found.iter().any(|t| t == "File ▸ Find: belongs in Edit"), "{found:?}");
         assert!(found.iter().any(|t| t == "File ▸ Find: say “Find…”"), "{found:?}");
+        assert!(found.iter().any(|t| t == "Edit ▸ Step Back: say “Undo”"), "{found:?}");
+        assert!(found.iter().any(|t| t == "Edit ▸ Step Forward: say “Redo”"), "{found:?}");
         assert!(found.iter().any(|t| t == "View ▸ Copy: belongs in Edit"), "{found:?}");
         assert!(found.iter().any(|t| t.contains("a bar's one way to settings is its Preferences…")), "{found:?}");
     }

@@ -73,6 +73,15 @@ fn kb(b: Bounds<Pixels>) -> checks::Rect {
     checks::Rect::from_min_max(checks::pos2(x, y), checks::pos2(x + f32::from(b.size.width), y + f32::from(b.size.height)))
 }
 
+/// The grip stays in the agent tree. Only the panes beside it draw edges.
+pub(crate) fn undrawn_grip(g: &mut Painter) {
+    if let Some(&id) = g.lineage().first()
+        && let Some(parts) = g.ext::<Parts>()
+    {
+        parts.undrawn_grips.push(id);
+    }
+}
+
 /// A rectangle filled (`style`'s lines, frames and fills).
 pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>) {
     if !recording(g) {
@@ -320,35 +329,40 @@ pub(crate) fn when_drawn(cx: &mut WindowCx, read: impl FnOnce(&mut WindowCx, Par
 
 /// Review a settled test window or an offscreen drawing.
 pub(crate) fn review_window(cx: &mut WindowCx, dark: bool) -> (WindowReview, (f32, f32)) {
-    let parts = drawn_parts(cx);
-    review_parts(cx, dark, parts)
+    let mut parts = drawn_parts(cx);
+    review_parts(cx, dark, &mut parts)
 }
 
-pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, mut parts: Parts) -> (WindowReview, (f32, f32)) {
+pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, parts: &mut Parts) -> (WindowReview, (f32, f32)) {
     // (What was drawn for the review is as good as any: nothing more
     // to draw.)
     let size = cx.viewport_size();
     let whole = kb(Bounds { origin: Default::default(), size });
     let nodes = cx.agent_nodes();
-    parts.controls = nodes
-        .iter()
-        .map(|n| Control {
+    // Keep each control with its own lineage when skipping a grip.
+    // Other Splitters, such as a folder's column lines, do draw.
+    parts.controls.reserve(nodes.len());
+    for (n, lineage) in nodes.iter().zip(cx.agent_lineages()) {
+        if n.role == "Splitter" && lineage.first().is_some_and(|id| parts.undrawn_grips.contains(id)) {
+            continue;
+        }
+        if !lineage.is_empty() {
+            parts.control_lineages.push((parts.controls.len(), lineage));
+        }
+        parts.controls.push(Control {
             rect: kb(n.bounds),
             clip: n.clip.map_or(whole, kb),
             role: n.role.to_owned(),
             name: n.name.as_ref().map(|s| s.to_string()).unwrap_or_default(),
             clickable: n.clickable,
             element: None,
-        })
-        .collect();
-    // (Where each is in the window's tree: what a tab view or a box holds
-    // is in its pane or box, wherever it is laid out.)
-    parts.control_lineages = cx.agent_lineages().into_iter().enumerate().filter(|(_, l)| !l.is_empty()).collect();
+        });
+    }
     // (Room what is hidden keeps, for the empty space at the foot.)
     parts.kept = cx.kept_room().into_iter().map(kb).collect();
     let (w, h) = (f32::from(size.width), f32::from(size.height));
     let scale = cx.scale_factor();
-    let mut findings = checks::review(&parts, w, h, scale);
+    let mut findings = checks::review(parts, w, h, scale);
     if crate::words::auditing() {
         let mut full = cx.cut_texts().into_iter().map(|(rect, text)| (kb(rect), text.to_string(), false)).collect::<Vec<_>>();
         // Paragraphs are painted by the Interface Kit. Read their visible
@@ -420,7 +434,7 @@ pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, mut parts: Parts) -> (
         width: 0.0,
         height: 0.0,
     }));
-    let fit = (checks::overflow_depth(&parts, scale), checks::bottom_slack(&parts, w, h));
+    let fit = (checks::overflow_depth(parts, scale), checks::bottom_slack(parts, w, h));
     let resizing = cx.commit_is_held() || (cx.resize_pending() && !cx.held_state().held() && cx.root_view::<Frame>().is_some_and(Frame::awaiting_fit));
     (WindowReview { title: cx.window_title().to_string(), width: w as u32, height: h as u32, scale, dark, layer: None, surface: cx.surface_id(), resizing, menu: false, findings }, fit)
 }
@@ -429,6 +443,52 @@ pub(crate) fn review_parts(cx: &mut WindowCx, dark: bool, mut parts: Parts) -> (
 mod tests {
     use super::*;
     use crate::{Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, open_window, widgets::{Button, TextField}};
+
+    #[test]
+    fn review_measures_painted_dividers_and_agents_keep_the_grips() {
+        use crate::{
+            agent, canvas, px, style,
+            widgets::{SidePane, Split, StringView, side_divider, split_divider},
+        };
+
+        struct Preview;
+        impl View for Preview {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                // Put a time equally close to a drag target and to a painted divider.
+                let pane = |x| div().absolute().left(px(x)).top(px(20.)).w(px(100.)).h(px(60.)).child(StringView::new("12:34").height(18.));
+                let grip = split_divider(&Split::new(80., 40.), 24., "Preview", |_, _| {});
+                let line = canvas(|g, b| {
+                    style::fill_rect(g, b, style::secondary_text(&crate::theme::palette()));
+                    g.agent(agent::Node { role: "Splitter", name: Some("Columns".into()), bounds: b, enabled: true, clickable: true, ..Default::default() });
+                })
+                .absolute()
+                .top(px(18.))
+                .w(px(100.))
+                .h(px(6.));
+                div()
+                    .relative()
+                    .size_full()
+                    .child(pane(20.).child(grip))
+                    .child(side_divider(&SidePane::new(150., 80.), 150., 20., 32., "Details", |_, _| {}))
+                    .child(pane(160.).child(line))
+                    .child(div().absolute().left(px(256.)).top(px(32.)).child(Button::new("Open")))
+            }
+        }
+
+        let mut lint = crate::lint::Lint::new();
+        let options = WindowOptions::new("Preview", 360., 80.);
+        let found = lint.window(&options, |_| Preview);
+        let reported = |name: &str| found.iter().any(|f| f.scale == 1.5 && f.kind == "crowded" && f.text.contains(name));
+        assert!(reported("Columns"), "{found:?}");
+        assert!(found.iter().any(|f| f.kind == "overlap" && f.text.contains("Columns") && f.text.contains("Button")), "{found:?}");
+        assert!(!reported("Preview") && !reported("Details"), "{found:?}");
+        let tree = lint.trees(&options, |_| Preview);
+        for (name, value) in [("Preview", "80"), ("Details", "150")] {
+            assert!(tree[0].1.iter().any(|n| n.role == "Splitter" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(value)));
+        }
+    }
 
     #[test]
     fn review_waits_for_a_queued_press_and_records_the_moved_rows() {
