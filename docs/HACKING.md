@@ -19476,6 +19476,11 @@ be read is a new document only when the system reports it missing
 (`ErrorKind::NotFound`). After any other error the window says that the
 file couldn't be opened, and closes.
 
+A save answers for the generation it wrote. When the document has
+changed since (a letter typed while the worker was writing), it is
+unsaved again, and what was to follow the save, closing or reverting,
+asks about those changes first (`DocView::saved`, through `leave`).
+
 `doc.rs` is the model and is unit-tested. The app is on olo-kit, laid
 out as the Viewer: each document is its window's own view, `DocView`,
 on a looper of its own, and does for itself what its file needs (reads

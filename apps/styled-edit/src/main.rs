@@ -2611,7 +2611,14 @@ impl DocView {
                 self.latin1 = false;
                 self.doc.saved_generation = generation;
                 to_hub(ToHub::Showing(self.id, self.path.clone()));
-                self.finish(after, cx);
+                // What was to follow the save (closing, reverting) goes
+                // by the document as it is now. Changed while the
+                // worker wrote it (a letter typed, a picture that
+                // arrived), it is unsaved again, and `leave` asks about
+                // those changes before it lets them go.
+                if after != After::Nothing {
+                    self.leave(after, cx);
+                }
             }
             // The disk can't keep the styles: nothing was written, and
             // the document is as unsaved as it was.
@@ -3592,6 +3599,41 @@ mod tests {
         for paragraph in super::styles_not_kept_said("Minutes.txt").split("\n\n") {
             assert!(says(paragraph), "the alert doesn’t say “{paragraph}”: {:?}", said());
         }
+        window.close();
+    }
+
+    /// Closing an unsaved document and choosing Save closes it once the
+    /// save has answered. A letter typed while the worker was writing is
+    /// not in what was written: closing then would lose it without a
+    /// word, so the window stays, the letter unsaved, and asks again.
+    #[test]
+    fn a_document_changed_while_its_save_was_written_is_asked_about_again_before_it_closes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Minutes.txt");
+        let window = open(None);
+        // Typed in, closed and Save chosen: its save is under way (the
+        // answer is held here), to close the window after.
+        let generation = on(&window, |d, _| {
+            let change = d.doc.replace(0..0, "Agenda", 0..0);
+            d.changed(change, 6..6);
+            d.saving = true;
+            d.after_save = After::Close;
+            d.doc.generation
+        });
+        // One more letter while the worker writes, then its answer.
+        on(&window, |d, _| {
+            let change = d.doc.replace(6..6, "s", 6..6);
+            d.changed(change, 7..7);
+        });
+        std::fs::write(&path, "Agenda").unwrap();
+        window.messenger().send(DocMsg::Saved(generation, path, Ok(())));
+        // (A window that closed gives no answer.)
+        let (tx, rx) = mpsc::channel();
+        window.update(move |d, _| {
+            let _ = tx.send((d.doc.text().to_owned(), d.doc.edited(), d.asking));
+        });
+        assert_eq!(rx.recv_timeout(HANG_GUARD).ok(), Some(("Agendas".to_owned(), true, true)), "the window closed over a letter typed while its save was written, or didn’t ask about it");
         window.close();
     }
 
