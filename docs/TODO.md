@@ -19819,6 +19819,14 @@ spaces when another filter changes. Four tests, each failing on main
   - On Providers in German, "Studio · The host did not answer." is
     English. It may be the fixture's or the daemon's text; find which
     (P3, seen in stage 3's pictures).
+- **Browser: one control that clears every site's cached files.**
+  Found missing on 2026-12-17 while deciding to keep the engine's
+  own settings page out of Olo: Clear History… removes visits and
+  suggestions, and Site Permissions clears one site, so nothing of
+  Browser's own empties the whole cache. A feature with its own
+  design (Fable's): where it sits in Preferences, what it says it
+  removes, and what it says when a cache could not be cleared, which
+  engine patch 0014 can now report for one site.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
