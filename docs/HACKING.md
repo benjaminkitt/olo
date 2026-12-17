@@ -2382,18 +2382,23 @@ anchor, corner, on_choose)` (`MenuField`'s is one). `on_choose` gets the
 chosen item's command: an app's own context menus use its menu bar's
 command names and send them where the bar's go.
 
-A menu taller than its display is as tall as the display allows (by
-`olo_kit::display_height`: its window's display, else, before a popup is
-told which it's on, the shortest the app knows of, else the smallest
-screen; never unbounded) (24 pt
-off its top and bottom, a whole number of items and one arrow, so
-neither end shows half an item) and scrolls, as BeOS's did: an arrow at
-each end there's more past, which scrolls it (480 pt/s, a tick every
-8 ms only while the pointer rests there and there's more) with the item
-under the pointer lit as they pass; the wheel scrolls it, and ↑↓ bring
-the item chosen into view. A pop-up field's menu opens scrolled to the
-item chosen, over the field. Agents read every item, shown or not, and
-the arrows (Scroll Up, Scroll Down).
+A long menu scrolls within a fixed height. The kit budgets 24 pt at
+each edge of the display, one arrow and as many rows as fit.
+`olo_kit::display_height` uses the window's display, the shortest known
+display if the window has none yet, or the smallest supported screen.
+At each end the kit fits whole rows from that end, counting separators
+at their own height in device pixels. It centres the arrow in the space
+left over. In Armada's Colors menu on a 540 pt display, the separator
+near the top leaves 26 pt for Scroll Down and the last page leaves
+16 pt for Scroll Up. Drawing, pointer events and agent buttons use
+the same edges.
+
+Resting the pointer on an arrow scrolls the menu at 480 pt/s, with a
+tick every 8 ms while there's more to show. The item under the pointer
+lights as the rows pass. The wheel scrolls the menu and ↑↓ bring the
+chosen item into view. A pop-up field opens its menu with the chosen
+item over the field. Agents can read every item, including those off
+screen, and the arrows (Scroll Up, Scroll Down).
 
 Typing in an open menu lights the item whose name starts with what was
 typed. It works in every kit menu (the menu bar's, a context menu, a

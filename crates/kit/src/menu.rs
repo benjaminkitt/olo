@@ -793,6 +793,19 @@ impl Pitch {
         self.pixels(item) / self.scale
     }
 
+    /// How many device pixels whole rows fill, starting at either end.
+    fn whole_rows<'a>(&self, rows: impl Iterator<Item = &'a MenuItem>, budget: f32) -> f32 {
+        let mut used = 0.0;
+        for row in rows {
+            let next = used + self.pixels(row);
+            if next > budget {
+                break;
+            }
+            used = next;
+        }
+        used
+    }
+
     /// An item's height in points (the scroll arrows count by them).
     fn item_points(&self) -> f32 {
         self.item / self.scale
@@ -1242,7 +1255,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
     let h = if full_h <= room {
         full_h
     } else {
-        // Whole items and one arrow: at either end, nothing half shown.
+        // Budget for one arrow. ScrollEnds accounts for separators within that height.
         let n = ((room - 2.0 * pad - ARROW_HEIGHT) / item).floor().max(4.0);
         (2.0 * pad + ARROW_HEIGHT + n * item).ceil()
     };
@@ -1271,6 +1284,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             Parent::Menu { popup, bar_root } => (Some(popup), bar_root),
             Parent::Standalone => (None, None),
         };
+        let ends = ScrollEnds::new(&menu, pitch, h, counts);
         let mut popup = MenuPopup {
             menu,
             selected,
@@ -1289,7 +1303,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             scrolling: None,
             pointer: None,
             on_close,
-            scale: Cell::new(pitch.scale),
+            ends: Cell::new(ends),
             counts,
         };
         if lit.is_some() {
@@ -1326,12 +1340,8 @@ pub struct MenuPopup {
     /// A press began in it (a click, rather than the release of the
     /// press that opened it).
     pressed_inside: bool,
-    /// Scrolled this far down its items (a menu taller than its display),
-    /// of [`Self::content`] in all, [`Self::view_h`] showing (arrows
-    /// included): both from its pitch at the scale it's drawn at, and its
-    /// height as it opened (kept as it opened, an open menu moved to
-    /// another scale could no longer scroll to its last items: Astra's
-    /// review, 2026-11-28).
+    /// The window keeps its opening height. Moving to a different
+    /// scale can change how far the rows scroll within it.
     scroll: f32,
     height: f32,
     /// Scrolling while the pointer rests on an arrow: which way, the
@@ -1341,12 +1351,9 @@ pub struct MenuPopup {
     pointer: Option<Point<Pixels>>,
     /// Told, in the window it opened over, once it has gone.
     on_close: Option<OnClose>,
-    /// The scale it was last drawn at: its rows stand on that one's
-    /// pixels ([`Pitch`]), and the pointer finds them there.
-    scale: Cell<f32>,
-    /// How many items and separators it has: its height at any pitch
-    /// worked out at once, not summed row by row at each move of the
-    /// pointer (`content`; Astra's review, 2026-11-29).
+    /// The edges at the scale we last drew, also used for pointer events.
+    ends: Cell<ScrollEnds>,
+    /// Counts of items and separators for a change of scale.
     counts: (usize, usize),
 }
 
@@ -1370,6 +1377,34 @@ fn content_of(counts: (usize, usize), pitch: &Pitch) -> f32 {
 fn counts(menu: &Menu) -> (usize, usize) {
     let separators = menu.items.iter().filter(|i| matches!(i, MenuItem::Separator)).count();
     (menu.items.len() - separators, separators)
+}
+
+/// A separator takes about half a row. Count whole rows from each end
+/// independently, since the first and last pages can have different
+/// separators. The arrow on each page gets the pixels left over.
+#[derive(Clone, Copy)]
+struct ScrollEnds {
+    pitch: Pitch,
+    max_scroll: f32,
+    bottom: f32,
+    first_bottom: f32,
+    last_top: f32,
+}
+
+impl ScrollEnds {
+    fn new(menu: &Menu, pitch: Pitch, height: f32, counts: (usize, usize)) -> Self {
+        let scale = pitch.scale;
+        let bottom = (height * scale).round() - pitch.pad;
+        let room = bottom - pitch.pad;
+        let max_scroll = ((content_of(counts, &pitch) * scale).round() - room).max(0.0) / scale;
+        let mut ends = Self { pitch, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
+        if max_scroll > 0.0 {
+            let budget = room - (ARROW_HEIGHT * scale).round();
+            ends.first_bottom = (pitch.pad + pitch.whole_rows(menu.items.iter(), budget)) / scale;
+            ends.last_top = (bottom - pitch.whole_rows(menu.items.iter().rev(), budget)) / scale;
+        }
+        ends
+    }
 }
 
 /// What a menu is told: a moment has passed with the pointer resting on
@@ -1402,7 +1437,7 @@ impl MenuPopup {
 
     /// How its rows stand on the pixels it was last drawn on.
     fn pitch(&self) -> Pitch {
-        Pitch::at(self.scale.get())
+        self.ends.get().pitch
     }
 
     /// Each item's index and where it is in a menu `width` wide (as
@@ -1436,17 +1471,12 @@ impl MenuPopup {
 
     /// How far it can scroll.
     fn max_scroll(&self) -> f32 {
-        (self.content() - self.view_h()).max(0.0)
-    }
-
-    /// How tall all its items are, at its pitch now.
-    fn content(&self) -> f32 {
-        content_of(self.counts, &self.pitch())
+        self.ends.get().max_scroll
     }
 
     /// How much of them shows: its height less its pads, at its pitch now.
     fn view_h(&self) -> f32 {
-        self.height - 2.0 * self.pitch().pad_points()
+        self.ends.get().bottom - self.pitch().pad_points()
     }
 
     /// How far down it's scrolled, kept within what it can scroll at its
@@ -1455,19 +1485,34 @@ impl MenuPopup {
         self.scroll.clamp(0.0, self.max_scroll())
     }
 
-    /// The arrows shown: more above, more below.
-    fn arrows(&self) -> (bool, bool) {
-        (self.scrolled() > 0.5, self.scrolled() < self.max_scroll() - 0.5)
+    /// The exposed rows run from the bottom of Scroll Up to the top
+    /// of Scroll Down. Between the ends both arrows have their usual height.
+    fn item_edges(&self) -> (f32, f32) {
+        let ends = self.ends.get();
+        let pad = ends.pitch.pad_points();
+        let bottom = ends.bottom;
+        let scale = ends.pitch.scale;
+        let scroll = (self.scrolled() * scale).round();
+        let max = (ends.max_scroll * scale).round();
+        if max == 0.0 {
+            (pad, bottom)
+        } else if scroll == 0.0 {
+            (pad, ends.first_bottom)
+        } else if scroll == max {
+            (ends.last_top, bottom)
+        } else {
+            (pad + ARROW_HEIGHT, bottom - ARROW_HEIGHT)
+        }
     }
 
     /// The scroll arrow under `p` (window coordinates): -1 up, 1 down.
     fn arrow_at(&self, p: Point<Pixels>) -> Option<f32> {
-        let (up, down) = self.arrows();
+        let (top, bottom) = self.item_edges();
         let y = f32::from(p.y);
         let pad = self.pitch().pad_points();
-        if up && y < pad + ARROW_HEIGHT {
+        if top > pad && y < top {
             Some(-1.0)
-        } else if down && y > pad + self.view_h() - ARROW_HEIGHT {
+        } else if bottom < self.ends.get().bottom && y >= bottom {
             Some(1.0)
         } else {
             None
@@ -1510,7 +1555,9 @@ impl MenuPopup {
         let pitch = self.pitch();
         let top = pitch.offset(&self.menu, i);
         let h = pitch.height(&self.menu.items[i]);
-        let (lo, hi) = (self.scrolled() + ARROW_HEIGHT, self.scrolled() + self.view_h() - ARROW_HEIGHT);
+        let (start, end) = self.item_edges();
+        let lo = self.scrolled() + start - pitch.pad_points();
+        let hi = self.scrolled() + end - pitch.pad_points();
         if top < lo {
             self.scroll_to(top - ARROW_HEIGHT);
         } else if top + h > hi {
@@ -1783,14 +1830,16 @@ impl MenuPopup {
         let p = theme::palette();
         // (Its rows on this window's pixels, where the pointer finds them
         // too.)
-        self.scale.set(g.scale_factor());
+        if self.pitch().scale != g.scale_factor() {
+            self.ends.set(ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts));
+        }
         let pitch = self.pitch();
         let menu = &self.menu;
         let selected = self.selected;
         let open = self.sub.map(|(i, _)| i);
         let (icon_left, label_left) = columns(menu);
         let key_right = ITEM_RIGHT + arrow_column(menu);
-        let (arrow_up, arrow_down) = self.arrows();
+        let (top, bottom) = self.item_edges();
         let ground = menu_ground(&p);
         paint_frame(g, b, &p, ground);
         let (detail_pref_w, detail_stat_w) = detail_columns(menu);
@@ -1798,11 +1847,12 @@ impl MenuPopup {
         // Scrolled: the items between the arrows, each arrow on the
         // menu's ground.
         let pad = pitch.pad_points();
-        let items_top = b.top() + px(pad + if arrow_up { ARROW_HEIGHT } else { 0.0 });
-        let items_bottom = b.bottom() - px(pad + if arrow_down { ARROW_HEIGHT } else { 0.0 });
-        for (on, dir, top) in [(arrow_up, -1.0f32, b.top() + px(pad)), (arrow_down, 1.0, b.bottom() - px(pad + ARROW_HEIGHT))] {
-            if on {
-                let c = style::snap_centred(g, point(b.center().x, top + px(ARROW_HEIGHT / 2.0)), 8.0, 8.0).center();
+        let items_top = b.top() + px(top);
+        let items_bottom = b.top() + px(bottom);
+        for (dir, start, end) in [(-1.0f32, pad, top), (1.0, bottom, self.ends.get().bottom)] {
+            if end > start {
+                let band = Bounds::from_corners(point(left, b.top() + px(start)), point(right, b.top() + px(end)));
+                let c = style::snap_centred(g, band.center(), 8.0, 8.0).center();
                 let mut path = PathBuilder::fill();
                 path.move_to(point(c.x - px(4.5), c.y - px(2.25 * dir)));
                 path.line_to(point(c.x + px(4.5), c.y - px(2.25 * dir)));
@@ -1811,7 +1861,7 @@ impl MenuPopup {
                 if let Ok(path) = path.build() {
                     g.paint_path(path, style::c(p.menu_item_text));
                 }
-                g.agent(agent::Node::button(if dir < 0.0 { "Scroll Up" } else { "Scroll Down" }, Bounds::from_corners(point(left, top), point(right, top + px(ARROW_HEIGHT)))));
+                g.agent(agent::Node::button(if dir < 0.0 { "Scroll Up" } else { "Scroll Down" }, band));
             }
         }
         let mask = ContentMask { bounds: Bounds::from_corners(point(b.left(), items_top), point(b.right(), items_bottom)) };
@@ -3475,6 +3525,41 @@ mod tests {
                 })
                 .collect()
         })
+    }
+
+    /// Armada's Colors menu has a separator on its first page only.
+    #[test]
+    fn a_scrolling_menu_shows_whole_choices_at_both_ends() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        asked(&window, |cx| {
+            let mut menu = Menu::new("Colors").item("Default", "default").separator();
+            for i in 1..=80 {
+                menu = menu.item(format!("Color {i}"), format!("color.{i}"));
+            }
+            popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens");
+        });
+        for arrow in ["Scroll Down", "Scroll Up"] {
+            let nodes = menu_nodes(&window).expect("the menu is open");
+            let band = nodes.iter().find(|n| n.name.as_deref() == Some(arrow)).expect("a scroll arrow");
+            for row in nodes.iter().filter(|n| n.role == "MenuItem") {
+                assert_eq!(row.height, ITEM_HEIGHT, "{:?} cut beside {arrow}", row.name);
+            }
+            if arrow == "Scroll Down" {
+                let next = nodes.iter().find(|n| n.role == "MenuItem" && n.y >= band.y).unwrap();
+                let at = point(px(30.0), px(band.y + 1.0));
+                assert!(next.offscreen && next.y == band.y, "the next choice is hidden at the arrow");
+                for down in [true, false] {
+                    let reply = in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).unwrap();
+                    reply.recv_timeout(HANG_GUARD).expect("the display took the button");
+                }
+                assert!(menu_nodes(&window).is_some(), "clicking the band chose a hidden item");
+                press(&window, &["up"]);
+            }
+        }
+        assert_eq!(lit(&window).as_deref(), Some("Color 80"), "Up reaches the last choice");
+        press(&window, &["escape"]);
+        window.close();
     }
 
     /// A field asked to open below hangs its menu under itself, as wide

@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### The Colors menu ends on a whole row
+
+*15:45* — Nord fills the last row. Scroll Down gets the remaining space and reveals Rosé Pine when the menu scrolls.
+
+![The Colors menu ends on a whole row](2026-12-17/154534-the-colors-menu-ends-on-a-whole-row.png)
+
+### Armada showed half of Rosé Pine above Scroll Down
+
+*15:45* — On a 540 pt display the separator near the top of Colors left only 10 pt for a 20 pt choice.
+
+![Armada showed half of Rosé Pine above Scroll Down](2026-12-17/154533-armada-showed-half-of-ros-pine-above-scroll-down.png)
+
 ### Armada’s Colors menu fits through Oceanic Next
 
 *15:15* — The server now counts the positions of menus that have yet to draw. The shortcut puts Colors where the pointer opens it.
