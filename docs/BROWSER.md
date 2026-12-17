@@ -602,6 +602,14 @@ of the same size takes effect. The renderer compares the validated
 font bytes with a recent face in its own process. It still fetches the
 font under the page's usual rules.
 
+Run `tools/browser/port-check` with the same setup. A frame receives a
+message through a transferred port after its first navigation reuses
+the window. The parent then removes the frame and uses a function from
+that window to transfer another port. Once the document is gone, the
+port alone must not keep the old page alive. The check reloads ten
+times with a fresh 12 MiB chart on each load and follows the same
+renderer to another page on the site.
+
 ## Release a matched set
 
 The Browser maintainer owns the adapter, the patches and compatibility
@@ -1279,6 +1287,24 @@ Record the results of web-platform tests against the upstream pin,
 an upgrade during a mixed session and the hardware runs.
 Leave DRM, extensions, WebGPU, sync and untested identity providers
 off the supported list until they have their own evidence.
+
+### Browser reloads, 17 December 2026
+
+On the same AP News article, ten reloads took one renderer from 609 to
+1,518 MiB on `b9bb8914565e488e` and from 612 to 872 MiB with both the
+child frame and message port fixes on `b6acfb1c3754b165`. These are
+anonymous RSS, shared memory and swap. Both development sets ran at
+2× in the release profile. After ten reloads and a same-site navigation,
+renderer PSS on the local frame page fell from 200 to 58 MiB and on
+the port page from 207 to 60 MiB.
+
+The live article varied between loads. A separate diagnostic run on
+`272c00dc85b12e57` showed that much of the remaining growth was
+collectable. With the article still open after the tenth reload, the
+first requested collection took the renderer from 831 to 627 MiB.
+No document destroyed before that reload survived. The two destroyed
+documents still reachable at the last check came from frames unloaded
+during the final visit. Browser leaves collection to the engine.
 
 ### Local results, 15 and 16 December 2026
 

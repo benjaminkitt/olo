@@ -102,6 +102,11 @@ Each note: what to do, then why (what happened), then how to apply it.
   its HTML missed the second run. The page sends a separate startup
   event each time it runs. [The lifecycle check](../tools/browser/lifecycle-check)
   records both counts.
+- **Use the full document ID when tracing Browser reloads.** A renderer
+  can hold documents from several Ladybird ID namespaces. Count both
+  `namespace_id` and `local_id` from `HTML::CrossProcessId`. Counting
+  only the local number made two different documents look like one
+  document destroyed twice in the [port check](../tools/browser/port-check).
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture
