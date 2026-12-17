@@ -628,6 +628,88 @@ something nobody here has is in "Blocked", with what it waits for.
   check the descriptor is a regular file and report anything else as an
   error the window shows. The probe added with the styles fix already
   does this.
+- **`op inject` does not expand `${VAR:-default}` (Ben's report of
+  2026-12-17, 21:39 UTC; P2; pr-agent-2, for the next release).** Ben:
+  "our olo op cli standin doesn't work the same as the 1p one and fails
+  to inject env vars. please fix it so it works the same and include in
+  next release". A template whose references take a vault's name from a
+  variable with a default stopped another project's setup: `expand` in
+  `apps/op/src/text.rs` knows `$VAR` and `${VAR}` and takes everything
+  up to `}` for the name. pr-agent-2 compares every form 1Password's
+  pages give for `op inject`, `op run`, `op read` and the reference
+  syntax (defaults, unset and empty variables, enclosed and unenclosed
+  references, names with spaces, query attributes) with what the
+  stand-in does, and fixes each difference or lists why it stays.
+  1Password's own CLI is not installed or run here. No name from Ben's
+  report goes into the tree. It reads secrets, so the lead reads it
+  twice.
+- **Backup can carry a file it leaves out when two of its folders are
+  one (P1, older fault; found by `code-review` on Save All's receipts;
+  builder-23, as its own commit ahead of them).** `LEFT_OUT` in
+  `apps/preferences/src/backup.rs` names files by the root they are
+  reached under. Where `XDG_CONFIG_HOME` and `XDG_STATE_HOME` point at
+  one folder, or one lies inside the other, the Token Manager's CA
+  private key is collected again as `state/pool-ca.key` and can enter an
+  open backup, and the automatic backups, Agent Screens' homes and Save
+  All's receipts get in the same way. builder-23 reproduced it with
+  dummy files on 2026-12-17: the manifest held `state/pool-ca.key` and
+  `config/styled-edit-receipts/saved.json`. No Olo install sets the two
+  variables alike. The fix agreed with the lead: what is left out is
+  decided by the resolved file on export and by the resolved destination
+  on import, whatever name reached it; a file reached under two names
+  stays under both, so a restore to separate folders puts each where it
+  belongs. Tests with both roots the same folder and with one inside the
+  other.
+- **Save All's writer, second review (builder-23; third pass agreed).**
+  `code-review` and the lead on 5722d805545e. P0: two saves that share a
+  pictures folder and a pasted picture, where the first one's rollback
+  removed the file the second had just published with. P0: a file
+  rewritten in place at the same length with its time put back, or with
+  only its attributes changed, passed the version check and was
+  replaced. P2: after the first save the window still pointed at the
+  cached picture, so a second save failed once the cache was cleared.
+  P3: a named file blamed where its folder refused the search.
+  builder-23 reproduced all four. Agreed for the third pass: an
+  exclusive lock on the pictures folder from before any copy is looked
+  at until the save keeps or rolls back, waited for with Stop honoured;
+  the version gains the change time and is read again after publication;
+  `Written` carries the settled picture paths for the window to take;
+  picture failures are an error of their own that the window can tell
+  apart; each picture is staged and published without replacing, and
+  where other bytes hold its name it takes the next free one (older
+  builds' `fs::copy` left parts there after a full disk); new pictures
+  are readable to whoever can read the document. The landing order is
+  Backup, the writer, then receipts.
+- **StyledEdit: Save turns a document opened through a link into a file
+  of its own (P3, older fault; found by the lead reading Save All's
+  writer).** `load` follows a link, and Save writes a sibling beside the
+  link's own name and renames it over the link. The file the link
+  pointed to keeps its old text, and whatever else used that file (a
+  folder of settings kept as links, another name for the same notes) no
+  longer sees the edits. Save should write the file the link names, or
+  say what it is about to do. Needs a reproduction and a small design
+  before it is built.
+- **StyledEdit: a save is published before its bytes are known to be on
+  disk (P3, older; a question for Save All's second stage).** No road of
+  Save, Save As or Save All syncs the staged file or its folder before
+  the rename. On ext4 and btrfs a rename over an existing file is
+  ordered behind its data, but a new name is not, so power lost within
+  the file system's write-back time of a Save All can leave new files
+  empty. A sync for every document costs time on Quit and Shut Down.
+  Measure it on a release build before deciding.
+- **#125 and #124's follow-up: the denial rule and the live test's waits
+  (pr-agent-4; before they land).** The reviewer found twice more that
+  Sleep's alert could blame the wrong thing when logind refused, so the
+  rule was settled before another pass: only logind's explicit refusal
+  for an active inhibitor (`BlockedByInhibitorLock` from systemd 258,
+  and on 257 `AccessDenied` with logind's fixed sentence from
+  `logind-dbus.c:1938`) looks for a holder, and a failed lookup still
+  says another program is preventing it. Every other `AccessDenied` says
+  the person lacks permission, with no lookup. That part has `CODE OK`
+  and `COPY OK`. The Deskbar menu now acts on the windows it was drawn
+  for (ux-1's b9fb7b2d64). Still open, P3: the live test for it waited
+  in sleep loops; it gets one subscription to app_server's events for
+  the whole case and names what it waits for.
 - **StyledEdit drops every style that does not fit one file attribute
   (P0, found reading Save All's writer; builder-23, as its own commit
   before the writer's).** Styles are saved as JSON in `user.olo.styles`,
