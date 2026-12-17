@@ -4260,6 +4260,9 @@ Copiar senha
 Copy Path
 Copiar caminho
 
+Copy Picture
+Copiar imagem
+
 Copy Reference
 Copiar referência
 
@@ -19056,6 +19059,9 @@ Esta página é de um login que não é mais aguardado. Feche-a e comece de novo
 This page shows a one-time code for {}. Add it to which login?
 Esta página mostra um código de uso único para {}. A qual login quer adicioná-lo?
 
+This picture can’t be copied: {}.
+Esta imagem não pode ser copiada: {}.
+
 This picture can’t be shown: {}.
 Esta imagem não pode ser exibida: {}.
 
@@ -19067,6 +19073,9 @@ A imagem é grande demais. Os limites são 8.192 pixels por lado e 16.777.216 pi
 
 This picture is {} (too large to preview here). Save it to open it.
 Esta imagem tem {} (grande demais para prévia aqui). Salve-a para abrir.
+
+This picture wasn’t copied. Close this window and open the picture again.
+A imagem não foi copiada. Feche esta janela e abra a imagem de novo.
 
 This pin is no longer pinned in this project.
 Este pin não está mais fixado neste projeto.

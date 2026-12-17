@@ -4234,6 +4234,9 @@ Copy Password
 Copy Path
 パスをコピー
 
+Copy Picture
+画像をコピー
+
 Copy Reference
 参照をコピー
 
@@ -18976,6 +18979,9 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 このページには{}のワンタイムコードがあります。どのログイン項目に追加しますか？
 
+This picture can’t be copied: {}.
+この画像はコピーできません：{}。
+
 This picture can’t be shown: {}.
 この画像は表示できません：{}。
 
@@ -18987,6 +18993,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 この画像は {} です（プレビューの上限を超えています）。開くには保存してください。
+
+This picture wasn’t copied. Close this window and open the picture again.
+この画像はコピーされませんでした。このウインドウを閉じて、画像をもう一度開いてください。
 
 This pin is no longer pinned in this project.
 このピンはこのプロジェクトから削除されました。

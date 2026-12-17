@@ -4260,6 +4260,9 @@ Passwort kopieren
 Copy Path
 Pfad kopieren
 
+Copy Picture
+Bild kopieren
+
 Copy Reference
 Referenz kopieren
 
@@ -19056,6 +19059,9 @@ Diese Seite gehört zu einer Anmeldung, auf die nicht mehr gewartet wird. Schlie
 This page shows a one-time code for {}. Add it to which login?
 Diese Seite zeigt einen Einmalcode für {}. Zu welcher Anmeldung hinzufügen?
 
+This picture can’t be copied: {}.
+Dieses Bild kann nicht kopiert werden: {}.
+
 This picture can’t be shown: {}.
 Dieses Bild kann nicht angezeigt werden: {}.
 
@@ -19067,6 +19073,9 @@ Das Bild ist zu groß. Es darf höchstens 8.192 Pixel pro Seite und insgesamt 16
 
 This picture is {} (too large to preview here). Save it to open it.
 Dieses Bild ist {} (zu groß für die Vorschau). Speichern Sie es zum Öffnen.
+
+This picture wasn’t copied. Close this window and open the picture again.
+Dieses Bild wurde nicht kopiert. Schließen Sie dieses Fenster und öffnen Sie das Bild erneut.
 
 This pin is no longer pinned in this project.
 Dieser Pin ist in diesem Projekt nicht mehr angeheftet.

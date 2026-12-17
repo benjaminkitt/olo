@@ -8,7 +8,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
 };
 
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
@@ -113,6 +113,105 @@ pub enum EditEvent {
 enum Job {
     Show(Vec<Op>),
     Save(Vec<Op>, PathBuf),
+    Copy(Vec<Op>, CopyReply),
+}
+
+#[derive(Debug)]
+pub enum CopyError {
+    Picture(String),
+    WorkerGone,
+}
+
+type CopyResult = Result<Vec<u8>, CopyError>;
+type Notify = Box<dyn FnOnce(Option<CopyResult>) + Send>;
+type Request = (mpsc::Sender<Job>, Vec<Op>, Notify);
+
+/// Even if the decoder exits with the job still in its inbox, answer
+/// the window and give the next editor its turn.
+struct CopyReply {
+    copies: Arc<Copies>,
+    done: Option<Notify>,
+}
+
+impl CopyReply {
+    fn send(mut self, result: CopyResult) {
+        self.done.take().unwrap()(Some(result));
+    }
+}
+
+impl Drop for CopyReply {
+    fn drop(&mut self) {
+        if let Some(done) = self.done.take() {
+            done(Some(Err(CopyError::WorkerGone)));
+        }
+        let mut state = self.copies.state.lock().unwrap();
+        if let Some(next) = state.next.take() {
+            drop(state);
+            self.copies.start(next);
+        } else {
+            state.working = false;
+        }
+    }
+}
+
+/// One clipboard for all the windows. While an editor is making a PNG,
+/// keep only the newest request. Each request owns a route back to its
+/// window even if Next File has since replaced the editor.
+#[derive(Default)]
+pub struct Copies {
+    state: Mutex<CopyState>,
+}
+
+#[derive(Default)]
+struct CopyState {
+    latest: u64,
+    working: bool,
+    next: Option<Request>,
+}
+
+impl Copies {
+    /// A later copy (including text) takes precedence, even if the
+    /// earlier PNG is already in the window's inbox.
+    pub fn current(&self, id: u64) -> bool {
+        self.state.lock().unwrap().latest == id
+    }
+
+    pub fn supersede(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.latest += 1;
+        let skipped = state.next.take();
+        drop(state);
+        if let Some((_, _, reply)) = skipped {
+            reply(None);
+        }
+    }
+
+    /// Snapshot the applied steps. The callback runs on the picture
+    /// worker. A request replaced before it starts gets None on the
+    /// calling thread so its window can stop spinning.
+    pub fn copy(self: &Arc<Self>, editor: &Editor, done: impl FnOnce(u64, Option<CopyResult>) + Send + 'static) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        state.latest += 1;
+        let id = state.latest;
+        let request: Request = (editor.to.clone(), editor.ops.clone(), Box::new(move |result| done(id, result)));
+        if state.working {
+            let skipped = state.next.replace(request);
+            drop(state);
+            if let Some((_, _, reply)) = skipped {
+                reply(None);
+            }
+        } else {
+            state.working = true;
+            drop(state);
+            self.start(request);
+        }
+        id
+    }
+
+    fn start(self: &Arc<Self>, (to, steps, done): Request) {
+        let reply = CopyReply { copies: self.clone(), done: Some(done) };
+        let _ = to.send(Job::Copy(steps, reply));
+    }
 }
 
 /// The editing state of one picture.
@@ -240,15 +339,15 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
     let mut source: Option<DynamicImage> = None;
     // The last result and the steps that made it.
     let mut last: Option<(Vec<Op>, DynamicImage)> = None;
-    // A save that came in while views were being skipped.
+    // A save or copy that came in while views were being skipped.
     let mut pending: Option<Job> = None;
     while let Some(mut job) = pending.take().or_else(|| from.recv().ok()) {
-        // Only the newest view matters; saves are all kept (and done
+        // Only the newest view matters; keep each save and copy (in order,
         // after the view asked for before them).
         while let Job::Show(_) = job {
             match from.try_recv() {
-                Ok(save @ Job::Save(..)) => {
-                    pending = Some(save);
+                Ok(kept @ (Job::Save(..) | Job::Copy(..))) => {
+                    pending = Some(kept);
                     break;
                 }
                 Ok(next) => job = next,
@@ -259,29 +358,48 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
             match olo_images::open(&path) {
                 Ok((img, _)) => source = Some(img),
                 Err(e) => {
-                    send(EditEvent::Failed(format!("This picture can't be edited ({e}).")));
+                    if let Job::Copy(_, reply) = job {
+                        reply.send(Err(CopyError::Picture(e.to_string())));
+                    } else {
+                        send(EditEvent::Failed(format!("This picture can't be edited ({e}).")));
+                    }
                     continue;
                 }
             }
         }
         let src = source.as_ref().expect("loaded");
         let ops = match &job {
-            Job::Show(ops) | Job::Save(ops, _) => ops.clone(),
+            Job::Show(ops) | Job::Save(ops, _) | Job::Copy(ops, _) => ops,
         };
-        let img = match &last {
-            Some((done, img)) if ops.starts_with(done) => ops[done.len()..].iter().fold(img.clone(), |i, op| op.apply(&i)),
-            _ => ops.iter().fold(src.clone(), |i, op| op.apply(&i)),
+        // Copy can usually borrow the last view or the original.
+        let img = if ops.is_empty() {
+            src
+        } else {
+            if last.as_ref().is_none_or(|(done, _)| done != ops) {
+                let (from, steps) = match &last {
+                    Some((done, img)) if ops.starts_with(done) => (img, &ops[done.len()..]),
+                    _ => (src, ops.as_slice()),
+                };
+                let img = steps[1..].iter().fold(steps[0].apply(from), |i, op| op.apply(&i));
+                last = Some((ops.clone(), img));
+            }
+            &last.as_ref().unwrap().1
         };
-        last = Some((ops.clone(), img.clone()));
         match job {
             Job::Show(ops) => {
                 let (w, h) = (img.width(), img.height());
                 let max = load::MAX_ZOOMABLE;
-                let shown = if w.max(h) > max { img.resize(max, max, FilterType::Triangle) } else { img };
-                let image = load::color_image(shown.to_rgba8());
+                let shown = if w.max(h) > max { img.resize(max, max, FilterType::Triangle).into_rgba8() } else { img.to_rgba8() };
+                let image = load::color_image(shown);
                 send(EditEvent::Shown { image, full: [w as f32, h as f32], note: format!("Edited image, {w} × {h}"), steps: ops.len() });
             }
-            Job::Save(_, to) => match write(&img, &to) {
+            Job::Copy(_, reply) => {
+                // PNG takes no floating point. Use the same eight bits per channel as the preview.
+                let mut png = Vec::new();
+                let result = DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png);
+                reply.send(result.map(|()| png).map_err(|e| CopyError::Picture(e.to_string())));
+            }
+            Job::Save(_, to) => match write(img, &to) {
                 Ok(()) => send(EditEvent::Saved(to)),
                 Err(e) => send(EditEvent::Failed(format!("“{}” couldn't be saved: {e}", to.file_name().unwrap_or_default().to_string_lossy()))),
             },
@@ -339,6 +457,92 @@ mod tests {
         assert_eq!((s.width(), s.height()), (10, 5));
         let ops = [Op::RotateLeft, Op::Crop { x: 0, y: 0, w: 10, h: 30 }, Op::Resize { w: 5, h: 15 }];
         assert_eq!(ops.iter().fold((40, 20), |s, o| o.size(s)), (5, 15));
+    }
+
+    /// Copy includes unsaved steps, leaves the file alone and arrives
+    /// even after Next File drops the editor.
+    #[test]
+    fn a_copy_is_the_picture_with_its_steps() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(75);
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("a.png");
+        picture(40, 20).save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let copies = Arc::new(Copies::default());
+        let (to, from) = mpsc::channel();
+        let mut e = Editor::new(path.clone(), (40, 20), |_| {});
+        let copied = || {
+            let png: Vec<u8> = from.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("picture copy hung");
+            image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap()
+        };
+        let first = to.clone();
+        copies.copy(&e, move |_, result| first.send(result.unwrap().unwrap()).unwrap());
+        assert_eq!(copied().to_rgba8(), picture(40, 20).to_rgba8());
+        e.push(Op::RotateRight);
+        e.push(Op::Crop { x: 0, y: 0, w: 10, h: 12 });
+        copies.copy(&e, move |_, result| to.send(result.unwrap().unwrap()).unwrap());
+        assert!(e.dirty());
+        drop(e);
+        let got = copied();
+        assert_eq!((got.width(), got.height(), got.to_rgba8().get_pixel(0, 0).0), (10, 12, [0, 19, 0, 255]));
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    /// Hold a reply while a second window copies a floating point TIFF.
+    /// Only the last request should reach the clipboard.
+    #[test]
+    fn a_newer_copy_wins_across_windows() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(75);
+        let left = move || deadline.saturating_duration_since(std::time::Instant::now());
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("a.tif");
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(4, 2, image::Rgb([1.0, 0.0, 0.0]))).save(&path).unwrap();
+        let copies = Arc::new(Copies::default());
+        let first = Editor::new(path.clone(), (4, 2), |_| {});
+        let second = Editor::new(path, (4, 2), |_| {});
+        let (release, wait) = mpsc::channel();
+        let (to, from) = mpsc::channel();
+        let old = copies.copy(&first, move |_, _| wait.recv_timeout(left()).expect("copy release hung"));
+        let skip = to.clone();
+        copies.copy(&first, move |id, result| {
+            if result.is_some() {
+                skip.send((id, Vec::new())).unwrap();
+            }
+        });
+        let newest = copies.copy(&second, move |id, result| to.send((id, result.unwrap().unwrap())).unwrap());
+        drop(second);
+        release.send(()).unwrap();
+        let (id, png) = from.recv_timeout(left()).expect("latest copy hung");
+        assert_eq!(id, newest);
+        assert!(copies.current(id) && !copies.current(old));
+        let got = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap().to_rgba8();
+        assert_eq!((got.width(), got.height(), got.get_pixel(0, 0).0), (4, 2, [255, 0, 0, 255]));
+        copies.supersede();
+        assert!(!copies.current(id));
+    }
+
+    #[test]
+    fn a_lost_worker_releases_the_next_windows_copy() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(75);
+        let left = || deadline.saturating_duration_since(std::time::Instant::now());
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("a.png");
+        picture(8, 6).save(&path).unwrap();
+        let copies = Arc::new(Copies::default());
+        let (tx, rx) = mpsc::channel();
+        let mut first = Editor::new(path.clone(), (8, 6), |_| {});
+        let lost;
+        (first.to, lost) = mpsc::channel();
+        let failed = tx.clone();
+        copies.copy(&first, move |_, result| failed.send(result.unwrap()).unwrap());
+        let second = Editor::new(path, (8, 6), |_| {});
+        copies.copy(&second, move |_, result| tx.send(result.unwrap()).unwrap());
+        drop(first);
+        drop(second);
+        drop(lost.recv_timeout(left()).expect("first copy hung"));
+        assert!(matches!(rx.recv_timeout(left()).expect("missing failure"), Err(CopyError::WorkerGone)));
+        let png = rx.recv_timeout(left()).expect("second copy hung").unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8(), picture(8, 6).to_rgba8());
     }
 
     #[test]

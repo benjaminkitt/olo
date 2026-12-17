@@ -4260,6 +4260,9 @@ Copy Password
 Copy Path
 पथ कॉपी करें
 
+Copy Picture
+चित्र कॉपी करें
+
 Copy Reference
 संदर्भ कॉपी करें
 
@@ -19056,6 +19059,9 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 इस पेज पर {} का एकबारगी कोड है। किस लॉगिन में जोड़ें?
 
+This picture can’t be copied: {}.
+यह चित्र कॉपी नहीं किया जा सकता: {}।
+
 This picture can’t be shown: {}.
 यह चित्र दिखाया नहीं जा सकता: {}।
 
@@ -19067,6 +19073,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 यह चित्र {} का है (यहाँ पूर्वावलोकन के लिए बहुत बड़ा है)। खोलने के लिए इसे सहेजें।
+
+This picture wasn’t copied. Close this window and open the picture again.
+यह चित्र कॉपी नहीं हुआ। यह विंडो बंद करें और चित्र फिर से खोलें।
 
 This pin is no longer pinned in this project.
 यह पिन अब इस प्रोजेक्ट में पिन नहीं है।

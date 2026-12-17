@@ -4234,6 +4234,9 @@ Copy Password
 Copy Path
 複製路徑
 
+Copy Picture
+複製圖片
+
 Copy Reference
 複製參照
 
@@ -18976,6 +18979,9 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 此頁顯示了 {} 的一次性驗證碼。要將它新增到哪個登入項目？
 
+This picture can’t be copied: {}.
+無法複製此圖片：{}。
+
 This picture can’t be shown: {}.
 無法顯示此圖片：{}。
 
@@ -18987,6 +18993,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 此圖片為 {}（超過此處預覽上限）。請儲存後開啟。
+
+This picture wasn’t copied. Close this window and open the picture again.
+未能複製此圖片。請關閉此視窗，然後重新開啟圖片。
 
 This pin is no longer pinned in this project.
 此釘選已不再固定於此專案中。
