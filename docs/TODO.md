@@ -105,6 +105,28 @@ something nobody here has is in "Blocked", with what it waits for.
   a terminal model that paints grids, a host model with revisions
   for every page, and a change to the transports' keepalives, which
   stay.
+  Ben at 18:36 UTC: "for the armada switching instant item, please
+  have that agent do both stage 1 and stage 2 at the same time and
+  include it in this next release". Stage 2 has its go since 18:38
+  UTC, on the builder's plan and these decisions. The pane's own
+  glyph and cursor drawing paints the held picture, and a third
+  version of the preview stream carries what the second loses
+  (palette identity, underline style and ink, cursor shape and
+  colour): on a private run the second version's picture differed
+  from the pane on rows with bold, italic, underline, strike and the
+  block cursor. What may be attached may be watched, a person's own
+  terminals too, checked as attach is; jobs attach live as today.
+  Within the 64: the shown pane and visible tiles, then terminals
+  most recently shown, then the sidebar's order. The shown terminal
+  and typing never wait behind hidden work: hidden frames are sent
+  only while the unacknowledged preview bytes stay under a fixed
+  bound. Until the live terminal is in, the cursor is drawn as an
+  unfocused terminal draws it and keys typed in an unlocked pane are
+  held; they are sent when the live terminal arrives at the
+  picture's sequence and dropped when the screen has changed. The
+  attach answer is packed (LZ4, then base64) for a peer that says it
+  can read it. An older peer on either side keeps today's wire. The
+  release waits for both stages.
 - **Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture (Ben's
   requests).** Ben, 2026-12-17 at 17:50 UTC: "feat req: when in the
   quick viewer -- including when viewing a file in armada in eg agent
