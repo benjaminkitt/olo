@@ -11,10 +11,21 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 const VERSION: u32 = 1;
 const ORIGINAL: &str = "original";
+
+/// How long an edit tries for the Profiles folder's lock. Another copy of
+/// Browser holds it across several syncs to disk while it makes a
+/// profile, which took longer than 250 ms on a busy computer. Only the
+/// edit's own thread waits here, so it waits as long as a person would.
+#[cfg(not(test))]
+const LOCK_PATIENCE: Duration = Duration::from_secs(5);
+/// A test of a held lock doesn't sit through the wait a person gets.
+#[cfg(test)]
+const LOCK_PATIENCE: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "String")]
@@ -108,6 +119,14 @@ pub struct Folder {
     pub root: PathBuf,
     pub screen: Option<String>,
     _lease: Option<Arc<File>>,
+}
+
+impl Folder {
+    /// Earlier releases followed links to a disk holding the desktop's
+    /// Browser folder or cache. Only the original profile keeps that layout.
+    pub fn may_be_linked(&self) -> bool {
+        self.screen.is_none() && self.id.as_str() == ORIGINAL
+    }
 }
 
 #[derive(Clone)]
@@ -219,19 +238,18 @@ impl Home {
             }
             (self.path(id), Some(Arc::new(lease)))
         };
-        // Earlier releases followed links to a disk holding the desktop's
-        // Browser folder or cache. Keep that layout for the original profile.
-        if self.screen.is_some() || id.as_str() != ORIGINAL {
-            let engine = root.join("Profile");
+        let folder = Folder { id: id.clone(), root, screen: self.screen.clone(), _lease: lease };
+        if !folder.may_be_linked() {
+            let engine = folder.root.join("Profile");
             present(&engine, true)?;
             for child in ["config", "data", "cache", "runtime"] {
                 present(&engine.join(child), true)?;
             }
             for file in ["Library.sqlite", "Library.sqlite-shm", "Library.sqlite-wal", "Library.sqlite-journal", "LightSites.json", "Profile/OloProfile", "Profile/data/Ladybird.db"] {
-                present(&root.join(file), false)?;
+                present(&folder.root.join(file), false)?;
             }
         }
-        Ok(Folder { id: id.clone(), root, screen: self.screen.clone(), _lease: lease })
+        Ok(folder)
     }
 
     /// Complete the file operation on a worker even when several callers
@@ -249,10 +267,12 @@ impl Home {
         let profiles = self.root.join("Profiles");
         DirBuilder::new().recursive(true).mode(0o700).create(&profiles)?;
         let lock = directory(&profiles)?;
+        // A stopped copy of Browser can hold this lock for good. Every
+        // edit ends, with the list as it was, so its caller can say so.
         if matches!(edit, Edit::Erase(_)) {
             lock.try_lock()?;
-        } else {
-            lock.lock()?;
+        } else if !store::lock_folder(&lock, LOCK_PATIENCE)? {
+            return Err(io::ErrorKind::WouldBlock.into());
         }
         let mut index = self.list()?;
         let mut creating = None;

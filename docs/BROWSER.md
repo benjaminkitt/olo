@@ -59,6 +59,12 @@ the current default cannot be archived or erased. A window, a transfer
 or a writer still using the profile prevents removal. Agents can list
 and open profiles. There is no erase command.
 
+Each edit of the profile list holds a lock on `Profiles/`. Create,
+Rename, Set Default and Archive try for it for 5 s, and Erase tries
+once. If another copy of Browser still holds the lock, the edit fails
+with `WouldBlock` and the list stays as it was. Each edit runs on a
+thread of its own, so nothing else in Browser waits with it.
+
 On upgrade, Browser reads older saved windows into `original` even
 when the default has changed. If Browser cannot read the window
 list or has no windows to restore, it opens one ordinary Start Page
@@ -118,8 +124,19 @@ replacement. Each edit reads the current list under a directory lock
 and replaces the file by renaming a private copy (0600). Older versions
 of Browser ignore the file.
 
+An edit tries for that lock for 250 ms. If another copy of Browser or
+Preferences still holds it, or the file can't be written, the edit is
+dropped. The list stays as it was in memory and on disk, and an alert
+over the window that asked says the change wasn't saved. The original
+desktop profile's `Browser` folder can be a link to another disk. Any
+other profile's folder, and an Agent Screen's, can't: an edit there
+fails the same way.
+
 An agent can read the check mark in View and invoke the window command
-`darken-site`. The desktop setting is `browser.auto_dark` in
+`darken-site`. The reply says only that Browser took the command. If
+the change isn't saved, the check mark stays as it was and the alert
+appears in the control tree as a window named Browser, with its text
+and an OK button. The desktop setting is `browser.auto_dark` in
 `GetSettings`. To open the control, run
 
 ```sh

@@ -35430,3 +35430,21 @@ Ze zijn onvolledig of beschadigd, dus het document wordt als platte tekst getoon
 
 Styles unreadable
 Stijlen onleesbaar
+
+Browser couldn’t save the change for this site.
+Browser kon de wijziging voor deze site niet opslaan.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser is de sitelijst nog aan het wijzigen. De site blijft in de lijst. Probeer het zo meteen opnieuw.
+
+Preferences couldn’t remove this site.
+Voorkeuren kon deze site niet verwijderen.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+Voorkeuren of een andere kopie van Browser is de sitelijst nog aan het wijzigen. De site blijft ongewijzigd. Probeer het zo meteen opnieuw.
+
+The site list couldn’t be written to disk. The site stays as it was.
+De sitelijst kon niet naar schijf worden geschreven. De site blijft ongewijzigd.
+
+The site list couldn’t be written to disk. The site stays in the list.
+De sitelijst kon niet naar schijf worden geschreven. De site blijft in de lijst.

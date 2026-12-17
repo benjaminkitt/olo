@@ -11708,3 +11708,9 @@ This disk can’t hold the document’s fonts, colours and pictures, so nothing 
 The styles of “{}” couldn’t be read.
 They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
 Styles unreadable
+Browser couldn’t save the change for this site.
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Preferences couldn’t remove this site.
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+The site list couldn’t be written to disk. The site stays as it was.
+The site list couldn’t be written to disk. The site stays in the list.

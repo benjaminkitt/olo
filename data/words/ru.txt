@@ -36033,3 +36033,21 @@ They are incomplete or damaged, so the document is shown as plain text and can�
 
 Styles unreadable
 Стили нечитаемы
+
+Browser couldn’t save the change for this site.
+Browser не удалось сохранить изменение для этого сайта.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser всё ещё изменяет список сайтов. Сайт остаётся в списке. Попробуйте ещё раз чуть позже.
+
+Preferences couldn’t remove this site.
+«Настройкам» не удалось удалить этот сайт.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+«Настройки» или другая копия Browser всё ещё изменяет список сайтов. Сайт остаётся без изменений. Попробуйте ещё раз чуть позже.
+
+The site list couldn’t be written to disk. The site stays as it was.
+Не удалось записать список сайтов на диск. Сайт остаётся без изменений.
+
+The site list couldn’t be written to disk. The site stays in the list.
+Не удалось записать список сайтов на диск. Сайт остаётся в списке.

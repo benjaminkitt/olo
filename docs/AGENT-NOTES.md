@@ -6193,6 +6193,21 @@ their host's"):
   and pacman 7.1 under `--noconfirm` doesn't print a "Replace" line
   either. libalpm's `alpm_trans_get_remove` after `alpm_trans_prepare`
   lists them, and OS Updates' review reads it.
+- **A blocking `flock` on the store's thread hangs Quit.** Browser's
+  site list took `File::lock` on its folder inside a job on the store's
+  thread (2026-12-17). With the lock held by a stopped process, the
+  `store` thread sat in `flock` (syscall 73 in
+  `/proc/PID/task/TID/syscall`), a new private window loaded nothing,
+  and after Cmd+Q both windows were gone while the process stayed, its
+  main thread in `futex` behind `store::flush`. To see it again, hold
+  the lock from a script (`fcntl.flock` on
+  `~/.local/share/olo/Browser` in a test desktop's home) and invoke
+  `darken-site`. The site list now gives up after 250 ms
+  (`store::lock_folder`), and `tools/browser/dark-check` holds the
+  lock and expects the alert. Don't shorten the profile list's 5 s to
+  match. With 250 ms, one of two Creates at once failed with
+  `WouldBlock` on this host while twelve builds ran, because a Create
+  holds the lock across several syncs to disk.
 - **`olo_kit::store::save` writes on a thread of its own.** A program
   that returns from `main` without going through `olo_kit::run`
   (a `--check` or `--list` subcommand) loses what it saved unless it

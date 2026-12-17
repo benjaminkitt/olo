@@ -12,10 +12,12 @@
 //! not the store's own thread has had its turn.
 
 use std::{
+    fs::{File, TryLockError},
     io::{self, Write as _},
     os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, Once},
+    time::Duration,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -26,8 +28,20 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 /// `bytes` in place of `path`, whole (its folder made if need be), on the
-/// calling thread.
+/// calling thread. The new file has the mode of the one it replaces.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
+    write_with_mode(path, bytes, mode)
+}
+
+/// As [`write`], for a file only its owner may read, whatever the mode of
+/// the one it replaces (a copy brought from elsewhere). The mode is set
+/// before the rename, so a failure leaves the old file as it was.
+pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_with_mode(path, bytes, 0o600)
+}
+
+fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::other(format!("{}: no file name", path.display())))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -37,7 +51,6 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // over the other's bytes, and the second rename found nothing.
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = dir.join(format!(".{}.saving.{}.{}", name.to_string_lossy(), std::process::id(), WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
     let written = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
         // (A file left from a crash has the mode it was made with.)
@@ -49,6 +62,31 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+/// Locks `folder` for a program that shares a file in it with others:
+/// each holds the lock while it reads the file, changes it and renames
+/// the new one into place. False means another program still held the
+/// lock after `patience`. A stopped program can hold it for good, so no
+/// writer waits for it without end. The tries come 1 ms apart, then
+/// twice as far each time up to 250 ms, and the waits between them add
+/// up to `patience`.
+pub fn lock_folder(folder: &File, patience: Duration) -> io::Result<bool> {
+    let mut left = patience;
+    let mut wait = Duration::from_millis(1);
+    loop {
+        match folder.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) if left.is_zero() => return Ok(false),
+            Err(TryLockError::WouldBlock) => {
+                let nap = wait.min(left);
+                std::thread::sleep(nap);
+                left -= nap;
+                wait = (wait * 2).min(Duration::from_millis(250));
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
 }
 
 /// `value` as JSON (laid out to read: people look in these files) in

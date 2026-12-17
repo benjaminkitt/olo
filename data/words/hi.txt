@@ -35433,3 +35433,21 @@ They are incomplete or damaged, so the document is shown as plain text and can�
 
 Styles unreadable
 शैलियाँ पठनीय नहीं
+
+Browser couldn’t save the change for this site.
+Browser इस साइट के लिए बदलाव सहेज नहीं सका।
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser अभी साइट सूची बदल रहा है। साइट सूची में ही है। थोड़ी देर में फिर कोशिश करें।
+
+Preferences couldn’t remove this site.
+वरीयताएँ यह साइट हटा नहीं सकीं।
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+वरीयताएँ या Browser की दूसरी कॉपी अभी साइट सूची बदल रही है। साइट पहले जैसी ही है। थोड़ी देर में फिर कोशिश करें।
+
+The site list couldn’t be written to disk. The site stays as it was.
+साइट सूची डिस्क पर लिखी नहीं जा सकी। साइट पहले जैसी ही है।
+
+The site list couldn’t be written to disk. The site stays in the list.
+साइट सूची डिस्क पर लिखी नहीं जा सकी। साइट सूची में ही है।

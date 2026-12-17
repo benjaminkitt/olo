@@ -8,8 +8,10 @@ use olo_browser_engine::Action;
 use olo_kit::{
     Cx, KeyDownEvent, Menu,
     file_panel::{self, FilePanel, PanelResult},
-    menu, point, px, style,
-    widgets::StripAction,
+    menu, point, px,
+    settings::light_sites::Unsaved,
+    style,
+    widgets::{StripAction, open_alert},
     words::tr,
 };
 use std::{path::PathBuf, time::Instant};
@@ -28,6 +30,21 @@ impl Browser {
             return None;
         }
         url::Url::parse(&self.tab().origin()).ok()?.host_str().map(String::from)
+    }
+
+    /// The page, the check mark and the list stay as they were, so the
+    /// window says why. The alert names no site: it can be read from an
+    /// Agent Screen too, and the person has the page in front of them.
+    pub fn site_unsaved(&mut self, why: Unsaved, cx: &mut Cx<Self>) {
+        if self.site_alert.as_ref().is_some_and(|alert| alert.is_open(cx)) {
+            return;
+        }
+        let reason = match why {
+            Unsaved::Busy => tr("Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment."),
+            Unsaved::Failed => tr("The site list couldn’t be written to disk. The site stays as it was."),
+        };
+        let text = format!("{}\n\n{reason}", tr("Browser couldn’t save the change for this site."));
+        self.site_alert = open_alert(cx, "Browser", "warning", &text, &["OK"], |_, _| {});
     }
 
     pub fn darkening_item(&self) -> (bool, bool) {
@@ -859,7 +876,10 @@ impl Browser {
             "stop-capture" => self.stop_capture(Some(self.tab().id.tab), cx),
             "darken-site" if crate::preferences::dark_desktop() => {
                 let Some(host) = self.darkening_host() else { return false };
-                self.profile.light_sites.toggle(host);
+                let window = cx.messenger();
+                self.profile.light_sites.toggle(host, move |why| {
+                    window.send(Msg::SiteUnsaved(why));
+                });
             }
             "clear-site-data" if !self.profile.agent && self.tab().requested && !self.tab().origin().is_empty() => {
                 self.show_panel(None, cx);

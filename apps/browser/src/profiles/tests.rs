@@ -1,5 +1,8 @@
 use super::*;
-use std::{os::unix::fs::symlink, process::Command, sync::mpsc, time::Duration};
+use std::{os::unix::fs::symlink, process::Command, sync::mpsc, thread, time::Instant};
+
+/// Ends a broken run. A passing one waits for the event itself.
+const HANG_GUARD: Duration = Duration::from_secs(75);
 
 fn home(directory: &Path) -> Home {
     Home { root: directory.join("olo/Browser"), screen: None }
@@ -12,11 +15,26 @@ fn submit(home: &Home, edit: Edit) -> mpsc::Receiver<io::Result<Index>> {
 }
 
 fn wait(rx: mpsc::Receiver<io::Result<Index>>) -> io::Result<Index> {
-    rx.recv_timeout(Duration::from_secs(75)).unwrap()
+    rx.recv_timeout(HANG_GUARD).unwrap()
 }
 
 fn change(home: &Home, edit: Edit) -> io::Result<Index> {
     wait(submit(home, edit))
+}
+
+/// An edit asked again for as long as another edit keeps the list locked,
+/// as a person would ask.
+fn insist(home: &Home, edit: impl Fn() -> Edit + Send + 'static) -> thread::JoinHandle<Index> {
+    let home = home.clone();
+    thread::spawn(move || {
+        let guard = Instant::now() + HANG_GUARD;
+        loop {
+            match change(&home, edit()) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => assert!(Instant::now() < guard, "the other edit never let go of the list"),
+                result => return result.unwrap(),
+            }
+        }
+    })
 }
 
 fn create(home: &Home, name: &str) -> Id {
@@ -44,6 +62,25 @@ fn only_the_original_desktop_profile_follows_links_to_another_disk() {
     assert!(screen.select(None).is_err());
 }
 
+/// A stopped copy of Browser held the Profiles folder's lock, and every
+/// edit but Erase waited for it without end, so its caller never heard.
+#[test]
+fn an_edit_gives_up_on_a_profile_list_another_copy_keeps_locked() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = home(temp.path());
+    create(&home, "Studio");
+    let list = home.root.join("Profiles.json");
+    let before = fs::read(&list).unwrap();
+    let other = File::open(home.root.join("Profiles")).unwrap();
+    other.lock().unwrap();
+    let refused = change(&home, Edit::Create("Archive".into())).err().map(|e| e.kind());
+    assert_eq!(refused, Some(io::ErrorKind::WouldBlock));
+    assert_eq!(fs::read(&list).unwrap(), before);
+    assert_eq!(fs::read_dir(home.root.join("Profiles")).unwrap().count(), 1);
+    drop(other);
+    assert_eq!(change(&home, Edit::Create("Archive".into())).unwrap().profiles.len(), 3);
+}
+
 #[test]
 fn two_writers_keep_the_original_folder_and_each_others_edits() {
     let temp = tempfile::tempdir().unwrap();
@@ -52,19 +89,20 @@ fn two_writers_keep_the_original_folder_and_each_others_edits() {
     assert!(!home.root.exists());
     fs::create_dir_all(home.root.join("Profile")).unwrap();
     fs::write(home.root.join("Profile/OloProfile"), b"1\n").unwrap();
-    let a = submit(&home, Edit::Create("Studio".into()));
-    let b = submit(&home, Edit::Create("Archive".into()));
-    wait(a).unwrap();
-    wait(b).unwrap();
+    let a = insist(&home, || Edit::Create("Studio".into()));
+    let b = insist(&home, || Edit::Create("Archive".into()));
+    a.join().unwrap();
+    b.join().unwrap();
     let index = home.list().unwrap();
     assert_eq!(index.profiles.len(), 3);
     let id = index.profiles[1].id.clone();
     let folder = home.select(Some(&id)).unwrap();
     assert_eq!(fs::metadata(&folder.root).unwrap().permissions().mode() & 0o777, 0o700);
-    let renamed = submit(&home, Edit::Rename(id.clone(), "../Home/夏".into()));
-    let default = submit(&home, Edit::SetDefault(id.clone()));
-    wait(renamed).unwrap();
-    wait(default).unwrap();
+    let (renaming, choosing) = (id.clone(), id.clone());
+    let renamed = insist(&home, move || Edit::Rename(renaming.clone(), "../Home/夏".into()));
+    let default = insist(&home, move || Edit::SetDefault(choosing.clone()));
+    renamed.join().unwrap();
+    default.join().unwrap();
     assert_eq!(home.list().unwrap().profiles[1].name.as_deref(), Some("../Home/夏"));
     assert_eq!(home.select(None).unwrap().root, folder.root);
     assert!(!folder.root.join("Profile").exists());

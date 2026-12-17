@@ -2,7 +2,9 @@
 """Check page colours, responsive images and live theme changes across two Hubs."""
 
 from collections import Counter
+import fcntl
 import json
+import os
 from pathlib import Path
 import runpy
 
@@ -17,6 +19,7 @@ STYLES = {
     "/paper": ":root { color-scheme: only light }",
     "/private": "",
 }
+UNSAVED = "Browser couldn’t save the change for this site."
 PAGE = """<!doctype html><meta charset="utf-8">
 <style>
 html { background: #fffcf5 }
@@ -86,6 +89,9 @@ def exercise(desk, server):
         print(title, desk.wait_picture(desk.directory / "article.png", visible))
         return area
 
+    def refusal():
+        return [w for w in desk.ask(tree=True) if any(n.get("name") == UNSAVED for n in w["nodes"])]
+
     base = f"http://127.0.0.1:{server.server_port}"
     server.visits = Counter()
     normal = desk.launch(base + "/coast", base + "/plain", base + "/paper", base + "/copy")
@@ -98,6 +104,21 @@ def exercise(desk, server):
     desk.next_tab()
     painted("plain dark 20 0", None)
     menu(True, True)
+    # Another copy of Browser, or Preferences, can stop with the list's
+    # folder locked. The change gives up and an alert says so. The site
+    # stays darkened and nothing is written.
+    held = os.open(sites.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert desk.ask(invoke="darken-site")["ok"]
+        until(refusal)
+        menu(True, True)
+        assert not sites.exists()
+        desk.button("OK")
+        until(lambda: not refusal() and desk.window() and desk.window()["id"] == normal["id"])
+    finally:
+        os.close(held)
+    print("A locked site list left the site darkened and said so.")
     desk.key(125, 42, 32)
     menu(True, False)
     area = painted("plain dark 20 0", light)

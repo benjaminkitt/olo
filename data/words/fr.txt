@@ -35434,3 +35434,21 @@ Ils sont incomplets ou endommagés ; le document s’affiche donc en texte bru
 
 Styles unreadable
 Styles illisibles
+
+Browser couldn’t save the change for this site.
+Browser n’a pas pu enregistrer la modification pour ce site.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser modifie encore la liste des sites. Le site reste dans la liste. Réessayez dans un instant.
+
+Preferences couldn’t remove this site.
+Préférences n’a pas pu retirer ce site.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+Préférences ou une autre copie de Browser modifie encore la liste des sites. Le site reste tel quel. Réessayez dans un instant.
+
+The site list couldn’t be written to disk. The site stays as it was.
+La liste des sites n’a pas pu être écrite sur le disque. Le site reste tel quel.
+
+The site list couldn’t be written to disk. The site stays in the list.
+La liste des sites n’a pas pu être écrite sur le disque. Le site reste dans la liste.

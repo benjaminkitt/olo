@@ -35130,3 +35130,21 @@ They are incomplete or damaged, so the document is shown as plain text and can�
 
 Styles unreadable
 스타일 읽을 수 없음
+
+Browser couldn’t save the change for this site.
+Browser가 이 사이트의 변경 사항을 저장하지 못했습니다.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser가 아직 사이트 목록을 변경하고 있습니다. 사이트는 목록에 그대로 남습니다. 잠시 후 다시 시도하세요.
+
+Preferences couldn’t remove this site.
+환경설정에서 이 사이트를 제거하지 못했습니다.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+환경설정이나 Browser의 다른 복사본이 아직 사이트 목록을 변경하고 있습니다. 사이트는 원래대로 유지됩니다. 잠시 후 다시 시도하세요.
+
+The site list couldn’t be written to disk. The site stays as it was.
+사이트 목록을 디스크에 쓰지 못했습니다. 사이트는 원래대로 유지됩니다.
+
+The site list couldn’t be written to disk. The site stays in the list.
+사이트 목록을 디스크에 쓰지 못했습니다. 사이트는 목록에 그대로 남습니다.

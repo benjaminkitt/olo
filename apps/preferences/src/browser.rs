@@ -1,12 +1,12 @@
 //! Browser reads its memory limits at startup. Other choices apply to
 //! open windows. A block here also ends an existing grant.
 
-use crate::{PanelView, form::Ui};
+use crate::{PanelMsg, PanelView, form::Ui, panel};
 use olo_kit::{
-    FontWeight, InteractiveElement as _, ParentElement as _, Styled as _, div, metrics as m, px,
+    Cx, FontWeight, InteractiveElement as _, LocalWindow, ParentElement as _, Styled as _, div, metrics as m, px,
     settings::light_sites,
     style,
-    widgets::{Button, Column, ColumnListView, ListModel},
+    widgets::{Alert, Button, Column, ColumnListView, ListModel, open_alert},
     words::tr,
 };
 use olo_protocol::Settings;
@@ -33,6 +33,23 @@ pub struct State {
     sites: Option<Arc<light_sites::List>>,
     rows: Arc<Vec<String>>,
     list: ListModel,
+    /// The alert for a site that could not be removed, while it is open.
+    site_alert: Option<LocalWindow<Alert>>,
+}
+
+/// The row stays in the list, so the panel's window says why.
+pub fn site_unsaved(v: &mut PanelView, why: light_sites::Unsaved, cx: &mut Cx<PanelView>) {
+    let title = v.panel.window_title();
+    let panel::State::Browser(state) = &mut v.state else { return };
+    if state.site_alert.as_ref().is_some_and(|alert| alert.is_open(cx)) {
+        return;
+    }
+    let reason = match why {
+        light_sites::Unsaved::Busy => tr("Browser is still changing the site list. The site stays in the list. Try again in a moment."),
+        light_sites::Unsaved::Failed => tr("The site list couldn’t be written to disk. The site stays in the list."),
+    };
+    let text = format!("{}\n\n{reason}", tr("Preferences couldn’t remove this site."));
+    state.site_alert = open_alert(cx, &title, "warning", &text, &["OK"], |_, _| {});
 }
 
 fn running_limit(path: &Path) -> Option<u32> {
@@ -75,7 +92,7 @@ impl State {
                 })
                 .expect("thread");
         }
-        Self { memory, sites: None, rows: Arc::default(), list: ListModel::new(false) }
+        Self { memory, sites: None, rows: Arc::default(), list: ListModel::new(false), site_alert: None }
     }
 
     fn memory(&self, ui: &mut Ui) {
@@ -112,7 +129,7 @@ impl State {
     fn sites(&mut self, ui: &mut Ui) {
         if !cfg!(test) && self.sites.is_none() {
             let proxy = olo_kit::proxy();
-            self.sites = Some(light_sites::List::open(&olo_xdg::data_dir().join("Browser"), false, move |_| {
+            self.sites = Some(light_sites::List::open(&olo_xdg::data_dir().join("Browser"), light_sites::Keeps::Desktop, move |_| {
                 proxy.send(crate::Msg::Redraw);
             }));
         }
@@ -136,9 +153,13 @@ impl State {
         let selected = self.list.selected_row().and_then(|i| self.rows.get(i)).cloned();
         let enabled = selected.is_some();
         let sites = self.sites.clone();
+        let window = ui.cx.messenger();
         let remove = move || {
             if let (Some(sites), Some(host)) = (&sites, &selected) {
-                sites.remove(host.clone());
+                let window = window.clone();
+                sites.remove(host.clone(), move |why| {
+                    window.send(PanelMsg::SiteUnsaved(why));
+                });
             }
         };
         let rows = self.rows.clone();

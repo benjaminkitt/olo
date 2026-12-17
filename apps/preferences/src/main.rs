@@ -506,6 +506,8 @@ pub enum PanelMsg {
     Redraw,
     RestorePower(power::Saved),
     RestoreRex(rex::Saved),
+    /// Browser's list of sites left as they are could not be saved.
+    SiteUnsaved(olo_kit::settings::light_sites::Unsaved),
     /// The code to scan for what Olo Rex Client's Remote Access says,
     /// made (off the window's thread): what it says, and the code.
     RexCode(String, Option<std::sync::Arc<qrcode::QrCode>>),
@@ -718,6 +720,7 @@ impl View for PanelView {
                     self.show_section(at, cx);
                 }
             }
+            PanelMsg::SiteUnsaved(why) => browser::site_unsaved(self, why, cx),
             PanelMsg::RexCode(said, code) => {
                 if let panel::State::Rex(st) = &mut self.state {
                     st.live.code_made(said, code);

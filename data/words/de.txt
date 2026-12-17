@@ -35430,3 +35430,21 @@ Sie sind unvollständig oder beschädigt, daher wird das Dokument als reiner Tex
 
 Styles unreadable
 Stile unlesbar
+
+Browser couldn’t save the change for this site.
+Browser konnte die Änderung für diese Website nicht speichern.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser ändert gerade die Website-Liste. Die Website bleibt in der Liste. Versuchen Sie es gleich noch einmal.
+
+Preferences couldn’t remove this site.
+„Einstellungen“ konnte diese Website nicht entfernen.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+„Einstellungen“ oder eine andere Kopie von Browser ändert gerade die Website-Liste. Die Website bleibt unverändert. Versuchen Sie es gleich noch einmal.
+
+The site list couldn’t be written to disk. The site stays as it was.
+Die Website-Liste konnte nicht auf den Datenträger geschrieben werden. Die Website bleibt unverändert.
+
+The site list couldn’t be written to disk. The site stays in the list.
+Die Website-Liste konnte nicht auf den Datenträger geschrieben werden. Die Website bleibt in der Liste.

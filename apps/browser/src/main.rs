@@ -291,6 +291,8 @@ enum Msg {
     Event(Box<Event>),
     Lost(String),
     Library(Option<Arc<Library>>),
+    /// Darken This Site could not save its change to the site list.
+    SiteUnsaved(olo_kit::settings::light_sites::Unsaved),
     StoreError(String),
     DownloadsChanged(bool),
     Sight(u64, SightEvent),
@@ -324,6 +326,8 @@ struct Browser {
     scroll: olo_kit::ScrollHandle,
     failure_scroll: olo_kit::ScrollHandle,
     status: String,
+    /// The alert for a site's change that was not saved, while it is open.
+    site_alert: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
     checking: Option<u8>,
     library: Arc<Library>,
     downloads: downloads::List,
@@ -452,6 +456,7 @@ impl Browser {
             scroll: Default::default(),
             failure_scroll: Default::default(),
             status: String::new(),
+            site_alert: None,
             checking: None,
             library,
             downloads,
@@ -910,6 +915,7 @@ impl View for Browser {
                 }
                 cx.invalidate();
             }
+            Msg::SiteUnsaved(why) => self.site_unsaved(why, cx),
             Msg::StoreError(error) => {
                 if !self.profile.private {
                     self.status = error;

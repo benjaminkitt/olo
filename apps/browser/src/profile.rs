@@ -7,7 +7,7 @@ use crate::{
 };
 use olo_browser::profiles::Folder;
 use olo_browser_engine::{Action, Change, Command, Engine, Event, Frame, Identity, Launch, PageTheme, Viewport};
-use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger};
+use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger, settings::light_sites};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -40,7 +40,7 @@ pub struct Profile {
     pub number: u64,
     pub watch: Arc<crate::watchdog::Watch>,
     pub private: bool,
-    pub light_sites: Arc<olo_kit::settings::light_sites::List>,
+    pub light_sites: Arc<light_sites::List>,
     pub store: Option<Store>,
     pub recent: crate::passwords::Recent,
     pub hub: AtomicU32,
@@ -105,7 +105,12 @@ impl Profile {
         });
         // A pending site edit can outlive its last window.
         let editing = folder.clone();
-        let light_sites = olo_kit::settings::light_sites::List::open(&folder.root, private, move |first| {
+        let keeps = match (private, folder.may_be_linked()) {
+            (true, _) => light_sites::Keeps::Private,
+            (false, true) => light_sites::Keeps::Desktop,
+            (false, false) => light_sites::Keeps::Profile,
+        };
+        let light_sites = light_sites::List::open(&folder.root, keeps, move |first| {
             let _lease = &editing;
             crate::app(crate::AppEvent::Theme(Some(number), first));
         });

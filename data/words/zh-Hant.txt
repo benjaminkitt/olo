@@ -35130,3 +35130,21 @@ They are incomplete or damaged, so the document is shown as plain text and can�
 
 Styles unreadable
 樣式無法讀取
+
+Browser couldn’t save the change for this site.
+Browser 無法儲存此網站的變更。
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser 仍在變更網站列表。該網站仍留在列表中。請稍後再試。
+
+Preferences couldn’t remove this site.
+偏好設定無法移除此網站。
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+偏好設定或另一個 Browser 副本仍在變更網站列表。該網站維持原樣。請稍後再試。
+
+The site list couldn’t be written to disk. The site stays as it was.
+無法將網站列表寫入磁碟。該網站維持原樣。
+
+The site list couldn’t be written to disk. The site stays in the list.
+無法將網站列表寫入磁碟。該網站仍留在列表中。

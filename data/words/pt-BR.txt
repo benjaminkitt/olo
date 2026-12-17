@@ -35435,3 +35435,21 @@ Eles estão incompletos ou danificados, então o documento é mostrado como text
 
 Styles unreadable
 Estilos ilegíveis
+
+Browser couldn’t save the change for this site.
+O Browser não conseguiu salvar a alteração para este site.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+O Browser ainda está alterando a lista de sites. O site continua na lista. Tente novamente em instantes.
+
+Preferences couldn’t remove this site.
+As Preferências não conseguiram remover este site.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+As Preferências ou outra cópia do Browser ainda está alterando a lista de sites. O site continua como estava. Tente novamente em instantes.
+
+The site list couldn’t be written to disk. The site stays as it was.
+Não foi possível gravar a lista de sites no disco. O site continua como estava.
+
+The site list couldn’t be written to disk. The site stays in the list.
+Não foi possível gravar a lista de sites no disco. O site continua na lista.

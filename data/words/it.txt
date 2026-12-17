@@ -35435,3 +35435,21 @@ Sono incompleti o danneggiati, quindi il documento viene mostrato come testo sem
 
 Styles unreadable
 Stili illeggibili
+
+Browser couldn’t save the change for this site.
+Browser non ha potuto salvare la modifica per questo sito.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser sta ancora modificando l’elenco dei siti. Il sito resta nell’elenco. Riprova tra un momento.
+
+Preferences couldn’t remove this site.
+Preferenze non ha potuto rimuovere questo sito.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+Preferenze o un’altra copia di Browser sta ancora modificando l’elenco dei siti. Il sito resta invariato. Riprova tra un momento.
+
+The site list couldn’t be written to disk. The site stays as it was.
+Impossibile scrivere l’elenco dei siti sul disco. Il sito resta invariato.
+
+The site list couldn’t be written to disk. The site stays in the list.
+Impossibile scrivere l’elenco dei siti sul disco. Il sito resta nell’elenco.

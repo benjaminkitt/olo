@@ -2818,6 +2818,26 @@ it. It waits for the disk alone, never a clock: it had waited a second
 for the store's thread, and on a busy computer an app quit with its last
 settings unwritten (flaky-tests, 2026-12-09).
 
+A file that two programs change (`LightSites.json`, which Browser and
+Preferences both edit, and Browser's `Profiles.json`) is read, changed
+and renamed into place under an `flock` on its folder. Take that lock
+with `store::lock_folder(&folder, patience)`. It tries for as long as
+`patience` and answers false if another program still holds the lock.
+Never wait for such a lock without a bound: a stopped program can hold
+it for good. When `lock_folder` answers false, drop the edit and tell
+the person. Choose `patience` by who waits. An edit inside
+`store::edit` runs on the store's thread, which does one job at a time,
+so every later save waits behind it, and so does `store::flush` when
+the app quits or upgrades. The site list tries for 250 ms there. An
+edit on a thread of its own can wait as long as a person would.
+Browser's profile list tries for 5 s, because another copy holds that
+lock across several syncs to disk while it makes a profile. Write the
+new file so that the rename is the last step that can fail, and a
+failure told to the person leaves the old file as it was.
+`store::write` gives the new file the mode of the one it replaces.
+`store::write_private` gives it 0600 before the rename, for a file
+that may have been copied from elsewhere with a wider mode.
+
 A window an app keeps one of (its main window, History, a review) is
 shown with `open_or_raise(kept, cx, options, build, keep)`: brought
 forward if it's open, else opened, `keep` handed the one showing; done
