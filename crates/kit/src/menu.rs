@@ -3234,21 +3234,9 @@ mod tests {
         let window = crate::open_window(crate::WindowOptions::new("Bar", 230.0, 200.0), move |_| BarKeys(send, false));
         crate::lint::drawn(&window, |_| ());
 
-        // Send each key to the innermost open menu, as the display does.
         let choose = |keys: &[&'static str], expected| {
             for &name in keys {
-                let (send, taken) = std::sync::mpsc::channel();
-                asked(&window, move |cx| {
-                    let (_, mut popup, _) = cx.window_state::<Bar>().open.unwrap();
-                    while let Some((_, child)) = popup.update(cx, |menu, _| menu.sub).unwrap() {
-                        if !child.is_open(cx) {
-                            break;
-                        }
-                        popup = child;
-                    }
-                    popup.with(cx, |cx| cx.flush_then(move |cx| send.send(cx.headless_key(name)).unwrap())).unwrap();
-                });
-                taken.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
+                bar_key(&window, name);
             }
             assert_eq!(received.recv_timeout(HANG_GUARD).unwrap(), expected);
         };
@@ -3295,16 +3283,7 @@ mod tests {
         drawn.recv_timeout(HANG_GUARD).unwrap();
         assert!(asked(&window, |cx| open_submenu(cx, "looks")));
         assert!(received.try_recv().is_err());
-        let enter = asked(&window, |cx| {
-            let (_, owner, _) = cx.window_state::<Bar>().open.unwrap();
-            owner
-                .update(cx, |menu, cx| {
-                    let (_, sub) = menu.sub.unwrap();
-                    sub.update(cx, |_, cx| cx.headless_key_event(key("enter"))).unwrap()
-                })
-                .unwrap()
-        });
-        enter.recv_timeout(HANG_GUARD).unwrap();
+        bar_key(&window, "enter");
         assert_eq!(received.recv_timeout(HANG_GUARD).unwrap(), "dark");
         window.close();
     }
@@ -3446,6 +3425,28 @@ mod tests {
             _ => None,
         };
         KeyDownEvent { keystroke, is_held: false }
+    }
+
+    /// A key pressed with a menu of the window's bar open: sent to the
+    /// innermost menu open, as the display sends it, once that menu has
+    /// drawn. A key the display queues for a menu before the menu's
+    /// first frame is answered before that frame and finds nothing in
+    /// the menu to take it. Return sent straight after a submenu opened
+    /// chose nothing when the key won that race, and the test waited out
+    /// its hang guard (2 runs in 8, 2026-12-17).
+    fn bar_key<V: View>(window: &olo_interface::WindowHandle<V>, name: &'static str) {
+        let (send, taken) = std::sync::mpsc::channel();
+        asked(window, move |cx| {
+            let (_, mut popup, _) = cx.window_state::<Bar>().open.unwrap();
+            while let Some((_, child)) = popup.update(cx, |menu, _| menu.sub).unwrap() {
+                if !child.is_open(cx) {
+                    break;
+                }
+                popup = child;
+            }
+            popup.with(cx, |cx| cx.flush_then(move |cx| send.send(cx.headless_key(name)).unwrap())).unwrap();
+        });
+        taken.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
     }
 
     /// Keys pressed with a menu open, each through the display to the
