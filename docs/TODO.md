@@ -449,6 +449,28 @@ something nobody here has is in "Blocked", with what it waits for.
   its action map, and the notice can only raise Browser. browser-1 says
   whether a private window makes the second reachable today; if so it
   goes into this release.
+- **Browser's dark-sites list: a lock that can hang Quit, and a linked
+  folder that cannot be changed (P1 and P2, browser-1; the P1 blocks the
+  release).** From `code-review` on d0c135ca4 to d568729c0, 2026-12-17
+  at 21:03 UTC, both confirmed by the lead in the code.
+  `crates/kit-base/src/settings/light_sites.rs:144-145` takes a blocking
+  lock on the Browser directory inside `store::edit`, which holds the
+  store's only writer mutex (`store.rs:155-161`): with another open
+  holding that lock (a paused second copy of Browser suffices) Darken
+  This Site waits without bound, later edits queue, a new tab waiting
+  for a profile's first list cannot start
+  (`apps/browser/src/tabs.rs:147`), and Quit or Upgrade hangs in
+  `store::flush`. Not in v2026.12.17. The same file opens the directory
+  with `O_NOFOLLOW` (`:71-74,118,144`), so where the desktop's Browser
+  directory is a link to another disk every change fails and the list
+  stays as it was without a word. Beside them: P3, a second copy of
+  Browser replaces the memory reading's only file name, so Preferences
+  shows a limit the first copy does not enforce
+  (`apps/browser/src/memory.rs:134-140,191`); and a doubt for the
+  engine, whether a busy same-site worker can use a cached response
+  after Clear Site Data reported success (patches 0012 and 0014 post
+  one-way invalidations and do not wait), which browser-1 answers on the
+  built engine.
 - **StyledEdit drops every style that does not fit one file attribute
   (P0, found reading Save All's writer; builder-23, as its own commit
   before the writer's).** Styles are saved as JSON in `user.olo.styles`,
