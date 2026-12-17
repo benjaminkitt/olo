@@ -19707,6 +19707,15 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **Two Doctor offers are still English in every language (P2).** The
+  rest of "Doctor's findings are English in every language" landed in
+  seven commits (`56fe1de16` to `e74aad79e`). Two suggestions are
+  left as `format!` strings with no catalog entries: "Guard the keys
+  against a flood of controller events" (`apps/doctor/src/checks.rs:
+  5048`, id `ec-guard`) and "TCP could send with BBRv3" (`:5157`, id
+  `tcp-bbr3`), each with its explanation. Make them templates in the
+  13 catalogs as the other findings are, with German and Japanese
+  pictures. Found by the sweep of 2026-12-17.
 - **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
   Each still needs its cause checked on `main`.
   - app_server places a submenu from each parent's committed
@@ -19789,7 +19798,21 @@ spaces when another filter changes. Four tests, each failing on main
     pin's button has to click the message field again. The mend is in
     the kit's `mouse_down`: a Tab stop that takes no click focus keeps
     the keyboard where it is, whatever is behind it. It changes the
-    input path, so it is its own item with its own tests (P3).
+    input path, so it is its own item with its own tests (P3). Since
+    shortcuts stage 3 a pin's first control and a pin's picture
+    already keep the keyboard (`keeps_focus`), as the quick answers
+    panel's buttons do; the kit mend makes those marks unnecessary.
+  - `crates/armadad-carried/build.rs` does not list
+    `crates/armada-elevation-wire` in `cargo:rerun-if-changed`,
+    though `apps/armadad` depends on it by path. After an edit to
+    that crate, Cargo alone leaves the carried daemons as they were
+    (found by Jato's lead on 2026-12-17, who did not check the other
+    three carried scripts: rex-link-carried, pool and
+    diskbackup-host). Check all four lists against what each daemon
+    compiles (P3).
+  - On Providers in German, "Studio · The host did not answer." is
+    English. It may be the fixture's or the daemon's text; find which
+    (P3, seen in stage 3's pictures).
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
@@ -19924,62 +19947,6 @@ spaces when another filter changes. Four tests, each failing on main
   Passwords starts and unlocks meanwhile. The unlock counter Passwords
   writes since #61 could end that wait too. Accepted; goes to main
   with the batch of 18:55 UTC (builder-22).
-- **Dates and times in the person's language and clock (DATES-ONE-ROAD,
-  P2)**: builder-18, plan accepted, in five stages: the shared clock,
-  Deskbar, Preferences, the lock screen and the greeter; Calendar, To
-  Do, Mail and the Palette; Weather and the other apps; file times, Logs
-  and Rex; Armada. The command line, machine data and records keep their
-  forms. Stage one also mends the greeter's notes under the password
-  field ("Enter your password", "Checking…", "Connecting to the login
-  service…"), which are English in every language. Stage one was read
-  and accepted at 3:59 AM on 2026-12-13 and is on main since 5:14 AM.
-  Stage two (Calendar, To Do, Mail and the Palette, with the login and
-  lock screens' messages) was accepted at 5:59 AM and goes to main with
-  the batch of 14:22 UTC. Stage three is in two parts: Weather, the
-  timeline, Activity Monitor and Kache first, then Notifications,
-  Passwords, OS Updates, Screenshot, DiskBackup and Preferences. Part
-  one was accepted at 7:24 AM and is on main since the batch of
-  15:27 UTC; part two was accepted at 8:30 AM and goes to main with the
-  batch of 16:36 UTC. Stage four is in two parts: file times and
-  Terminal's restore line, then Logs and the Rex panels. Part one
-  was accepted at 9:45 AM and is on main since the batch of 18:16 UTC;
-  part two was accepted at 10:43 AM and is on main since the batch of
-  18:55 UTC. Stage five, Armada (the Vault's dates and a quota deadline
-  in a narrow sidebar), went to main in `fdc58ac24`.
-- **Doctor's findings are English in every language (P2)**: the titles
-  and explanations (the NVIDIA driver, keyd, file limits, codecs, the
-  start-up screen and chime, and the rest) are `format!` strings in
-  `apps/doctor/src/checks.rs` and literals in `demo.rs`, with no catalog
-  entries. Make them templates whose values are parts, numbers in the
-  kit's own forms, in the 13 catalogs, with German and Japanese
-  pictures. builder-24: plan accepted on 2026-12-13, in five batches,
-  each read on its own; Deskbar's tip, which shows the first title,
-  comes with the last.
-  Batch one (test desktops, key remappers, other desktops' services and
-  DiskBackup) was sent back at 9:58 AM on 2026-12-13 for its list
-  punctuation and one sentence's meaning, accepted at 10:13 AM, and is on
-  main since the batch of 18:16 UTC. Batch two (the start-up screen and
-  chime, packages, rtkit, Kache, Tracker, temporary files, USB, displays,
-  Bluetooth and Wi-Fi) was accepted at 11:11 AM, and batch three's first
-  part (language settings, open files and file watches, with the
-  summary's punctuation, one Japanese spacing style and whole sentences
-  for batch two's fragments) was sent back at 11:46 AM for one German
-  word and blank lines and accepted at 11:51 AM; both are on main since
-  the batch of 19:54 UTC. Batch three's second part (memory, voice, phone,
-  scheduling and desktop priority, and the Scheduler pane's two English
-  lines beside its buttons) landed in `648bd1468`. Graphics, login and
-  power findings followed in `83c781f46`. Preferences now explains all
-  five scheduler states in the person's language. Its two Watchdog rates
-  share Activity Monitor's decimal formatter (`3b30d4b27`). Graphics
-  card sleep, an unknown maker, NVIDIA drivers and Intel video landed
-  in `160131a1f`. Built-in sound, graphics memory in swap and
-  large pages followed in `e74aad79e`.
-- **Two intermittent Armada tests (P2).** In separate runs on the
-  Account Pool journal branch, the Claude Code test missed its
-  countdown and the waiting hook reported StoredInInbox after the
-  simulated update. Both passed unchanged alone, in test-changed
-  and in a further private run. Check what the watcher and the
-  caller can see during each transition. Keep the delivery checks.
 - **Activity Monitor's empty Tuning table runs past its header (P3)**:
   with no readable settings the table is 6 points taller than its
   18-point header. In a vertical third a 14-point horizontal scrollbar
@@ -19995,15 +19962,6 @@ spaces when another filter changes. Four tests, each failing on main
   checks the translated label (`crates/kit/src/undo.rs:198`) against an
   English prefix. The labels are right; the check should look at the
   key.
-- **Activity Monitor's tabs and inspector are English in German
-  (ACTIVITY-MONITOR-TABS-WORDS, P2)**: German `--check-words` lists 41
-  English labels on the Supervisor, CPU, Memory, Disks, Network, GPU,
-  Displays, Inputs and Sensors tabs (the battery card's Charging, Now,
-  Cycles, Power and Voltage). The process inspector's tabs and facts
-  (Open Files, Environment, Resources, Parent, Scheduling, Switches,
-  "Needs full access") are English too, and System's "Tuning" reads as
-  a vote ("Abstimmung"). builder-24, after Doctor's findings; a plan
-  first.
 - **Kache's Settings are English in German (KACHE-SETTINGS-WORDS,
   P3)**: 17 labels and help texts. builder-24, after Activity Monitor's
   tabs.
@@ -20015,27 +19973,6 @@ spaces when another filter changes. Four tests, each failing on main
   P3)**: Backup's import and export notes, the counts in Notifications
   and Screenshot ("2 notifications"), Passwords' Apps Allowed,
   DiskBackup's actions and Touchpad's Train Again.
-- **Japanese and Chinese lines can start with 。 or 、 (KIT-KINSOKU, P2)**:
-  `crates/interface/src/text_system/line_wrapper.rs:287` allows a break
-  before any CJK character, closing punctuation included, so a wrapped
-  line can start with 。 or 、 (Doctor's chime and Kache details in
-  Japanese), and a long unbroken file name can leave a single kana on a
-  line of its own (Tracker's る). Follow the line-breaking rules: no
-  break before closing punctuation or small kana, none after an opening
-  bracket. Every Japanese and Chinese window wraps this way. Fixed in
-  the kit's line wrapper; on main since the batch of 19:54 UTC
-  (builder-15). A lone kana at the end of a long name is left for later.
-- **Tracker's move tests overrun their 20 s wait under load
-  (TRACKER-OPS-WAIT, P2)**: the tests in `apps/tracker/src/ops.rs` wait
-  20 s (`WAIT`) for the worker, and on a loaded host a move to another
-  disk takes longer:
-  `hard_links_moved_to_another_disk_leave_nothing_and_say_nothing`,
-  `one_copy_for_three_taken_names` and
-  `a_read_only_folder_moved_to_another_disk_leaves_nothing_behind` each
-  failed once on main on 2026-12-13 and passed when run again. Find why
-  a 1 MiB move takes 20 s under load, and raise the guard to the 75 s
-  hang limit at most. Fixed: the flush to the shared disk under load
-  was the wait; on main since the batch of 19:54 UTC (builder-15).
 - **Preferences sends a refused request twice (PREFS-RETRIES-REFUSAL,
   P3)**: `send()` in `apps/preferences/src/server.rs` retries every
   error once as a dropped connection, but the protocol's client returns
@@ -20186,16 +20123,6 @@ spaces when another filter changes. Four tests, each failing on main
   pr-agent-3 while reading pull request #65, on main without it: the
   bubble's start waits for a first frame that sometimes never comes.
   Find why before #65's checks depend on it.
-- **Two apps' tests and their programs need a network route (P2)**:
-  found by builder-15's populated-home pass. DiskBackup's tests ask
-  `olo_net::online()`, which looks for a route to 1.1.1.1, and Doctor's
-  test of a release package's sources reaches `olo_net::across_changes`
-  after a deliberate loopback 404 and waits up to 10 minutes for a route,
-  three times. Olo's own network library has two more: its download
-  resume tests wait 600 s for a route before their deliberate
-  disconnects count. Give tests an online and offline stand-in, one test
-  each way, and look at the 10 minute wait for a machine with no such
-  route. Accepted; goes to main with the batch of 18:55 UTC (builder-15).
 - **Tests that the populated-home pass found writing where they
   shouldn't (P3)**: To Do's demo and store tests make folders beside
   their test program, which is read-only on the release machine; Styled
@@ -36429,6 +36356,16 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Six P2 entries that had landed and were never closed.**~~ Found
+  by pr-agent-2's sweep of "Not started" against `main` at 17:40 UTC
+  on 2026-12-17, each checked against its commit: dates and times in
+  the person's language and clock, all five stages (`b405f1a39` the
+  last); two intermittent Armada tests (`275955ea1`); Activity
+  Monitor's tabs and inspector in German (`054c32695`, `92ba28ae5`);
+  Japanese and Chinese lines that began with 。 or 、 (`c14cf76ec`; a
+  lone kana at a long name's end is still open); Tracker's move tests
+  under load (`ae0194bd1`); and two apps' tests that needed a network
+  route (`73da122d2`, `0536b90b1`).
 - ~~**Three Olo Doctor faults (P2, P3, P3).**~~ Found already on
   `main` at 17:35 UTC on 2026-12-17 when the bugs lane was handed
   them from entries nobody had closed. Doctor tells an NVIDIA driver
