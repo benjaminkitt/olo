@@ -1,0 +1,38 @@
+diff --git a/Base/res/ladybird/templates/error.html b/Base/res/ladybird/templates/error.html
+index 0c5ce2956d81829fe797180155b1e5bc83606401..4faa2664fbcd6769a30334490a49b9b43814cc26 100644
+--- a/Base/res/ladybird/templates/error.html
++++ b/Base/res/ladybird/templates/error.html
+@@ -39,7 +39,7 @@
+             }
+             body {
+                 margin: 0;
+-                padding: 132px 24px 48px;
++                padding: min(132px, 21vh) 24px 48px;
+                 color: var(--text);
+                 background: var(--page);
+             }
+@@ -162,6 +162,24 @@
+                     0 0 0 1px var(--focus-edge),
+                     0 0 0 3px var(--focus-ring);
+             }
++            @media (max-height: 286px) {
++                body {
++                    padding: 12px 24px;
++                }
++                main {
++                    gap: 8px;
++                }
++                svg {
++                    display: none;
++                }
++                .actions {
++                    margin-top: 2px;
++                }
++                button {
++                    /* Keep the heading in view when autofocus scrolls to the button. */
++                    scroll-margin-top: 286px;
++                }
++            }
+         </style>
+     </head>
+     <body class="%page_class%">

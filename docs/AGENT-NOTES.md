@@ -123,6 +123,11 @@ Each note: what to do, then why (what happened), then how to apply it.
   engine checkout, with `here` set to Olo's `tools/browser` directory.
   [The build script](../tools/browser/build-engine) also recognises a
   checkout with only the first few patches applied.
+- **Resize an open Browser error page.** Opening a broken link in a
+  short tile can hide a layout fault. Ladybird scrolls to Try again
+  on first focus. If you tile the page after it opens, the same
+  heading and buttons can be entirely below the window. The
+  [error check](../tools/browser/error-check) measures both paths.
 - **Link RequestServer tests with the same curl as Browser.** Ladybird's
   Rust tests ask the linker for `-lcurl`. Olo builds a static curl with
   vcpkg. [The engine check](../tools/browser/engine-check) reads the

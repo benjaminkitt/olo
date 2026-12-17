@@ -255,6 +255,18 @@ inline frames still work. The second check tries a profile that used to
 offer certificate exceptions. Browser must keep the rejected site's
 address on its warning.
 
+### Check a failed request in a short tile
+
+```sh
+/usr/bin/python3 -I tools/browser/error-check
+```
+
+The check closes a connection before the server replies. It uses Web
+Inspector to measure the heading, reason, Show details and Try again
+as it moves the page into a horizontal third and back. A long site
+name can push the buttons below the first screen. The heading must
+still be visible, and Return must retry the request.
+
 ### Sign in with Passwords
 
 Focus a username or password field. Browser shows matching logins below

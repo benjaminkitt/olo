@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Browser in a horizontal third
+
+*19:15* — The heading, reason, Show details and Try again now fit together. A longer message scrolls from the heading.
+
+![Browser in a horizontal third](2026-12-17/191530-browser-in-a-horizontal-third.png)
+
+### A blank error page in Browser
+
+*19:15* — Moving an open error page into a horizontal third put the heading and both buttons below the window.
+
+![A blank error page in Browser](2026-12-17/191530-a-blank-error-page-in-browser.png)
+
 ### Zoom in Quick Look and save pictures from Armada
 
 *19:07* — Press ⌘+ or ⌘− to zoom, ⌘0 for Actual Size and ⌘9 to fit the window. Save keeps the original picture from Agent Pins or Activity in the host’s folder under Downloads/Olo Agent Armada.
