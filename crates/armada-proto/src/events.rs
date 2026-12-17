@@ -1795,6 +1795,51 @@ impl VaultReleaseRole {
     }
 }
 
+/// A tag never confers permission. The Vault verifies the key itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultKeyUse {
+    Inactive,
+    Ssh,
+    Signing(VaultReleaseRole),
+}
+
+/// The service starts the one-hour preset on its own clock. An arbitrary
+/// deadline near an hour from now never opts out of confirmation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultSharing {
+    Off,
+    On,
+    Hour,
+    Until(i64),
+}
+
+/// Only a person may change these settings. Omitted settings stay as they
+/// are, except that a new sharing term restores its own confirmation default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultOptions {
+    pub tags: Option<Vec<String>>,
+    pub key_use: Option<VaultKeyUse>,
+    pub sharing: Option<VaultSharing>,
+    pub ask_before_signing: Option<bool>,
+}
+
+/// A validated request for one signature. Only people receive this summary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SigningQuestion {
+    pub id: String,
+    pub spawn: u64,
+    pub item_id: String,
+    pub handle: String,
+    pub role: VaultReleaseRole,
+    pub fingerprint: String,
+    pub repo: String,
+    pub tag: String,
+    pub digest: String,
+    pub expires: i64,
+}
+
 /// Whether an agent in the project may use an item.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1852,6 +1897,13 @@ pub struct VaultItemSummary {
     pub added_by_agent: bool,
     #[serde(default)]
     pub share: VaultShare,
+    // Empty metadata must leave legacy migration receipts byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_use: Option<VaultKeyUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_before_signing: Option<bool>,
 }
 
 /// A project's Vault: what every agent of the project can read and use.
@@ -1875,6 +1927,10 @@ pub struct VaultSnapshot {
     /// The Vault service runs a different build from the host daemon.
     #[serde(default)]
     pub service_update: bool,
+    #[serde(default)]
+    pub supports_key_use: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signing_questions: Vec<SigningQuestion>,
 }
 
 /// What the update that made a project's Vault every agent's changed for it.
@@ -1947,6 +2003,8 @@ pub struct VaultItemDetail {
 /// Lightweight overview of an item discovered via local `op` CLI (Olo Passwords or 1Password).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpItemOverview {
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub id: String,
     pub title: String,
     pub vault_name: String,

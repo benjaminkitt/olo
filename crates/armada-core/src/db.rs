@@ -2928,6 +2928,7 @@ fn vault_item_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultItemSummary> {
         username: r.get(5)?,
         source_op_ref: r.get(6)?,
         field_keys: serde_json::from_str(&keys_s).unwrap_or_default(),
+        tags: Vec::new(), key_use: None, ask_before_signing: None,
         created_by: r.get(8)?,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,

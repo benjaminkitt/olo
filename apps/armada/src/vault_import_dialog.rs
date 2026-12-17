@@ -459,7 +459,7 @@ mod tests {
     use super::*;
 
     fn item(title: &str, vault: &str, user: Option<&str>, url: Option<&str>) -> OpItemOverview {
-        OpItemOverview { id: title.to_lowercase(), title: title.into(), vault_name: vault.into(), category: "LOGIN".into(), username: user.map(Into::into), url: url.map(Into::into) }
+        OpItemOverview { tags: vec![], id: title.to_lowercase(), title: title.into(), vault_name: vault.into(), category: "LOGIN".into(), username: user.map(Into::into), url: url.map(Into::into) }
     }
 
     /// What a person types finds an item by any of what it is known by, every word

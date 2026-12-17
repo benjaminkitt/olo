@@ -2,9 +2,16 @@
 //! gets a different socket folder even if its handle and agent ID stay the same.
 
 use super::*;
+use crate::vault_wire::Reply;
 use base64::engine::general_purpose::STANDARD;
 use olo_armada_proto::release_manifest::{MAX_MANIFEST, ReleaseManifest, release_target};
-use olo_armada_proto::{GrantedKey, ReleaseSigning, SigningGrant};
+use olo_armada_proto::{GrantedKey, ReleaseSigning, SigningGrant, SigningQuestion};
+
+#[derive(Serialize, Deserialize)]
+pub struct Confirmation {
+    pub id: String,
+    pub person: VaultAccess,
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
@@ -33,10 +40,11 @@ pub struct Signed {
     pub digest: String,
     pub grant_id: String,
     pub granted_by: String,
+    pub approved_by: Option<String>,
 }
 
 impl VaultStore {
-    fn reserved_role(db: &Connection, tree: &str, item: &str) -> Result<VaultReleaseRole, VaultError> {
+    pub(super) fn reserved_role(db: &Connection, tree: &str, item: &str) -> Result<VaultReleaseRole, VaultError> {
         match Self::role(db, tree, item)?.as_deref() {
             Some("crx") => Ok(VaultReleaseRole::Crx),
             Some("ed25519") => Ok(VaultReleaseRole::Ed25519),
@@ -46,6 +54,11 @@ impl VaultStore {
     }
 
     pub(super) fn forget_signer(db: &Connection, tree: &str, item: &str) -> Result<(), VaultError> {
+        let pending: Option<String> = db.query_row("SELECT question FROM signing_grants WHERE tree = ?1 AND item = ?2", [tree, item], |r| r.get(0)).optional()?.flatten();
+        if let Some(record) = pending {
+            let q: SigningQuestion = serde_json::from_str(&record)?;
+            audit(db, "signing_cancelled", tree, item, &q.id, "Vault service")?;
+        }
         db.execute("DELETE FROM signing_grants WHERE tree = ?1 AND item = ?2", [tree, item])?;
         Ok(())
     }
@@ -77,7 +90,11 @@ impl VaultStore {
                 audit(&tx, "signing_revoked", tree, &item, role.name(), &access.reported_actor)?;
                 continue;
             };
-            if !Self::summary(&tx, tree, &item)?.share.allows(at) {
+            let summary = Self::summary(&tx, tree, &item)?;
+            if summary.key_use != Some(VaultKeyUse::Signing(role)) {
+                return Err(VaultError::Invalid("Check Key Use before granting permission."));
+            }
+            if !summary.share.allows(at) {
                 if only.is_some() {
                     return Err(VaultError::Unshared);
                 }
@@ -87,7 +104,8 @@ impl VaultStore {
             let public = crate::vault_release::open(&fields, role)?.spki()?;
             let permission = Permission { id: olo_armada_proto::new_id(), by: access.reported_actor.clone(), role, grant: grant.clone() };
             let record = serde_json::to_string(&permission)?;
-            tx.execute("INSERT OR REPLACE INTO signing_grants VALUES (?1, ?2, ?3)", [tree, &item, &record])?;
+            Self::forget_signer(&tx, tree, &item)?;
+            tx.execute("INSERT INTO signing_grants (tree, item, grant_json) VALUES (?1, ?2, ?3)", [tree, &item, &record])?;
             audit(&tx, "signing_granted", tree, &item, &record, &access.reported_actor)?;
             granted.push(GrantedKey { item_id: item, role, fingerprint: fingerprint(public.as_ref()) });
         }
@@ -131,15 +149,29 @@ impl VaultStore {
         Ok(permission)
     }
 
-    pub(crate) fn sign_release(&self, tree: &str, item: &str, request: &ReleaseSigning, run: &Run, access: &VaultAccess, at: i64) -> Result<Option<Signed>, VaultError> {
+    pub(crate) fn cancel_question(&self, tree: &str, item: &str, id: &str, actor: &str, denied: bool) -> Result<(), VaultError> {
+        let db = self.db.lock().unwrap();
+        let tx = write_tx(&db)?;
+        if tx.execute("UPDATE signing_grants SET question = NULL WHERE tree = ?1 AND item = ?2 AND json_extract(question, '$.id') = ?3", [tree, item, id])? != 0 {
+            audit(&tx, if denied { "signing_denied" } else { "signing_cancelled" }, tree, item, id, actor)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn sign_release(&self, key_id: (&str, &str), request: &ReleaseSigning, run: &Run, access: &VaultAccess, confirmation: Option<Confirmation>, at: i64) -> Result<Reply, VaultError> {
+        let (tree, item) = key_id;
         let db = self.db.lock().unwrap();
         let permission = Self::permission(&db, tree, item, request, run, access, at)?;
-        let (_, fields) = self.fields(&db, tree, item)?;
+        let (summary, fields) = self.fields(&db, tree, item)?;
+        if summary.key_use != Some(VaultKeyUse::Signing(permission.role)) {
+            return Err(VaultError::Invalid("This key is not enabled for signing."));
+        }
         let key = crate::vault_release::open(&fields, permission.role)?;
         if fingerprint(key.spki()?.as_ref()) != request.fingerprint {
             return Err(VaultError::Invalid("The public key does not match the release pin."));
         }
-        let Some(encoded) = &request.input else { return Ok(None) };
+        let Some(encoded) = &request.input else { return Ok(Reply::Ok) };
         let limit = if request.role == VaultReleaseRole::Crx { 32 } else { MAX_MANIFEST };
         if encoded.len() > limit.div_ceil(3) * 4 {
             return Err(VaultError::Invalid("The input exceeds the signing limit for this key."));
@@ -154,9 +186,60 @@ impl VaultStore {
             ReleaseManifest::parse(&input, &request.repo, &request.tag).ok_or(VaultError::Invalid("Expected an olo-release-v1 manifest for this repository and tag."))?;
             Sha256::digest(&input).iter().map(|b| format!("{b:02x}")).collect()
         };
+        // Only a validated payload can raise a question. It lives on the
+        // specific temporary grant, so replacing the grant also invalidates
+        // the answer. Never keep the manifest in a question or in the audit.
+        let mut record = serde_json::json!({
+            "role": request.role, "grant": permission.id, "by": permission.by, "sha256": digest,
+            "repo": request.repo, "tag": request.tag, "key": request.fingerprint, "run": run.agent_id, "spawn": run.spawn,
+        });
+        let tx = write_tx(&db)?;
+        let mut approved_by = None;
+        if summary.ask_before_signing.unwrap_or(true) {
+            let existing: Option<String> = tx.query_row("SELECT question FROM signing_grants WHERE tree = ?1 AND item = ?2", [tree, item], |row| row.get(0))?;
+            let pending: Option<SigningQuestion> = existing.as_deref().map(serde_json::from_str).transpose()?;
+            if let Some(answer) = confirmation {
+                let valid = pending.is_some_and(|q| q.id == answer.id && q.expires > at && q.digest == digest && q.fingerprint == request.fingerprint);
+                if !valid || answer.person.agent {
+                    return Err(VaultError::Invalid("This signature no longer has approval."));
+                }
+                tx.execute("UPDATE signing_grants SET question = NULL WHERE tree = ?1 AND item = ?2", [tree, item])?;
+                record["question"] = answer.id.into();
+                record["approved_by"] = answer.person.reported_actor.clone().into();
+                audit(&tx, "signing_approved", tree, item, &record.to_string(), &answer.person.reported_actor)?;
+                approved_by = Some(answer.person.reported_actor);
+            } else {
+                if let Some(old) = pending {
+                    if old.expires > at {
+                        return Err(VaultError::Invalid("A signature with this key is already waiting for a decision."));
+                    }
+                    audit(&tx, "signing_expired", tree, item, &old.id, "Vault service")?;
+                }
+                let deadline = at.saturating_add(90_000);
+                let question = SigningQuestion {
+                    id: olo_armada_proto::new_id(),
+                    item_id: item.into(),
+                    handle: access.reported_actor.clone(),
+                    spawn: run.spawn,
+                    role: request.role,
+                    fingerprint: request.fingerprint.clone(),
+                    repo: request.repo.clone(),
+                    tag: request.tag.clone(),
+                    digest,
+                    expires: if let VaultShare::Until(end) = summary.share { end.min(deadline) } else { deadline },
+                };
+                record["question"] = question.id.clone().into();
+                tx.execute("UPDATE signing_grants SET question = ?3 WHERE tree = ?1 AND item = ?2", [tree, item, &serde_json::to_string(&question)?])?;
+                audit(&tx, "signing_requested", tree, item, &record.to_string(), &access.reported_actor)?;
+                tx.commit()?;
+                return Ok(Reply::Asked(question));
+            }
+        } else if confirmation.is_some() {
+            return Err(VaultError::Invalid("Signing settings changed. Request a new signature."));
+        }
         let signature = STANDARD.encode(key.sign(&input)?);
-        let record = serde_json::json!({ "role": request.role, "grant": permission.id, "by": permission.by, "sha256": digest });
-        audit(&db, "release_signed", tree, item, &record.to_string(), &access.reported_actor)?;
-        Ok(Some(Signed { signature, digest, grant_id: permission.id, granted_by: permission.by }))
+        audit(&tx, "release_signed", tree, item, &record.to_string(), &access.reported_actor)?;
+        tx.commit()?;
+        Ok(Reply::Signed(Signed { signature, digest, grant_id: permission.id, granted_by: permission.by, approved_by }))
     }
 }

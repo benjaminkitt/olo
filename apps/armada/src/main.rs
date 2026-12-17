@@ -11009,6 +11009,7 @@ mod tree_rows {
                 username: Some("qa@example.com".into()),
                 source_op_ref: None,
                 field_keys: Vec::new(),
+                tags: Vec::new(), key_use: None, ask_before_signing: None,
                 created_by: "dana".into(),
                 created_at: 1,
                 updated_at: 1,

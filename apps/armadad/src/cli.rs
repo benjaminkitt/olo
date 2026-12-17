@@ -16,7 +16,7 @@ use olo_screen_fill_wire::{Find as FillFind, REFUSED_EXIT as FILL_REFUSED, Refus
 
 use crate::provision::{format_authorized_key, setup_host};
 use crate::quic_server::run_quic_bridge;
-use olo_armada_proto::VaultShare;
+use olo_armada_proto::{VaultKeyUse, VaultOptions, VaultShare, VaultSharing};
 use crate::server::{RpcFailure, default_socket_path, default_state_dir, run_daemon, unix_rpc, unix_rpc_tracked};
 use crate::stdio_bridge::run_stdio_bridge;
 
@@ -433,11 +433,15 @@ REMOTE TOKEN POOL & AGENT SCREENS:
         A dialog drawn inside the same window can take focus after the field check.
 
 A PROJECT'S VAULT (AGENTS CAN USE SHARED ITEMS):
-  oa vault list TREE                             What is in the project's Vault, and who added it
+  oa vault list TREE [--tag TAG]                 Show items, Key Use, tags and signing requests
   oa vault add TREE TITLE [--username U] [--password-stdin] [--url URL] [--notes TEXT] [--category C]
-                                                 Add an item (any agent of the project, or a person)
-  oa vault import TREE op://VAULT/ITEM [--private]
-                                                 Import from Passwords or 1Password
+                                                 People can also use --private, --use USE and --tag TAG
+  oa vault import TREE op://VAULT/ITEM [--private] [--use USE]
+                                                 People can import from Passwords or 1Password with item tags
+  oa vault edit TREE ITEM [--use USE] [--tag TAG… | --clear-tags] [--ask | --no-ask]
+                                                 USE is inactive, ssh, crx, ed25519 or ml-dsa-87
+                                                 New signing keys start unshared. Stop sharing before changing use.
+  oa vault answer TREE QUESTION allow|deny        Decide on one signature from vault list
   oa vault reserve TREE ITEM ROLE                Reserve an unshared release key (crx, ed25519 or ml-dsa-87)
   oa vault public TREE ITEM                      Show the role, SHA-256 fingerprint and public key in base64
   oa vault grant-signing TREE AGENT REPO TAG [--item ITEM]
@@ -447,9 +451,12 @@ A PROJECT'S VAULT (AGENTS CAN USE SHARED ITEMS):
                                                  Check the grant, sharing and public key
   oa vault sign TREE ITEM ROLE REPO TAG FINGERPRINT
                                                  Read the CRX digest (32 bytes) or manifest (up to 1 MiB)
-                                                 from stdin and print the signature in base64
+                                                 from stdin and print the signature in base64.
+                                                 With Ask Before Signing, wait up to 90 seconds for a person.
+                                                 check-signing never asks for a decision.
   oa vault allow-ssh SHA256:…                    Clear an SSH fingerprint after removing all reservations
-  oa vault share TREE ITEM… [--for 1h | --off]   Change sharing for project agents
+  oa vault share TREE ITEM… [--for 1h | --off] [--ask | --no-ask]
+                                                 Signing needs a grant. Ask defaults on except with --for 1h.
   oa vault get TREE ITEM_ID [--field KEY]        Read a field, or the item (an SSH key isn't read: ssh and
                                                  git sign with it through the agent's SSH agent)
   oa vault rm TREE ITEM_ID                       Remove an item: a person, or the agent that added it
@@ -759,6 +766,9 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         _ => Vec::new(),
     };
     let env = RpcEnvelope { id: 1, caller, request: req };
+    if !json_out && matches!(&env.request, Request::VaultSign { signing, .. } if signing.input.is_some()) {
+        eprintln!("Requesting a signature. If Ask Before Signing is on, a person has up to 90 seconds to answer in Vault.");
+    }
     let reply = if guarded_fill {
         let wait = env.request.answered_within();
         unix_rpc_tracked(&sock, &env, olo_armada_proto::WIRE_LEVEL, wait)
@@ -770,6 +780,13 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
             standing_boxes.retain(|a| watched.contains(&a.handle));
             waiting_for_lead.retain(|a| watched.contains(&a.handle));
             events.retain(|e| e.handle.as_ref().is_some_and(|h| watched.contains(h)));
+        }
+        if let Some(ResponseData::VaultSnapshot(vault)) = reply.data.as_mut()
+            && let Request::VaultList { .. } = &env.request
+            && let Some(tag) = flag_val(&clean, "--tag")
+        {
+            vault.items.retain(|item| item.tags.contains(&tag));
+            vault.signing_questions.retain(|q| vault.items.iter().any(|item| item.item_id == q.item_id));
         }
         reply
     }) {
@@ -2489,13 +2506,20 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 if args.iter().any(|x| x == "--agent" || x.starts_with("--agent=")) {
                     return Err("`--agent` is gone. Use `oa vault list TREE` to see the items available to you.".into());
                 }
+                if args.len() != 3 && !(args.len() == 5 && a(3) == Some("--tag") && !args[4].trim().is_empty()) {
+                    return Err("Usage: oa vault list TREE [--tag TAG]".into());
+                }
                 Ok(Request::VaultList { tree_id: a(2).ok_or("missing TREE")?.into(), agent_handle: None, from_shell: true })
             }
             Some("import") => {
                 let tree_id = a(2).ok_or("missing TREE")?.to_owned();
                 let op_ref = a(3).ok_or("missing op://VAULT/ITEM")?.to_owned();
+                let mut options = vault_options("import", &args[4..])?;
                 let imported = olo_armada_proto::op_cli::fetch_item(&op_ref, None).map_err(|e| format!("import from `op`: {e}"))?;
-                Ok(olo_armada_proto::VaultPrivateImport {
+                if !imported.tags.is_empty() {
+                    options.tags = Some(imported.tags);
+                }
+                Ok(vault_add_request(olo_armada_proto::VaultPrivateImport {
                     tree_id,
                     title: imported.title,
                     category: imported.category,
@@ -2503,11 +2527,12 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                     username: imported.username,
                     source_op_ref: Some(imported.source_op_ref),
                     fields: imported.fields,
-                }.request(!args.iter().any(|arg| arg == "--private")))
+                }, options))
             }
             Some("add") => {
                 let tree_id = a(2).ok_or("missing TREE")?.to_owned();
                 let title = a(3).ok_or("missing TITLE")?.to_owned();
+                let options = vault_options("add", &args[4..])?;
                 let username = flag_val(args, "--username");
                 let password = if args.iter().any(|x| x == "--password-stdin") {
                     use std::io::Read;
@@ -2531,7 +2556,25 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 if let Some(ref n) = notes {
                     fields.push(VaultFieldPayload { key: "notes".into(), label: "Notes".into(), value: n.clone(), secret: true });
                 }
-                Ok(Request::VaultImport { tree_id, title, category, url, username, source_op_ref: None, fields, share: VaultShare::On })
+                Ok(vault_add_request(olo_armada_proto::VaultPrivateImport { tree_id, title, category, url, username, source_op_ref: None, fields }, options))
+            }
+            Some("edit") => {
+                let [_, _, tree, item, flags @ ..] = args else { return Err("Usage: oa vault edit TREE ITEM OPTIONS".into()) };
+                let options = vault_options("edit", flags)?;
+                if options == VaultOptions::default() {
+                    return Err("Choose Key Use, tags or Ask Before Signing.".into());
+                }
+                Ok(Request::VaultEdit { tree_id: tree.clone(), item_ids: vec![item.clone()], options })
+            }
+            Some("answer") => {
+                let usage = "Usage: oa vault answer TREE QUESTION allow|deny";
+                let [_, _, tree_id, question_id, choice] = args else { return Err(usage.into()) };
+                let allow = match choice.as_str() {
+                    "allow" => true,
+                    "deny" => false,
+                    _ => return Err(usage.into()),
+                };
+                Ok(Request::VaultAnswer { tree_id: tree_id.clone(), question_id: question_id.clone(), allow })
             }
             Some("rm") => Ok(Request::VaultRemove { tree_id: a(2).ok_or("missing TREE")?.into(), item_id: a(3).ok_or("missing ITEM_ID")?.into() }),
             Some("public") => {
@@ -2597,7 +2640,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 screen_id: flag_val(args, "--screen"),
                 screen_token: std::env::var("OLO_ARMADA_SCREEN_TOKEN").ok().filter(|s| !s.is_empty()),
             }),
-            _ => Err("usage: oa vault list|add|import|reserve|allow-ssh|public|grant-signing|revoke-signing|check-signing|sign|share|get|rm".into()),
+            _ => Err("usage: oa vault list|add|import|edit|answer|reserve|allow-ssh|public|grant-signing|revoke-signing|check-signing|sign|share|get|rm".into()),
         },
         Some("agy") => match a(1) {
             Some("status") => Ok(Request::AgyAuthStatus),
@@ -3517,6 +3560,45 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
     }
 }
 
+fn vault_options(verb: &str, flags: &[String]) -> Result<VaultOptions, String> {
+    let mut options = VaultOptions::default();
+    let mut args = flags.iter();
+    let mut clear = false;
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().filter(|s| !s.starts_with("--") && !s.trim().is_empty()).ok_or_else(|| format!("Give a value after {flag}."));
+        match flag.as_str() {
+            "--use" if options.key_use.is_none() => {
+                options.key_use = Some(match value()?.as_str() {
+                    "inactive" => VaultKeyUse::Inactive,
+                    "ssh" => VaultKeyUse::Ssh,
+                    name => VaultKeyUse::Signing(release_role(name)?),
+                });
+            }
+            "--private" if verb != "edit" => options.sharing = Some(VaultSharing::Off),
+            "--tag" if !clear && verb != "import" => options.tags.get_or_insert_with(Vec::new).push(value()?.clone()),
+            "--clear-tags" if verb == "edit" && options.tags.is_none() => {
+                clear = true;
+                options.tags = Some(Vec::new());
+            }
+            "--ask" | "--no-ask" if verb == "edit" && options.ask_before_signing.is_none() => options.ask_before_signing = Some(flag == "--ask"),
+            "--password-stdin" if verb == "add" => {}
+            "--username" | "--password" | "--url" | "--category" | "--notes" if verb == "add" => { args.next().ok_or("Missing item field value.")?; }
+            _ => return Err(format!("Check the options for oa vault {verb}.")),
+        }
+    }
+    Ok(options)
+}
+
+fn vault_add_request(item: olo_armada_proto::VaultPrivateImport, mut options: VaultOptions) -> Request {
+    if options.key_use.is_none() && options.tags.is_none() {
+        return item.request(options.sharing != Some(VaultSharing::Off));
+    }
+    if options.sharing.is_none() && !matches!(options.key_use, Some(VaultKeyUse::Signing(_) | VaultKeyUse::Inactive)) {
+        options.sharing = Some(VaultSharing::On);
+    }
+    Request::VaultPut { item, options }
+}
+
 fn parse_vault_share(args: &[String], at: i64) -> Result<Request, String> {
     let usage = "Usage: oa vault share TREE ITEM… [--for 1h | --off]";
     let tree_id = args.get(2).ok_or(usage)?.clone();
@@ -3524,6 +3606,10 @@ fn parse_vault_share(args: &[String], at: i64) -> Result<Request, String> {
     if items.is_empty() {
         return Err(usage.into());
     }
+    let (options, ask) = match options {
+        [rest @ .., flag] if flag == "--ask" || flag == "--no-ask" => (rest, Some(flag == "--ask")),
+        _ => (options, None),
+    };
     let share = match options {
         [] => VaultShare::On,
         [option] if option == "--off" => VaultShare::Off,
@@ -3542,6 +3628,17 @@ fn parse_vault_share(args: &[String], at: i64) -> Result<Request, String> {
         }
         _ => return Err(usage.into()),
     };
+    let hour = matches!(options, [_, duration] if duration == "1h");
+    if ask.is_some() || hour {
+        let term = match share {
+            VaultShare::On => VaultSharing::On,
+            VaultShare::Until(_) if hour => VaultSharing::Hour,
+            VaultShare::Until(end) => VaultSharing::Until(end),
+            VaultShare::Off => return Err(usage.into()),
+        };
+        let options = VaultOptions { sharing: Some(term), ask_before_signing: ask, ..Default::default() };
+        return Ok(Request::VaultEdit { tree_id, item_ids: items.to_vec(), options });
+    }
     Ok(Request::VaultShare { tree_id, item_ids: items.to_vec(), share })
 }
 
@@ -3563,7 +3660,11 @@ fn print_vault(v: &olo_armada_proto::VaultSnapshot) {
     let items = v.items.len();
     println!("Project {}’s Vault · {items} item{}", v.tree_id, if items == 1 { "" } else { "s" });
     let at = olo_armada_proto::now_ms();
-    let rows: Vec<[String; 7]> = v.items.iter().map(|it| {
+    for q in &v.signing_questions {
+        println!("  Request {} from {} (run {}) for {} {} with {} ({}, {})", q.id, q.handle, q.spawn, q.repo, q.tag, q.item_id, q.role.name(), q.fingerprint);
+        println!("  SHA256 {}   Expires {} UTC", q.digest, clock_of(q.expires));
+    }
+    let rows: Vec<[String; 10]> = v.items.iter().map(|it| {
         let or_dash = |s: &Option<String>| s.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("–").to_owned();
         let shared = match it.share {
             _ if !v.shared_with_project => "Lead only".into(),
@@ -3571,14 +3672,21 @@ fn print_vault(v: &olo_armada_proto::VaultSnapshot) {
             VaultShare::Until(end) if end > at => format!("Until {} {}", day_of(end), clock_of(end)),
             _ => "Off".into(),
         };
-        [it.item_id.clone(), it.title.clone(), shared, or_dash(&it.username), or_dash(&it.url),
+        let key = match it.key_use {
+            None => "",
+            Some(VaultKeyUse::Inactive) => "Inactive",
+            Some(VaultKeyUse::Ssh) => "SSH",
+            Some(VaultKeyUse::Signing(role)) => role.name(),
+        };
+        let ask = it.ask_before_signing.map_or("", |ask| if ask { "On" } else { "Off" });
+        [it.item_id.clone(), it.title.clone(), shared, key.into(), ask.into(), it.tags.join(", "), or_dash(&it.username), or_dash(&it.url),
          if it.added_by_agent { format!("agent {}", it.created_by) } else { it.created_by.clone() }, day_of(it.created_at)]
     }).collect();
-    let heads = ["ID", "TITLE", "SHARED (UTC)", "USERNAME", "FOR", "ADDED BY", "ADDED (UTC)"];
-    let caps = [usize::MAX, 32, usize::MAX, 28, 36, 20, usize::MAX];
+    let heads = ["ID", "TITLE", "SHARED (UTC)", "KEY USE", "ASK", "TAGS", "USERNAME", "FOR", "ADDED BY", "ADDED (UTC)"];
+    let caps = [usize::MAX, 32, usize::MAX, 10, 3, 32, 28, 36, 20, usize::MAX];
     let cut = |text: &str, cap: usize| if text.chars().count() > cap { format!("{}…", text.chars().take(cap - 1).collect::<String>()) } else { text.to_owned() };
     let widths: Vec<usize> = (0..heads.len()).map(|c| rows.iter().map(|r| cut(&r[c], caps[c]).chars().count()).chain([heads[c].len()]).max().unwrap_or(0)).collect();
-    let line = |cells: [&str; 7]| {
+    let line = |cells: [&str; 10]| {
         let padded: Vec<String> = cells.iter().enumerate().map(|(c, text)| format!("{:<w$}", cut(text, caps[c]), w = widths[c])).collect();
         println!("  {}", padded.join("  ").trim_end());
     };
@@ -3820,6 +3928,17 @@ mod tests {
     }
 
     #[test]
+    fn vault_add_keeps_a_signing_key_private_and_separates_tags_from_use() {
+        let Request::VaultPut { options, .. } = parse(&["vault", "add", "web", "Build", "--tag", "ssh", "--tag", "extension", "--use", "crx"]).unwrap() else { panic!() };
+        assert_eq!(options.tags.unwrap(), ["ssh", "extension"]);
+        assert_eq!(options.key_use, Some(VaultKeyUse::Signing(olo_armada_proto::VaultReleaseRole::Crx)));
+        assert_eq!(options.sharing, None);
+        assert!(parse(&["vault", "add", "web", "Build", "--use"]).is_err());
+        assert!(parse(&["vault", "edit", "web", "key", "--use", "ssh", "--use", "crx"]).is_err());
+        assert!(parse(&["vault", "answer", "web", "question", "yes"]).is_err());
+    }
+
+    #[test]
     fn vault_share_accepts_minutes_hours_days_and_off_and_refuses_ambiguous_deadlines() {
         let parse = |options: &str| {
             let args: Vec<_> = format!("vault share web one two {options}").split_whitespace().map(str::to_owned).collect();
@@ -3827,14 +3946,19 @@ mod tests {
         };
         for (options, expected) in [
             ("", VaultShare::On), ("--off", VaultShare::Off), ("--for 15m", VaultShare::Until(900_042)),
-            ("--for 1h", VaultShare::Until(3_600_042)), ("--for 2d", VaultShare::Until(172_800_042)),
+            ("--for 60m", VaultShare::Until(3_600_042)), ("--for 2d", VaultShare::Until(172_800_042)),
         ] {
             let Request::VaultShare { tree_id, item_ids, share } = parse(options).unwrap() else { panic!() };
             assert_eq!(tree_id, "web");
             assert_eq!(item_ids, ["one", "two"]);
             assert_eq!(share, expected);
         }
-        for options in ["--for", "--for 0m", "--for -2h", "--for 1", "--for 1.5h", "--for 2s", "--for 9223372036854775807d", "--off --for 2h", "--for 2d --off"] {
+        for (args, ask) in [("--for 1h", None), ("--for 1h --ask", Some(true))] {
+            let Request::VaultEdit { options, .. } = parse(args).unwrap() else { panic!() };
+            assert_eq!(options.sharing, Some(VaultSharing::Hour));
+            assert_eq!(options.ask_before_signing, ask);
+        }
+        for options in ["--ask --no-ask", "--off --ask", "--for", "--for 0m", "--for -2h", "--for 1", "--for 1.5h", "--for 2s", "--for 9223372036854775807d", "--off --for 2h", "--for 2d --off"] {
             assert!(parse(options).is_err(), "{options}");
         }
     }

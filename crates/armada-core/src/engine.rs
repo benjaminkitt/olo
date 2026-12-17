@@ -6151,6 +6151,9 @@ impl ArmadaEngine {
             | Request::VaultSign { .. }
             | Request::VaultPublicKey { .. }
             | Request::VaultReserve { .. }
+            | Request::VaultPut { .. }
+            | Request::VaultEdit { .. }
+            | Request::VaultAnswer { .. }
             | Request::VaultShare { .. }
             | Request::VaultGrant { .. }
             | Request::VaultRevoke { .. }

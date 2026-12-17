@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
-use olo_armada_proto::{VaultFieldPayload, VaultItemDetail, VaultItemSummary, VaultReleaseRole, VaultShare, now_ms};
+use olo_armada_proto::{VaultFieldPayload, VaultItemDetail, VaultItemSummary, VaultKeyUse, VaultOptions, VaultReleaseRole, VaultShare, VaultSharing, now_ms};
 use olo_ssh_sign::{looks_like_private_key, private_key, public_blob};
 use olo_sync::Mutex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -19,6 +19,8 @@ use zeroize::Zeroizing;
 
 #[path = "vault_signing.rs"]
 pub mod signing;
+#[path = "vault_policy.rs"]
+mod policy;
 
 use crate::db::{DbError, StoredVaultItem, write_tx};
 use crate::vault::{VaultCrypto, field_named, without_private_keys};
@@ -124,7 +126,7 @@ impl VaultStore {
                 fingerprint TEXT, PRIMARY KEY (tree, item)
             );
             CREATE TEMP TABLE signing_grants (
-                tree TEXT NOT NULL, item TEXT NOT NULL, grant_json TEXT NOT NULL, PRIMARY KEY (tree, item)
+                tree TEXT NOT NULL, item TEXT NOT NULL, grant_json TEXT NOT NULL, question TEXT, PRIMARY KEY (tree, item)
             );
             CREATE TABLE IF NOT EXISTS release_ssh (fingerprint TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS moves (snapshot BLOB PRIMARY KEY, receipt TEXT NOT NULL);
@@ -136,7 +138,9 @@ impl VaultStore {
         let has_items: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM items)", [], |row| row.get(0))?;
         let crypto = if has_items { VaultCrypto::from_key(VaultCrypto::load_key(dir)?) } else { VaultCrypto::open(dir).map_err(|_| VaultError::Crypto)? };
         File::open(dir)?.sync_all()?;
-        Ok(Self { db: Mutex::new(db), crypto })
+        let store = Self { db: Mutex::new(db), crypto };
+        store.migrate_key_use()?;
+        Ok(store)
     }
 
     pub fn list(&self, tree: &str, agent: bool, at: i64) -> Result<Vec<VaultItemSummary>, VaultError> {
@@ -157,11 +161,27 @@ impl VaultStore {
         Ok(items)
     }
 
-    pub fn add(&self, mut item: VaultItemSummary, creator: Option<&str>, fields: &[VaultFieldPayload]) -> Result<VaultItemSummary, VaultError> {
+    pub fn add(&self, item: VaultItemSummary, creator: Option<&str>, fields: &[VaultFieldPayload]) -> Result<VaultItemSummary, VaultError> {
+        self.put(item, creator, fields, VaultOptions::default(), now_ms())
+    }
+
+    pub(crate) fn put(&self, mut item: VaultItemSummary, creator: Option<&str>, fields: &[VaultFieldPayload], options: VaultOptions, at: i64) -> Result<VaultItemSummary, VaultError> {
+        if creator.is_some() && (options != VaultOptions::default() || item.share != VaultShare::On) {
+            return Err(VaultError::Invalid("Only people can choose how to share an item."));
+        }
+        item.tags.clear();
+        item.key_use = Self::initial_use(fields);
+        item.ask_before_signing = None;
         item.field_keys = fields.iter().map(|field| field.key.clone()).collect();
         let sealed = self.crypto.seal_fields(&item.tree_id, &item.item_id, fields).map_err(|_| VaultError::Crypto)?;
         let db = self.db.lock().unwrap();
-        insert(&db, &item, creator, &sealed)?;
+        let tx = write_tx(&db)?;
+        insert(&tx, &item, creator, &sealed)?;
+        if options != VaultOptions::default() {
+            let actor = item.created_by.clone();
+            self.configure(&tx, &mut item, &options, &actor, at)?;
+        }
+        tx.commit()?;
         Ok(item)
     }
 
@@ -185,22 +205,12 @@ impl VaultStore {
     }
 
     pub fn share_many(&self, tree: &str, ids: &[String], share: VaultShare, actor: &str, at: i64) -> Result<(), VaultError> {
-        if matches!(share, VaultShare::Until(end) if end <= at) {
-            return Err(VaultError::Invalid("Choose a time in the future."));
-        }
-        let db = self.db.lock().unwrap();
-        let tx = write_tx(&db)?;
-        for id in ids {
-            let mut summary = Self::summary(&tx, tree, id)?;
-            if !summary.share.allows(at) || share == VaultShare::Off {
-                Self::forget_signer(&tx, tree, id)?;
-            }
-            summary.share = share;
-            save_summary(&tx, &summary)?;
-            audit(&tx, "share_changed", tree, id, "", actor)?;
-        }
-        tx.commit()?;
-        Ok(())
+        let sharing = match share {
+            VaultShare::Off => VaultSharing::Off,
+            VaultShare::On => VaultSharing::On,
+            VaultShare::Until(end) => VaultSharing::Until(end),
+        };
+        self.edit(tree, ids, &VaultOptions { sharing: Some(sharing), ..Default::default() }, &VaultAccess { reported_actor: actor.into(), agent: false }, at)
     }
 
     pub fn expire(&self, at: i64) -> Result<(Vec<VaultItemSummary>, Option<i64>), VaultError> {
@@ -238,7 +248,7 @@ impl VaultStore {
         }
         let db = self.db.lock().unwrap();
         let tx = write_tx(&db)?;
-        let (summary, fields) = self.fields(&tx, tree, item)?;
+        let (mut summary, fields) = self.fields(&tx, tree, item)?;
         if summary.share.allows(at) {
             return Err(VaultError::Invalid("Stop sharing the item before reserving it for releases."));
         }
@@ -247,14 +257,24 @@ impl VaultStore {
         {
             return Err(VaultError::Invalid("The key already has a different release role."));
         }
-        let ssh = crate::vault_release::open(&fields, role)?.ssh_identity().as_deref().map(fingerprint);
+        let ssh = Self::reserve_key(&tx, tree, item, &fields, role, &access.reported_actor)?;
+        if summary.key_use != Some(VaultKeyUse::Signing(role)) {
+            summary.key_use = Some(VaultKeyUse::Signing(role));
+            summary.ask_before_signing = Some(true);
+            save_summary(&tx, &summary)?;
+        }
+        tx.commit()?;
+        Ok(ssh)
+    }
+
+    fn reserve_key(tx: &Connection, tree: &str, item: &str, fields: &[VaultFieldPayload], role: VaultReleaseRole, actor: &str) -> Result<Option<String>, VaultError> {
+        let ssh = crate::vault_release::open(fields, role)?.ssh_identity().as_deref().map(fingerprint);
         tx.execute("INSERT OR IGNORE INTO release_keys (tree, item, role, fingerprint) VALUES (?1, ?2, ?3, ?4)", params![tree, item, role.name(), ssh])?;
         if let Some(id) = &ssh {
             // Keep the fingerprint even if the item goes. SSH must still refuse a copy.
             tx.execute("INSERT OR IGNORE INTO release_ssh (fingerprint) VALUES (?1)", [id])?;
         }
-        audit(&tx, "release_reserved", tree, item, role.name(), &access.reported_actor)?;
-        tx.commit()?;
+        audit(tx, "release_reserved", tree, item, role.name(), actor)?;
         Ok(ssh)
     }
 
@@ -288,7 +308,7 @@ impl VaultStore {
         let items = Self::listed(&db, tree, true, at)?;
         let mut keys = Vec::new();
         for item in items {
-            if Self::role(&db, tree, &item.item_id)?.is_some() {
+            if item.key_use != Some(VaultKeyUse::Ssh) || Self::role(&db, tree, &item.item_id)?.is_some() {
                 continue;
             }
             let fields = match self.fields(&db, tree, &item.item_id) {
@@ -329,7 +349,7 @@ impl VaultStore {
         let db = self.db.lock().unwrap();
         Self::check_share(&db, tree, item, &VaultAccess { agent: true, reported_actor: reported_actor.to_owned() }, at)?;
         // The agent may still have the identity it listed before the reservation.
-        if Self::role(&db, tree, item)?.is_some() || Self::reserved_identity(&db, blob)? {
+        if Self::summary(&db, tree, item)?.key_use != Some(VaultKeyUse::Ssh) || Self::role(&db, tree, item)?.is_some() || Self::reserved_identity(&db, blob)? {
             audit(&db, "ssh_sign_refused", tree, item, "", reported_actor)?;
             return Err(VaultError::SshKey);
         }
@@ -394,6 +414,8 @@ impl VaultStore {
                 while tx.query_row("SELECT EXISTS (SELECT 1 FROM items WHERE tree = ?1 AND id = ?2)", [&item.tree_id, &item.item_id], |r| r.get(0))? {
                     item.item_id = olo_armada_proto::short_id("vi");
                 }
+                item.key_use = Self::initial_use(&fields);
+                item.ask_before_signing = None;
                 let sealed = self.crypto.seal_fields(&item.tree_id, &item.item_id, &fields).map_err(|_| VaultError::Crypto)?;
                 insert(&tx, &item, row.created_by_agent.as_deref(), &sealed)?;
                 let (saved, opened) = self.fields(&tx, &item.tree_id, &item.item_id)?;

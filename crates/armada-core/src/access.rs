@@ -759,6 +759,9 @@ impl ArmadaEngine {
             | Request::VaultSigningGrant { .. }
             | Request::VaultPublicKey { .. }
             | Request::VaultReserve { .. }
+            | Request::VaultPut { .. }
+            | Request::VaultEdit { .. }
+            | Request::VaultAnswer { .. }
             | Request::VaultActivate
             | Request::VaultImportPrivate(_)
             | Request::VaultRemoveMany { .. }

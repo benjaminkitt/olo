@@ -1062,6 +1062,9 @@ oa vault grant-signing TREE AGENT OWNER/REPO TAG [--item ITEM]  # a person grant
 oa vault revoke-signing TREE [--item ITEM]                      # a person ends those grants
 oa vault check-signing TREE ITEM ROLE OWNER/REPO TAG PIN   # check this run's grant and the public key fingerprint
 oa vault sign TREE ITEM ROLE OWNER/REPO TAG PIN            # read the CRX digest or release manifest on stdin
+# With Ask Before Signing, a person has up to 90 seconds to approve this signature in Vault.
+# check-signing never asks. Both commands need a grant for this run, repository and release tag.
+# If the person declines or the request expires or is cancelled, stop and tell your lead. Never answer it yourself.
 oa vault share <TREE_ID> <ITEM_ID>... --for 1h              # a person shares items for an hour; --off stops sharing
 
 # Providers (Token Pool on/off per harness + Direct Account Sign-In; auto-restarts & resumes live agents)

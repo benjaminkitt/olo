@@ -13,6 +13,27 @@ impl ArmadaEngine {
                 .unwrap_or("a person").to_owned(),
             agent: agent.is_some(),
         };
+        let updating = self.vault.service_update.load(std::sync::atomic::Ordering::Acquire);
+        let req = match req {
+            // A service from the previous build can still set a deadline.
+            // It cannot accept a signature request or an explicit Ask policy.
+            Request::VaultEdit { tree_id, item_ids, options }
+                if updating
+                    && options == (olo_armada_proto::VaultOptions { sharing: Some(olo_armada_proto::VaultSharing::Hour), ..Default::default() }) =>
+            {
+                Request::VaultShare { tree_id, item_ids, share: VaultShare::Until(now_ms() + 3_600_000) }
+            }
+            Request::VaultPut { .. } | Request::VaultEdit { .. } | Request::VaultSign { .. } | Request::VaultAnswer { .. }
+                if updating =>
+            {
+                return Err(("vault_update_required".into(), "Update the Vault service to use Key Use and signing requests.".into()));
+            }
+            other => other,
+        };
+        let (req, options) = match req {
+            Request::VaultPut { item, options } => (item.with_share(VaultShare::Off), Some(options)),
+            other => (other, None),
+        };
         match req {
             Request::VaultActivate => {
                 self.vault.activate(&self.state_dir)?;
@@ -60,7 +81,8 @@ impl ArmadaEngine {
                     username: username.filter(|s| !s.trim().is_empty()),
                     source_op_ref: source_op_ref.filter(|s| !s.trim().is_empty()),
                     field_keys: fields.iter().map(|f| f.key.clone()).collect(),
-                    created_by: access.reported_actor,
+                    tags: Vec::new(), key_use: None, ask_before_signing: None,
+                    created_by: access.reported_actor.clone(),
                     created_at: at,
                     updated_at: at,
                     added_by_agent: access.agent,
@@ -69,6 +91,9 @@ impl ArmadaEngine {
                 let summary = {
                     let backend = self.vault.backend.read().unwrap();
                     if let Backend::Legacy(crypto) = &*backend {
+                        if options.is_some() {
+                            return Err(("vault_setup_required".into(), "Set up the Vault service to save tags or choose Key Use.".into()));
+                        }
                         if share != VaultShare::On {
                             return Err(("vault_setup_required".into(), "Set up the Vault service before adding an unshared item.".into()));
                         }
@@ -81,7 +106,11 @@ impl ArmadaEngine {
                         if !self.db.has_tree(&tree_id).map_err(|e| e.refusal())? {
                             return Err(("not_found".into(), format!("This host has no project `{tree_id}`.")));
                         }
-                        let Reply::Added(item) = backend.call(Call::Add { item: summary, creator: creator.map(str::to_owned), fields })? else { return Err(unavailable()) };
+                        let add = match options {
+                            Some(options) => Call::Put { item: summary, fields, options, access },
+                            None => Call::Add { item: summary, creator: creator.map(str::to_owned), fields },
+                        };
+                        let Reply::Added(item) = backend.call(add)? else { return Err(unavailable()) };
                         item
                     }
                 };
@@ -90,18 +119,39 @@ impl ArmadaEngine {
                     &format!("{}/{}", summary.tree_id, summary.item_id),
                     serde_json::json!({ "by": summary.created_by }),
                 );
+                if matches!(summary.share, VaultShare::Until(_)) {
+                    self.vault.wake();
+                }
                 self.broadcast_vault(&tree_id);
                 Ok(ResponseData::VaultItem(summary))
             }
             Request::VaultRemove { tree_id, item_id } => self.remove_vault_items(caller, agent.as_ref(), &tree_id, vec![item_id]),
             Request::VaultRemoveMany { tree_id, item_ids } => self.remove_vault_items(caller, agent.as_ref(), &tree_id, item_ids),
+            Request::VaultEdit { tree_id, item_ids, options } => {
+                let policy = options.key_use.is_some() || options.sharing.is_some() || options.ask_before_signing.is_some();
+                let request = Call::Edit { tree: tree_id.clone(), items: item_ids.clone(), options, access };
+                if !matches!(self.vault.backend.read().unwrap().call(request)?, Reply::Ok) {
+                    return Err(unavailable());
+                }
+                if policy {
+                    self.vault.questions.cancel(Some(&tree_id), Some(&item_ids));
+                }
+                self.vault.wake();
+                self.broadcast_vault(&tree_id);
+                Ok(ResponseData::Ok)
+            }
+            Request::VaultAnswer { tree_id, question_id, allow } => {
+                self.vault.questions.answer(&tree_id, &question_id, allow, access)?;
+                Ok(ResponseData::Ok)
+            }
             Request::VaultSigningGrant { tree_id, item_id, grant } => {
                 let grant = match grant {
                     Some(target) => Some(Grant { run: self.signing_run(&tree_id, &target.handle, None)?, target }),
                     None => None,
                 };
-                let request = Call::SigningGrant { tree: tree_id, item: item_id, grant, access };
+                let request = Call::SigningGrant { tree: tree_id.clone(), item: item_id.clone(), grant, access };
                 let Reply::Granted(keys) = self.vault.backend.read().unwrap().call(request)? else { return Err(unavailable()) };
+                self.vault.questions.cancel(Some(&tree_id), item_id.as_ref().map(std::slice::from_ref));
                 Ok(if keys.is_empty() { ResponseData::Ok } else { ResponseData::VaultSigningGrants(keys) })
             }
             Request::VaultPublicKey { tree_id, item_id } => {
@@ -116,14 +166,45 @@ impl ArmadaEngine {
                 let role = signing.role.name();
                 let tag = signing.tag.clone();
                 let repo = signing.repo.clone();
-                let request = Call::SignRelease { tree: tree_id.clone(), item: item_id.clone(), request: signing, run, access };
-                let reply = self.vault.backend.read().unwrap().call(request)?;
+                let validation = self.vault.questions.validating(&tree_id, &item_id);
+                let sign = |confirmation| {
+                    let call = Call::RequestSignature {
+                        tree: tree_id.clone(), item: item_id.clone(), request: signing.clone(), run: run.clone(), access: access.clone(), confirmation,
+                    };
+                    self.vault.backend.read().unwrap().call(call)
+                };
+                let mut reply = sign(None)?;
+                if let Reply::Asked(q) = reply {
+                    let mut denied_by = None;
+                    let result = (|| {
+                        let (allow, person) = self.vault.questions.wait(&tree_id, &q, validation, caller, || self.broadcast_vault(&tree_id))?;
+                        if !allow {
+                            denied_by = Some(person.reported_actor);
+                            return Err(("vault_signing_denied".into(), "Signing was declined.".into()));
+                        }
+                        self.resolve_caller_agent(caller)?;
+                        if self.signing_run(&tree_id, &actor, Some(&caller.principal))? != run {
+                            return Err(crate::vault_backend::questions::stale());
+                        }
+                        let mut request = Request::VaultSign { tree_id: tree_id.clone(), item_id: item_id.clone(), signing: signing.clone() };
+                        self.check_fork_write_guard(caller, &request)?;
+                        self.authorize(&self.who(caller)?, &mut request)?;
+                        sign(Some(crate::vault_store::signing::Confirmation { id: q.id.clone(), person }))
+                    })();
+                    if result.is_err() {
+                        let _ = self.vault.backend.read().unwrap().call(Call::CancelQuestion {
+                            tree: tree_id.clone(), item: item_id.clone(), id: q.id, denied: denied_by.is_some(), actor: denied_by.unwrap_or_else(|| actor.clone()),
+                        });
+                    }
+                    self.broadcast_vault(&tree_id);
+                    reply = result?;
+                }
                 if check && matches!(reply, Reply::Ok) {
                     return Ok(ResponseData::Ok);
                 }
                 let Reply::Signed(signed) = reply else { return Err(unavailable()) };
                 let detail = serde_json::json!({
-                    "vault_signature": new_id(), "actor": actor, "repo": repo, "tag": tag,
+                    "vault_signature": new_id(), "approved_by": signed.approved_by, "actor": actor, "repo": repo, "tag": tag,
                     "item_id": item_id, "role": role, "grant": signed.grant_id, "granted_by": signed.granted_by, "sha256": signed.digest,
                 });
                 self.db.record_audit(None, "release_signed", &format!("{tree_id}/{item_id}"), detail.clone()).map_err(|e| e.refusal())?;
@@ -133,8 +214,9 @@ impl ArmadaEngine {
                 Ok(ResponseData::VaultSignature { signature: signed.signature, digest: signed.digest })
             }
             Request::VaultReserve { tree_id, item_id, role } => {
-                let request = Call::Reserve { tree: tree_id, item: item_id, role, access };
+                let request = Call::Reserve { tree: tree_id.clone(), item: item_id, role, access };
                 let Reply::Reserved(ssh_fingerprint) = self.vault.backend.read().unwrap().call(request)? else { return Err(unavailable()) };
+                self.broadcast_vault(&tree_id);
                 Ok(ResponseData::VaultReserved { ssh_fingerprint })
             }
             Request::VaultAllowSsh { fingerprint } => {
@@ -145,10 +227,11 @@ impl ArmadaEngine {
                 Ok(ResponseData::Ok)
             }
             Request::VaultShare { tree_id, item_ids, share } => {
-                let request = Call::ShareMany { tree: tree_id.clone(), items: item_ids, share, reported_actor: access.reported_actor };
+                let request = Call::ShareMany { tree: tree_id.clone(), items: item_ids.clone(), share, reported_actor: access.reported_actor };
                 if !matches!(self.vault.backend.read().unwrap().call(request)?, Reply::Ok) {
                     return Err(unavailable());
                 }
+                self.vault.questions.cancel(Some(&tree_id), Some(&item_ids));
                 self.vault.wake();
                 self.broadcast_vault(&tree_id);
                 Ok(ResponseData::Ok)
@@ -198,6 +281,7 @@ impl ArmadaEngine {
                 }
             }
         }
+        self.vault.questions.cancel(Some(tree), Some(&ids));
         for id in ids {
             let _ = self.db.record_audit(caller.user.as_ref(), "vault_remove", &format!("{tree}/{id}"), serde_json::json!({ "agent": agent.map(|a| &a.manifest.handle) }));
         }
@@ -268,7 +352,9 @@ impl ArmadaEngine {
             _ => (Vec::new(), None),
         };
         let service_update = storage == VaultStorage::Service && self.vault.service_update.load(std::sync::atomic::Ordering::Acquire);
-        Ok(VaultSnapshot { service_update, tree_id: tree.to_owned(), owner_handle: self.tree_owner_handle(tree), items, shared_with_project: true, became_shared, storage })
+        let supports_key_use = storage == VaultStorage::Service && !service_update;
+        let signing_questions = if supports_key_use && !agent { self.vault.questions.list(tree) } else { Vec::new() };
+        Ok(VaultSnapshot { supports_key_use, signing_questions, service_update, tree_id: tree.to_owned(), owner_handle: self.tree_owner_handle(tree), items, shared_with_project: true, became_shared, storage })
     }
 
     fn broadcast_vault(&self, tree: &str) {

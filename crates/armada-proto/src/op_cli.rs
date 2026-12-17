@@ -156,12 +156,18 @@ pub fn read_ssh_private_key_with(raw_ref: &str, mut run: impl FnMut(Command) -> 
 /// Full item pulled from local Olo Passwords / 1Password CLI ready to import into a project's Vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportedOpItem {
+    pub tags: Vec<String>,
     pub title: String,
     pub category: String,
     pub url: Option<String>,
     pub username: Option<String>,
     pub source_op_ref: String,
     pub fields: Vec<crate::VaultFieldPayload>,
+}
+
+fn tags(item: &serde_json::Value) -> Vec<String> {
+    item.get("tags").and_then(|v| v.as_array()).into_iter().flatten()
+        .filter_map(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
 }
 
 /// List items available in the operator's local Olo Passwords or 1Password (`op item list --format json`).
@@ -197,7 +203,7 @@ pub fn list_items(vault: Option<&str>) -> Result<Vec<crate::OpItemOverview>, OpE
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
-        items.push(crate::OpItemOverview { id, title, vault_name, category, username, url });
+        items.push(crate::OpItemOverview { tags: tags(&v), id, title, vault_name, category, username, url });
     }
     Ok(items)
 }
@@ -278,7 +284,7 @@ pub fn fetch_item(item_or_ref: &str, vault: Option<&str>) -> Result<ImportedOpIt
         }
     }
 
-    Ok(ImportedOpItem { title, category, url, username, source_op_ref, fields })
+    Ok(ImportedOpItem { tags: tags(&val), title, category, url, username, source_op_ref, fields })
 }
 
 #[cfg(test)]
@@ -319,11 +325,11 @@ TESTKEY
   exit 0
 fi
 if [ "$1" = "item" ] && [ "$2" = "list" ]; then
-  printf '[{"id":"it-1","title":"Staging Stripe","vault":{"id":"v1","name":"Work"},"category":"LOGIN","additional_information":"qa@example.com","urls":[{"primary":true,"href":"https://staging.example.com"}]}]\n'
+  printf '[{"id":"it-1","title":"Staging Stripe","tags":["release","work"],"vault":{"id":"v1","name":"Work"},"category":"LOGIN","additional_information":"qa@example.com","urls":[{"primary":true,"href":"https://staging.example.com"}]}]\n'
   exit 0
 fi
 if [ "$1" = "item" ] && [ "$2" = "get" ]; then
-  printf '{"id":"it-1","title":"Staging Stripe","vault":{"id":"v1","name":"Work"},"category":"LOGIN","urls":[{"primary":true,"href":"https://staging.example.com"}],"fields":[{"id":"username","label":"username","purpose":"USERNAME","type":"STRING","value":"qa@example.com"},{"id":"password","label":"password","purpose":"PASSWORD","type":"CONCEALED","value":"s3cr3t-pass"}]}\n'
+  printf '{"id":"it-1","title":"Staging Stripe","tags":["release","work"],"vault":{"id":"v1","name":"Work"},"category":"LOGIN","urls":[{"primary":true,"href":"https://staging.example.com"}],"fields":[{"id":"username","label":"username","purpose":"USERNAME","type":"STRING","value":"qa@example.com"},{"id":"password","label":"password","purpose":"PASSWORD","type":"CONCEALED","value":"s3cr3t-pass"}]}\n'
   exit 0
 fi
 exit 1
@@ -347,6 +353,8 @@ exit 1
 
         let item = fetch_item("op://Work/Staging Stripe", None).unwrap();
         assert_eq!(item.title, "Staging Stripe");
+        assert_eq!(list[0].tags, ["release", "work"]);
+        assert_eq!(item.tags, list[0].tags);
         assert_eq!(item.url.as_deref(), Some("https://staging.example.com"));
         assert_eq!(item.fields.len(), 2);
         assert_eq!(item.fields[1].key, "password");

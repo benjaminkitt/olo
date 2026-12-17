@@ -914,14 +914,15 @@ pub struct CallerContext {
     /// None for a request that came in by no socket (the daemon's own).
     #[serde(skip)]
     pub wire: Option<u32>,
-    /// The process that sent the request, as its connection said it (`SO_PEERPIDFD`): set
+    /// For VaultSign, a copy of the connection to detect a disconnect. Otherwise,
+    /// the process that sent the request, as its connection said it (`SO_PEERPIDFD`): set
     /// by the daemon's listener where a request needs it (a slot asked for, given back when
     /// that process has ended), never read from a request.
     #[serde(skip)]
     pub asker: Option<Asker>,
 }
 
-/// A process's pidfd ([`CallerContext::asker`]), shared: one is equal only to itself.
+/// A socket or process descriptor ([`CallerContext::asker`]), shared: one is equal only to itself.
 #[derive(Clone, Debug)]
 pub struct Asker(pub std::sync::Arc<std::os::fd::OwnedFd>);
 
@@ -2275,6 +2276,22 @@ pub enum Request {
         share: VaultShare,
     },
     VaultImportPrivate(VaultPrivateImport),
+    /// Separate methods make older hosts refuse unsupported policy instead
+    /// of importing a signing key as a shared SSH identity.
+    VaultPut {
+        item: VaultPrivateImport,
+        options: crate::VaultOptions,
+    },
+    VaultEdit {
+        tree_id: String,
+        item_ids: Vec<String>,
+        options: crate::VaultOptions,
+    },
+    VaultAnswer {
+        tree_id: String,
+        question_id: String,
+        allow: bool,
+    },
     VaultRemove {
         tree_id: String,
         item_id: String,
