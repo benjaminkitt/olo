@@ -484,7 +484,14 @@ impl PinsPane {
         } else {
             head = head.child(row);
         }
-        let col = div().flex().flex_col().gap(px(m::STACK)).w_full().child(head);
+        let mut col = div().flex().flex_col().gap(px(m::STACK)).w_full().child(head);
+        if let Some(id) = id
+            && let Some(keys) = self.keys.last_mut()
+        {
+            let h = olo_kit::FocusHandle::new();
+            col = col.with_focus_handle(&h);
+            keys.sections.push((h, id, folded));
+        }
         if folded {
             // (Its grids counted though not drawn: a grid's place is the same folded or open,
             // as its host counts it.)

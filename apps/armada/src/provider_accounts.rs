@@ -303,7 +303,7 @@ pub(super) fn why(p: &Program) -> Option<String> {
 }
 
 impl ArmadaApp {
-    pub(super) fn account_mode_field(&self, cli: CliKind, width: f32, cx: &Cx<Self>) -> MenuField {
+    fn modes(&self, cli: CliKind) -> (Option<Mode>, Vec<Mode>, bool) {
         let row = self.account_program(cli);
         let mode = row.and_then(|r| r.mode);
         let choices = match (cli, mode) {
@@ -312,21 +312,106 @@ impl ArmadaApp {
             (_, Some(Mode::AccountPool)) => vec![Mode::TokenPool, Mode::AccountPool],
             _ => vec![Mode::TokenPool, Mode::Direct, Mode::AccountPool],
         };
+        let enabled =
+            row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Mode))) && self.providers.iter().any(|c| c.cli == cli && c.cli_available) && !self.accounts.sending && mode.is_some();
+        (mode, choices, enabled)
+    }
+
+    fn mode_message(visit: u64, cli: CliKind, mode: Option<Mode>, target: Mode) -> Msg {
+        if target == Mode::AccountPool || mode == Some(Mode::AccountPool) {
+            event(Event::Request(visit, Command::Mode { revision: REVISION, cli, target }))
+        } else {
+            Msg::SetProviderPool(cli, target == Mode::TokenPool)
+        }
+    }
+
+    fn mode_id(cli: CliKind, choice: Mode) -> String {
+        let key = match choice {
+            Mode::AccountPool => "accounts",
+            Mode::Direct => "direct",
+            Mode::TokenPool => "pool",
+        };
+        format!("providers.mode.{}.{key}", cli.as_str())
+    }
+
+    pub(super) fn account_modes(&self, mut menu: Menu, cli: CliKind) -> Menu {
+        let (mode, choices, enabled) = self.modes(cli);
+        for choice in choices {
+            menu = menu.item(if choice == Mode::Direct { "Its Own Sign-In" } else { mode_name(choice) }, Self::mode_id(cli, choice)).checked(mode == Some(choice)).enabled(enabled);
+        }
+        menu
+    }
+
+    fn account_choice(&self, row: &Program, id: &str) -> Option<Command> {
+        let cli = row.cli;
+        if self.accounts.sending {
+            return None;
+        }
+        let revision = REVISION;
+        match id {
+            "providers.stop_now" if row.actions.iter().any(|a| matches!(a, Action::StopNow)) => Some(Command::StopNow { revision, cli }),
+            "providers.retry" if row.actions.iter().any(|a| matches!(a, Action::Retry)) => {
+                row.change_id.clone().filter(|id| !id.is_empty()).map(|operation| Command::Retry { revision, cli, operation })
+            }
+            "providers.change" if row.actions.iter().any(|a| matches!(a, Action::Change)) => self
+                .picked_account(row)
+                .filter(|a| !a.active && !a.disabled && matches!(a.eligibility, Eligibility::Ready | Eligibility::Check))
+                .map(|a| Command::Change { revision, cli, account: a.id.clone() }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn account_rows(&self, menu: Menu, managed: Option<CliKind>) -> Menu {
+        let row = managed.and_then(|cli| self.account_program(cli));
+        let add =
+            row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)) && !matches!(p.phase, Phase::SigningIn)) && !self.accounts.sending && self.accounts.login.lock().unwrap().is_some();
+        let can = |id| row.is_some_and(|p| self.account_choice(p, id).is_some());
+        menu.item("Add Account…", "providers.add")
+            .enabled(add)
+            .item("Account Details…", "providers.details")
+            .enabled(row.is_some())
+            .item("Change Account…", "providers.change")
+            .enabled(can("providers.change"))
+            .item("Stop Agents and Jobs…", "providers.stop_now")
+            .enabled(can("providers.stop_now"))
+            .item("Retry Account Change", "providers.retry")
+            .enabled(can("providers.retry"))
+    }
+
+    pub(super) fn account_command(&mut self, cli: CliKind, id: &str, cx: &mut Cx<Self>) -> bool {
+        if id.starts_with("providers.mode.") {
+            let (mode, choices, enabled) = self.modes(cli);
+            if enabled && let Some(target) = choices.into_iter().find(|c| Self::mode_id(cli, *c) == id) {
+                self.message(Self::mode_message(self.connect_generation, cli, mode, target), cx);
+            }
+            return true;
+        }
+        if !self.uses_account_page(cli) {
+            return false;
+        }
+        let e = match id {
+            "providers.add" => Event::Add(cli),
+            "providers.details" => Event::Details(cli),
+            _ => {
+                let Some(cmd) = self.account_program(cli).and_then(|p| self.account_choice(p, id)) else { return false };
+                Event::Request(self.connect_generation, cmd)
+            }
+        };
+        self.account_event(e, cx);
+        true
+    }
+
+    pub(super) fn account_mode_field(&self, cli: CliKind, width: f32, cx: &Cx<Self>) -> MenuField {
+        let (mode, choices, enabled) = self.modes(cli);
         let selected = choices.iter().position(|&m| Some(m) == mode).unwrap_or(0);
         let mut options = choices.iter().map(|&m| SharedString::from(mode_name(m))).collect::<Vec<_>>();
         if choices.is_empty() {
             options.push(SharedString::from(if self.accounts.failed { "Unavailable" } else { "Checking…" }));
         }
-        let enabled = row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Mode)))
-            && self.providers.iter().any(|c| c.cli == cli && c.cli_available) && !self.accounts.sending && mode.is_some();
         let visit = self.connect_generation;
-        let mut field = MenuField::new("armada-program-signs-in-with", options, selected).enabled(enabled)
-            .on_change(cx.msg_with(move |i: &usize| match choices.get(*i).copied() {
-                Some(target) if target == Mode::AccountPool || mode == Some(Mode::AccountPool) =>
-                    event(Event::Request(visit, Command::Mode { revision: REVISION, cli, target })),
-                Some(target) => Msg::SetProviderPool(cli, target == Mode::TokenPool),
-                None => event(Event::Refresh),
-            }));
+        let mut field = MenuField::new("armada-program-signs-in-with", options, selected)
+            .enabled(enabled)
+            .on_change(cx.msg_with(move |i: &usize| choices.get(*i).map_or_else(|| event(Event::Refresh), |&target| Self::mode_message(visit, cli, mode, target))));
         let title = olo_kit::tr!("{} signs in with:", cli.display_name());
         field = if width >= 460. { field.label(title) } else { field.name(title) };
         field
@@ -334,7 +419,6 @@ impl ArmadaApp {
 
     pub(super) fn account_page(&self, cli: CliKind, programs: Element, width: f32, height: f32, cx: &mut Cx<Self>) -> Element {
         let row = self.account_program(cli);
-        let enabled = |action: fn(&Action) -> bool| !self.accounts.sending && row.is_some_and(|p| p.actions.iter().any(action));
         let mut top = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).flex_shrink_0();
         let field = self.account_mode_field(cli, width, cx);
         let add = row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)));
@@ -420,15 +504,12 @@ impl ArmadaApp {
         let details = Button::new("Details…").on_click(cx.msg(event(Event::Details(cli))));
         let mut room = width - if add && !beside { add_width + m::SPACING } else { 0. };
         let mut actions = Vec::new();
-        if enabled(|a| matches!(a, Action::StopNow)) {
-            actions.push(("Stop Now…", Some(Command::StopNow { revision: REVISION, cli })));
-        }
-        if enabled(|a| matches!(a, Action::Retry)) {
-            actions.push(("Retry", row.change_id.clone().filter(|id| !id.is_empty()).map(|operation| Command::Retry { revision: REVISION, cli, operation })));
-        }
-        if enabled(|a| matches!(a, Action::Change)) {
-            actions.push(("Change Account…", selected.filter(|a| !a.active && !a.disabled && matches!(a.eligibility, Eligibility::Ready | Eligibility::Check))
-                .map(|a| Command::Change { revision: REVISION, cli, account: a.id.clone() })));
+        for (title, id) in [("Stop Now…", "providers.stop_now"), ("Retry", "providers.retry"), ("Change Account…", "providers.change")] {
+            if !self.accounts.sending
+                && row.actions.iter().any(|a| matches!((a, id), (Action::StopNow, "providers.stop_now") | (Action::Retry, "providers.retry") | (Action::Change, "providers.change")))
+            {
+                actions.push((title, self.account_choice(row, id)));
+            }
         }
         for (name, _) in &actions { room -= olo_kit::widgets::button_width(name, false) + m::SPACING; }
         let detail_w = olo_kit::widgets::button_width("Details…", false);

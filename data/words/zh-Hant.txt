@@ -34899,3 +34899,174 @@ Some windows stayed on the agent screen.
 
 The windows couldn’t be moved.
 無法移動視窗。
+
+Account Details
+帳號詳細資訊
+
+Actions…
+操作…
+
+Archive or Unarchive Activity
+封存或取消封存活動
+
+Archive or Unarchive Jobs
+封存或取消封存工作
+
+Choose Fleet Destination
+選擇艦隊目的地
+
+Choose Fleet Destination…
+選擇艦隊目的地…
+
+Collapse or Expand Pin
+收合或展開釘選項目
+
+Copy Block
+拷貝區塊
+
+Focus Menu Bar
+將焦點移至選單列
+
+Focus Pin Controls
+將焦點移至釘選項目控制項
+
+Install Token Pool
+安裝 Token Pool
+
+Install or Customize Program
+安裝或自訂程式
+
+Its Own Sign-In
+其自己的登入
+
+Open Activity File
+打開活動檔案
+
+Open Picture
+打開圖片
+
+Open Pin File
+打開釘選項目檔案
+
+Open Selected Activity
+打開所選活動
+
+Program…
+程式…
+
+Remove Files…
+移除檔案…
+
+Review Notice
+檢視通知
+
+Review Notice…
+檢視通知…
+
+Save Activity File
+儲存活動檔案
+
+Save All Activity Files
+儲存所有活動檔案
+
+Save All Pin Files
+儲存釘選項目的所有檔案
+
+Save Log As
+將記錄檔儲存為
+
+Save Pin File
+儲存釘選項目檔案
+
+Scope…
+範圍…
+
+Share Until Tomorrow
+共享至明天
+
+Share Until…
+共享至…
+
+Share for 1 Hour
+共享 1 小時
+
+Share for 15 Minutes
+共享 15 分鐘
+
+Share for 4 Hours
+共享 4 小時
+
+Share…
+共享…
+
+Show Activity File in Folder
+在檔案夾中顯示活動檔案
+
+Show Holder
+顯示持有者
+
+Show Output
+顯示輸出
+
+Show Pin File in Folder
+在檔案夾中顯示釘選項目檔案
+
+Show Selected Items
+顯示所選項目
+
+Sign In to Program
+登入程式
+
+Sign-In Mode
+登入模式
+
+Sign-In Mode…
+登入模式…
+
+Sort by Column
+依欄排序
+
+Sort by Column…
+依欄排序…
+
+Start Token Pool
+啟動 Token Pool
+
+Stop Forwarding
+停止轉送
+
+Stop Installing
+停止安裝
+
+Try Installing Again…
+重試安裝…
+
+Retry Account Change
+重試切換帳戶
+
+Collapse Pin
+收合固定項
+
+Expand Pin
+展開固定項
+
+Collapse Section
+收合節
+
+Expand Section
+展開節
+
+Save All Files
+儲存所有檔案
+
+Open File
+打開檔案
+
+Show File in Folder
+在資料夾中顯示檔案
+
+Account Details…
+帳號詳細資訊…
+
+Stop Agents and Jobs…
+停止代理程式和工作…

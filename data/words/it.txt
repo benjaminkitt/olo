@@ -35204,3 +35204,174 @@ Alcune finestre sono rimaste sullo schermo dell’agente.
 
 The windows couldn’t be moved.
 Non è stato possibile spostare le finestre.
+
+Account Details
+Dettagli account
+
+Actions…
+Azioni…
+
+Archive or Unarchive Activity
+Archivia attività o toglila dall’archivio
+
+Archive or Unarchive Jobs
+Archivia job o toglili dall’archivio
+
+Choose Fleet Destination
+Scegli destinazione della flotta
+
+Choose Fleet Destination…
+Scegli destinazione della flotta…
+
+Collapse or Expand Pin
+Comprimi o espandi pin
+
+Copy Block
+Copia blocco
+
+Focus Menu Bar
+Sposta il focus sulla barra dei menu
+
+Focus Pin Controls
+Sposta il focus sui controlli del pin
+
+Install Token Pool
+Installa Token Pool
+
+Install or Customize Program
+Installa o personalizza programma
+
+Its Own Sign-In
+Il suo accesso
+
+Open Activity File
+Apri file dell’attività
+
+Open Picture
+Apri immagine
+
+Open Pin File
+Apri file del pin
+
+Open Selected Activity
+Apri attività selezionata
+
+Program…
+Programma…
+
+Remove Files…
+Rimuovi i file…
+
+Review Notice
+Esamina avviso
+
+Review Notice…
+Esamina avviso…
+
+Save Activity File
+Salva file dell’attività
+
+Save All Activity Files
+Salva tutti i file dell’attività
+
+Save All Pin Files
+Salva tutti i file del pin
+
+Save Log As
+Salva log come
+
+Save Pin File
+Salva file del pin
+
+Scope…
+Ambito…
+
+Share Until Tomorrow
+Condividi fino a domani
+
+Share Until…
+Condividi fino a…
+
+Share for 1 Hour
+Condividi per 1 ora
+
+Share for 15 Minutes
+Condividi per 15 minuti
+
+Share for 4 Hours
+Condividi per 4 ore
+
+Share…
+Condividi…
+
+Show Activity File in Folder
+Mostra file dell’attività nella cartella
+
+Show Holder
+Mostra titolare
+
+Show Output
+Mostra uscita
+
+Show Pin File in Folder
+Mostra file del pin nella cartella
+
+Show Selected Items
+Mostra elementi selezionati
+
+Sign In to Program
+Accedi al programma
+
+Sign-In Mode
+Modalità di accesso
+
+Sign-In Mode…
+Modalità di accesso…
+
+Sort by Column
+Ordina per colonna
+
+Sort by Column…
+Ordina per colonna…
+
+Start Token Pool
+Avvia Token Pool
+
+Stop Forwarding
+Interrompi inoltro
+
+Stop Installing
+Interrompi installazione
+
+Try Installing Again…
+Riprova a installare…
+
+Retry Account Change
+Riprova a cambiare account
+
+Collapse Pin
+Comprimi pin
+
+Expand Pin
+Espandi pin
+
+Collapse Section
+Comprimi sezione
+
+Expand Section
+Espandi sezione
+
+Save All Files
+Salva tutti i file
+
+Open File
+Apri file
+
+Show File in Folder
+Mostra file nella cartella
+
+Account Details…
+Dettagli account…
+
+Stop Agents and Jobs…
+Interrompi agenti e job…

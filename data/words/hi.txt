@@ -35202,3 +35202,174 @@ Some windows stayed on the agent screen.
 
 The windows couldn’t be moved.
 विंडो नहीं खिसकाई जा सकीं।
+
+Account Details
+खाते का विवरण
+
+Actions…
+कार्रवाइयाँ…
+
+Archive or Unarchive Activity
+गतिविधि संग्रह में डालें या निकालें
+
+Archive or Unarchive Jobs
+जॉब संग्रह में डालें या निकालें
+
+Choose Fleet Destination
+बेड़े का गंतव्य चुनें
+
+Choose Fleet Destination…
+बेड़े का गंतव्य चुनें…
+
+Collapse or Expand Pin
+पिन समेटें या फैलाएँ
+
+Copy Block
+ब्लॉक कॉपी करें
+
+Focus Menu Bar
+मेनू बार पर फ़ोकस करें
+
+Focus Pin Controls
+पिन के नियंत्रणों पर फ़ोकस करें
+
+Install Token Pool
+Token Pool इंस्टॉल करें
+
+Install or Customize Program
+प्रोग्राम इंस्टॉल या अनुकूलित करें
+
+Its Own Sign-In
+इसका अपना लॉगिन
+
+Open Activity File
+गतिविधि की फ़ाइल खोलें
+
+Open Picture
+चित्र खोलें
+
+Open Pin File
+पिन की फ़ाइल खोलें
+
+Open Selected Activity
+चुनी हुई गतिविधि खोलें
+
+Program…
+प्रोग्राम…
+
+Remove Files…
+फ़ाइलें हटाएँ…
+
+Review Notice
+सूचना देखें
+
+Review Notice…
+सूचना देखें…
+
+Save Activity File
+गतिविधि की फ़ाइल सहेजें
+
+Save All Activity Files
+गतिविधि की सभी फ़ाइलें सहेजें
+
+Save All Pin Files
+पिन की सभी फ़ाइलें सहेजें
+
+Save Log As
+लॉग इस नाम से सहेजें
+
+Save Pin File
+पिन की फ़ाइल सहेजें
+
+Scope…
+दायरा…
+
+Share Until Tomorrow
+कल तक साझा करें
+
+Share Until…
+इस समय तक साझा करें…
+
+Share for 1 Hour
+1 घंटे के लिए साझा करें
+
+Share for 15 Minutes
+15 मिनट के लिए साझा करें
+
+Share for 4 Hours
+4 घंटे के लिए साझा करें
+
+Share…
+साझा करें…
+
+Show Activity File in Folder
+गतिविधि की फ़ाइल फ़ोल्डर में दिखाएँ
+
+Show Holder
+धारक दिखाएँ
+
+Show Output
+आउटपुट दिखाएँ
+
+Show Pin File in Folder
+पिन की फ़ाइल फ़ोल्डर में दिखाएँ
+
+Show Selected Items
+चुने हुए आइटम दिखाएँ
+
+Sign In to Program
+प्रोग्राम में लॉगिन करें
+
+Sign-In Mode
+लॉगिन मोड
+
+Sign-In Mode…
+लॉगिन मोड…
+
+Sort by Column
+कॉलम के अनुसार क्रम लगाएँ
+
+Sort by Column…
+कॉलम के अनुसार क्रम लगाएँ…
+
+Start Token Pool
+Token Pool शुरू करें
+
+Stop Forwarding
+फ़ॉरवर्ड करना रोकें
+
+Stop Installing
+इंस्टॉल करना रोकें
+
+Try Installing Again…
+इंस्टॉल करने का फिर प्रयास करें…
+
+Retry Account Change
+खाता बदलने की फिर कोशिश करें
+
+Collapse Pin
+पिन समेटें
+
+Expand Pin
+पिन फैलाएँ
+
+Collapse Section
+खंड समेटें
+
+Expand Section
+खंड फैलाएँ
+
+Save All Files
+सभी फ़ाइलें सहेजें
+
+Open File
+फ़ाइल खोलें
+
+Show File in Folder
+फ़ाइल फ़ोल्डर में दिखाएँ
+
+Account Details…
+खाते का विवरण…
+
+Stop Agents and Jobs…
+एजेंट और जॉब रोकें…

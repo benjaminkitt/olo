@@ -1766,6 +1766,76 @@ impl ArmadaApp {
         (!self.status.as_ref().is_some_and(|s| s.job_archive)).then(|| olo_kit::words::tr("This host’s daemon is older than archiving jobs: update Olo there.").to_owned())
     }
 
+    fn selected_holder(&self, cx: &Cx<Self>) -> Option<&str> {
+        let pane = &self.jobs_pane;
+        pane.hold.as_ref()?;
+        let (model, rows) = if pane.waiters.is_focused(cx) {
+            (&pane.waiters, &pane.wait_rows)
+        } else if pane.holders.is_focused(cx) {
+            (&pane.holders, &pane.hold_rows)
+        } else {
+            return None;
+        };
+        rows.get(model.selected_row()?)?.job_id.as_deref()
+    }
+
+    pub(super) fn job_sort_list(&self, cx: &Cx<Self>) -> Option<&ListModel> {
+        let p = &self.jobs_pane;
+        [&p.holders, &p.waiters, &p.slots, &p.locks].into_iter().find(|m| m.is_focused(cx)).or_else(|| (p.side.as_ref().is_some_and(SidePane::showing) && !self.jobs.is_empty()).then_some(&p.list))
+    }
+
+    pub(super) fn job_bar(&self, cx: &Cx<Self>) -> Menu {
+        let p = &self.jobs_pane;
+        let menu = Menu::new("Job").item("Jobs List", "job.list").enabled(!self.jobs.is_empty()).item("Show Output", "job.output").enabled(self.chosen_job().is_some());
+        let menu = if self.job_lock_visible() { p.output_lock.borrow().menu_item(menu, "job.toggle_lock") } else { menu.item("Unlock Terminal…", "job.toggle_lock").enabled(false) };
+        let menu = menu
+            .keyed_as("terminal.lock")
+            .separator()
+            .item("Slots & Locks", "job.holds")
+            .checked(p.holds_open)
+            .enabled(!self.slots.is_empty() || !self.locks.is_empty())
+            .item("Show Holder", "job.holder")
+            .enabled(self.selected_holder(cx).is_some())
+            .separator();
+        self.job_menu(menu, true, true).item("Stop Saving", "job.stop").enabled(p.saving.is_some())
+    }
+
+    pub(super) fn job_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        match command {
+            "job.list" => {
+                self.jobs_message(JobsMsg::ShowList, cx);
+                self.jobs_pane.main_list().focus(cx);
+            }
+            "job.output" => {
+                if self.chosen_job().is_some() {
+                    if let Some(side) = &self.jobs_pane.side {
+                        side.show_rest();
+                    }
+                    self.want_output(cx);
+                    cx.invalidate();
+                }
+            }
+            "job.holds" => {
+                let open = !self.jobs_pane.holds_open;
+                if open {
+                    self.jobs_message(JobsMsg::ShowList, cx);
+                }
+                self.jobs_message(JobsMsg::HoldsToggled(open), cx);
+            }
+            "job.holder" => {
+                if let Some(id) = self.selected_holder(cx) {
+                    self.jobs_message(JobsMsg::ShowHolder(id.to_owned()), cx);
+                }
+            }
+            "job.stop" => self.jobs_message(JobsMsg::StopSaving, cx),
+            _ => {
+                let Some(msg) = job_command(command) else { return false };
+                self.jobs_message(msg, cx);
+            }
+        }
+        true
+    }
+
     /// The menu of the jobs selected, after `menu`'s first items: what is done to each of
     /// them that can be (Cancel… where `cancel`, Run Again where `rerun`: the job's head has
     /// them as buttons), archived, then what is copied of them and saved of one alone.
@@ -1786,6 +1856,7 @@ impl ArmadaApp {
         let (archive, command) = if archived { ("Unarchive", "job.unarchive") } else { ("Archive", "job.archive") };
         let connected = self.conn.is_some();
         menu.item(archive, command)
+            .keyed_as("job.archive")
             .enabled(connected && jobs.iter().any(|j| !active(j) && j.archived_at.is_some() == archived))
             .item("Archive All Ended", "job.archive_ended")
             .enabled(connected && self.jobs.iter().any(|j| !active(j) && j.archived_at.is_none()))

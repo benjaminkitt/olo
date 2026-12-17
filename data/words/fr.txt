@@ -35203,3 +35203,174 @@ Certaines fenêtres sont restées sur l’écran de l’agent.
 
 The windows couldn’t be moved.
 Impossible de déplacer les fenêtres.
+
+Account Details
+Détails du compte
+
+Actions…
+Actions…
+
+Archive or Unarchive Activity
+Archiver ou désarchiver l’activité
+
+Archive or Unarchive Jobs
+Archiver ou désarchiver les tâches
+
+Choose Fleet Destination
+Choisir la destination de la flotte
+
+Choose Fleet Destination…
+Choisir la destination de la flotte…
+
+Collapse or Expand Pin
+Replier ou déplier l’épingle
+
+Copy Block
+Copier le bloc
+
+Focus Menu Bar
+Placer le focus sur la barre des menus
+
+Focus Pin Controls
+Placer le focus sur les commandes de l’épingle
+
+Install Token Pool
+Installer Token Pool
+
+Install or Customize Program
+Installer ou personnaliser le programme
+
+Its Own Sign-In
+Sa propre connexion
+
+Open Activity File
+Ouvrir le fichier de l’activité
+
+Open Picture
+Ouvrir l’image
+
+Open Pin File
+Ouvrir le fichier de l’épingle
+
+Open Selected Activity
+Ouvrir l’activité sélectionnée
+
+Program…
+Programme…
+
+Remove Files…
+Supprimer les fichiers…
+
+Review Notice
+Consulter l’avis
+
+Review Notice…
+Consulter l’avis…
+
+Save Activity File
+Enregistrer le fichier de l’activité
+
+Save All Activity Files
+Enregistrer tous les fichiers de l’activité
+
+Save All Pin Files
+Enregistrer tous les fichiers de l’épingle
+
+Save Log As
+Enregistrer le journal sous
+
+Save Pin File
+Enregistrer le fichier de l’épingle
+
+Scope…
+Portée…
+
+Share Until Tomorrow
+Partager jusqu’à demain
+
+Share Until…
+Partager jusqu’à…
+
+Share for 1 Hour
+Partager pendant 1 heure
+
+Share for 15 Minutes
+Partager pendant 15 minutes
+
+Share for 4 Hours
+Partager pendant 4 heures
+
+Share…
+Partager…
+
+Show Activity File in Folder
+Afficher le fichier de l’activité dans le dossier
+
+Show Holder
+Afficher le détenteur
+
+Show Output
+Afficher la sortie
+
+Show Pin File in Folder
+Afficher le fichier de l’épingle dans le dossier
+
+Show Selected Items
+Afficher les éléments sélectionnés
+
+Sign In to Program
+Se connecter au programme
+
+Sign-In Mode
+Mode de connexion
+
+Sign-In Mode…
+Mode de connexion…
+
+Sort by Column
+Trier par colonne
+
+Sort by Column…
+Trier par colonne…
+
+Start Token Pool
+Démarrer Token Pool
+
+Stop Forwarding
+Arrêter la redirection
+
+Stop Installing
+Arrêter l’installation
+
+Try Installing Again…
+Réessayer l’installation…
+
+Retry Account Change
+Réessayer le changement de compte
+
+Collapse Pin
+Replier l’épingle
+
+Expand Pin
+Déplier l’épingle
+
+Collapse Section
+Replier la section
+
+Expand Section
+Déplier la section
+
+Save All Files
+Enregistrer tous les fichiers
+
+Open File
+Ouvrir le fichier
+
+Show File in Folder
+Afficher le fichier dans le dossier
+
+Account Details…
+Détails du compte…
+
+Stop Agents and Jobs…
+Arrêter les agents et les tâches…

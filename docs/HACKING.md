@@ -50593,6 +50593,18 @@ in it is a fixture, a demo or a painted stand-in):
   selection can still interrupt it. The menus read the selection and
   lock through `TerminalView::selection_flag` and `lock_flag` because
   the terminal may be handling input when the window asks for its menus.
+  View ▸ Actions opens the page's own menu where it has one. Elsewhere
+  `page_actions.rs` builds the submenu from the page's current selection.
+  The page checks the action again on receipt. Use `Menu::open_with`
+  for a chooser such as Vault's Share, so its key opens the choices
+  without making one. The Job menu shares the list's commands.
+  Sort by Column… uses the focused list when a page has several.
+  Review Notice… gives the keyboard to the first notice drawn.
+  Use `with_focus_handle` to name a group for `contains_focused`
+  without making clicks on its text move the keyboard. In Agent Pins,
+  the control with the focus ring or underline determines which pin
+  and section the Actions menu names. Tab reaches a ready picture.
+  Space or Return opens it.
   The `command_keys` window tests exercise all three profiles.
   app_server tests the physical keys in `terminals_keep_ctrl`.
   **The daemon's terminal is the PTY's own and answers what a program asks

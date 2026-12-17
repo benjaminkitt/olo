@@ -34899,3 +34899,174 @@ Some windows stayed on the agent screen.
 
 The windows couldn’t be moved.
 창을 옮길 수 없습니다.
+
+Account Details
+계정 세부 정보
+
+Actions…
+동작…
+
+Archive or Unarchive Activity
+활동 보관 또는 보관 해제
+
+Archive or Unarchive Jobs
+작업 보관 또는 보관 해제
+
+Choose Fleet Destination
+플릿 대상 선택
+
+Choose Fleet Destination…
+플릿 대상 선택…
+
+Collapse or Expand Pin
+핀 접기 또는 펼치기
+
+Copy Block
+블록 복사
+
+Focus Menu Bar
+메뉴 막대에 초점 맞추기
+
+Focus Pin Controls
+핀 컨트롤에 초점 맞추기
+
+Install Token Pool
+Token Pool 설치
+
+Install or Customize Program
+프로그램 설치 또는 사용자화
+
+Its Own Sign-In
+자체 로그인
+
+Open Activity File
+활동 파일 열기
+
+Open Picture
+그림 열기
+
+Open Pin File
+핀 파일 열기
+
+Open Selected Activity
+선택한 활동 열기
+
+Program…
+프로그램…
+
+Remove Files…
+파일 제거…
+
+Review Notice
+알림 검토
+
+Review Notice…
+알림 검토…
+
+Save Activity File
+활동 파일 저장
+
+Save All Activity Files
+모든 활동 파일 저장
+
+Save All Pin Files
+모든 핀 파일 저장
+
+Save Log As
+로그를 다른 이름으로 저장
+
+Save Pin File
+핀 파일 저장
+
+Scope…
+범위…
+
+Share Until Tomorrow
+내일까지 공유
+
+Share Until…
+공유 기한 설정…
+
+Share for 1 Hour
+1시간 동안 공유
+
+Share for 15 Minutes
+15분 동안 공유
+
+Share for 4 Hours
+4시간 동안 공유
+
+Share…
+공유…
+
+Show Activity File in Folder
+활동 파일을 폴더에서 보기
+
+Show Holder
+보유자 보기
+
+Show Output
+출력 보기
+
+Show Pin File in Folder
+핀 파일을 폴더에서 보기
+
+Show Selected Items
+선택한 항목 보기
+
+Sign In to Program
+프로그램에 로그인
+
+Sign-In Mode
+로그인 모드
+
+Sign-In Mode…
+로그인 모드…
+
+Sort by Column
+열 기준 정렬
+
+Sort by Column…
+열 기준 정렬…
+
+Start Token Pool
+Token Pool 시작
+
+Stop Forwarding
+전달 중지
+
+Stop Installing
+설치 중지
+
+Try Installing Again…
+설치 다시 시도…
+
+Retry Account Change
+계정 전환 다시 시도
+
+Collapse Pin
+핀 접기
+
+Expand Pin
+핀 펼치기
+
+Collapse Section
+섹션 접기
+
+Expand Section
+섹션 펼치기
+
+Save All Files
+모든 파일 저장
+
+Open File
+파일 열기
+
+Show File in Folder
+폴더에서 파일 보기
+
+Account Details…
+계정 세부 정보…
+
+Stop Agents and Jobs…
+에이전트 및 작업 중지…

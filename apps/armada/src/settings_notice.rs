@@ -189,15 +189,18 @@ impl ArmadaApp {
     /// answer or Close of its own.
     fn notice_offers(&self, offers: &Offers, small: bool, hides: bool, cx: &mut Cx<Self>) -> Option<Element> {
         let sized = |b: Button| if small { b.small() } else { b };
-        let hide = || sized(Button::new("Close").on_click(cx.msg(Msg::HideSettingsNotice)));
+        let hide = || self.notice_target(sized(Button::new("Close").on_click(cx.msg(Msg::HideSettingsNotice))));
         match offers {
             Offers::Nothing if hides => Some(olo_kit::widgets::button_row().child(hide()).into_element()),
             Offers::Nothing => None,
             Offers::StartFresh if hides => Some(olo_kit::widgets::button_row().child(hide()).child(sized(Button::new("Start Fresh…").on_click(cx.msg(Msg::StartFresh)))).into_element()),
-            Offers::StartFresh => Some(olo_kit::widgets::button_row().child(sized(Button::new("Start Fresh…").on_click(cx.msg(Msg::StartFresh)))).into_element()),
-            Offers::Question => Some(crate::keep_or_go_sized(cx, sized(Button::new("Start Fresh").on_click(cx.msg(Msg::PutAside))), "Cancel", Msg::KeepUnread, small)),
+            Offers::StartFresh => Some(olo_kit::widgets::button_row().child(self.notice_target(sized(Button::new("Start Fresh…").on_click(cx.msg(Msg::StartFresh))))).into_element()),
+            Offers::Question => {
+                let cancel = sized(Button::new("Cancel").default(true).on_click(cx.msg(Msg::KeepUnread)));
+                Some(crate::confirmation_row(cx, sized(Button::new("Start Fresh").on_click(cx.msg(Msg::PutAside))), self.notice_target(cancel), Msg::KeepUnread))
+            }
             // (Not the default: a page's stays the window's.)
-            Offers::Close => Some(olo_kit::widgets::button_row().child(sized(Button::new("Close").on_click(cx.msg(Msg::CloseFreshNotice)))).into_element()),
+            Offers::Close => Some(olo_kit::widgets::button_row().child(self.notice_target(sized(Button::new("Close").on_click(cx.msg(Msg::CloseFreshNotice))))).into_element()),
         }
     }
 
@@ -207,7 +210,7 @@ impl ArmadaApp {
     fn notice_whole(&self, said: Said, width: f32, cx: &mut Cx<Self>) -> (Element, f32) {
         let (card, card_h) = self.notice_card(said, width, false, cx);
         let h = m::SPACING + card_h;
-        (div().w_full().flex_shrink_0().h(px(h)).px(px(m::SPACING)).pt(px(m::SPACING)).child(card).into_element(), h)
+        (div().w_full().flex_shrink_0().h(px(h)).px(px(m::SPACING)).pt(px(m::SPACING)).child(self.notice_target(card)).into_element(), h)
     }
 
     /// The whole's card, and its height, `width` the window's (`hides`: [`Self::notice_offers`]).
@@ -226,7 +229,7 @@ impl ArmadaApp {
         let card_h = 2.0 * m::STACK + tall.max(32.0);
         let body = said.words.into_iter().map(|words| olo_kit::widgets::StringView::new(words).small(true).dim(true).wrap(true).into_element()).collect();
         let (icon, accent) = if said.done { ("info", theme::palette().keyboard_navigation) } else { ("warning", olo_kit::widgets::WARNING_AMBER) };
-        (crate::beos_alert_card_opt("settings-notice", icon, accent, said.title, body, offers), card_h)
+        (self.notice_target(crate::beos_alert_card_opt("settings-notice", icon, accent, said.title, body, offers)), card_h)
     }
 
     /// Its form in the menu bar's line, `width` the window's and the bar's titles ending at
@@ -288,7 +291,7 @@ impl ArmadaApp {
         // (Shown, or asking, which only the whole can where the line hasn't its buttons.)
         let shown = self.settings_notice_shown || (!buttons_fit && self.settings_notice == SettingsNotice::Asking);
         let whole = shown.then(|| Box::new(self.notice_card(said, width, true, cx).0));
-        Notice::Line { line, x, width: room, whole }
+        Notice::Line { line: self.notice_target(line), x, width: room, whole }
     }
 
     /// Its row: a warning's mark, the title (to two fifths of the row), the few words cut
@@ -321,7 +324,7 @@ impl ArmadaApp {
         let card = crate::olo_card_alert_compact("settings-notice", None, Some(accent), row).agent("Alert", said.title).agent_value(whole);
         // (Its card's insets, 8 points each way, `olo_card_alert_compact`.)
         let h = m::TIGHT + 2.0 * 8.0 + row_h;
-        (div().w_full().flex_shrink_0().h(px(h)).px(px(m::SPACING)).pt(px(m::TIGHT)).child(card).into_element(), h)
+        (div().w_full().flex_shrink_0().h(px(h)).px(px(m::SPACING)).pt(px(m::TIGHT)).child(self.notice_target(card)).into_element(), h)
     }
 }
 

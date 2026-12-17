@@ -42,6 +42,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![The move notice repeated Browser’s name](2026-12-17/160154-the-move-notice-repeated-browser-s-name.png)
 
+### Open Vault sharing from the keyboard in Armada
+
+*16:01* — On the Mac profile, press Option+Command+U, then S. Armada opens View ▸ Actions ▸ Share beside the selected Vault item. Choose a duration or press Escape to leave sharing unchanged.
+
+![Open Vault sharing from the keyboard in Armada](2026-12-17/160134-open-vault-sharing-from-the-keyboard-in-armada.png)
+
 ### The Colors menu ends on a whole row
 
 *15:45* — Nord fills the last row. Scroll Down gets the remaining space and reveals Rosé Pine when the menu scrolls.

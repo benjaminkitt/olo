@@ -35199,3 +35199,174 @@ Sommige vensters zijn op het agentscherm gebleven.
 
 The windows couldn’t be moved.
 De vensters konden niet worden verplaatst.
+
+Account Details
+Accountgegevens
+
+Actions…
+Acties…
+
+Archive or Unarchive Activity
+Activiteit archiveren of dearchiveren
+
+Archive or Unarchive Jobs
+Jobs archiveren of dearchiveren
+
+Choose Fleet Destination
+Vlootbestemming kiezen
+
+Choose Fleet Destination…
+Vlootbestemming kiezen…
+
+Collapse or Expand Pin
+Pin samen- of uitvouwen
+
+Copy Block
+Blok kopiëren
+
+Focus Menu Bar
+Focus op menubalk zetten
+
+Focus Pin Controls
+Focus op pinbediening zetten
+
+Install Token Pool
+Token Pool installeren
+
+Install or Customize Program
+Programma installeren of aanpassen
+
+Its Own Sign-In
+Eigen aanmelding
+
+Open Activity File
+Activiteitsbestand openen
+
+Open Picture
+Afbeelding openen
+
+Open Pin File
+Pinbestand openen
+
+Open Selected Activity
+Geselecteerde activiteit openen
+
+Program…
+Programma…
+
+Remove Files…
+Bestanden verwijderen…
+
+Review Notice
+Melding bekijken
+
+Review Notice…
+Melding bekijken…
+
+Save Activity File
+Activiteitsbestand opslaan
+
+Save All Activity Files
+Alle activiteitsbestanden opslaan
+
+Save All Pin Files
+Alle pinbestanden opslaan
+
+Save Log As
+Log bewaren als
+
+Save Pin File
+Pinbestand opslaan
+
+Scope…
+Bereik…
+
+Share Until Tomorrow
+Tot morgen delen
+
+Share Until…
+Delen tot…
+
+Share for 1 Hour
+1 uur delen
+
+Share for 15 Minutes
+15 minuten delen
+
+Share for 4 Hours
+4 uur delen
+
+Share…
+Delen…
+
+Show Activity File in Folder
+Activiteitsbestand in map tonen
+
+Show Holder
+Houder tonen
+
+Show Output
+Uitvoer tonen
+
+Show Pin File in Folder
+Pinbestand in map tonen
+
+Show Selected Items
+Geselecteerde onderdelen tonen
+
+Sign In to Program
+Aanmelden bij programma
+
+Sign-In Mode
+Aanmeldmodus
+
+Sign-In Mode…
+Aanmeldmodus…
+
+Sort by Column
+Sorteren op kolom
+
+Sort by Column…
+Sorteren op kolom…
+
+Start Token Pool
+Token Pool starten
+
+Stop Forwarding
+Doorsturen stoppen
+
+Stop Installing
+Installatie stoppen
+
+Try Installing Again…
+Installatie opnieuw proberen…
+
+Retry Account Change
+Opnieuw proberen van account te wisselen
+
+Collapse Pin
+Pin samenvouwen
+
+Expand Pin
+Pin uitvouwen
+
+Collapse Section
+Onderdeel samenvouwen
+
+Expand Section
+Onderdeel uitvouwen
+
+Save All Files
+Alle bestanden opslaan
+
+Open File
+Bestand openen
+
+Show File in Folder
+Bestand in map tonen
+
+Account Details…
+Accountgegevens…
+
+Stop Agents and Jobs…
+Agents en jobs stoppen…

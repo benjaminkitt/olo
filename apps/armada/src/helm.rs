@@ -404,6 +404,7 @@ impl ArmadaApp {
             let selected = self.helm.view.page == Page::Overview && self.helm.view.tiles == (i == 4);
             view = shortcuts::numbered(view.item(name, COMMANDS[i]).checked(selected), i);
         }
+        view = self.page_actions(view, cx);
         let current = &self.helm.view;
         let overview = current.page == Page::Overview;
         let tiles = self.active_tiles();

@@ -1043,7 +1043,7 @@ impl HostSetupWizard {
     fn render_failed(&self, failure: &SetupFailure, cx: &mut Cx<Self>) -> Element {
         // A host whose key this computer has never seen: its fingerprint, to check and trust.
         if let Some(key) = HostKey::in_error(&failure.output) {
-            return unknown_host_alert(&key, cx.msg(WizardMsg::Back), cx.msg(WizardMsg::TrustHost(Box::new(key.clone()))), KeyCard::default());
+            return unknown_host_alert(&key, Button::new("Back").default(true).on_click(cx.msg(WizardMsg::Back)), cx.msg(WizardMsg::TrustHost(Box::new(key.clone()))), KeyCard::default());
         }
         let icon = if failure.is_cant { "warning" } else { "stop" };
         let mut frame = AlertFrame::new(icon).child(alert_title(failure.title.clone())).child(div().h(px(m::TIGHT)).flex_shrink_0()).child(StringView::new(failure.detail.clone()).wrap(true));
@@ -1073,19 +1073,14 @@ impl HostSetupWizard {
 /// The alert for a host whose key this computer has never seen (as `ssh` asks on a first
 /// connection): what it is, the fingerprint to check, and Trust; laid out as `fit` says
 /// (a wizard's: [`KeyCard::default`]).
-pub(crate) fn unknown_host_alert(
-    key: &HostKey,
-    back: impl Fn(&olo_kit::ClickEvent, &mut olo_kit::WindowCx) + 'static,
-    trust: impl Fn(&olo_kit::ClickEvent, &mut olo_kit::WindowCx) + 'static,
-    fit: KeyCard,
-) -> Element {
+pub(crate) fn unknown_host_alert(key: &HostKey, back: impl olo_kit::IntoElement, trust: impl Fn(&olo_kit::ClickEvent, &mut olo_kit::WindowCx) + 'static, fit: KeyCard) -> Element {
     let said = StringView::new(key_card_advice(key));
     let said = match fit.said_lines {
         Some(lines) => said.lines(lines),
         None => said.wrap(true),
     };
     let well = if fit.key_across || fit.wrap_values { key_well(key, fit.key_across) } else { key_value_well("wizard-host-key", &key_card_rows(key)) };
-    let buttons = button_row().child(Button::new("Back").default(true).on_click(back)).child(Button::new("Trust This Host").on_click(trust));
+    let buttons = button_row().child(back).child(Button::new("Trust This Host").on_click(trust));
     let title = alert_title(key_card_title(key));
     let title = if fit.title_wraps { title.wrap(true) } else { title };
     let frame = AlertFrame::new("warning").child(title).child(div().h(px(m::TIGHT)).flex_shrink_0()).child(said).child(div().h(px(m::TIGHT)).flex_shrink_0());
@@ -2323,7 +2318,7 @@ impl HostDeprovisionWizard {
 
     fn render_failed(&self, failure: &SetupFailure, cx: &mut Cx<Self>) -> Element {
         if let Some(key) = HostKey::in_error(&failure.output) {
-            return unknown_host_alert(&key, cx.msg(DeprovMsg::Back), cx.msg(DeprovMsg::TrustHost(Box::new(key.clone()))), KeyCard::default());
+            return unknown_host_alert(&key, Button::new("Back").default(true).on_click(cx.msg(DeprovMsg::Back)), cx.msg(DeprovMsg::TrustHost(Box::new(key.clone()))), KeyCard::default());
         }
         let icon = if failure.is_cant { "warning" } else { "stop" };
         let mut frame = AlertFrame::new(icon).child(alert_title(failure.title.clone())).child(div().h(px(m::TIGHT)).flex_shrink_0()).child(StringView::new(failure.detail.clone()).wrap(true));

@@ -11631,3 +11631,60 @@ Agent Screens couldn’t tell which app that window belongs to.
 {} was sent to the desktop but hasn’t opened a window there yet.
 Some windows stayed on the agent screen.
 The windows couldn’t be moved.
+Account Details
+Actions…
+Archive or Unarchive Activity
+Archive or Unarchive Jobs
+Choose Fleet Destination
+Choose Fleet Destination…
+Collapse or Expand Pin
+Copy Block
+Focus Menu Bar
+Focus Pin Controls
+Install Token Pool
+Install or Customize Program
+Its Own Sign-In
+Open Activity File
+Open Picture
+Open Pin File
+Open Selected Activity
+Program…
+Remove Files…
+Review Notice
+Review Notice…
+Save Activity File
+Save All Activity Files
+Save All Pin Files
+Save Log As
+Save Pin File
+Scope…
+Share Until Tomorrow
+Share Until…
+Share for 1 Hour
+Share for 15 Minutes
+Share for 4 Hours
+Share…
+Show Activity File in Folder
+Show Holder
+Show Output
+Show Pin File in Folder
+Show Selected Items
+Sign In to Program
+Sign-In Mode
+Sign-In Mode…
+Sort by Column
+Sort by Column…
+Start Token Pool
+Stop Forwarding
+Stop Installing
+Try Installing Again…
+Retry Account Change
+Collapse Pin
+Expand Pin
+Collapse Section
+Expand Section
+Save All Files
+Open File
+Show File in Folder
+Account Details…
+Stop Agents and Jobs…

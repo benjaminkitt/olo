@@ -41,6 +41,7 @@ mod goal_dialog;
 mod message_row;
 mod helm;
 mod navigation;
+mod page_actions;
 mod people;
 mod pin_draw;
 mod pin_pictures;
@@ -711,6 +712,8 @@ struct ArmadaApp {
     settings_unread: Option<crate::config::Unread>,
     /// What the notice says of it, as the person has gone on.
     settings_notice: SettingsNotice,
+    notice_key: olo_kit::FocusHandle,
+    notice_drawn: std::cell::Cell<bool>,
     /// Where Start Fresh put the file it couldn't read: said in the notice's place till the
     /// person closes it.
     settings_aside: Option<std::path::PathBuf>,
@@ -1292,6 +1295,8 @@ impl ArmadaApp {
             files,
             settings_unread,
             settings_notice: SettingsNotice::Unread,
+            notice_key: Default::default(),
+            notice_drawn: Default::default(),
             settings_aside: None,
             settings_notice_shown: false,
             save_failed: None,
@@ -3252,7 +3257,7 @@ impl ArmadaApp {
         };
         let mut view_menu = Menu::new("View").item(sidebar_label, "sidebar").key("s").item(preview_label, "preview").enabled(preview_enabled).separator();
         view_menu = self
-            .sections(view_menu)
+            .sections(view_menu, cx)
             .separator()
             .item("Collapse All", "tree.fold-all")
             .enabled(!self.is_disconnected() && self.side_foldable_open > 0)
@@ -3328,9 +3333,7 @@ impl ArmadaApp {
         });
         let mut all = vec![armada_menu, edit_menu];
         if jobs_shown {
-            let job = Menu::new("Job");
-            let job = if self.job_lock_visible() { self.jobs_pane.output_lock.borrow().menu_item(job, "job.toggle_lock") } else { job.item("Unlock Terminal…", "job.toggle_lock").enabled(false) };
-            all.push(job.keyed_as("terminal.lock"));
+            all.push(self.job_bar(cx));
         }
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
@@ -4182,10 +4185,8 @@ impl ArmadaApp {
             if let Some(why) = self.project_unread.as_deref() {
                 let again = Button::new("Try Again").default(self.page_default()).on_click(cx.msg(Msg::ReadProjectAgain));
                 let said = self.connection_name().trouble(why);
-                let empty_well = armada_empty_well_with("agent-armada", "Couldn’t Read Project", said, compact, 300.0, vec![again.into_element()]);
-                let footer = footer
-                    .child(Button::new("New Terminal").on_click(cx.msg(Msg::NewTerminal(None))))
-                    .child(Button::new("Launch Lead Agent…").enabled(false));
+                let empty_well = armada_empty_well_with("agent-armada", "Couldn’t Read Project", said, compact, 300.0, vec![self.notice_target(again)]);
+                let footer = footer.child(Button::new("New Terminal").on_click(cx.msg(Msg::NewTerminal(None)))).child(Button::new("Launch Lead Agent…").enabled(false));
                 return div().flex().flex_col().gap(px(m::STACK)).size_full().child(empty_well).child(footer).into_element();
             }
             // (With no project, the one thing to do: every agent and terminal is in one.)
@@ -4884,6 +4885,7 @@ impl View for ArmadaApp {
                     self.message(Msg::Message(message_row::MessageMsg::StepHistory(from, 1)), cx);
                 }
             }
+            "refresh" if self.tab == MainTab::TokenPool => self.refresh_provider_list(cx),
             "refresh" if self.tab == MainTab::Integrations => self.message(Msg::Integrations(integrations_tab::Action::Refresh), cx),
             "refresh" => {
                 self.refresh_live(cx);
@@ -5049,6 +5051,7 @@ impl View for ArmadaApp {
         let arrows_w = 2. * m::CONTROL_HEIGHT;
         let in_bar = !sidebar && self.host_update_banner().is_none() && self.settings_unread.is_none() && arrows_x + arrows_w <= win_w - m::WINDOW_INSET;
         let titles_end = if in_bar { arrows_x + arrows_w } else { titles_end };
+        self.notice_drawn.set(false);
         let notice = self.settings_notice(win_w, raw_h, titles_end, cx);
         let (notice_under, notice_line, notice_whole) = match notice {
             Some(crate::settings_notice::Notice::Under(under, h)) => (Some((under, h)), None, None),
@@ -7196,7 +7199,7 @@ impl ArmadaApp {
                 .justify_center()
                 .gap(px(m::SPACING))
                 .child(StringView::new("Disconnected"))
-                .child(Button::new("Connect").default(self.page_default()).on_click(cx.msg(Msg::RetryConnect)))
+                .child(self.notice_target(Button::new("Connect").default(self.page_default()).on_click(cx.msg(Msg::RetryConnect))))
                 .into_element();
         }
         let p = theme::palette();
@@ -7204,7 +7207,12 @@ impl ArmadaApp {
         // (Laid out for the page's own size, as the card below is: `KeyCard::fitted`.)
         if let Some(key) = self.connection_error.as_deref().and_then(crate::transport::HostKey::in_error) {
             let (width, fit) = crate::host_wizard::KeyCard::fitted(&key, page_w, page_h);
-            let alert = crate::host_wizard::unknown_host_alert(&key, cx.msg(Msg::OpenManageHosts), cx.msg(Msg::TrustHost(Box::new(key.clone()))), fit);
+            let alert = crate::host_wizard::unknown_host_alert(
+                &key,
+                self.notice_target(Button::new("Back").default(true).on_click(cx.msg(Msg::OpenManageHosts))),
+                cx.msg(Msg::TrustHost(Box::new(key.clone()))),
+                fit,
+            );
             return div()
                 .size_full()
                 .flex()
@@ -7257,9 +7265,9 @@ impl ArmadaApp {
         let retry = Button::new("Try Again").on_click(cx.msg(Msg::RetryConnect));
         let setup = Button::new("Set Up Host…").default(self.page_default()).on_click(cx.msg(Msg::OpenSetupWizard(active_is_local)));
         let actions = match card.actions {
-            DisconnectedActions::Row => div().w_full().flex().flex_row().items_center().justify_between().child(manage).child(button_row().child(retry).child(setup)),
+            DisconnectedActions::Row => div().w_full().flex().flex_row().items_center().justify_between().child(self.notice_target(manage)).child(button_row().child(retry).child(setup)),
             DisconnectedActions::Pair => {
-                div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(div().w_full().flex().flex_row().child(manage)).child(button_row().w_full().child(retry).child(setup))
+                div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(div().w_full().flex().flex_row().child(self.notice_target(manage))).child(button_row().w_full().child(retry).child(setup))
             }
             DisconnectedActions::Column(width) => {
                 // The default button reserves the ring on both sides.
@@ -7270,7 +7278,7 @@ impl ArmadaApp {
                     .flex_col()
                     .items_end()
                     .gap(px(m::TIGHT))
-                    .child(div().pr(ring).child(manage.min_width(width)))
+                    .child(div().pr(ring).child(self.notice_target(manage.min_width(width))))
                     .child(div().pr(ring).child(retry.min_width(width)))
                     .child(setup.min_width(width))
             }
@@ -8700,7 +8708,14 @@ fn confirmation<V: View>(cx: &Cx<V>, go: Button, keep: Button, keep_msg: V::Mess
 where
     V::Message: Clone,
 {
-    let escape = cx.msg::<olo_kit::KeyDownEvent>(keep_msg.clone());
+    confirmation_row(cx, go, keep.default(true).on_click(cx.msg(keep_msg.clone())), keep_msg)
+}
+
+fn confirmation_row<V: View>(cx: &Cx<V>, go: Button, keep: impl IntoElement, keep_msg: V::Message) -> Element
+where
+    V::Message: Clone,
+{
+    let escape = cx.msg::<olo_kit::KeyDownEvent>(keep_msg);
     button_row()
         .on_window_key_down(move |e: &olo_kit::KeyDownEvent, wcx: &mut olo_kit::WindowCx| {
             if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
@@ -8709,7 +8724,7 @@ where
             }
         })
         .child(go)
-        .child(keep.default(true).on_click(cx.msg(keep_msg)))
+        .child(keep)
 }
 
 /// Native Olo lifted card surface with uniform left inset (so text NEVER shifts horizontally
@@ -15821,7 +15836,10 @@ mod cant_reach {
                 assert!(comes_to_show(&window, &key.fingerprint), "{w} × {h}: the card shows no fingerprint");
                 // (The language is taken as the headless program starts, with the lint.)
                 assert!(!german || olo_kit::words::tr("Trust This Host") != "Trust This Host", "not in German: no German catalog in Olo's data?");
+                // Review Notice must leave trust to the person, even in a small tile.
+                crate::projects::test_host::ask(&window, |app, cx| app.command("page.notice", cx));
                 let nodes = olo_kit::lint::nodes(&window);
+                assert!(nodes.iter().any(|n| n.role == "Button" && n.focused && n.name.as_deref() == Some(olo_kit::words::tr("Back"))), "Review Notice missed Back at {w} × {h}");
                 let shown = nodes.iter().find(|n| n.name.as_deref() == Some(key.fingerprint.as_str())).expect("the fingerprint, by its words");
                 let lines = (shown.height / (style::SMALL_SIZE * style::LINE_HEIGHT)).round().max(1.0);
                 let needs = f32::from(style::text_width(SharedString::new(key.fingerprint.clone()), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL)));

@@ -119,7 +119,7 @@ pub(crate) fn short_label(section: BoardSection) -> &'static str {
 
 /// The item's menu's words for moving it to `section`: a whole sentence for each, as a
 /// section's name in another language may not follow "Move to" unchanged.
-fn move_label(section: BoardSection) -> &'static str {
+pub(super) fn move_label(section: BoardSection) -> &'static str {
     match section {
         BoardSection::DecisionsForOwner => olo_kit::words::tr("Move to Decisions"),
         BoardSection::BlockedOn => olo_kit::words::tr("Move to Blocked"),

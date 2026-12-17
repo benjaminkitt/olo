@@ -241,6 +241,7 @@ pub(super) struct Pane {
     reading: bool,
     catalog: Arc<Catalog>,
     visible: Vec<usize>,
+    compact: bool,
     details: bool,
     preview: Child<TextView>,
     programs: ListModel,
@@ -268,6 +269,7 @@ impl Pane {
             reading: false,
             catalog: Default::default(),
             visible: Vec::new(),
+            compact: false,
             details: false,
             preview: text_view(cx, |v| v.wrap(true).links(false)),
             programs: ListModel::new(false),
@@ -623,16 +625,83 @@ impl ArmadaApp {
         sorts(table, cx, id, list, &titles).into_element()
     }
 
+    pub(super) fn integration_actions(&self, menu: Menu) -> Menu {
+        let pane = &self.integrations;
+        let range = if self.active_tree.is_none() { 2 } else { pane.choice().map_or(0, |c| c.range.min(2)) };
+        let mut scope = Menu::new("Scope").open_with("Scope…", "integrations.scope");
+        for (i, title) in ["All", "Projects", "Global"].into_iter().enumerate() {
+            scope = scope.item(title, format!("integrations.scope.{i}")).checked(i == range).enabled(self.active_tree.is_some() && pane.at.is_some());
+        }
+        let picked = pane.picked();
+        let ready = pane.at.is_some() && !pane.reading && pane.dialog.as_ref().is_none_or(|w| !w.is_open());
+        let writable = ready && picked.is_some_and(Entry::writable);
+        let skill = ready && matches!(picked, Some(Entry::Skill(_)));
+        let (login, test) = match picked {
+            Some(Entry::Managed(s)) if ready && oauth(s) => (pane.catalog.codex_login && s.harnesses.contains(&CliKind::Codex), false),
+            Some(Entry::Managed(s)) if ready => (false, !missing_binding(s, &self.vault)),
+            _ => (false, false),
+        };
+        menu.submenu(scope)
+            .item("Details…", "integrations.details")
+            .enabled(pane.compact && !pane.details && picked.is_some())
+            .item("Back", "integrations.back")
+            .enabled(pane.compact && pane.details)
+            .separator()
+            .item("Add Server…", "integrations.add")
+            .enabled(ready && !pane.skills())
+            .item("Import Skill…", "integrations.import")
+            .enabled(ready && pane.skills())
+            .separator()
+            .item("Edit…", "integrations.edit")
+            .enabled(writable)
+            .item("Files…", "integrations.files")
+            .enabled(skill)
+            .item("Sign In…", "integrations.login")
+            .enabled(login)
+            .separator()
+            .item("Test Connection", "integrations.test")
+            .enabled(test)
+            .item("Update…", "integrations.update")
+            .enabled(skill && writable)
+            .item("Reload…", "integrations.reload")
+            .enabled(skill)
+            .item("Remove…", "integrations.remove")
+            .enabled(writable)
+    }
+
+    pub(super) fn integration_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let action = match command {
+            "integrations.details" => Action::Details,
+            "integrations.back" => Action::Back,
+            "integrations.add" if !self.integrations.skills() => Action::Open(Task::Add),
+            "integrations.import" if self.integrations.skills() => Action::Open(Task::Add),
+            "integrations.edit" => Action::Open(Task::Edit),
+            "integrations.files" => Action::Open(Task::Inspect),
+            "integrations.login" => Action::Open(Task::Login),
+            "integrations.test" => Action::Open(Task::Test),
+            "integrations.update" => Action::Open(Task::Update),
+            "integrations.reload" => Action::Open(Task::Reload),
+            "integrations.remove" => Action::Open(Task::Remove),
+            _ => {
+                let Some(i @ 0..=2) = command.strip_prefix("integrations.scope.").and_then(|s| s.parse::<usize>().ok()) else { return false };
+                Action::Range(i)
+            }
+        };
+        self.integrations_action(action, cx);
+        true
+    }
+
     pub(super) fn build_integrations_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, h: f32) -> Element {
         let w = avail_w - self.page_insets();
         let project = self.shown_project().map(|p| p.name.clone()).or_else(|| self.active_tree.clone()).unwrap_or_default();
         let back = self.back_in_page();
+        let short = h < 476.0 || w < 510.0;
+        self.integrations.compact = short;
         let pane = &self.integrations;
         let skills = pane.skills();
         let item = pane.picked();
         let gap = if h < 210.0 { m::TIGHT } else { m::STACK };
         let mut page = div().size_full().flex().flex_col().gap(px(gap));
-        let short = h < 476.0 || w < 510.0;
         if short && pane.details && item.is_some() {
             self.integrations.filter_drawn = false;
             return self.integration_details(cx, self.integrations.picked().unwrap(), &project, w, h, true);

@@ -55,6 +55,8 @@ pub enum Filter {
     Archived,
 }
 
+const FILTER_COMMANDS: [&str; 7] = ["activity.all", "activity.files", "activity.pins", "activity.wants", "activity.jobs", "activity.people", "activity.archived"];
+
 impl Filter {
     const ALL: [Filter; 7] = [Filter::All, Filter::Files, Filter::Pins, Filter::WantsYou, Filter::AgentsAndJobs, Filter::People, Filter::Archived];
 
@@ -709,6 +711,70 @@ fn translated_activity(item: &ActivityItem) -> Option<String> {
 }
 
 impl ArmadaApp {
+    pub(super) fn activity_actions(&self, mut menu: Menu) -> Menu {
+        let a = &self.activity;
+        let archived = a.filter == Filter::Archived;
+        let idle = a.saving.is_none() && a.confirm.is_none() && self.conn.is_some();
+        for (filter, command) in Filter::ALL.into_iter().zip(FILTER_COMMANDS) {
+            menu = menu.item(filter.label(), command).checked(a.filter == filter).enabled(!a.older && a.saving.is_none() && a.confirm.is_none());
+        }
+        // The saved index suffices for the menu. The action checks the file
+        // again before opening it.
+        let mut files = 0;
+        let mut saved = 0;
+        let mut unsaved = false;
+        for item in &a.items {
+            let Some(file) = &item.file else { continue };
+            let here = a.tree_id.as_ref().is_some_and(|tree| a.saved.get(&a.host, tree, &file.item_id).is_some());
+            unsaved |= !here;
+            if a.selected.contains(&item.seq) {
+                files += 1;
+                saved += usize::from(here);
+            }
+        }
+        menu.separator()
+            .item("Open Selected Activity", "activity.visit")
+            .enabled(idle && a.selected.len() == 1)
+            .separator()
+            .item("Save File", "activity.save")
+            .enabled(idle && files > saved)
+            .item("Save All Files", "activity.save_all")
+            .enabled(idle && unsaved)
+            .item("Open File", "activity.open")
+            .enabled(idle && saved > 0)
+            .item("Show File in Folder", "activity.show")
+            .enabled(idle && saved > 0)
+            .item("Stop Saving", "activity.stop")
+            .enabled(a.saving.is_some())
+            .separator()
+            .item(if archived { "Unarchive" } else { "Archive" }, "activity.archive")
+            .enabled(idle && !a.older && !a.selected.is_empty())
+            .item(if files > 1 { "Remove Files…" } else { "Remove File…" }, "activity.remove")
+            .enabled(idle && files > 0)
+    }
+
+    pub(super) fn activity_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let msg = match command {
+            "activity.visit" => {
+                let Some(row) = self.activity.list.selected_row() else { return false };
+                ActivityMsg::Opened(row)
+            }
+            "activity.save" => ActivityMsg::Save,
+            "activity.save_all" => ActivityMsg::SaveAll,
+            "activity.open" => ActivityMsg::Open,
+            "activity.show" => ActivityMsg::ShowInFolder,
+            "activity.stop" => ActivityMsg::Stop,
+            "activity.archive" => ActivityMsg::Archive(self.activity.filter != Filter::Archived),
+            "activity.remove" => ActivityMsg::RemoveFiles,
+            _ => {
+                let Some(i) = FILTER_COMMANDS.iter().position(|&id| id == command) else { return false };
+                ActivityMsg::Filter(i)
+            }
+        };
+        self.activity_message(msg, cx);
+        true
+    }
+
     /// The tree shown changed, or the host: its list asked for, the last one's let go.
     pub(crate) fn activity_tree(&mut self, cx: &mut Cx<Self>) {
         let host = self.host_key();
@@ -808,7 +874,7 @@ impl ArmadaApp {
 
     /// Whether the host sorts its Activity as the person chooses (an older one lists newest
     /// first whatever is asked: its headers sort nothing).
-    fn activity_sorts(&self) -> bool {
+    pub(super) fn activity_sorts(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.activity && s.activity_sort)
     }
 
@@ -1084,11 +1150,11 @@ impl ArmadaApp {
         let saved = files.iter().filter(|f| self.activity_saved(&f.item_id).is_some()).count();
         let (unsaved, files) = (files.len() - saved, files.len());
         let menu = Menu::new("Item")
-            .item("Save", "save")
+            .item("Save File", "save")
             .enabled(unsaved > 0 && idle)
-            .item("Open", "open")
+            .item("Open File", "open")
             .enabled(saved > 0 && idle)
-            .item("Show in Folder", "show")
+            .item("Show File in Folder", "show")
             .enabled(saved > 0 && idle)
             .separator()
             .item(if archived { "Unarchive" } else { "Archive" }, "archive")

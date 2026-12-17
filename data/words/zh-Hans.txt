@@ -34899,3 +34899,174 @@ Some windows stayed on the agent screen.
 
 The windows couldn’t be moved.
 无法移动窗口。
+
+Account Details
+账户详情
+
+Actions…
+操作…
+
+Archive or Unarchive Activity
+归档或取消归档活动
+
+Archive or Unarchive Jobs
+归档或取消归档作业
+
+Choose Fleet Destination
+选择舰队目标
+
+Choose Fleet Destination…
+选择舰队目标…
+
+Collapse or Expand Pin
+折叠或展开置顶项
+
+Copy Block
+复制块
+
+Focus Menu Bar
+聚焦菜单栏
+
+Focus Pin Controls
+聚焦置顶项控件
+
+Install Token Pool
+安装 Token Pool
+
+Install or Customize Program
+安装或自定义程序
+
+Its Own Sign-In
+其自己的登录
+
+Open Activity File
+打开活动文件
+
+Open Picture
+打开图片
+
+Open Pin File
+打开置顶项文件
+
+Open Selected Activity
+打开所选活动
+
+Program…
+程序…
+
+Remove Files…
+移除文件…
+
+Review Notice
+查看通知
+
+Review Notice…
+查看通知…
+
+Save Activity File
+保存活动文件
+
+Save All Activity Files
+保存所有活动文件
+
+Save All Pin Files
+保存置顶项的所有文件
+
+Save Log As
+将日志存储为
+
+Save Pin File
+保存置顶项文件
+
+Scope…
+范围…
+
+Share Until Tomorrow
+共享到明天
+
+Share Until…
+共享到…
+
+Share for 1 Hour
+共享 1 小时
+
+Share for 15 Minutes
+共享 15 分钟
+
+Share for 4 Hours
+共享 4 小时
+
+Share…
+共享…
+
+Show Activity File in Folder
+在文件夹中显示活动文件
+
+Show Holder
+显示持有者
+
+Show Output
+显示输出
+
+Show Pin File in Folder
+在文件夹中显示置顶项文件
+
+Show Selected Items
+显示所选项目
+
+Sign In to Program
+登录程序
+
+Sign-In Mode
+登录模式
+
+Sign-In Mode…
+登录模式…
+
+Sort by Column
+按列排序
+
+Sort by Column…
+按列排序…
+
+Start Token Pool
+启动 Token Pool
+
+Stop Forwarding
+停止转发
+
+Stop Installing
+停止安装
+
+Try Installing Again…
+重试安装…
+
+Retry Account Change
+重试切换账户
+
+Collapse Pin
+折叠固定项
+
+Expand Pin
+展开固定项
+
+Collapse Section
+折叠节
+
+Expand Section
+展开节
+
+Save All Files
+保存所有文件
+
+Open File
+打开文件
+
+Show File in Folder
+在文件夹中显示文件
+
+Account Details…
+账户详情…
+
+Stop Agents and Jobs…
+停止智能体和作业…

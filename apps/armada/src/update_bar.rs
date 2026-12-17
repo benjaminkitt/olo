@@ -539,12 +539,11 @@ impl ArmadaApp {
         .h(px(m::LABEL_ROW))
         .flex_shrink_0();
 
-        let btn = banner.button_label.as_ref().zip(banner.action).map(|(label, action)| {
-            Button::new(label.clone())
-                .small()
-                .tip(banner.detail.clone())
-                .on_click(cx.msg(Msg::RunUpdateAction(action)))
-        });
+        let btn = banner
+            .button_label
+            .as_ref()
+            .zip(banner.action)
+            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
 
         div()
             .relative()
@@ -601,14 +600,11 @@ impl ArmadaApp {
         .h(px(olo_kit::menu::BAR_HEIGHT))
         .flex_shrink_0();
 
-        let btn = banner.button_label.as_ref().zip(banner.action).map(|(label, action)| {
-            div().flex_shrink_0().child(
-                Button::new(label.clone())
-                    .small()
-                    .tip(banner.detail.clone())
-                    .on_click(cx.msg(Msg::RunUpdateAction(action))),
-            )
-        });
+        let btn = banner
+            .button_label
+            .as_ref()
+            .zip(banner.action)
+            .map(|(label, action)| div().flex_shrink_0().child(self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action))))));
 
         div()
             .size_full()

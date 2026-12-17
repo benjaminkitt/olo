@@ -789,24 +789,60 @@ impl ArmadaApp {
             }
             FleetMsg::Pressed(at) => {
                 let Some(spot) = self.fleet_spot_at(at) else { return };
-                self.board_pane.fleet.hover = None;
-                match spot {
-                    Spot::Agent(handle) => {
-                        self.choose_agent(handle);
-                        self.keep_agent_row();
-                        self.sync_terminal_for_selected(cx);
-                        self.message(Msg::SelectTab(MainTab::Agent.index()), cx);
-                    }
-                    Spot::Screen(id) => {
-                        self.screens_select(&id, cx);
-                        self.message(Msg::SelectTab(MainTab::Screens.index()), cx);
-                    }
-                    // (The crane is the jobs': Status ▸ Jobs.)
-                    Spot::Quay => self.message(Msg::Board(BoardMsg::View(crate::board::BoardView::Jobs.index())), cx),
-                    Spot::Pool => self.message(Msg::SelectTab(MainTab::TokenPool.index()), cx),
-                    Spot::Vault => self.message(Msg::SelectTab(MainTab::Vault.index()), cx),
-                }
+                self.visit_fleet(spot, cx);
             }
+        }
+    }
+
+    fn fleet_screen(&self, screen: &RemoteScreenInfo) -> bool {
+        screen.assigned_agent.as_ref().is_none_or(|h| self.screen_in_active_tree(screen) && self.agents.iter().any(|a| &a.handle == h))
+    }
+
+    pub(super) fn fleet_destinations(&self) -> Menu {
+        let mut menu = Menu::new("Choose Fleet Destination").open_with("Choose Fleet Destination…", "fleet.choose");
+        for (agent, _) in self.ordered_agents() {
+            let command = format!("fleet.agent:{}", agent.handle);
+            menu = menu.item(agent.handle, command);
+        }
+        menu = menu.separator();
+        for screen in self.screens.iter().filter(|s| self.fleet_screen(s)) {
+            menu = menu.item(screen.name.clone(), format!("fleet.screen:{}", screen.screen_id));
+        }
+        menu
+    }
+
+    pub(super) fn fleet_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if let Some(handle) = command.strip_prefix("fleet.agent:") {
+            if self.agents.iter().any(|a| a.handle == handle) {
+                self.visit_fleet(Spot::Agent(handle.into()), cx);
+            }
+        } else if let Some(id) = command.strip_prefix("fleet.screen:") {
+            if self.screens.iter().any(|s| s.screen_id == id && self.fleet_screen(s)) {
+                self.visit_fleet(Spot::Screen(id.into()), cx);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn visit_fleet(&mut self, spot: Spot, cx: &mut Cx<Self>) {
+        self.board_pane.fleet.hover = None;
+        match spot {
+            Spot::Agent(handle) => {
+                self.choose_agent(handle);
+                self.keep_agent_row();
+                self.sync_terminal_for_selected(cx);
+                self.message(Msg::SelectTab(MainTab::Agent.index()), cx);
+            }
+            Spot::Screen(id) => {
+                self.screens_select(&id, cx);
+                self.message(Msg::SelectTab(MainTab::Screens.index()), cx);
+            }
+            // (The crane is the jobs': Status ▸ Jobs.)
+            Spot::Quay => self.message(Msg::Board(BoardMsg::View(crate::board::BoardView::Jobs.index())), cx),
+            Spot::Pool => self.message(Msg::SelectTab(MainTab::TokenPool.index()), cx),
+            Spot::Vault => self.message(Msg::SelectTab(MainTab::Vault.index()), cx),
         }
     }
 

@@ -35204,3 +35204,174 @@ Algunas ventanas se quedaron en la pantalla del agente.
 
 The windows couldn’t be moved.
 No se pudieron mover las ventanas.
+
+Account Details
+Detalles de la cuenta
+
+Actions…
+Acciones…
+
+Archive or Unarchive Activity
+Archivar o desarchivar actividad
+
+Archive or Unarchive Jobs
+Archivar o desarchivar trabajos
+
+Choose Fleet Destination
+Elegir destino de la flota
+
+Choose Fleet Destination…
+Elegir destino de la flota…
+
+Collapse or Expand Pin
+Contraer o expandir pin
+
+Copy Block
+Copiar bloque
+
+Focus Menu Bar
+Enfocar la barra de menús
+
+Focus Pin Controls
+Enfocar los controles del pin
+
+Install Token Pool
+Instalar Token Pool
+
+Install or Customize Program
+Instalar o personalizar programa
+
+Its Own Sign-In
+Su propio inicio de sesión
+
+Open Activity File
+Abrir archivo de actividad
+
+Open Picture
+Abrir imagen
+
+Open Pin File
+Abrir archivo del pin
+
+Open Selected Activity
+Abrir actividad seleccionada
+
+Program…
+Programa…
+
+Remove Files…
+Eliminar archivos…
+
+Review Notice
+Revisar aviso
+
+Review Notice…
+Revisar aviso…
+
+Save Activity File
+Guardar archivo de actividad
+
+Save All Activity Files
+Guardar todos los archivos de actividad
+
+Save All Pin Files
+Guardar todos los archivos del pin
+
+Save Log As
+Guardar registro como
+
+Save Pin File
+Guardar archivo del pin
+
+Scope…
+Ámbito…
+
+Share Until Tomorrow
+Compartir hasta mañana
+
+Share Until…
+Compartir hasta…
+
+Share for 1 Hour
+Compartir durante 1 hora
+
+Share for 15 Minutes
+Compartir durante 15 minutos
+
+Share for 4 Hours
+Compartir durante 4 horas
+
+Share…
+Compartir…
+
+Show Activity File in Folder
+Mostrar archivo de actividad en la carpeta
+
+Show Holder
+Mostrar titular
+
+Show Output
+Mostrar salida
+
+Show Pin File in Folder
+Mostrar archivo del pin en la carpeta
+
+Show Selected Items
+Mostrar elementos seleccionados
+
+Sign In to Program
+Iniciar sesión en el programa
+
+Sign-In Mode
+Modo de inicio de sesión
+
+Sign-In Mode…
+Modo de inicio de sesión…
+
+Sort by Column
+Ordenar por columna
+
+Sort by Column…
+Ordenar por columna…
+
+Start Token Pool
+Iniciar Token Pool
+
+Stop Forwarding
+Detener reenvío
+
+Stop Installing
+Detener instalación
+
+Try Installing Again…
+Reintentar la instalación…
+
+Retry Account Change
+Reintentar el cambio de cuenta
+
+Collapse Pin
+Contraer pin
+
+Expand Pin
+Expandir pin
+
+Collapse Section
+Contraer sección
+
+Expand Section
+Expandir sección
+
+Save All Files
+Guardar todos los archivos
+
+Open File
+Abrir archivo
+
+Show File in Folder
+Mostrar archivo en la carpeta
+
+Account Details…
+Detalles de la cuenta…
+
+Stop Agents and Jobs…
+Detener agentes y trabajos…

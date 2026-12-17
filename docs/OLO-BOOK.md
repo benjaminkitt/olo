@@ -958,6 +958,17 @@ To jump to List, Board, Fleet, Jobs or Ports in Status, press 1 through
 5 with Option+Command on Mac, Ctrl+Alt on Windows or Alt+Opt on BeOS.
 The View ▸ Status Views menu shows these shortcuts.
 
+Press D with Command on Mac, Ctrl+Shift on Windows or Alt on BeOS.
+Then press M to open the menu bar, K for the current page’s actions,
+Q to choose a column to sort by or J to move to a notice. On an
+unknown host warning, J focuses Back and leaves the fingerprint in
+view. Check it before you decide whether to trust the host.
+
+In Jobs, press Option+Command+J on Mac, Ctrl+Alt+J on Windows or
+Alt+Opt+J on BeOS. Pause to see the choices. Press O for output or
+L for the list. The Job menu also has Cancel Job… and Run Again.
+Those two commands take a separate menu choice.
+
 Armada’s **Change Harness or Model…** opens a sheet from the Agent menu
 or the agent’s row menu. It reads the host’s preview on a worker and
 asks the person to confirm the change. A different harness takes over

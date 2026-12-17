@@ -1092,14 +1092,17 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Name an element for `FocusHandle::focus` or a group for
+    /// `FocusHandle::contains_focused`. Keep its existing Tab and click behavior.
+    fn with_focus_handle(mut self, handle: &crate::FocusHandle) -> Self {
+        self.interactivity().focus_handle = Some(handle.id());
+        self
+    }
+
     /// It can have the keyboard (a click gives it), and `handle` is how
     /// its view gives it the keyboard and knows whether it has it.
-    fn track_focus(mut self, handle: &crate::FocusHandle) -> Self {
-        let inter = self.interactivity();
-        inter.focusable = true;
-        inter.click_focus = true;
-        inter.focus_handle = Some(handle.id());
-        self
+    fn track_focus(self, handle: &crate::FocusHandle) -> Self {
+        self.focusable().with_focus_handle(handle)
     }
 
     /// It counts as having the keyboard while anything it holds has it:

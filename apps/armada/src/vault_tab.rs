@@ -16,30 +16,35 @@ pub(crate) enum ShareChoice {
 impl ShareChoice {
     fn from_command(command: &str) -> Option<Self> {
         match command {
-            "on" => Some(Self::On),
-            "off" => Some(Self::Off),
-            "15m" => Some(Self::Minutes(15)),
-            "1h" => Some(Self::Minutes(60)),
-            "4h" => Some(Self::Minutes(240)),
-            "tomorrow" => Some(Self::Tomorrow),
-            "custom" => Some(Self::Custom),
+            "vault.share.on" => Some(Self::On),
+            "vault.share.off" => Some(Self::Off),
+            "vault.share.15m" => Some(Self::Minutes(15)),
+            "vault.share.1h" => Some(Self::Minutes(60)),
+            "vault.share.4h" => Some(Self::Minutes(240)),
+            "vault.share.tomorrow" => Some(Self::Tomorrow),
+            "vault.share.custom" => Some(Self::Custom),
             _ => None,
         }
     }
 }
 
-fn share_menu() -> Menu {
+fn share_menu(enabled: bool) -> Menu {
     Menu::new("Share")
-        .item("Share", "on")
-        .item("Stop Sharing", "off")
-        .submenu(
-            Menu::new("Share For")
-                .item("For 15 Minutes", "15m")
-                .item("For 1 Hour", "1h")
-                .item("For 4 Hours", "4h")
-                .item("Until Tomorrow", "tomorrow")
-                .item("Choose…", "custom"),
-        )
+        .item("Share", "vault.share.on")
+        .enabled(enabled)
+        .item("Stop Sharing", "vault.share.off")
+        .enabled(enabled)
+        .separator()
+        .item("Share for 15 Minutes", "vault.share.15m")
+        .enabled(enabled)
+        .item("Share for 1 Hour", "vault.share.1h")
+        .enabled(enabled)
+        .item("Share for 4 Hours", "vault.share.4h")
+        .enabled(enabled)
+        .item("Share Until Tomorrow", "vault.share.tomorrow")
+        .enabled(enabled)
+        .item("Share Until…", "vault.share.custom")
+        .enabled(enabled)
 }
 
 /// Keep the labels and their measured widths between draws.
@@ -446,7 +451,7 @@ impl ArmadaApp {
             menu = menu.item("Edit…", "edit").enabled(idle && self.selected_vault_items.len() == 1);
         }
         if self.vault.storage == VaultStorage::Service && idle {
-            menu = menu.submenu(share_menu());
+            menu = menu.submenu(share_menu(true));
         }
         let menu = menu.item(self.remove_vault_label(), "remove").enabled(idle);
         let view = cx.view_ref();
@@ -460,6 +465,48 @@ impl ArmadaApp {
             }
         });
         cx.invalidate();
+    }
+
+    pub(super) fn vault_actions(&self, mut menu: Menu) -> Menu {
+        let available = self.pending_confirm.is_none()
+            && self.sheet == InlineSheet::None
+            && !self.selected_vault_items.is_empty()
+            && !self.vault.items.is_empty()
+            && !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable);
+        if self.vault.storage == VaultStorage::Service {
+            menu = menu.submenu(share_menu(available).open_with("Share…", "vault.share"));
+        }
+        if self.vault.supports_key_use {
+            menu = menu.item("Edit…", "vault.edit").enabled(available && self.selected_vault_items.len() == 1);
+        }
+        menu = menu.item(self.remove_vault_label(), "vault.remove").enabled(available);
+        if self.can_install_vault() {
+            let label = match self.vault.storage {
+                VaultStorage::Legacy => "Set Up…",
+                VaultStorage::Unavailable => "Install Again…",
+                _ => "Update…",
+            };
+            menu = menu.separator().item(label, "vault.setup").enabled(self.conn.is_some() && self.vault_setting_up.as_ref() != Some(&self.host_key()));
+        }
+        if self.vault.storage == VaultStorage::Unavailable {
+            menu = menu.separator().item("Try Again", "vault.retry");
+        }
+        menu
+    }
+
+    pub(super) fn vault_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let msg = match command {
+            "vault.edit" => Msg::VaultEdit,
+            "vault.remove" => Msg::RemoveSelectedVaultItem,
+            "vault.setup" => Msg::VaultSetUp,
+            "vault.retry" => Msg::VaultRetry,
+            _ => {
+                let Some(choice) = ShareChoice::from_command(command) else { return false };
+                Msg::VaultShareChoice(choice)
+            }
+        };
+        self.message(msg, cx);
+        true
     }
 
     fn remove_vault_label(&self) -> &'static str {
@@ -715,7 +762,7 @@ impl ArmadaApp {
             let view = cx.view_ref();
             footer = footer.child(Button::new("Share").menu().enabled(has_item && idle).on_click(move |_, wcx| {
                 let bounds = wcx.listener_bounds();
-                olo_kit::menu::popup(wcx, share_menu(), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| {
+                olo_kit::menu::popup(wcx, share_menu(true), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| {
                     if let Some(choice) = ShareChoice::from_command(command) {
                         view.send(wcx, Msg::VaultShareChoice(choice));
                     }

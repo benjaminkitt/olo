@@ -35204,3 +35204,174 @@ Algumas janelas permaneceram na tela do agente.
 
 The windows couldn’t be moved.
 Não foi possível mover as janelas.
+
+Account Details
+Detalhes da conta
+
+Actions…
+Ações…
+
+Archive or Unarchive Activity
+Arquivar ou desarquivar atividade
+
+Archive or Unarchive Jobs
+Arquivar ou desarquivar jobs
+
+Choose Fleet Destination
+Escolher destino da frota
+
+Choose Fleet Destination…
+Escolher destino da frota…
+
+Collapse or Expand Pin
+Recolher ou expandir pin
+
+Copy Block
+Copiar bloco
+
+Focus Menu Bar
+Focar na barra de menus
+
+Focus Pin Controls
+Focar nos controles do pin
+
+Install Token Pool
+Instalar Token Pool
+
+Install or Customize Program
+Instalar ou personalizar programa
+
+Its Own Sign-In
+Login próprio
+
+Open Activity File
+Abrir arquivo da atividade
+
+Open Picture
+Abrir imagem
+
+Open Pin File
+Abrir arquivo do pin
+
+Open Selected Activity
+Abrir atividade selecionada
+
+Program…
+Programa…
+
+Remove Files…
+Remover arquivos…
+
+Review Notice
+Revisar aviso
+
+Review Notice…
+Revisar aviso…
+
+Save Activity File
+Salvar arquivo da atividade
+
+Save All Activity Files
+Salvar todos os arquivos da atividade
+
+Save All Pin Files
+Salvar todos os arquivos do pin
+
+Save Log As
+Salvar log como
+
+Save Pin File
+Salvar arquivo do pin
+
+Scope…
+Escopo…
+
+Share Until Tomorrow
+Compartilhar até amanhã
+
+Share Until…
+Compartilhar até…
+
+Share for 1 Hour
+Compartilhar por 1 hora
+
+Share for 15 Minutes
+Compartilhar por 15 minutos
+
+Share for 4 Hours
+Compartilhar por 4 horas
+
+Share…
+Compartilhar…
+
+Show Activity File in Folder
+Mostrar arquivo da atividade na pasta
+
+Show Holder
+Mostrar titular
+
+Show Output
+Mostrar saída
+
+Show Pin File in Folder
+Mostrar arquivo do pin na pasta
+
+Show Selected Items
+Mostrar itens selecionados
+
+Sign In to Program
+Entrar no programa
+
+Sign-In Mode
+Modo de login
+
+Sign-In Mode…
+Modo de login…
+
+Sort by Column
+Ordenar por coluna
+
+Sort by Column…
+Ordenar por coluna…
+
+Start Token Pool
+Iniciar Token Pool
+
+Stop Forwarding
+Parar encaminhamento
+
+Stop Installing
+Parar instalação
+
+Try Installing Again…
+Tentar instalar novamente…
+
+Retry Account Change
+Tentar trocar de conta de novo
+
+Collapse Pin
+Recolher pin
+
+Expand Pin
+Expandir pin
+
+Collapse Section
+Recolher seção
+
+Expand Section
+Expandir seção
+
+Save All Files
+Salvar todos os arquivos
+
+Open File
+Abrir arquivo
+
+Show File in Folder
+Mostrar arquivo na pasta
+
+Account Details…
+Detalhes da conta…
+
+Stop Agents and Jobs…
+Parar agentes e jobs…

@@ -203,9 +203,14 @@ impl ArmadaApp {
                     }
                     menu = menu.item("Reinstall…", "replace").enabled(!busy && s.owned && s.version.is_some());
                 }
+                menu = menu.item("Stop Installing", "stop").enabled(busy);
                 let view = cx.view_ref();
                 olo_kit::menu::context_menu(cx, menu, at, move |item, wcx| {
                     let page = match item {
+                        "stop" => {
+                            view.send(wcx, Msg::Providers(ProvidersMsg::Stop(cli)));
+                            return;
+                        }
                         "login" => {
                             view.send(wcx, Msg::OpenProviderLoginDialog(cli));
                             return;
@@ -218,6 +223,11 @@ impl ArmadaApp {
                     view.send(wcx, Msg::Providers(ProvidersMsg::Program(cli, Some(page))));
                 });
                 cx.invalidate();
+            }
+            ProvidersMsg::Stop(cli) => {
+                if self.program(cli).and_then(|p| p.program.as_ref()).is_some_and(|s| action_label(s) == "Stop") {
+                    self.providers_message(ProvidersMsg::Program(cli, None), cx);
+                }
             }
             ProvidersMsg::OpenProgram(cli) => {
                 if self.program(cli).and_then(|p| p.program.as_ref()).and_then(|s| s.operation.as_ref()).is_none_or(|op| !op.step.active()) {
@@ -506,6 +516,89 @@ impl ArmadaApp {
             (false, _) if at_fault => (olo_kit::words::tr("Its own sign-in").into(), olo_kit::words::tr("Not signed in").into(), StatusMark::Warning, olo_kit::words::tr("Sign in needed").into()),
             (false, _) => (olo_kit::words::tr("Its own sign-in").into(), String::new(), StatusMark::Off, olo_kit::words::tr("Not signed in").into()),
         }
+    }
+
+    pub(super) fn provider_actions(&self, menu: Menu) -> Menu {
+        let selected = self.selected_program();
+        let chosen = selected.and_then(|cli| self.program(cli));
+        let managed = selected.filter(|&cli| self.uses_account_page(cli));
+        let status = chosen.and_then(|p| p.program.as_ref());
+        let mut programs = Menu::new("Program").open_with("Program…", "providers.program");
+        for cli in PROGRAMS {
+            programs = programs.item(cli.display_name(), format!("providers.program.{}", cli.as_str())).checked(selected == Some(cli));
+        }
+        let mut menu = menu.submenu(programs).separator();
+        let busy = status.is_some_and(|s| action_label(s) == "Stop");
+        let ready = chosen.is_some_and(|p| p.cli_available) && !busy;
+        if self.providers.iter().any(|p| p.program.is_some()) {
+            let action = match status.filter(|_| !busy).map_or("Install…", action_label) {
+                "Try Again…" => "Try Installing Again…",
+                label => label,
+            };
+            menu = menu
+                .item(action, "providers.install")
+                .enabled(!busy && status.is_some_and(can_press) && self.conn.is_some())
+                .item("Reinstall…", "providers.reinstall")
+                .enabled(ready && status.is_some_and(|s| s.owned && s.version.is_some()))
+                .item("Stop Installing", "providers.stop")
+                .enabled(busy)
+                .separator();
+        }
+        let mut modes = Menu::new("Sign-In Mode").open_with("Sign-In Mode…", "providers.mode");
+        if let Some(cli) = selected.filter(|&cli| cli != CliKind::Pi && self.account_capable()) {
+            modes = self.account_modes(modes, cli);
+        } else {
+            let pool = chosen.is_some_and(|p| p.use_token_pool);
+            let enabled = ready && chosen.is_some_and(|p| p.supports_pool);
+            modes = modes.item("Token Pool", "providers.pool").checked(pool).enabled(enabled).item("Its Own Sign-In", "providers.direct").checked(!pool && chosen.is_some()).enabled(enabled);
+        }
+        menu = menu.submenu(modes).item("Sign In…", "providers.login").enabled(ready && managed.is_none() && selected.is_some_and(|cli| cli != CliKind::Pi));
+        menu = self.account_rows(menu.separator(), managed).separator();
+        let stand = chosen.and_then(|p| p.skills);
+        menu = menu
+            .item(if stand == Some(SkillsStand::Older) { "Update Skills" } else { "Install Skills" }, "providers.skills")
+            .enabled(ready && self.skills_pane.doing.is_none() && matches!(stand, Some(SkillsStand::Older | SkillsStand::NotInstalled)));
+        if managed.is_none() {
+            let label = match self.pool_line().2 {
+                Some("Install") => "Install Token Pool",
+                Some("Update") => "Update Token Pool",
+                Some("Start") => "Start Token Pool",
+                _ => return menu,
+            };
+            menu = menu.item(label, "providers.pool_install").enabled(self.conn.is_some());
+        }
+        menu
+    }
+
+    pub(super) fn provider_command(&mut self, id: &str, cx: &mut Cx<Self>) -> bool {
+        if let Some(name) = id.strip_prefix("providers.program.") {
+            let Some(i) = PROGRAMS.iter().position(|c| c.as_str() == name) else { return false };
+            self.program_list.select_row(i);
+            self.providers_message(ProvidersMsg::SelectProgram, cx);
+            return true;
+        }
+        let selected = self.selected_program();
+        if id == "providers.pool_install" {
+            self.providers_message(ProvidersMsg::Install, cx);
+            return true;
+        }
+        let Some(cli) = selected else { return false };
+        match id {
+            "providers.install" => self.providers_message(ProvidersMsg::OpenProgram(cli), cx),
+            "providers.reinstall" => self.providers_message(ProvidersMsg::Program(cli, Some(Page::Reinstall)), cx),
+            "providers.stop" => self.providers_message(ProvidersMsg::Stop(cli), cx),
+            "providers.pool" | "providers.direct" => self.message(Msg::SetProviderPool(cli, id == "providers.pool"), cx),
+            "providers.login" => self.message(Msg::OpenProviderLoginDialog(cli), cx),
+            "providers.skills" => self.providers_message(ProvidersMsg::InstallSkills(cli), cx),
+            _ => return self.account_command(cli, id, cx),
+        }
+        true
+    }
+
+    pub(super) fn refresh_provider_list(&mut self, cx: &mut Cx<Self>) {
+        self.pool_pane.stands = None;
+        self.probe_pool(Asked::WithListing, cx);
+        self.refresh_live(cx);
     }
 
     fn selected_program(&self) -> Option<CliKind> {
@@ -1140,9 +1233,7 @@ impl ArmadaApp {
             footer = footer.child(StringView::new(checked).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW));
         }
         footer = footer.child(Button::new("Refresh").on_click(cx.listener(|this, _, cx| {
-            this.pool_pane.stands = None;
-            this.probe_pool(Asked::WithListing, cx);
-            this.refresh_live(cx);
+            this.refresh_provider_list(cx);
         })));
 
         if beside {
@@ -1180,6 +1271,7 @@ fn said_height(said: &str, width: f32) -> f32 {
 #[derive(Clone)]
 pub(crate) enum ProvidersMsg {
     OpenProgram(CliKind),
+    Stop(CliKind),
     Program(CliKind, Option<Page>),
     Context(usize, olo_kit::Point<olo_kit::Pixels>),
     Reviewed(std::sync::Weak<ArmadaConn>, Option<Page>, Result<Box<olo_armada_proto::programs::Editor>, String>),

@@ -170,6 +170,12 @@ fn ui_lint_each_table_sorts_by_the_title_clicked_and_is_kept_so() {
         assert_eq!(shown(&window, table), said(table.once, "ascending"), "{} clicked", table.title);
         click(&window, middle(&title));
         assert_eq!(shown(&window, table), said(table.twice, "descending"), "{} clicked twice", table.title);
+        // On a page with two tables the command belongs to the one we clicked.
+        ask(&window, |app, cx| app.command("page.sort", cx));
+        let (header, _) = self::rows(&nodes(&window), table);
+        assert!(header.focused, "Sort by Column missed {}", table.title);
+        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        assert_eq!(shown(&window, table), said(table.twice, "descending"), "{} after Escape", table.title);
     }
     let saved: SavedWindowState = serde_json::from_str(&ask(&window, |app, cx| app.save_state(cx)).unwrap()).unwrap();
     window.close();

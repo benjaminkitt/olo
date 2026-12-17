@@ -35802,3 +35802,174 @@ Some windows stayed on the agent screen.
 
 The windows couldn’t be moved.
 Не удалось переместить окна.
+
+Account Details
+Сведения об учётной записи
+
+Actions…
+Действия…
+
+Archive or Unarchive Activity
+Архивировать активность или вернуть из архива
+
+Archive or Unarchive Jobs
+Архивировать задания или вернуть из архива
+
+Choose Fleet Destination
+Выбрать цель во флоте
+
+Choose Fleet Destination…
+Выбрать цель во флоте…
+
+Collapse or Expand Pin
+Свернуть или развернуть закреп
+
+Copy Block
+Скопировать блок
+
+Focus Menu Bar
+Перейти к строке меню
+
+Focus Pin Controls
+Перейти к элементам управления закрепа
+
+Install Token Pool
+Установить Token Pool
+
+Install or Customize Program
+Установить или настроить программу
+
+Its Own Sign-In
+Свой вход
+
+Open Activity File
+Открыть файл из активности
+
+Open Picture
+Открыть изображение
+
+Open Pin File
+Открыть файл закрепа
+
+Open Selected Activity
+Открыть выбранное событие
+
+Program…
+Программа…
+
+Remove Files…
+Удалить файлы…
+
+Review Notice
+Просмотреть уведомление
+
+Review Notice…
+Просмотреть уведомление…
+
+Save Activity File
+Сохранить файл из активности
+
+Save All Activity Files
+Сохранить все файлы из активности
+
+Save All Pin Files
+Сохранить все файлы закрепа
+
+Save Log As
+Сохранить журнал как
+
+Save Pin File
+Сохранить файл закрепа
+
+Scope…
+Область…
+
+Share Until Tomorrow
+Поделиться до завтра
+
+Share Until…
+Поделиться до…
+
+Share for 1 Hour
+Поделиться на 1 час
+
+Share for 15 Minutes
+Поделиться на 15 минут
+
+Share for 4 Hours
+Поделиться на 4 часа
+
+Share…
+Поделиться…
+
+Show Activity File in Folder
+Показать файл из активности в папке
+
+Show Holder
+Показать владельца
+
+Show Output
+Показать вывод
+
+Show Pin File in Folder
+Показать файл закрепа в папке
+
+Show Selected Items
+Показать выбранные элементы
+
+Sign In to Program
+Войти в программу
+
+Sign-In Mode
+Режим входа
+
+Sign-In Mode…
+Режим входа…
+
+Sort by Column
+Сортировать по столбцу
+
+Sort by Column…
+Сортировать по столбцу…
+
+Start Token Pool
+Запустить Token Pool
+
+Stop Forwarding
+Остановить перенаправление
+
+Stop Installing
+Остановить установку
+
+Try Installing Again…
+Повторить установку…
+
+Retry Account Change
+Повторить смену аккаунта
+
+Collapse Pin
+Свернуть пин
+
+Expand Pin
+Развернуть пин
+
+Collapse Section
+Свернуть раздел
+
+Expand Section
+Развернуть раздел
+
+Save All Files
+Сохранить все файлы
+
+Open File
+Открыть файл
+
+Show File in Folder
+Показать файл в папке
+
+Account Details…
+Сведения об учётной записи…
+
+Stop Agents and Jobs…
+Остановить агентов и задания…

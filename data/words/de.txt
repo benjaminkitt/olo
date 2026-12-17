@@ -32118,7 +32118,7 @@ Retry
 Erneut versuchen
 
 Change Account…
-Konto wechseln…
+Konto wechseln …
 
 Rollout
 Rollout
@@ -35199,3 +35199,174 @@ Einige Fenster sind auf dem Agenten-Bildschirm geblieben.
 
 The windows couldn’t be moved.
 Die Fenster konnten nicht verschoben werden.
+
+Account Details
+Kontodetails
+
+Actions…
+Aktionen …
+
+Archive or Unarchive Activity
+Aktivität archivieren oder aus dem Archiv holen
+
+Archive or Unarchive Jobs
+Jobs archivieren oder aus dem Archiv holen
+
+Choose Fleet Destination
+Flottenziel wählen
+
+Choose Fleet Destination…
+Flottenziel wählen …
+
+Collapse or Expand Pin
+Pin ein- oder ausklappen
+
+Copy Block
+Block kopieren
+
+Focus Menu Bar
+Fokus auf die Menüleiste setzen
+
+Focus Pin Controls
+Fokus auf die Bedienelemente des Pins setzen
+
+Install Token Pool
+Token Pool installieren
+
+Install or Customize Program
+Programm installieren oder anpassen
+
+Its Own Sign-In
+Eigene Anmeldung
+
+Open Activity File
+Aktivitätsdatei öffnen
+
+Open Picture
+Bild öffnen
+
+Open Pin File
+Datei des Pins öffnen
+
+Open Selected Activity
+Ausgewählte Aktivität öffnen
+
+Program…
+Programm …
+
+Remove Files…
+Dateien entfernen …
+
+Review Notice
+Hinweis prüfen
+
+Review Notice…
+Hinweis prüfen …
+
+Save Activity File
+Aktivitätsdatei sichern
+
+Save All Activity Files
+Alle Aktivitätsdateien sichern
+
+Save All Pin Files
+Alle Dateien des Pins sichern
+
+Save Log As
+Protokoll sichern unter
+
+Save Pin File
+Datei des Pins sichern
+
+Scope…
+Umfang …
+
+Share Until Tomorrow
+Bis morgen teilen
+
+Share Until…
+Teilen bis …
+
+Share for 1 Hour
+Für 1 Stunde teilen
+
+Share for 15 Minutes
+Für 15 Minuten teilen
+
+Share for 4 Hours
+Für 4 Stunden teilen
+
+Share…
+Teilen …
+
+Show Activity File in Folder
+Aktivitätsdatei im Ordner zeigen
+
+Show Holder
+Inhaber zeigen
+
+Show Output
+Ausgabe zeigen
+
+Show Pin File in Folder
+Datei des Pins im Ordner zeigen
+
+Show Selected Items
+Ausgewählte Einträge zeigen
+
+Sign In to Program
+Beim Programm anmelden
+
+Sign-In Mode
+Anmeldemodus
+
+Sign-In Mode…
+Anmeldemodus …
+
+Sort by Column
+Nach Spalte sortieren
+
+Sort by Column…
+Nach Spalte sortieren …
+
+Start Token Pool
+Token Pool starten
+
+Stop Forwarding
+Weiterleitung stoppen
+
+Stop Installing
+Installation stoppen
+
+Try Installing Again…
+Installation erneut versuchen …
+
+Retry Account Change
+Kontowechsel erneut versuchen
+
+Collapse Pin
+Pin einklappen
+
+Expand Pin
+Pin ausklappen
+
+Collapse Section
+Bereich einklappen
+
+Expand Section
+Bereich ausklappen
+
+Save All Files
+Alle Dateien sichern
+
+Open File
+Datei öffnen
+
+Show File in Folder
+Datei im Ordner zeigen
+
+Account Details…
+Kontodetails …
+
+Stop Agents and Jobs…
+Agenten und Jobs stoppen …

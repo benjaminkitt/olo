@@ -53,7 +53,7 @@ impl ArmadaApp {
                 .item("Focus Agent Tree", "focus.tree")
                 .enabled(self.conn.is_some())
         };
-        menu.item("Focus Main View", "focus.main")
+        menu.item("Focus Main View", "focus.main").item("Focus Menu Bar", "focus.menu")
     }
 
     fn filter_target(&self, cx: &Cx<Self>) -> Filter {
@@ -159,7 +159,7 @@ impl ArmadaApp {
             "host.choose" => return olo_kit::menu::open_submenu(cx, command),
             "host.all" if self.helm.active => self.helm_message(helm::Message::Host(None), cx),
             _ => {
-                let Some(id) = command.strip_prefix("host.choose:") else { return false };
+                let Some(id) = command.strip_prefix("host.choose:") else { return self.page_command(command, cx) };
                 let Some(i) = self.config.hosts.iter().position(|host| host.id == id) else { return false };
                 if self.helm.active {
                     self.helm_message(helm::Message::Host(Some(id.to_owned())), cx);
@@ -197,7 +197,7 @@ impl ArmadaApp {
         MenuField::new(id, names, SECTIONS.iter().position(|&t| t == self.tab).unwrap()).name(name).on_change(cx.msg_with(|i: &usize| Msg::SelectTab(SECTIONS[*i].index())))
     }
 
-    pub(super) fn sections(&self, mut menu: Menu) -> Menu {
+    pub(super) fn sections(&self, mut menu: Menu, cx: &Cx<Self>) -> Menu {
         for (i, tab) in SECTIONS.into_iter().enumerate() {
             menu = menu.item(LONG_TABS[tab.index()], tab.command()).checked(self.tab == tab);
             menu = numbered(menu, i);
@@ -206,7 +206,7 @@ impl ArmadaApp {
         for (i, command) in STATUS.into_iter().enumerate() {
             views = views.item(board::VIEWS[i], command).checked(self.tab == Board && self.board_pane.view.index() == i);
         }
-        menu.separator().submenu(views)
+        self.page_actions(menu, cx).separator().submenu(views)
     }
 
     pub(super) fn find_agents(&mut self, cx: &mut Cx<Self>) {

@@ -34899,3 +34899,174 @@ Some windows stayed on the agent screen.
 
 The windows couldn’t be moved.
 ウィンドウを移動できませんでした。
+
+Account Details
+アカウントの詳細
+
+Actions…
+操作…
+
+Archive or Unarchive Activity
+アクティビティをアーカイブまたは解除
+
+Archive or Unarchive Jobs
+ジョブをアーカイブまたは解除
+
+Choose Fleet Destination
+フリートの移動先を選択
+
+Choose Fleet Destination…
+フリートの移動先を選択…
+
+Collapse or Expand Pin
+ピンを折りたたむまたは展開
+
+Copy Block
+ブロックをコピー
+
+Focus Menu Bar
+メニューバーにフォーカス
+
+Focus Pin Controls
+ピンのコントロールにフォーカス
+
+Install Token Pool
+Token Pool をインストール
+
+Install or Customize Program
+プログラムをインストールまたはカスタマイズ
+
+Its Own Sign-In
+独自のサインイン
+
+Open Activity File
+アクティビティのファイルを開く
+
+Open Picture
+画像を開く
+
+Open Pin File
+ピンのファイルを開く
+
+Open Selected Activity
+選択したアクティビティを開く
+
+Program…
+プログラム…
+
+Remove Files…
+ファイルを削除…
+
+Review Notice
+通知を確認
+
+Review Notice…
+通知を確認…
+
+Save Activity File
+アクティビティのファイルを保存
+
+Save All Activity Files
+アクティビティの全ファイルを保存
+
+Save All Pin Files
+ピンの全ファイルを保存
+
+Save Log As
+ログを別名で保存
+
+Save Pin File
+ピンのファイルを保存
+
+Scope…
+範囲…
+
+Share Until Tomorrow
+明日まで共有
+
+Share Until…
+期限を指定して共有…
+
+Share for 1 Hour
+1時間共有
+
+Share for 15 Minutes
+15分間共有
+
+Share for 4 Hours
+4時間共有
+
+Share…
+共有…
+
+Show Activity File in Folder
+アクティビティのファイルをフォルダーで表示
+
+Show Holder
+保持者を表示
+
+Show Output
+出力を表示
+
+Show Pin File in Folder
+ピンのファイルをフォルダーで表示
+
+Show Selected Items
+選択した項目を表示
+
+Sign In to Program
+プログラムにサインイン
+
+Sign-In Mode
+サインインモード
+
+Sign-In Mode…
+サインインモード…
+
+Sort by Column
+列で並べ替え
+
+Sort by Column…
+列で並べ替え…
+
+Start Token Pool
+Token Pool を起動
+
+Stop Forwarding
+転送を停止
+
+Stop Installing
+インストールを停止
+
+Try Installing Again…
+インストールをやり直す…
+
+Retry Account Change
+アカウントの切り替えを再試行
+
+Collapse Pin
+ピンを折りたたむ
+
+Expand Pin
+ピンを展開
+
+Collapse Section
+セクションを折りたたむ
+
+Expand Section
+セクションを展開
+
+Save All Files
+すべてのファイルを保存
+
+Open File
+ファイルを開く
+
+Show File in Folder
+ファイルをフォルダーで表示
+
+Account Details…
+アカウントの詳細…
+
+Stop Agents and Jobs…
+エージェントとジョブを停止…
