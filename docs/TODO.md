@@ -115,6 +115,12 @@ something nobody here has is in "Blocked", with what it waits for.
   viewer's two alerts with a bold first line. A Rex test that took
   PID 1 for another account's (it is the test's own under stay-home)
   lands with it.
+- **Three Olo Doctor faults, one bundle (P2, P3, P3).** Handed to the
+  bugs lane at 17:34 UTC on 2026-12-17, plan first: a driver said to
+  be both missing and installed, firmware promised when only the
+  kernel can change, and two filter labels that read alike in
+  Chinese. Their entries are under "Not started" until the plan is
+  agreed; the sentences are the lead's to write.
 - **Clear Site Data misses a cache that was locked at launch (P2).**
   Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
   sends the validator. A site's RequestServer that is still closing
