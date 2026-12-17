@@ -38,6 +38,20 @@ something nobody here has is in "Blocked", with what it waits for.
 - **PR #113 (Hot Corners, issue #103).** Integrating with preserved
   screen saver corner behavior across multi-display joins, tighter
   input/grab/latch checks, Revert preservation, and refined copy.
+- **Armada keyboard shortcuts (request 124 and Ben's map).** Build the
+  map Ben approved on 2026-12-17: one key to switch Helm and Project,
+  number keys that follow the sidebar from one ordered table, keys for
+  the Status views, a lock key that asks before unlocking, and two-step
+  keys for less common commands, in all three keyboard profiles.
+- **Armada sidebar and look.** Ben set two redesigns aside on
+  2026-12-17. A third rethinks the sidebar so one row is selected at a
+  time and New Terminal and New File Manager live only in the New menu.
+  Mocks go on a pin first. The build uses kit controls throughout.
+- **Browser page memory (Ben's report).** AP News ended in "This page
+  ran out of memory." One page was held to 768 MiB and all of Browser
+  to 2,048 MiB on any machine. Scale both limits with the machine, add
+  Page memory limit to Preferences, and measure reloads, closed tabs
+  and the compositor for leaks.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19585,6 +19599,31 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **Browser automatic dark mode (critical, Ben's request).** Follow the
+  system setting by default. Use a page's own dark styles when it has
+  them and darken it otherwise, starting from what Ladybird already
+  does. Add a preference to turn it off.
+- **Browser profiles (Ben's request).** Separate sets of history,
+  cookies, sign-ins and settings that a person can switch between.
+- **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
+  the toolbar that can be shown or hidden.
+- **Keep a reconnecting monitor asleep (issue #122, normal priority).**
+  If a monitor reconnects while the displays are asleep, defer its
+  first frame until wake. Count frame submissions across repeated
+  reconnects and bandwidth retries on the same GPU. Neither display
+  should receive a frame during sleep. Check that both draw on wake and
+  that a monitor connected while awake gets its first frame
+  immediately.
+- **Disk Usage Modified column (DU1).** Add a sortable Modified column.
+  Ben chose A: a folder shows the newest date of anything inside it,
+  and the column header's tip says so.
+- **Show the group when dragging icons (issue #121, normal priority).**
+  On the desktop and in folder icon views, keep the grabbed icon under
+  the pointer and draw the others at their original offsets. Show up to
+  32 nearby icons, including the one grabbed, and show the total count
+  if any are left out. Keep one icon and the count in lists and columns.
+  Check a scrolled folder and a large, scattered selection. Drop and
+  Undo must still move the whole selection.
 - **Armada one-click harness install and Customize settings (requests 272, 273).**
   Single `Install…` button on the Providers tab that installs the harness
   and Olo's skills together, changes to `Customize…` once installed, lets
@@ -19600,10 +19639,6 @@ spaces when another filter changes. Four tests, each failing on main
   built-in component at the very top of the Agent Pins tab across all
   projects showing which pins are currently updating with a progress
   meter (or All up to date when settled).
-- **Signing in Vault (request 168).** Ben chose Choose per Key. Separate
-  SSH and signing in Key Use, find keys by their ordinary tags and
-  migrate existing keys in place. Enable Ask Before Signing by default
-  for continuing shares. Leave it off for the one-hour preset.
 - **Armada and the kit (requests 230, 232 to 234).** Show progress in
   the same dialog while changing a lead or saving settings. Show elapsed
   time after ten seconds. Add New Folder to local and remote folder
@@ -19994,8 +20029,6 @@ spaces when another filter changes. Four tests, each failing on main
   Ben wants to scroll and expand or collapse items in the program.
   Check what each gesture sends and keep typing locked. The
   padlock beside Actions did not change mouse handling.
-- **A shortcut for the terminal lock (request 124).** Give the
-  keyboard the same action and warning as the padlock and menu.
 - **Remember the unlock choice (request 125).** Add a choice to
   the unlock warning to skip it for every agent on this computer.
   This preference is independent of each terminal’s lock state.
@@ -36173,6 +36206,20 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Armada reopens the selected agent from any page (P1, Ben's
+  report).**~~ With Status or another page open, pressing the agent
+  already selected did nothing, because the list reported only changes
+  of selection. A click, Return or Space on the selected row now opens
+  it, for agents, file managers and screens (`64ae56a6a`).
+- ~~**Browser removes unused engines after an upgrade (issue #56).**~~
+  Keeps the installed version, the previous one and any engine an open
+  window still uses, finishes an interrupted removal at the next
+  install, and has Setup say to wait when another installation is
+  running (`bebcecf66`).
+- ~~**Signing in Vault (request 168).**~~ Key Use says for each key
+  whether it signs releases without asking, asks each time or does not
+  sign (`0eef44916`). A request to sign opens a review sheet in Armada
+  with the key's fingerprint, the digest and a countdown (`3df037d95`).
 - ~~**Armada login-shell PATH discovery for Pi and Node harnesses.**~~
   Probe the account's login shell (including Olo's default `brush` shell)
   with a bounded deadline, resolve `mise` shims and direct npm symlinks,
