@@ -41,5 +41,6 @@ finding (its file), the `docs/TODO.md` entry, the HACKING.md section.>
   touches what they guard.>
 - <What is true at the end, seen from outside.>
 
-The lead reads every line and every picture, and is the only reviewer.
+The lead reads every line and every picture. On the Armada host
+`olo/code-review` and `olo/copy` read the same package.
 Answer with `PLAN <CODE>`.

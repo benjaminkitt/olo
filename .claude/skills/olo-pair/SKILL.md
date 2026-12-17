@@ -1,6 +1,6 @@
 ---
 name: olo-pair
-description: How the lead runs Olo's pair flow (Ben, 2026-11-30) - starting, resuming and stopping the builder (the pi harness on this host's endpoint at max thinking with a 524k context and 256k out, in /home/ben/src/olo on main, no sandbox) and the QA agent (Claude Opus 5.5 at xhigh, standing by to test each landing in main on a build of it, in a headless test desktop of its own) with tools/dev/pair, keeping tools/dev/follow armed, the item loop (ITEM, PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting and reading every line and every picture itself (the lead is the only reviewer of its subagents' work), landing (push, the QA tree moved to the commit and built for QA, releases) and triaging QA's findings within the hour. Use at the start of every lead session and whenever the builder or the QA agent needs anything.
+description: How the lead runs Olo's pair flow (Ben, 2026-11-30) - starting, resuming and stopping the builder (the pi harness on this host's endpoint at max thinking with a 524k context and 256k out, in /home/ben/src/olo on main, no sandbox) and the QA agent (Claude Opus 5.5 at xhigh, standing by to test each landing in main on a build of it, in a headless test desktop of its own) with tools/dev/pair, keeping tools/dev/follow armed, the item loop (ITEM, PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting and reading every line and every picture itself (on the Armada host a code reviewer and a copy agent read beside the lead since 2026-12-17), landing (push, the QA tree moved to the commit and built for QA, releases) and triaging QA's findings within the hour. Use at the start of every lead session and whenever the builder or the QA agent needs anything.
 ---
 
 # The pair flow: the lead's playbook
@@ -91,8 +91,9 @@ other work (`MAIL-M2`).
    git diff HEAD "$SNAP"                    # every line
    ```
    Look at every picture it lists, zoomed in, as a designer would (the
-   CLAUDE.md rules on pixels, scales, windows that fit, tiling). You
-   are the only reviewer (§ 3): start no other. Put every finding,
+   CLAUDE.md rules on pixels, scales, windows that fit, tiling). You read
+   everything; the code reviewer and the copy agent read beside you
+   (§ 3), and you start no other. Put every finding,
    checked against the code, in `CODE-fix.md` and send `FIX CODE`; read
    the fix's snapshot the same way. Twice back with findings: stop and
    agree the design again before a third pass. When it is right,
@@ -102,26 +103,32 @@ other work (`MAIL-M2`).
    lead's own `docs/TODO.md` commits between don't count). Then land it
    (§ 4) and hand over the next item at once.
 
-## 3. The review is yours alone
+## 3. The review: you, the code reviewer and the copy agent
 
-One exception, for design alone (Ben, 2026-12-17: "only fable 5.2 xhigh
-is allowed to do ux design changes and if any other agent model builds
-something that changes the ux then fable 5.2 xhigh must do a design
-review"). UX design is done by an agent on Claude Fable 5.2 at `xhigh`.
-When a builder on another model changes the UX, a Fable 5.2 `xhigh`
-agent reviews the design before you approve the commit: give it the
-patch, the new words and the before and after pictures, and take
-`DESIGN OK` or its findings back to the builder. Your own look counts
-while you run that model at that effort. The rule is in `CLAUDE.md`
-("UX design is Fable's").
+Ben, 2026-12-17: "the lead, as fable 5.2 xhigh should review all work,
+and a seperate astra 6.3 xhigh agent should do code review. and an agy
+neon 4 xhigh should be in charge of writing copy/prose/prompts and also
+reviewing that stuff". You (`olo/olo-lead`) read every line and look at
+every picture. The builder sends its review package (the patch or commit
+ids with a SHA-256, the base commit, what it is for, the tests run, and
+pictures where the UX or the words changed) to `olo/olo-lead`,
+`olo/code-review` and, where words changed, `olo/copy`, all at once.
+`olo/code-review` answers `CODE OK` or findings, and `olo/copy` answers
+`COPY OK` or the text as it should read, each to the sender and to
+`olo/olo-lead`. The lead decides which findings go back as `FIX`.
+Nothing is committed until `olo/olo-lead` has given the lead's approval,
+and the lead gives it only with `CODE OK` and, where words changed,
+`COPY OK` in hand. The builder then commits, and its `READY` gives the
+commit id and names the lead's approval, `CODE OK` and `COPY OK` (or
+says that no words changed). UX design and UX code are done only by an
+agent on Claude Fable 5.2 at `xhigh`, and a builder on another model
+does the technical implementation under it. The rules are in `CLAUDE.md`
+("Reviews", and "UX design and UX code are Fable's").
 
-Ben, 2026-12-07: "don't worry about any codex reviews -- actually
-remove that from the olo workflow/rules and instead just make the rule
-that the lead agent reviews the work of subagents". So no reviewing
-agent is started for an item: not Codex (`tools/dev/pair review` and
-`tools/dev/astra-review` are retired), not a second Claude agent for
-the code or for the pictures. What the review is worth is what you put
-into it:
+From 2026-12-07 to 2026-12-17 no reviewing agent was started for an item
+(`tools/dev/pair review` and `tools/dev/astra-review` are retired and
+stay so; the code reviewer is an Armada agent). What your own review is
+worth is what you put into it:
 
 - Read every line of the snapshot's diff, and the code around it where
   a line's meaning depends on it. A report's claim is a claim until you
