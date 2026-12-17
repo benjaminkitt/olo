@@ -66,6 +66,18 @@ something nobody here has is in "Blocked", with what it waits for.
   Armada's own commits follow, the first being built. It also gives
   the keyboard to the agent's row before the Files selection is
   cleared (the second cause of the keys that died after a click).
+  A1, the Project sidebar under one location field, was approved by
+  the lead at 19:58 UTC on thirty sheets. The number keys change with
+  it: 1 Status, 2 Agent Pins, 3 Activity, 4 Vault, 5 MCPs & Skills, 6
+  Providers, 7 Agent Screens and 8 Agent, which was 4. Three things go
+  to A2: in a short window the Project views pop-up rises over the
+  menu bar and the window's tab now that Agent is last, so it must
+  hang under its field; the pop-up carries the amber count of the
+  pages it folds; and the eleven findings A1's notes mark to look at
+  are closed.
+  Its commit was verified at 20:22 UTC and is in the pre-push run that
+  started then, with browser-1's two commits, the page size fix and
+  pull request #124.
 - **Armada: a switch waits 1 to 3 seconds on a remote host (P1, Ben's
   request).** Ben, 2026-12-17 at 17:49 UTC: "in armada, there's a 1-3s
   delay when navigating back and forth between screens or clicking on
@@ -142,6 +154,23 @@ something nobody here has is in "Blocked", with what it waits for.
   another, which took Helm's first rows from 3.3 s to 5.2 s on QUIC
   at 100 ms each way (the reads are batched). The held picture and
   its hollow cursor passed the design review.
+  The revision came for an early read at 19:55 UTC and the lead read
+  its 935 changed lines by 20:09 UTC. Navigation has two ordered
+  lines, one for terminal requests and the liveness probe and one for
+  lists. A caller that times out leaves its place, so its late reply
+  is discarded and the line lives. Held keys go out as ordinary
+  numbered input once the live terminal is in; `PtyHeldInput` and the
+  three colour fields are gone from the wire, which no release ever
+  carried. Measured over a relay at 20:13 UTC: 12 of 12 held lines
+  arrive on a terminal that writes every 80 ms, none is sent after the
+  two seconds, and Helm's first rows at 100 ms each way take 3.31 s on
+  QUIC and 7.72 s on SSH (main: 3.31 and 8.18). On a 1 Mbit/s link the
+  live terminal still followed the picture by 1.2 to 1.7 s, behind a
+  refresh of 62 to 174 KB of lists that are already drawn. So a
+  visit's refresh starts when its attach has answered, failure
+  included, 400 ms after a click that asks no attach, and two seconds
+  at the latest. A batch waits the connect's remaining time, where it
+  had one answer's 30 s for all of its answers.
 - **Armada: Helm tiles become small agent views (Ben's request).**
   Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
   "when in helm view and we show the tiled lead terminals, for each
@@ -161,6 +190,14 @@ something nobody here has is in "Blocked", with what it waits for.
   pictures before it builds. The release doesn't wait for it. Its
   plan and the plan for instant switching must agree on what a
   client keeps subscribed.
+  design-fable's plan (2026-12-17): after the release, in two commits.
+  T1 makes the agent view a part a tile can reuse, and T2 builds the
+  tiles, each with a Terminal and Pins switch in its head, a lock and
+  a message bar. A tile never resizes the agent's terminal, and one
+  tile is unlocked at a time. The lead asked for two tiles unlocked at
+  once drawn as an alternative for Ben, with what several live
+  attaches cost, and settles with the Bugs lane how many tiles a host
+  watches.
 - **Browser: an error page starts blank in a short tile (P2, found
   by browser-1 at 18:44 UTC on 2026-12-17).** On a 1280×800 desktop,
   a window showing “Can’t reach …” tiled into a horizontal third has
@@ -194,6 +231,20 @@ something nobody here has is in "Blocked", with what it waits for.
   the restart, and the page's other two stores survived. browser-1
   isolates which step of exit drops it, right after 0016 lands and
   ahead of the profiles controls.
+  Reproduced on the sixteen-patch set with an ordinary cookie
+  (Max-Age=86400), two ordinary visits and no private window: the row
+  is in neither the database nor the write-ahead log once the last
+  helper has exited. browser-1 was tracing the order the Hub shuts its
+  services down in, with temporary counters in a private set, and a
+  candidate had passed 20 of 20 trials when OpenAI withheld its reply
+  at 20:10 UTC, the second time that day (the first at 10:44 UTC).
+  Armada gives an agent one fresh session by itself and then holds it
+  for a person, so no agent's message reached it. Ben, asked on the
+  decisions pin (BR1), at 20:19 UTC: "move BR1 to fable 5.2 xhigh".
+  browser-1 runs on Claude Fable 5.2 at `xhigh` since then, the same
+  agent with its folder, commits and transcript, and sends its
+  findings on the fault before any production change. On that model it
+  designs the profiles controls and the bookmarks bar itself.
 - **Every app: Save All when quitting with unsaved documents (Ben's
   request).** Ben, 2026-12-17 at 19:03 UTC: "feat request: i just
   quit StyledEdit and had a bunch of unsaved tabs/windows open. i
@@ -225,6 +276,14 @@ something nobody here has is in "Blocked", with what it waits for.
   in:" in Preferences, one notification says where the new files
   went, a failed save closes nothing, and Log Out, Restart and Shut
   Down ask each app before the session ends.
+  Ben chose asking once at 20:03 UTC (SAVEALL1). design-saveall's
+  hand-off (`save-all-build.md`, twelve sections, on the pin) went to
+  builder-23 at 20:21 UTC, read whole by the lead: three stages, the
+  kit piece with StyledEdit and its preference first, then Viewer and
+  Mail, then Log Out, Restart and Shut Down asking each app. Stage 1
+  has its facts and plan first; the lead reads twice the option that
+  lets the notifications centre start StyledEdit for Show in Tracker.
+  design-saveall reviews each package's design.
 - **Log Out, Restart and Shut Down end every app without asking
   (P1 once confirmed; found by design-saveall on 2026-12-17).**
   Deskbar's Log Out sends the session `Request::Quit`
@@ -246,6 +305,23 @@ something nobody here has is in "Blocked", with what it waits for.
   still shown after its program ended. Whatever posts one must
   withdraw it, and the notification service should drop the notes
   of a program that has gone.
+- **A sidebar without icons keeps an empty icon place (P3, Ben's
+  report, in the next release).** Ben, 2026-12-17 at 20:18 UTC, with a
+  picture of an agent's Advanced window: "just saw this bug in armada
+  where the advanced settings sidebar items are missing their icons.
+  it may already be fixed or be being fixed or made irrelevant by the
+  in flight armada work but pls check and make sure it gets fixed if
+  needed". Nothing was lost: the window builds its five sections with
+  no icon (`apps/armada/src/advanced.rs:57`) and has since it was
+  made, but the kit's `Sidebar` keeps a 16 point icon place before
+  every row whether or not any row has an icon, a dot or a check
+  (`crates/kit/src/widgets/sidebar.rs`), so the names start 22 points
+  in and the gap reads as icons that failed to load. Preferences' Rex
+  sections do the same. Passed to design-fable at 20:19 UTC with K5,
+  which is in the same file: a sidebar in which no row has an icon has
+  no icon place (the lead's lean), or the sections get icons, its
+  choice, with a test and pictures of Advanced, Preferences and a
+  mixed sidebar.
 - **Armada: an accent colour for each project (Ben's request, in the
   next release).** Ben, 2026-12-17 at 19:06 UTC: "it can be hard
   sometimes to remember what project i'm in when working in armada
@@ -262,6 +338,20 @@ something nobody here has is in "Blocked", with what it waits for.
   the kit's selection and warning colours, where it is stored and
   what older apps and daemons do with it, and what agents read. The
   release waits for it.
+  The plan came at 19:55 UTC and had its go at 19:58 UTC. A project's
+  colour is a small square before the project's name (the location
+  field, its menu rows, Helm's rows and tiles) and a 3 point strip
+  along the top of the project's window and of each Helm tile. Five
+  colours from the kit's person hues: Teal, Blue, Purple, Pink and
+  Brown. The host keeps it in the project's manifest (`accent`), `oa
+  project accent TREE NAME|none` sets it and `oa project list` shows
+  it. The lead's changes: a manifest applied without `accent` leaves
+  the colour and `none` clears it, tested with an older `oa`'s export
+  and an old saved file; the five are measured against the selection's
+  colours too; the host's side is its own commit, first, read twice;
+  `oa project list --json` carries it; and the pictures go on a pin
+  for Ben, saying which colours were left out and why. Order: A1, K5,
+  the colour, A2.
 - **A Vault signing test fails when its sheet closes (P3, the Bugs
   lane).** `vault_signing::a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one`
   sends Escape through the test helper `ask`
@@ -313,6 +403,11 @@ something nobody here has is in "Blocked", with what it waits for.
     inhibitor", so the alert names the program and its reason from
     the login service's list of locks; a plain denial reads "you
     don't have permission" in the person's language.
+    The lead's design review passed it at 19:59 UTC with two edits,
+    both made by 20:16 UTC: a refusal with no lock that can be named
+    reads "another program is preventing it" in all thirteen catalogs,
+    and the HACKING paragraph is rewrapped. It lands as a merge after
+    A1.
   - **#125, Deskbar on the main display only.** A Displays choice in
     Preferences ▸ Deskbar ▸ Layout, Every display by default. With
     Main display only, a bar along the top or bottom lists the apps
@@ -359,6 +454,46 @@ something nobody here has is in "Blocked", with what it waits for.
   TPA2 (a request for a model with no price is refused while a
   budget is set) and TPA3 (the ten providers in the menu). For the
   build: prices and budgets go through the kit's number formatting.
+  Ben answered all four between 20:00 and 20:02 UTC: build it as drawn
+  (TPD), only a program pointed at an API account uses it (TPA1), "Use
+  the provider's cost where it sends one" for a model with no price
+  (TPA2), and the ten providers as listed (TPA3). The lead's reading
+  of TPA2, told to Ben at 20:02 UTC: with a budget set and no price, a
+  request is sent only to a provider known to report cost (today
+  OpenRouter, by the account's address, whose two APIs both include
+  usage unasked) and the figure is taken from the reply; a reply that
+  ends without one leaves the cost unknown, the account says so, and
+  that model is refused until it has a price; any other provider is
+  refused before anything is sent, naming the model; with no budget
+  the request goes through. pr-agent-3 builds it from pull request
+  #107 (58 files, head `d0f3adb2b477`), facts and plan first;
+  design-tp2 writes the hand-off and reviews the design. Nothing is
+  posted on the pull request until Ben has chosen the words.
+- **Token Pool becomes Token Manager (Ben's request).** Ben,
+  2026-12-17 at 20:04 UTC: "also, another request: please have the
+  agent making the token pool changes also rename the token pool app
+  to be "Token Manager". make sure all user-facing copy/labels and
+  website, docs etc. get changed too. "Token Manager" is more suitable
+  since not everything it does is about pooling it's also just about
+  managing provider accounts/tokens". It is pr-agent-3's first commit,
+  ahead of the API accounts, so every new word is written with the new
+  name. The lead's rule: what a person reads changes (117 strings that
+  carry the name in the English words and their twelve translations,
+  eight website text files, the docs and ten skill files), and what a
+  program reads stays, so an upgrade from any release keeps its
+  accounts, settings, pins and sessions. Found so far that must stay
+  as it is: the crate, binary and settings names; Backup's part name,
+  attributes, stored label and selector (the row and summary get a
+  display name, both selections are accepted); the certificate
+  authority's name and bundle marker; `HostPieceInfo.name` on the
+  wire, translated where it is read; the notification sender Deskbar
+  posts under, since a person's mute rules are stored by it; the
+  managed tag in clients' settings; and the gateway's 503 text that
+  Rex reads. Deskbar's two pane names change together or the pane
+  disappears. `oa` keeps `--token-pool` and the manifest key and gains
+  the new spelling. A sentence that uses pool as a common noun is
+  decided one by one, and the catalogs and every changed screen get
+  design-tp2's review.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
@@ -20125,6 +20260,43 @@ spaces when another filter changes. Four tests, each failing on main
   engine and its signature per processor, the 16 KiB pages of Fedora
   Asahi, how the release checks run in an emulated guest and what
   they cost, and what can't be proven without hardware.
+  Facts and a plan came from builder-23 and had their go at 20:11 UTC
+  and, cut into seven commits, at 20:16 UTC. The desktop is
+  cross-built on x86_64 against a Fedora 44 aarch64 sysroot made from
+  signed packages in scratch, to ARMv8.0-A with NEON, and every target
+  check runs in an emulated guest (it reaches multi-user in 347 s
+  here), so nothing is installed on the host. The commits: the page
+  size fix below; the updater's and the screen install's lookup of the
+  newest release with a whole ARM pair; the sysroot, GNU ARM Ghostty
+  and `tools/dev/aarch64-check` (in the pre-push if a warm pass is
+  under three minutes); Browser's engine with its own manifest and
+  signature, browser-1 reading the `tools/browser` hunks;
+  `publish-release.sh` for two processors; the guest checks as jobs
+  that fail on a missing marker; and a 16 KiB guest on Asahi's own
+  signed `kernel-16k` package, which never reaches a shipping input.
+  The x86 release never waits: with no verified ARM files when its
+  draft is ready it goes out, the notes say ARM was left out, the
+  script exits 4 and the gap is a P1 before the next release. First
+  commit approved at 20:14 UTC: `kernel_tuning.rs` multiplied the
+  kernel's dirty and writeback pages by 4096, so on a 16 KiB kernel
+  Preferences showed a quarter of the waiting bytes and of both
+  thresholds; it now reads the page size. The Apple GPU, panel, input
+  and sleep can only be tried by the reporter, asked after the first
+  ARM release.
+- **Other Releases lists a release that has no checksum (P3, found by
+  builder-23).** `crates/release/src/lib.rs:523` lets a release
+  without its checksum file into the list, so Preferences ▸ About
+  shows it in Other Releases and its Install… opens a review whose
+  final Install then refuses. Nothing unchecked can be installed: the
+  automatic offer, the install and a local bundle all require the
+  checksum. Leave such a release out of the list and the source probe,
+  with a test on a list that holds a whole release and one without its
+  checksum. builder-23 does it ahead of ARM64's lookup commit.
+- **Five strings spell “Color” among eighteen “Colour” (P3).**
+  `data/words/en.txt` has “Color”, “Colors”, “Colors in:”, “Fade
+  Colors” and “Colors…” beside eighteen strings with “Colour”. New
+  words use “Colour”. Choose one spelling for English with Ben, then
+  change the keys and every catalog together.
 - **Show the drag guide from the keyboard (issue #127, feature).**
   One shortcut, Ctrl+Alt+Cmd+G in every key profile, shows the
   placement guide for the focused window on its display, in the
