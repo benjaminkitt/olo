@@ -49,6 +49,11 @@ What Olo changed, so far (see "Every frame on time" in
   all when the pointer is wholly off the display. apple-drm's overlay
   plane standing in for a cursor plane refused one hanging off the
   display with EINVAL.
+- Every commit of a cursor plane puts it at the top of its `zpos`, where
+  the driver lets that be set. Planes keep the order the last DRM master
+  gave them, and upstream only reads it. On an AYN Thor (msm) an earlier
+  session had left the primary planes at 255 and the cursor planes at 0,
+  so the pointer was under the desktop.
 - `DrmCompositor::cursor_plane`: the cursor plane and where it is in
   the newest frame (rendered, queued, flipping or shown), so
   app_server's input thread can move it while the loop is held.

@@ -7,13 +7,16 @@ use std::sync::{
 
 use drm::control::atomic::AtomicModeReq;
 use drm::control::{
-    AtomicCommitFlags, Device as ControlDevice, PropertyValueSet, ResourceHandle, connector, crtc,
+    AtomicCommitFlags, Device as ControlDevice, PlaneType, PropertyValueSet, ResourceHandle, connector, crtc,
     framebuffer, plane, property,
 };
 
 use super::DrmDeviceFd;
 use crate::backend::drm::error::AccessError;
-use crate::{backend::drm::error::Error, utils::DevPath};
+use crate::{
+    backend::drm::{cursor_top_zpos, error::Error, plane_type},
+    utils::DevPath,
+};
 
 use tracing::{debug, error, info_span, trace, warn};
 
@@ -29,6 +32,9 @@ pub struct PropMapping {
     pub connectors: HashMap<connector::Handle, HashMap<String, property::Handle>>,
     pub crtcs: HashMap<crtc::Handle, HashMap<String, property::Handle>>,
     pub planes: HashMap<plane::Handle, HashMap<String, property::Handle>>,
+    /// Olo: the cursor planes whose place in the stack can be set, and
+    /// the top of it (`cursor_top_zpos`), set with every commit of one.
+    pub cursor_zpos: HashMap<plane::Handle, u64>,
 }
 
 impl PropMapping {
@@ -135,6 +141,13 @@ impl AtomicDrmDevice {
         map_props(&dev.fd, res_handles.connectors(), &mut mapping.connectors)?;
         map_props(&dev.fd, res_handles.crtcs(), &mut mapping.crtcs)?;
         map_props(&dev.fd, &planes, &mut mapping.planes)?;
+        for &plane in &planes {
+            if plane_type(&dev.fd, plane)? == PlaneType::Cursor
+                && let Some(top) = cursor_top_zpos(&dev.fd, plane)?
+            {
+                mapping.cursor_zpos.insert(plane, top);
+            }
+        }
 
         dev.old_state = old_state;
         trace!("Mapping: {:#?}", mapping);

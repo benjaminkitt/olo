@@ -1262,6 +1262,9 @@ impl<'a> AtomicRequest<'a> {
             plane_props.insert("CRTC_Y", property::Value::SignedRange(config.dst.loc.y as i64));
             plane_props.insert("CRTC_W", property::Value::UnsignedRange(config.dst.size.w as u64));
             plane_props.insert("CRTC_H", property::Value::UnsignedRange(config.dst.size.h as u64));
+            if let Some(&top) = self.mapping.cursor_zpos.get(&handle) {
+                plane_props.insert("zpos", property::Value::UnsignedRange(top));
+            }
 
             if self.mapping.plane_prop_handle(handle, "rotation").is_ok() {
                 plane_props.insert(
@@ -1510,6 +1513,13 @@ impl<'a> AtomicRequest<'a> {
                 self.mapping.plane_prop_handle(handle, "CRTC_H")?,
                 property::Value::UnsignedRange(config.dst.size.h as u64),
             );
+            if let Some(&top) = self.mapping.cursor_zpos.get(&handle) {
+                self.request.add_property(
+                    handle,
+                    self.mapping.plane_prop_handle(handle, "zpos")?,
+                    property::Value::UnsignedRange(top),
+                );
+            }
             if let Ok(prop) = self.mapping.plane_prop_handle(handle, "rotation") {
                 self.request.add_property(
                     handle,
