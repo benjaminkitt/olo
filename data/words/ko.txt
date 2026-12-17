@@ -22954,6 +22954,9 @@ other: 지난 {n}분
 the last {n} seconds
 other: 지난 {n}초
 
+the login service didn’t answer in time
+로그인 서비스가 제시간에 응답하지 않았습니다
+
 the newest {}
 최신 {}
 

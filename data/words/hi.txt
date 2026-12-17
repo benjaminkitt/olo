@@ -23055,6 +23055,9 @@ the last {n} seconds
 one: पिछले {n} सेकंड
 other: पिछले {n} सेकंड
 
+the login service didn’t answer in time
+लॉगिन सेवा ने समय पर जवाब नहीं दिया
+
 the newest {}
 नवीनतम {}
 

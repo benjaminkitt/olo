@@ -23055,6 +23055,9 @@ the last {n} seconds
 one: de afgelopen {n} seconde
 other: de afgelopen {n} seconden
 
+the login service didn’t answer in time
+de aanmeldservice antwoordde niet op tijd
+
 the newest {}
 de nieuwste {}
 

@@ -209,12 +209,7 @@ impl Power {
         }
     }
 
-    fn blocker(self) -> Option<String> {
-        let operation = match self {
-            Power::Sleep => "sleep",
-            Power::Restart | Power::ShutDown => "shutdown",
-        };
-        let (who, why) = olo_system::power::blocking_inhibitor(operation).ok()??;
+    fn blocker((who, why): (String, String)) -> Option<String> {
         let who = lock_text(&who);
         if who.is_empty() {
             return None;
@@ -223,19 +218,21 @@ impl Power {
         Some(if why.is_empty() { olo_kit::tr!("{} is preventing it", who) } else { olo_kit::tr!("{} is preventing it ({})", who, why) })
     }
 
-    fn request(self) -> Option<String> {
-        let result = match self {
-            Power::Sleep => olo_system::power::suspend(),
-            Power::Restart => olo_system::power::reboot(),
-            Power::ShutDown => olo_system::power::power_off(),
+    fn request(self, timeout: Duration) -> Option<String> {
+        use olo_system::power::{Failure, Operation};
+        let operation = match self {
+            Power::Sleep => Operation::Sleep,
+            Power::Restart => Operation::Restart,
+            Power::ShutDown => Operation::ShutDown,
         };
-        match result.err()? {
-            // A plain AccessDenied can also mean policy refused the request.
+        let error = match olo_system::power::request(operation, timeout).err()? {
+            Failure::Timeout => return Some(olo_kit::tr!("the login service didn’t answer in time").to_owned()),
+            Failure::Denied => return Some(olo_kit::tr!("you don’t have permission").to_owned()),
+            Failure::Blocked(holder) => return Some(holder.and_then(Self::blocker).unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned())),
+            Failure::Other(error) => error,
+        };
+        match error {
             zbus::Error::MethodError(name, _, _) if matches!(name.as_str(), "org.freedesktop.PolicyKit1.Error.Cancelled" | "org.freedesktop.DBus.Error.Cancelled") => None,
-            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" => Some(olo_kit::tr!("you don’t have permission").to_owned()),
-            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.login1.BlockedByInhibitorLock" => {
-                Some(self.blocker().unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned()))
-            }
             zbus::Error::MethodError(_, reason, _) => Some(reason.filter(|text| !text.is_empty()).unwrap_or_else(|| olo_kit::tr!("Unknown").to_owned())),
             error => Some(error.to_string()),
         }
@@ -264,11 +261,16 @@ struct PowerRequest {
 
 impl PowerRequest {
     fn start(&mut self, action: Power, send: impl FnOnce(Msg) + Send + 'static) {
+        // Allow time for a password prompt and more than one policy check.
+        self.start_with_timeout(action, Duration::from_secs(90), send);
+    }
+
+    fn start_with_timeout(&mut self, action: Power, timeout: Duration, send: impl FnOnce(Msg) + Send + 'static) {
         if self.pending {
             return;
         }
         self.pending = true;
-        if let Err(e) = std::thread::Builder::new().name("deskbar-power".into()).spawn(move || send(Msg::PowerAnswer(action, action.request()))) {
+        if let Err(e) = std::thread::Builder::new().name("deskbar-power".into()).spawn(move || send(Msg::PowerAnswer(action, action.request(timeout)))) {
             tell(Msg::PowerAnswer(action, Some(e.to_string())));
         }
     }

@@ -23055,6 +23055,9 @@ the last {n} seconds
 one: la dernière seconde
 other: les {n} dernières secondes
 
+the login service didn’t answer in time
+le service de connexion n’a pas répondu à temps
+
 the newest {}
 les {} les plus récentes
 

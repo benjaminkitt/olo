@@ -22954,6 +22954,9 @@ other: 過去 {n} 分鐘
 the last {n} seconds
 other: 過去 {n} 秒
 
+the login service didn’t answer in time
+登入服務未及時回應
+
 the newest {}
 最新的 {}
 

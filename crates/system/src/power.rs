@@ -99,10 +99,55 @@ pub fn stay_awake(lid: bool) -> Result<StayAwake> {
     Ok(StayAwake { _idle, _sleep })
 }
 
-/// Ask only after logind reports a block. The lock may already be gone.
-pub fn blocking_inhibitor(operation: &str) -> Result<Option<(String, String)>> {
+pub enum Operation {
+    Sleep,
+    Restart,
+    ShutDown,
+}
+
+pub enum Failure {
+    Timeout,
+    Denied,
+    Blocked(Option<(String, String)>),
+    Other(zbus::Error),
+}
+
+/// Bound the whole exchange, including the connection and any lock lookup.
+/// Dropping the future on timeout leaves other system bus users alone.
+pub fn request(operation: Operation, timeout: std::time::Duration) -> std::result::Result<(), Failure> {
+    let deadline = async_io::Timer::after(timeout);
+    async_io::block_on(futures_lite::future::or(ask(operation), async {
+        deadline.await;
+        Err(Failure::Timeout)
+    }))
+}
+
+async fn ask(operation: Operation) -> std::result::Result<(), Failure> {
+    let (method, what) = match operation {
+        Operation::Sleep => ("Suspend", "sleep"),
+        Operation::Restart => ("Reboot", "shutdown"),
+        Operation::ShutDown => ("PowerOff", "shutdown"),
+    };
+    let conn = zbus::Connection::system().await.map_err(Failure::Other)?;
+    let Err(error) = conn.call_method(Some(DEST), PATH, Some(MANAGER), method, &(true,)).await else { return Ok(()) };
+    match &error {
+        zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.login1.BlockedByInhibitorLock" => {}
+        // systemd v257, src/login/logind-dbus.c:1938-1939, uses AccessDenied
+        // with one fixed message. v258 gave this refusal its own error name.
+        zbus::Error::MethodError(name, reason, _) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" => {
+            if reason.as_deref() != Some("Access denied due to active block inhibitor") {
+                return Err(Failure::Denied);
+            }
+        }
+        _ => return Err(Failure::Other(error)),
+    }
+    Err(Failure::Blocked(blocking_inhibitor(&conn, what).await.ok().flatten()))
+}
+
+async fn blocking_inhibitor(conn: &zbus::Connection, operation: &str) -> Result<Option<(String, String)>> {
     type Lock = (String, String, String, String, u32, u32);
-    let locks: Vec<Lock> = bus::call(bus::system()?, DEST, PATH, MANAGER, "ListInhibitors", &())?;
+    let reply = conn.call_method(Some(DEST), PATH, Some(MANAGER), "ListInhibitors", &()).await?;
+    let locks: Vec<Lock> = reply.body().deserialize()?;
     Ok(locks.into_iter().find(|(what, _, _, mode, _, _)| mode == "block" && what.split(':').any(|part| part == operation)).map(|(_, who, why, ..)| (who, why)))
 }
 

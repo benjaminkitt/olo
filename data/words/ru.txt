@@ -23257,6 +23257,9 @@ few: за последние {n} секунды
 many: за последние {n} секунд
 other: за последние {n} секунды
 
+the login service didn’t answer in time
+служба входа не ответила вовремя
+
 the newest {}
 последние {}
 
