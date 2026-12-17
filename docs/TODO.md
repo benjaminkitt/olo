@@ -67,7 +67,10 @@ something nobody here has is in "Blocked", with what it waits for.
   Menus, a bar with one title keeps its lit row, and a list lends
   its Tab stop to its column titles (Left and Right move the ring,
   Return or Space sorts, Escape or Down goes back to the rows).
-  Armada's page actions follow as the second commit.
+  Armada's page actions were built the same day and are in review.
+  In the Program menu the two retry rows say what they retry ("Try
+  Installing Again…", "Retry Account Change"), and the page's
+  buttons keep their short names.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -83,26 +86,52 @@ something nobody here has is in "Blocked", with what it waits for.
   rows landed the same day (`92bdf5776`): a row's count in the tab's
   disc, a heading with a value, a bare list under the sidebar that
   reads as one list with it, and a line across the list's top while
-  it is scrolled. Hover against selection in the light look is next,
-  then Armada's own commits. The first of those also gives the
-  keyboard to the agent's row before the Files selection is cleared
-  (the second cause of the keys that died after a click).
-- **A scrolling kit menu shows half a row above Scroll Down (P3).**
-  A menu too tall for its display budgets whole rows of 20 points,
-  and a separator of 10 leaves half a row in view above the arrow,
-  which a click can still choose (`crates/kit/src/menu.rs:1236`;
-  Armada's Colors on a 540 point display). The popup keeps its
-  height, each end shows whole rows only, and what is left over
-  goes to that end's arrow band. The same lane then takes three
-  entries from the reviews below as one commit: the refused-move
-  notice (the reason alone, in the person's language), the success
-  reply a whole-app move loses, and Deskbar's two group labels. With
-  them go two German words seen in the same pictures: Move All is
-  "Alle bewegen" beside "Verschieben", and Agent Screen is
-  "Agent-Bildschirm" beside "Agenten-Bildschirme". After that, the
-  three flaky tests (the kit's menu tree under a one second deadline,
-  Armada's German Manage Hosts read after one flush, the Guide's
-  swipe test).
+  it is scrolled. The fourth kit commit landed the same day
+  (`42b77c615`): a sidebar works its selection out over its own
+  ground, so the row chosen without the keyboard is the strongest
+  band in all 28 looks, and the row under the pointer is that ground
+  taken half as far (`style::hovered_ground`). To-Do, Mail and Agent
+  Screens ask the kit for both. One rule is still owed as a small
+  kit commit: on any ground the row chosen with the keyboard is
+  never nearer the ground than the row chosen without it, and the
+  dark looks get the least step the light ones have (in Nord dark on
+  a panel the chosen row is 3.7 lightness units from its ground).
+  Armada's own commits follow, the first being built. It also gives
+  the keyboard to the agent's row before the Files selection is
+  cleared (the second cause of the keys that died after a click).
+- **The kit's own move refusals are fragments in English (P3).**
+  A kit app that refuses a move to an Agent Screen answers with one
+  of five fragments from `crates/kit/src/upgrade.rs` ("it has no such
+  window", "it can't move one of its windows by itself yet", "it is
+  part of the desktop here, so it stays whole: move its windows one
+  by one", and the wrapped errors of a copy that could not start and
+  of a restart that failed), in English in every language and
+  without the app's name. They become sentences that name the app,
+  in all thirteen catalogs: "StyledEdit couldn't find that window.",
+  "StyledEdit can't move one window on its own. Move all its windows
+  together.", "A copy of Tracker couldn't start on the other
+  screen." and "Browser couldn't restart on the other screen." with
+  the system's error after them, and "Tracker stays on this desktop.
+  Move its windows one at a time." (the second sentence only where
+  the app can move one window). Tracker's and Terminal's own
+  missing-window fragment takes the first sentence. Nothing may
+  match on these sentences, and a caller from the last release still
+  gets a reply it can show.
+- **A second request for a cached address waits behind a reader that
+  stopped reading (P3).** Olo's engine patch caps a request's
+  buffered body at 224 KiB (`0002-olo-engine.patch:14184`), and the
+  cap pauses the transfer even while it fills a cache entry. A second
+  request for the same address then waits on that entry for 10
+  seconds, 30 at most, and two of the engine's own RequestServer
+  tests fail (`request_waiting_on_a_cache_entry_is_not_held_up`).
+  Found by browser-1 while testing Clear Site Data; it is older than
+  that patch. Engine patch 0013 was planned and given its go on
+  2026-12-17: when a cacheable response gets 224 KiB ahead of its
+  reader, the reader is fed from the bytes already in the cache file
+  and the transfer goes on, so memory stays bounded and the entry
+  completes. The same item adds `tools/browser/engine-check`, which
+  runs the engine's RequestServer and LibHTTP suites on the patched
+  source before each release.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
@@ -113,8 +142,8 @@ something nobody here has is in "Blocked", with what it waits for.
   and Browser refuses a move to an Agent Screen while a private
   window or another profile's window is open. Its kit piece landed
   on 2026-12-17 (`bffb2af85`): a kit app can leave its launch
-  arguments behind on restart. The rest was read the same day and
-  went back with three mends: the desktop's original profile opens
+  arguments behind on restart. The rest landed the same day after
+  three mends (`4fe2d1eeb`): the desktop's original profile opens
   through a symlink as every release so far did, a return to an
   older Browser keeps the windows when all of them are the
   original's, and a restart with nothing to reopen leaves one Start
@@ -19678,29 +19707,11 @@ spaces when another filter changes. Four tests, each failing on main
 
 - **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
   Each still needs its cause checked on `main`.
-  - The notice of a refused move to an Agent Screen shows the app's
-    id in front of the reason ("olo.browser …",
-    `apps/screen/src/main.rs:189`), and its headings "Agent Screens"
-    and "Couldn't move to an agent screen" are English in every
-    language (`crates/kit-base/src/moving.rs:376`, `:386`, `:388`).
-    Deskbar's "Ungroup All Windows" is English in German too. Found
-    by browser-1 while writing the refusal for private windows (P3).
   - app_server places a submenu from each parent's committed
     position, else the one it sent, else the one it is about to
     send. A parent that was sent one position and then given another
     before it drew is read at the one sent. The kit never does this
     (P3).
-  - Browser's Clear Site Data leaves the HTTP cache: after Site
-    Permissions ▸ Clear Site Data ▸ Clear Data the cookies,
-    localStorage and IndexedDB are empty, and the next request still
-    sends `If-None-Match` with the site's old ETag, which a site can
-    use to know the person again. `view_clear_site_data`
-    (`0002-olo-engine.patch:12920`) clears cookies, storage, the file
-    system and IndexedDB only (P2, privacy).
-  - `agent::tests::an_open_menu_follows_its_window_off_the_commands_socket`
-    in the kit reads the windows' trees under the socket's one second
-    deadline, so a busy host fails it (2 of 512 runs under load). A
-    test is not judged by the clock (P3, flaky).
   - One file has two kinds by window: `Reader.desktop` is "Starter" in
     Tracker and "Text" in Armada's Files pane and the Open panel, and
     a `.crdownload` file is "Document" in Armada. Tracker reads the
@@ -19730,16 +19741,6 @@ spaces when another filter changes. Four tests, each failing on main
     for a release outside, so a list out of sight can still finish a
     drag or open a row (`kit/src/widgets/list.rs:1487`). Found while
     fixing the keyboard's half of this (`54bacbe7c`) (P3).
-  - A whole-app move to an Agent Screen loses its success reply:
-    `kit-base/src/commands.rs:593` asks for the move synchronously,
-    `kit/src/agent.rs:429` execs on the same thread before the answer
-    is written, and `screen-pane/src/moving.rs:268` then falls back to
-    the proxy although the app moved (P3).
-  - Armada's `tree_rows::armadas_cells_and_sentences_read_in_german`
-    reads Manage Hosts after one flush, before the dialog has grown to
-    fit ("Getrennt" isn't shown, 1 run in 40 on a busy host). It is
-    the same race as the Manage Hosts layout lint below: wait for the
-    size, not for one flush (P3, flaky).
   - In a private Browser window the "Private" label sits about 2
     points from the address field's edge, with no gap, in English and
     German (P3).
@@ -19749,6 +19750,27 @@ spaces when another filter changes. Four tests, each failing on main
   - German History in Armada's Screens keeps "Time:" in English, and
     at 1060 × 680 pt History's transport shows no speed field, so the
     chosen speed shows only in the Screen menu (P3).
+  - From the design read of shortcuts stage 3. Armada's choosers
+    opened by key (Share, Scope, Program, Sign-In Mode) cascade from
+    View and cover what they act on, the Vault item's title or the
+    Scope field. Once `MenuField::opener` is on main with the
+    redesign, open each at its own control (P3, design by Fable).
+  - Page actions sit two levels down under View ▸ Actions, while
+    Jobs, Files, Agent and Screen each have a menu in the bar. A
+    question for the redesign: one bar menu named for the page.
+  - The Vault's Add Item… and Import, and Status's Dismiss Item, are
+    in other menus, so the Vault's Actions is all dim while the Vault
+    is empty and its default button says Add Item… (P3).
+  - German puts a space before the ellipsis in 531 translations and
+    none in 114 older ones, and the two meet in one menu
+    ("Bearbeiten…" beside "Prüfen …"). German also has "Du" on the
+    Fleet quay beside "Sie" elsewhere, "Aufträge" in Activity's
+    filter beside "Jobs" in Status, "Tastenkürzel" on the Keyboard
+    tab beside "Kurzbefehl" in its hint, and "3 Objekte" over a board
+    whose commands say "Einträge" (P3, one catalog sweep).
+  - The unknown-host warning's icon and title sit 2 to 3 px off level
+    (`tsession review` says so before and after stage 3), and the
+    Vault's Stop Sharing is lit for an item that is not shared (P3).
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
@@ -36388,6 +36410,56 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Browser's Clear Site Data left the HTTP cache (P2, privacy,
+  #56).**~~ Found on 2026-12-17: after Site Permissions ▸ Clear Site
+  Data the cookies, localStorage and IndexedDB were empty, and the
+  next request still sent `If-None-Match` with the site's old ETag,
+  which a site can use to know the person again. An open page could
+  also reuse a fresh response, in a private window too. Engine patch
+  0012 has the Hub ask the session's network service for that
+  top-level site to empty its cache, and the service tells each
+  renderer and worker on the site's own connections to drop the same
+  partitions from memory before it answers. Success is reported only
+  after that answer, and other sites and profiles keep theirs. The
+  live profiles check reads a five-minute response again in the same
+  document after the clear and expects a second fetch, no validator
+  from the cleared profile and the other profile's own
+  (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Three tests that failed on a busy host (P3, flaky).**~~ The
+  kit's `an_open_menu_follows_its_window_off_the_commands_socket`
+  read the windows' trees under the socket's one second deadline, and
+  every kit test's windows share its process, so a neighbour's busy
+  looper ran it out (2 of 512 runs). The kit's own tests now give
+  those queries the 60 second hang guard, and live builds keep 1 s
+  and 3 s. Armada's German Manage Hosts test read the dialog after
+  one flush, before it had grown to fit: it waits for the size and
+  reads both labels from one frame. The Guide's swipe test relied on
+  page 16 holding a line wider than a phone, which a rewrap had
+  removed: it adds its own (`aa9f2bbde`).
+- ~~**A refused move to an Agent Screen showed the app's id, and a
+  move that worked was reported as failed (P3).**~~ The notice put
+  "olo.browser" in front of the reason and its headings were English
+  in every language. The reason now stands alone under a translated
+  heading (German "Verschieben fehlgeschlagen", so it fits two
+  lines), and the two reasons that were fragments are sentences in
+  all thirteen catalogs ("Only folder and Find windows can be
+  moved."). A whole-app move lost its success reply: the command
+  listener ran the move itself and replaced the app before the queued
+  answer was written, so the caller fell back to the proxy and said
+  the move had failed. `commands::MoveReply` writes the whole line
+  and closes the socket before the exec, and the app stays if that
+  write fails. Deskbar's Group All Windows and Ungroup All Windows
+  are translated (`9566a95bf`).
+- ~~**A scrolling kit menu showed half a row above Scroll Down
+  (P3).**~~ A menu too tall for its display kept room for whole rows
+  of 20 points, and a separator of 10 left half a row in view above
+  the arrow, which a click could still choose (Armada's Colors on a
+  540 point display). `ScrollEnds` counts whole rows from each end in
+  device pixels, when the menu opens and when the scale changes. The
+  popup keeps its height and what is left over goes to that end's
+  arrow. Drawing, clicks, reveal and the agents' Scroll buttons share
+  the same edges, and a test with a separator on the first page
+  checks both ends (`072323405`).
 - ~~**A submenu opened in the same turn as its menu ran off the
   display (P2).**~~ Seen on 2026-12-17 in the shortcut pictures: on a
   1440 × 900 display at 2×, Armada's Colors list opened by key ran
