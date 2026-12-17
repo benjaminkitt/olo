@@ -115,6 +115,23 @@ something nobody here has is in "Blocked", with what it waits for.
   viewer's two alerts with a bold first line. A Rex test that took
   PID 1 for another account's (it is the test's own under stay-home)
   lands with it.
+- **Armada: a switch waits 1 to 3 seconds on a remote host (P1, Ben's
+  request).** Ben, 2026-12-17 at 17:49 UTC: "in armada, there's a 1-3s
+  delay when navigating back and forth between screens or clicking on
+  remote agents. we need everything in armada -- even when remote --
+  to feel instant. once armada is open the active terminals and data
+  should all be streaming constantly to the client so that there's no
+  delay when switching between anything. or if the delay is from
+  something else then fix it whatever the cause". Handed to the bugs
+  lane at 17:50 UTC ahead of everything else, measurement first: a
+  test daemon behind a link with a known delay, each kind of switch
+  timed to its first complete frame, and every request, connection
+  and process a switch waits for. The target: once Armada has loaded,
+  a switch draws its first frame from what the client holds and waits
+  for nothing; every running terminal and each page's data stay
+  subscribed and send changes only. The plan says what an older peer
+  does, the bound for 50 agents and the cost at rest, which is zero
+  for quiet terminals.
 - **Clear Site Data misses a cache that was locked at launch (P2).**
   Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
   sends the validator. A site's RequestServer that is still closing
@@ -19813,6 +19830,13 @@ spaces when another filter changes. Four tests, each failing on main
   - On Providers in German, "Studio · The host did not answer." is
     English. It may be the fixture's or the daemon's text; find which
     (P3, seen in stage 3's pictures).
+- **Quick viewer: ⌘+ and ⌘− zoom (Ben's request).** Ben, 2026-12-17
+  at 17:50 UTC: "feat req: when in the quick viewer -- including when
+  viewing a file in armada in eg agent pin or the tracker -- cmd+/-
+  should work for zoom". Next for the features lane after shortcuts
+  stage 3. The design is the lead's: the keys in each keyboard
+  profile, what returns to the opening size, and how pictures, text
+  and documents each zoom.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
