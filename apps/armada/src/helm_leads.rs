@@ -213,11 +213,12 @@ impl ArmadaApp {
             let mut status = div().flex().items_center().gap(px(m::TIGHT)).child(status_mark_el(mark, p.panel_background)).child(StringView::new(card.status.clone()).small(true));
             if !project.requests.is_empty() {
                 let count = project.requests.len().to_string();
+                let wide = style::count_width(&count);
                 status = status.child(
                     canvas(move |g, r| {
-                        style::count(g, r.left(), r.center().y, &count, 16., 10., style::c(WARNING_AMBER), style::ink_on(WARNING_AMBER), (r.top(), r.bottom()));
+                        style::count(g, r.left(), r.center().y, &count, style::c(WARNING_AMBER), style::ink_on(WARNING_AMBER), (r.top(), r.bottom()));
                     })
-                    .w(px(24.))
+                    .w(px(wide))
                     .h(px(18.)),
                 );
             }

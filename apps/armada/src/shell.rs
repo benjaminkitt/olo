@@ -170,9 +170,9 @@ impl Destination {
             let y = b.center().y;
             let mut end = b.right() - px(INSET - edge);
             if let Some((count, fill)) = &badge {
-                end -= px(style::count_width(count, 15., 10.));
+                end -= px(style::count_width(count));
                 let caps = style::baseline_at(g, y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.);
-                style::count(g, end, caps, count, 15., 10., style::c(*fill), style::ink_on(*fill), (b.top(), b.bottom()));
+                style::count(g, end, caps, count, style::c(*fill), style::ink_on(*fill), (b.top(), b.bottom()));
                 end -= px(m::TIGHT);
             }
             let r = style::snap_centred(g, point(b.left() + px(ICON_X), y), 16., 16.);

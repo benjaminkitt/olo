@@ -255,7 +255,7 @@ impl MenuField {
 
 /// How wide a [`MenuField::mark`] saying `figures` is, with its gap from the choice.
 fn mark_width(figures: &str) -> f32 {
-    m::MARK_GAP + style::count_width(figures, super::tabs::TAB_BADGE, super::tabs::TAB_BADGE_FONT_SIZE)
+    m::MARK_GAP + style::count_width(figures)
 }
 
 impl MenuField {
@@ -335,10 +335,9 @@ impl IntoElement for MenuField {
             // (Its count, at the right of where the choice goes; the choice
             // cut short before it.)
             if let Some((figures, fill, tip)) = &mark {
-                let (size, font_size) = (super::tabs::TAB_BADGE, super::tabs::TAB_BADGE_FONT_SIZE);
-                let x = inside.right() - px(style::count_width(figures, size, font_size));
+                let x = inside.right() - px(style::count_width(figures));
                 let disc = g.with_element_opacity((!s.enabled).then_some(olo_interface::DISABLED_OPACITY), |g| {
-                    style::count(g, x, field.center().y, figures, size, font_size, style::c(*fill), style::ink_on(*fill), (field.top(), field.bottom()))
+                    style::count(g, x, field.center().y, figures, style::c(*fill), style::ink_on(*fill), (field.top(), field.bottom()))
                 });
                 crate::cut::note(g, tip.clone(), disc);
                 g.agent(agent::Node { role: "Status", name: Some(tip.clone()), value: Some(figures.clone()), bounds: disc, enabled: true, ..Default::default() });

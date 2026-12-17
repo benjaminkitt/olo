@@ -5121,8 +5121,8 @@ impl View for ArmadaApp {
                 let mut button = Button::new(label);
                 if self.tab == MainTab::Agent {
                     // Leave a gap past the terminal lock to the left of Actions.
-                    use olo_kit::widgets::{LOCK_BUTTON_WIDTH, MENU_MARK_ROOM, button_width};
-                    button = button.min_width(button_width("Agent", true) + MENU_MARK_ROOM + LOCK_BUTTON_WIDTH + 2.0 * m::TIGHT);
+                    use olo_kit::widgets::{MENU_MARK_ROOM, SMALL_BUTTON_HEIGHT, button_width};
+                    button = button.min_width(button_width("Agent", true) + MENU_MARK_ROOM + SMALL_BUTTON_HEIGHT + 2.0 * m::TIGHT);
                 }
                 let show = if button.natural_width() + m::TIGHT <= space {
                     button.on_click(cx.msg(action)).into_element()

@@ -18,6 +18,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Doctor used English commas in German](2026-12-17/112627-doctor-used-english-commas-in-german.png)
 
+### Counts and lock buttons in the kit
+
+*11:02* — The kit’s counts example shows a count beside a name, in a segment, in a menu field, on an icon and on a tab. The lock button is square: 24 points beside regular buttons and 20 beside small ones.
+
+![Counts and lock buttons in the kit](2026-12-17/110257-counts-and-lock-buttons-in-the-kit.png)
+
+### Deskbar’s bell count, before and after
+
+*11:02* — The top row is before and the bottom row after, in light and dark at 2×. The count is a circle at every scale, its figure sits in the middle, and a count of two figures has the same room at its ends as one figure has.
+
+![Deskbar’s bell count, before and after](2026-12-17/110256-deskbar-s-bell-count-before-and-after.png)
+
+### Armada’s counts in one disc
+
+*11:02* — Every count beside a name is a 13-point disc with the same room over its figures as under them at every scale. The figures are centred by their ink, so the “1” beside Agent Pins sits in the middle.
+
+![Armada’s counts in one disc](2026-12-17/110255-armada-s-counts-in-one-disc.png)
+
+### Armada’s counts before one disc
+
+*11:02* — The sidebar drew its counts in a 15-point disc. A tab’s count was 13 points, a segment’s 14 and the Helm’s Leads menu’s 16. At 2× the “1” beside Agent Pins sat a pixel and a half left of the middle of its disc.
+
+![Armada’s counts before one disc](2026-12-17/110254-armada-s-counts-before-one-disc.png)
+
 ### Activity Monitor uses German number formats
 
 *10:52* — The same display now shows 1.902 dropped frames and 16,7 ms per frame.

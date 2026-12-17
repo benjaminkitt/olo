@@ -3945,8 +3945,8 @@ it.
   hint is, with no choices ("No Project"), its menu then its actions
   alone; `tip(text)`: what its choice stands for, in more words than
   fit; `mark(figures, fill, tip)`: a count on the closed field, at its
-  right before its drop-down mark, drawn as a tab's count is (one size
-  and font, `tabs::TAB_BADGE`), the choice cut short before it, `tip`
+  right before its drop-down mark, drawn as every count is
+  (`style::count`), the choice cut short before it, `tip`
   its own tip where the pointer rests on it and its words to agents (a
   `Status` node): a project picker's "2 other projects need you"),
   `TextControl` (label, divider,
@@ -5692,10 +5692,14 @@ it.
   BOutlineListView's: pointing right while what's under it is away,
   down while it shows (`PaneSwitch`'s too).
 - `widgets::lock_button(id, locked)` draws a closed or open padlock on a
-  small button beside plain text. Reserve `LOCK_BUTTON_WIDTH` for either
-  state. Give it a stable ID, the next action as its name and tip, and
+  square button as tall as the regular buttons beside it (24 by 24
+  points, as an `ArrowButton` is). `widgets::small_lock_button(id,
+  locked)` is the one beside small buttons aligned with plain text: 20
+  by 20 points, set on their line. Either is the same size locked and
+  open. Give it a stable ID, the next action as its name and tip, and
   the current state as its accessible value. Tab reaches the button and
   Space presses it. The caller handles confirmation and owns the lock.
+  (It was 22 by 20 points, which matched neither kind of button.)
 - `widgets::GlyphButton::new(name, Glyph::Plus | Close | Minimize |
   SplitRight | SplitDown)` (`.id`, `.enabled`, `.on_click`): a small button that is
   only its mark, 18 points square (`GLYPH_BUTTON`), for an action set
@@ -6145,16 +6149,39 @@ it.
   A tab's mark is the status light itself at its own size (`LIGHT`, 8
   points): the waiting light a ring, a failure a red square, so the
   two differ by shape as by colour. `TabView::badges(badges)` places a
-  count `MARK_GAP` after the tab's name. Tabs and `MenuField::mark`
-  use a 13 pt disc with bold 9.5 pt figures in `ink_on(fill)`. Allow
-  3 pt above and below the figures and 3.5 pt at each end, within
-  half a device pixel. `style::count_width` keeps the disc round for a
-  single digit and adds the width of each extra digit. `style::count`
-  centres the disc on the tab name's capitals and the figures in the
-  disc. The segmented control uses the same drawing with a 14 pt disc.
-  That size filled too much of a tab, especially with the figures on
-  the name's baseline (Ben, 2026-12-10). `places()` includes the count's
+  count `MARK_GAP` after the tab's name. `places()` includes the count's
   width alongside `lights`.
+  **One count disc.** Every count beside a name is `style::count(g, x,
+  caps_middle, figures, fill, ink, line)`: a tab's, a segment's, a
+  `MenuField::mark`, a row's in a sidebar or a list. It takes no size.
+  The disc is `style::COUNT` tall (13 pt) with bold figures of
+  `style::COUNT_FONT_SIZE` (9.5 pt) in `ink_on(fill)`, and
+  `style::count_width(figures)` is the room it takes: a circle for one
+  figure, longer for more by what their ink is wider than a "0"'s. It
+  leaves a tab's 20 pt face and a segment's 16 pt plate showing round
+  it; 14 pt filled too much of a tab (Ben, 2026-12-10). A window's
+  counts are then the same disc: Agent Armada drew three sizes, 13, 15
+  and 16 pt, beside a segment's 14 (Ben, 2026-12-17).
+  The painter fits the disc to device pixels at each scale. The
+  figures' capitals are a whole number of pixels tall, in the size
+  nearest 9.5 pt that makes them so. The disc has the same whole number
+  of pixels over them and under them: 3, 4, 5, 5 and 6 at 1×, 1.25×,
+  1.5×, 1.75× and 2×. Across, the figures are set by their ink, not
+  their advance: a "1" stood a pixel and a half left of the middle at
+  2×. They start on a device pixel, as every label does, the one that
+  puts their ink nearest the middle, so it is within half a pixel of
+  it. (Set to the quarter pixel, a "3" six pixels tall was a blur at
+  1×.) Never centre figures in a disc with `style::label`; add a size
+  to the kit if a new place needs one. `style::corner_count(g, right,
+  top, figures, fill, ink, ground)` is that size for a count on an
+  icon's corner (Deskbar's tray: 10 pt, 8 pt figures, ringed in the
+  ground's colour). Deskbar's tray icons are 16 pt on a 22 pt pitch,
+  which leaves a count 3 pt to hang past its icon, so a 13 pt disc
+  there would cover 10 of the icon's 16 points. The corner count is
+  drawn by the same rules, and the layout review takes it for a mark
+  on its icon (a 10 pt disc can't leave figures the 3 pt the review
+  asks of a control's face). The kit's `counts` example shows every
+  one of them, and the lock buttons.
   **A count is never left unexplained:** `badge_tips(tips)` says what
   each badge counts in words ("Codex isn't signed in, and b-1 runs it:
   choose Sign In…"), shown as the tab's tip where the pointer rests on

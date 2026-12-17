@@ -1754,33 +1754,159 @@ pub fn pill_on_baseline(g: &mut Painter, x: Pixels, baseline: Pixels, text: &str
     r
 }
 
-/// How wide a count's disc `height` tall is for `figures` in bold
-/// `font_size` (a tab's count, a segment's): round for one figure, longer
-/// by each figure more, so the room at its ends is a lone figure's.
-pub fn count_width(figures: &str, height: f32, font_size: f32) -> f32 {
-    let bold = ui_font(FontWeight::BOLD);
-    let wide = |t: &str| f32::from(text_width(t.to_owned(), font_size, bold.clone()));
-    (height + wide(figures) - wide("0")).max(height).ceil()
+/// A count's disc beside a name, in points: a tab's, a segment's, a
+/// menu field's, a row's in a sidebar or a list. One size wherever a
+/// count is drawn, so two counts in one window are the same disc. It
+/// leaves a 20-point tab face and a 16-point segment plate showing round
+/// it.
+pub const COUNT: f32 = 13.0;
+
+/// The size of a count's bold figures: three points of the disc over
+/// them and under them.
+pub const COUNT_FONT_SIZE: f32 = 9.5;
+
+/// A count on an icon's corner ([`corner_count`]): its disc and its
+/// figures, whose capitals are about half the disc, as a [`COUNT`]'s are.
+pub const CORNER_COUNT: f32 = 10.0;
+pub const CORNER_COUNT_FONT_SIZE: f32 = 8.0;
+
+/// How a count lands on device pixels at one scale. The figures'
+/// capitals are a whole number of pixels tall, in the size nearest the
+/// one asked that makes them so. The disc has as many whole pixels over
+/// them as under them: the room asked, to the nearest pixel. (Disc and
+/// figures each rounded by themselves left 5 pixels over a tab's count
+/// and 6 under at 1.75×, and 7 and 8 in a 15-point disc with 10-point
+/// figures at 2×.)
+#[derive(Clone, Copy)]
+struct CountFit {
+    /// The figures' size, in points.
+    font_size: f32,
+    /// How tall their capitals are, in device pixels.
+    caps: f32,
+    /// How tall the disc is, in device pixels.
+    disc: f32,
 }
 
-/// A count beside a name (a tab's, a segment's): `figures` in bold
-/// `font_size`, in a disc `height` tall and [`count_width`] wide, its left
-/// edge at `x` and its middle on `caps_middle` (the middle of the name's
-/// capitals), on device pixels; the figures in the disc's middle by their
-/// own height, as [`label`] centres capitals (figures have no descender).
+fn count_fit(scale: f32, height: f32, font_size: f32) -> CountFit {
+    let caps = (font_size * CAP_HEIGHT * scale).round().max(1.0);
+    let room = ((height * scale - caps) / 2.0).round().max(0.0);
+    CountFit { font_size: caps / (CAP_HEIGHT * scale), caps, disc: caps + 2.0 * room }
+}
+
+/// `figures` shaped in bold at `font_size`.
+fn count_line(ts: &olo_interface::WindowTextSystem, figures: &str, font_size: f32, color: Hsla) -> olo_interface::ShapedLine {
+    let run = TextRun { len: figures.len(), font: ui_font(FontWeight::BOLD), color, background_color: None, underline: None, strikethrough: None, size: None };
+    ts.shape_line(SharedString::from(figures.to_owned()), px(font_size), &[run], None)
+}
+
+/// Where the ink of `line` starts from its pen, and how wide it is: from
+/// its first glyph's outline to its last one's. A "1" stands left of the
+/// middle of its advance and a "7" right of it, so figures set by their
+/// advance sat off the middle of their disc. Its advance, where its
+/// outlines can't be had.
+fn count_ink(ts: &olo_interface::WindowTextSystem, line: &olo_interface::ShapedLine) -> (Pixels, Pixels) {
+    let whole = (px(0.0), line.width);
+    let (Some(first), Some(last)) = (line.text.chars().next(), line.text.chars().next_back()) else { return whole };
+    let [run] = line.runs.as_slice() else { return whole };
+    let (Some(a), Some(b)) = (run.glyphs.first(), run.glyphs.last()) else { return whole };
+    match (ts.typographic_bounds(run.font_id, line.font_size, first), ts.typographic_bounds(run.font_id, line.font_size, last)) {
+        (Ok(f), Ok(l)) if l.size.width > px(0.0) => {
+            let left = a.position.x + f.origin.x;
+            (left, b.position.x + l.origin.x + l.size.width - left)
+        }
+        _ => whole,
+    }
+}
+
+/// How much wider than it is tall a disc is for `figures` at `font_size`,
+/// in points: nothing for one figure, which has a circle, and for more
+/// what their ink is wider than a "0"'s, so the room at a pill's ends is
+/// a lone figure's.
+fn count_longer(ts: &olo_interface::WindowTextSystem, figures: &str, font_size: f32) -> f32 {
+    if figures.chars().count() < 2 {
+        return 0.0;
+    }
+    let ink = |t: &str| f32::from(count_ink(ts, &count_line(ts, t, font_size, Hsla::default())).1);
+    (ink(figures) - ink("0")).max(0.0)
+}
+
+/// How much room a [`count`] of `figures` takes across, in points: the
+/// same at every scale. (The disc drawn is in the middle of it and within
+/// a device pixel of it.)
+pub fn count_width(figures: &str) -> f32 {
+    (COUNT + count_longer(&olo_interface::thread_text_system(), figures, COUNT_FONT_SIZE)).ceil()
+}
+
+/// A count beside a name (a tab's, a segment's, a row's): `figures` in
+/// bold in a disc [`COUNT`] tall and [`count_width`] wide, its left edge
+/// at `x` and its middle on `caps_middle` (the middle of the name's
+/// capitals). A circle for one figure, a pill for more. On device pixels
+/// at every scale ([`CountFit`]): as many pixels of the disc over the
+/// figures as under them, and their ink, not their advance, in its middle
+/// across, to the device pixel they start on as every label does.
 /// `line` is the top and foot of the row it is in: the disc is a box of
 /// its own that tall to the layout review, which would else hold the
 /// smaller figures to the name's baseline, where they sit low in the disc
 /// (Agent Armada's tabs had a point more of the disc over a figure than
 /// under it, Ben, 2026-12-10). Returns where the disc is.
-#[allow(clippy::too_many_arguments)]
-pub fn count(g: &mut Painter, x: Pixels, caps_middle: Pixels, figures: &str, height: f32, font_size: f32, fill: Hsla, ink: Hsla, line: (Pixels, Pixels)) -> Bounds<Pixels> {
-    let w = count_width(figures, height, font_size);
-    let disc = snap_centred(g, point(x + px(w / 2.0), caps_middle), w, height);
+pub fn count(g: &mut Painter, x: Pixels, caps_middle: Pixels, figures: &str, fill: Hsla, ink: Hsla, line: (Pixels, Pixels)) -> Bounds<Pixels> {
+    let disc = paint_count(g, point(x + px(count_width(figures) / 2.0), caps_middle), figures, (COUNT, COUNT_FONT_SIZE), fill, ink, None);
+    crate::review::container(g, Bounds::from_corners(point(disc.left(), line.0), point(disc.right(), line.1)));
+    disc
+}
+
+/// A count on an icon's corner (Deskbar's tray: a bell's unread, the
+/// screens running): a smaller disc than a [`count`] beside a name
+/// ([`CORNER_COUNT`]), which would cover a 16-point icon, drawn by the
+/// same rules. Its right edge at `right` and its top at `top`, ringed a
+/// device pixel wide in `ground`, what is behind the icon. Returns where
+/// the disc is.
+///
+/// To the layout review it is a mark on its icon, as a person's initials
+/// in their disc are, and not words on a control's face: a disc this
+/// small can't leave its figures the three points over and under them
+/// that the review asks of a face.
+pub fn corner_count(g: &mut Painter, right: Pixels, top: Pixels, figures: &str, fill: Hsla, ink: Hsla, ground: Hsla) -> Bounds<Pixels> {
+    let ts = g.text_system().clone();
+    let fit = count_fit(g.scale_factor(), CORNER_COUNT, CORNER_COUNT_FONT_SIZE);
+    let wide = (CORNER_COUNT + count_longer(&ts, figures, fit.font_size)).ceil();
+    let middle = point(right - px(wide / 2.0), top + px(CORNER_COUNT / 2.0));
+    crate::review::unrecorded(g, |g| paint_count(g, middle, figures, (CORNER_COUNT, CORNER_COUNT_FONT_SIZE), fill, ink, Some(ground)))
+}
+
+/// The disc of a count and its figures, its middle at `middle`: see
+/// [`count`]. `ring` is a line of that colour round it.
+fn paint_count(g: &mut Painter, middle: Point<Pixels>, figures: &str, (height, font_size): (f32, f32), fill: Hsla, ink: Hsla, ring: Option<Hsla>) -> Bounds<Pixels> {
+    let s = g.scale_factor();
+    let fit = count_fit(s, height, font_size);
+    let ts = g.text_system().clone();
+    let line = count_line(&ts, figures, fit.font_size, ink);
+    let (bearing, ink_wide) = count_ink(&ts, &line);
+    // (All in device pixels from here.)
+    let wide = fit.disc + (count_longer(&ts, figures, fit.font_size) * s).round();
+    let left = (f32::from(middle.x) * s - wide / 2.0).round();
+    let top = (f32::from(middle.y) * s - fit.disc / 2.0).round();
+    let disc = Bounds { origin: point(px(left / s), px(top / s)), size: size(px(wide / s), px(fit.disc / s)) };
+    if let Some(ground) = ring {
+        let w = hairline(g);
+        let outer = Bounds::from_corners(point(disc.left() - w, disc.top() - w), point(disc.right() + w, disc.bottom() + w));
+        g.paint_quad(olo_interface::fill(outer, ground).corner_radii(outer.size.height / 2.0));
+    }
     g.paint_quad(olo_interface::fill(disc, fill).corner_radii(disc.size.height / 2.0));
     crate::review::fill(g, disc);
-    crate::review::container(g, Bounds::from_corners(point(disc.left(), line.0), point(disc.right(), line.1)));
-    label(g, disc.center().x, disc.center().y, Align::Center, figures.to_owned(), font_size, ui_font(FontWeight::BOLD), ink);
+    // The figures stand on a whole pixel with as many pixels over their
+    // capitals as under them. Across, they start on the device pixel that
+    // puts their ink nearest the middle: every label starts on a pixel
+    // (`label_left`), so a figure here is drawn as that figure is drawn
+    // anywhere. (Set to the quarter pixel its ink was dead in the middle,
+    // and a "3" six pixels tall at 1× was a blur of half-lit columns.)
+    let baseline = px((top + (fit.disc + fit.caps) / 2.0) / s);
+    let pen = px((left + (wide - f32::from(ink_wide) * s) / 2.0 - f32::from(bearing) * s).round() / s);
+    let (top, tall) = (baseline - line.ascent, line.ascent + line.descent);
+    let _ = line.paint(point(pen, top), tall, g);
+    // (To the layout review the figures are where their ink is: the room
+    // a person sees round them, not round a "1"'s wider advance.)
+    crate::review::text(g, Bounds { origin: point(pen + bearing, top), size: size(ink_wide, tall) }, baseline, &line.text, fit.font_size);
     disc
 }
 

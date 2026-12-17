@@ -241,9 +241,9 @@ impl ArmadaApp {
             let ink = style::c(p.panel_text);
             let mut right = b.right() - px(16.);
             if let Some((n, words)) = &pending {
-                right -= px(style::count_width(n, 15., 10.));
+                right -= px(style::count_width(n));
                 let caps = style::baseline_at(g, y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.);
-                let bounds = style::count(g, right, caps, n, 15., 10., style::c(WARNING_AMBER), style::ink_on(WARNING_AMBER), (b.top(), b.bottom()));
+                let bounds = style::count(g, right, caps, n, style::c(WARNING_AMBER), style::ink_on(WARNING_AMBER), (b.top(), b.bottom()));
                 g.agent(olo_kit::agent::Node { role: "Status", name: Some(words.clone().into()), value: Some(n.clone().into()), bounds, enabled: true, ..Default::default() });
                 right -= px(m::TIGHT);
             }
