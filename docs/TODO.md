@@ -19658,6 +19658,25 @@ spaces when another filter changes. Four tests, each failing on main
     for a document (P3).
   - Whether Japanese wants a space between a figure and its counter
     word still needs a native reader (from the number formats review).
+  - Window-wide pointer and drag handlers outlive a pane that was put
+    away: `dispatch.rs:955` sends movement and button events to every
+    registered node, detached ones included, and `:750` does the same
+    for a release outside, so a list out of sight can still finish a
+    drag or open a row (`kit/src/widgets/list.rs:1487`). Found while
+    fixing the keyboard's half of this (`54bacbe7c`) (P3).
+  - A whole-app move to an Agent Screen loses its success reply:
+    `kit-base/src/commands.rs:593` asks for the move synchronously,
+    `kit/src/agent.rs:429` execs on the same thread before the answer
+    is written, and `screen-pane/src/moving.rs:268` then falls back to
+    the proxy although the app moved (P3).
+  - Armada's `tree_rows::armadas_cells_and_sentences_read_in_german`
+    reads Manage Hosts after one flush, before the dialog has grown to
+    fit ("Getrennt" isn't shown, 1 run in 40 on a busy host). It is
+    the same race as the Manage Hosts layout lint below: wait for the
+    size, not for one flush (P3, flaky).
+  - German History in Armada's Screens keeps "Time:" in English, and
+    at 1060 × 680 pt History's transport shows no speed field, so the
+    chosen speed shows only in the Screen menu (P3).
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
@@ -36299,6 +36318,17 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Armada stopped hearing its keys after a click (P2).**~~ Found
+  on 2026-12-17 while driving the new shortcuts, and on `main` since
+  their first stage: ⌘N for a file manager, a click on an agent, then
+  ⌘1 did nothing until another click. Armada keeps Files alive when an
+  agent takes its place, and a retained view taken out of its window
+  kept the keyboard: its list still heard Down, and no key reached the
+  window's menus. The window now gives up a focus that no longer
+  reaches its root once the pass has placed its views (`54bacbe7c`,
+  test `focus_detached.rs`). Armada's own order (the keyboard given
+  before the selection changes) is mended with the sidebar's rows in
+  the redesign's first Armada commit, with a test of a real click.
 - ~~**Leftovers from the number formats review (P3).**~~ Two commits
   on 2026-12-17. Kache's day card and its captions are whole in German
   and five more languages, "Hit (remote)" no longer reads as a removed
