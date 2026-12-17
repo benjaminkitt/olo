@@ -1166,6 +1166,8 @@ impl Deskbar {
             .icon("lock-screen")
             .item("Log Out", "logout")
             .icon("log-out")
+            .item("Sleep", "sleep")
+            .icon("weather-clear-night")
             .item("Restart", "restart")
             .icon("restart")
             .item("Shut Down", "shutdown")
@@ -1908,6 +1910,15 @@ impl Deskbar {
                 "find" => spawn("olo-tracker --find"),
                 "lock" => request(Request::Lock),
                 "logout" => request(Request::Quit),
+                // Sleep loses nothing, so it isn't asked first. logind may
+                // take a moment (and polkit may ask): not on the UI thread.
+                "sleep" => {
+                    std::thread::spawn(|| {
+                        if let Err(e) = olo_system::power::suspend() {
+                            tracing::warn!("Sleep: {e}");
+                        }
+                    });
+                }
                 "restart" => tell(Msg::Effect(Effect::ConfirmPower(Power::Restart))),
                 "shutdown" => tell(Msg::Effect(Effect::ConfirmPower(Power::ShutDown))),
                 _ => {}
