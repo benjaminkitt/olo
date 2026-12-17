@@ -115,12 +115,6 @@ something nobody here has is in "Blocked", with what it waits for.
   viewer's two alerts with a bold first line. A Rex test that took
   PID 1 for another account's (it is the test's own under stay-home)
   lands with it.
-- **Three Olo Doctor faults, one bundle (P2, P3, P3).** Handed to the
-  bugs lane at 17:34 UTC on 2026-12-17, plan first: a driver said to
-  be both missing and installed, firmware promised when only the
-  kernel can change, and two filter labels that read alike in
-  Chinese. Their entries are under "Not started" until the plan is
-  agreed; the sentences are the lead's to write.
 - **Clear Site Data misses a cache that was locked at launch (P2).**
   Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
   sends the validator. A site's RequestServer that is still closing
@@ -19980,27 +19974,12 @@ spaces when another filter changes. Four tests, each failing on main
   card sleep, an unknown maker, NVIDIA drivers and Intel video landed
   in `160131a1f`. Built-in sound, graphics memory in swap and
   large pages followed in `e74aad79e`.
-- **Doctor promises firmware when only the kernel can change (P3).**
-  Reproduced on two private cards. Fedora offered just `kernel`.
-  Arch offered just `linux-zen` through OS Updates. Both said
-  “A newer kernel and firmware are waiting”. Distinguish kernel,
-  firmware and both. Check the report as well as the translated
-  window. Keep the existing actions.
-- **Doctor can say a driver is both missing and installed (P2).**
-  Reproduced with an unbound NVIDIA card, no nouveau module and
-  akmod-nvidia installed. The card and report both give the two
-  explanations together. Distinguish the driver in use from the
-  package on disk. Preserve any genuinely useful repair.
 - **Two intermittent Armada tests (P2).** In separate runs on the
   Account Pool journal branch, the Claude Code test missed its
   countdown and the waiting hook reported StoredInInbox after the
   simulated update. Both passed unchanged alone, in test-changed
   and in a further private run. Check what the watcher and the
   caller can see during each transition. Keep the delivery checks.
-- **Doctor has two identical filter labels in Chinese (P3).** Both
-  Suggestions and Recommendations read 建议 in Simplified Chinese
-  and 建議 in Traditional Chinese. Give each its own label. Check
-  both the wide footer and the narrow menu with both kinds present.
 - **Activity Monitor's empty Tuning table runs past its header (P3)**:
   with no readable settings the table is 6 points taller than its
   18-point header. In a vertical third a 14-point horizontal scrollbar
@@ -36450,6 +36429,14 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Three Olo Doctor faults (P2, P3, P3).**~~ Found already on
+  `main` at 17:35 UTC on 2026-12-17 when the bugs lane was handed
+  them from entries nobody had closed. Doctor tells an NVIDIA driver
+  that is not in use from its package on disk (`8b7c8884b`), says
+  which of kernel and firmware an update brings and asks for a
+  restart only for a kernel (`6d7b55c23`), and its Chinese filters
+  read 建议 and 推荐项, 建議 and 推薦項目 (`963b83e5e`). All three
+  landed between 02:33 and 04:22 UTC that day with fixture tests.
 - ~~**A second request for a cached address waited behind a reader
   that stopped reading (P3, #56).**~~ The engine's queue cap of 224
   KiB paused a transfer even while it filled a cache entry, so a
