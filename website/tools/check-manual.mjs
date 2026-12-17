@@ -233,7 +233,13 @@ const cases = [
     { check: `${SHOWN} === '12' || ${SHOWN}`, label: "a swipe to the left turns to the next page" },
     { swipe: { on: "#manual .page[data-page='12'] .pg-body > p", dx: -170, second: "#manual .mn-top .mn-name" } }, { wait: 400 },
     { check: `${SHOWN} === '12' || ${SHOWN}`, label: "with a second finger down on the bar meanwhile, it doesn't" },
-    { eval: "location.hash = '#manual/p-16'" }, { wait: 400 }, { eval: "document.querySelector('#manual .page[data-page=\"16\"] .listing').scrollIntoView({ block: 'center' })" }, { wait: 300 },
+    { eval: "location.hash = '#manual/p-16'" }, { wait: 400 },
+    // The Guide breaks long commands across lines. Give this swipe a line wider than the phone.
+    { eval: `(() => {
+      const listing = document.querySelector("#manual .page[data-page='16'] .listing");
+      listing.append("\\n$ oa job run website landing-gate --slot build -- tools/land-batch 4");
+      listing.scrollIntoView({ block: "center" });
+    })()` }, { wait: 300 },
     { check: "(l => l.scrollWidth > l.clientWidth + 1 || 'the listing fits: nothing to test')(document.querySelector('#manual .page[data-page=\"16\"] .listing'))", label: "(page 16's listing scrolls sideways on a phone)" },
     { swipe: { on: "#manual .page[data-page='16'] .listing", dx: -170 } }, { wait: 400 },
     { check: `${SHOWN} === '16' || ${SHOWN}`, label: "nor does one across a listing that scrolls sideways" } ] },

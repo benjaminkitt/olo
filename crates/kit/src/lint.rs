@@ -199,7 +199,7 @@ fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool
 /// The window drawn at the size it has come to rest at: one that sizes
 /// itself to what it shows asks for that size and is given it, a turn
 /// or two later.
-fn settle<V: View>(window: &WindowHandle<V>) {
+pub fn settle<V: View>(window: &WindowHandle<V>) {
     // Laid out at a size that stays, and nothing it asked for still to
     // come: a window that fits what it shows asks for a size once its
     // content says how tall it is (on the looper, before the next `on`),

@@ -18,7 +18,17 @@ pub use olo_interface::agent::Node;
 
 /// How long a window's looper has to answer (one that's busy is left
 /// out: an agent isn't kept waiting on it).
+#[cfg(not(all(test, feature = "lint")))]
 const WAIT: Duration = Duration::from_millis(1000);
+#[cfg(not(all(test, feature = "lint")))]
+const REVIEW_WAIT: Duration = Duration::from_millis(3000);
+
+// A busy looper can miss the live socket deadline during a headless
+// test. Wait for its answer unless the window hangs.
+#[cfg(all(test, feature = "lint"))]
+const WAIT: Duration = crate::lint::DRAWN_GUARD;
+#[cfg(all(test, feature = "lint"))]
+const REVIEW_WAIT: Duration = crate::lint::DRAWN_GUARD;
 
 type ExtendTree = std::rc::Rc<dyn Fn(&mut WindowCx, TreeReply)>;
 
@@ -306,7 +316,7 @@ fn frames() -> Vec<FrameTimes> {
 /// at what a tab whose click opens a menu offers (Telegram's More).
 pub(crate) fn reviews(menus: bool) -> Vec<WindowReview> {
     let dark = crate::theme::palette().mode != olo_theme::ThemeMode::Light;
-    olo_interface::ask_windows_with(Duration::from_millis(3000), move |cx, reply| {
+    olo_interface::ask_windows_with(REVIEW_WAIT, move |cx, reply| {
         let menu = cx.window_state::<crate::review::NotReviewed>().0;
         if protected(cx) || (menu && !menus) {
             return;

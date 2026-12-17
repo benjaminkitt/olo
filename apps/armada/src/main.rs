@@ -10924,13 +10924,11 @@ mod tree_rows {
         assert_eq!(olo_kit::words::tr("working"), "arbeitet", "not in German: no German catalog in Olo's data?");
         // (Everything a window shows: the lines it paints and its nodes' names.)
         fn seen<V: View>(window: &WindowHandle<V>) -> Vec<String> {
-            let (tx, rx) = mpsc::channel();
-            window.with(move |cx| {
-                let _ = tx.send(olo_kit::review::drawn_lines(cx).into_iter().map(|(words, ..)| words).collect::<Vec<String>>());
-            });
-            let mut said = rx.recv_timeout(Duration::from_secs(10)).expect("the window's looper answers");
-            said.extend(olo_kit::lint::nodes(window).into_iter().filter_map(|n| n.name));
-            said
+            olo_kit::lint::drawn(window, |cx| {
+                let mut said = olo_kit::review::drawn_lines(cx).into_iter().map(|(words, ..)| words).collect::<Vec<_>>();
+                said.extend(olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name));
+                said
+            })
         }
         let mut config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         config.user.handle = "dana".into();
@@ -11064,14 +11062,12 @@ mod tree_rows {
         let connection = crate::host_dialog::HostsConnection { active_host_id: None, connected_host_id: None, states, containers: None, settings_held: false };
         let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() };
         let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
-        ask(&dialog, |_, _| ());
-        shows_in(&dialog, "Getrennt");
-        shows_in(&dialog, "Lokaler Socket");
-        dialog.close();
-        fn shows_in<V: View>(window: &WindowHandle<V>, words: &str) {
-            let said = seen(window);
+        olo_kit::lint::settle(&dialog);
+        let said = seen(&dialog);
+        for words in ["Getrennt", "Lokaler Socket"] {
             assert!(said.iter().any(|s| s == words), "“{words}” isn't shown: {said:?}");
         }
+        dialog.close();
     }
 
     /// What the connection says when it fails reads in the person's language where it is
