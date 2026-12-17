@@ -91,6 +91,20 @@ something nobody here has is in "Blocked", with what it waits for.
   comes whole again, 108,486 bytes of JSON; first Agent Screens
   took 360 ms at 25 ms each way. Fifty quiet agents sent no daemon
   messages.
+  The lead's decision at 18:16 UTC, in two stages. Stage 1 has its
+  go and changes only Armada: every switch draws from what the
+  client holds and reads behind the frame, each project's lists are
+  read in the background when the host connects, nothing asks for a
+  terminal that isn't shown, a switch starts no channel or bridge
+  process, and Agent Screens' three commands run once at connect.
+  Stage 2 is planned next: the Helm preview stream also watches
+  every running agent the person may read (its 64 tiles), a switch
+  paints the held frame in the terminal pane and the attach installs
+  the live terminal behind it, and a new client gets the attach
+  answer packed. Not taken from the builder's plan: a second stream,
+  a terminal model that paints grids, a host model with revisions
+  for every page, and a change to the transports' keepalives, which
+  stay.
 - **Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture (Ben's
   requests).** Ben, 2026-12-17 at 17:50 UTC: "feat req: when in the
   quick viewer -- including when viewing a file in armada in eg agent
