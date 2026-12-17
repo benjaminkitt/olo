@@ -288,12 +288,30 @@ impl<'a, 'b, 'c> Ui<'a, 'b, 'c> {
         self.bbox_of(title, true, true, build);
     }
 
-    fn bbox_of(&mut self, title: &str, grow: bool, can_reset: bool, build: impl FnOnce(&mut Self)) {
+    /// A ruled heading with the same Undo and Reset behavior as a box.
+    pub fn settings_section(&mut self, title: &'static str, build: impl FnOnce(&mut Self)) {
+        use olo_kit::widgets::{TextButton, heading, separator};
+
+        let (items, probes) = self.group_items(title, build);
+        let title_text = olo_kit::words::of(title);
+        let mut row = div().flex().flex_row().items_center().gap(px(m::STACK)).child(heading(title_text.clone())).child(div().flex_1().min_w_0().child(separator()));
+        if self.enabled && (changed(&probes) || every_reset() && !probes.is_empty()) {
+            let name = olo_kit::tr!("Reset of “{}”", title_text);
+            row = row.child(TextButton::new("Reset").id(format!("reset-{title}")).on_click(move |_, _| prefs().edit_as("", &name, |s| reset(s, &probes))));
+        }
+        self.add(div().relative().flex().flex_col().gap(px(m::STACK)).child(crate::security::section_group(title)).child(row).children(items));
+    }
+
+    fn group_items(&mut self, title: &str, build: impl FnOnce(&mut Self)) -> (Vec<Element>, Vec<Probe>) {
         self.boxes.push(Vec::new());
         self.titles.push(title.to_owned());
         let items = self.collect(build);
         self.titles.pop();
-        let probes = self.boxes.pop().unwrap_or_default();
+        (items, self.boxes.pop().unwrap_or_default())
+    }
+
+    fn bbox_of(&mut self, title: &str, grow: bool, can_reset: bool, build: impl FnOnce(&mut Self)) {
+        let (items, probes) = self.group_items(title, build);
         // (A box's title is the panel's own words, whatever it's given as.)
         let mut b = if title.is_empty() { BBox::plain() } else { BBox::new(olo_kit::words::of_text(title)) };
         if grow {

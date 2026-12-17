@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Touchpad gestures have their own tab
+
+*02:58* — The Gestures tab in Touchpad & Mouse groups scrolling, dragging and swiping. You can choose what happens when you swipe with three fingers and see which gestures switch workspaces.
+
+![Touchpad gestures have their own tab](2026-12-17/025827-touchpad-gestures-have-their-own-tab.png)
+
+### Keyboard shows both steps of a shortcut
+
+*02:58* — In Keyboard ▸ Shortcuts, select a command and press Return to change its keys. Here, Control+Shift+I followed by A moves the window to the left half of the screen.
+
+![Keyboard shows both steps of a shortcut](2026-12-17/025827-keyboard-shows-both-steps-of-a-shortcut.png)
+
 ### Doctor now shows when the NVIDIA package is installed but no driver is active
 
 *02:32*

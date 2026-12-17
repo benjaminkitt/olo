@@ -33947,3 +33947,66 @@ Modifier {} réglages sur {}
 
 {} tabs
 {} onglets
+
+Find a command or key…
+Chercher une commande ou une touche…
+
+Glow new windows
+Illuminer les nouvelles fenêtres
+
+Mouse and touchpad
+Souris et pavé tactile
+
+Mute input
+Couper l’entrée
+
+Mute output
+Couper la sortie
+
+Return edits the selected shortcut.
+Appuyez sur Entrée pour modifier le raccourci sélectionné.
+
+Second key
+Seconde touche
+
+Startup
+Démarrage
+
+This Mouse
+Cette souris
+
+Try the keys
+Tester les touches
+
+Type a letter to choose an item. Esc hides the hints.
+Tapez une lettre pour choisir un élément. Échap masque les indications.
+
+Window titles
+Titres des fenêtres
+
+Train Again…
+Réentraîner…
+
+No sound server is running.
+Aucun serveur audio n’est en cours d’exécution.
+
+Mouse defaults
+Réglages par défaut de la souris
+
+Recommended for it: {}.
+Réglage conseillé : {}.
+
+{} characters
+{} caractères
+
+Choose On or Scheduled to adjust warmth.
+Choisissez « Activé » ou « Planifié » pour régler la chaleur des couleurs.
+
+Hold Fn for F1 to F12.
+Maintenez Fn pour utiliser les touches F1 à F12.
+
+Hold Fn to use the symbols on the keys.
+Maintenez Fn pour utiliser les symboles des touches.
+
+Press the Globe key alone to show emoji
+Appuyer sur la touche Globe seule pour afficher les émojis

@@ -33648,3 +33648,66 @@ other: {n} 個轉送連接埠
 
 {} tabs
 {} 個分頁
+
+Find a command or key…
+尋找指令或按鍵…
+
+Glow new windows
+醒目顯示新視窗
+
+Mouse and touchpad
+滑鼠和觸控板
+
+Mute input
+將輸入靜音
+
+Mute output
+將輸出靜音
+
+Return edits the selected shortcut.
+按 Return 鍵編輯所選的快速鍵。
+
+Second key
+第二個鍵
+
+Startup
+啟動
+
+This Mouse
+此滑鼠
+
+Try the keys
+測試按鍵
+
+Type a letter to choose an item. Esc hides the hints.
+輸入字母來選取項目。按 Esc 隱藏提示。
+
+Window titles
+視窗標題
+
+Train Again…
+重新訓練…
+
+No sound server is running.
+音效伺服器未執行。
+
+Mouse defaults
+滑鼠預設值
+
+Recommended for it: {}.
+此裝置的建議值為{}。
+
+{} characters
+{} 個字元
+
+Choose On or Scheduled to adjust warmth.
+選取「開」或「已計劃」即可調整色溫。
+
+Hold Fn for F1 to F12.
+按住 Fn 即可使用 F1 至 F12。
+
+Hold Fn to use the symbols on the keys.
+按住 Fn 即可使用按鍵上符號所示的功能。
+
+Press the Globe key alone to show emoji
+單按地球儀鍵顯示表情符號

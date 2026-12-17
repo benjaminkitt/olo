@@ -33648,3 +33648,66 @@ other: 전달된 포트 {n}개
 
 {} tabs
 탭 {}개
+
+Find a command or key…
+명령 또는 키 찾기…
+
+Glow new windows
+새 창 강조 표시
+
+Mouse and touchpad
+마우스 및 터치패드
+
+Mute input
+입력 음소거
+
+Mute output
+출력 음소거
+
+Return edits the selected shortcut.
+Enter 키를 눌러 선택한 단축키를 편집합니다.
+
+Second key
+두 번째 키
+
+Startup
+시작 시
+
+This Mouse
+이 마우스
+
+Try the keys
+키 테스트
+
+Type a letter to choose an item. Esc hides the hints.
+문자를 입력해 항목을 선택합니다. Esc 키로 힌트를 숨깁니다.
+
+Window titles
+창 제목
+
+Train Again…
+다시 학습…
+
+No sound server is running.
+실행 중인 사운드 서버가 없습니다.
+
+Mouse defaults
+마우스 기본 설정
+
+Recommended for it: {}.
+이 기기 권장값: {}.
+
+{} characters
+{}자
+
+Choose On or Scheduled to adjust warmth.
+색 온도를 조절하려면 ‘켬’ 또는 ‘예약됨’을 선택하세요.
+
+Hold Fn for F1 to F12.
+Fn을 누른 채 F1부터 F12까지 사용하세요.
+
+Hold Fn to use the symbols on the keys.
+Fn을 누른 채 키에 표시된 기호의 기능을 사용하세요.
+
+Press the Globe key alone to show emoji
+지구본 키만 눌러 이모지 표시

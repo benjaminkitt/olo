@@ -33943,3 +33943,66 @@ other: {n} doorgestuurde poorten
 
 {} tabs
 {} tabbladen
+
+Find a command or key…
+Zoek een opdracht of toets…
+
+Glow new windows
+Nieuwe vensters laten oplichten
+
+Mouse and touchpad
+Muis en touchpad
+
+Mute input
+Invoer dempen
+
+Mute output
+Uitvoer dempen
+
+Return edits the selected shortcut.
+Druk op Enter om de gekozen sneltoets te bewerken.
+
+Second key
+Tweede toets
+
+Startup
+Opstarten
+
+This Mouse
+Deze muis
+
+Try the keys
+Toetsen testen
+
+Type a letter to choose an item. Esc hides the hints.
+Typ een letter om een onderdeel te kiezen. Esc verbergt de hints.
+
+Window titles
+Venstertitels
+
+Train Again…
+Opnieuw trainen…
+
+No sound server is running.
+Er is geen geluidsserver actief.
+
+Mouse defaults
+Standaardinstellingen voor de muis
+
+Recommended for it: {}.
+Aanbevolen: {}.
+
+{} characters
+{} tekens
+
+Choose On or Scheduled to adjust warmth.
+Kies ‘Aan’ of ‘Gepland’ om de kleurwarmte aan te passen.
+
+Hold Fn for F1 to F12.
+Houd Fn ingedrukt voor F1 tot en met F12.
+
+Hold Fn to use the symbols on the keys.
+Houd Fn ingedrukt om de symbolen op de toetsen te gebruiken.
+
+Press the Globe key alone to show emoji
+Druk alleen op de wereldboltoets om emoji te tonen

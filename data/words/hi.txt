@@ -33949,3 +33949,66 @@ other: {n} फ़ॉरवर्ड किए गए पोर्ट
 
 {} tabs
 {} टैब
+
+Find a command or key…
+कमांड या कुंजी खोजें…
+
+Glow new windows
+नई विंडो चमकाएँ
+
+Mouse and touchpad
+माउस और टचपैड
+
+Mute input
+इनपुट म्यूट करें
+
+Mute output
+आउटपुट म्यूट करें
+
+Return edits the selected shortcut.
+चुना हुआ शॉर्टकट बदलने के लिए Enter दबाएँ।
+
+Second key
+दूसरी कुंजी
+
+Startup
+स्टार्टअप
+
+This Mouse
+यह माउस
+
+Try the keys
+कुंजियाँ आज़माएँ
+
+Type a letter to choose an item. Esc hides the hints.
+आइटम चुनने के लिए एक अक्षर टाइप करें। संकेत छिपाने के लिए Esc दबाएँ।
+
+Window titles
+विंडो शीर्षक
+
+Train Again…
+फिर से प्रशिक्षित करें…
+
+No sound server is running.
+कोई ध्वनि सर्वर नहीं चल रहा है।
+
+Mouse defaults
+माउस की डिफ़ॉल्ट सेटिंग
+
+Recommended for it: {}.
+इसके लिए सुझाव: {}।
+
+{} characters
+{} अक्षर
+
+Choose On or Scheduled to adjust warmth.
+रंगों की गर्माहट बदलने के लिए “चालू” या “तय समय पर” चुनें।
+
+Hold Fn for F1 to F12.
+F1 से F12 के लिए Fn दबाए रखें।
+
+Hold Fn to use the symbols on the keys.
+कुंजियों पर बने चिह्नों का उपयोग करने के लिए Fn दबाए रखें।
+
+Press the Globe key alone to show emoji
+इमोजी दिखाने के लिए सिर्फ़ ग्लोब कुंजी दबाएँ

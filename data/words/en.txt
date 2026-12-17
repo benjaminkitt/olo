@@ -11214,3 +11214,24 @@ on disk
 {} of {} settings to change
 {} settings to change
 {} tabs
+Find a command or key…
+Glow new windows
+Mouse and touchpad
+Mute input
+Mute output
+Return edits the selected shortcut.
+Second key
+Startup
+This Mouse
+Try the keys
+Type a letter to choose an item. Esc hides the hints.
+Window titles
+Train Again…
+No sound server is running.
+Mouse defaults
+Recommended for it: {}.
+{} characters
+Choose On or Scheduled to adjust warmth.
+Hold Fn for F1 to F12.
+Hold Fn to use the symbols on the keys.
+Press the Globe key alone to show emoji

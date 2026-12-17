@@ -722,10 +722,10 @@ impl Panel {
             // code beneath while a receiver shows one.
             Panel::AirPlay => (500, 360),
             Panel::AirPods => (960, 622),
-            Panel::Appearance => (420, 482),
+            Panel::Appearance => (472, 506),
             Panel::Backgrounds => (760, 720),
             Panel::Backup => (548, 462),
-            Panel::Bluetooth => (560, 340),
+            Panel::Bluetooth => (750, 350),
             // (The calendar, the clock beside it and the zones' list are
             // 372 points across: the tab's page, within the window's inset
             // and the tab view's, 16 each side.)
@@ -741,8 +741,8 @@ impl Panel {
             // labels, and let the height follow the display's rows.
             Panel::Display => (1000, 300),
             Panel::Integrations => (540, 344),
-            Panel::Keyboard => (580, 680),
-            Panel::Language => (460, 240),
+            Panel::Keyboard => (580, 556),
+            Panel::Language => (446, 222),
             // Eight tabs, each name whole in the language shown (the
             // window wider for them, `network::least_width`); Hosts' four
             // columns; Shaping's two ways side by side.
@@ -751,26 +751,17 @@ impl Panel {
             // Its Watchdog tab's thresholds two by two, each a pair of
             // sliders; as tall as its tallest tab, Disks.
             Panel::Performance => (900, 680),
-            // How the phone stands, then what's told of beside where
-            // codes go.
-            Panel::Phone => (820, 464),
+            Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
             Panel::Security => (612, 300),
             // The list, as tall as a session's services want, and the
             // chosen one's words and buttons under it.
             Panel::Services => (760, 520),
-            // As tall as its devices need, which is a machine's own (no
-            // list in it shrinks): the height is only its least. The
-            // lint's test devices, the most a machine shows, need 466; a
-            // machine with fewer kept that, empty below (Ben's).
-            Panel::Sound => (800, 160),
+            Panel::Sound => (496, 192),
             // The themes, the chosen one's colour sets beside them.
             Panel::Themes => (824, 600),
-            // Tall enough for Touch with both of its notes (a pad with no
-            // pressure and the Apple driver's click thresholds); as wide as
-            // its longest pop-up's choice needs (`window_width`).
-            Panel::Touchpad => (crate::touchpad::window_width(), 600),
+            Panel::Touchpad => (crate::touchpad::window_width(), 326),
             // (Its windowing mode's menus begin on one edge, after "Number
             // of main windows:": at 760 the longest choice, "First, as the
             // main window", was cut short there.)
@@ -1184,9 +1175,9 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     } else {
         root.child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).children(items))
     };
-    let close = || Button::new("Close").on_click(|_, cx| cx.request_close());
+    let close = |enabled| Button::new("Close").enabled(enabled).on_click(|_, cx| cx.request_close());
     if !resettable || page.places_revert() {
-        if panel == Panel::Rex {
+        if matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound) {
             let mut footer = div().flex().flex_row().px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
             if inspecting
                 && let State::Rex(st) = &mut v.state
@@ -1196,7 +1187,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             } else {
                 footer = footer.child(div().flex_1());
             }
-            return framed(root.child(footer.child(close())));
+            return framed(root.child(footer.child(close(true))));
         }
         return framed(root);
     }
@@ -1228,7 +1219,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
         .pb(px(m::WINDOW_INSET))
         .child(Button::new("Defaults").min_width(m::BUTTON_MIN_WIDTH).enabled(to_defaults).on_click(move |_, _| page.reset_pressed("Defaults", &Settings::default())))
         .child(Button::new("Revert").min_width(m::BUTTON_MIN_WIDTH).enabled(to_opened).on_click(move |_, _| page.reset_pressed("Revert", &opened)));
-    let footer = if panel == Panel::Rex { footer.child(div().flex_1()).child(close()) } else { footer };
+    let footer = if matches!(panel, Panel::Rex | Panel::Appearance | Panel::Keyboard | Panel::Language | Panel::Touchpad) { footer.child(div().flex_1()).child(close(!typing)) } else { footer };
     framed(root.child(footer))
 }
 

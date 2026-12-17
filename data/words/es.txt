@@ -33951,3 +33951,66 @@ Cambiar {} de {} ajustes
 
 {} tabs
 {} pestañas
+
+Find a command or key…
+Buscar un comando o una tecla…
+
+Glow new windows
+Resaltar las ventanas nuevas
+
+Mouse and touchpad
+Ratón y panel táctil
+
+Mute input
+Silenciar entrada
+
+Mute output
+Silenciar salida
+
+Return edits the selected shortcut.
+Pulsa Intro para editar el atajo seleccionado.
+
+Second key
+Segunda tecla
+
+Startup
+Inicio
+
+This Mouse
+Este ratón
+
+Try the keys
+Probar las teclas
+
+Type a letter to choose an item. Esc hides the hints.
+Pulsa una letra para elegir un elemento. Esc oculta las pistas.
+
+Window titles
+Títulos de ventana
+
+Train Again…
+Volver a entrenar…
+
+No sound server is running.
+No hay ningún servidor de sonido en ejecución.
+
+Mouse defaults
+Ajustes predeterminados del ratón
+
+Recommended for it: {}.
+Recomendado: {}.
+
+{} characters
+{} caracteres
+
+Choose On or Scheduled to adjust warmth.
+Elige «Activado» o «Programado» para ajustar la calidez.
+
+Hold Fn for F1 to F12.
+Mantén pulsada Fn para usar de F1 a F12.
+
+Hold Fn to use the symbols on the keys.
+Mantén pulsada Fn para usar los símbolos de las teclas.
+
+Press the Globe key alone to show emoji
+Pulsar solo la tecla del globo para mostrar los emojis

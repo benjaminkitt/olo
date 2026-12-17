@@ -34536,3 +34536,66 @@ other: {n} перенаправленных портов
 
 {} tabs
 Вкладок: {}
+
+Find a command or key…
+Найти команду или клавишу…
+
+Glow new windows
+Подсвечивать новые окна
+
+Mouse and touchpad
+Мышь и сенсорная панель
+
+Mute input
+Отключить звук на входе
+
+Mute output
+Отключить звук на выходе
+
+Return edits the selected shortcut.
+Нажмите Enter, чтобы изменить выбранное сочетание.
+
+Second key
+Вторая клавиша
+
+Startup
+Запуск
+
+This Mouse
+Эта мышь
+
+Try the keys
+Проверить клавиши
+
+Type a letter to choose an item. Esc hides the hints.
+Введите букву, чтобы выбрать элемент. Нажмите Esc, чтобы скрыть подсказки.
+
+Window titles
+Заголовки окон
+
+Train Again…
+Повторить обучение…
+
+No sound server is running.
+Звуковой сервер не запущен.
+
+Mouse defaults
+Настройки мыши по умолчанию
+
+Recommended for it: {}.
+Рекомендуется: {}.
+
+{} characters
+{} знаков
+
+Choose On or Scheduled to adjust warmth.
+Чтобы настроить теплоту цвета, выберите «Включено» или «По расписанию».
+
+Hold Fn for F1 to F12.
+Удерживайте Fn для клавиш с F1 по F12.
+
+Hold Fn to use the symbols on the keys.
+Удерживайте Fn, чтобы использовать функции, обозначенные на клавишах.
+
+Press the Globe key alone to show emoji
+Нажатие клавиши с глобусом открывает эмодзи

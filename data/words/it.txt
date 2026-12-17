@@ -33948,3 +33948,66 @@ Modifica {} impostazioni su {}
 
 {} tabs
 {} schede
+
+Find a command or key…
+Cerca un comando o un tasto…
+
+Glow new windows
+Illumina le nuove finestre
+
+Mouse and touchpad
+Mouse e touchpad
+
+Mute input
+Disattiva ingresso
+
+Mute output
+Disattiva uscita
+
+Return edits the selected shortcut.
+Premi Invio per modificare la scorciatoia selezionata.
+
+Second key
+Secondo tasto
+
+Startup
+Avvio
+
+This Mouse
+Questo mouse
+
+Try the keys
+Prova i tasti
+
+Type a letter to choose an item. Esc hides the hints.
+Digita una lettera per scegliere un elemento. Esc nasconde i suggerimenti.
+
+Window titles
+Titoli delle finestre
+
+Train Again…
+Ripeti addestramento…
+
+No sound server is running.
+Nessun server audio in esecuzione.
+
+Mouse defaults
+Impostazioni predefinite del mouse
+
+Recommended for it: {}.
+Valore consigliato: {}.
+
+{} characters
+{} caratteri
+
+Choose On or Scheduled to adjust warmth.
+Scegli “Attivato” o “Pianificato” per regolare il calore dei colori.
+
+Hold Fn for F1 to F12.
+Tieni premuto Fn per usare i tasti da F1 a F12.
+
+Hold Fn to use the symbols on the keys.
+Tieni premuto Fn per usare i simboli sui tasti.
+
+Press the Globe key alone to show emoji
+Premi solo il tasto Globo per mostrare le emoji

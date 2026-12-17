@@ -706,6 +706,24 @@ fn ui_lint_display_automatic_choices_are_localized() {
     }
 }
 
+/// Scheduled adds both times and two sliders. With a gradual shift the
+/// footer used to fall below the bottom of a 1280 × 800 screen.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_scheduled_night_mode() {
+    let mut lint = Lint::new();
+    fresh();
+    let mut settings = Settings::default();
+    let night = &mut settings.appearance.night_light;
+    night.mode = olo_protocol::NightLightMode::Scheduled;
+    night.gradual = true;
+    crate::prefs().settings = Some(settings.clone());
+    let (w, h) = Panel::Appearance.size();
+    let options = WindowOptions::new(Panel::Appearance.window_title(), w as f32, h as f32).fits_content();
+    let found = lint.window(&options, move |cx| PanelView::new(Panel::Appearance, settings.clone(), cx));
+    assert_clean("Appearance with a gradual shift", &found);
+}
+
 /// Keyboard's Keyboards tab (beside the Keyboard tab the panel lint
 /// sees): the made-up keyboards plugged in, the Magic Keyboard with
 /// Touch ID among them, known, in its own box with its picture; and an
@@ -1017,7 +1035,7 @@ fn generic_group(group: &str, name: &str) -> String {
         "Fingerprints".into()
     } else if group == "Logitech G309 LIGHTSPEED" {
         "This Mouse".into()
-    } else if group == "Magic Keyboard with Touch ID and Numeric Keypad" && name == "Press 🌐 alone to show emoji" {
+    } else if group == "Magic Keyboard with Touch ID and Numeric Keypad" && name == "Press the Globe key alone to show emoji" {
         // Globe is shared. The function keys belong to each keyboard.
         "Built-in Keyboard".into()
     } else {
@@ -1093,12 +1111,35 @@ fn ui_lint_settings_index() {
                     trees.push((Some((*tab).to_owned()), nodes));
                 }
             }
+            // Index conditional controls with their section visible.
+            if panel == Panel::Touchpad {
+                for group in ["This Mouse", "TrackPoint"] {
+                    let nodes = lint.tree_after(
+                        &options,
+                        move |cx| PanelView::new(panel, Settings::default(), cx),
+                        move |v, cx| {
+                            olo_kit::View::message(v, crate::PanelMsg::Show { tab: None, group: Some(group.into()), name: None }, cx);
+                        },
+                    );
+                    assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == Some(group)), "missing {group} controls");
+                    trees.push((Some("Mouse".into()), nodes));
+                }
+            }
+            if panel == Panel::Appearance {
+                let mut prefs = crate::prefs();
+                let night = &mut prefs.settings.as_mut().unwrap().appearance.night_light;
+                night.mode = olo_protocol::NightLightMode::Scheduled;
+                night.gradual = true;
+            }
             for asus in [false, true].into_iter().take(if panel == Panel::Keyboard { 2 } else { 1 }) {
                 crate::keyboard::ASUS_DEMO.store(asus, std::sync::atomic::Ordering::Relaxed);
                 for (tab, nodes) in lint.trees(&options, move |cx| PanelView::at(panel, at, Settings::default(), cx)) {
                     trees.push((section.map(|s| s.name.to_owned()).or(tab), nodes));
                 }
                 crate::keyboard::ASUS_DEMO.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            if panel == Panel::Appearance {
+                crate::prefs().settings = Some(Settings::default());
             }
         }
         let tabs = trees.len();
@@ -1126,7 +1167,8 @@ fn ui_lint_settings_index() {
                 // sight.)
                 if (n.role == "Button" && (name.starts_with("Scroll ") || matches!(name.as_str(), "Defaults" | "Revert" | "Use Default" | "Searching…" | "Fix in Olo Doctor…" | "Test")))
                     || (panel == Panel::Ai && name == "Collapse")
-                    || (panel == Panel::Rex && matches!(name.as_str(), "All Hosts" | "Close"))
+                    || (panel == Panel::Rex && name == "All Hosts")
+                    || (matches!(name.as_str(), "Close" | "Reset") && n.role == "Button")
                     || (panel == Panel::Deskbar && name == "Find a widget…")
                     || this_machines(&name)
                 {

@@ -33946,3 +33946,66 @@ other: {n} weitergeleitete Ports
 
 {} tabs
 {} Tabs
+
+Find a command or key…
+Befehl oder Taste suchen…
+
+Glow new windows
+Neue Fenster aufleuchten lassen
+
+Mouse and touchpad
+Maus und Touchpad
+
+Mute input
+Eingang stummschalten
+
+Mute output
+Ausgang stummschalten
+
+Return edits the selected shortcut.
+Die Eingabetaste bearbeitet den gewählten Kurzbefehl.
+
+Second key
+Zweite Taste
+
+Startup
+Systemstart
+
+This Mouse
+Diese Maus
+
+Try the keys
+Tasten testen
+
+Type a letter to choose an item. Esc hides the hints.
+Drücken Sie zur Auswahl einen Buchstaben. Esc blendet die Hinweise aus.
+
+Window titles
+Fenstertitel
+
+Train Again…
+Erneut trainieren…
+
+No sound server is running.
+Es läuft kein Audioserver.
+
+Mouse defaults
+Mausvorgaben
+
+Recommended for it: {}.
+Dafür empfohlen: {}.
+
+{} characters
+{} Zeichen
+
+Choose On or Scheduled to adjust warmth.
+Wählen Sie „Ein“ oder „Geplant“, um die Wärme anzupassen.
+
+Hold Fn for F1 to F12.
+Halten Sie Fn für F1 bis F12 gedrückt.
+
+Hold Fn to use the symbols on the keys.
+Halten Sie Fn gedrückt, um die Symbole auf den Tasten zu verwenden.
+
+Press the Globe key alone to show emoji
+Globustaste allein drücken, um Emojis anzuzeigen

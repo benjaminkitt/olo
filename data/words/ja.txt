@@ -33648,3 +33648,66 @@ other: 転送ポート {n} 件
 
 {} tabs
 {} 個のタブ
+
+Find a command or key…
+コマンドまたはキーを検索…
+
+Glow new windows
+新しいウィンドウを光らせる
+
+Mouse and touchpad
+マウスとタッチパッド
+
+Mute input
+入力をミュート
+
+Mute output
+出力をミュート
+
+Return edits the selected shortcut.
+Return キーで選択したショートカットを編集します。
+
+Second key
+2 番目のキー
+
+Startup
+起動時
+
+This Mouse
+このマウス
+
+Try the keys
+キーのテスト
+
+Type a letter to choose an item. Esc hides the hints.
+文字を入力して項目を選択します。Esc キーでヒントを非表示にします。
+
+Window titles
+ウィンドウタイトル
+
+Train Again…
+再学習…
+
+No sound server is running.
+サウンドサーバーが実行されていません。
+
+Mouse defaults
+マウスの既定値
+
+Recommended for it: {}.
+推奨値：{}。
+
+{} characters
+{} 文字
+
+Choose On or Scheduled to adjust warmth.
+色の暖かさを調整するには「オン」または「スケジュール済み」を選びます。
+
+Hold Fn for F1 to F12.
+Fn を押しながら F1 から F12 を使えます。
+
+Hold Fn to use the symbols on the keys.
+Fn を押しながらキーの記号に対応する機能を使えます。
+
+Press the Globe key alone to show emoji
+地球儀キーだけを押して絵文字を表示

@@ -387,7 +387,7 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
                         .items_center()
                         .gap(px(m::SPACING))
                         .child(icon)
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(StringView::new(d.name.clone()).bold(true).cut(true)).child(StringView::new(note).dim(true)))
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(StringView::new(d.name.clone()).bold(true).cut(true)).child(StringView::new(note).dim(true).wrap(true)))
                         .child(button),
                 );
             }
@@ -412,9 +412,9 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
             };
             match ask {
                 Ask::Confirm(n) | Ask::ShowPasskey(n) => {
-                    ui.add(div().w_full().flex().flex_row().justify_center().child(StringView::new(olo_kit::tr!("Does “{}” show this number?", device)).bold(true)));
+                    ui.add(div().w_full().flex().flex_row().justify_center().child(StringView::new(olo_kit::tr!("Does “{}” show this number?", device)).bold(true).wrap(true)));
                     ui.add(code(format!("{n:06}")));
-                    ui.add(div().w_full().flex().flex_row().justify_center().child(StringView::new("If it does, confirm here, and on the phone too.").dim(true)));
+                    ui.add(div().w_full().flex().flex_row().justify_center().child(StringView::new("If it does, confirm here, and on the phone too.").dim(true).wrap(true)));
                     ui.space(m::SPACING * 0.5);
                     ui.add(
                         div()
@@ -512,7 +512,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             PhoneLink::Taken => state.trouble.clone(),
             other => format!("{}: {}", state.name, olo_kit::words::tr(other.words())),
         };
-        ui.add(StringView::new(what).wrap(true));
+        ui.add(StringView::new(what).bold(true).wrap(true));
         if let Some(b) = state.battery.filter(|_| connected) {
             ui.add(StatusBar::new(f32::from(b) / 100.0).label("Battery").trailing(format!("{b}%")));
         }
@@ -525,7 +525,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         if !state.contacts {
             parts.push(olo_kit::words::tr("Its contacts haven’t come (Sync Contacts, on the phone)").to_owned());
         }
-        ui.add(StringView::new(parts.join(" · ")).dim(true));
+        ui.add(StringView::new(parts.join(" · ")).dim(true).wrap(true));
         let mut buttons = div().flex().flex_row().flex_wrap().gap(px(m::SPACING));
         buttons = buttons.child(Button::new("Open Phone").on_click(move |_, _| spawn("olo-phone", "olo.phone")));
         if !connected {
@@ -550,8 +550,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     .flex_shrink_0();
     let said = div().flex_1().min_w_0().flex().flex_col().gap(px(m::SPACING)).children(status);
     let inside = div().flex().flex_row().items_start().gap(px(m::SPACING)).py(px(m::SPACING * 0.5)).child(picture).child(said);
-    ui.add(BBox::new(if state.kind == Kind::IPhone { "iPhone" } else { "Phone" }).child(inside));
-    ui.space(m::SPACING * 0.5);
+    ui.add(inside);
 
     let save = move |change: fn(&mut PhoneSettings, bool)| {
         move |on: &bool, _: &mut WindowCx| {
@@ -562,43 +561,34 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         }
     };
 
-    // (Two columns: what's told of; where codes go.)
-    let left = ui.collect(|ui| {
-        let items = ui.collect(|ui| {
-            ui.label("Tell me of:");
-            for choice in Notify::ALL {
-                let detail = match choice {
-                    Notify::Messages => "Messages: each as it comes, answered in place",
-                    Notify::Nothing => "Nothing",
-                };
-                ui.add_mark(RadioButton::new(detail, settings.notify == choice).on_select(move |_, _| {
-                    let mut s = link.shared.lock().unwrap().settings.clone();
-                    s.notify = choice;
-                    link.shared.lock().unwrap().settings = s.clone();
-                    let _ = link.tx.send(Job::Save(s));
-                }));
-            }
-            ui.add_mark(CheckBox::new("Show what a message says", settings.show_text).enabled(settings.notify == Notify::Messages).on_toggle(save(|s, on| s.show_text = on)));
-            // (An iPhone's, of every app, calls among them: its Show
-            // Notifications switch for this computer allows them.)
-            ui.add_mark(CheckBox::new("Show the phone’s other notifications", settings.others).on_toggle(save(|s, on| s.others = on)));
-            // (Answered or made here, a call's sound is here: the
-            // hands-free profile, for that call alone.)
-            ui.add_mark(CheckBox::new("Take calls on this computer", settings.calls).on_toggle(save(|s, on| s.calls = on)));
-        });
-        ui.add(BBox::new("Notifications").child(div().flex().flex_col().gap(px(m::SPACING)).py(px(m::SPACING * 0.5)).children(items)));
+    ui.ruled_section("Notifications", |ui| {
+        for choice in Notify::ALL {
+            let detail = match choice {
+                Notify::Messages => "Messages: each as it comes, answered in place",
+                Notify::Nothing => "Nothing",
+            };
+            ui.add_mark(RadioButton::new(detail, settings.notify == choice).on_select(move |_, _| {
+                let mut s = link.shared.lock().unwrap().settings.clone();
+                s.notify = choice;
+                link.shared.lock().unwrap().settings = s.clone();
+                let _ = link.tx.send(Job::Save(s));
+            }));
+        }
+        ui.add_mark(CheckBox::new("Show what a message says", settings.show_text).enabled(settings.notify == Notify::Messages).on_toggle(save(|s, on| s.show_text = on)));
+        // (An iPhone's, of every app, calls among them: its Show
+        // Notifications switch for this computer allows them.)
+        ui.add_mark(CheckBox::new("Show the phone’s other notifications", settings.others).on_toggle(save(|s, on| s.others = on)));
+        // (Answered or made here, a call's sound is here: the
+        // hands-free profile, for that call alone.)
+        ui.add_mark(CheckBox::new("Take calls on this computer", settings.calls).on_toggle(save(|s, on| s.calls = on)));
     });
-    // (One-time codes are set in Security ▸ Codes & Secrets, with the mail
-    // accounts': said here, a button away.)
-    let right = ui.collect(|ui| {
-        let items = ui.collect(|ui| {
-            let said = if settings.codes { "Codes texted to this phone are offered in the browser tab waiting for them." } else { "Codes texted to this phone aren’t looked for." };
-            ui.add(StringView::new(olo_kit::tr!("{} Choose where to look for codes in Security ▸ Codes & Secrets.", olo_kit::words::tr(said))).wrap(true));
-            ui.add(div().flex().flex_row().child(Button::new("Security…").on_click(|_, _| crate::prefs().handle_args(&["security".into(), "--tab".into(), "Codes & Secrets".into()]))));
-        });
-        ui.add(BBox::new("One-Time Codes").child(div().flex().flex_col().gap(px(m::SPACING)).py(px(m::SPACING * 0.5)).children(items)));
+    ui.ruled_section("One-Time Codes", |ui| {
+        let said = if settings.codes { "Codes texted to this phone are offered in the browser tab waiting for them." } else { "Codes texted to this phone aren’t looked for." };
+        ui.action_row(
+            olo_kit::tr!("{} Choose where to look for codes in Security ▸ Codes & Secrets.", olo_kit::words::tr(said)),
+            Button::new("Security…").on_click(|_, _| crate::prefs().handle_args(&["security".into(), "--tab".into(), "Codes & Secrets".into()])),
+        );
     });
-    ui.add_columns(left, right);
     if let Some(e) = error {
         ui.label(e);
     }
@@ -658,11 +648,17 @@ pub fn codes(ui: &mut Ui) {
             ui.add_mark(CheckBox::new("Offer a code in the browser tab waiting for it", settings.codes_in_browser).enabled(ui.enabled()).on_toggle(toggle(|s, on| s.codes_in_browser = on)));
             let names: Vec<SharedString> = AgentCodes::ALL.iter().map(|a| SharedString::from(a.label())).collect();
             let at = AgentCodes::ALL.iter().position(|a| *a == settings.agent_screens).unwrap_or(0);
-            ui.add(MenuField::new("phone-agent-codes", names, at).label("In an agent’s tab:").divider(olo_kit::widgets::divider_for(&["In an agent’s tab:"])).enabled(ui.enabled() && settings.codes_in_browser).on_change(move |i, _| {
-                let mut s = link.shared.lock().unwrap().settings.clone();
-                s.agent_screens = AgentCodes::ALL[*i];
-                save(s);
-            }));
+            ui.add(
+                MenuField::new("phone-agent-codes", names, at)
+                    .label("In an agent’s tab:")
+                    .divider(olo_kit::widgets::divider_for(&["In an agent’s tab:"]))
+                    .enabled(ui.enabled() && settings.codes_in_browser)
+                    .on_change(move |i, _| {
+                        let mut s = link.shared.lock().unwrap().settings.clone();
+                        s.agent_screens = AgentCodes::ALL[*i];
+                        save(s);
+                    }),
+            );
             ui.note(match settings.agent_screens {
                 AgentCodes::Give => "Olo tells you when it fills a matching code and asks if the match is uncertain.",
                 AgentCodes::Ask => "You’re asked each time a tab on an Agent Screen is the one waiting.",

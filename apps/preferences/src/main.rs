@@ -634,6 +634,9 @@ impl View for PanelView {
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
         let section = match &self.state {
             panel::State::Security(st) => st.tab.name(),
+            panel::State::Keyboard(st) => st.tab_name(),
+            panel::State::Touchpad(st) => st.tab_name(),
+            panel::State::Sound(st) => st.tab_name(),
             panel::State::Deskbar(st) if self.panel == Panel::Deskbar => st.tab_name(),
             _ => self.panel.sections().get(self.section).map(|s| s.name).unwrap_or_default(),
         };
@@ -753,6 +756,9 @@ impl View for PanelView {
                         _ => cx.after(LIGHT_AFTER, PanelMsg::Tab { tab: words::of_text(tab).to_string(), tries: 20 }),
                     }
                 }
+                if let (panel::State::Touchpad(st), Some(group)) = (&mut self.state, &group) {
+                    st.show_group(group);
+                }
                 if self.page().panel() == Panel::Ai
                     && let Some(group) = &group
                 {
@@ -761,7 +767,21 @@ impl View for PanelView {
                 if let Some(name) = name {
                     let tab = tab.filter(|s| !s.is_empty()).map(|s| words::of_text(&s).to_string());
                     let group = group.map(|s| words::of_text(&s).to_string());
-                    let name = setting_label(&name).to_owned();
+                    // When a Night Mode setting is hidden, point to the
+                    // control that reveals it without changing the schedule.
+                    let mut name = name.as_str();
+                    if self.page().panel() == Panel::Appearance
+                        && let Some(s) = &prefs().settings
+                    {
+                        let night = &s.appearance.night_light;
+                        name = match name {
+                            "Warmth" if night.mode == olo_protocol::NightLightMode::Off => "Schedule",
+                            "Shift over" | "Shift gradually, starting at From" if night.mode != olo_protocol::NightLightMode::Scheduled => "Schedule",
+                            "Shift over" if !night.gradual => "Shift gradually, starting at From",
+                            _ => name,
+                        };
+                    }
+                    let name = setting_label(name).to_owned();
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: 20 });
                 }
             }

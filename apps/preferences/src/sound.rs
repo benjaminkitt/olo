@@ -194,15 +194,22 @@ fn apply(change: Change) {
 }
 
 pub struct State {
+    tab: usize,
     /// The level being dragged, so the server's (slightly older) echoes
     /// don't make the knob jump: (kind, device, level, when).
     dragging: Option<(Kind, String, f32, Instant)>,
     link: &'static Link,
 }
 
+const TABS: [&str; 3] = ["Devices", "Voice", "Startup"];
+
 impl State {
+    pub fn tab_name(&self) -> &'static str {
+        TABS[self.tab]
+    }
+
     pub fn new(_cx: &mut Cx<PanelView>) -> State {
-        State { dragging: None, link: link(olo_kit::proxy()) }
+        State { tab: 0, dragging: None, link: link(olo_kit::proxy()) }
     }
 }
 
@@ -215,41 +222,53 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
     let devices = st.link.devices.lock().unwrap().clone();
-    let devices = match devices {
-        None => return ui.add(EmptyState::new("Looking for sound devices…").icon("sound")),
-        Some(None) => return ui.add(EmptyState::new("No sound server is running.").icon("sound")),
-        Some(Some(d)) => d,
-    };
     if st.dragging.as_ref().is_some_and(|(.., at)| at.elapsed() > crate::form::HELD) {
         st.dragging = None;
     }
-    // Keep the sound devices together, with voice processing and the
-    // startup chime beside them.
-    let left = ui.collect(|ui| {
-        section(ui, st, &devices, Kind::Output);
-        section(ui, st, &devices, Kind::Input);
+    ui.small_notes(true);
+    let items = ui.collect(|ui| {
+        if st.tab == 2 {
+            startup(ui, devices.as_ref().is_some_and(Option::is_some));
+            return;
+        }
+        let devices = match devices {
+            None => return ui.add(EmptyState::new("Looking for sound devices…").icon("sound")),
+            Some(None) => return ui.add(EmptyState::new("No sound server is running.").icon("sound")),
+            Some(Some(d)) => d,
+        };
+        if st.tab == 0 {
+            section(ui, st, &devices, Kind::Output);
+            section(ui, st, &devices, Kind::Input);
+        } else {
+            voice_section(ui, st, &devices);
+        }
     });
-    let right = ui.collect(|ui| {
-        voice_section(ui, st, &devices);
-        ui.bbox("Starting Up", |ui| {
-            let (on, chime) = (ui.s.startup_sound, ui.s.startup_chime);
-            ui.check("Play a sound when Olo starts", on, |s, v| s.startup_sound = v);
-            // Which, and a listen to it (Ben, 2026-11-06: "make sure that
-            // in the sound prefs i can also preview the olo chime sound").
-            let choices: Vec<(olo_protocol::StartupChime, &str)> = olo_protocol::StartupChime::ALL.iter().map(|c| (*c, c.name())).collect();
-            ui.enabled_if(on, |ui| {
-                ui.row(|ui| {
-                    ui.choose("startup-chime", &choices, &chime, |f| f.label("Sound:"), |s, v| s.startup_chime = v);
-                    ui.button("Play", move |_, _| play_startup(chime));
-                });
-            });
-            // (Ben, 2026-11-16: not when muted, and "at the same volume
-            // regardless of what the user volume is set at": said, since
-            // Play goes by it too.)
-            ui.note("It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.");
+    let pick = ui.on_view(|v, i: &usize, cx| {
+        if let Some(st) = state_of(v) {
+            st.tab = *i;
+            cx.notify();
+        }
+    });
+    let tabs = olo_kit::widgets::TabView::new("sound-tabs", TABS.map(SharedString::from), st.tab).on_select(pick);
+    crate::windows::tabbed(ui, tabs, items, ui.width());
+}
+
+fn startup(ui: &mut Ui, available: bool) {
+    let (on, chime) = (ui.s.startup_sound, ui.s.startup_chime);
+    ui.check("Play a sound when Olo starts", on, |s, v| s.startup_sound = v);
+    // Which, and a listen to it (Ben, 2026-11-06: "make sure that
+    // in the sound prefs i can also preview the olo chime sound").
+    let choices: Vec<(olo_protocol::StartupChime, &str)> = olo_protocol::StartupChime::ALL.iter().map(|c| (*c, c.name())).collect();
+    ui.enabled_if(on, |ui| {
+        ui.row(|ui| {
+            ui.choose("startup-chime", &choices, &chime, |f| f.label("Sound:"), |s, v| s.startup_chime = v);
+            ui.enabled_if(available, |ui| ui.button("Play", move |_, _| play_startup(chime)));
         });
     });
-    ui.add_columns(left, right);
+    // (Ben, 2026-11-16: not when muted, and "at the same volume
+    // regardless of what the user volume is set at": said, since
+    // Play goes by it too.)
+    ui.note("It plays at a quarter of full volume, whatever yours is set to, and not while the sound is muted.");
 }
 
 /// Voice processing (the voice service): on or off, what for, how much
@@ -259,14 +278,22 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
     let tx = st.link.tx.clone();
     let boost_tx = tx.clone();
     let save = move |s: voice::Settings| _ = tx.send(Change::Voice(s));
-    ui.bbox("Voice Processing", |ui| {
+    let width = crate::windows::page_width(ui.width());
+    let divider = crate::form::divider_for(&["Tuned for:", "Background noise:", "Noise model:", "Microphone boost:"]).max(130.0);
+    ui.note(voice_note(&state, &settings, devices));
+    ui.ruled_section("Voice Processing", |ui| {
         let s2 = save.clone();
         ui.add_mark(CheckBox::new("Clean up the microphone's sound", settings.enabled).on_toggle(move |on, _| s2(voice::Settings { enabled: *on, ..settings })));
         let modes: Vec<SharedString> = voice::Mode::ALL.iter().map(|m| SharedString::from(m.label())).collect();
         let at = voice::Mode::ALL.iter().position(|m| *m == settings.mode).unwrap_or(0);
         let s2 = save.clone();
         ui.add(
-            MenuField::new("voice-mode", modes, at).label("Tuned for:").divider(130.0).enabled(settings.enabled).on_change(move |i, _| s2(voice::Settings { mode: voice::Mode::ALL[*i], ..settings })),
+            MenuField::new("voice-mode", modes, at)
+                .label("Tuned for:")
+                .divider(divider)
+                .width(width)
+                .enabled(settings.enabled)
+                .on_change(move |i, _| s2(voice::Settings { mode: voice::Mode::ALL[*i], ..settings })),
         );
         let levels: Vec<SharedString> = voice::Noise::ALL.iter().map(|n| SharedString::from(n.label())).collect();
         let at = voice::Noise::ALL.iter().position(|n| *n == settings.noise).unwrap_or(0);
@@ -274,7 +301,8 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
         ui.add(
             MenuField::new("voice-noise", levels, at)
                 .label("Background noise:")
-                .divider(130.0)
+                .divider(divider)
+                .width(width)
                 .enabled(settings.enabled)
                 .on_change(move |i, _| s2(voice::Settings { noise: voice::Noise::ALL[*i], ..settings })),
         );
@@ -286,7 +314,8 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
         ui.add(
             MenuField::new("voice-model", models, at)
                 .label("Noise model:")
-                .divider(130.0)
+                .divider(divider)
+                .width(width)
                 .enabled(settings.enabled && settings.noise != voice::Noise::Off)
                 .on_change(move |i, _| s2(voice::Settings { model: voice::Model::ALL[*i], ..settings })),
         );
@@ -303,10 +332,10 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
             let at = ((boost / voice::BOOST_STEP_DB).round() as usize).min(steps);
             let suggested = state.speech_db.map(voice::suggested_boost).filter(|s| *s != boost);
             let (tx, mic2) = (boost_tx.clone(), mic.clone());
-            let mut row = div().flex().flex_row().items_center().gap(px(olo_kit::metrics::SPACING)).child(
+            let mut row = div().flex().flex_row().flex_wrap().items_center().gap(px(olo_kit::metrics::SPACING)).child(
                 MenuField::new("voice-boost", names, at)
                     .label("Microphone boost:")
-                    .divider(130.0)
+                    .divider(divider)
                     .enabled(settings.enabled)
                     .on_change(move |i, _| _ = tx.send(Change::Boost(mic2.clone(), *i as f32 * voice::BOOST_STEP_DB))),
             );
@@ -318,14 +347,9 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
             ui.note(boost_note(state.speech_db, boost));
         }
         let s2 = save.clone();
-        ui.add_mark(
-            CheckBox::new("Even out the voice's level", settings.normalize)
-                .enabled(settings.enabled)
-                .on_toggle(move |on, _| s2(voice::Settings { normalize: *on, ..settings })),
-        );
+        ui.add_mark(CheckBox::new("Even out the voice's level", settings.normalize).enabled(settings.enabled).on_toggle(move |on, _| s2(voice::Settings { normalize: *on, ..settings })));
         let microphone = state.microphone.clone();
         ui.button("Try It…", move |_, cx| crate::voice_try::open(settings, microphone.clone(), cx));
-        ui.note(voice_note(&state, &settings, devices));
     });
 }
 
@@ -405,7 +429,7 @@ fn airpods_output(ui: &mut Ui, dev: &audio::Device) {
         let address = address.clone();
         ui.add(div().flex().flex_row().child(Button::new("Use Music Quality").on_click(move |_, cx| crate::airpods::ask(cx, Request::Quality { address: address.clone(), high: true }))));
     }
-    let mut row = div().flex().flex_row().items_center().gap(px(olo_kit::metrics::SPACING));
+    let mut row = div().flex().flex_row().flex_wrap().items_center().gap(px(olo_kit::metrics::SPACING));
     if a.abilities.noise_control && a.linked {
         let modes: Vec<ListeningMode> = ListeningMode::ALL.into_iter().filter(|m| *m != ListeningMode::Adaptive || a.abilities.adaptive).collect();
         let names: Vec<SharedString> = modes.iter().map(|m| SharedString::from(m.label())).collect();
@@ -422,7 +446,7 @@ fn airpods_output(ui: &mut Ui, dev: &audio::Device) {
 }
 
 /// In the input section while AirPods are connected: where to record from.
-fn airpods_input(ui: &mut Ui) {
+fn airpods_input(ui: &mut Ui, divider: f32) {
     use olo_protocol::airpods::MicrophoneChoice;
     let (state, settings) = crate::airpods::current(ui.cx);
     if state.connected().is_none() {
@@ -435,7 +459,7 @@ fn airpods_input(ui: &mut Ui) {
         MicrophoneChoice::Computer | MicrophoneChoice::AirPods => "AirPods keep playing at music quality while you record.",
         MicrophoneChoice::AirPodsHeadset => "AirPods play at call quality while their microphone is used.",
     };
-    ui.add(MenuField::new("sound-airpods-mic", names, at).label("With AirPods:").divider(130.0).on_change(move |i, cx| {
+    ui.add(MenuField::new("sound-airpods-mic", names, at).label("With AirPods:").divider(divider).width(crate::windows::page_width(ui.width())).on_change(move |i, cx| {
         let mut s = settings.clone();
         s.microphone = choices[*i].0;
         crate::airpods::save_settings(cx, s);
@@ -450,7 +474,9 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
     };
     let tx = st.link.tx.clone();
     let dragging = st.dragging.clone();
-    ui.bbox(title, |ui| {
+    let width = crate::windows::page_width(ui.width());
+    let divider = crate::form::divider_for(&["Play sound through:", "Record from:", "With AirPods:"]).max(130.0);
+    ui.ruled_section(title, |ui| {
         if list.is_empty() && kind == Kind::Input {
             ui.note(none);
             return;
@@ -465,11 +491,11 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
             names_of.insert(0, audio::NO_OUTPUT.to_owned());
         }
         if kind == Kind::Input {
-            airpods_input(ui);
+            airpods_input(ui, divider);
         }
         let current = if none_first && (devices.no_output || list.is_empty()) { 0 } else { list.iter().position(|d| d.is_default).unwrap_or(0) + usize::from(none_first) };
         let tx2 = tx.clone();
-        ui.add(MenuField::new(format!("sound-device-{title}"), names, current).label(menu_label).divider(130.0).on_change(move |i, _| {
+        ui.add(MenuField::new(format!("sound-device-{title}"), names, current).label(menu_label).divider(divider).width(width).on_change(move |i, _| {
             if *i != current {
                 let _ = tx2.send(Change::Default(kind, names_of[*i].clone()));
             }
@@ -509,7 +535,7 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
         let name = dev.name.clone();
         // (An id of its own: the output's and the input's Mute, one id,
         // lost their clicks.)
-        ui.add_mark(CheckBox::new("Mute", dev.volume.muted).id(format!("mute-{title}")).on_toggle(move |muted, _| {
+        ui.add_mark(CheckBox::new(if kind == Kind::Output { "Mute output" } else { "Mute input" }, dev.volume.muted).id(format!("mute-{title}")).on_toggle(move |muted, _| {
             let _ = tx.send(Change::Mute(kind, name.clone(), *muted));
         }));
         if kind == Kind::Output {
