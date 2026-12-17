@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### The StyledEdit ruler meets the editor frame
+
+*12:05* — The ruler and its container share an edge at 1.25× and 1.75×. The first line of text moves up one device pixel.
+
+![The StyledEdit ruler meets the editor frame](2026-12-17/120546-the-stylededit-ruler-meets-the-editor-frame.png)
+
+### A gap below the StyledEdit ruler
+
+*12:05* — At 1.75×, one row of panel background separates the ruler from the editor frame.
+
+![A gap below the StyledEdit ruler](2026-12-17/120546-a-gap-below-the-stylededit-ruler.png)
+
 ### Doctor shows file limits in German
 
 *11:26* — Doctor shows 524.288 and 1.048.576 in the German window. Its English text report still uses commas.

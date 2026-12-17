@@ -1814,8 +1814,6 @@ impl View for DocView {
             }
             None => (None, None),
         };
-        let scale = cx.scale_factor();
-        let ruler_h = (ruler::HEIGHT * scale).round() / scale;
         div()
             .size_full()
             .flex()
@@ -1830,7 +1828,7 @@ impl View for DocView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .children(show_ruler.then(|| div().w_full().h(px(ruler_h)).child(&self.ruler_view)))
+                        .children(show_ruler.then(|| div().w_full().h(px(ruler::HEIGHT)).child(&self.ruler_view)))
                         .child(div().flex_1().min_h_0().relative().child(body).child(overlay)),
                 ),
             )
@@ -3019,6 +3017,43 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ruler_meets_the_editor_frame_at_fractional_scales() {
+        use super::{Arc, Common, DocView, Mutex, Shared, WindowOptions, fonts, style};
+        use std::time::{Duration, Instant};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Untitled", 560.0, 440.0), |cx| {
+            let fonts = fonts::Fonts { families: Vec::new(), groups: Vec::new() };
+            let shared = Shared { common: Mutex::new(Common { search: Default::default(), spelling: false, fonts }), ruler: true.into(), tool_bars: true.into(), saving: Mutex::default() };
+            DocView::new(1, Arc::new(shared), None, 1, cx)
+        });
+        let mut gaps = Vec::new();
+        for scale in [1.25, 1.75] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            let until = Instant::now() + Duration::from_secs(10);
+            let nodes = loop {
+                let (tx, rx) = std::sync::mpsc::channel();
+                window.with(move |cx| {
+                    let ready = cx.scale_factor() == scale && cx.flush_now();
+                    let _ = tx.send(ready.then(|| olo_kit::agent::tree(cx).nodes));
+                });
+                if let Some(nodes) = rx.recv_timeout(until.saturating_duration_since(Instant::now())).expect("the window takes the scale") {
+                    break nodes;
+                }
+            };
+            // The lower indent handles reach the foot of the ruler. The text starts two frame lines inside the scroll view.
+            let indent = nodes.iter().find(|n| n.name.as_deref() == Some("Left Indent")).unwrap();
+            let text = nodes.iter().find(|n| n.role == "TextInput").unwrap();
+            let gap = (text.y * scale).round() - 2.0 * style::line_pixels(scale) - ((indent.y + indent.height) * scale).round();
+            if gap != 0.0 {
+                gaps.push((scale, gap));
+            }
+        }
+        window.close();
+        assert!(gaps.is_empty(), "space below the ruler (scale, device pixels): {gaps:?}");
+    }
+
     #[test]
     fn menus_say_the_commands_they_always_did() {
         let kinds: Vec<String> = super::doc::Kind::ALL.iter().map(|(_, _, id)| format!("kind:{id}")).collect();
