@@ -43,6 +43,11 @@ something nobody here has is in "Blocked", with what it waits for.
   number keys that follow the sidebar from one ordered table, keys for
   the Status views, a lock key that asks before unlocking, and two-step
   keys for less common commands, in all three keyboard profiles.
+  Stage 1 landed on 2026-12-17 (`25613d31a`): the page numbers, the
+  mode key, the Status views, lock, message field, attach, review and
+  project switch. Stage 2 is the two-step keys, and gives Files its own
+  Keyboard entries so that changing Icon View's key no longer moves
+  Status. Stage 3 is each page's actions and the Job menu.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -50,11 +55,14 @@ something nobody here has is in "Blocked", with what it waits for.
   at every scale. It is built in stages: the kit first (count disc,
   lock button, a menu field that opens below, sidebar rows), then the
   Project sidebar, the head rows, Helm and the other pages.
-- **Browser page memory (Ben's report).** AP News ended in "This page
-  ran out of memory." The limits now scale with the computer, Limit
-  per page is a setting in Preferences, and a page that still runs out
-  offers Raise Limit…. Reviewed on 2026-12-17 and about to land. The
-  growth on reload is its own item below.
+- **Browser grows about 90 MiB with every reload (P1, from Ben's
+  report).** Ten reloads of AP News took one renderer from 609 to
+  1,518 MiB, and the memory came back only on leaving the site. Cause
+  found on 2026-12-17: a frame added while its page is being closed
+  keeps its document, and queued tasks then hold every earlier copy of
+  the page; a transferred message port also stays rooted after its
+  page is gone. Both are still in upstream Ladybird. Each gets an
+  engine patch with a test page, then ten reloads are measured again.
 - **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
   the kit's `style::thousands` shows "1,206" in German in Activity
   Monitor's Displays and Inputs and in Kache's counters, and Activity
@@ -73,7 +81,8 @@ something nobody here has is in "Blocked", with what it waits for.
   on Activity's graphs.
   Planned on 2026-12-17 with the rules taken from CLDR 48. It lands as
   two commits: the kit and Activity Monitor, then the other programs
-  and Doctor. Unit symbols are a separate item below.
+  and Doctor. The first was reviewed the same day and is being
+  revised. Unit symbols are a separate item below.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19621,10 +19630,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
-- **Browser grows about 90 MiB with every reload (P1, from Ben's
-  report).** Ten reloads of AP News took one renderer from 609 to
-  1,518 MiB, and the memory came back only on leaving the site. Find
-  what a reload keeps, fix it, and measure ten reloads again.
 - **Browser automatic dark mode (critical, Ben's request).** Follow the
   system setting by default. Use a page's own dark styles when it has
   them and darken it otherwise, starting from what Ladybird already
@@ -19648,7 +19653,27 @@ spaces when another filter changes. Four tests, each failing on main
   ГБ). Several programs print KB, MB and rates themselves: Activity
   Monitor's samples, the Watchdog sliders in Preferences, Kache's
   sizes and Doctor's swap figures. Give them one helper, rates
-  included, and make the symbols catalog words.
+  included, and make the symbols catalog words. Russian Displays
+  mixes "мс" and "ms" in one card. Kache's Deskbar widget has its own
+  percent and "1.2k" forms and an English tip
+  (`apps/kache/src/glance.rs`).
+- **Armada's German menus (P3).** "Prüfen…", "Agentendetails…" and
+  "Steuerung übernehmen…" lack the space German puts before the
+  ellipsis elsewhere in Olo, the Files menu title stays English, and
+  the Agent Screens line is cut beside "Steuerung abgeben". Found in
+  the design review of the shortcuts on 2026-12-17.
+- **Activity Monitor leftovers in other languages (P3).** Found in
+  the design review of the number formats on 2026-12-17. The sidebar
+  is too narrow for its labels in German, French, Japanese and Russian
+  ("Arbeitssp…", "Supervi…"). The inspector's "% CPU" and "Zuordnungen"
+  headers are cut. Displays writes its Scan-out line in English in
+  every language. The limits table says "bytes" under Units beside a
+  value already written as a size. The Network card labels both the
+  rates and the totals Received and Sent. German, French and Russian
+  dates end in "AM".
+- **Tracker's Get Info labels stay English (P3).** Its labels are not
+  taken from the catalogs in any language
+  (`apps/tracker/src/panels.rs`). Found on 2026-12-17.
 - **StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).** Found
   while testing Tab Bundles on 2026-12-17: a line one device pixel
   wide near the top left of the text area (logical x 37, y 63).
@@ -36218,6 +36243,19 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Armada pages, modes and the lock from the keyboard (Ben's map,
+  stage 1).**~~ Number keys follow the sidebar from one table, one key
+  switches Helm and Project, the Status views have keys, and the lock,
+  message field, attach, review and project switch each have one, in
+  the Mac, Windows and BeOS profiles and in Preferences ▸ Keyboard.
+  The project picker opens under its row by click or by key
+  (`25613d31a`).
+- ~~**Browser pages get room to load (P1, Ben's report).**~~ AP News
+  ended in "This page ran out of memory." The limits now follow the
+  computer's memory, Limit per page is a setting in Preferences ▸
+  Browser ▸ Tabs and Memory, and a page that still runs out offers
+  Raise Limit…, which opens that setting. The error page scrolls in a
+  small window (`d0c135ca4`).
 - ~~**Tab Bundles keep minimized windows (P1, Ben's report, second
   part).**~~ Hiding an app from Deskbar minimizes its windows one at a
   time, and each one used to leave its bundle. A minimized window now
