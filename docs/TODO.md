@@ -99,28 +99,6 @@ something nobody here has is in "Blocked", with what it waits for.
   Armada's own commits follow, the first being built. It also gives
   the keyboard to the agent's row before the Files selection is
   cleared (the second cause of the keys that died after a click).
-- **The kit's own move refusals are fragments in English (P3).**
-  A kit app that refuses a move to an Agent Screen answers with one
-  of five fragments from `crates/kit/src/upgrade.rs` ("it has no such
-  window", "it can't move one of its windows by itself yet", "it is
-  part of the desktop here, so it stays whole: move its windows one
-  by one", and the wrapped errors of a copy that could not start and
-  of a restart that failed), in English in every language and
-  without the app's name. They become sentences that name the app,
-  in all thirteen catalogs: "StyledEdit couldn't find that window.",
-  "StyledEdit can't move one window on its own. Move all its windows
-  together.", "A copy of Tracker couldn't start on the other
-  screen." and "Browser couldn't restart on the other screen." with
-  the system's error after them, and "Tracker stays on this desktop.
-  Move its windows one at a time." (the second sentence only where
-  the app can move one window). Tracker's and Terminal's own
-  missing-window fragment takes the first sentence. Nothing may
-  match on these sentences, and a caller from the last release still
-  gets a reply it can show.
-  Approved with the design review at 16:45 UTC on 2026-12-17 (an
-  app that can move neither way, such as Deskbar, says "Deskbar
-  stays on this desktop." to both requests); it lands after the
-  refused-move notice.
 - **olo-screen's own reasons reach the notice as English fragments
   (P3).** The notice shows the first window's reason as it comes, and
   five of them are olo-screen's own (`crates/screen-pane/src/
@@ -143,26 +121,14 @@ something nobody here has is in "Blocked", with what it waits for.
   (`server.rs:691`): Browser says "Browser cleared this site's
   data.", the site's files stay, and after a restart the page sends
   `If-None-Match` with the old tag. It predates 0012 and 0013. The
-  fix releases or waits for the lock (counted, not slept), tries a
-  cache that failed to open again, and makes the clear say "Browser
-  couldn't clear all site data." when an enabled cache could not be
-  cleared. It comes before the release, since the notes say Clear
-  Site Data empties the cache.
-- **A second request for a cached address waits behind a reader that
-  stopped reading (P3).** Olo's engine patch caps a request's
-  buffered body at 224 KiB (`0002-olo-engine.patch:14184`), and the
-  cap pauses the transfer even while it fills a cache entry. A second
-  request for the same address then waits on that entry for 10
-  seconds, 30 at most, and two of the engine's own RequestServer
-  tests fail (`request_waiting_on_a_cache_entry_is_not_held_up`).
-  Found by browser-1 while testing Clear Site Data; it is older than
-  that patch. Engine patch 0013 was planned and given its go on
-  2026-12-17: when a cacheable response gets 224 KiB ahead of its
-  reader, the reader is fed from the bytes already in the cache file
-  and the transfer goes on, so memory stays bounded and the entry
-  completes. The same item adds `tools/browser/engine-check`, which
-  runs the engine's RequestServer and LibHTTP suites on the patched
-  source before each release.
+  fix is engine patch 0014, with GO given at 17:19 UTC: the new
+  service's first open waits for the old writer through SQLite's own
+  busy handler for 500 ms at most, a cache that failed to open is
+  tried again at the next request, and the clear opens with the same
+  wait and says "Browser couldn't clear all site data." when an
+  enabled cache could not be cleared. It comes before the release,
+  since the notes say Clear Site Data empties the cache. The next
+  frozen release input is fourteen patches.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
@@ -36456,6 +36422,34 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**A second request for a cached address waited behind a reader
+  that stopped reading (P3, #56).**~~ The engine's queue cap of 224
+  KiB paused a transfer even while it filled a cache entry, so a
+  second request for the same address waited 10 seconds and fetched
+  the body again, and two of the engine's own waiter tests failed.
+  Engine patch 0013 lets the cache file carry the unread bytes: when
+  the next chunk would pass the cap, the writer is flushed, the
+  stalled reader is fed from the file at its own offset, and newer
+  bytes follow from the queue. A reader finishes from its descriptor
+  after a clear or an eviction, and a response past the entry's limit
+  (32 MiB with Browser's 256 MiB budget) goes back to pausing curl.
+  One test checks every byte through seven endings.
+  `tools/browser/engine-check` runs both engine suites (93 and 108
+  tests) and is a release step now (`9eb2259e4`).
+- ~~**The kit's own move refusals were fragments in English (P3).**~~
+  A kit app that refused a move to an Agent Screen answered "it has
+  no such window", "it can't move one of its windows by itself yet"
+  or "it is part of the desktop here, so it stays whole: move its
+  windows one by one", in English in every language and without the
+  app's name. They are six sentences in all thirteen catalogs that
+  name the app: "StyledEdit couldn't find that window.", "StyledEdit
+  can't move one window on its own. Move all its windows together."
+  (only where a whole move can work), "Tracker stays on this desktop.
+  Move its windows one at a time." (only where the app can move one),
+  "Deskbar stays on this desktop." for an app that can move neither
+  way, and two for a copy or a restart that failed, with the system's
+  error after them. Nothing matches on the sentences, and the caller
+  from v2026.12.17 still shows the reply (`32ac89d68`).
 - ~~**Three tests that failed on a busy host (P3, flaky).**~~ The
   kit's `an_open_menu_follows_its_window_off_the_commands_socket`
   read the windows' trees under the socket's one second deadline, and
