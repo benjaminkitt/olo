@@ -82,19 +82,13 @@ something nobody here has is in "Blocked", with what it waits for.
   then Armada's own commits. The first of those also gives the
   keyboard to the agent's row before the Files selection is cleared
   (the second cause of the keys that died after a click).
-- **A submenu opened in the same turn as its menu runs off the display
-  (P2).** Seen on 2026-12-17 in the shortcut bindings' pictures: on a
-  1440 × 900 display at 2×, Armada's Colors list opened by key ran off
-  the foot of the display with its last row cut and no scroll arrow.
-  By pointer it is placed right, because the menu above it has long
-  been drawn. The cause is in app_server: `unconstrain_popup`
-  (`crates/app_server/src/shell/xdg.rs:991`) takes the popup's place
-  on the display from each parent's committed geometry, and a parent
-  popup that has not drawn its first buffer counts as sitting at
-  zero, so the positioner sees room that isn't there. The fix places
-  a popup from its parents' configured geometry when they have not
-  committed one, with a test of three nested popups asked for at
-  once.
+- **A scrolling kit menu shows half a row above Scroll Down (P3).**
+  A menu too tall for its display budgets whole rows of 20 points,
+  and a separator of 10 leaves half a row in view above the arrow,
+  which a click can still choose (`crates/kit/src/menu.rs:1236`;
+  Armada's Colors on a 540 point display). The popup keeps its
+  height, each end shows whole rows only, and what is left over
+  goes to that end's arrow band.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19663,9 +19657,6 @@ spaces when another filter changes. Four tests, each failing on main
     use to know the person again. `view_clear_site_data`
     (`0002-olo-engine.patch:12920`) clears cookies, storage, the file
     system and IndexedDB only (P2, privacy).
-  - A kit menu that scrolls budgets whole rows of 20 pt, and a
-    separator is 10 pt: on a 540 pt display Armada's Colors list
-    shows its last row half painted above the Scroll Down arrow (P3).
   - `agent::tests::an_open_menu_follows_its_window_off_the_commands_socket`
     in the kit reads the windows' trees under the socket's one second
     deadline, so a busy host fails it (2 of 512 runs under load). A
@@ -36353,6 +36344,17 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**A submenu opened in the same turn as its menu ran off the
+  display (P2).**~~ Seen on 2026-12-17 in the shortcut pictures: on a
+  1440 × 900 display at 2×, Armada's Colors list opened by key ran
+  off the foot of the display with its last row cut. app_server
+  placed a popup from each parent's committed position, and a parent
+  that had not drawn its first buffer counted as sitting at zero.
+  `popup_parent_origin` (`crates/app_server/src/shell/xdg.rs`) now
+  takes a parent's committed position, else the one the server sent
+  it, else the one it is about to send. The Wayland test asks for the
+  third menu in all three orders (`2bec2e5a1`). A menu opened by the
+  pointer is placed as before, pixel for pixel.
 - ~~**A kit menu test waited out its guard once (P3, flaky).**~~ On
   2026-12-17 `menu::tests::a_field_asked_to_open_below_hangs_its_menu_under_itself`
   read an empty menu for its whole 60 second guard. A flush asked for
