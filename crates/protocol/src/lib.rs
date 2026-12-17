@@ -2215,8 +2215,8 @@ pub fn workspace_name(display: Option<i32>, index: u32) -> String {
 }
 
 impl OutputInfo {
-    /// Part of the desktop, with windows and a Deskbar of its own: not
-    /// mirroring another, nor switched off.
+    /// Part of the desktop, with windows of its own. Mirrors and displays
+    /// switched off have none.
     pub fn in_desktop(&self) -> bool {
         self.mirror_of.is_none() && !self.off
     }

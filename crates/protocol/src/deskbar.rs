@@ -860,6 +860,7 @@ mod tests {
         let deskbar = DeskbarSettings {
             widgets: vec![Widget::new(3, Measure::Power), Widget::new(7, Measure::WorkspacePager), Widget::new(5, Measure::Cpu { cores: true })],
             running_group: true,
+            main_display_only: true,
             ..Default::default()
         };
         let wire = serde_json::to_string(&deskbar).unwrap();
@@ -867,6 +868,13 @@ mod tests {
         assert!(old.running_group);
         assert_eq!(old.widgets.iter().map(|w| w.id).collect::<Vec<_>>(), [3, 5]);
         assert_eq!(serde_json::from_str::<DeskbarSettings>(&wire).unwrap(), deskbar);
+
+        // A save from before the display choice still has its pager in place.
+        let mut earlier = serde_json::to_value(&deskbar).unwrap();
+        earlier.as_object_mut().unwrap().remove("main_display_only");
+        let restored: DeskbarSettings = serde_json::from_value(earlier).unwrap();
+        assert!(!restored.main_display_only);
+        assert_eq!(restored.widgets, deskbar.widgets);
     }
 
     /// A divider shows nothing of the computer: a kind like the others in

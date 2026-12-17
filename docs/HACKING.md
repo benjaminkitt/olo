@@ -31132,18 +31132,20 @@ corner-to-row switch cannot clobber the display width.
   panel or by Deskbar's column use temporary grid cells. Their saved
   places in `desktop.json` stay intact.
 
-**Which displays have one** (`deskbar.main_display_only`; Preferences ▸
-Deskbar ▸ Layout ▸ Position ▸ Displays): every display, or with "Main
-display only" the main display alone (`bar_displays`; the leftmost while
-app_server names none main). The other displays have no bar, so their
-windows get its room, and the bar moves when another display becomes the
-main one. In a corner, the bar still lists the other displays'
-applications under their own headings. A row shows only its display's
-workspace, so along the top or the bottom the other displays'
-applications are not listed anywhere. A client from before the setting
-sends none, and app_server keeps the choice
-(`main_display_only_omitted`). `apps/deskbar/tests/main_display.rs` runs
-it on two displays.
+**Which displays have one** (Preferences ▸ Deskbar ▸ Layout ▸ Position ▸
+Displays). By default each display has a bar. A row along the top or
+bottom lists apps on that display's current workspace. With "Main display
+only" (`deskbar.main_display_only`), one row lists apps on the current
+workspace of each display. A click acts on those windows together. In
+a corner, Deskbar still groups apps under each display's headings.
+
+With one bar, Deskbar waits for both settings and outputs on startup
+and reconnect. It follows the main display, or the leftmost while
+app_server has named no main display (`bar_displays`). Other displays
+keep the full edge for windows. When an older client sends settings
+without this field, app_server keeps the choice
+(`main_display_only_omitted`). The live test in
+`apps/deskbar/tests/main_display.rs` uses two displays.
 
 One model (`Deskbar`: app_server's windows, workspaces and displays as
 events say, the tray's status, other programs' tray items and launcher
