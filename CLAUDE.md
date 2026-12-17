@@ -533,7 +533,15 @@ are universal and non-negotiable:
     severity of each bug, and for P0 or P1 they get their own lanes up
     to a max of 5 concurrent lanes for them, and one dedicated lane for
     P2+, then one dedicated lane for features/enhancements", and "let
-    the in flight stuff finish don't stop it". P0 is an outage, lost
+    the in flight stuff finish don't stop it". Ben, 2026-12-17:
+    "actually let's have 2 builders moving forward (other than the in
+    flight stuff): one for bugs, one for features/enhancements and
+    they can both run in parallel working through the respective
+    prioritized queues". So there are two builders since then: one
+    takes the bugs, the most severe first, and one takes the
+    features. An agent Ben asks for by name (a design agent, the
+    Browser stream, a builder for one fault) runs beside them, as do
+    the pull request agents. P0 is an outage, lost
     data or a security hole; P1 a main function broken with no way
     round, a crash or a hang; P2 impaired with a way round; P3
     cosmetic. Each item says its severity. Builders are Codex, GPT 6.3
