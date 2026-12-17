@@ -14123,6 +14123,9 @@ Rain and ice pellets
 Rain and snow
 बारिश और बर्फ़बारी
 
+Raise Limit…
+सीमा बढ़ाएँ…
+
 Raise Soft Limit to Hard
 नरम सीमा कठोर सीमा तक बढ़ाएँ
 
@@ -31023,6 +31026,9 @@ Hidden for {} s
 High resolution · 256 MiB
 उच्च रिज़ॉल्यूशन · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+कोई पेज इससे ज़्यादा मेमोरी ले तो Browser उसे रोक देता है। आप उसे फिर से लोड कर सकते हैं। सबसे ऊँची सीमा पर भी दूसरे ऐप के लिए जगह बचती है।
+
 Image decoder
 इमेज डिकोडर
 
@@ -31046,6 +31052,9 @@ Leave Page
 
 Leave this page?
 यह पेज छोड़ें?
+
+Limit per page
+हर पेज की सीमा
 
 Loading…
 लोड हो रहा है…
@@ -31100,9 +31109,6 @@ New Private Window
 
 No bookmarks yet.
 अभी कोई बुकमार्क नहीं।
-
-No cgroup
-cgroup नहीं है
 
 No downloads yet.
 अभी तक कोई डाउनलोड नहीं।
@@ -31170,6 +31176,9 @@ Open this address in Chrome?
 Other Device…
 दूसरा डिवाइस…
 
+Out of memory
+मेमोरी खत्म हो गई
+
 PID
 PID
 
@@ -31196,6 +31205,9 @@ Page did not respond
 
 Page is busy
 पेज व्यस्त है
+
+Page unavailable
+पेज उपलब्ध नहीं है
 
 Pages
 पेज
@@ -31504,6 +31516,12 @@ The computer has blocked this device.
 The installed engine matches this Browser build.
 इंस्टॉल किया गया इंजन Browser के इस संस्करण से मेल खाता है।
 
+The limit is {} per page until Browser restarts, then {}.
+हर पेज की सीमा अभी {} है। Browser दोबारा शुरू होने पर यह {} होगी।
+
+The limit is {} per page.
+हर पेज की सीमा {} है।
+
 The page changed. Inspect it again.
 पेज बदल गया। उसे फिर जाँचें।
 
@@ -31536,6 +31554,9 @@ The security key rejected that PIN. Try again.
 
 These files are no longer downloading.
 इन फ़ाइलों का डाउनलोड अब नहीं चल रहा है।
+
+This computer allows {} per page, so that is the limit.
+इस कंप्यूटर पर हर पेज को ज़्यादा से ज़्यादा {} मिलते हैं। यही सीमा है।
 
 This connection is not encrypted.
 यह कनेक्शन एन्क्रिप्ट नहीं है।

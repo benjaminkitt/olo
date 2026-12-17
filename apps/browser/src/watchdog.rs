@@ -33,6 +33,7 @@ pub struct Entry {
     pub pids: BTreeSet<u32>,
     pub waiting: bool,
     pub resident: bool,
+    pub stopped: Option<&'static str>,
 }
 
 impl Entry {
@@ -56,6 +57,11 @@ impl Entry {
             pids,
             waiting: tab.transition.is_some(),
             resident: tab.requested && tab.error.is_none(),
+            stopped: tab.error.as_ref().map(|error| match error {
+                crate::tabs::PageError::MemoryLimit => tr("Out of memory"),
+                crate::tabs::PageError::Stopped => tr("You stopped this page."),
+                crate::tabs::PageError::Failed(_) => tr("Page unavailable"),
+            }),
         }
     }
 }
@@ -66,6 +72,7 @@ pub enum Pressure {
     Discard(Identity),
     Measured(Identity),
     Exhausted,
+    Recovered,
 }
 
 struct Selection {
@@ -150,9 +157,8 @@ impl Book {
         if total < threshold(65) {
             self.trimmed = false;
             self.reclaiming = false;
-            self.exhausted = false;
             self.retiring = None;
-            return None;
+            return std::mem::take(&mut self.exhausted).then_some(Pressure::Recovered);
         }
         self.reclaiming |= pressure || total >= threshold(85);
         if !self.trimmed && (total >= threshold(70) || self.reclaiming) {
@@ -210,7 +216,7 @@ impl Default for Watch {
 impl Watch {
     // Called off the window looper, while the worker still awaits its
     // profile and cannot have created any children.
-    pub fn attach(self: &Arc<Self>, pid: u32) -> io::Result<u64> {
+    pub fn attach(self: &Arc<Self>, pid: u32) -> io::Result<u32> {
         let _startup = self.startup.lock().unwrap();
         let group = self.group.get_or_init(Group::new);
         group.attach(pid)?;
@@ -222,9 +228,13 @@ impl Watch {
             std::thread::Builder::new().name("Browser memory".into()).spawn(move || run(owner, group.get().unwrap(), rx))?;
             let _ = self.sender.set(tx);
         }
-        self.book.lock().unwrap().limit = group.limit;
+        self.book.lock().unwrap().limit = group.limits.browser_bytes;
         self.activity();
-        Ok(group.limit)
+        Ok(group.limits.page_mib)
+    }
+
+    pub fn can_raise_page_limit(&self) -> bool {
+        self.group.get().is_some_and(|g| g.limits.page_mib < g.limits.maximum_mib)
     }
 
     pub fn activity(&self) {
@@ -324,7 +334,18 @@ impl Watch {
 
     pub fn inspect(&self, profile: u64) -> (Usage, Vec<Entry>) {
         let usage = self.group.get_or_init(Group::new).sample(true);
-        let entries = self.book.lock().unwrap().entries().filter(|e| e.id.profile == profile).collect();
+        let entries = self
+            .book
+            .lock()
+            .unwrap()
+            .entries()
+            .filter(|e| e.id.profile == profile)
+            .map(|mut e| {
+                // A renderer can exit while Hub is reporting its replacement.
+                e.pids.retain(|pid| usage.processes.contains_key(pid));
+                e
+            })
+            .collect();
         (usage, entries)
     }
 }
@@ -443,6 +464,7 @@ mod tests {
                 document: 1,
                 view: tab,
                 resident: true,
+                stopped: None,
                 blocked,
                 waiting: false,
                 hidden: Some(hidden + Duration::from_secs(tab)),
@@ -481,6 +503,7 @@ mod tests {
         assert_eq!(book.next(&usage, false), Some(Pressure::Exhausted));
         assert!(!book.reserve(exclusive.id, 24 * MIB));
         usage.charged = Some(530 * MIB);
+        assert_eq!(book.next(&usage, false), Some(Pressure::Recovered));
         assert_eq!(book.next(&usage, false), None);
         assert!(book.reserve(exclusive.id, 230 * MIB));
         assert!(!book.reserve(last.id, 110 * MIB));

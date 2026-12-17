@@ -14123,6 +14123,9 @@ Regen en ijsregen
 Rain and snow
 Regen en sneeuw
 
+Raise Limit…
+Limiet verhogen…
+
 Raise Soft Limit to Hard
 Zachte limiet tot harde limiet verhogen
 
@@ -31020,6 +31023,9 @@ Hidden for {} s
 High resolution · 256 MiB
 Hoge resolutie · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Als een pagina meer geheugen gebruikt, stopt Browser de pagina. U kunt de pagina opnieuw laden. Ook bij de hoogste limiet blijft er ruimte voor andere apps.
+
 Image decoder
 Afbeeldingsdecoder
 
@@ -31043,6 +31049,9 @@ Pagina verlaten
 
 Leave this page?
 Deze pagina verlaten?
+
+Limit per page
+Limiet per pagina
 
 Loading…
 Laden…
@@ -31097,9 +31106,6 @@ Nieuw privévenster
 
 No bookmarks yet.
 Nog geen bladwijzers.
-
-No cgroup
-Geen cgroup
 
 No downloads yet.
 Nog geen downloads.
@@ -31167,6 +31173,9 @@ Dit adres openen in Chrome?
 Other Device…
 Ander apparaat…
 
+Out of memory
+Geheugen op
+
 PID
 PID
 
@@ -31193,6 +31202,9 @@ Pagina reageerde niet
 
 Page is busy
 Pagina is bezig
+
+Page unavailable
+Pagina niet beschikbaar
 
 Pages
 Pagina’s
@@ -31501,6 +31513,12 @@ De computer heeft dit apparaat geblokkeerd.
 The installed engine matches this Browser build.
 De geïnstalleerde engine past bij deze versie van Browser.
 
+The limit is {} per page until Browser restarts, then {}.
+De limiet per pagina is nu {} en wordt {} zodra Browser opnieuw start.
+
+The limit is {} per page.
+De limiet is {} per pagina.
+
 The page changed. Inspect it again.
 De pagina is gewijzigd. Inspecteer deze opnieuw.
 
@@ -31533,6 +31551,9 @@ De beveiligingssleutel heeft die pincode geweigerd. Probeer het opnieuw.
 
 These files are no longer downloading.
 Deze bestanden worden niet meer gedownload.
+
+This computer allows {} per page, so that is the limit.
+Deze computer staat maximaal {} per pagina toe. Dat is de limiet.
 
 This connection is not encrypted.
 Deze verbinding is niet versleuteld.

@@ -168,6 +168,7 @@ impl Page {
             // window is one width.)
             Page::Tracker => (Panel::DefaultApps.size().0, 222),
             Page::Browser(crate::browser::Page::Permissions) => (490, 338),
+            Page::Browser(crate::browser::Page::Tabs) => (490, 414),
             Page::Browser(_) => (490, 290),
             Page::Chrome => (Panel::DefaultApps.size().0, 222),
             Page::Updates => (360, 80),
@@ -966,6 +967,7 @@ impl Panel {
 /// Per-window state some panels keep (selections, text being typed).
 pub enum State {
     None,
+    Browser(crate::browser::State),
     Keyboard(keyboard::State),
     Backgrounds(workspaces::BackgroundsState),
     Display(display::State),
@@ -995,6 +997,7 @@ pub enum State {
 impl State {
     pub fn new(panel: Panel, cx: &mut Cx<PanelView>) -> State {
         match panel {
+            Panel::Browser => State::Browser(crate::browser::State::new()),
             Panel::Keyboard => State::Keyboard(keyboard::State::new(cx)),
             Panel::Backgrounds => State::Backgrounds(Default::default()),
             Panel::Display => State::Display(Default::default()),
@@ -1125,7 +1128,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             (Page::DeskbarWidgets, State::Deskbar(st)) => deskbar::ui(&mut ui, st, v.panel == Panel::Pool),
             (Page::Network(page), State::Network(st)) => network::ui(&mut ui, st, page),
             (Page::Tracker, _) => tracker::ui(&mut ui),
-            (Page::Browser(page), _) => page.ui(&mut ui),
+            (Page::Browser(page), State::Browser(state)) => page.ui(&mut ui, state),
             (Page::Chrome, _) => crate::chrome::ui(&mut ui),
             (Page::Camera, _) => crate::camera::ui(&mut ui),
             (Page::Updates, _) => ui.check_wrapped("Check for system updates automatically", s.check_for_system_updates.unwrap_or(true), |s, on| s.check_for_system_updates = Some(on)),

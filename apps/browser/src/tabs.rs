@@ -70,6 +70,7 @@ impl Blocker {
 
 pub enum PageError {
     Stopped,
+    MemoryLimit,
     Failed(String),
 }
 

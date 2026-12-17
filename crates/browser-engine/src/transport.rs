@@ -169,7 +169,7 @@ impl Engine {
     pub fn start(
         options: Launch,
         check: Option<Verification>,
-        attach: impl FnOnce(u32) -> io::Result<u64> + Send + 'static,
+        attach: impl FnOnce(u32) -> io::Result<u32> + Send + 'static,
         mut deliver: impl FnMut(Event) -> bool + Send + 'static,
     ) -> io::Result<Self> {
         let outbox = Arc::new(Outbox::default());
@@ -224,7 +224,7 @@ fn download_folder() -> Option<std::path::PathBuf> {
     Some(folder)
 }
 
-fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32) -> io::Result<u64>, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Event) -> bool) -> io::Result<()> {
+fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32) -> io::Result<u32>, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Event) -> bool) -> io::Result<()> {
     let mut last = Instant::now();
     let mut shown = None;
     let progress = |done: u64, total: u64| {
@@ -277,6 +277,9 @@ fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32)
     }
     #[cfg(any(debug_assertions, feature = "development"))]
     if private.is_none() {
+        if std::env::var("OLO_TEST_DESKTOP").as_deref() == Ok("br") && std::env::var("OLO_BROWSER_TEST_MEMORY_TIMER").as_deref() == Ok("1") {
+            process.env("OLO_BROWSER_TEST_MEMORY_TIMER", "1");
+        }
         for name in ["OLO_BROWSER_MEDIA_TRACE", "LIBGC_LOG_LEVEL", "OLO_BROWSER_SYNTHETIC_INPUTS"] {
             if let Some(value) = std::env::var_os(name) {
                 process.env(name, value);
@@ -325,10 +328,8 @@ fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32)
     }
     let mut child = process.stdin(Stdio::from(child_socket)).stdout(Stdio::null()).spawn()?;
     drop(process);
-    let result = attach(child.id()).and_then(|limit| {
-        // Give Hub a limit for a runaway renderer as well as the family
-        // limit. Leave space for the UI and the other services.
-        launch.memory_limit_mib = ((limit / (1024 * 1024)).saturating_sub(160) * 3 / 4).clamp(96, 768) as u32;
+    let result = attach(child.id()).and_then(|page_limit_mib| {
+        launch.memory_limit_mib = page_limit_mib;
         let lease = private.as_ref().map(Private::lease);
         wire::send(&parent, &serde_json::to_vec(&launch)?, lease.as_slice())?;
         exchange(&parent, outbox, deliver)

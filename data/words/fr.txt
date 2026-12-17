@@ -14123,6 +14123,9 @@ Pluie et grésil
 Rain and snow
 Pluie et neige
 
+Raise Limit…
+Augmenter la limite…
+
 Raise Soft Limit to Hard
 Relever la limite souple à la dure
 
@@ -31024,6 +31027,9 @@ Masqué depuis {} s
 High resolution · 256 MiB
 Haute résolution · 256 Mio
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Si une page utilise plus de mémoire, Browser l’arrête. Vous pouvez la recharger. Même la limite la plus élevée laisse de la place aux autres apps.
+
 Image decoder
 Décodeur d’images
 
@@ -31047,6 +31053,9 @@ Quitter la page
 
 Leave this page?
 Quitter cette page ?
+
+Limit per page
+Limite par page
 
 Loading…
 Chargement…
@@ -31101,9 +31110,6 @@ Nouvelle fenêtre privée
 
 No bookmarks yet.
 Aucun signet pour le moment.
-
-No cgroup
-Aucun cgroup
 
 No downloads yet.
 Aucun téléchargement pour le moment.
@@ -31171,6 +31177,9 @@ Ouvrir cette adresse dans Chrome ?
 Other Device…
 Autre appareil…
 
+Out of memory
+Mémoire épuisée
+
 PID
 PID
 
@@ -31197,6 +31206,9 @@ La page n’a pas répondu
 
 Page is busy
 Page occupée
+
+Page unavailable
+Page indisponible
 
 Pages
 Pages
@@ -31505,6 +31517,12 @@ L’ordinateur a bloqué cet appareil.
 The installed engine matches this Browser build.
 Le moteur installé correspond à cette version de Browser.
 
+The limit is {} per page until Browser restarts, then {}.
+La limite par page passera de {} à {} au redémarrage de Browser.
+
+The limit is {} per page.
+La limite est de {} par page.
+
 The page changed. Inspect it again.
 La page a changé. Inspectez-la à nouveau.
 
@@ -31537,6 +31555,9 @@ La clé de sécurité a refusé ce code PIN. Réessayez.
 
 These files are no longer downloading.
 Le téléchargement de ces fichiers est terminé.
+
+This computer allows {} per page, so that is the limit.
+Cet ordinateur permet au plus {} par page. Cette limite s’applique.
 
 This connection is not encrypted.
 Cette connexion n’est pas chiffrée.

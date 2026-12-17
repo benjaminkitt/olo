@@ -14123,6 +14123,9 @@ Regen und Eiskörner
 Rain and snow
 Regen und Schnee
 
+Raise Limit…
+Limit erhöhen…
+
 Raise Soft Limit to Hard
 Weiches Limit auf hartes anheben
 
@@ -31020,6 +31023,9 @@ Seit {} Sek. ausgeblendet
 High resolution · 256 MiB
 Hohe Auflösung · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Braucht eine Seite mehr Speicher, hält Browser sie an. Sie können die Seite neu laden. Auch beim höchsten Wert bleibt Platz für andere Apps.
+
 Image decoder
 Bilddecoder
 
@@ -31043,6 +31049,9 @@ Seite verlassen
 
 Leave this page?
 Diese Seite verlassen?
+
+Limit per page
+Limit pro Seite
 
 Loading…
 Wird geladen…
@@ -31097,9 +31106,6 @@ Neues privates Fenster
 
 No bookmarks yet.
 Noch keine Lesezeichen.
-
-No cgroup
-Keine cgroup
 
 No downloads yet.
 Noch keine Downloads.
@@ -31167,6 +31173,9 @@ Diese Adresse in Chrome öffnen?
 Other Device…
 Anderes Gerät…
 
+Out of memory
+Speicher erschöpft
+
 PID
 PID
 
@@ -31193,6 +31202,9 @@ Seite hat nicht geantwortet
 
 Page is busy
 Seite ist beschäftigt
+
+Page unavailable
+Seite nicht verfügbar
 
 Pages
 Seiten
@@ -31501,6 +31513,12 @@ Der Computer hat dieses Gerät gesperrt.
 The installed engine matches this Browser build.
 Die installierte Engine passt zu dieser Browser-Version.
 
+The limit is {} per page until Browser restarts, then {}.
+Bis zum Neustart gilt ein Limit von {} pro Seite, danach {}.
+
+The limit is {} per page.
+Das Limit beträgt {} pro Seite.
+
 The page changed. Inspect it again.
 Die Seite hat sich geändert. Untersuchen Sie sie erneut.
 
@@ -31533,6 +31551,9 @@ Der Sicherheitsschlüssel hat die PIN abgelehnt. Versuchen Sie es erneut.
 
 These files are no longer downloading.
 Diese Dateien werden nicht mehr heruntergeladen.
+
+This computer allows {} per page, so that is the limit.
+Dieser Computer lässt {} pro Seite zu. Dieses Limit gilt.
 
 This connection is not encrypted.
 Diese Verbindung ist nicht verschlüsselt.

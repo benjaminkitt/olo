@@ -216,7 +216,7 @@ impl Browser {
             .separator()
             .item("Find…", "find")
             .key("f")
-            .enabled(self.tab().requested && self.tab().state.certificate_error.is_none())
+            .enabled(self.can_find())
             .item("Zoom In", "zoom-in")
             .key("=")
             .enabled(self.tab().requested)
@@ -285,7 +285,7 @@ impl Browser {
             .item("Passwords…", "passwords")
             .enabled(self.can_fill(false))
             .separator()
-            .find_items(self.finding && self.has_match());
+            .find_items_if(self.can_find(), self.finding && self.has_match());
         let view = Menu::new("View")
             .item("Reload", "reload")
             .key("r")
@@ -545,7 +545,14 @@ impl Browser {
         } else if let Some(panel) = self.panel {
             body.child(self.panel_body(panel, cx, width, height))
         } else if self.tab().hung || self.tab().error.is_some() {
-            body.child(self.failure(cx, height < 360.))
+            let scroll = self.failure_scroll.clone();
+            let room = scroll.bounds().size.height;
+            let notice = self.failure(cx, width, height < 360.).min_h(room);
+            body.child(ScrollView::new(&scroll).border(false).auto_hide(true).margin(m::TIGHT, m::TIGHT).child(notice).into_element().on_bounds_changed(move |_, cx| {
+                if scroll.bounds().size.height != room {
+                    cx.invalidate_owner();
+                }
+            }))
         } else if let Some(failure) = &self.tab().state.certificate_error {
             body.child(self.certificate(failure, cx, width, height))
         } else if self.tab().start_page() {
@@ -664,28 +671,60 @@ impl Browser {
         div().flex().size_full().justify_center().items_center().p(px(m::TIGHT)).child(notice)
     }
 
-    fn failure(&self, cx: &Cx<Self>, compact: bool) -> Element {
+    fn failure(&self, cx: &Cx<Self>, width: f32, compact: bool) -> Element {
         let tab = self.tab();
-        let mut actions = div().flex().items_center().gap(px(m::SPACING));
+        let available = (width - 2. * m::WINDOW_INSET).min(540.);
+        let mut buttons = Vec::with_capacity(3);
         if tab.hung {
-            actions = actions.child(button(cx, "Stop Page", "stop-page")).child(button(cx, "Wait", "wait").default(true));
+            buttons.push(button(cx, "Stop Page", "stop-page"));
+            buttons.push(button(cx, "Wait", "wait").default(true));
         } else {
             if !self.profile.private && !self.profile.agent && crate::session::address(tab.url()).is_some() {
-                actions = actions.child(button(cx, "Open in Chrome…", "chrome"));
+                buttons.push(button(cx, "Open in Chrome…", "chrome"));
             }
-            actions = actions.child(button(cx, "Reload", "reload").default(true).enabled(crate::session::address(tab.url()).is_some()));
+            if self.can_raise_limit() {
+                buttons.push(button(cx, "Raise Limit…", "raise-limit"));
+            }
+            buttons.push(button(cx, "Reload", "reload").default(true).enabled(crate::session::address(tab.url()).is_some()));
         }
-        let body = div().flex().size_full().justify_center().items_center().p(px(m::TIGHT));
-        let mut notice = div().flex().flex_col().items_center().gap(px(m::TIGHT)).w_full().max_w(px(540.));
+        let row = buttons.iter().map(Button::natural_width).sum::<f32>() + (buttons.len() - 1) as f32 * m::SPACING + 2. * olo_kit::widgets::DEFAULT_RING;
+        let action = |button: Button| {
+            let scroll = self.failure_scroll.clone();
+            button.into_element().on_focus_changed(move |focused, cx| {
+                if *focused && scroll.max_offset().height > px(0.) {
+                    let b = cx.listener_bounds();
+                    let origin = scroll.bounds().top() + scroll.visual_offset().y;
+                    scroll.reveal(cx, b.top() - origin - px(m::TIGHT), b.bottom() - origin + px(m::TIGHT));
+                }
+            })
+        };
+        let mut actions = div().flex().items_center().gap(px(m::SPACING));
+        if row > available {
+            // Put the default first in both the column and the Tab order.
+            let widest = buttons.iter().map(Button::natural_width).fold(0., f32::max);
+            actions = actions.flex_col();
+            for b in buttons.into_iter().rev() {
+                actions = actions.child(action(b.min_width(widest)));
+            }
+        } else {
+            for b in buttons {
+                actions = actions.child(action(b));
+            }
+        }
+        let body = div().flex().w_full().justify_center().items_center();
+        let mut notice = div().flex().flex_col().flex_shrink_0().items_center().gap(px(m::TIGHT)).py(px(m::TIGHT)).w_full().max_w(px(available));
         let (title, detail) = if tab.hung {
             (tr("The page is not responding."), tr("Stopping the page will lose any unsaved changes."))
+        } else if matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) {
+            (tr("Browser could not open the page."), tr("This page ran out of memory."))
         } else if let Some(crate::tabs::PageError::Failed(detail)) = &tab.error {
             (tr("Browser could not open the page."), detail.as_str())
         } else {
             return body.child(notice.child(heading(tr("You stopped this page."))).child(actions));
         };
-        let width = style::text_width(detail.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)).ceil() + px(2.);
-        let message = div().w(width).max_w_full().child(StringView::new(detail.to_owned()).lines(3));
+        let width = style::text_width(detail.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)).ceil();
+        let detail = StringView::new(detail.to_owned());
+        let message = if width <= px(available) { detail.cut(true).centred(true).height(m::LABEL_ROW) } else { detail.lines(3) };
         if !compact {
             notice = notice.child(
                 olo_kit::canvas(|g, b| {
@@ -694,7 +733,7 @@ impl Browser {
                 .size(px(32.)),
             );
         }
-        body.child(notice.child(heading(title)).child(message).child(actions))
+        body.child(notice.child(heading(title).cut(true).centred(true)).child(message).child(actions))
     }
 
     fn start_page(&self, cx: &Cx<Self>, width: f32, height: f32) -> Element {

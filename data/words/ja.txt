@@ -14071,6 +14071,9 @@ Rain and ice pellets
 Rain and snow
 雨と雪
 
+Raise Limit…
+上限を上げる…
+
 Raise Soft Limit to Hard
 ソフト上限をハード上限まで上げる
 
@@ -30739,6 +30742,9 @@ Hidden for {} s
 High resolution · 256 MiB
 高解像度 · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+上限を超えたページは Browser が停止します。ページは再読み込みできます。上限を最大にしても、ほかのアプリ用のメモリが残ります。
+
 Image decoder
 画像デコーダー
 
@@ -30762,6 +30768,9 @@ Leave Page
 
 Leave this page?
 このページを離れますか？
+
+Limit per page
+ページごとの上限
 
 Loading…
 読み込み中…
@@ -30816,9 +30825,6 @@ New Private Window
 
 No bookmarks yet.
 ブックマークはまだありません。
-
-No cgroup
-cgroup なし
 
 No downloads yet.
 ダウンロードはまだありません。
@@ -30886,6 +30892,9 @@ Open this address in Chrome?
 Other Device…
 別のデバイス…
 
+Out of memory
+メモリ不足
+
 PID
 PID
 
@@ -30912,6 +30921,9 @@ Page did not respond
 
 Page is busy
 ページは処理中です
+
+Page unavailable
+ページを表示できません
 
 Pages
 ページ
@@ -31219,6 +31231,12 @@ The computer has blocked this device.
 The installed engine matches this Browser build.
 インストール済みのエンジンは、このバージョンの Browser と一致しています。
 
+The limit is {} per page until Browser restarts, then {}.
+ページごとの上限は現在 {} です。Browser を再起動すると {} になります。
+
+The limit is {} per page.
+ページごとの上限は {} です。
+
 The page changed. Inspect it again.
 ページが変わりました。もう一度調べてください。
 
@@ -31251,6 +31269,9 @@ The security key rejected that PIN. Try again.
 
 These files are no longer downloading.
 これらのファイルのダウンロードは終了しました。
+
+This computer allows {} per page, so that is the limit.
+このコンピュータで使える最大の {} がページごとの上限です。
 
 This connection is not encrypted.
 この接続は暗号化されていません。

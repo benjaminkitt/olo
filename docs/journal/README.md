@@ -12,6 +12,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Minimized windows stay in the bundle](2026-12-17/101040-minimized-windows-stay-in-the-bundle.png)
 
+### Set a memory limit for each page in Browser
+
+*09:51* — Automatic allows up to 8 GiB per page on this computer. Choose another size in Tabs and Memory to change the limit the next time Browser starts.
+
+![Set a memory limit for each page in Browser](2026-12-17/095132-set-a-memory-limit-for-each-page-in-browser.png)
+
 ### Pi shows how to sign in
 
 *08:54* — On the same host with no credentials, Providers now says “Not signed in” and offers two ways to set up Pi.

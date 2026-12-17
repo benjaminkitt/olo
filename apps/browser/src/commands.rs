@@ -82,6 +82,16 @@ impl Browser {
         }
     }
 
+    pub(super) fn can_find(&self) -> bool {
+        let tab = self.tab();
+        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none()
+    }
+
+    pub(super) fn can_raise_limit(&self) -> bool {
+        let tab = self.tab();
+        self.panel.is_none() && !tab.hung && matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) && self.profile.watch.can_raise_page_limit()
+    }
+
     pub fn find(&mut self, cx: &mut Cx<Self>) {
         let query = self.search.read(cx).text().to_owned();
         self.matches = None;
@@ -127,19 +137,8 @@ impl Browser {
             }
         } else if let Some(prompt) = &self.prompt {
             let Question::Chrome(_, scroll) = &prompt.question else { return };
-            let row = px(style::PLAIN_SIZE * style::LINE_HEIGHT);
-            let page = (scroll.bounds().size.height - row).max(row);
-            let at = scroll.offset().y;
-            let y = match k.key.as_str() {
-                "up" => at + row,
-                "down" => at - row,
-                "pageup" => at + page,
-                "pagedown" => at - page,
-                "home" => px(0.),
-                "end" => -scroll.max_offset().height,
-                _ => return,
-            };
-            scroll.set_offset(cx, point(px(0.), y));
+            Self::scroll_by_key(scroll, &k.key, cx);
+            return;
         } else if k.key == "f12" && self.can_inspect() {
             self.open_inspector(cx);
         } else if step != 0 {
@@ -157,9 +156,29 @@ impl Browser {
             let n = self.suggestions(cx).len().max(1);
             self.suggestion = (self.suggestion + if k.key == "down" { 1 } else { n - 1 }) % n;
             self.show_panel(Some(Panel::Suggestions), cx);
+        } else if self.panel.is_none() && (self.tab().hung || self.tab().error.is_some()) && !self.address.is_focused(cx) && self.failure_scroll.max_offset().height > px(0.) {
+            Self::scroll_by_key(&self.failure_scroll, &k.key, cx);
+            return;
         } else {
             return;
         }
+        cx.stop_propagation();
+    }
+
+    fn scroll_by_key(scroll: &olo_kit::ScrollHandle, key: &str, cx: &mut Cx<Self>) {
+        let row = px(style::PLAIN_SIZE * style::LINE_HEIGHT);
+        let page = (scroll.bounds().size.height - row).max(row);
+        let at = scroll.offset().y;
+        let y = match key {
+            "up" => at + row,
+            "down" => at - row,
+            "pageup" => at + page,
+            "pagedown" => at - page,
+            "home" => px(0.),
+            "end" => -scroll.max_offset().height,
+            _ => return,
+        };
+        scroll.set_offset(cx, point(px(0.), y));
         cx.stop_propagation();
     }
 
@@ -771,7 +790,7 @@ impl Browser {
                 }
             }
             "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" => self.edit(command, cx),
-            "find" if self.tab().state.certificate_error.is_none() => {
+            "find" if self.can_find() => {
                 self.end_address_edit(cx);
                 if !self.finding {
                     self.finding = true;
@@ -878,6 +897,27 @@ impl Browser {
                 menu::context_menu(cx, menu, at, choose);
             }
             "inspector" if !olo_kit::agent::invoking() && self.can_inspect() => self.open_inspector(cx),
+            "raise-limit" if self.can_raise_limit() && !crate::capture::locked() => {
+                cx.work(
+                    || {
+                        let program = olo_xdg::find_program("olo-preferences").ok_or(std::io::ErrorKind::NotFound)?;
+                        olo_xdg::open::spawn(&[
+                            program.into_os_string(),
+                            "browser".into(),
+                            "--tab".into(),
+                            "Tabs and Memory".into(),
+                            "--group".into(),
+                            "Memory".into(),
+                            "--show".into(),
+                            "Limit per page".into(),
+                        ])
+                    },
+                    |result| match result {
+                        Ok(()) => Msg::OpenedApp,
+                        Err(error) => Msg::StoreError(olo_kit::tr!("Couldn’t open {}: {}.", tr("Preferences"), error).to_string()),
+                    },
+                );
+            }
             "tasks" => app(AppEvent::Tasks(self.profile.clone())),
             "about-engine" => self.about_engine(cx),
             "about-desktop" => olo_kit::app_menu::open_settings("about"),

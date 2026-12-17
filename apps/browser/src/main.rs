@@ -283,7 +283,7 @@ enum Msg {
     Passkey(u64, Option<Box<olo_keychain::Response>>),
     LoginChecked(u64, Option<passwords::Decision>),
     LoginSaved(Identity, u64, bool),
-    OpenedPasswords,
+    OpenedApp,
     PickLogin(u64, usize),
     FieldMenuClosed(u64),
     Code(passwords::Message),
@@ -333,6 +333,7 @@ struct Browser {
     engine_check: Option<about::Check>,
     suggestion: usize,
     scroll: olo_kit::ScrollHandle,
+    failure_scroll: olo_kit::ScrollHandle,
     status: String,
     checking: Option<u8>,
     library: Arc<Library>,
@@ -460,6 +461,7 @@ impl Browser {
             engine_check: None,
             suggestion: 0,
             scroll: Default::default(),
+            failure_scroll: Default::default(),
             status: String::new(),
             checking: None,
             library,
@@ -775,7 +777,7 @@ impl View for Browser {
                     cx.invalidate();
                 }
             }
-            Msg::OpenedPasswords => {}
+            Msg::OpenedApp => {}
             Msg::FieldMenuClosed(id) => self.field_menu_closed(id, cx),
             Msg::PickLogin(ticket, row) => self.pick_login(ticket, row, cx),
             Msg::Code(message) => self.receive_code(message, cx),
@@ -807,6 +809,12 @@ impl View for Browser {
                     watchdog::Pressure::Exhausted => {
                         self.status = tr("Memory is low. Save your work before closing a tab.").into();
                         cx.invalidate();
+                    }
+                    watchdog::Pressure::Recovered => {
+                        if self.status == tr("Memory is low. Save your work before closing a tab.") {
+                            self.status.clear();
+                            cx.invalidate();
+                        }
                     }
                 }
                 self.reschedule(cx);

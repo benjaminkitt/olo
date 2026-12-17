@@ -15,6 +15,7 @@ use olo_kit::{
     widgets::{Button, Column, ColumnListView, ListModel, StringView, heading, open_alert},
     words::tr,
 };
+use olo_protocol::browser::MemoryLimits;
 use std::{
     collections::BTreeSet,
     sync::{Arc, Weak},
@@ -55,6 +56,9 @@ fn amount(bytes: u64) -> String {
 }
 
 fn reason(entry: &Entry) -> String {
+    if let Some(reason) = entry.stopped {
+        return reason.into();
+    }
     if entry.waiting {
         return tr("Waiting for the page").into();
     }
@@ -204,11 +208,14 @@ impl Manager {
             let Some(task) = v.tasks.get(cell.row) else { return };
             let text = match cell.column {
                 0 => task.name.clone(),
+                1 if task.stopped.is_some() => tr("Stopped").to_owned(),
                 1 => task.life.label().to_owned(),
                 2 if medium => reason(task),
                 3 if full => task.pids.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
                 _ if v.shared(task) => tr("Shared").to_owned(),
-                _ if !task.resident => amount(0),
+                // Hub can already have a replacement renderer for Reload.
+                // Count the same processes we list even on a stopped page.
+                _ if !task.resident && task.pids.is_empty() => amount(0),
                 _ => {
                     let rss: Option<u64> = task.pids.iter().map(|pid| Some(v.usage.as_ref()?.processes.get(pid)?.rss)).sum();
                     rss.filter(|_| !task.pids.is_empty()).map_or_else(|| tr("Unknown").into(), amount)
@@ -331,12 +338,20 @@ impl View for Manager {
                 } else {
                     tr("Normal")
                 };
-                let mut metrics = div().flex().gap(px(m::SPACING)).child(summary(tr("Whole browser"), value)).child(summary(tr("Memory limit"), amount(usage.limit)));
-                if width > 620. {
+                let limit = MemoryLimits::display((usage.limit / MIB) as u32, style::decimal);
+                let mut metrics = div().flex().gap(px(m::SPACING)).child(summary(tr("Whole browser"), value)).child(summary(tr("Memory limit"), limit));
+                if width > 460. {
+                    metrics = metrics.child(summary(tr("Limit per page"), MemoryLimits::display(usage.page_mib, style::decimal)));
+                }
+                if width > 670. {
                     metrics = metrics.child(summary(tr("Memory pressure"), pressure.into()));
                 }
+                if width > 840.
+                    && let Some(peak) = usage.peak
+                {
+                    metrics = metrics.child(summary(tr("Content peak"), amount(peak)));
+                }
                 if width > 770. {
-                    metrics = metrics.child(summary(tr("Content peak"), usage.peak.map_or_else(|| tr("No cgroup").to_owned(), amount)));
                     let label = match (usage.charged.is_some(), usage.psi) {
                         (true, true) => "cgroup v2 · PSI",
                         (false, true) => "PSS · PSI",

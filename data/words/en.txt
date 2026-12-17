@@ -4688,6 +4688,7 @@ Rain
 Rain and freezing rain
 Rain and ice pellets
 Rain and snow
+Raise Limit…
 Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 Ran for
@@ -10244,6 +10245,7 @@ Handles
 Hidden for {} min
 Hidden for {} s
 High resolution · 256 MiB
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Image decoder
 Inactive Tabs
 Includes renderers shared with other tabs.
@@ -10252,6 +10254,7 @@ Large Text
 Last hour
 Leave Page
 Leave this page?
+Limit per page
 Loading…
 Local matches
 Log
@@ -10270,7 +10273,6 @@ More Cards…
 Mute Tab
 New Private Window
 No bookmarks yet.
-No cgroup
 No downloads yet.
 No matching passkey was found.
 No recent pages.
@@ -10293,6 +10295,7 @@ Open tab
 Open tabs stay in your session. Private windows leave no history or session.
 Open this address in Chrome?
 Other Device…
+Out of memory
 PID
 PIN
 PSS
@@ -10302,6 +10305,7 @@ Page
 Page Font
 Page did not respond
 Page is busy
+Page unavailable
 Pages
 Parent
 Passwords couldn’t complete this request.
@@ -10404,6 +10408,8 @@ The certificate is not valid yet.
 The code expires in {n} seconds.
 The computer has blocked this device.
 The installed engine matches this Browser build.
+The limit is {} per page until Browser restarts, then {}.
+The limit is {} per page.
 The page changed. Inspect it again.
 The page hasn’t logged a message.
 The page is not responding.
@@ -10415,6 +10421,7 @@ The security key has blocked PIN entry.
 The security key has no passkey for this site.
 The security key rejected that PIN. Try again.
 These files are no longer downloading.
+This computer allows {} per page, so that is the limit.
 This connection is not encrypted.
 This library needs a newer version of Browser.
 This page ran out of memory.

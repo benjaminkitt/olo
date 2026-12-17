@@ -14071,6 +14071,9 @@ Rain and ice pellets
 Rain and snow
 雨，伴有雪
 
+Raise Limit…
+提高上限…
+
 Raise Soft Limit to Hard
 將軟限制提高到硬限制
 
@@ -30739,6 +30742,9 @@ Hidden for {} s
 High resolution · 256 MiB
 高解析度 · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+如果網頁使用的記憶體超過上限，Browser 會停止該網頁。你可以重新載入網頁。即使選擇最高上限，也會為其他 App 保留記憶體。
+
 Image decoder
 影像解碼器
 
@@ -30762,6 +30768,9 @@ Leave Page
 
 Leave this page?
 要離開此網頁嗎？
+
+Limit per page
+每頁記憶體上限
 
 Loading…
 正在載入…
@@ -30816,9 +30825,6 @@ New Private Window
 
 No bookmarks yet.
 還沒有書籤。
-
-No cgroup
-無 cgroup
 
 No downloads yet.
 尚無下載項目。
@@ -30886,6 +30892,9 @@ Open this address in Chrome?
 Other Device…
 其他裝置…
 
+Out of memory
+記憶體不足
+
 PID
 PID
 
@@ -30912,6 +30921,9 @@ Page did not respond
 
 Page is busy
 網頁忙碌中
+
+Page unavailable
+網頁無法使用
 
 Pages
 頁面
@@ -31219,6 +31231,12 @@ The computer has blocked this device.
 The installed engine matches this Browser build.
 已安裝的引擎與此版本的 Browser 相符。
 
+The limit is {} per page until Browser restarts, then {}.
+每個網頁的記憶體上限目前為 {}，重新啟動 Browser 後會改為 {}。
+
+The limit is {} per page.
+每個網頁的記憶體上限為 {}。
+
 The page changed. Inspect it again.
 網頁已變更。請重新檢查。
 
@@ -31251,6 +31269,9 @@ The security key rejected that PIN. Try again.
 
 These files are no longer downloading.
 這些檔案的下載已結束。
+
+This computer allows {} per page, so that is the limit.
+這台電腦最多允許每個網頁使用 {} 記憶體，已將上限設為這個值。
 
 This connection is not encrypted.
 此連線未加密。

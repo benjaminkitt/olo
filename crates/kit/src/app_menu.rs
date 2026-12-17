@@ -258,7 +258,21 @@ impl Menu {
     /// alone. (The window review holds a window with one of Find Again
     /// and Find Previous to having both.)
     pub fn find_items(self, again: bool) -> Menu {
-        self.item("Find…", "find").key("f").item("Find Again", "find-again").key("g").enabled(again).item("Find Previous", "find-previous").shift_key("g").enabled(again)
+        self.find_items_if(true, again)
+    }
+
+    /// Keep all three commands in Edit when the document has gone away.
+    /// A previous search cannot enable either repeat command on its own.
+    pub fn find_items_if(self, available: bool, again: bool) -> Menu {
+        self.item("Find…", "find")
+            .key("f")
+            .enabled(available)
+            .item("Find Again", "find-again")
+            .key("g")
+            .enabled(available && again)
+            .item("Find Previous", "find-previous")
+            .shift_key("g")
+            .enabled(available && again)
     }
 
     /// Find Selection (`find-selection`, ⌘E), after [`Menu::find_items`]
@@ -500,6 +514,13 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn losing_the_document_disables_find_even_after_a_match() {
+        let menu = Menu::new("Edit").find_items_if(false, true).entries("reader");
+        assert_eq!(menu.entries.len(), 3);
+        assert!(menu.entries.iter().all(|entry| !entry.enabled));
+    }
 
     #[cfg(feature = "lint")]
     #[test]

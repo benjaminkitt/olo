@@ -816,7 +816,20 @@ impl View for PanelView {
             // showing; then the control, once that has drawn.)
             PanelMsg::Light { tab, group, name, tries } => {
                 let on_tab = tab.as_deref().is_none_or(|t| t.is_empty() || !olo_kit::spotlight::show_tab(cx, t) || olo_kit::spotlight::tab_selected(cx, t));
-                if !(on_tab && olo_kit::spotlight::show(cx, group.as_deref(), &name)) && tries > 0 {
+                // Raise Limit… opens this menu for keyboard use. The group
+                // can appear before the memory reading and its menu arrive.
+                let ready = if self.panel == Panel::Browser && name == setting_label("Limit per page") {
+                    if !matches!(self.page(), panel::Page::Browser(browser::Page::Tabs)) {
+                        return;
+                    }
+                    cx.agent_nodes()
+                        .iter()
+                        .position(|n| n.enabled && n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == name))
+                        .is_some_and(|index| cx.focus_agent_node(index))
+                } else {
+                    true
+                };
+                if !(on_tab && ready && olo_kit::spotlight::show(cx, group.as_deref(), &name)) && tries > 0 {
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: tries - 1 });
                 }
                 return;

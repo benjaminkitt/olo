@@ -669,6 +669,7 @@ fn pointer_theme_id(id: &str) -> &str {
 
 fn normalize_loaded_settings(settings: &mut Settings) {
     settings.security.never_lock_by_itself.get_or_insert(false);
+    settings.browser.page_limit_mib.get_or_insert(0);
     settings.terminal.tint_chosen_tab.get_or_insert(true);
     settings.check_for_system_updates.get_or_insert(true);
     settings.hot_corners.get_or_insert_with(Default::default);
@@ -912,6 +913,9 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.browser.omitted.0 {
         settings.browser = current.browser;
         settings.browser.omitted.0 = false;
+    }
+    if settings.browser.page_limit_mib.is_none() {
+        settings.browser.page_limit_mib = current.browser.page_limit_mib;
     }
     // The key that drags windows from anywhere, from a client built before it.
     if settings.keyboard.drag_windows.is_none() {
@@ -4521,6 +4525,22 @@ mod settings_tests {
         let mut defaults = Settings::default();
         keep_omitted_rex_settings(&mut defaults, &current);
         assert!(!defaults.rex.notify_minded_subagents);
+    }
+
+    #[test]
+    fn saving_an_old_browser_panel_preserves_the_page_limit_but_automatic_resets_it() {
+        let mut current = Settings::default();
+        current.browser.page_limit_mib = Some(2048);
+        let mut wire = serde_json::to_value(&current).unwrap();
+        wire["browser"].as_object_mut().unwrap().remove("page_limit_mib");
+        let mut old: Settings = serde_json::from_value(wire).unwrap();
+        old.browser.visits = false;
+        keep_omitted_rex_settings(&mut old, &current);
+        assert_eq!(old.browser.page_limit_mib, Some(2048));
+        assert!(!old.browser.visits);
+        let mut reset = Settings::default();
+        keep_omitted_rex_settings(&mut reset, &current);
+        assert_eq!(reset.browser.page_limit_mib, Some(0));
     }
 
     /// An older client's whole-settings save has no `running_group`:

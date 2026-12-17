@@ -128,8 +128,7 @@ impl Browser {
         }
         if state.crashed {
             tab.hung = false;
-            let reason = if state.memory_limit { tr("This page ran out of memory.") } else { tr("The process showing this page stopped.") };
-            tab.error = Some(crate::tabs::PageError::Failed(reason.into()));
+            tab.error = Some(if state.memory_limit { crate::tabs::PageError::MemoryLimit } else { crate::tabs::PageError::Failed(tr("The process showing this page stopped.").into()) });
             tab.awaiting.clear();
         }
         if tab.state.loading != state.loading || tab.state.playing != state.playing || tab.state.editing != state.editing {
@@ -155,6 +154,7 @@ impl Browser {
             || tab.state.error_document != state.error_document
             || tab.state.loading != state.loading
             || tab.state.crashed != state.crashed
+            || tab.state.memory_limit != state.memory_limit
             || tab.state.back != state.back
             || tab.state.forward != state.forward
             || tab.state.playing != state.playing
@@ -196,7 +196,7 @@ impl Browser {
             if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() {
                 self.clear_surface(cx);
                 self.dismiss_prompt(cx);
-                if self.finding && self.tab().state.certificate_error.is_some() {
+                if self.finding {
                     self.perform("end-find", cx);
                 }
             } else if certificate_changed {

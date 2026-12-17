@@ -2,6 +2,7 @@
 //! session delegates memory. The Browser window stays in the desktop group.
 //! With no delegation we read our descendants on demand, never all of /proc.
 
+use olo_protocol::browser::MemoryLimits;
 use olo_system::session_groups;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -12,8 +13,8 @@ use std::{
 };
 
 pub const MIB: u64 = 1024 * 1024;
-pub const RECOVERY: u64 = 64 * MIB;
-const UI_ALLOWANCE: u64 = 96 * MIB;
+pub const RECOVERY: u64 = MemoryLimits::RECOVERY_BYTES;
+const UI_ALLOWANCE: u64 = MemoryLimits::UI_BYTES;
 
 #[derive(Debug, Clone)]
 pub struct Process {
@@ -33,6 +34,7 @@ pub struct Usage {
     pub charged: Option<u64>,
     pub peak: Option<u64>,
     pub limit: u64,
+    pub page_mib: u32,
     pub psi: bool,
 }
 
@@ -119,32 +121,22 @@ fn family(group: Option<&Path>, inspect: bool, charged: bool) -> BTreeMap<u32, P
     result
 }
 
-fn own() -> Option<PathBuf> {
-    let path = session_groups::own()?;
-    let rel = Path::new(&path).strip_prefix("/").ok()?;
-    if rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
-        return None;
-    }
-    Some(Path::new(session_groups::MOUNT).join(rel))
-}
-
-fn limit(own: Option<&Path>) -> u64 {
-    let mut total = fs::read_to_string("/proc/meminfo").ok().and_then(|s| field(&s, "MemTotal:")).unwrap_or(4 * 1024 * MIB);
-    for ancestor in own.into_iter().flat_map(Path::ancestors).take_while(|dir| dir.starts_with(session_groups::MOUNT)) {
-        for key in ["memory.max", "memory.high"] {
-            if let Some(bytes) = number(ancestor, key) {
-                total = total.min(bytes);
-            }
-        }
-    }
-    (total / 4).min(2048 * MIB)
-}
-
 pub struct Group {
     path: Option<PathBuf>,
-    pub limit: u64,
+    pub limits: MemoryLimits,
+    _reading: Option<File>,
     pub pressure: Option<File>,
     events: Option<File>,
+}
+
+// Preferences follows this one number. A stale file after a crash or
+// upgrade has no lock, so it cannot suggest a restart.
+fn publish_limit(mib: u32) -> io::Result<File> {
+    let path = MemoryLimits::path();
+    let mut reading = tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    reading.as_file().try_lock()?;
+    reading.write_all(&mib.to_le_bytes())?;
+    Ok(reading.persist(path)?)
 }
 
 fn create_content(own: &Path, limit: u64) -> Option<PathBuf> {
@@ -183,16 +175,20 @@ fn trigger(path: &Path) -> Option<File> {
 
 impl Group {
     pub fn new() -> Self {
-        let own = own();
-        let limit = limit(own.as_deref());
+        let own = session_groups::own_directory();
+        let ceiling = session_groups::memory_ceiling(own.as_deref());
         // The pressure fixture lowers Browser's allowance without putting
         // the rest of the desktop under memory pressure.
         #[cfg(any(debug_assertions, feature = "development"))]
-        let limit = std::env::var("OLO_BROWSER_MEMORY_MIB").ok().and_then(|s| s.parse::<u64>().ok()).and_then(|n| n.checked_mul(MIB)).filter(|n| *n >= 256 * MIB).map_or(limit, |n| n.min(limit));
-        let path = own.as_deref().and_then(|dir| create_content(dir, limit));
+        let ceiling = std::env::var("OLO_BROWSER_MEMORY_MIB").ok().and_then(|s| s.parse::<u64>().ok()).filter(|&n| n >= 256).map_or(ceiling, |n| ceiling.min(n.saturating_mul(2 * MIB)));
+        // All profiles share the limits from the first launch. Lowering
+        // a preference must never stop a page that is already open.
+        let settings = olo_kit::settings::current().map_or_else(crate::preferences::options, |s| s.browser);
+        let limits = MemoryLimits::new(ceiling, settings.page_limit_mib);
+        let path = own.as_deref().and_then(|dir| create_content(dir, limits.browser_bytes));
         let pressure = path.iter().chain(&own).find_map(|p| trigger(&p.join("memory.pressure"))).or_else(|| trigger(Path::new("/proc/pressure/memory")));
         let events = path.as_ref().and_then(|p| File::open(p.join("memory.events")).ok());
-        Self { path, limit, pressure, events }
+        Self { path, limits, pressure, events, _reading: publish_limit(limits.page_mib).ok() }
     }
 
     /// The new worker is blocked on its launch packet. Every service
@@ -210,7 +206,14 @@ impl Group {
     pub fn sample(&self, inspect: bool) -> Usage {
         let dir = self.path.as_deref();
         let charged = dir.and_then(|d| number(d, "memory.current"));
-        Usage { processes: family(dir, inspect, charged.is_some()), charged, peak: dir.and_then(|d| number(d, "memory.peak")), limit: self.limit, psi: self.pressure.is_some() }
+        Usage {
+            processes: family(dir, inspect, charged.is_some()),
+            charged,
+            peak: dir.and_then(|d| number(d, "memory.peak")),
+            limit: self.limits.browser_bytes,
+            page_mib: self.limits.page_mib,
+            psi: self.pressure.is_some(),
+        }
     }
 
     pub fn events(&self) -> Option<&File> {

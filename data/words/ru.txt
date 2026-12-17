@@ -14227,6 +14227,9 @@ Rain and ice pellets
 Rain and snow
 Дождь, снег
 
+Raise Limit…
+Увеличить лимит…
+
 Raise Soft Limit to Hard
 Поднять мягкий предел до жёсткого
 
@@ -31585,6 +31588,9 @@ Hidden for {} s
 High resolution · 256 MiB
 Высокое разрешение · 256 МиБ
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Если странице нужно больше памяти, Browser остановит её. Страницу можно загрузить заново. Даже при наибольшем лимите останется место для других приложений.
+
 Image decoder
 Декодер изображений
 
@@ -31608,6 +31614,9 @@ Leave Page
 
 Leave this page?
 Покинуть страницу?
+
+Limit per page
+Лимит на страницу
 
 Loading…
 Загрузка…
@@ -31662,9 +31671,6 @@ New Private Window
 
 No bookmarks yet.
 Закладок пока нет.
-
-No cgroup
-Нет cgroup
 
 No downloads yet.
 Загрузок пока нет.
@@ -31732,6 +31738,9 @@ Open this address in Chrome?
 Other Device…
 Другое устройство…
 
+Out of memory
+Память закончилась
+
 PID
 PID
 
@@ -31758,6 +31767,9 @@ Page did not respond
 
 Page is busy
 Страница занята
+
+Page unavailable
+Страница недоступна
 
 Pages
 Страницы
@@ -32068,6 +32080,12 @@ The computer has blocked this device.
 The installed engine matches this Browser build.
 Установленный движок соответствует этой сборке Browser.
 
+The limit is {} per page until Browser restarts, then {}.
+До перезапуска Browser на страницу доступно {}, затем {}.
+
+The limit is {} per page.
+Лимит на страницу составляет {}.
+
 The page changed. Inspect it again.
 Страница изменилась. Проверьте её заново.
 
@@ -32100,6 +32118,9 @@ The security key rejected that PIN. Try again.
 
 These files are no longer downloading.
 Эти файлы больше не загружаются.
+
+This computer allows {} per page, so that is the limit.
+Лимит на страницу равен максимуму для этого компьютера ({}).
 
 This connection is not encrypted.
 Соединение не зашифровано.

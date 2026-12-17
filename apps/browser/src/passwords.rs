@@ -590,7 +590,7 @@ impl Browser {
             Choice::Open => {
                 cx.work(
                     || olo_xdg::find_program("olo-passwords").is_some_and(|p| olo_xdg::open::spawn(&[p.into_os_string()]).is_ok()),
-                    |ok| if ok { Msg::OpenedPasswords } else { Msg::StoreError(tr("Couldn’t open Passwords.").into()) },
+                    |ok| if ok { Msg::OpenedApp } else { Msg::StoreError(tr("Couldn’t open Passwords.").into()) },
                 );
                 return;
             }

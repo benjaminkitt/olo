@@ -1,9 +1,103 @@
-//! Browser applies these choices to open windows. Only a site prompt in
-//! Browser can grant access. A block here also ends an existing grant.
+//! Browser reads its memory limits at startup. Other choices apply to
+//! open windows. A block here also ends an existing grant.
 
 use crate::form::Ui;
+use olo_kit::{style, words::tr};
 use olo_protocol::Settings;
-use olo_protocol::browser::{Search, Sleep};
+use olo_protocol::browser::{MemoryLimits, Search, Sleep};
+use olo_system::session_groups;
+use std::{
+    fs::{File, TryLockError},
+    os::unix::fs::{FileExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+struct Memory {
+    ceiling: u64,
+    running: AtomicU32,
+    _watch: Option<olo_kit::watch::Watch>,
+}
+
+pub struct State(Arc<OnceLock<Memory>>);
+
+fn running_limit(path: &Path) -> Option<u32> {
+    let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() || !matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)) {
+        return None;
+    }
+    let mut reading = [0; 4];
+    file.read_exact_at(&mut reading, 0).ok()?;
+    Some(u32::from_le_bytes(reading))
+}
+
+impl State {
+    pub fn new() -> Self {
+        let memory = Arc::new(OnceLock::<Memory>::new());
+        if cfg!(test) {
+            // Let the panel checks include the restart notice.
+            let _ = memory.set(Memory { ceiling: 48 << 30, running: AtomicU32::new(512), _watch: None });
+        } else {
+            let proxy = olo_kit::proxy();
+            let reader = memory.clone();
+            std::thread::Builder::new()
+                .name("Browser memory".into())
+                .spawn(move || {
+                    let ceiling = session_groups::memory_ceiling(session_groups::own_directory().as_deref());
+                    let path = MemoryLimits::path();
+                    let weak = Arc::downgrade(&reader);
+                    let follow = path.clone();
+                    let update = move |_: &[PathBuf]| {
+                        if let Some(memory) = weak.upgrade()
+                            && let Some(state) = memory.get()
+                        {
+                            state.running.store(running_limit(&path).unwrap_or_default(), Ordering::Relaxed);
+                            proxy.send(crate::Msg::Redraw);
+                        }
+                    };
+                    let watch = olo_kit::watch::watch([follow], update.clone());
+                    let _ = reader.set(Memory { ceiling, running: AtomicU32::default(), _watch: watch });
+                    update(&[]);
+                })
+                .expect("thread");
+        }
+        Self(memory)
+    }
+
+    fn memory(&self, ui: &mut Ui) {
+        let Some(state) = self.0.get() else {
+            ui.note("Reading memory use…");
+            return;
+        };
+        let saved = ui.s.browser.page_limit_mib;
+        let limits = MemoryLimits::new(state.ceiling, saved);
+        let mut sizes = vec![0, 512, 1024, 2048, 4096, 8192, 16384];
+        sizes.retain(|&mib| mib < limits.maximum_mib);
+        sizes.push(limits.maximum_mib);
+        // Keep a choice made on another computer visible until it changes.
+        let current = saved.unwrap_or_default();
+        let selected = sizes.binary_search(&current).unwrap_or_else(|at| {
+            sizes.insert(at, current);
+            at
+        });
+        let display = |mib| MemoryLimits::display(mib, style::decimal);
+        let options = sizes.iter().map(|&mib| if mib == 0 { tr("Automatic").into() } else { display(mib).into() }).collect();
+        ui.menu_with_probe("browser-page-limit", (options, selected), |f| f.label("Limit per page"), move |s| s.browser.page_limit_mib = saved, move |s, i| s.browser.page_limit_mib = Some(sizes[i]));
+        let running = state.running.load(Ordering::Relaxed);
+        let next = display(limits.page_mib);
+        ui.note(if running != 0 && running != limits.page_mib {
+            olo_kit::tr!("The limit is {} per page until Browser restarts, then {}.", display(running), next)
+        } else if current > limits.maximum_mib {
+            olo_kit::tr!("This computer allows {} per page, so that is the limit.", next)
+        } else {
+            olo_kit::tr!("The limit is {} per page.", next)
+        });
+        ui.note("If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.");
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -15,7 +109,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub fn ui(self, ui: &mut Ui) {
+    pub fn ui(self, ui: &mut Ui, state: &State) {
         let b = ui.s.browser;
         match self {
             Self::General => ui.bbox("Address Bar", |ui| {
@@ -23,13 +117,16 @@ impl Page {
                 ui.note("Browser sends what you type to this provider only when you choose Search.");
                 ui.check_wrapped("Suggest tabs, bookmarks and history as I type", b.local_suggestions, |s, on| s.browser.local_suggestions = on);
             }),
-            Self::Tabs => ui.bbox("Inactive Tabs", |ui| {
-                let times = [(Sleep::OneMinute, "1 minute"), (Sleep::FiveMinutes, "5 minutes"), (Sleep::FifteenMinutes, "15 minutes")];
-                ui.choose("browser-sleep", &times, &b.sleep, |f| f.label("Put tabs to sleep after"), |s, time| s.browser.sleep = time);
-                ui.note("Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.");
-                ui.check_wrapped("Free memory after 20 minutes in the background", b.release_sleepers, |s, on| s.browser.release_sleepers = on);
-                ui.note("Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.");
-            }),
+            Self::Tabs => {
+                ui.bbox("Memory", |ui| state.memory(ui));
+                ui.bbox("Inactive Tabs", |ui| {
+                    let times = [(Sleep::OneMinute, "1 minute"), (Sleep::FiveMinutes, "5 minutes"), (Sleep::FifteenMinutes, "15 minutes")];
+                    ui.choose("browser-sleep", &times, &b.sleep, |f| f.label("Put tabs to sleep after"), |s, time| s.browser.sleep = time);
+                    ui.note("Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.");
+                    ui.check_wrapped("Free memory after 20 minutes in the background", b.release_sleepers, |s, on| s.browser.release_sleepers = on);
+                    ui.note("Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.");
+                });
+            }
             Self::Privacy => {
                 ui.bbox("History", |ui| {
                     ui.check_wrapped("Add pages I visit to History", b.visits, |s, on| s.browser.visits = on);
@@ -66,6 +163,7 @@ impl Page {
                 b.local_suggestions = old.local_suggestions;
             }
             Self::Tabs => {
+                b.page_limit_mib = old.page_limit_mib;
                 b.sleep = old.sleep;
                 b.release_sleepers = old.release_sleepers;
             }

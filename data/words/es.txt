@@ -14123,6 +14123,9 @@ Lluvia y gránulos de hielo
 Rain and snow
 Lluvia y nieve
 
+Raise Limit…
+Aumentar límite…
+
 Raise Soft Limit to Hard
 Subir el límite blando al duro
 
@@ -31025,6 +31028,9 @@ Oculta hace {} s
 High resolution · 256 MiB
 Alta resolución · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Si una página usa más memoria, Browser la detiene. Puedes volver a cargarla. Incluso el límite más alto deja espacio para otras aplicaciones.
+
 Image decoder
 Decodificador de imágenes
 
@@ -31048,6 +31054,9 @@ Salir de la página
 
 Leave this page?
 ¿Salir de esta página?
+
+Limit per page
+Límite por página
 
 Loading…
 Cargando…
@@ -31102,9 +31111,6 @@ Nueva ventana privada
 
 No bookmarks yet.
 Aún no hay marcadores.
-
-No cgroup
-Sin cgroup
 
 No downloads yet.
 Aún no hay descargas.
@@ -31172,6 +31178,9 @@ Open this address in Chrome?
 Other Device…
 Otro dispositivo…
 
+Out of memory
+Memoria agotada
+
 PID
 PID
 
@@ -31198,6 +31207,9 @@ La página no respondió
 
 Page is busy
 Página ocupada
+
+Page unavailable
+Página no disponible
 
 Pages
 Páginas
@@ -31506,6 +31518,12 @@ El equipo ha bloqueado este dispositivo.
 The installed engine matches this Browser build.
 El motor instalado corresponde a esta versión de Browser.
 
+The limit is {} per page until Browser restarts, then {}.
+El límite es de {} por página. Al reiniciar Browser será de {}.
+
+The limit is {} per page.
+El límite es de {} por página.
+
 The page changed. Inspect it again.
 La página cambió. Vuelve a inspeccionarla.
 
@@ -31538,6 +31556,9 @@ La llave de seguridad rechazó ese PIN. Inténtalo de nuevo.
 
 These files are no longer downloading.
 La descarga de estos archivos ha terminado.
+
+This computer allows {} per page, so that is the limit.
+Este equipo admite hasta {} por página. Se aplica ese límite.
 
 This connection is not encrypted.
 Esta conexión no está cifrada.

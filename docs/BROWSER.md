@@ -552,6 +552,47 @@ delegation it still samples process memory and responds to pressure.
 Record a missing cgroup peak as unavailable. PSS, RSS and GPU allocations
 can include the same bytes. Keep them in separate columns.
 
+Browser takes the smallest of installed RAM and the session's
+`memory.high` and `memory.max` limits, including those on parent groups.
+It budgets half that amount for all its windows, up to 32 GiB. Automatic
+allows one WebContent process a quarter, up to 8 GiB. These limits
+reserve no memory. A tab can run more than one process, for example
+when it embeds other sites. The Hub stops a process over its limit.
+Reload starts the page again. If the computer allows a higher limit,
+Raise Limit… opens Tabs and Memory with the keyboard on Limit per page.
+It sends no address to Preferences.
+
+In Preferences ▸ Browser ▸ Tabs and Memory, Limit per page changes what
+the Hub enforces the next time Browser starts. Both private and ordinary
+windows use the same setting. The largest choice is three quarters of
+the Browser budget left after allowing 96 MiB for the UI and 64 MiB
+for recovery, up to 16 GiB. Window ▸ Task Manager shows the limits in
+use. On machines without a content group it omits the content peak.
+
+Preferences keeps the saved choice visible when this computer must use
+a lower limit. If the next launch will change the limit, it shows both
+values. Browser holds a lock on a file in the display's runtime folder
+with the current limit in MiB. Preferences watches the file and ignores
+it after Browser exits, even if it crashed.
+
+At 70% of its budget Browser trims caches and puts idle tabs to sleep.
+At 85%, or under system pressure from 65%, it frees eligible hidden
+tabs one at a time. It prefers tabs with their own renderer and then the
+least recently shown. Tabs in use, including drafts, stay open. If
+there is nothing left to free, Browser warns and can refuse to load a
+new page. The warning clears below 65%. The kernel can still stop the
+content group at its hard limit. The Browser window stays outside it.
+
+Run `tools/browser/page-memory-check "$TMPDIR/page-memory"` with a signed
+development set and a test desktop built from the same checkout. It
+checks the Hub timer when allocation notifications fail and the notice
+in Preferences when the limit changes or Browser quits. It restarts
+with Automatic and loads the same 832 MiB survey. It also checks that a
+reload reuses an identical downloaded font and that a different face
+of the same size takes effect. The renderer compares the validated
+font bytes with a recent face in its own process. It still fetches the
+font under the page's usual rules.
+
 ## Release a matched set
 
 The Browser maintainer owns the adapter, the patches and compatibility

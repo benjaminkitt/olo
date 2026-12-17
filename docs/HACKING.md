@@ -5206,7 +5206,9 @@ it.
   Find Again, Find Previous; the review fails a window with one of the
   last two and not the other; StyledEdit's and Terminal's Find Previous
   go the other way from their "Search backwards") and
-  `Menu::find_selection`; a find bar's ⇧Return (the match before) is
+  `Menu::find_selection`. Use `Menu::find_items_if(available, again)`
+  when a window can lose its document. It disables all three commands
+  while the document is unavailable. A find bar's ⇧Return (the match before) is
   the bar's own (`widgets::find_bar`: a one-line field lets ⇧Return go
   on, so the views' "Entered with ⇧" never came).
   A press on a title opens its

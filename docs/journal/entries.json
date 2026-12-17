@@ -1436,4 +1436,5 @@
 ,{"time": "2026-12-17T08:54:22", "title": "Pi before signing in", "caption": "On a clean install, Armada used to show Ready as soon as it found Pi.", "image": "2026-12-17/085422-pi-before-signing-in.png"}
 ,{"time": "2026-12-17T08:54:23", "title": "Pi shows how to sign in", "caption": "On the same host with no credentials, Providers now says “Not signed in” and offers two ways to set up Pi.", "image": "2026-12-17/085423-pi-shows-how-to-sign-in.png"}
 ,{"time": "2026-12-17T10:10:40", "title": "Minimized windows stay in the bundle", "caption": "Deskbar’s hollow diamond marks Untitled 3 and Untitled 6. Choose either row to restore that document. Hiding and showing StyledEdit brings the whole bundle back.", "image": "2026-12-17/101040-minimized-windows-stay-in-the-bundle.png"}
+,{"time": "2026-12-17T09:51:32", "title": "Set a memory limit for each page in Browser", "caption": "Automatic allows up to 8 GiB per page on this computer. Choose another size in Tabs and Memory to change the limit the next time Browser starts.", "image": "2026-12-17/095132-set-a-memory-limit-for-each-page-in-browser.png"}
 ]

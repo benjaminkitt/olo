@@ -14071,6 +14071,9 @@ Rain and ice pellets
 Rain and snow
 雨，伴有雪
 
+Raise Limit…
+提高上限…
+
 Raise Soft Limit to Hard
 将软限制提高到硬限制
 
@@ -30739,6 +30742,9 @@ Hidden for {} s
 High resolution · 256 MiB
 高分辨率 · 256 MiB
 
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+如果网页使用的内存超出上限，Browser 会停止该网页。你可以重新加载网页。即使选择最高上限，也会为其他应用留出内存。
+
 Image decoder
 图像解码器
 
@@ -30762,6 +30768,9 @@ Leave Page
 
 Leave this page?
 离开此页面吗？
+
+Limit per page
+每页内存上限
 
 Loading…
 正在加载…
@@ -30816,9 +30825,6 @@ New Private Window
 
 No bookmarks yet.
 尚无书签。
-
-No cgroup
-无 cgroup
 
 No downloads yet.
 尚无下载内容。
@@ -30886,6 +30892,9 @@ Open this address in Chrome?
 Other Device…
 其他设备…
 
+Out of memory
+内存不足
+
 PID
 PID
 
@@ -30912,6 +30921,9 @@ Page did not respond
 
 Page is busy
 页面正忙
+
+Page unavailable
+网页不可用
 
 Pages
 页面
@@ -31219,6 +31231,12 @@ The computer has blocked this device.
 The installed engine matches this Browser build.
 已安装的引擎与此版本的 Browser 匹配。
 
+The limit is {} per page until Browser restarts, then {}.
+每个网页的内存上限目前为 {}，重启 Browser 后将改为 {}。
+
+The limit is {} per page.
+每个网页的内存上限为 {}。
+
 The page changed. Inspect it again.
 页面已更改，请重新检查。
 
@@ -31251,6 +31269,9 @@ The security key rejected that PIN. Try again.
 
 These files are no longer downloading.
 这些文件的下载已结束。
+
+This computer allows {} per page, so that is the limit.
+这台电脑最多允许每个网页使用 {} 内存，已将上限设为该值。
 
 This connection is not encrypted.
 此连接未加密。

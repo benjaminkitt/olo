@@ -590,6 +590,26 @@ index 80f92b6e..e79b187c 100644
  
      if (m_block_sweeps_in_progress == 0 && triggers_collection == TriggersCollection::Yes)
          sweep_in_step_with_allocation();
+diff --git a/Libraries/LibGfx/Font/RecentTypeface.h b/Libraries/LibGfx/Font/RecentTypeface.h
+new file mode 100644
+index 00000000..53caa42e
+--- /dev/null
++++ b/Libraries/LibGfx/Font/RecentTypeface.h
+@@ -0,0 +1,14 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <AK/NonnullRefPtr.h>
++#include <LibGfx/Font/Typeface.h>
++
++namespace Gfx {
++
++NonnullRefPtr<Typeface const> reuse_web_typeface(NonnullRefPtr<Typeface const>);
++
++}
 diff --git a/Libraries/LibGfx/Font/SystemFallbackFonts.cpp b/Libraries/LibGfx/Font/SystemFallbackFonts.cpp
 index cb752525..de3c4c41 100644
 --- a/Libraries/LibGfx/Font/SystemFallbackFonts.cpp
@@ -616,6 +636,80 @@ index cb752525..de3c4c41 100644
      cache.typefaces.set(key, font ? &font->typeface() : nullptr);
      if (font && (!shape_features.is_empty() || synthesis != FontSynthesis {}))
          return font->typeface().font(point_size, {}, shape_features, synthesis);
+diff --git a/Libraries/LibGfx/Font/Typeface.cpp b/Libraries/LibGfx/Font/Typeface.cpp
+index b0cc71f2..6d2a29de 100644
+--- a/Libraries/LibGfx/Font/Typeface.cpp
++++ b/Libraries/LibGfx/Font/Typeface.cpp
+@@ -17,6 +17,7 @@
+ #include <LibGfx/Font/FontDatabase.h>
+ #include <LibGfx/Font/FontTable.h>
+ #include <LibGfx/Font/FontVariationSettings.h>
++#include <LibGfx/Font/RecentTypeface.h>
+ #include <LibGfx/Font/Typeface.h>
+ #include <LibGfx/RustFFI.h>
+ #ifdef AK_OS_MACOS
+@@ -189,20 +190,57 @@ struct RecentFonts {
+     size_t next_index { 0 };
+ };
+ 
++RecentFonts& recent_fonts()
++{
++    static NeverDestroyed<RecentFonts> fonts;
++    return *fonts;
++}
++
+ void keep_recent_font(NonnullRefPtr<Font const> font)
+ {
+-    static NeverDestroyed<RecentFonts> recent_fonts;
++    auto& recent = recent_fonts();
+     RefPtr<Font const> oldest_font;
+     {
+-        MutexLocker locker { recent_fonts->mutex };
+-        oldest_font = exchange(recent_fonts->fonts[recent_fonts->next_index], move(font));
+-        recent_fonts->next_index = (recent_fonts->next_index + 1) % RecentFonts::capacity;
++        MutexLocker locker { recent.mutex };
++        oldest_font = exchange(recent.fonts[recent.next_index], move(font));
++        recent.next_index = (recent.next_index + 1) % RecentFonts::capacity;
+     }
+     // NB: The oldest font is released after the lock, because releasing it can destroy the font and its typeface.
+ }
+ 
+ }
+ 
++// Reloading the same web font used to give the renderer and compositor
++// another copy each time. Try one recent face of the right size. Compare
++// the decoded bytes outside the lock, after fetching and validating them.
++NonnullRefPtr<Typeface const> reuse_web_typeface(NonnullRefPtr<Typeface const> fresh)
++{
++    auto bytes = fresh->font_data();
++    if (bytes.is_empty())
++        return fresh;
++    RefPtr<Typeface const> candidate;
++    {
++        auto& recent = recent_fonts();
++        MutexLocker locker { recent.mutex };
++        for (size_t i = 0; i < RecentFonts::capacity; ++i) {
++            auto const& font = recent.fonts[(recent.next_index + RecentFonts::capacity - 1 - i) % RecentFonts::capacity];
++            if (!font)
++                break;
++            auto const& face = font->typeface();
++            if (face.system_font_identifier().has_value() || face.collection_index() != fresh->collection_index() || face.font_data().size() != bytes.size())
++                continue;
++            auto backing = face.font_data_backing();
++            if (backing && backing->storage.has<Core::AnonymousBuffer>()) {
++                candidate = face;
++                break;
++            }
++        }
++    }
++    if (candidate && candidate->font_data() == bytes)
++        return candidate.release_nonnull();
++    return fresh;
++}
++
+ NonnullRefPtr<Font> Typeface::font(float point_size, FontVariationSettings const& variations, Gfx::ShapeFeatures const& shape_features, FontSynthesis synthesis) const
+ {
+     RefPtr<Font> font;
 diff --git a/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs b/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs
 index b943844b..317e9403 100644
 --- a/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs
@@ -3938,6 +4032,66 @@ index 9c776047..9d9c109c 100644
  set(SOURCES
      Animations/Animatable.cpp
      Animations/AnimationEffect.cpp
+diff --git a/Libraries/LibWeb/CSS/FontComputer.cpp b/Libraries/LibWeb/CSS/FontComputer.cpp
+index 471a641a..7185d4fe 100644
+--- a/Libraries/LibWeb/CSS/FontComputer.cpp
++++ b/Libraries/LibWeb/CSS/FontComputer.cpp
+@@ -14,6 +14,7 @@
+ #include <LibGC/RootHashTable.h>
+ #include <LibGfx/Font/Font.h>
+ #include <LibGfx/Font/FontDatabase.h>
++#include <LibGfx/Font/RecentTypeface.h>
+ #include <LibWeb/CSS/Fetch.h>
+ #include <LibWeb/CSS/FontFaceSet.h>
+ #include <LibWeb/CSS/FontFaceSnapshot.h>
+@@ -189,7 +190,7 @@ void FontLoader::start_loading_next_source()
+                         return;
+                     }
+ 
+-                    loader->font_did_load_or_fail(maybe_typeface.release_value());
++                    loader->font_did_load_or_fail(Gfx::reuse_web_typeface(maybe_typeface.release_value()));
+                     return;
+                 }
+ 
+@@ -225,7 +226,7 @@ void FontLoader::start_loading_next_source()
+                     return;
+                 }
+ 
+-                loader->font_did_load_or_fail(maybe_typeface.release_value()); });
++                loader->font_did_load_or_fail(Gfx::reuse_web_typeface(maybe_typeface.release_value())); });
+             }));
+ 
+         if (m_fetch_controller || m_has_completed)
+diff --git a/Libraries/LibWeb/CSS/FontFace.cpp b/Libraries/LibWeb/CSS/FontFace.cpp
+index f3d75606..9d881f50 100644
+--- a/Libraries/LibWeb/CSS/FontFace.cpp
++++ b/Libraries/LibWeb/CSS/FontFace.cpp
+@@ -14,6 +14,7 @@
+ #include <LibGC/Heap.h>
+ #include <LibGC/Weak.h>
+ #include <LibGfx/Font/FontSupport.h>
++#include <LibGfx/Font/RecentTypeface.h>
+ #include <LibGfx/Font/Typeface.h>
+ #include <LibWeb/Bindings/FontFace.h>
+ #include <LibWeb/Bindings/Wrappable.h>
+@@ -181,7 +182,7 @@ static NonnullRefPtr<Core::Promise<NonnullRefPtr<Gfx::Typeface const>>> load_vec
+             return promise;
+         }
+ 
+-        promise->resolve(result.release_value());
++        promise->resolve(Gfx::reuse_web_typeface(result.release_value()));
+         return promise;
+     }
+ 
+@@ -198,7 +199,7 @@ static NonnullRefPtr<Core::Promise<NonnullRefPtr<Gfx::Typeface const>>> load_vec
+             return;
+         }
+ 
+-        promise->resolve(result.release_value());
++        promise->resolve(Gfx::reuse_web_typeface(result.release_value()));
+     });
+ 
+     return promise;
 diff --git a/Libraries/LibWeb/CSS/MediaList.cpp b/Libraries/LibWeb/CSS/MediaList.cpp
 index aa83b2b5..6f4fc1af 100644
 --- a/Libraries/LibWeb/CSS/MediaList.cpp
@@ -12475,7 +12629,7 @@ index 1ae67844..a6060cb9 100644
  
  target_include_directories(hubservice PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/../..)
 diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index 7fa8eb43..d3abce1e 100644
+index 7fa8eb43..1617cad5 100644
 --- a/Services/Hub/ConnectionFromUI.cpp
 +++ b/Services/Hub/ConnectionFromUI.cpp
 @@ -10,11 +10,21 @@
@@ -12511,7 +12665,7 @@ index 7fa8eb43..d3abce1e 100644
  #include <LibWebView/WebUI/ApplicationWebUI.h>
  
  namespace Hub {
-@@ -49,14 +62,68 @@ ConnectionFromUI::ConnectionFromUI(NonnullOwnPtr<IPC::Transport> transport)
+@@ -49,14 +62,72 @@ ConnectionFromUI::ConnectionFromUI(NonnullOwnPtr<IPC::Transport> transport)
          .on_close = [this](u64 id) { async_web_ui_closed(id); },
      });
      (void)WebView::TabPerformanceMonitor::the();
@@ -12545,8 +12699,10 @@ index 7fa8eb43..d3abce1e 100644
 +void ConnectionFromUI::install_process_watchers(bool allocations)
 +{
 +    auto& processes = Application::process_manager();
++    // Browser forwards this switch only on a development test desktop.
++    auto use_timer = Core::Environment::has("OLO_BROWSER_TEST_MEMORY_TIMER"sv);
 +    processes.on_media_closed = [this](u64 server) { async_app_media_closed(server); };
-+    processes.on_process_added = [this, allocations](WebView::Process& process) {
++    processes.on_process_added = [this, allocations, use_timer](WebView::Process& process) {
 +        if (process.type() == WebView::ProcessType::MediaServer) {
 +            if (auto client = process.client<MediaClient::Client>()) {
 +                auto server = process.child_id();
@@ -12563,10 +12719,12 @@ index 7fa8eb43..d3abce1e 100644
 +        if (!allocations || process.type() != WebView::ProcessType::WebContent)
 +            return;
 +        auto pipe = IPC::File::clone_fd(m_activity_write.fd());
-+        if (auto client = process.client<WebView::WebContentClient>(); client && !pipe.is_error())
++        if (auto client = process.client<WebView::WebContentClient>(); client && !pipe.is_error() && !use_timer)
 +            client->async_set_allocation_monitor(pipe.release_value());
-+        else
-+            Application::process_manager().set_web_content_memory_limit(WebView::ProcessManager::default_web_content_memory_limit());
++        else {
++            auto limit = Application::browser_options().web_content_memory_limit_in_bytes;
++            Application::process_manager().set_web_content_memory_limit(limit.value_or(WebView::ProcessManager::default_web_content_memory_limit()));
++        }
 +    };
 +    if (allocations)
 +        processes.use_allocation_notifications();
@@ -12580,7 +12738,7 @@ index 7fa8eb43..d3abce1e 100644
      WebView::ApplicationWebUI::set_callbacks({});
      Application::settings().on_persist = nullptr;
      auto& browser_process = Application::the().browser_process();
-@@ -147,6 +214,24 @@ void ConnectionFromUI::release_backing_store(u64 page_id, i32 bitmap_id)
+@@ -147,6 +218,24 @@ void ConnectionFromUI::release_backing_store(u64 page_id, i32 bitmap_id)
          page->release_presented_bitmap(bitmap_id);
  }
  
@@ -12605,7 +12763,7 @@ index 7fa8eb43..d3abce1e 100644
  void ConnectionFromUI::view_answer(u64 view_id, u64 answer_id, bool answer)
  {
      if (auto* view = find_view(view_id)) {
-@@ -163,6 +248,18 @@ void ConnectionFromUI::view_answer_permission_request(u64 view_id, u64 answer_id
+@@ -163,6 +252,18 @@ void ConnectionFromUI::view_answer_permission_request(u64 view_id, u64 answer_id
      }
  }
  
@@ -12624,7 +12782,7 @@ index 7fa8eb43..d3abce1e 100644
  void ConnectionFromUI::view_answer_passkey_choice(u64 view_id, u64 answer_id, Optional<u32> index)
  {
      if (auto* view = find_view(view_id))
-@@ -518,6 +615,19 @@ void ConnectionFromUI::view_reset_compositor_layer_raster_counts(u64 view_id)
+@@ -518,6 +619,19 @@ void ConnectionFromUI::view_reset_compositor_layer_raster_counts(u64 view_id)
          view->reset_compositor_layer_raster_counts();
  }
  
@@ -12644,7 +12802,7 @@ index 7fa8eb43..d3abce1e 100644
  void ConnectionFromUI::view_file_picker_closed(u64 view_id, Vector<Web::HTML::SelectedFile> selected_files)
  {
      if (auto* view = find_view(view_id))
-@@ -869,6 +979,44 @@ void ConnectionFromUI::ui_info_changed(Hub::UIInfo info)
+@@ -869,6 +983,44 @@ void ConnectionFromUI::ui_info_changed(Hub::UIInfo info)
      Application::the().set_ui_info(move(info));
  }
  
@@ -12689,7 +12847,7 @@ index 7fa8eb43..d3abce1e 100644
  Messages::HubServer::ProcessSnapshotsResponse ConnectionFromUI::process_snapshots()
  {
      auto snapshots = WebView::process_snapshots(Application::process_manager());
-@@ -1079,9 +1227,55 @@ void ConnectionFromUI::view_set_window_size(u64 view_id, Gfx::IntSize size)
+@@ -1079,9 +1231,55 @@ void ConnectionFromUI::view_set_window_size(u64 view_id, Gfx::IntSize size)
      }
  }
  
@@ -12745,7 +12903,7 @@ index 7fa8eb43..d3abce1e 100644
          view->set_system_visibility_state(visibility_state);
          view->push_state_to_ui();
      }
-@@ -1187,6 +1381,62 @@ void ConnectionFromUI::view_set_next_history_visit_transition(u64 view_id, WebVi
+@@ -1187,6 +1385,62 @@ void ConnectionFromUI::view_set_next_history_visit_transition(u64 view_id, WebVi
      }
  }
  
@@ -12808,7 +12966,7 @@ index 7fa8eb43..d3abce1e 100644
  void ConnectionFromUI::view_reload(u64 view_id, WebView::BypassCache bypass_cache)
  {
      if (auto* view = find_view(view_id)) {
-@@ -1209,12 +1459,20 @@ void ConnectionFromUI::view_redo(u64 view_id)
+@@ -1209,12 +1463,20 @@ void ConnectionFromUI::view_redo(u64 view_id)
  
  void ConnectionFromUI::view_cut_selection(u64 view_id)
  {
@@ -12835,7 +12993,7 @@ index 7fa8eb43..d3abce1e 100644
  }
  
  void ConnectionFromUI::view_paste(u64 view_id, Web::Clipboard::PasteMode paste_mode)
-@@ -1313,6 +1571,12 @@ void ConnectionFromUI::view_set_context_menu_media_playback_rate(u64 view_id, do
+@@ -1313,6 +1575,12 @@ void ConnectionFromUI::view_set_context_menu_media_playback_rate(u64 view_id, do
          view->set_context_menu_media_playback_rate(playback_rate);
  }
  
@@ -12848,7 +13006,7 @@ index 7fa8eb43..d3abce1e 100644
  void ConnectionFromUI::view_debug_request(u64 view_id, ByteString request, ByteString argument)
  {
      if (auto* view = find_view(view_id))
-@@ -1338,11 +1602,26 @@ void ConnectionFromUI::view_dump_gc_graph(u64 view_id)
+@@ -1338,11 +1606,26 @@ void ConnectionFromUI::view_dump_gc_graph(u64 view_id)
  void ConnectionFromUI::view_stop_loading(u64 view_id)
  {
      if (auto* view = find_view(view_id)) {
@@ -12876,7 +13034,7 @@ index 7fa8eb43..d3abce1e 100644
  void ConnectionFromUI::view_zoom_in(u64 view_id)
  {
      if (auto* view = find_view(view_id)) {
-@@ -1535,6 +1814,16 @@ void ConnectionFromUI::view_select_dropdown_closed(u64 view_id, Optional<u32> se
+@@ -1535,6 +1818,16 @@ void ConnectionFromUI::view_select_dropdown_closed(u64 view_id, Optional<u32> se
      }
  }
  
