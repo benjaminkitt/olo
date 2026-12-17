@@ -1774,11 +1774,22 @@ set the character a keyboard would type. A name typed in a menu is one name only
 letter comes within `TYPE_SELECT_PAUSE` of the last: type its letters in one turn of the
 looper (the tests' `typed`), never as separate events a busy machine can pull apart.
 
-What agents read of a menu is kept with its drawing, and a menu that has opened answers a
-test before its first frame is drawn: `flush_now()` said true and `agent::tree` came back
-without the menu's items once, in a run of the kit's whole unit suite, and never with the
-menu tests alone. Ask until the tree has what the test is about, under a hang guard (the
-menu tests' `headings`, as the layout lint's `until` does), and never read it once.
+What agents read of a menu is kept with its drawing, and a menu just opened has no frame
+until the looper's queue is next dry. Until then nothing in it can be read or clicked and
+nothing has the keyboard: a key sent to it goes nowhere. Read a menu, and send it a click
+or a key, only once it has drawn. Ask with `flush_then` in the menu's own window through
+`LocalWindow::with` (the menu tests' `menu_nodes`; `lint::drawn` for a window the test
+holds). That is one answer, given as the flush ends, with no asking again under a guard.
+
+Never ask for the flush in the popup's `LocalWindow::update`. A window isn't drawn from
+inside its own view: the view is out of its place while its handler runs. Until 2026-12-17
+`flush_now()` said true there, passed over the view's body, drew its canvases as nothing
+and marked both done. A menu flushed that way before its first frame kept an empty window
+for good, and the menu test that asked again read its Window node alone for the whole
+60 second guard (once in the kit's unit suite on a busy host). With the whole suite run 24
+at once, 15 of 194 runs failed in the three menu tests: that flush, a key sent before the
+first frame, or a window's tree read before it. `flush_now()` now returns false while a
+view of the window is in use, and the same stress passed 192 of 192.
 
 ### `on_bounds_changed` on a wrapper put round something already there says nothing (2026-12-09, ARMADA-HOST-3 B1)
 

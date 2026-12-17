@@ -1782,6 +1782,14 @@ impl<'a> WindowCx<'a> {
         if self.core.closed || self.core.awaits_size {
             return false;
         }
+        // A view in use is out of its place (`update_view`): its body
+        // can't be made nor its canvases drawn. Passed over, both were
+        // marked as done, and the window kept what it showed before for
+        // good. It is drawn once the view is back: when the looper's
+        // queue is next dry, or by what `flush_then` keeps.
+        if self.core.views_out > 0 {
+            return false;
+        }
         // A busy looper tries to draw between messages. Keep the hit
         // targets for input already queued, or a press can select the
         // row moving into place. Later input can't put this draw off.
@@ -3269,7 +3277,10 @@ impl<'a> WindowCx<'a> {
     }
 
     /// Tries to show what changed. False while input needs the current
-    /// layout, before the first size arrives or after the window closes.
+    /// layout, before the first size arrives, after the window closes,
+    /// and from inside one of the window's own views (its handler or its
+    /// body running): the view is out of its place then, and the window
+    /// is drawn once it is back.
     #[must_use = "Use flush_then to read the layout if it cannot be drawn yet"]
     pub fn flush_now(&mut self) -> bool {
         self.flush()

@@ -163,6 +163,25 @@ pub(crate) fn on<V: View, R: Send + 'static>(window: &WindowHandle<V>, f: impl F
     rx.recv_timeout(WAIT).ok()
 }
 
+/// What `read` finds in the window once it has drawn what changed. `read`
+/// runs on the window's looper as its flush ends (`flush_then`), the
+/// first frame included: before that a window has nothing agents can
+/// read, nothing a click can land on and nothing with the keyboard. For
+/// a test that reads what a window drew, or sends it a click or a key,
+/// after something else it sent: one answer, with no asking again.
+pub fn drawn<V: View, R: Send + 'static>(window: &WindowHandle<V>, read: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let _ = tx.send(read(cx));
+        });
+    });
+    rx.recv_timeout(DRAWN_GUARD).expect("hit the hang guard waiting for the window to draw")
+}
+
+/// Ends a test whose window never draws; no test waits this long.
+pub const DRAWN_GUARD: Duration = Duration::from_secs(60);
+
 /// Waits until `done` says so of the window (asked on its looper, a few
 /// milliseconds apart); whether it did in time.
 fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool + Send + Sync + Clone + 'static) -> bool {

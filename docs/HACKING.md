@@ -847,6 +847,16 @@ How Olo keeps it (do the same):
   Use `flush_then` to read the layout when it can. A review keeps its
   recorder installed through that draw. A focus request with an old
   node index is declined if the layout is pending.
+* **A window isn't drawn from inside its own view.** A view is out of
+  its place while its handler or its body runs, so its body can't be
+  made nor its canvases drawn. `flush_now` asked for there (a `Cx<V>`
+  is a `WindowCx` too) returns false and draws nothing; the window is
+  drawn when the looper's queue is next dry, and `flush_then` reads it
+  then. Until 2026-12-17 such a flush said true, passed over the view
+  and marked it done, and the window kept what it showed before, or
+  nothing before its first frame. A test asks for a flush on the
+  window (`WindowHandle::with`, `LocalWindow::with`, `lint::drawn`),
+  never in an `update` of its view.
 * **What isn't to be seen isn't drawn.** The editor draws on whole
   device pixels, so a scroll step that leaves the text on the same ones
   (the end of a glide, a fraction of a pixel a frame) is kept, not

@@ -3031,12 +3031,11 @@ mod tests {
         }
     }
 
-    const HANG_GUARD: Duration = Duration::from_secs(60);
+    const HANG_GUARD: Duration = crate::lint::DRAWN_GUARD;
 
+    /// (At 1×, as a window with no display opens.)
     fn fields() -> olo_interface::WindowHandle<Fields> {
-        let window = crate::open_window(crate::WindowOptions::new("Fields", 420.0, 180.0), |_| Fields { leads: vec![true, false, true], turned: Vec::new(), sets: Vec::new(), chose: Vec::new() });
-        asked(&window, |cx| cx.set_headless_scale(1.0));
-        window
+        crate::open_window(crate::WindowOptions::new("Fields", 420.0, 180.0), |_| Fields { leads: vec![true, false, true], turned: Vec::new(), sets: Vec::new(), chose: Vec::new() })
     }
 
     /// `f` run on the window's looper, once what was sent it before has
@@ -3045,10 +3044,11 @@ mod tests {
         crate::lint::on(window, f).expect("the window answers")
     }
 
-    /// Where the field agents call `name` is, as they read it, and what
-    /// it says.
+    /// Where the field agents call `name` is, as they read it once the
+    /// window has drawn, and what it says.
     fn field<V: View>(window: &olo_interface::WindowHandle<V>, name: &str) -> (Bounds<Pixels>, String) {
-        let node = crate::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no field named {name}"));
+        let nodes = crate::lint::drawn(window, |cx| crate::agent::tree(cx).nodes);
+        let node = nodes.into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no field named {name}"));
         (Bounds { origin: point(px(node.x), px(node.y)), size: size(px(node.width), px(node.height)) }, node.value.unwrap_or_default())
     }
 
@@ -3062,12 +3062,33 @@ mod tests {
     }
 
     /// Something done with the menu open over the window, in the menu's
-    /// own window. None while no menu is open.
+    /// own window with its view in hand. None while no menu is open.
+    /// (Never to draw it: a window isn't drawn from inside its own view.
+    /// What it drew is [`menu_nodes`]'.)
     fn in_menu<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut MenuPopup, &mut Cx<MenuPopup>) -> R + Send + 'static) -> Option<R> {
         asked(window, move |cx| {
             let handle = cx.window_state::<Popped>().menu.as_ref().map(|(handle, _)| *handle)?;
             handle.update(cx, f)
         })
+    }
+
+    /// What agents read of the menu open over the window, once the menu
+    /// has drawn: read in the menu's own window as its flush ends
+    /// (`flush_then`), its view in its place. None while no menu is open.
+    /// A menu just opened has no frame yet: nothing in it to read, to
+    /// click or to take a key, so a test asks this before it sends the
+    /// menu either.
+    fn menu_nodes<V: View>(window: &olo_interface::WindowHandle<V>) -> Option<Vec<olo_kit_base::commands::UiNode>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        asked(window, move |cx| {
+            let handle = cx.window_state::<Popped>().menu.as_ref().map(|(handle, _)| *handle)?;
+            handle.with(cx, |cx| {
+                cx.flush_then(move |cx| {
+                    let _ = tx.send(crate::agent::tree(cx).nodes);
+                });
+            })
+        })?;
+        Some(rx.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the menu to draw"))
     }
 
     /// A key as a keyboard sends it: with the character it types, a held
@@ -3083,8 +3104,10 @@ mod tests {
     }
 
     /// Keys pressed with a menu open, each through the display to the
-    /// menu's own window, as a person's reach it.
+    /// menu's own window, as a person's reach it: once the menu has
+    /// drawn, as a person's do (its first frame gives it the keyboard).
     fn press<V: View>(window: &olo_interface::WindowHandle<V>, keys: &'static [&'static str]) {
+        menu_nodes(window).expect("a menu is open");
         for name in keys {
             let event = key(name);
             in_menu(window, move |_, cx| cx.headless_key_event(event)).expect("a menu is open").recv_timeout(HANG_GUARD).expect("the display took the key");
@@ -3129,19 +3152,11 @@ mod tests {
 
     /// The headings agents read in the menu open over the window, each
     /// with whether it can be chosen, and every role read with them (for
-    /// a failure to say). Asked until the menu has drawn them: a menu
-    /// just opened answers for itself before its first frame is drawn,
-    /// and what agents read is kept with the drawing.
+    /// a failure to say).
     fn headings<V: View>(window: &olo_interface::WindowHandle<V>) -> (Vec<(String, bool)>, Vec<String>) {
-        let began = Instant::now();
-        loop {
-            let nodes = in_menu(window, |_, cx| cx.flush_now().then(|| crate::agent::tree(cx).nodes)).flatten().unwrap_or_default();
-            let found: Vec<_> = nodes.iter().filter(|n| n.role == "Heading").map(|n| (n.name.clone().unwrap_or_default(), n.enabled)).collect();
-            if !found.is_empty() || began.elapsed() >= HANG_GUARD {
-                return (found, nodes.into_iter().map(|n| n.role).collect());
-            }
-            std::thread::sleep(Duration::from_millis(3));
-        }
+        let nodes = menu_nodes(window).expect("a menu is open");
+        let found = nodes.iter().filter(|n| n.role == "Heading").map(|n| (n.name.clone().unwrap_or_default(), n.enabled)).collect();
+        (found, nodes.into_iter().map(|n| n.role).collect())
     }
 
     /// Whether two boxes are the same, to half a point.
@@ -3320,7 +3335,7 @@ mod tests {
     fn a_field_of_several_keeps_its_menu_open_while_its_checks_are_turned() {
         let _lint = crate::lint::Lint::new();
         let window = fields();
-        let drawn = |window: &olo_interface::WindowHandle<Fields>| asked(window, crate::review::drawn_parts).texts.into_iter().map(|t| t.label.to_string()).collect::<Vec<_>>();
+        let drawn = |window: &olo_interface::WindowHandle<Fields>| crate::lint::drawn(window, crate::review::drawn_parts).texts.into_iter().map(|t| t.label.to_string()).collect::<Vec<_>>();
         // Two of three: their names in the wide one, the count in the narrow.
         let said = drawn(&window);
         assert!(said.iter().any(|t| t == "olo-lead, notes-lead") && said.iter().any(|t| t == "2 of 3"), "{said:?}");
@@ -3330,9 +3345,10 @@ mod tests {
         click(&window, wide.center());
         assert_eq!(in_menu(&window, |menu, _| (menu.put.0, menu.put.1)), Some((wide, Corner::BottomLeft)));
         assert_eq!(read(&window).unwrap(), ["All Leads", "No Leads", "-", "✓ olo-lead", "jato-lead", "✓ notes-lead"]);
-        // A click on jato-lead's row, in the menu's own window.
-        let (laid, row) = in_menu(&window, |menu, cx| (cx.flush_now(), menu.row(4, cx.viewport_size().width).center())).unwrap();
-        assert!(laid, "the menu is drawn before its row is clicked");
+        // A click on jato-lead's row, in the menu's own window, where
+        // the menu drew it.
+        let row = menu_nodes(&window).expect("the field opened its menu").into_iter().find(|n| n.role == "MenuItem" && n.name.as_deref() == Some("jato-lead")).expect("jato-lead's row");
+        let row = point(px(row.x + row.width / 2.0), px(row.y + row.height / 2.0));
         for down in [true, false] {
             in_menu(&window, move |_, cx| cx.headless_button(row, MouseButton::Left, down)).unwrap().recv_timeout(HANG_GUARD).expect("the display took the button");
         }
