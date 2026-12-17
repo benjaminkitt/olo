@@ -307,6 +307,42 @@ something nobody here has is in "Blocked", with what it waits for.
   still shown after its program ended. Whatever posts one must
   withdraw it, and the notification service should drop the notes
   of a program that has gone.
+- **Voice Assist: a realtime voice assistant on the desktop and Agent
+  Screens (Ben's request; design spike first, design-voice).** Ben,
+  2026-12-17 at 21:07 UTC: "feature request: gemini live duplex 1
+  https://aistudio.google.com/docs/models/gemini-live-duplex-1 just
+  released a few days ago. i want a "Voice Assist" feature for olo that
+  uses this full duplex model where, when enabled there is a clear green
+  lit up microphone in the deskbar tray and it acts as a realtime
+  assistant/collaborator, listening and responding in full duplex, and
+  it has full access to both your active desktop and agent screens so
+  that it can both visually see what you see on your desktop and what is
+  on the agent screens and can also use all the olo widget tree stuff
+  and other ai features to work optimally. and it should be able to
+  seamlessly work between the user's desktop and agent screens. for
+  example i might say "take this browser tab into an agent screen and
+  work on that doc for me and bring it back to my screen when it's done"
+  or i might say "help me with this spreadsheet. fill out this formula"
+  and it does it. and since it's always watching and listening it might
+  just offer stuff like if i'm writing an email it might see what i'm
+  writing and decide to double check something for me and then be like
+  "oh hey ben heads up you forgot about x". it should be like working
+  with the star trek computer. and as part of it we will want to add
+  gemini api as a token manager account type where you choose a gemini
+  api key ref like you do for openai compat ones we're building and then
+  for voice mode you can select the gemini api account(s) you want to
+  use. i added a GEMINI_API_TOKEN secret to your vault (token in the
+  passwords field) that you can use for dev and qa of the feature.
+  please have a fable 5.2 agent do a deep design spike and then put
+  together a plan with high-fi screenshots of all functionality and
+  interactions and add to an agent pin for my review." `design-voice`
+  (Claude Fable 5.2, `xhigh`) started at 21:10 UTC with that message as
+  its brief. The key is Vault item `vi-f96371e6019d`, read only at the
+  moment of use and never printed, written down or put in a URL; trials
+  send Google only fixture content from test screens. The spike comes to
+  the lead as FOUND, then the pin `voice-assist` with the pictures, the
+  stages, the costs and the decisions that are Ben's. Nothing is built
+  before his review. The Gemini account type is agreed with design-tp2.
 - **Who designs, builds and reviews (Ben's rules of 2026-12-17, in
   force).** Ben at 20:23 UTC: "i want to make sure that moving forward
   ALL ux design and coding is done by fable 5.2 xhigh and then astra
@@ -471,6 +507,52 @@ something nobody here has is in "Blocked", with what it waits for.
   after Clear Site Data reported success (patches 0012 and 0014 post
   one-way invalidations and do not wait), which browser-1 answers on the
   built engine.
+- **The code reviewer's seventh group and its last check (2026-12-17 at
+  21:07 and 21:09 UTC; all P2 but one; found by reading, each to be
+  reproduced by its owner).** The sweep of the 96 commits since
+  v2026.12.17 is complete with these.
+  - Viewer, Copy Picture: a pending copy keeps only its steps, so a
+    file replaced before the worker opens it is pasted in place of the
+    picture the person saw
+    (`crates/preview/src/edit.rs:192-213,357-362`,
+    `apps/viewer/src/main.rs:1462-1469`).
+  - Viewer: text copied from a Find field with the right button while
+    Copy Picture is pending bypasses `copies.supersede()`, and the
+    late picture replaces the text
+    (`apps/viewer/src/main.rs:500-505,1474`,
+    `crates/kit/src/widgets/text_field.rs:888`).
+  - Quick Look: the sharper load matches a file by length alone, so a
+    picture replaced in place by one of the same byte count is shown
+    in the old one's dimensions with its note, text and selection
+    (`crates/preview/src/load.rs:250-259`,
+    `crates/kit/src/widgets/image_view.rs:343-348`).
+  - Agent Screens, moving windows: a kit app that refuses a whole move
+    and then closes its socket before the first single answer leaves
+    both lists empty (`crates/screen-pane/src/moving.rs:317-343`); and
+    where a proxy moves one of two windows and refuses the other, both
+    are reported as stayed (`:184,347-354`). Both predate the reason
+    codes.
+  - Folder views: restoring the selection after a language change
+    looks each row up with `Vec::contains`, about 1.25 billion
+    comparisons on the window thread for 50,000 selected files
+    (`crates/folder-view/src/folder.rs:3632-3642`,
+    `crates/kit/src/file_panel.rs:536-561,1036-1042`).
+  - Armada, saved pictures: activating a picture's window can block on
+    `is_file` for a path on a slow or disconnected mount, and a save
+    stats every open saved path and writes `saved.json` on the main
+    window thread
+    (`apps/armada/src/picture_window.rs:68,73-76,126,194`,
+    `activity_tab.rs:278-302`).
+  - Armada, P3: a Pi agent made with an empty default folder gets
+    `PI_CODING_AGENT_DIR` in its manifest, which the badge takes for a
+    private override, so Sign in needed is not shown
+    (`apps/armada/src/badges.rs:94-100`).
+  - The lead's pre-push checks: `OLO_PREPUSH_TREE` with a trailing
+    slash puts the lock inside the checkout, where the run's own `git
+    clean` removes it, and the EXIT trap unlinks the lock without
+    holding it (`tools/hooks/prepush-checks:117,125-138`,
+    `tools/hooks/checkout-at:25-30`). The lead's own script names the
+    path without a slash, so its runs were not affected.
 - **StyledEdit drops every style that does not fit one file attribute
   (P0, found reading Save All's writer; builder-23, as its own commit
   before the writer's).** Styles are saved as JSON in `user.olo.styles`,
