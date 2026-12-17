@@ -652,14 +652,43 @@ something nobody here has is in "Blocked", with what it waits for.
   private key is collected again as `state/pool-ca.key` and can enter an
   open backup, and the automatic backups, Agent Screens' homes and Save
   All's receipts get in the same way. builder-23 reproduced it with
-  dummy files on 2026-12-17: the manifest held `state/pool-ca.key` and
-  `config/styled-edit-receipts/saved.json`. No Olo install sets the two
-  variables alike. The fix agreed with the lead: what is left out is
-  decided by the resolved file on export and by the resolved destination
-  on import, whatever name reached it; a file reached under two names
-  stays under both, so a restore to separate folders puts each where it
-  belongs. Tests with both roots the same folder and with one inside the
-  other.
+  dummy files on 2026-12-17. No Olo install sets the two variables
+  alike. The first fix kept such a file under both names and left it out
+  by its resolved path. `code-review` then showed that everything else
+  Backup treats specially is by name too: on such a computer the vault
+  and its sidecar came back over the local ones outside their lock, and
+  `app_server.json` was restored twice. The design agreed at 21:51 UTC:
+  Backup refuses to export, import or make its automatic backup when its
+  roots are the same folder or one lies inside the other, says so in one
+  sentence and touches nothing. `LEFT_OUT` stays by name.
+- **Backup writes through links (P1, older faults; found by
+  `code-review` on the same patch; bugs queue, pr-agent-2).** Two faults
+  that do not need overlapping roots. Export and import write each file
+  as `.NAME.partial` beside its place and open it without refusing a
+  link, so a `.NAME.partial` that is already there as a link (in a
+  shared folder a backup is exported to, or below Olo's folders) has the
+  file it points at emptied and written over, and on import given the
+  entry's mode (`backup.rs:836` and `:1494` on 717a9304b). And import
+  follows a linked folder below a root, which export skips, so a
+  backup's entry under that name is written outside Olo's folders into a
+  place the backup made before the import never saved; `docs/HACKING.md`
+  says such a write is refused. The fix: drafts are made exclusively
+  under a random name and never through a link, and import refuses a
+  destination whose folder below the root is a link. Tests with a
+  sentinel file that must stay as it was. It decides where a restore may
+  write, so the lead reads it twice.
+- **A Codex saved-turn test sometimes waits out its guard (P3, found by
+  pr-agent-2 on 2026-12-17).**
+  `commentary_on_the_screen_never_becomes_the_answer`
+  (`crates/armada-core/src/engine/tests/codex_last_tests.rs:40` to
+  `:71`) timed out once at its 75 second guard in a serial run of 680
+  core tests and passed on the run before. It reads the saved
+  `AgentIdle` rows and waits twice with the same guard text, so the
+  failure names neither the waiting call nor the rows it saw. pr-agent-2
+  showed that its instant-switching change cannot reach the test (a fake
+  CLI, the private engine's own PTY and record). First step: print the
+  expected index, the link and the event ids seen when the guard ends
+  it, then find which event was late under load.
 - **Save All's writer, second review (builder-23; third pass agreed).**
   `code-review` and the lead on 5722d805545e. P0: two saves that share a
   pictures folder and a pasted picture, where the first one's rollback
