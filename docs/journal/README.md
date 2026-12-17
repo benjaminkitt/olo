@@ -18,6 +18,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![A gap below the StyledEdit ruler](2026-12-17/120546-a-gap-below-the-stylededit-ruler.png)
 
+### Choose which displays have a Deskbar
+
+*11:28* — Preferences ▸ Deskbar ▸ Layout has a Displays menu under the position: Every display, or Main display only.
+
+![Choose which displays have a Deskbar](2026-12-17/112850-choose-which-displays-have-a-deskbar.png)
+
+### Deskbar on the main display only
+
+*11:28* — Two displays with Main display only chosen. The second has no Deskbar, so its windows get the whole screen, and the main display's bar lists Viewer under that display's workspace.
+
+![Deskbar on the main display only](2026-12-17/112849-deskbar-on-the-main-display-only.png)
+
 ### Doctor shows file limits in German
 
 *11:26* — Doctor shows 524.288 and 1.048.576 in the German window. Its English text report still uses commas.
@@ -95,17 +107,6 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *08:54* — On a clean install, Armada used to show Ready as soon as it found Pi.
 
 ![Pi before signing in](2026-12-17/085422-pi-before-signing-in.png)
-### Choose which displays have a Deskbar
-
-*11:28* — Preferences ▸ Deskbar ▸ Layout has a Displays menu under the position: Every display, or Main display only.
-
-![Choose which displays have a Deskbar](2026-12-17/112850-choose-which-displays-have-a-deskbar.png)
-
-### Deskbar on the main display only
-
-*11:28* — Two displays with Main display only chosen. The second has no Deskbar, so its windows get the whole screen, and the main display's bar lists Viewer under that display's workspace.
-
-![Deskbar on the main display only](2026-12-17/112849-deskbar-on-the-main-display-only.png)
 
 ### Review a signing request in Vault
 
