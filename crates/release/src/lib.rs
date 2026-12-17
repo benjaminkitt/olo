@@ -511,6 +511,17 @@ pub fn probe_from(api: &str) -> Result<Vec<Listed>, ProbeError> {
     Ok(out)
 }
 
+// The chooser must check the same download that the installer will use.
+fn checksum_asset<'a>(assets: &'a [serde_json::Value], archive: &str) -> Option<&'a serde_json::Value> {
+    for extension in [".sha512", ".sha256"] {
+        let name = format!("{archive}{extension}");
+        if let Some(asset) = assets.iter().find(|a| a["name"].as_str() == Some(&name)) {
+            return Some(asset);
+        }
+    }
+    None
+}
+
 fn collect_listed(api: &str, published: &[&serde_json::Value]) -> Vec<Listed> {
     let ending = format!("-{}.tar.zst", arch());
     let mut out: Vec<Listed> = published
@@ -519,17 +530,8 @@ fn collect_listed(api: &str, published: &[&serde_json::Value]) -> Vec<Listed> {
             let assets = r["assets"].as_array()?;
             let asset = assets.iter().find(|a| a["name"].as_str().is_some_and(|n| n.starts_with("olo-") && n.ends_with(&ending) && !n.contains("wallpapers")))?;
             let archive = asset["name"].as_str()?;
-            // A usable release must carry a checksum and allowed download URLs.
-            let sums = assets.iter().find(|a| a["name"].as_str() == Some(&format!("{archive}.sha512")) || a["name"].as_str() == Some(&format!("{archive}.sha256")));
-            if let Some(url) = asset["browser_download_url"].as_str().filter(|u| !u.is_empty())
-                && !allowed_asset_url(api, url)
-            {
-                return None;
-            }
-            if let Some(sums) = sums
-                && let Some(url) = sums["browser_download_url"].as_str().filter(|u| !u.is_empty())
-                && !allowed_asset_url(api, url)
-            {
+            let sums = checksum_asset(assets, archive)?;
+            if !allowed_asset_url(api, asset["browser_download_url"].as_str()?) || !allowed_asset_url(api, sums["browser_download_url"].as_str()?) {
                 return None;
             }
             let tag = r["tag_name"].as_str()?;
@@ -576,13 +578,7 @@ fn release_of(api: &str, v: &serde_json::Value, repo: &str) -> Result<Release, S
         .find(|a| a["name"].as_str().is_some_and(|n| n.starts_with("olo-") && n.ends_with(&ending) && !n.contains("wallpapers")))
         .ok_or_else(|| format!("{label} has nothing for {}", arch()))?;
     let name = archive["name"].as_str().unwrap_or_default().to_owned();
-    // Prefer CNSA 2.0 SHA-512 checksums when published beside the release;
-    // seamlessly fall back to SHA-256 for older releases.
-    let sums = assets
-        .iter()
-        .find(|a| a["name"].as_str() == Some(&format!("{name}.sha512")))
-        .or_else(|| assets.iter().find(|a| a["name"].as_str() == Some(&format!("{name}.sha256"))))
-        .ok_or_else(|| format!("{label} has no checksum for its archive"))?;
+    let sums = checksum_asset(&assets, &name).ok_or_else(|| format!("{label} has no checksum for its archive"))?;
     let archive_url = archive["browser_download_url"].as_str().unwrap_or_default().to_owned();
     let sums_url = sums["browser_download_url"].as_str().unwrap_or_default().to_owned();
     if !allowed_asset_url(api, &archive_url) || !allowed_asset_url(api, &sums_url) {
@@ -2104,6 +2100,33 @@ if [ "$1" = --print ]; then echo "$root"; else cat >/dev/null; test -r "$root/li
             assert!(!out.status.success(), "{name} should have been refused");
             assert!(stderr.contains(needle), "{name}: expected {needle:?} in stderr, got: {stderr}");
         }
+    }
+
+    #[test]
+    fn other_releases_and_source_checks_require_a_downloadable_checksum() {
+        let base = serve(|path| {
+            let name = format!("olo-1-{}.tar.zst", arch());
+            let asset = |n: &str| serde_json::json!({"name": n, "browser_download_url": format!("https://github.com/dana/olo/releases/download/v1/{n}")});
+            let archive = asset(&name);
+            let sha256 = asset(&format!("{name}.sha256"));
+            let sha512 = asset(&format!("{name}.sha512"));
+            let incomplete = serde_json::json!({"tag_name": "partial", "assets": [archive, asset("olo-installer.sha256")]});
+            let releases = match path {
+                "/mixed/releases?per_page=30" => serde_json::json!([
+                    incomplete,
+                    {"tag_name": "no-url", "assets": [archive, sha256, {"name": format!("{name}.sha512")}]},
+                    {"tag_name": "no-archive-url", "assets": [{"name": name}, sha512]},
+                    {"tag_name": "old", "assets": [archive, sha256]},
+                    {"tag_name": "new", "assets": [archive, sha512]}
+                ]),
+                "/partial/releases?per_page=30" => serde_json::json!([incomplete]),
+                _ => return None,
+            };
+            Some(("application/json".into(), releases.to_string().into_bytes()))
+        });
+        let listed = list_from(&format!("{base}/mixed")).unwrap();
+        assert_eq!(listed.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["old", "new"]);
+        assert_eq!(probe_from(&format!("{base}/partial")), Err(ProbeError::NoneForArch(arch())));
     }
 
     #[test]
