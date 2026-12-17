@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use smithay::{
     backend::input::InputTime,
-    desktop::{PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output},
+    desktop::{PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType, find_popup_root_surface, layer_map_for_output},
     input::{
         Seat,
         pointer::{Focus, GrabStartData as PointerGrabStartData, MotionEvent, PointerHandle},
@@ -19,7 +19,7 @@ use smithay::{
     wayland::{
         compositor::{self, with_states},
         seat::WaylandFocus,
-        shell::xdg::{Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState},
+        shell::xdg::{Configure, PopupCachedState, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XDG_POPUP_ROLE, XdgPopupSurfaceData, XdgShellHandler, XdgShellState},
     },
 };
 use tracing::{trace, warn};
@@ -985,10 +985,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+        let Some((root, popup_offset)) = popup_parent_origin(popup) else {
             return;
         };
-        let popup_offset = get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
 
         // Popups of layer surfaces (Deskbar's menus): keep them on the
         // layer's output.
@@ -1044,6 +1043,34 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
+}
+
+/// The root surface and the origin of the popup's parent relative to it.
+/// A shortcut can open a whole menu chain before any menu draws. Smithay
+/// records the committed position only once a popup has a buffer. Until
+/// then use the position we sent it, or the one we're about to send.
+fn popup_parent_origin(popup: &PopupSurface) -> Option<(WlSurface, Point<i32, Logical>)> {
+    let mut parent = popup.get_parent_surface()?;
+    let mut offset = Point::default();
+    while parent.alive() {
+        if compositor::get_role(&parent) != Some(XDG_POPUP_ROLE) {
+            return Some((parent, offset));
+        }
+        let (next, position) = with_states(&parent, |states| {
+            let role = states.data_map.get::<XdgPopupSurfaceData>()?.lock().ok()?;
+            let position = if let Some(committed) = states.cached_state.get::<PopupCachedState>().current().last_acked {
+                committed.state.geometry.loc
+            } else if role.initial_configure_sent {
+                role.current_server_state().geometry.loc
+            } else {
+                role.server_pending?.geometry.loc
+            };
+            Some((role.parent.clone()?, position))
+        })?;
+        offset += position;
+        parent = next;
+    }
+    None
 }
 
 /// Whether the surface has a buffer (has been mapped with content), so its

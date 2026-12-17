@@ -11653,7 +11653,14 @@ under its anchor, else on its window's (`unconstrain_popup`, xdg.rs),
 moved as far as its positioner lets it (slid, flipped): never on the
 union of the displays its window touches, where a menu from a window
 across two crossed from one onto the next (Chrome's, by 52 points;
-2026-11-19). A program's subsurface is its own to place: Chrome draws
+2026-11-19). A shortcut can open several menus at once. To place each
+submenu, `popup_parent_origin` adds up the positions of its parent menus.
+For a menu with a buffer it uses the committed position. Before the first
+buffer it uses the position the server sent, or the initial position if
+the server has yet to send it. Counting an undrawn menu at zero put
+Armada's Colors submenu below the display when opened by shortcut.
+
+A program's subsurface is its own to place: Chrome draws
 its download bubble as one, and in an app window (`--app`, no toolbar)
 anchored it to the toolbar's hidden button at the window's corner, over
 the display's edge; olo-slack's Chrome has Chrome's own download UI off

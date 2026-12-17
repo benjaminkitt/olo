@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Armada’s Colors menu fits through Oceanic Next
+
+*15:15* — The server now counts the positions of menus that have yet to draw. The shortcut puts Colors where the pointer opens it.
+
+![Armada’s Colors menu fits through Oceanic Next](2026-12-17/151527-armada-s-colors-menu-fits-through-oceanic-next.png)
+
+### Armada’s Colors shortcut cut off Night Owl Dark
+
+*15:15* — Opening View, Terminal and Colors together put the last choices below the 900 pt display.
+
+![Armada’s Colors shortcut cut off Night Owl Dark](2026-12-17/151524-armada-s-colors-shortcut-cut-off-night-owl-dark.png)
+
 ### Tracker sorts by the file kinds it shows
 
 *13:27* — Bild now comes before Dokument. The footer shows the item count and free space in German.
