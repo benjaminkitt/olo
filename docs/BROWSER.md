@@ -239,6 +239,22 @@ separately. Promotion needs all 40 and at least 196 of 200 overall.
 These are local sites with synthetic data. A passing mail or meeting
 test makes no claim about an account on a public service.
 
+### Check links to Ladybird's internal pages
+
+```sh
+/usr/bin/python3 -I tools/browser/internal-check
+/usr/bin/python3 -I tools/browser/tls-check "$TMPDIR/certificates"
+```
+
+Browser uses its own Preferences, Start Page and certificate warning.
+Following a link to `about:settings` shows the same error as an unknown
+`about:` address. The first check follows links from a web page and a
+local file, opens a tab from a script and checks Back, Forward, Address,
+launch, Bookmarks and History. It also checks that ordinary links and
+inline frames still work. The second check tries a profile that used to
+offer certificate exceptions. Browser must keep the rejected site's
+address on its warning.
+
 ### Sign in with Passwords
 
 Focus a username or password field. Browser shows matching logins below

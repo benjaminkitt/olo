@@ -56,6 +56,14 @@ Each note: what to do, then why (what happened), then how to apply it.
   `bin/olo-browser` from the set named by `OLO_BROWSER_ENGINE` and
   keeps the test desktop in its own directory under `TMPDIR`. Keep that
   set until the last test using it exits.
+- **Check both ways to open a Ladybird page.** The engine used to
+  require the `about-pages` directory even for an unknown `about:`
+  address. Removing the directory alone would abort that lookup.
+  [Stage the engine](../tools/browser/stage-engine) without the
+  directory and keep the refusal in `load_about_page`. A local HTML
+  file can link to `resource://ladybird/about-pages/settings.html`
+  without calling that loader. [The link check](../tools/browser/internal-check)
+  exercises both paths.
 - **Include both Terminal programs in the Browser test image.**
   [The idle check](../tools/browser/rest) watches Terminal update its
   title while Browser sleeps. Copy `olo-termd` beside `olo-terminal`.
