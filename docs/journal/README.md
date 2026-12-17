@@ -6,6 +6,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### A field of several says how many are on
+
+*12:09* — Where the names of the chosen don’t fit, the field says “4 of 6” and keeps the names for its tip. Its menu has All Leads and No Leads above the choices and stays open while its checks are turned.
+
+![A field of several says how many are on](2026-12-17/120918-a-field-of-several-says-how-many-are-on.png)
+
+### A menu field that opens under itself
+
+*12:09* — The kit’s fields example. A field asked to open below hangs its menu from its bottom edge, with each host as a heading over its projects and the current choice checked and lit. The closed field says “olo on harbor” where the menu says “olo”.
+
+![A menu field that opens under itself](2026-12-17/120917-a-menu-field-that-opens-under-itself.png)
+
+### Preferences’ Quotas menu stays open
+
+*12:09* — Before, on the left, the menu was narrower than its field and closed on every choice, so three quotas took three trips to it. After, on the right, the menu is as wide as the field and stays open while its checks are turned. Here 5-hour and Weekly were turned off in one visit, and the field behind already says Weekly Fable.
+
+![Preferences’ Quotas menu stays open](2026-12-17/120916-preferences-quotas-menu-stays-open.png)
+
 ### The StyledEdit ruler meets the editor frame
 
 *12:05* — The ruler and its container share an edge at 1.25× and 1.75×. The first line of text moves up one device pixel.

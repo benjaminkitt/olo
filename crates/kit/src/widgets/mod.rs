@@ -55,7 +55,7 @@ pub use indicator::{INDICATOR_GAP, Indicator, indicators};
 pub use key_hint::KeyHint;
 pub use light::{LIGHT, Light, busy_of, light, light_of, paint as paint_light, paint_busy, paint_turning, ring_of, turning_of};
 pub use list::{Cell, Column, ColumnListView, HEADER_HEIGHT, ListModel, SortKey, list_height};
-pub use menu_field::{MenuField, NONE_CHOSEN, divider_for, line_up};
+pub use menu_field::{ALL_CHOSEN, MenuField, NONE_CHOSEN, divider_for, line_up};
 pub use month::MonthGrid;
 pub use picture_text::TextLine;
 pub use scroll::{SCROLL_BAR, ScrollBar, ScrollView};

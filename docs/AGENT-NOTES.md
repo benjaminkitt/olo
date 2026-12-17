@@ -1752,6 +1752,26 @@ compositor would: `cx.headless_active(true)` (`WindowCx::headless_active`), whic
 the view's `window_activated` as on a display. A test of what is done in the window in
 front checks it isn't done before that, too.
 
+### A menu's Return, pressed in a test inside its window's turn, chooses nothing (2026-12-17, K2)
+
+A test reaches an open kit menu through the window it opened over: `lint::on(&window, |cx|
+…)`, then the popup's `LocalWindow::update`. A key handed to the menu's `key_down` there
+lights items, but Return, Space and a click on an item choose nothing: the menu hands its
+command to the window it opened over with `with_window_on`, which answers None for the
+window whose turn is running. The test fails as if the menu had lost the choice. Send
+those keys through the display to the menu's own window, as a person's arrive:
+`cx.headless_key_event(KeyDownEvent { … })` on the popup's context (the menu tests'
+`press`), and wait for its receiver. A plain `Keystroke::parse("c")` has no `key_char`, so
+set the character a keyboard would type. A name typed in a menu is one name only while each
+letter comes within `TYPE_SELECT_PAUSE` of the last: type its letters in one turn of the
+looper (the tests' `typed`), never as separate events a busy machine can pull apart.
+
+What agents read of a menu is kept with its drawing, and a menu that has opened answers a
+test before its first frame is drawn: `flush_now()` said true and `agent::tree` came back
+without the menu's items once, in a run of the kit's whole unit suite, and never with the
+menu tests alone. Ask until the tree has what the test is about, under a hang guard (the
+menu tests' `headings`, as the layout lint's `until` does), and never read it once.
+
 ### `on_bounds_changed` on a wrapper put round something already there says nothing (2026-12-09, ARMADA-HOST-3 B1)
 
 `on_bounds_changed` is told only when layout moves or resizes its node, and children

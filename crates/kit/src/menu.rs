@@ -30,6 +30,8 @@ use olo_interface::{
     ParentElement as _, PathBuilder, Pixels, Point, ScrollWheelEvent, SharedString, Styled as _, TimerId, View, WindowCx, WindowId, WindowKind, WindowSpec, canvas, div, point, px, size,
 };
 
+use olo_kit_base::list::TypeSelect;
+
 use crate::{
     agent,
     keys::{self, Shortcut},
@@ -228,6 +230,12 @@ pub struct Action {
     pub enabled: bool,
     /// An informational row, readable without being a command.
     pub informational: bool,
+    /// A heading over the items after it ([`Menu::heading`]): drawn and
+    /// skipped as a note is, and a heading to agents.
+    pub heading: bool,
+    /// Choosing it leaves its menu open, where the menu was opened to
+    /// stay ([`Menu::stays`]): a check turned on or off.
+    pub stays: bool,
     pub checked: bool,
     /// Its keys as the app presses them (the command key is Ctrl):
     /// apps give the Mac's ([`Menu::key`]), [`resolve`] the profile's.
@@ -296,6 +304,16 @@ impl Menu {
     pub fn note(mut self, label: impl Into<SharedString>) -> Menu {
         let english = label.into();
         self.items.push(MenuItem::Action(Action { label: crate::words::of(english.clone()), english, informational: true, ..Default::default() }));
+        self
+    }
+
+    /// A heading over the items after it, until the next heading or
+    /// line: drawn and skipped as a [`Menu::note`] is, and a heading to
+    /// agents (each host over its projects, in Agent Armada's location
+    /// field).
+    pub fn heading(mut self, label: impl Into<SharedString>) -> Menu {
+        let english = label.into();
+        self.items.push(MenuItem::Action(Action { label: crate::words::of(english.clone()), english, informational: true, heading: true, ..Default::default() }));
         self
     }
 
@@ -441,6 +459,17 @@ impl Menu {
     pub fn checked(mut self, on: bool) -> Menu {
         if let Some(MenuItem::Action(a)) = self.items.last_mut() {
             a.checked = on;
+        }
+        self
+    }
+
+    /// The last item leaves the menu open when it's chosen, in a menu
+    /// opened to stay (a field of several's: `MenuField::many`): a check
+    /// a person turns on or off, and then the next. In any other menu it
+    /// is chosen as every item is, and the menu closes.
+    pub fn stays(mut self) -> Menu {
+        if let Some(MenuItem::Action(a)) = self.items.last_mut() {
+            a.stays = true;
         }
         self
     }
@@ -649,6 +678,10 @@ pub fn find_shortcut(menus: &[Menu], k: &olo_interface::Keystroke) -> Option<Str
 pub type OnChoose = Rc<dyn Fn(&str, &mut WindowCx)>;
 /// What to do once a menu has gone, in the window it opened over.
 type OnClose = Rc<dyn Fn(&mut WindowCx)>;
+/// What to do with an item that [`Menu::stays`], chosen in a menu that
+/// stays open ([`popup_hung`]): its command and the menu as it shows, to
+/// change (its checks), in the window the menu opened over.
+pub(crate) type OnKept = Rc<dyn Fn(&str, &mut Menu, &mut WindowCx)>;
 
 /// Hands a command to the window's own view (`View::command`): what a
 /// menu bar and a context menu do with what's chosen unless told
@@ -878,8 +911,43 @@ pub fn popup_over(cx: &mut WindowCx, menu: Menu, field: Bounds<Pixels>, current:
     // stood a check mark's width right of the field's: both looks at Rex's
     // Agent sessions row.)
     let dx = (POPUP_BORDER + columns(&menu).1 - olo_kit_base::metrics::TEXT_INSET).max(0.0).round();
-    let place = Place { anchor: field, corner: Corner::TopLeft, offset: point(px(-dx), px(-dy.round())), min_width: (f32::from(field.size.width) + dx).round(), least: None, selected: Some(current) };
+    let place = Place {
+        anchor: field,
+        corner: Corner::TopLeft,
+        offset: point(px(-dx), px(-dy.round())),
+        min_width: (f32::from(field.size.width) + dx).round(),
+        least: None,
+        selected: Some(current),
+        lit: None,
+    };
     open_first(cx, menu, place, Rc::new(on_choose), None)
+}
+
+/// Opens `menu` under `field` (in the window's content), at least as
+/// wide as it, with the item whose command is `lit` lit as it opens: a
+/// menu field's that opens below ([`MenuField::opens_below`], and a
+/// field of several's). With `kept`, an item that [`Menu::stays`] leaves
+/// it open, and `kept` gets its command and the menu as it shows, to
+/// change; every other item goes to `on_choose` and closes it.
+///
+/// [`MenuField::opens_below`]: crate::widgets::MenuField::opens_below
+pub(crate) fn popup_hung(
+    cx: &mut WindowCx,
+    menu: Menu,
+    field: Bounds<Pixels>,
+    lit: Option<&str>,
+    kept: Option<OnKept>,
+    on_choose: impl Fn(&str, &mut WindowCx) + 'static,
+) -> Option<LocalWindow<MenuPopup>> {
+    // (As it's shown, so the lit item's place is its place there.)
+    let menu = menu.tidied();
+    let lit = lit.and_then(|command| menu.items.iter().position(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.command == command)));
+    let place = Place { anchor: field, corner: Corner::BottomLeft, min_width: f32::from(field.size.width).round(), least: hung_from(field), lit, ..Place::default() };
+    let handle = open_first(cx, menu, place, Rc::new(on_choose), None)?;
+    if let Some(kept) = kept {
+        handle.update(cx, |popup, _| popup.kept = Some(kept));
+    }
+    Some(handle)
 }
 
 /// The menu open over a window (not its menu bar's, which keeps its
@@ -1025,12 +1093,16 @@ struct Place {
     min_width: f32,
     /// How narrow it may be ([`MIN_WIDTH`] where None).
     least: Option<f32>,
+    /// The item lying over what it opened from, lit ([`popup_over`]).
     selected: Option<usize>,
+    /// The item lit as it opens, in a menu hung from what it opened
+    /// from ([`popup_hung`]).
+    lit: Option<usize>,
 }
 
 impl Default for Place {
     fn default() -> Place {
-        Place { anchor: Bounds::default(), corner: Corner::TopLeft, offset: Point::default(), min_width: 0.0, least: None, selected: None }
+        Place { anchor: Bounds::default(), corner: Corner::TopLeft, offset: Point::default(), min_width: 0.0, least: None, selected: None, lit: None }
     }
 }
 
@@ -1076,6 +1148,20 @@ pub fn shown(cx: &mut WindowCx) -> Option<Menu> {
 /// can be chosen now.
 pub fn choose_shown(cx: &mut WindowCx, command: &str) -> bool {
     let Some(handle) = cx.window_state::<Popped>().menu.as_ref().map(|(handle, _)| *handle) else { return false };
+    // (One that stays, in a menu that stays open for it: handed over with
+    // the menu, which stays. `MenuPopup::take`.)
+    let stays = handle.update(cx, |popup, _| {
+        let kept = popup.kept.clone()?;
+        popup.menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.stays && a.command == command)).then(|| (kept, popup.menu.clone()))
+    });
+    if let Some(Some((kept, mut menu))) = stays {
+        kept(command, &mut menu, cx);
+        handle.update(cx, |popup, cx| {
+            popup.keep(menu);
+            cx.invalidate();
+        });
+        return true;
+    }
     let chosen = handle.update(cx, |popup, _| popup.menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.command == command)).then(|| popup.on_choose.clone()));
     let Some(Some(on_choose)) = chosen else { return false };
     // (Handed here, in the window it opened over: `MenuPopup::take` reaches this window
@@ -1095,7 +1181,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
     let pitch = Pitch::at(scale);
     let (w, full_h) = popup_size_hung(&menu, scale, place.least.unwrap_or(MIN_WIDTH), place.least.is_some());
     let w = w.max(place.min_width);
-    let Place { anchor, corner, mut offset, selected, .. } = place;
+    let Place { anchor, corner, mut offset, selected, lit, .. } = place;
     // Taller than the display: as tall as it allows, its items scrolled
     // (the one chosen in view: a pop-up field's over the field still).
     let room = crate::app::display_height(cx) - 2.0 * SCREEN_MARGIN;
@@ -1116,6 +1202,9 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
         scroll = (pitch.offset(&menu, i) - (view - item) / 2.0).clamp(0.0, (content - (h - 2.0 * pad)).max(0.0));
         offset.y += px(scroll);
     }
+    // (A hung menu stays where it hangs: its lit item is scrolled into
+    // view once it knows its height, `reveal`.)
+    let selected = selected.or(lit);
     let owner = cx.window_id();
     let spec = WindowSpec { kind: WindowKind::Popup { parent: owner, anchor, corner, offset }, ..WindowSpec::new(menu.title.clone(), w, h) };
     let privacy = crate::agent::popup_privacy(cx);
@@ -1124,10 +1213,14 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
         // (A menu isn't a window's layout: the review leaves it out.)
         cx.window_state::<crate::review::NotReviewed>().0 = true;
         let counts = counts(&menu);
-        MenuPopup {
+        let mut popup = MenuPopup {
             menu,
             selected,
             on_choose,
+            kept: None,
+            typing: TypeSelect::default(),
+            #[cfg(test)]
+            put: (anchor, corner, offset),
             origin,
             parent_menu,
             sub: None,
@@ -1139,7 +1232,11 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             on_close,
             scale: Cell::new(pitch.scale),
             counts,
+        };
+        if lit.is_some() {
+            popup.reveal();
         }
+        popup
     })
 }
 
@@ -1148,6 +1245,16 @@ pub struct MenuPopup {
     menu: Menu,
     selected: Option<usize>,
     on_choose: OnChoose,
+    /// What gets an item that stays, where this menu stays open for it
+    /// ([`popup_hung`]).
+    kept: Option<OnKept>,
+    /// What's being typed to go to an item ([`Self::type_to`]).
+    typing: TypeSelect,
+    /// Where the display was asked to put it, for a test of what opens
+    /// one: its top left at this corner of what it opened from, moved by
+    /// this much.
+    #[cfg(test)]
+    put: (Bounds<Pixels>, Corner, Point<Pixels>),
     /// The window the first menu opened over, where commands go.
     origin: WindowId,
     /// The menu this one is a submenu of.
@@ -1365,8 +1472,18 @@ impl MenuPopup {
     }
 
     /// Takes the item: a command goes to the window, every menu closes.
+    /// One that stays, in a menu that stays open for it, is handed over
+    /// with the menu to change, and the menu stays.
     fn take(&mut self, i: usize, cx: &mut Cx<Self>) {
         match self.menu.items[i].clone() {
+            MenuItem::Action(a) if a.enabled && a.stays && self.kept.is_some() => {
+                let Some(kept) = self.kept.clone() else { return };
+                let origin = self.origin;
+                let mut menu = self.menu.clone();
+                olo_interface::with_window_on(cx.looper(), origin, |cx| kept(&a.command, &mut menu, cx));
+                self.keep(menu);
+                cx.invalidate();
+            }
             MenuItem::Action(a) if a.enabled => {
                 let on_choose = self.on_choose.clone();
                 let origin = self.origin;
@@ -1376,6 +1493,39 @@ impl MenuPopup {
             MenuItem::Submenu(_) if self.selectable(i) => self.open_sub(i, cx),
             _ => {}
         }
+    }
+
+    /// The menu as what it was handed to left it: its items' checks,
+    /// words and whether they can be chosen. Its rows are the ones it
+    /// opened with (a popup is as tall as it opened, and its lit row is
+    /// counted among them), so one with other rows is not taken.
+    fn keep(&mut self, menu: Menu) {
+        let line = |item: &MenuItem| matches!(item, MenuItem::Separator);
+        if menu.items.len() == self.menu.items.len() && menu.items.iter().zip(&self.menu.items).all(|(new, old)| line(new) == line(old)) {
+            self.menu = menu;
+        }
+        if self.selected.is_some_and(|i| !self.selectable(i)) {
+            self.selected = None;
+        }
+    }
+
+    /// Typing goes to the item whose name starts with what's typed, lit
+    /// and not chosen, as a list's rows are gone to: letters typed
+    /// within a moment of each other are the start of a name, and the
+    /// same letter again is the next item starting with it. Where no
+    /// item starts so, nothing moves.
+    fn type_to(&mut self, typed: &str) -> bool {
+        let names: Vec<SharedString> = (0..self.menu.items.len())
+            .map(|i| match &self.menu.items[i] {
+                MenuItem::Action(a) if self.selectable(i) => a.label.clone(),
+                MenuItem::Submenu(m) if self.selectable(i) => m.title.clone(),
+                _ => SharedString::default(),
+            })
+            .collect();
+        let Some(to) = self.typing.typed_start(typed, names.len(), self.selected, |i| names[i].as_ref()) else { return false };
+        self.selected = Some(to);
+        self.reveal();
+        true
     }
 
     fn open_sub(&mut self, i: usize, cx: &mut Cx<Self>) {
@@ -1442,12 +1592,34 @@ impl MenuPopup {
                 return;
             }
             "enter" | "space" => {
+                // (A space that goes on with a name being typed is part
+                // of the name: "New P". Any other chooses, as it did.)
+                if e.keystroke.key == "space" && self.typing.typing() && self.type_to(" ") {
+                    cx.invalidate();
+                    return;
+                }
                 if let Some(i) = self.selected {
                     self.take(i, cx);
                 }
                 return;
             }
-            _ => return,
+            _ => {
+                // (With ⌘, Ctrl or Alt a key is a shortcut, which an
+                // open menu takes none of.)
+                let k = &e.keystroke;
+                if k.modifiers.control || k.modifiers.platform || k.modifiers.alt {
+                    return;
+                }
+                let Some(typed) = k.key_char.as_deref().filter(|c| !c.chars().any(char::is_control)) else { return };
+                if !self.type_to(typed) {
+                    return;
+                }
+                // (The item typed to is the one lit: a submenu open
+                // from another closes, as it does under the pointer.)
+                if self.sub.as_ref().is_some_and(|(i, _)| Some(*i) != self.selected) {
+                    self.close_sub(cx);
+                }
+            }
         }
         cx.invalidate();
     }
@@ -1643,7 +1815,13 @@ impl MenuPopup {
                             }
                         }
                         g.agent(agent::Node {
-                            role: if a.informational { "Label" } else { "MenuItem" },
+                            role: if a.heading {
+                                "Heading"
+                            } else if a.informational {
+                                "Label"
+                            } else {
+                                "MenuItem"
+                            },
                             name: Some(a.label.clone()),
                             value: a.window_emoji.as_ref().and_then(|e| emojis::get(e)).map(|e| e.name().into()),
                             bounds: row,
@@ -2796,5 +2974,391 @@ mod tests {
         let menu = Menu::new("M").separator().item("A", "a").separator().separator().item("B", "b").separator().tidied();
         let separators: Vec<bool> = menu.items.iter().map(|item| matches!(item, MenuItem::Separator)).collect();
         assert_eq!(separators, [false, true, false]);
+    }
+
+    /// Fields as a window's head row has them: one asked to open below,
+    /// with headings, what it says and a command; the same left as a
+    /// form's; and two of several, the second too narrow for its names.
+    struct Fields {
+        leads: Vec<bool>,
+        turned: Vec<usize>,
+        sets: Vec<Vec<bool>>,
+        chose: Vec<String>,
+    }
+
+    enum FieldsMessage {
+        Turned(usize),
+        Set(Vec<bool>),
+        Chose(String),
+    }
+
+    impl View for Fields {
+        type Message = FieldsMessage;
+
+        fn message(&mut self, message: FieldsMessage, cx: &mut Cx<Self>) {
+            match message {
+                FieldsMessage::Turned(i) => self.turned.push(i),
+                FieldsMessage::Set(on) => {
+                    self.leads = on.clone();
+                    self.sets.push(on);
+                }
+                FieldsMessage::Chose(what) => self.chose.push(what),
+            }
+            cx.invalidate();
+        }
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            use crate::widgets::MenuField;
+            let places = || ["Helm", "olo", "jato", "notes"].map(SharedString::from).to_vec();
+            let under = |field: MenuField| field.headings([(1, SharedString::from("alpha")), (3, SharedString::from("beta"))]).width(220.0);
+            let several = |id: &'static str, wide: f32| {
+                MenuField::many(id, ["olo-lead", "jato-lead", "notes-lead"].map(SharedString::from).to_vec(), self.leads.clone(), "No Leads")
+                    .all("All Leads")
+                    .name(id)
+                    .width(wide)
+                    .on_change(cx.msg_with(|i: &usize| FieldsMessage::Turned(*i)))
+                    .on_chosen(cx.msg_with(|on: &[bool]| FieldsMessage::Set(on.to_vec())))
+            };
+            let chose = |what: &'static str| cx.msg_with(move |i: &usize| FieldsMessage::Chose(format!("{what} {i}")));
+            let below = under(MenuField::new("below", places(), 1))
+                .name("below")
+                .said("olo on alpha")
+                .opens_below()
+                .on_change(chose("below"))
+                .actions(Menu::new("").item("New Project…", "new"), cx.msg_with(|command: &str| FieldsMessage::Chose(command.to_owned())));
+            let over = under(MenuField::new("over", places(), 1)).name("over").on_change(chose("over"));
+            div().size_full().flex().flex_col().gap(px(8.0)).p(px(12.0)).child(below).child(over).child(several("wide", 320.0)).child(several("narrow", 104.0)).into_element()
+        }
+    }
+
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    fn fields() -> olo_interface::WindowHandle<Fields> {
+        let window = crate::open_window(crate::WindowOptions::new("Fields", 420.0, 180.0), |_| Fields { leads: vec![true, false, true], turned: Vec::new(), sets: Vec::new(), chose: Vec::new() });
+        asked(&window, |cx| cx.set_headless_scale(1.0));
+        window
+    }
+
+    /// `f` run on the window's looper, once what was sent it before has
+    /// been taken.
+    fn asked<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
+        crate::lint::on(window, f).expect("the window answers")
+    }
+
+    /// Where the field agents call `name` is, as they read it, and what
+    /// it says.
+    fn field<V: View>(window: &olo_interface::WindowHandle<V>, name: &str) -> (Bounds<Pixels>, String) {
+        let node = crate::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no field named {name}"));
+        (Bounds { origin: point(px(node.x), px(node.y)), size: size(px(node.width), px(node.height)) }, node.value.unwrap_or_default())
+    }
+
+    /// A click in the window at `at`, as a person's: the pointer there,
+    /// the button down and up.
+    fn click<V: View>(window: &olo_interface::WindowHandle<V>, at: Point<Pixels>) {
+        asked(window, move |cx| cx.headless_move(at, None, Default::default())).recv_timeout(HANG_GUARD).expect("the display took the move");
+        for down in [true, false] {
+            asked(window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(HANG_GUARD).expect("the display took the button");
+        }
+    }
+
+    /// Something done with the menu open over the window, in the menu's
+    /// own window. None while no menu is open.
+    fn in_menu<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut MenuPopup, &mut Cx<MenuPopup>) -> R + Send + 'static) -> Option<R> {
+        asked(window, move |cx| {
+            let handle = cx.window_state::<Popped>().menu.as_ref().map(|(handle, _)| *handle)?;
+            handle.update(cx, f)
+        })
+    }
+
+    /// A key as a keyboard sends it: with the character it types, a held
+    /// Ctrl, ⌘ or Alt or not.
+    fn key(key: &str) -> KeyDownEvent {
+        let mut keystroke = olo_interface::Keystroke::parse(key).unwrap_or_else(|_| panic!("{key} is no key"));
+        keystroke.key_char = match keystroke.key.as_str() {
+            "space" => Some(" ".to_owned()),
+            one if one.chars().count() == 1 => Some(one.to_owned()),
+            _ => None,
+        };
+        KeyDownEvent { keystroke, is_held: false }
+    }
+
+    /// Keys pressed with a menu open, each through the display to the
+    /// menu's own window, as a person's reach it.
+    fn press<V: View>(window: &olo_interface::WindowHandle<V>, keys: &'static [&'static str]) {
+        for name in keys {
+            let event = key(name);
+            in_menu(window, move |_, cx| cx.headless_key_event(event)).expect("a menu is open").recv_timeout(HANG_GUARD).expect("the display took the key");
+        }
+    }
+
+    /// A name typed in the open menu after a pause, its letters in one
+    /// turn of the menu's looper: they are one name however busy the
+    /// machine is, where keys through the display are a name only while
+    /// each comes within a moment of the last.
+    fn typed<V: View>(window: &olo_interface::WindowHandle<V>, keys: &'static [&'static str]) {
+        in_menu(window, move |menu, cx| {
+            menu.typing = TypeSelect::default();
+            for name in keys {
+                menu.key_down(&key(name), cx);
+            }
+        })
+        .expect("a menu is open");
+    }
+
+    /// Something read from the window's own view.
+    fn seen<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut V) -> R + Send + 'static) -> R {
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |view, _| {
+            let _ = tx.send(f(view));
+        });
+        rx.recv_timeout(HANG_GUARD).expect("the window answers")
+    }
+
+    /// Whether the menu over the window has gone: asked until it has,
+    /// since a menu closes a turn of its looper after it's told to.
+    fn gone<V: View>(window: &olo_interface::WindowHandle<V>) -> bool {
+        let began = Instant::now();
+        while began.elapsed() < HANG_GUARD {
+            if asked(window, shown).is_none() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        false
+    }
+
+    /// The headings agents read in the menu open over the window, each
+    /// with whether it can be chosen, and every role read with them (for
+    /// a failure to say). Asked until the menu has drawn them: a menu
+    /// just opened answers for itself before its first frame is drawn,
+    /// and what agents read is kept with the drawing.
+    fn headings<V: View>(window: &olo_interface::WindowHandle<V>) -> (Vec<(String, bool)>, Vec<String>) {
+        let began = Instant::now();
+        loop {
+            let nodes = in_menu(window, |_, cx| cx.flush_now().then(|| crate::agent::tree(cx).nodes)).flatten().unwrap_or_default();
+            let found: Vec<_> = nodes.iter().filter(|n| n.role == "Heading").map(|n| (n.name.clone().unwrap_or_default(), n.enabled)).collect();
+            if !found.is_empty() || began.elapsed() >= HANG_GUARD {
+                return (found, nodes.into_iter().map(|n| n.role).collect());
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// Whether two boxes are the same, to half a point.
+    fn same(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+        let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+        near(a.left(), b.left()) && near(a.top(), b.top()) && near(a.right(), b.right()) && near(a.bottom(), b.bottom())
+    }
+
+    /// The words of the item lit in the open menu.
+    fn lit<V: View>(window: &olo_interface::WindowHandle<V>) -> Option<String> {
+        in_menu(window, |menu, _| {
+            menu.selected.map(|i| match &menu.menu.items[i] {
+                MenuItem::Action(a) => a.label.to_string(),
+                MenuItem::Submenu(m) => m.title.to_string(),
+                MenuItem::Separator => "a line".to_owned(),
+            })
+        })
+        .flatten()
+    }
+
+    /// The open menu's items as a person reads them down it: a check
+    /// before one that's checked, "#" before a heading, "-" for a line.
+    fn read<V: View>(window: &olo_interface::WindowHandle<V>) -> Option<Vec<String>> {
+        asked(window, shown).map(|menu| {
+            menu.items
+                .iter()
+                .map(|item| match item {
+                    MenuItem::Action(a) if a.heading => format!("# {}", a.label),
+                    MenuItem::Action(a) if a.checked => format!("✓ {}", a.label),
+                    MenuItem::Action(a) => a.label.to_string(),
+                    MenuItem::Submenu(m) => format!("{} ▸", m.title),
+                    MenuItem::Separator => "-".to_owned(),
+                })
+                .collect()
+        })
+    }
+
+    /// A field asked to open below hangs its menu under itself, as wide
+    /// as it is at the least, with its choice lit; the same field left as
+    /// it is lays the choice over itself, as every form's does. Its
+    /// headings stand over their choices after a line, agents read them
+    /// as headings, and the arrow keys step over them. (Agent Armada's
+    /// location field opened over the window's head and the menu bar:
+    /// Ben, 2026-12-17, "it should open under where we click like you'd
+    /// expect it to".)
+    #[test]
+    fn a_field_asked_to_open_below_hangs_its_menu_under_itself() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let (below, says) = field(&window, "below");
+        assert_eq!(says, "olo on alpha", "what it says for its choice");
+        click(&window, below.center());
+        let (put, wide) = in_menu(&window, |menu, cx| (menu.put, cx.viewport_size().width)).expect("the field opened its menu");
+        // (Its field is the whole control: it has no label.)
+        assert!(same(put.0, below) && (put.1, put.2) == (Corner::BottomLeft, point(px(0.0), px(0.0))), "not hung from the field's bottom left: {put:?} for a field at {below:?}");
+        assert!(wide >= below.size.width, "{wide:?} wide under a field of {:?}", below.size.width);
+        assert_eq!(read(&window).unwrap(), ["Helm", "-", "# alpha", "✓ olo", "jato", "# beta", "notes", "-", "New Project…"]);
+        assert_eq!(lit(&window).as_deref(), Some("olo"), "its choice lit as it opens");
+        // What agents read of it: the headings, which can't be chosen.
+        let (headings, roles) = headings(&window);
+        assert_eq!(headings, [("alpha".to_owned(), false), ("beta".to_owned(), false)], "among {roles:?}");
+        // Down from jato steps over "beta"; Return chooses, and it closes.
+        press(&window, &["down", "down"]);
+        assert_eq!(lit(&window).as_deref(), Some("notes"));
+        press(&window, &["enter"]);
+        assert!(gone(&window), "chosen from, it stays open");
+        assert_eq!(seen(&window, |fields| fields.chose.clone()), ["below 3"]);
+
+        // Left as fields are: the choice over the field, its words on the
+        // field's (up by the rows over it, left by the check column).
+        let (over, _) = field(&window, "over");
+        click(&window, over.center());
+        let (anchor, corner, offset) = in_menu(&window, |menu, _| menu.put).expect("the field opened its menu");
+        assert!(same(anchor, over) && corner == Corner::TopLeft, "{anchor:?} {corner:?}");
+        // (Over "olo": Helm, a line and the heading "alpha".)
+        let over_it = 2.0 * ITEM_HEIGHT + SEPARATOR_HEIGHT;
+        assert!(offset.y <= px(-over_it) && offset.y > px(-(over_it + ITEM_HEIGHT)) && offset.x < px(0.0), "the choice isn't over the field: {offset:?}");
+        assert_eq!(lit(&window).as_deref(), Some("olo"));
+        press(&window, &["escape"]);
+        window.close();
+    }
+
+    /// Typing in an open menu goes to the item whose name starts so, and
+    /// lights it: it chooses nothing, and takes no key a menu acted on
+    /// before. Return and Space still choose the lit item, a space
+    /// inside a name is part of the name, and a key with Ctrl or ⌘ held
+    /// moves nothing. Notes, headings and items that can't be chosen are
+    /// never gone to. (An open menu took the arrows, Return, Space and
+    /// Escape, and no other key.)
+    #[test]
+    fn typing_in_an_open_menu_lights_the_item_and_chooses_nothing() {
+        struct Typed;
+        impl View for Typed {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full().into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Typed", 320.0, 200.0), |_| Typed);
+        let chosen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let open = |menu: Menu| {
+            let chosen = chosen.clone();
+            asked(&window, move |cx| {
+                let at = Bounds { origin: point(px(20.0), px(20.0)), size: size(px(80.0), px(24.0)) };
+                popup(cx, menu, at, Corner::BottomLeft, move |command, _| chosen.lock().unwrap().push(command.to_owned())).is_some()
+            })
+        };
+        // (Read once the window has taken what was sent it before.)
+        let chose = || {
+            asked(&window, |_| ());
+            std::mem::take(&mut *chosen.lock().unwrap())
+        };
+
+        // Commands with their keys shown. The letter beside Cut is no
+        // shortcut while the menu is open, as it never was: it starts no
+        // item's name, so nothing is lit and nothing chosen.
+        assert!(open(Menu::new("Edit").item("Copy", "copy").key("c").item("Cut", "cut").key("x").separator().item("Close", "close")));
+        press(&window, &["x"]);
+        assert_eq!(lit(&window), None, "a letter no name starts with lit something");
+        press(&window, &["c"]);
+        assert_eq!(lit(&window).as_deref(), Some("Copy"));
+        // The same letter again: the next that starts with it.
+        typed(&window, &["c", "c"]);
+        assert_eq!(lit(&window).as_deref(), Some("Cut"));
+        typed(&window, &["c", "c", "c"]);
+        assert_eq!(lit(&window).as_deref(), Some("Close"));
+        // A key no item starts with, and keys held with Ctrl, ⌘ or Alt
+        // (a shortcut's, which an open menu never took): nothing moves.
+        press(&window, &["z", "ctrl-c", "cmd-x", "alt-n"]);
+        assert_eq!(lit(&window).as_deref(), Some("Close"));
+        assert!(chose().is_empty() && asked(&window, shown).is_some(), "typing chose something or closed the menu");
+        in_menu(&window, |menu, cx| menu.close(cx));
+
+        // What can't be chosen is never gone to: an item that's off, a
+        // heading, a note.
+        assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close")));
+        press(&window, &["p"]);
+        assert_eq!(lit(&window), None, "went to Paste, Places or Pending");
+        in_menu(&window, |menu, cx| menu.close(cx));
+
+        // A space inside a name being typed is part of the name.
+        assert!(open(Menu::new("New").item("New Project…", "project").item("New Terminal", "terminal")));
+        typed(&window, &["n", "e", "w", "space", "t"]);
+        assert_eq!(lit(&window).as_deref(), Some("New Terminal"));
+        assert!(chose().is_empty(), "the space chose");
+        // One that goes on with no name chooses, as Space did.
+        press(&window, &["space"]);
+        assert_eq!(chose(), ["terminal"]);
+        assert!(gone(&window));
+
+        // A menu of numbers: a digit lights and never chooses; Return does.
+        assert!(open(Menu::new("Size").item("1", "one").item("2", "two").item("12", "twelve")));
+        press(&window, &["2"]);
+        assert_eq!((lit(&window).as_deref(), chose().len()), (Some("2"), 0));
+        in_menu(&window, |menu, cx| menu.close(cx));
+        assert!(open(Menu::new("Size").item("1", "one").item("2", "two").item("12", "twelve")));
+        typed(&window, &["1", "2"]);
+        assert_eq!(lit(&window).as_deref(), Some("12"));
+        press(&window, &["enter"]);
+        assert_eq!(chose(), ["twelve"]);
+        window.close();
+    }
+
+    /// A field of several keeps its menu open while its checks are
+    /// turned: by a click on a row, by Return and Space on the lit row,
+    /// and by what agents and tests choose with. Each change builds on
+    /// the one before, though the field the menu opened from was drawn
+    /// before the first. The item that turns them all on and the one
+    /// that says none are checked as they are so. Shut, the field says
+    /// the names where they fit and how many of how many where they
+    /// don't. (A kit menu closed on every choice: three leads were three
+    /// trips to the menu.)
+    #[test]
+    fn a_field_of_several_keeps_its_menu_open_while_its_checks_are_turned() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let drawn = |window: &olo_interface::WindowHandle<Fields>| asked(window, crate::review::drawn_parts).texts.into_iter().map(|t| t.label.to_string()).collect::<Vec<_>>();
+        // Two of three: their names in the wide one, the count in the narrow.
+        let said = drawn(&window);
+        assert!(said.iter().any(|t| t == "olo-lead, notes-lead") && said.iter().any(|t| t == "2 of 3"), "{said:?}");
+        assert_eq!(field(&window, "narrow").1, "olo-lead, notes-lead", "what agents read of the narrow one");
+
+        let (wide, _) = field(&window, "wide");
+        click(&window, wide.center());
+        assert_eq!(in_menu(&window, |menu, _| (menu.put.0, menu.put.1)), Some((wide, Corner::BottomLeft)));
+        assert_eq!(read(&window).unwrap(), ["All Leads", "No Leads", "-", "✓ olo-lead", "jato-lead", "✓ notes-lead"]);
+        // A click on jato-lead's row, in the menu's own window.
+        let (laid, row) = in_menu(&window, |menu, cx| (cx.flush_now(), menu.row(4, cx.viewport_size().width).center())).unwrap();
+        assert!(laid, "the menu is drawn before its row is clicked");
+        for down in [true, false] {
+            in_menu(&window, move |_, cx| cx.headless_button(row, MouseButton::Left, down)).unwrap().recv_timeout(HANG_GUARD).expect("the display took the button");
+        }
+        assert_eq!(read(&window).expect("the menu closed on a check"), ["✓ All Leads", "No Leads", "-", "✓ olo-lead", "✓ jato-lead", "✓ notes-lead"]);
+        assert!(drawn(&window).iter().any(|t| t == "All Leads"), "all on, the field says so");
+        // The next, as agents choose: off olo-lead, with jato-lead still on.
+        assert!(asked(&window, |cx| choose_shown(cx, "0")));
+        assert_eq!(read(&window).expect("the menu closed on a check"), ["All Leads", "No Leads", "-", "olo-lead", "✓ jato-lead", "✓ notes-lead"]);
+        assert!(asked(&window, |cx| choose_shown(cx, "none")));
+        assert_eq!(read(&window).unwrap(), ["All Leads", "✓ No Leads", "-", "olo-lead", "jato-lead", "notes-lead"]);
+        assert!(drawn(&window).iter().filter(|t| *t == "No Leads").count() == 2, "none on, both fields say so");
+        // Typed to, a row is lit: Return turns it and the menu stays, and
+        // Space turns it back.
+        typed(&window, &["j"]);
+        press(&window, &["enter"]);
+        assert_eq!(read(&window).expect("the menu closed on Return"), ["All Leads", "No Leads", "-", "olo-lead", "✓ jato-lead", "notes-lead"]);
+        press(&window, &["space"]);
+        assert_eq!(read(&window).expect("the menu closed on Space"), ["All Leads", "✓ No Leads", "-", "olo-lead", "jato-lead", "notes-lead"]);
+        typed(&window, &["a"]);
+        press(&window, &["enter"]);
+        assert_eq!(read(&window).unwrap(), ["✓ All Leads", "No Leads", "-", "✓ olo-lead", "✓ jato-lead", "✓ notes-lead"]);
+        press(&window, &["escape"]);
+        assert!(gone(&window), "Escape leaves it open");
+        let (turned, sets) = seen(&window, |fields| (fields.turned.clone(), fields.sets.clone()));
+        assert_eq!(turned, [1, 0, crate::widgets::NONE_CHOSEN, 1, 1, crate::widgets::ALL_CHOSEN]);
+        assert_eq!(sets, [vec![true, true, true], vec![false, true, true], vec![false, false, false], vec![false, true, false], vec![false, false, false], vec![true, true, true]]);
+        window.close();
     }
 }

@@ -202,17 +202,45 @@ impl TypeSelect {
     /// `typed` came: the row to go to, of `rows` named by `name`, from
     /// the row the keyboard is on.
     pub fn typed<'n>(&mut self, typed: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
+        if !self.took(typed, rows) {
+            return None;
+        }
+        type_match(&self.prefix, rows, from, name)
+    }
+
+    /// [`Self::typed`] for rows that aren't in name order (a menu's
+    /// items): only to a row whose name starts with what's typed. Where
+    /// none does, nowhere (the next in name order is no place in a
+    /// menu), and what was typed is let go: the name being typed stays
+    /// as it was, so a slip is forgiven and a space that goes on with no
+    /// name is the row's own key again.
+    pub fn typed_start<'n>(&mut self, typed: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
+        let (had, at) = (self.prefix.len(), self.at);
+        if !self.took(typed, rows) {
+            return None;
+        }
+        let to = type_start(&self.prefix, rows, from, name);
+        if to.is_none() {
+            self.prefix.truncate(had);
+            self.at = at;
+        }
+        to
+    }
+
+    /// `typed` joined to the name being typed (begun again after a
+    /// pause). False where there's nothing to look for.
+    fn took(&mut self, typed: &str, rows: usize) -> bool {
         let now = Instant::now();
         if self.at.is_none_or(|at| now.duration_since(at).as_secs_f64() > TYPE_SELECT_PAUSE) {
             self.prefix.clear();
         }
         let typed = if self.prefix.is_empty() { typed.trim_start() } else { typed };
         if typed.is_empty() || rows == 0 {
-            return None;
+            return false;
         }
         self.prefix.push_str(&typed.to_lowercase());
         self.at = Some(now);
-        type_match(&self.prefix, rows, from, name)
+        true
     }
 
     /// A name is being typed (a space now is part of it).
@@ -227,6 +255,14 @@ impl TypeSelect {
 /// it in name order, as Finder does.
 pub fn type_match<'n>(prefix: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
     let lower = |i: usize| name(i).to_lowercase();
+    type_start(prefix, rows, from, &name).or_else(|| (0..rows).filter(|&i| lower(i).as_str() > prefix).min_by_key(|&i| lower(i)))
+}
+
+/// The row whose name starts with `prefix` (lower case): the first that
+/// does, else (the same letter typed again and again) the next starting
+/// with that letter after `from`.
+fn type_start<'n>(prefix: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
+    let lower = |i: usize| name(i).to_lowercase();
     let mut chars = prefix.chars();
     let first = chars.next()?;
     let repeated = prefix.chars().count() > 1 && chars.all(|c| c == first);
@@ -240,7 +276,7 @@ pub fn type_match<'n>(prefix: &str, rows: usize, from: Option<usize>, name: impl
             return Some(*next);
         }
     }
-    (0..rows).filter(|&i| lower(i).as_str() > prefix).min_by_key(|&i| lower(i))
+    None
 }
 
 /// How long a pause ends what's typed to select (seconds).

@@ -2385,6 +2385,27 @@ the item chosen into view. A pop-up field's menu opens scrolled to the
 item chosen, over the field. Agents read every item, shown or not, and
 the arrows (Scroll Up, Scroll Down).
 
+Typing in an open menu lights the item whose name starts with what was
+typed. It works in every kit menu (the menu bar's, a context menu, a
+field's) and never chooses anything. Letters typed within 0.9 s of each
+other are the start of one name (`olo_kit_base::list::TypeSelect`,
+which lists use for their rows). Typing the same letter again goes to
+the next item that starts with it, and a key that starts no item's name
+moves nothing. Return and Space choose the lit item as before. A space
+typed while a name is being typed ("New T") is part of the name. An
+open menu ignores a key pressed with Ctrl, ⌘ or Alt, as it always has.
+Typing never goes to a note, a heading or an item that can't be chosen.
+
+`Menu::heading(label)` adds a heading over the items after it. It is
+drawn like a `Menu::note`, the keys and the pointer skip it, and agents
+read it as a `Heading`. `.stays()` marks an item that leaves its menu
+open when chosen, for a check that is turned on or off. It does so only
+in a menu opened to stay, which a field of several's is
+(`menu::popup_hung` with `kept`). The menu hands the item's command to
+`kept` with a copy of the menu as shown. `kept` changes the checks, and
+the menu keeps the rows it opened with. `menu::choose_shown` does the
+same for a test or an agent.
+
 Every item with keys shows them, right-aligned, as the keyboard
 profile's platform writes them (on a Mac in Mac order, "⌘O", "⇧⌘T",
 "⌃⌘H"; on Windows "Ctrl+O"; on BeOS "Alt+O"), in context menus as in the
@@ -3923,16 +3944,42 @@ it.
   that column covers the end of a label 10 points away, so
   `label_shown_open()` starts a lone field 22 pt after its label.
   This leaves 6 pt clear when the menu opens. See Camera's Timer
-  and the Speed field in the Controls example.
+  and the Speed field in the Controls example. `opens_below()` hangs
+  the menu under the field instead, as a menu button's hangs, at least
+  as wide as the field, its current choice checked and lit
+  (`menu::popup_hung`): for a field in a head row or a tool bar, and
+  for one whose menu has headings or commands. Laid over the field,
+  such a menu covers what is above it and opens somewhere else each
+  time the choice changes (Agent Armada's location field opened over
+  the window's head and the menu bar: Ben, 2026-12-17, "it should open
+  under where we click like you'd expect it to"). A field in a form
+  keeps its choice over itself. `headings([(i, heading), …])` puts a
+  heading over choice `i` and those after it (`Menu::heading`), with a
+  line between the choices under no heading and the first: the Helm,
+  then each host over its projects. `said(text)` is what the closed
+  field says for its choice where that is more than the menu's words
+  ("olo on harbor" for "olo" under its host's heading), and what
+  agents read as its value. The kit's `fields` example shows each of
+  these.
   An open menu in a dark look is a step lighter than what it opens over,
   as what is above shows in the dark (`MenuPopup`'s paint); `MenuField::many(id,
   options, chosen, none)` for any number of choices (a `BMenu` out of
   radio mode marks any number of items, but its field then stops
   showing them, `SetLabelFromMarked(false)`; this one says them): it
-  says the chosen ones joined by commas, cut with "…"
-  to its width, else `none`, and its menu opens under it with `none`
-  first, then each option checked or not; `on_change` gets the option
-  turned, or `NONE_CHOSEN`. Use it, not a row of check boxes, wherever
+  says the chosen ones joined by commas, else `none`. Where the names
+  don't fit its width it says how many are on ("2 of 6"), whole, and
+  the names are its tip and what agents read. Its menu opens under it
+  with `none` first, then each option checked or not; `on_change` gets
+  the option turned, or `NONE_CHOSEN`. `all(text)` adds an item before
+  `none` that turns every choice on (`ALL_CHOSEN`), checked while they
+  all are, and what the field says then ("All Leads"). The menu stays
+  open while its checks are turned (`Menu::stays`): three choices are
+  one trip to it, and a click elsewhere or Escape puts it away. So what
+  handles a change must not go by what was chosen when the field was
+  last drawn, which is one change behind by the menu's second: take the
+  whole set from `on_chosen(|on: &[bool], cx| …)`, as Preferences'
+  `choose_many` does, or act on the app's own state in `on_change`.
+  Use it, not a row of check boxes, wherever
   the options come from data: names a person or a service makes run
   past any window that holds them as boxes; `details(vec)`: what its
   menu says at each choice's right, quiet, its last word in a tone
