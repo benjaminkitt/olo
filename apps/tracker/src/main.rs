@@ -1255,7 +1255,7 @@ fn move_window(surface: u32) -> Result<olo_kit::WindowMove, String> {
         (Some(f), _) => saved.folders.push(f),
         (None, true) => saved.find = 1,
         (None, false) if info.path == fs::home().join("Desktop") => return Err(olo_kit::words::tr("the desktop stays with its display").into()),
-        _ => return Err(olo_kit::words::tr("only folder and Find windows move").into()),
+        _ => return Err(olo_kit::words::tr("Only folder and Find windows can be moved.").into()),
     }
     Ok(olo_kit::WindowMove { args: Vec::new(), state: serde_json::to_string(&saved).ok(), gone: Box::new(move || to_hub(ToHub::Gone(id))) })
 }

@@ -22852,11 +22852,11 @@ few: по одной в час за {n} часа
 many: по одной в час за {n} часов
 other: по одной в час за {n} часа
 
-only folder and Find windows move
-перемещаются только окна папок и поиска
+Only folder and Find windows can be moved.
+Можно перемещать только окна папок и поиска.
 
-only terminal windows move
-перемещаются только окна терминала
+Only terminal windows can be moved.
+Можно перемещать только окна терминала.
 
 op added “{}” to {}.
 op добавил «{}» в {}.
@@ -35742,3 +35742,15 @@ Search History…
 
 Filter History…
 Фильтр истории…
+
+Agent Screens isn’t installed.
+Приложение «Экраны агентов» не установлено.
+
+Couldn’t move to an agent screen
+Не удалось переместить на экран агента
+
+Group All Windows
+Сгруппировать все окна
+
+Ungroup All Windows
+Разгруппировать все окна

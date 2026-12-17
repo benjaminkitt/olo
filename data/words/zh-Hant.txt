@@ -22564,11 +22564,11 @@ one an hour for ever
 one an hour for {n} hours
 other: 每小時保留一份，保留 {n} 小時
 
-only folder and Find windows move
-僅移動資料夾視窗和尋找視窗
+Only folder and Find windows can be moved.
+只能移動資料夾視窗和尋找視窗。
 
-only terminal windows move
-僅移動終端視窗
+Only terminal windows can be moved.
+只能移動終端視窗。
 
 op added “{}” to {}.
 op 已將「{}」加入{}。
@@ -34839,3 +34839,15 @@ Search History…
 
 Filter History…
 篩選歷史記錄…
+
+Agent Screens isn’t installed.
+尚未安裝「代理螢幕」。
+
+Couldn’t move to an agent screen
+無法移至代理螢幕
+
+Group All Windows
+將所有視窗編成群組
+
+Ungroup All Windows
+取消所有視窗的群組

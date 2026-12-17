@@ -22564,11 +22564,11 @@ one an hour for ever
 one an hour for {n} hours
 other: {n}시간 동안 한 시간에 하나씩
 
-only folder and Find windows move
-폴더 창과 찾기 창만 이동
+Only folder and Find windows can be moved.
+폴더 창과 찾기 창만 이동할 수 있습니다.
 
-only terminal windows move
-터미널 창만 이동
+Only terminal windows can be moved.
+터미널 창만 이동할 수 있습니다.
 
 op added “{}” to {}.
 op가 ‘{}’을(를) {}에 추가했습니다.
@@ -34839,3 +34839,15 @@ Search History…
 
 Filter History…
 기록 필터링…
+
+Agent Screens isn’t installed.
+에이전트 화면이 설치되어 있지 않습니다.
+
+Couldn’t move to an agent screen
+에이전트 화면으로 이동할 수 없습니다
+
+Group All Windows
+모든 창 그룹화
+
+Ungroup All Windows
+모든 창 그룹 해제

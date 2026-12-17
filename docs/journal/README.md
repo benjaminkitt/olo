@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Deskbar shows why Browser couldn’t move
+
+*16:01* — The German notice now gives Browser’s reason in full under “Verschieben fehlgeschlagen”.
+
+![Deskbar shows why Browser couldn’t move](2026-12-17/160155-deskbar-shows-why-browser-couldn-t-move.png)
+
+### The move notice repeated Browser’s name
+
+*16:01* — Deskbar put olo.browser before the reason and showed both headings in English.
+
+![The move notice repeated Browser’s name](2026-12-17/160154-the-move-notice-repeated-browser-s-name.png)
+
 ### The Colors menu ends on a whole row
 
 *15:45* — Nord fills the last row. Scroll Down gets the remaining space and reveals Rosé Pine when the menu scrolls.

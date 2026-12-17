@@ -1491,7 +1491,7 @@ impl Deskbar {
         // leftovers.)
         if several {
             let grouped = self.all_grouped(&team.windows, !self.tiling.ungrouped_apps.contains(&app));
-            let (label, cmd) = if grouped { ("Ungroup All Windows", "ungroup-all") } else { ("Group All Windows", "group-all") };
+            let (label, cmd) = if grouped { (olo_kit::en!("Ungroup All Windows"), "ungroup-all") } else { (olo_kit::en!("Group All Windows"), "group-all") };
             m = m.item(label, cmd).enabled(!app.is_empty());
         }
         // Close puts its windows away; Quit ends the application (BeOS's

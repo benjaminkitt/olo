@@ -22660,11 +22660,11 @@ one an hour for {n} hours
 one: {n} घंटे तक हर घंटे एक
 other: {n} घंटों तक हर घंटे एक
 
-only folder and Find windows move
-सिर्फ़ फ़ोल्डर और खोज विंडो खिसकेंगी
+Only folder and Find windows can be moved.
+सिर्फ़ फ़ोल्डर और खोज की विंडो खिसकाई जा सकती हैं।
 
-only terminal windows move
-सिर्फ़ टर्मिनल विंडो खिसकेंगी
+Only terminal windows can be moved.
+सिर्फ़ टर्मिनल की विंडो खिसकाई जा सकती हैं।
 
 op added “{}” to {}.
 op ने “{}” को {} में जोड़ा।
@@ -35142,3 +35142,15 @@ Search History…
 
 Filter History…
 इतिहास फ़िल्टर करें…
+
+Agent Screens isn’t installed.
+एजेंट स्क्रीन इंस्टॉल नहीं है।
+
+Couldn’t move to an agent screen
+एजेंट स्क्रीन पर नहीं ले जा सके
+
+Group All Windows
+सभी विंडो का समूह बनाएँ
+
+Ungroup All Windows
+सभी विंडो का समूह खोलें

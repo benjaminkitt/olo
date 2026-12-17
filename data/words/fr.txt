@@ -22660,11 +22660,11 @@ one an hour for {n} hours
 one: une par heure pendant {n} heure
 other: une par heure pendant {n} heures
 
-only folder and Find windows move
-seules les fenêtres de dossiers et de Recherche bougent
+Only folder and Find windows can be moved.
+Seules les fenêtres de dossiers et de recherche peuvent être déplacées.
 
-only terminal windows move
-seules les fenêtres de terminal bougent
+Only terminal windows can be moved.
+Seules les fenêtres de terminal peuvent être déplacées.
 
 op added “{}” to {}.
 op a ajouté « {} » à {}.
@@ -35143,3 +35143,15 @@ Rechercher dans l’historique…
 
 Filter History…
 Filtrer l’historique…
+
+Agent Screens isn’t installed.
+L’application Écrans d’agents n’est pas installée.
+
+Couldn’t move to an agent screen
+Impossible de déplacer vers un écran d’agent
+
+Group All Windows
+Grouper toutes les fenêtres
+
+Ungroup All Windows
+Dégrouper toutes les fenêtres

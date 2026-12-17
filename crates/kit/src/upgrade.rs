@@ -163,7 +163,7 @@ pub fn refuse_moves_while(why: impl Fn() -> Option<String> + Send + Sync + 'stat
 /// Go to another display (`commands`' `move`): one window, by a copy of
 /// the app there, or the whole app, re-executed there with its state.
 /// (On the agents' thread: the windows are asked, and waited for.)
-pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::Sender<olo_kit_base::moving::Moved>) {
+pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::commands::MoveReply) {
     use olo_kit_base::moving::{self, Moved};
     let env = moving::env_for(&to, |k| std::env::var(k).ok());
     let (move_window, refusing) = {
@@ -230,9 +230,11 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::
             return;
         }
     };
-    let _ = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) });
+    if let Err(e) = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }) {
+        tracing::warn!("staying on this display because the move reply failed: {e}");
+        return;
+    }
     tracing::info!("moving to another display");
-    std::thread::sleep(Duration::from_millis(150));
     let state = saved_state();
     binary.exec_with(state, false, None, Some(&env), None);
 }

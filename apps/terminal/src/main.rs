@@ -3546,7 +3546,7 @@ impl Terminal {
         let id = ui::window_of(surface).ok_or("it has no such window")?;
         let key = match self.windows.get(&id) {
             Some(Win::Term(t)) => t.key,
-            _ => return Err(olo_kit::words::tr("only terminal windows move").into()),
+            _ => return Err(olo_kit::words::tr("Only terminal windows can be moved.").into()),
         };
         let mut saved = self.layout();
         saved.windows.retain(|w| w.key == key);

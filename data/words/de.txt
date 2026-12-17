@@ -1118,7 +1118,7 @@ Agent Programs
 Agentenprogramme
 
 Agent Screen
-Agent-Bildschirm
+Agenten-Bildschirm
 
 Agent Screen Logs
 Protokolle der Agenten-Bildschirme
@@ -10546,10 +10546,10 @@ Move Account
 Konto verschieben
 
 Move All
-Alle bewegen
+Alle verschieben
 
 Move All Windows To
-Alle Fenster bewegen nach
+Alle Fenster verschieben nach
 
 Move All to Trash
 Alle in den Papierkorb legen
@@ -10585,16 +10585,16 @@ Move Up
 Nach oben
 
 Move Window
-Fenster bewegen
+Fenster verschieben
 
 Move Window To
-Fenster bewegen nach
+Fenster verschieben nach
 
 Move Windows To
-Fenster bewegen nach
+Fenster verschieben nach
 
 Move Windows To…
-Fenster bewegen nach …
+Fenster verschieben nach …
 
 Move all {} archived chats back to your chat list?
 Alle {} archivierten Chats zurück in die Chatliste verschieben?
@@ -10654,7 +10654,7 @@ Move to Up Next
 Nach „Als Nächstes“ verschieben
 
 Move to Workspace
-Auf Arbeitsfläche bewegen
+Auf Arbeitsfläche verschieben
 
 Move to the scratchpad
 In die Ablage legen
@@ -22660,11 +22660,11 @@ one an hour for {n} hours
 one: eine pro Stunde für {n} Stunde
 other: eine pro Stunde für {n} Stunden
 
-only folder and Find windows move
-nur Ordner- und Suchfenster bewegen sich
+Only folder and Find windows can be moved.
+Nur Ordner- und Suchfenster lassen sich verschieben.
 
-only terminal windows move
-nur Terminalfenster bewegen sich
+Only terminal windows can be moved.
+Nur Terminalfenster lassen sich verschieben.
 
 op added “{}” to {}.
 op hat „{}“ in {} angelegt.
@@ -35139,3 +35139,15 @@ Verlauf durchsuchen …
 
 Filter History…
 Verlauf filtern …
+
+Agent Screens isn’t installed.
+Die App „Agenten-Bildschirme“ ist nicht installiert.
+
+Couldn’t move to an agent screen
+Verschieben fehlgeschlagen
+
+Group All Windows
+Alle Fenster gruppieren
+
+Ungroup All Windows
+Gruppierung aller Fenster aufheben

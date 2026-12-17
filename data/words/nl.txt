@@ -22660,11 +22660,11 @@ one an hour for {n} hours
 one: één per uur gedurende {n} uur
 other: één per uur gedurende {n} uur
 
-only folder and Find windows move
-alleen map- en zoekvensters verplaatsen
+Only folder and Find windows can be moved.
+Alleen map- en zoekvensters kunnen worden verplaatst.
 
-only terminal windows move
-alleen terminalvensters verplaatsen
+Only terminal windows can be moved.
+Alleen terminalvensters kunnen worden verplaatst.
 
 op added “{}” to {}.
 op heeft ‘{}’ toegevoegd aan {}.
@@ -35139,3 +35139,15 @@ Geschiedenis doorzoeken…
 
 Filter History…
 Geschiedenis filteren…
+
+Agent Screens isn’t installed.
+Agentschermen is niet geïnstalleerd.
+
+Couldn’t move to an agent screen
+Verplaatsen naar een agentscherm is mislukt
+
+Group All Windows
+Alle vensters groeperen
+
+Ungroup All Windows
+Groepering van alle vensters opheffen

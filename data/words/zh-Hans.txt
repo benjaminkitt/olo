@@ -22564,11 +22564,11 @@ one an hour for ever
 one an hour for {n} hours
 other: 每小时保留一份，保留 {n} 小时
 
-only folder and Find windows move
-仅移动文件夹窗口和查找窗口
+Only folder and Find windows can be moved.
+只能移动文件夹窗口和查找窗口。
 
-only terminal windows move
-仅移动终端窗口
+Only terminal windows can be moved.
+只能移动终端窗口。
 
 op added “{}” to {}.
 op 已将“{}”添加到{}。
@@ -34839,3 +34839,15 @@ Search History…
 
 Filter History…
 筛选历史记录…
+
+Agent Screens isn’t installed.
+未安装“智能体屏幕”。
+
+Couldn’t move to an agent screen
+无法移到智能体屏幕
+
+Group All Windows
+将所有窗口分组
+
+Ungroup All Windows
+取消所有窗口的分组

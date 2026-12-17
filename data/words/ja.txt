@@ -22564,11 +22564,11 @@ one an hour for ever
 one an hour for {n} hours
 other: {n}時間、1時間1件を保存
 
-only folder and Find windows move
-フォルダーと検索のウィンドウだけ移動
+Only folder and Find windows can be moved.
+移動できるのはフォルダーと検索のウィンドウだけです。
 
-only terminal windows move
-Terminalのウィンドウだけ移動
+Only terminal windows can be moved.
+移動できるのはTerminalのウィンドウだけです。
 
 op added “{}” to {}.
 opが「{}」を{}に追加しました。
@@ -34839,3 +34839,15 @@ Search History…
 
 Filter History…
 履歴を絞り込む…
+
+Agent Screens isn’t installed.
+エージェント画面がインストールされていません。
+
+Couldn’t move to an agent screen
+エージェント画面に移動できませんでした
+
+Group All Windows
+すべてのウィンドウをグループ化
+
+Ungroup All Windows
+すべてのウィンドウのグループ化を解除

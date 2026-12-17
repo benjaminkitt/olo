@@ -22660,11 +22660,11 @@ one an hour for {n} hours
 one: uno all’ora per {n} ora
 other: uno all’ora per {n} ore
 
-only folder and Find windows move
-si spostano solo le finestre delle cartelle e della ricerca
+Only folder and Find windows can be moved.
+Si possono spostare solo le finestre delle cartelle e di ricerca.
 
-only terminal windows move
-si spostano solo le finestre del terminale
+Only terminal windows can be moved.
+Si possono spostare solo le finestre del terminale.
 
 op added “{}” to {}.
 op ha aggiunto “{}” a {}.
@@ -35144,3 +35144,15 @@ Cerca nella cronologia…
 
 Filter History…
 Filtra cronologia…
+
+Agent Screens isn’t installed.
+L’app Schermi agente non è installata.
+
+Couldn’t move to an agent screen
+Impossibile spostare su uno schermo agente
+
+Group All Windows
+Raggruppa tutte le finestre
+
+Ungroup All Windows
+Separa tutte le finestre

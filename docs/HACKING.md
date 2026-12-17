@@ -29428,13 +29428,22 @@ them by default) to the person's display, onto one of its workspaces;
 both answer JSON (`went`: each program, how it went and its windows'
 new ids; `stayed`: what didn't, and why), go in the screen's history,
 and are allowed while the person controls the screen (they're the
-person's moves). `moving::move_windows` groups the windows by program:
+person's moves). When a menu command moves no windows, the notice
+shows the first reason in `stayed` as the app supplied it. The terminal
+also prints the app id. If the command couldn't start or didn't return
+a report, the notice shows the error instead.
+
+`moving::move_windows` groups the windows by program:
 - An app on Olo's kit is asked over its command socket (`{"move":…}`,
   `olo_kit_base::moving::MoveTo`: the window's surface, or none for the
   whole app, and the environment of the display it goes to). Its only
   window, or all of them, and it re-executes there with its state
   (`on_upgrade`'s), as for an upgrade, keeping its pid
-  (`upgrade::move_to`). One window of several, or an app that is also
+  (`upgrade::move_to`). The command listener runs the move handler
+  itself. Before replacing the process, the handler writes the JSON
+  reply and its newline to the accepted socket, flushes it and closes
+  it. Otherwise the caller sees an empty reply and tries the proxy
+  even though the app moved. One window of several, or an app that is also
   part of the desktop (a layer: Tracker's desktop; resident), goes by a
   copy of the app started there with that window's state
   (`on_move_window`, `moving::start_copy`) and let go here: Tracker's

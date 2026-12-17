@@ -356,7 +356,7 @@ pub fn menus_offer() -> bool {
 pub fn take_to_screen(screen: Option<String>, windows: Vec<u64>) {
     let _ = std::thread::Builder::new().name("move-to-screen".into()).spawn(move || {
         let Some(program) = olo_xdg::find_program("olo-screen") else {
-            failed("Agent Screens isn't installed.");
+            failed(crate::words::tr("Agent Screens isn’t installed."));
             return;
         };
         let mut cmd = std::process::Command::new(program);
@@ -372,9 +372,17 @@ pub fn take_to_screen(screen: Option<String>, windows: Vec<u64>) {
         match cmd.output() {
             Ok(out) if out.status.success() => {}
             Ok(out) => {
+                // The app supplies the reason in its own language. The
+                // command also prints its id on stderr for the terminal.
+                if let Ok(report) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                    && let Some(why) = report["stayed"][0]["why"].as_str()
+                {
+                    failed(why);
+                    return;
+                }
                 let err = String::from_utf8_lossy(&out.stderr);
-                let why = err.lines().last().unwrap_or("").trim_start_matches("olo-screen: ").to_owned();
-                failed(&why);
+                let why = err.lines().last().unwrap_or("").trim_start_matches("olo-screen: ");
+                failed(why);
             }
             Err(e) => failed(&e.to_string()),
         }
@@ -382,10 +390,9 @@ pub fn take_to_screen(screen: Option<String>, windows: Vec<u64>) {
 }
 
 fn failed(why: &str) {
-    static NOTES: std::sync::OnceLock<crate::notify::Notifier> = std::sync::OnceLock::new();
-    let notes = NOTES.get_or_init(|| crate::notify::Notifier::with_events("Agent Screens", "olo-screen", |_| {}));
-    let why = why.strip_prefix("nothing moved: ").unwrap_or(why);
-    notes.show(None, crate::notify::Note::new("Couldn't move to an agent screen").body(why));
+    use crate::words::tr;
+    let notes = crate::notify::Notifier::with_events(tr("Agent Screens"), "olo-screen", |_| {});
+    notes.show(None, crate::notify::Note::new(tr("Couldn’t move to an agent screen")).body(why));
     tracing::warn!("moving to an agent screen: {why}");
 }
 

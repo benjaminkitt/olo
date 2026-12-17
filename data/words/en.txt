@@ -7519,8 +7519,8 @@ one a week for ever
 one a week for {n} weeks
 one an hour for ever
 one an hour for {n} hours
-only folder and Find windows move
-only terminal windows move
+Only folder and Find windows can be moved.
+Only terminal windows can be moved.
 op added “{}” to {}.
 op allowed without asking
 op can change your passwords.
@@ -11611,3 +11611,7 @@ Show Available Runs
 Playback Speed…
 Search History…
 Filter History…
+Agent Screens isn’t installed.
+Couldn’t move to an agent screen
+Group All Windows
+Ungroup All Windows
