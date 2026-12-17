@@ -330,8 +330,10 @@ something nobody here has is in "Blocked", with what it waits for.
   the shiftup-v2 lead at Ben's word of 20:36 UTC. No agent changed
   model: Save All's UX code went to design-saveall and Token Manager's
   to design-tp2, each with a seam agreed with its builder. The rules
-  text for `CLAUDE.md` and the `olo-pair`, `external-pr` and
-  `github-issues` skills is with `copy` for review and lands next.
+  are in `CLAUDE.md` ("Reviews", "Writing in Olo", "UX design and UX
+  code are Fable's", "Quota", "A Codex agent stopped by a false
+  content notice") and in the `olo-pair`, `external-pr` and
+  `github-issues` skills, read twice and passed by `copy`.
   `tools/dev/agents` and `tools/dev/pair` belong to the retired minder
   flow and the pair flow that is set aside, and start nothing, so they
   stay as they are.
@@ -383,6 +385,103 @@ something nobody here has is in "Blocked", with what it waits for.
   `crates/rex-link/tests/quic.rs:620,627` converts a resident size
   with a fixed 4096, so its 16 MiB check allows 64 MiB on such a
   kernel.
+- **A Vault key set to Inactive is offered again by an older service
+  (P1, blocks the release; pr-agent-2 after instant switching).** From
+  `code-review` on 0eef44916 and 3df037d95, 2026-12-17 at 20:51 UTC,
+  confirmed by the lead in the code. Key Use is saved only in the item's
+  summary (`crates/armada-core/src/vault_policy.rs:116-129`; Inactive
+  writes nothing else). v2026.12.17's service decides what to offer over
+  SSH from a reservation and from `release_ssh` alone, so when the
+  service is replaced by that release (a person's admin approval;
+  `host_setup.rs:5637-5658`, `vault_service.rs:68-75`) it lists a shared
+  item's inactive key for project agents and signs with it. That older
+  service also writes summaries back without tags, `key_use` or Ask, and
+  on the way back `migrate_key_use` is skipped (`user_version` is
+  already 1) and `edit` refuses an item with no Key Use, so an SSH key
+  stays unusable. Key Use has not been released: the fix saves Inactive
+  in a form the released reader refuses, repairs items when the store
+  opens, and is tested against the released reader's two checks for
+  every Key Use value. The lead reads it twice. The reviewer found no
+  way for an agent to approve a signature on its own connection.
+- **Two first installs at once can leave Browser's engine and its record
+  apart (P2, pr-agent-2's queue).** From `code-review` on bebcecf66:
+  `crates/release/src/browser.rs:133-146,117-120`. With no
+  `previous_browser`, `prepare` returns an error and drops the Releases
+  lock, and a first install takes no lock, so a second Setup can place
+  its files while the first still configures the session; `release.json`
+  and `version` then name one release while `bin` holds another. The
+  writer lock must outlive a skipped cleanup. Its second finding there
+  is ruled no defect: the cleanup removes only paths the release's own
+  inventory lists inside Olo's engine folder (unknown names, links and
+  extra hard links already stop it), so a file put at one of those paths
+  is not kept, and hashing each old engine at every upgrade is not worth
+  its seconds.
+- **A display that fails its first setup stays dark until it is plugged
+  in again (P2, pr-agent-2's queue).** From `code-review` on 9566a95bf
+  to 54bacbe7c, confirmed by the lead in the code:
+  `crates/app_server/src/udev.rs:2501` takes the connector out of
+  `waiting_for_modes`, and when the output then fails to initialize
+  (`:2674-2676`) nothing puts it back, so the gate at `:2915` ignores a
+  later Changed that brings a working mode. The test at `:3861` calls
+  `initialize_and_publish` twice and never passes that gate; the fix's
+  test drives the scanner through no modes, a mode DRM rejects, and one
+  that works.
+- **Typing an accented letter in a menu can crash the app (P1, blocks
+  the release; ux-1).** From `code-review` on 3339f1ab9 to 64ae56a6a,
+  confirmed by the lead in the code: `TypeSelect::typed_start`
+  (`crates/kit-base/src/list.rs:217`) remembers the old prefix's length,
+  `took` clears a prefix older than 0.9 s and pushes the new letter, and
+  a miss then cuts the new prefix to the old length. With "s", a pause
+  and "é" in a menu with no item starting with é, `truncate(1)` panics
+  inside the character (`crates/kit/src/menu.rs:1626` is the caller, so
+  every app's menus). Not in v2026.12.17. The miss must put back exactly
+  what was there; the test sets the saved instant and is not judged by
+  the clock.
+- **Browser profiles: one download badge for two profiles, and a
+  finished download's notice that loses Show in Tracker (P2 each,
+  browser-1, before the profiles controls).** From `code-review` on
+  4fe2d1eeb and bffb2af85. Each profile reports only its own total under
+  `olo-browser.desktop` and Deskbar keys the badge by app
+  (`apps/deskbar/src/sni.rs:455-465`), so one profile's zero clears
+  another's count. The app keeps a weak reference to a profile
+  (`apps/browser/src/main.rs:104,116-124,218-220`), so closing a
+  profile's last window while another stays open drops its notifier and
+  its action map, and the notice can only raise Browser. browser-1 says
+  whether a private window makes the second reachable today; if so it
+  goes into this release.
+- **StyledEdit drops every style that does not fit one file attribute
+  (P0, found reading Save All's writer; builder-23, as its own commit
+  before the writer's).** Styles are saved as JSON in `user.olo.styles`,
+  about 148 bytes a run. Measured by the lead on this host's btrfs,
+  2026-12-17: 85 runs fit in one attribute and 86 fail with `ENOSPC`;
+  ext4 keeps about 4 KiB for all of a file's attributes. `set_attr`
+  ignored the failure, so a page with some forty bold words saved
+  without a word and reopened as plain text, its pictures gone
+  (`code-review` found the same loss on a volume with no user
+  attributes). In every release since styles shipped. The fix (plan
+  agreed 21:01 UTC): today's JSON for small values, and for larger ones
+  versioned Zstandard over the same JSON in numbered attributes with an
+  integrity check, all set on the staged file before it is published;
+  this build reads every older form; a damaged set opens as plain text
+  and the window says so. Where styles still cannot be kept, the save
+  fails before the original is replaced and an alert says so and names
+  Export (design-saveall's design, olo/copy's words). No save without
+  styles in stage 1. The lead reads the format twice.
+- **Save All's writer, first review (builder-23).** `code-review` and
+  the lead on a0237bff21eb. A named document's file replaced by another
+  program is no longer written over by Save All: the writer is given the
+  version the window read and answers `ESTALE` (the document's own Save
+  still replaces, as today; the last window before the rename is
+  accepted and written down). `pictures::settle` copied a pasted picture
+  into the folder beside the document before the save was published,
+  left it after a failure or Stop, followed a link at that folder and
+  took a partial copy for a whole one; it becomes a step that is rolled
+  back. `failed_at` names the folder when a new name is refused there.
+  Then the writer's package comes again.
+- **StyledEdit: Save asks before it replaces a file that another program
+  changed since the document read it (P2, needs a design; from
+  design-saveall).** Today Save replaces it without a word. Save All
+  already refuses such a file (stage 1) and says so on its row.
 - **A sidebar without icons keeps an empty icon place (P3, Ben's
   report, in the next release).** Ben, 2026-12-17 at 20:18 UTC, with a
   picture of an agent's Advanced window: "just saw this bug in armada
