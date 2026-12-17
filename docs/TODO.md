@@ -75,9 +75,11 @@ something nobody here has is in "Blocked", with what it waits for.
   hang under its field; the pop-up carries the amber count of the
   pages it folds; and the eleven findings A1's notes mark to look at
   are closed.
-  Its commit was verified at 20:22 UTC and is in the pre-push run that
-  started then, with browser-1's two commits, the page size fix and
-  pull request #124.
+  Its commit (83ea48349) is on main since 20:47 UTC inside 92419e99a,
+  with browser-1's two commits for the error page in a short tile
+  (6ad895a9a, fb44fb4e7), the page size fix for 16 KiB kernels
+  (021f1b8a7) and pull request #124's merge (f38b10c96). #124 has its
+  closing comment and was closed by hand at 20:48 UTC.
 - **Armada: a switch waits 1 to 3 seconds on a remote host (P1, Ben's
   request).** Ben, 2026-12-17 at 17:49 UTC: "in armada, there's a 1-3s
   delay when navigating back and forth between screens or clicking on
@@ -305,6 +307,82 @@ something nobody here has is in "Blocked", with what it waits for.
   still shown after its program ended. Whatever posts one must
   withdraw it, and the notification service should drop the notes
   of a program that has gone.
+- **Who designs, builds and reviews (Ben's rules of 2026-12-17, in
+  force).** Ben at 20:23 UTC: "i want to make sure that moving forward
+  ALL ux design and coding is done by fable 5.2 xhigh and then astra
+  6.3 can be used for the actual technical implementation of things,
+  e.g. making it work once fable 5.2 xhigh has done the ux work. and
+  then the lead, as fable 5.2 xhigh should review all work, and a
+  seperate astra 6.3 xhigh agent should do code review. and an agy
+  neon 4 xhigh should be in charge of writing copy/prose/prompts and
+  also reviewing that stuff." At 20:25 UTC: "anytime astra 6.3 xhigh
+  gets a false cyber trigger you can ask it to please continue and if
+  it still refuses / gets flagged then switch it to fable 5.2 xhigh".
+  At 20:30 UTC: "never stop or pause if you think an agent might run
+  out of quota, but if any agent does run out of quota and is unable
+  to proceed then pause all agents do not substitute an alternative
+  unless explicitly instructed to do so by a human". Done by 20:38
+  UTC: `code-review` (Codex, GPT 6.3 Astra, `xhigh`) and `copy`
+  (Antigravity, Gemini 4 Neon, `xhigh`) started with their briefs;
+  `ux-1` (Claude Fable 5.2, `xhigh`) started for the UX part of the
+  Bugs lane and of outside pull requests; the rule set as a standing
+  reminder on every working agent and on the lead; the same sent to
+  the shiftup-v2 lead at Ben's word of 20:36 UTC. No agent changed
+  model: Save All's UX code went to design-saveall and Token Manager's
+  to design-tp2, each with a seam agreed with its builder. The rules
+  text for `CLAUDE.md` and the `olo-pair`, `external-pr` and
+  `github-issues` skills is with `copy` for review and lands next.
+  `tools/dev/agents` and `tools/dev/pair` belong to the retired minder
+  flow and the pair flow that is set aside, and start nothing, so they
+  stay as they are.
+- **A1's eight findings from the code reviewer (five P2, three P3,
+  before the release).** Found on 83ea48349 by `code-review` after the
+  lead had approved it; design-fable reproduces each and mends them in
+  one commit ahead of K5. P2: Go ▸ Switch Project opens the location
+  field's menu while the field is disabled under Vault's removal
+  confirmation, and choosing another host there passes
+  `navigation_blocked` (`crates/kit/src/widgets/menu_field.rs`,
+  `apps/armada/src/location.rs`); in a narrow window, Show Agents then
+  a click on the already chosen page leaves the sidebar in front; with
+  a project screen chosen, Down from the pages loops back to Status; a
+  sidebar filter typed on one page is lost on Back after a click on
+  another page; 8 after Files shows Files where the book says the last
+  agent. P3: End then Down opens the first agent with its row off
+  screen; the closed menu's choices are rebuilt on every sidebar
+  rebuild, N(N+1)/2 comparisons for N projects, unmeasured; Switch
+  Project's key does nothing in Helm.
+- **Three findings on pull request #124's follow-up (before the
+  release).** From `code-review` on f38b10c96, all reproduced by
+  pr-agent-4 by 20:40 UTC. On systemd 257 a blocked Sleep answers
+  `AccessDenied`, and Deskbar says "you don't have permission" while a
+  program holds the lock: it asks for the holder on that reply too. A
+  login service that never answers `Suspend` or `ListInhibitors`
+  leaves Sleep, Restart and Shut Down unusable until Deskbar restarts
+  (the reviewer ranks it P1, the lead P3): the call gets a 90 s
+  deadline on a connection of its own in `olo-system`, the shared
+  system bus unchanged, and a reason from `copy`. One `app_server`
+  test passed without the change and is removed.
+- **An app's button brings back only one display's windows (found with
+  pull request #125).** With Deskbar on the main display alone, a
+  click on an app's button hides its windows on every display and the
+  next click brings back one display's. `activate_app` drops the
+  listed windows that are not on the chosen window's display
+  (`crates/app_server/src/desktop.rs`). The lead first ruled for one
+  request a display from Deskbar, then reopened it at 20:46 UTC on
+  ux-1's reading: that would move the keyboard through each display
+  and end on the main one. The compositor keeps every listed window on
+  a workspace its display is showing, one request, the window used
+  last in front with the keyboard. ux-1 writes it with a two-display
+  rig test; the lead reads it twice.
+- **Doctor's kernel fixture counts 4 KiB pages (P3, with ARM64's
+  second commit).** From `code-review` on 021f1b8a7:
+  `apps/doctor/src/checks.rs` fixes a fixture at 3,748,981 pages and
+  expects 14.3 GB, which reads 57.2 GB on a 16 KiB kernel since the
+  page size fix. builder-23 confirmed it and derives the count from
+  the byte total. Beside it, unmended:
+  `crates/rex-link/tests/quic.rs:620,627` converts a resident size
+  with a fixed 4096, so its 16 MiB check allows 64 MiB on such a
+  kernel.
 - **A sidebar without icons keeps an empty icon place (P3, Ben's
   report, in the next release).** Ben, 2026-12-17 at 20:18 UTC, with a
   picture of an agent's Advanced window: "just saw this bug in armada
@@ -20283,8 +20361,8 @@ spaces when another filter changes. Four tests, each failing on main
   thresholds; it now reads the page size. The Apple GPU, panel, input
   and sleep can only be tried by the reporter, asked after the first
   ARM release.
-- **Other Releases lists a release that has no checksum (P3, found by
-  builder-23).** `crates/release/src/lib.rs:523` lets a release
+- ~~**Other Releases lists a release that has no checksum (P3, found
+  by builder-23).**~~ `crates/release/src/lib.rs:523` lets a release
   without its checksum file into the list, so Preferences ▸ About
   shows it in Other Releases and its Install… opens a review whose
   final Install then refuses. Nothing unchecked can be installed: the
@@ -20292,6 +20370,11 @@ spaces when another filter changes. Four tests, each failing on main
   checksum. Leave such a release out of the list and the source probe,
   with a test on a list that holds a whole release and one without its
   checksum. builder-23 does it ahead of ARM64's lookup commit.
+  Done: 14500726a. The list and the source probe leave out a release
+  with no checksum or with either download address missing or refused,
+  choosing the checksum file the installer chooses. The lead read it,
+  `code-review` answered `CODE OK` and `copy` `COPY OK`, the first
+  commit to pass all three readers.
 - **Five strings spell “Color” among eighteen “Colour” (P3).**
   `data/words/en.txt` has “Color”, “Colors”, “Colors in:”, “Fade
   Colors” and “Colors…” beside eighteen strings with “Colour”. New
