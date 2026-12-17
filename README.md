@@ -33,6 +33,35 @@ Olo is a Wayland window server and more than two dozen native Rust apps built on
 The last five releases, newest first. See [GitHub Releases](https://github.com/benmyles/olo/releases) for full notes and older builds.
 
 <!-- visual-changelog:start -->
+<!-- release:start {"tag": "v2026.12.17", "date": "2026-12-17", "title": "Olo Browser, built on the Ladybird engine"} -->
+### `v2026.12.17` (2026-12-17)
+
+This release adds Olo Browser, a web browser built on the Ladybird engine that fills logins from Olo Passwords. Preferences groups its panels and finds a setting as you type, Helm shows three lead terminals side by side and Deskbar gains a workspace pager.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/olo-browser.webp" alt="Olo Browser"><br>
+<sub><b>Olo Browser</b>: Open Browser from Deskbar or Palette. It ships with its own Ladybird engine and fills logins from Olo Passwords. Your default browser stays as it is.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/preferences-in-groups-with-search.webp" alt="Preferences in groups, with search"><br>
+<sub><b>Preferences in groups, with search</b>: Panels sit under Desktop, Devices, Connections, Personal and Maintenance &amp; security. Type in Find a setting… to go to a control in any panel.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/three-lead-terminals-in-helm.webp" alt="Three lead terminals in Helm"><br>
+<sub><b>Three lead terminals in Helm</b>: Helm shows each project lead’s terminal live. When the window gets narrower, scroll sideways to reach the others. Page Up pauses a preview and Go Live follows it again.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/a-workspace-pager-in-deskbar.webp" alt="A workspace pager in Deskbar"><br>
+<sub><b>A workspace pager in Deskbar</b>: Add the Workspace Pager widget in Deskbar preferences. Click a workspace to switch to it, or drag a window onto another workspace to move it. A community contribution.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2026.12.17 -->
+
 <!-- release:start {"tag": "v2026.12.16.2", "date": "2026-12-16", "title": "Approve Without Asking works again with Put the Desktop First"} -->
 ### `v2026.12.16.2` (2026-12-16)
 
@@ -63,7 +92,10 @@ Approve Without Asking works again with Put the Desktop First. You can keep GPU 
 <!-- release:end v2026.12.16.2 -->
 
 <!-- release:start {"tag": "v2026.12.16", "date": "2026-12-16", "title": "Armada’s Helm shows requests and live terminals across all your hosts"} -->
-### `v2026.12.16` (2026-12-16)
+<details>
+<summary><strong><code>v2026.12.16</code></strong> (2026-12-16): Armada’s Helm shows requests and live terminals across all your hosts</summary>
+
+<br>
 
 Armada’s Helm shows requests and live terminals across all your hosts. This release also adds Camera, IMAP and SMTP accounts in Mail, and new ways to switch between windows and workspaces. It fixes disappearing Deskbars, terminal flashes and several sources of audio distortion.
 
@@ -89,6 +121,8 @@ Armada’s Helm shows requests and live terminals across all your hosts. This re
 </td>
 </tr>
 </table>
+
+</details>
 <!-- release:end v2026.12.16 -->
 
 <!-- release:start {"tag": "v2026.12.14.2", "date": "2026-12-14", "title": "Keep child Token Pool eligibility independent of maker harness"} -->
@@ -135,40 +169,6 @@ This release adds window names below previews in the overview, puts the terminal
 
 </details>
 <!-- release:end v2026.12.14 -->
-
-<!-- release:start {"tag": "v2026.12.13", "date": "2026-12-13", "title": "Tab Bundles, Unlock with the Screen, Arch Linux install, and Armada port forwarding"} -->
-<details>
-<summary><strong><code>v2026.12.13</code></strong> (2026-12-13): Tab Bundles, Unlock with the Screen, Arch Linux install, and Armada port forwarding</summary>
-
-<br>
-
-This release adds Tab Bundles, Unlock with the Screen and a password-manager picker in Preferences ▸ Security, Arch Linux and CachyOS installation, Armada host port forwarding, inline approval requests, and live harness or model switching.
-
-<table>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/tab-bundles.webp" alt="Tab Bundles"><br>
-<sub><b>Tab Bundles</b>: Fold a group of window tabs into a filterable, sortable bundle tab and drag rows back out when needed.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/inline-agent-approvals.webp" alt="Inline agent approvals"><br>
-<sub><b>Inline agent approvals</b>: Olo Agent Armada shows approval prompts and questions right beside the agent’s terminal.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/host-port-forwarding.webp" alt="Host port forwarding"><br>
-<sub><b>Host port forwarding</b>: Forward remote build-host ports to 127.0.0.1 from Status ▸ Ports or with oa port forward.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/security-and-password-manager.webp" alt="Security and password manager"><br>
-<sub><b>Security and password manager</b>: Pick Olo Passwords or 1Password for SSH, Git, and the Command Palette, and unlock Passwords with the screen.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.13 -->
 <!-- visual-changelog:end -->
 
 ## Desktop and Windowing
