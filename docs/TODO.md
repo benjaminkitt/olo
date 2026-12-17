@@ -48,6 +48,10 @@ something nobody here has is in "Blocked", with what it waits for.
   project switch. Stage 2 is the two-step keys, and gives Files its own
   Keyboard entries so that changing Icon View's key no longer moves
   Status. Stage 3 is each page's actions and the Job menu.
+  Stage 2's first commit was reviewed on 2026-12-17: a window that
+  opts in takes both presses itself, so a second key never reaches a
+  terminal, and the kit and Palette draw one hint panel. Its 86
+  bindings follow as a second commit.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -55,34 +59,19 @@ something nobody here has is in "Blocked", with what it waits for.
   at every scale. It is built in stages: the kit first (count disc,
   lock button, a menu field that opens below, sidebar rows), then the
   Project sidebar, the head rows, Helm and the other pages.
-- **Browser grows about 90 MiB with every reload (P1, from Ben's
-  report).** Ten reloads of AP News took one renderer from 609 to
-  1,518 MiB, and the memory came back only on leaving the site. Cause
-  found on 2026-12-17: a frame added while its page is being closed
-  keeps its document, and queued tasks then hold every earlier copy of
-  the page; a transferred message port also stays rooted after its
-  page is gone. Both are still in upstream Ladybird. Each gets an
-  engine patch with a test page, then ten reloads are measured again.
-- **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
-  the kit's `style::thousands` shows "1,206" in German in Activity
-  Monitor's Displays and Inputs and in Kache's counters, and Activity
-  Monitor's figures keep English decimals: the German sidebar shows
-  "7%" for CPU beside "23,7 %" for the AI page, whose own helpers group
-  and space numbers by language. `format_size` says "0 bytes" in
-  German. Use the kit's helpers for every figure
-  (Activity Monitor's units and sidebar, Kache's "67%"), with tests in
-  German and Japanese and a picture of the whole sidebar. Doctor's own
-  `thousands()` (`apps/doctor/src/checks.rs`) too: its window shows
-  "524,288" in German, while its English report keeps its digits.
-  Check the large page count (20,481) and the swap sizes (8.59 GB
-  and 1.08 GB) in the German window. Cover one request in English
-  too. Keep raw diagnostics intact. Check Watchdog's minutes,
-  switches per second, MB, R² and percentage spacing, and units
-  on Activity's graphs.
-  Planned on 2026-12-17 with the rules taken from CLDR 48. It lands as
-  two commits: the kit and Activity Monitor, then the other programs
-  and Doctor. The first was reviewed the same day and is being
-  revised. Unit symbols are a separate item below.
+  The count disc and the square lock buttons landed on 2026-12-17
+  (`cd5837a49`). The menu field is next.
+- **Browser follows Olo's dark look (critical, Ben's request).** Ben,
+  2026-12-17: Browser follows the system setting, a page with its own
+  dark styles uses them, and Browser darkens a page that has none. On
+  by default, with a preference to turn it off. Ladybird has the
+  filter and Olo never turned it on. The engine part is being built:
+  the filter follows Olo's effective theme in every running profile
+  and every live tab, with five upstream fixes ported so a page that
+  already painted dark is left alone. The preference, a way to leave
+  one site alone and the words are designed by Claude Fable 5.2 at
+  xhigh before any control is built. Profiles and the bookmarks bar
+  follow, both planned.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19656,7 +19645,29 @@ spaces when another filter changes. Four tests, each failing on main
   included, and make the symbols catalog words. Russian Displays
   mixes "мс" and "ms" in one card. Kache's Deskbar widget has its own
   percent and "1.2k" forms and an English tip
-  (`apps/kache/src/glance.rs`).
+  (`apps/kache/src/glance.rs`). Doctor's French and Russian sentences
+  put "Mo" and "МБ" beside "MB".
+- **Leftovers from the number formats review (P3).** Found in the
+  design review of 2026-12-17. In German, Kache cuts the value of
+  "Gesparte Zeit" ("etwa 1 Std. 16 M…") and the caption under its
+  builds, and "Hit (remote)" reads "Treffer (entfernt)", which says
+  the hit was removed. The Watchdog sliders show "30 min" beside
+  "3,0 min". A German folder window keeps "8 items", "767 GB free"
+  and "Document" in English. Whether Japanese wants a space between a
+  figure and its counter word needs a native reader.
+- **A label one device pixel left at 1.25× (P3).** The layout review
+  of the kit's `counts` example flags one label near an edge at
+  1.25×, and the segmented example shows the same at 1.75×. Both
+  were there before the count disc (`cd5837a49`).
+- **Armada's Agent menu is as wide as its status line (P3).** The
+  first line of the Agent menu (model, effort, session, context, CPU)
+  sets the menu's width: 630 pt in German on the Windows profile, and
+  896 pt on a host that adds its explanations for older hosts. Wrap
+  or shorten the line so the menu is as wide as its commands.
+- **A kit glance test saw one input twice (P3, flaky).**
+  `glance::tests::a_provider_wakes_for_its_own_business_only`
+  (`crates/kit/src/glance.rs`) failed once under `stay-home` on
+  2026-12-17 and passed alone.
 - **Armada's German menus (P3).** "Prüfen…", "Agentendetails…" and
   "Steuerung übernehmen…" lack the space German puts before the
   ellipsis elsewhere in Olo, the Files menu title stays English, and
@@ -36243,6 +36254,23 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Numbers in the person's language (KIT-THOUSANDS-LOCALE,
+  P3).**~~ Counts, decimals, percentages and file sizes follow the
+  window's language in the kit, Activity Monitor, Tracker, Kache,
+  Doctor and the Watchdog settings, from CLDR 48's tables for the 12
+  languages. A label cut short keeps a figure whole, and a size just
+  under a unit rounds up to the next one ("1,0 MB"). Doctor's English
+  report keeps its digits. A cache limit typed into
+  `kache/config.toml` may use the local decimal mark (`6f27f5b3e`,
+  `6dbe08d0e`).
+- ~~**Browser no longer grows with every reload (P1, Ben's
+  report).**~~ Ten reloads of AP News took one renderer from 609 to
+  1,518 MiB. A frame added while its page closed kept its document,
+  and a message port made after its frame was gone held the old
+  window. Two engine patches destroy the late frames and stop rooting
+  such a port, each with a check page. The same ten reloads now end
+  at 872 MiB, and the engine's next collection takes back most of the
+  rest (`2b62a6389`, `881d95bf7`).
 - ~~**Armada pages, modes and the lock from the keyboard (Ben's map,
   stage 1).**~~ Number keys follow the sidebar from one table, one key
   switches Helm and Project, the Status views have keys, and the lock,
