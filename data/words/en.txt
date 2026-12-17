@@ -11302,3 +11302,166 @@ Connected, no router
 sign-in needed
 Looking for AirPlay receivers…
 No AirPlay receivers answered on this network.
+Above Normal
+Address space
+All I/O
+Asking for full access…
+At the 99th percentile
+Batch
+Battery charge
+Battery power
+Below Normal
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+CPU frequency
+CPU pressure
+CPU usage
+Cached memory
+Capture debug information
+Cluster {}
+Control group
+Copy Command Line
+Copy Command Lines
+Copy Process ID
+Copy Process IDs
+Core file size
+Core {}
+Cores {} to {}
+Data size
+Decoder
+Disk read
+Disk write
+Drawing a frame, 95th percentile
+Dropped in the last minute
+Each takes
+Encoder
+Errors
+Every program's
+Every thermal sensor
+Failing
+File locks
+File size
+Finding
+First to Go
+Frames a second
+Full in
+Good
+Highest
+I/O pressure
+I/O stalled (all)
+Isolated
+Its environment can be seen with full access.
+Its memory each holds
+Its memory each holds (other users' need full access)
+Its open files can be seen with full access.
+Its share
+Its share, of files
+Its share, private
+Kernel Tuning
+Lasts
+Leaves zombies
+Locked in memory
+Locked memory
+Lowest
+May run on:
+Memory keeps growing
+Memory on the GPU
+Memory stalled (all)
+Network Interface
+Network Interfaces
+Network receive
+Network send
+Nice priority
+No compressed swap
+None: a kernel thread
+Normally
+Not running
+Nothing: it's asleep
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Open Files
+Pending signals
+Private, changed
+Private, unchanged
+Processors
+Programs of other users show no name without full access
+Reaching app_server, typically
+Read-only
+Real-time (first in, first out)
+Real-time (round-robin)
+Received and sent
+Render
+Reports a second
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Resident
+Resources
+Scan-out
+Scheduling
+Seems stuck
+Shared, changed
+Shared, unchanged
+Show Program in Tracker
+Show Programs in Tracker
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Sooner
+Stack size
+Swap in memory, compressed
+Swap space
+Swapped out
+System time
+Temperatures
+The mouse's reports arrive as they should
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+The supervisor is off
+Touch the pad to see how quickly its reports arrive
+Touches reach app_server as they come
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Urgent
+Used memory
+User time
+Waiting for I/O
+What each part draws
+What it maps can be seen with full access.
+Worn
+hard disk
+of {} · {} available
+removable
+resting
+solid-state
+still
+unlimited
+{n} findings
+{n} processes
+{} (1, 5 and 15 minutes)
+{} (read-only)
+{} driver
+{} driver · asleep: nothing is using it
+{} holds
+{} hours, {} times
+{} read, {} written
+{} urgent
+{} voluntary, {} forced
+{}% sure
+{}: {} to {}, now {}
+GPU Clock
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+TCP's bytes, each second
+TCP's bytes, each second (other users' need full access)
+Cool: a little ahead of the heat
+Cooler: well ahead of the heat, and louder
+Coolest: at the first sign of work, the loudest
+Auto: the firmware's own curve
+realtime
+{} idle
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+and {} as a whole idle
+Full Access
+Asking for Full Access…
+Force Quit
+Hang Up (reload)
+Quit and Dump Core
+Terminate
+Kill
+User Signal 1
+User Signal 2

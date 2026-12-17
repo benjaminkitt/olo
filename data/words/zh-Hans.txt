@@ -3082,21 +3082,6 @@ Cap unwritten data in memory
 Caps Lock is another Control key
 将 Caps Lock 用作额外的 Control 键
 
-The workspace pager appears when Deskbar is in a corner.
-将桌面栏放在屏幕一角时，会显示工作区概览。
-
-Turn on another display before switching off {}.
-请先打开另一台显示器，再关闭 {}。
-
-Olo couldn’t switch off {}. It’s still on.
-Olo 无法关闭 {}。显示器仍处于开启状态。
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo 无法恢复 {} 之前的设置。请检查显示器设置。
-
-{} is switched off.
-{} 已关闭。
-
 Capture Client Requests Again
 重新捕获客户端请求
 
@@ -7669,6 +7654,9 @@ IMAP over TLS is on port 993.
 INI
 INI
 
+Leftovers
+残留文件
+
 IP Address: {}
 IP 地址：{}
 
@@ -8596,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 无法开始录制视频：{}
 
+The workspace pager appears when Deskbar is in a corner.
+将桌面栏放在屏幕一角时，会显示工作区概览。
+
 There isn’t enough USB bandwidth for {}.
 USB 带宽不足，无法使用 {}。
 
@@ -8607,6 +8598,12 @@ Timer:
 
 Video
 视频
+
+Remove the partial files from {n} interrupted downloads.
+other: {n} 个中断的下载留下的文件会被删除。
+
+Clean pacman’s package cache?
+清理 pacman 的软件包缓存？
 
 Your account can’t read {}.
 你的账户无法读取 {}。
@@ -8667,6 +8664,9 @@ there was no microphone
 
 Update the Service
 更新服务
+
+{n} interrupted downloads
+other: {n} 个中断的下载
 
 {} from {} replaces {}, which is removed.
 来自 {1} 的 {0} 替换 {2}，被替换的软件包将被移除。
@@ -21706,6 +21706,9 @@ other: 以及另外 {n} 个窗格
 and {} more
 以及另外 {} 项
 
+another action replaced the quit
+另一项操作取代了退出。
+
 another program set the fans’ curves
 另一个程序设置了风扇曲线
 
@@ -24330,6 +24333,18 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} 已停止，其文件都还在。“重试”会从原处继续；“回退”会按原样重新启动 {}。
+
+Turn on another display before switching off {}.
+请先打开另一台显示器，再关闭 {}。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo 无法关闭 {}。显示器仍处于开启状态。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo 无法恢复 {} 之前的设置。请检查显示器设置。
+
+{} is switched off.
+{} 已关闭。
 
 {} is the host’s own address: it isn’t opened here.
 {} 是主机自己的地址：不会在这里打开。
@@ -31642,9 +31657,6 @@ Command shortcuts work in every keyboard profile.
 Replace Shortcut
 替换快捷键
 
-another action replaced the quit
-另一项操作取代了退出。
-
 Account Pool
 账户池
 
@@ -32397,18 +32409,6 @@ Open Manage Hosts… to connect.
 
 Terminal locked
 终端已锁定
-
-Remove the partial files from {n} interrupted downloads.
-other: {n} 个中断的下载留下的文件会被删除。
-
-Leftovers
-残留文件
-
-{n} interrupted downloads
-other: {n} 个中断的下载
-
-Clean pacman’s package cache?
-清理 pacman 的软件包缓存？
 
 The replacement changed. Check for updates again.
 替换包已更改。请重新检查更新。
@@ -33418,45 +33418,6 @@ Operator Identity
 This identity appears in activity and audit logs on every host.
 所有主机的活动日志和审计日志都会显示此身份。
 
-(this computer) or
-（此电脑）或
-
-Agent Screens on this host run through it.
-此主机上的智能体屏幕通过它运行。
-
-Always matches this Olo.
-始终与本机的 Olo 版本一致。
-
-An agent can say otherwise:
-智能体可以指定：
-
-Apply Selected…
-应用所选项…
-
-Apply Suggested…
-应用建议…
-
-Ask to run commands on this computer
-请求在此电脑上运行命令
-
-Both ways
-双向
-
-Brush shell
-Brush 终端
-
-Component
-组件
-
-Desktop commands
-桌面命令
-
-Direction
-方向
-
-Fails
-任务失败
-
 Find a host…
 查找主机…
 
@@ -33483,51 +33444,6 @@ Review the steps before making changes.
 
 Working folder:
 工作文件夹：
-
-Finishes
-完成任务
-
-Host Actions
-主机操作
-
-Host Settings…
-主机设置…
-
-Keeps working with this computer off. You can’t watch it from here.
-此电脑关机后仍可运行，无法从此处观看。
-
-Last sync
-上次同步
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-每个窗格使用独立会话。SSH 默认每个连接允许十个会话。
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-在此处执行 xdg-open、notify-send、op 和剪贴板命令。
-
-Look at Screen
-查看屏幕
-
-Needs my attention
-需要我处理
-
-No matching hosts
-没有匹配的主机
-
-No screens yet. Agents on the host start them.
-暂无屏幕。主机上的智能体会启动屏幕。
-
-Notify me when a background agent
-后台智能体在以下情况下通知我
-
-Off in this host’s permissions.
-已在主机权限中关闭。
-
-On the host itself
-在主机上
-
-Only allow this for hosts you trust as much as this computer.
-请仅对与本机同样可信的主机授予这些权限。
 
 Permissions
 权限
@@ -33585,6 +33501,90 @@ Changing these settings won’t restart {}.
 
 Recorded conversation
 记录的对话
+
+(this computer) or
+（此电脑）或
+
+Agent Screens on this host run through it.
+此主机上的智能体屏幕通过它运行。
+
+Always matches this Olo.
+始终与本机的 Olo 版本一致。
+
+An agent can say otherwise:
+智能体可以指定：
+
+Apply Selected…
+应用所选项…
+
+Apply Suggested…
+应用建议…
+
+Ask to run commands on this computer
+请求在此电脑上运行命令
+
+Both ways
+双向
+
+Brush shell
+Brush 终端
+
+Component
+组件
+
+Desktop commands
+桌面命令
+
+Direction
+方向
+
+Fails
+任务失败
+
+Finishes
+完成任务
+
+Host Actions
+主机操作
+
+Host Settings…
+主机设置…
+
+Keeps working with this computer off. You can’t watch it from here.
+此电脑关机后仍可运行，无法从此处观看。
+
+Last sync
+上次同步
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+每个窗格使用独立会话。SSH 默认每个连接允许十个会话。
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+在此处执行 xdg-open、notify-send、op 和剪贴板命令。
+
+Look at Screen
+查看屏幕
+
+Needs my attention
+需要我处理
+
+No matching hosts
+没有匹配的主机
+
+No screens yet. Agents on the host start them.
+暂无屏幕。主机上的智能体会启动屏幕。
+
+Notify me when a background agent
+后台智能体在以下情况下通知我
+
+Off in this host’s permissions.
+已在主机权限中关闭。
+
+On the host itself
+在主机上
+
+Only allow this for hosts you trust as much as this computer.
+请仅对与本机同样可信的主机授予这些权限。
 
 Proposed change
 建议的更改
@@ -33912,3 +33912,492 @@ Looking for AirPlay receivers…
 
 No AirPlay receivers answered on this network.
 此网络上没有 AirPlay 接收器响应。
+
+Above Normal
+高于正常
+
+Address space
+地址空间
+
+All I/O
+全部 I/O
+
+Asking for full access…
+正在请求完全访问权限…
+
+At the 99th percentile
+第 99 百分位
+
+Batch
+批处理
+
+Battery charge
+电池电量
+
+Battery power
+电池功率
+
+Below Normal
+低于正常
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo 降低构建等后台任务的优先级，让当前应用和 Olo 保持快速响应，并监测进程卡死、内存泄漏和内存占用过高的情况。
+
+CPU frequency
+CPU 频率
+
+CPU pressure
+CPU 压力
+
+CPU usage
+CPU 使用率
+
+Cached memory
+缓存内存
+
+Capture debug information
+收集调试信息
+
+Cluster {}
+核簇 {}
+
+Control group
+控制组
+
+Copy Command Line
+复制命令行
+
+Copy Command Lines
+复制命令行
+
+Copy Process ID
+复制进程 ID
+
+Copy Process IDs
+复制进程 ID
+
+Core file size
+核心转储大小
+
+Core {}
+核心 {}
+
+Cores {} to {}
+核心 {} 至 {}
+
+Data size
+数据大小
+
+Decoder
+解码器
+
+Disk read
+磁盘读取
+
+Disk write
+磁盘写入
+
+Drawing a frame, 95th percentile
+绘制耗时，第 95 百分位
+
+Dropped in the last minute
+上一分钟丢帧
+
+Each takes
+每次请求
+
+Encoder
+编码器
+
+Errors
+错误
+
+Every program's
+所有程序
+
+Every thermal sensor
+所有温度传感器
+
+Failing
+即将故障
+
+File locks
+文件锁
+
+File size
+文件大小
+
+Finding
+检测结果
+
+First to Go
+最先终止
+
+Frames a second
+每秒帧数
+
+Full in
+距充满
+
+Good
+良好
+
+Highest
+最高
+
+I/O pressure
+I/O 压力
+
+I/O stalled (all)
+全部等待 I/O
+
+Isolated
+已隔离
+
+Its environment can be seen with full access.
+获得完全访问权限后可查看其环境。
+
+Its memory each holds
+各程序占用的显存
+
+Its memory each holds (other users' need full access)
+各程序占用的显存（查看其他用户需完全访问权限）
+
+Its open files can be seen with full access.
+获得完全访问权限后可查看打开的文件。
+
+Its share
+所占份额
+
+Its share, of files
+文件份额
+
+Its share, private
+私有份额
+
+Kernel Tuning
+内核参数
+
+Lasts
+剩余时间
+
+Leaves zombies
+留下僵尸进程
+
+Locked in memory
+锁定在内存中
+
+Locked memory
+锁定内存
+
+Lowest
+最低
+
+May run on:
+允许使用的 CPU：
+
+Memory keeps growing
+内存用量持续增长
+
+Memory on the GPU
+显存
+
+Memory stalled (all)
+全部等待内存
+
+Network Interface
+网络接口
+
+Network Interfaces
+网络接口
+
+Network receive
+网络接收
+
+Network send
+网络发送
+
+Nice priority
+nice 优先级
+
+No compressed swap
+无压缩交换空间
+
+None: a kernel thread
+无（内核线程）
+
+Normally
+正常
+
+Not running
+未运行
+
+Nothing: it's asleep
+无（休眠中）
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+已关闭。开启后，Olo 降低构建等后台任务的优先级，让当前应用和 Olo 保持快速响应，并监测进程卡死、内存泄漏和内存占用过高的情况。
+
+Open Files
+打开的文件
+
+Pending signals
+待处理信号
+
+Private, changed
+私有，已修改
+
+Private, unchanged
+私有，未修改
+
+Processors
+处理器
+
+Programs of other users show no name without full access
+查看其他用户的程序名称需要完全访问权限
+
+Reaching app_server, typically
+到达 app_server 的典型耗时
+
+Read-only
+只读
+
+Real-time (first in, first out)
+实时（先进先出）
+
+Real-time (round-robin)
+实时（轮转）
+
+Received and sent
+接收和发送
+
+Render
+渲染
+
+Reports a second
+每秒报告数
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+移动鼠标时报告丢失。可能是 USB 自动挂起使接收器休眠（Olo 的 udev 规则可防止休眠），或 2.4 GHz 连接丢包。请将接收器移近鼠标。
+
+Resident
+常驻内存
+
+Resources
+资源
+
+Scan-out
+画面输出
+
+Scheduling
+调度
+
+Seems stuck
+似乎已卡住
+
+Shared, changed
+共享，已修改
+
+Shared, unchanged
+共享，未修改
+
+Show Program in Tracker
+在 Tracker 中显示程序
+
+Show Programs in Tracker
+在 Tracker 中显示程序
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+app_server 的绘图线程还负责处理触控板报告，线程繁忙导致部分触摸事件延迟。
+
+Sooner
+较早
+
+Stack size
+栈大小
+
+Swap in memory, compressed
+内存中的压缩交换空间
+
+Swap space
+交换空间
+
+Swapped out
+已换出
+
+System time
+系统时间
+
+Temperatures
+温度
+
+The mouse's reports arrive as they should
+鼠标报告接收正常
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+监控未发现此进程有问题，也未更改其优先级。
+
+The supervisor is off
+监控已关闭
+
+Touch the pad to see how quickly its reports arrive
+轻触触控板查看延迟
+
+Touches reach app_server as they come
+触摸事件即时到达 app_server
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+在性能偏好设置或 Deskbar 仪表中开启监控后，系统会降低后台任务的优先级，并监测进程卡死、内存泄漏和内存占用过高的情况。
+
+Urgent
+紧急
+
+Used memory
+已用内存
+
+User time
+用户时间
+
+Waiting for I/O
+等待 I/O
+
+What each part draws
+各部件功耗
+
+What it maps can be seen with full access.
+获得完全访问权限后可查看内存映射。
+
+Worn
+已磨损
+
+hard disk
+机械硬盘
+
+of {} · {} available
+共 {} · 可用 {}
+
+removable
+可移动
+
+resting
+空闲
+
+solid-state
+固态硬盘
+
+still
+静止
+
+unlimited
+无限制
+
+{n} findings
+other: {n} 项检测结果
+
+{n} processes
+other: {n} 个进程
+
+{} (1, 5 and 15 minutes)
+{}（1、5 和 15 分钟）
+
+{} (read-only)
+{}（只读）
+
+{} driver
+{} 驱动
+
+{} driver · asleep: nothing is using it
+{} 驱动 · 未使用，已休眠
+
+{} holds
+{} 已用
+
+{} hours, {} times
+{} 小时，{} 次
+
+{} read, {} written
+读取 {}，写入 {}
+
+{} urgent
+其中 {} 项紧急
+
+{} voluntary, {} forced
+主动 {}，被动 {}
+
+{}% sure
+置信度 {}%
+
+{}: {} to {}, now {}
+{}：{} 至 {}，当前 {}
+
+GPU Clock
+GPU 频率
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server 尚未报告显示器信息，或此会话没有自己的显示器。
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+每次丢帧时，app_server 都会记录绘制总耗时、各步骤耗时、垂直消隐后的显示延迟及其他延迟原因。打开“Logs”，用“frames”筛选。记录会持续到 app_server 重启。
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush 的灰色提示可由本机上的小型命令模型生成。模型会参考你输入的内容、文件夹、当前 shell 中之前的命令、时间和星期。在“偏好设置”▸“Terminal”中开启。
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+已开启。下次输入时 brush 会启动 olo-complete。
+
+TCP's bytes, each second
+每秒 TCP 字节数
+
+TCP's bytes, each second (other users' need full access)
+每秒 TCP 字节数（查看其他用户需完全访问权限）
+
+Cool: a little ahead of the heat
+凉爽（稍早开始散热）
+
+Cooler: well ahead of the heat, and louder
+更凉爽（更早开始散热，噪音更大）
+
+Coolest: at the first sign of work, the loudest
+最凉爽（有负载就开始散热，噪音最大）
+
+Auto: the firmware's own curve
+自动（固件的风扇曲线）
+
+realtime
+实时
+
+{} idle
+{} 空闲
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{}（{}）：nice {} → {}，调度 {}，I/O {}{}，原因：{}
+
+and {} as a whole idle
+且整个 {} 单元空闲
+
+Full Access
+完全访问权限
+
+Asking for Full Access…
+正在请求完全访问权限…
+
+Force Quit
+强制退出
+
+Hang Up (reload)
+挂断（重新加载）
+
+Quit and Dump Core
+退出并生成核心转储
+
+Terminate
+终止
+
+Kill
+强制终止
+
+User Signal 1
+用户信号 1
+
+User Signal 2
+用户信号 2

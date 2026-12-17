@@ -3098,21 +3098,6 @@ Cap unwritten data in memory
 Caps Lock is another Control key
 Caps Lock को दूसरी Control कुंजी बनाएँ
 
-The workspace pager appears when Deskbar is in a corner.
-डेस्कबार को किसी कोने में रखने पर कार्यस्थान अवलोकन दिखाई देता है।
-
-Turn on another display before switching off {}.
-{} को बंद करने से पहले दूसरा डिस्प्ले चालू करें।
-
-Olo couldn’t switch off {}. It’s still on.
-Olo, {} को बंद नहीं कर सका। यह अभी भी चालू है।
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo, {} की पिछली सेटिंग्स बहाल नहीं कर सका। डिस्प्ले की सेटिंग्स जाँचें।
-
-{} is switched off.
-{} बंद है।
-
 Capture Client Requests Again
 क्लाइंट के अनुरोध फिर रिकॉर्ड करें
 
@@ -7711,6 +7696,9 @@ TLS पर IMAP पोर्ट 993 पर चलता है।
 INI
 INI
 
+Leftovers
+बचा हुआ
+
 IP Address: {}
 IP पता: {}
 
@@ -8642,6 +8630,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 वीडियो शुरू नहीं हो सका: {}
 
+The workspace pager appears when Deskbar is in a corner.
+डेस्कबार को किसी कोने में रखने पर कार्यस्थान अवलोकन दिखाई देता है।
+
 There isn’t enough USB bandwidth for {}.
 {} के लिए USB बैंडविड्थ काफ़ी नहीं है।
 
@@ -8653,6 +8644,13 @@ Timer:
 
 Video
 वीडियो
+
+Remove the partial files from {n} interrupted downloads.
+one: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
+other: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
+
+Clean pacman’s package cache?
+pacman का पैकेज कैश साफ़ करें?
 
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
@@ -8713,6 +8711,10 @@ there was no microphone
 
 Update the Service
 सेवा अपडेट करें
+
+{n} interrupted downloads
+one: {n} रुकी हुई डाउनलोड
+other: {n} रुकी हुई डाउनलोड
 
 {} from {} replaces {}, which is removed.
 {1} का {0} {2} की जगह लेता है, जिसे हटाया जाता है।
@@ -21790,6 +21792,9 @@ other: और {n} पैनल
 and {} more
 और {} अन्य
 
+another action replaced the quit
+किसी अन्य कार्रवाई ने बाहर निकलने को बदल दिया।
+
 another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
@@ -24565,6 +24570,18 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} रुका हुआ है, उसकी सारी फ़ाइलें अब भी वहीं हैं। “फिर कोशिश करें” वहीं से आगे बढ़ता है जहाँ था; “वापस जाएँ” {} को पहले जैसा फिर से शुरू करता है।
+
+Turn on another display before switching off {}.
+{} को बंद करने से पहले दूसरा डिस्प्ले चालू करें।
+
+Olo couldn’t switch off {}. It’s still on.
+Olo, {} को बंद नहीं कर सका। यह अभी भी चालू है।
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo, {} की पिछली सेटिंग्स बहाल नहीं कर सका। डिस्प्ले की सेटिंग्स जाँचें।
+
+{} is switched off.
+{} बंद है।
 
 {} is the host’s own address: it isn’t opened here.
 {} होस्ट का अपना पता है: इसे यहाँ नहीं खोला जाता।
@@ -31929,9 +31946,6 @@ Command shortcuts work in every keyboard profile.
 Replace Shortcut
 शॉर्टकट बदलें
 
-another action replaced the quit
-किसी अन्य कार्रवाई ने बाहर निकलने को बदल दिया।
-
 Account Pool
 खाता पूल
 
@@ -32690,20 +32704,6 @@ Open Manage Hosts… to connect.
 
 Terminal locked
 टर्मिनल लॉक है
-
-Remove the partial files from {n} interrupted downloads.
-one: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
-other: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
-
-Leftovers
-बचा हुआ
-
-{n} interrupted downloads
-one: {n} रुकी हुई डाउनलोड
-other: {n} रुकी हुई डाउनलोड
-
-Clean pacman’s package cache?
-pacman का पैकेज कैश साफ़ करें?
 
 The replacement changed. Check for updates again.
 बदलने वाला पैकेज बदल गया है। अपडेट फिर से जाँचें।
@@ -33716,7 +33716,7 @@ This identity appears in activity and audit logs on every host.
 यह पहचान हर होस्ट की गतिविधि और ऑडिट लॉग में दिखती है।
 
 Find a host…
-होस्ट खोजें…
+होस्ट ढूँढें…
 
 Containers
 कंटेनर
@@ -33741,93 +33741,6 @@ Review the steps before making changes.
 
 Working folder:
 कार्य फ़ोल्डर:
-
-(this computer) or
-(यह कंप्यूटर) या
-
-Agent Screens on this host run through it.
-इस होस्ट की एजेंट स्क्रीन इसके ज़रिए चलती हैं।
-
-Always matches this Olo.
-इस Olo के संस्करण से हमेशा मेल खाता है।
-
-An agent can say otherwise:
-एजेंट चुन सकता है:
-
-Apply Selected…
-चयन लागू करें…
-
-Apply Suggested…
-सुझाव लागू करें…
-
-Ask to run commands on this computer
-इस कंप्यूटर पर कमांड चलाने की अनुमति माँगें
-
-Both ways
-दोनों ओर
-
-Brush shell
-Brush शेल
-
-Component
-घटक
-
-Desktop commands
-डेस्कटॉप कमांड
-
-Direction
-दिशा
-
-Fails
-काम विफल हुआ
-
-Find a host…
-होस्ट ढूँढें…
-
-Finishes
-काम पूरा हुआ
-
-Host Actions
-होस्ट की कार्रवाइयाँ
-
-Host Settings…
-होस्ट सेटिंग…
-
-Keeps working with this computer off. You can’t watch it from here.
-कंप्यूटर बंद हो तब भी चलता है। यहाँ से देख नहीं सकते।
-
-Last sync
-पिछला सिंक
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-हर पैन की अपनी सत्र सुविधा है। SSH आम तौर पर हर कनेक्शन पर दस सत्र देता है।
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-xdg-open, notify-send, op और क्लिपबोर्ड कमांड यहाँ चलाता है।
-
-Look at Screen
-स्क्रीन देखें
-
-Needs my attention
-मेरा ध्यान चाहिए
-
-No matching hosts
-कोई होस्ट मेल नहीं खाता
-
-No screens yet. Agents on the host start them.
-अभी कोई स्क्रीन नहीं है। होस्ट के एजेंट इन्हें शुरू करते हैं।
-
-Notify me when a background agent
-बैकग्राउंड एजेंट के लिए सूचना दें
-
-Off in this host’s permissions.
-होस्ट की अनुमतियों में बंद है।
-
-On the host itself
-होस्ट पर ही
-
-Only allow this for hosts you trust as much as this computer.
-सिर्फ़ उन्हीं होस्ट को अनुमति दें जिन पर आपको इस कंप्यूटर जितना भरोसा है।
 
 Permissions
 अनुमतियाँ
@@ -33885,6 +33798,90 @@ Changing these settings won’t restart {}.
 
 Recorded conversation
 दर्ज बातचीत
+
+(this computer) or
+(यह कंप्यूटर) या
+
+Agent Screens on this host run through it.
+इस होस्ट की एजेंट स्क्रीन इसके ज़रिए चलती हैं।
+
+Always matches this Olo.
+इस Olo के संस्करण से हमेशा मेल खाता है।
+
+An agent can say otherwise:
+एजेंट चुन सकता है:
+
+Apply Selected…
+चयन लागू करें…
+
+Apply Suggested…
+सुझाव लागू करें…
+
+Ask to run commands on this computer
+इस कंप्यूटर पर कमांड चलाने की अनुमति माँगें
+
+Both ways
+दोनों ओर
+
+Brush shell
+Brush शेल
+
+Component
+घटक
+
+Desktop commands
+डेस्कटॉप कमांड
+
+Direction
+दिशा
+
+Fails
+काम विफल हुआ
+
+Finishes
+काम पूरा हुआ
+
+Host Actions
+होस्ट की कार्रवाइयाँ
+
+Host Settings…
+होस्ट सेटिंग…
+
+Keeps working with this computer off. You can’t watch it from here.
+कंप्यूटर बंद हो तब भी चलता है। यहाँ से देख नहीं सकते।
+
+Last sync
+पिछला सिंक
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+हर पैन की अपनी सत्र सुविधा है। SSH आम तौर पर हर कनेक्शन पर दस सत्र देता है।
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+xdg-open, notify-send, op और क्लिपबोर्ड कमांड यहाँ चलाता है।
+
+Look at Screen
+स्क्रीन देखें
+
+Needs my attention
+मेरा ध्यान चाहिए
+
+No matching hosts
+कोई होस्ट मेल नहीं खाता
+
+No screens yet. Agents on the host start them.
+अभी कोई स्क्रीन नहीं है। होस्ट के एजेंट इन्हें शुरू करते हैं।
+
+Notify me when a background agent
+बैकग्राउंड एजेंट के लिए सूचना दें
+
+Off in this host’s permissions.
+होस्ट की अनुमतियों में बंद है।
+
+On the host itself
+होस्ट पर ही
+
+Only allow this for hosts you trust as much as this computer.
+सिर्फ़ उन्हीं होस्ट को अनुमति दें जिन पर आपको इस कंप्यूटर जितना भरोसा है।
 
 Proposed change
 प्रस्तावित बदलाव
@@ -34213,3 +34210,494 @@ AirPlay रिसीवर खोजे जा रहे हैं…
 
 No AirPlay receivers answered on this network.
 इस नेटवर्क पर किसी AirPlay रिसीवर ने जवाब नहीं दिया।
+
+Above Normal
+सामान्य से अधिक
+
+Address space
+पता स्थान
+
+All I/O
+कुल इनपुट/आउटपुट
+
+Asking for full access…
+पूर्ण पहुँच माँगी जा रही है…
+
+At the 99th percentile
+99वाँ प्रतिशतक
+
+Batch
+बैच
+
+Battery charge
+बैटरी चार्ज
+
+Battery power
+बैटरी की शक्ति
+
+Below Normal
+सामान्य से कम
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo बिल्ड और अन्य पृष्ठभूमि कार्यों की प्राथमिकता घटाता है ताकि सक्रिय ऐप और Olo तेज़ रहें। यह अटकी प्रक्रियाओं, मेमोरी लीक और मेमोरी के अत्यधिक उपयोग पर नज़र रखता है।
+
+CPU frequency
+CPU आवृत्ति
+
+CPU pressure
+CPU पर दबाव
+
+CPU usage
+CPU उपयोग
+
+Cached memory
+कैश की गई मेमोरी
+
+Capture debug information
+डीबग जानकारी जुटाएँ
+
+Cluster {}
+क्लस्टर {}
+
+Control group
+नियंत्रण समूह
+
+Copy Command Line
+कमांड लाइन कॉपी करें
+
+Copy Command Lines
+कमांड लाइनें कॉपी करें
+
+Copy Process ID
+प्रक्रिया आईडी कॉपी करें
+
+Copy Process IDs
+प्रक्रियाओं की आईडी कॉपी करें
+
+Core file size
+कोर फ़ाइल का आकार
+
+Core {}
+कोर {}
+
+Cores {} to {}
+कोर {} से {}
+
+Data size
+डेटा का आकार
+
+Decoder
+डिकोडर
+
+Disk read
+डिस्क पढ़ना
+
+Disk write
+डिस्क पर लिखना
+
+Drawing a frame, 95th percentile
+फ़्रेम बनाने का समय, 95वाँ प्रतिशतक
+
+Dropped in the last minute
+पिछले मिनट में छूटे
+
+Each takes
+प्रति अनुरोध
+
+Encoder
+एन्कोडर
+
+Errors
+त्रुटियाँ
+
+Every program's
+सभी प्रोग्राम
+
+Every thermal sensor
+सभी तापमान सेंसर
+
+Failing
+खराब होने का खतरा
+
+File locks
+फ़ाइल लॉक
+
+File size
+फ़ाइल का आकार
+
+Finding
+निष्कर्ष
+
+First to Go
+सबसे पहले
+
+Frames a second
+फ़्रेम प्रति सेकंड
+
+Full in
+पूरा चार्ज होने में
+
+Good
+अच्छा
+
+Highest
+सर्वोच्च
+
+I/O pressure
+इनपुट/आउटपुट दबाव
+
+I/O stalled (all)
+सभी इनपुट/आउटपुट की प्रतीक्षा में
+
+Isolated
+अलग किया गया
+
+Its environment can be seen with full access.
+पूर्ण पहुँच से इसका परिवेश देख सकते हैं।
+
+Its memory each holds
+प्रति प्रोग्राम मेमोरी
+
+Its memory each holds (other users' need full access)
+प्रति प्रोग्राम मेमोरी (अन्य उपयोगकर्ताओं के लिए पूर्ण पहुँच चाहिए)
+
+Its open files can be seen with full access.
+पूर्ण पहुँच से इसकी खुली फ़ाइलें देख सकते हैं।
+
+Its share
+इसका हिस्सा
+
+Its share, of files
+फ़ाइलों का हिस्सा
+
+Its share, private
+निजी हिस्सा
+
+Kernel Tuning
+कर्नेल पैरामीटर
+
+Lasts
+शेष समय
+
+Leaves zombies
+ज़ॉम्बी प्रक्रियाएँ छोड़ता है
+
+Locked in memory
+मेमोरी में लॉक
+
+Locked memory
+लॉक की गई मेमोरी
+
+Lowest
+सबसे कम
+
+May run on:
+अनुमत CPU:
+
+Memory keeps growing
+मेमोरी का उपयोग लगातार बढ़ रहा है
+
+Memory on the GPU
+GPU मेमोरी
+
+Memory stalled (all)
+सभी मेमोरी की प्रतीक्षा में
+
+Network Interface
+नेटवर्क इंटरफ़ेस
+
+Network Interfaces
+नेटवर्क इंटरफ़ेस
+
+Network receive
+नेटवर्क से प्राप्त
+
+Network send
+नेटवर्क पर भेजा गया
+
+Nice priority
+नाइस प्राथमिकता
+
+No compressed swap
+कोई संपीड़ित स्वैप नहीं
+
+None: a kernel thread
+कोई नहीं (कर्नेल थ्रेड)
+
+Normally
+सामान्य रूप से
+
+Not running
+नहीं चल रहा
+
+Nothing: it's asleep
+कुछ नहीं (निष्क्रिय)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+बंद है। चालू करने पर Olo बिल्ड और अन्य पृष्ठभूमि कार्यों की प्राथमिकता घटाता है ताकि सक्रिय ऐप और Olo तेज़ रहें। यह अटकी प्रक्रियाओं, मेमोरी लीक और मेमोरी के अत्यधिक उपयोग पर नज़र रखता है।
+
+Open Files
+खुली फ़ाइलें
+
+Pending signals
+लंबित सिग्नल
+
+Private, changed
+निजी, बदली हुई
+
+Private, unchanged
+निजी, अपरिवर्तित
+
+Processors
+प्रोसेसर
+
+Programs of other users show no name without full access
+अन्य उपयोगकर्ताओं के प्रोग्राम के नाम देखने के लिए पूर्ण पहुँच चाहिए
+
+Reaching app_server, typically
+app_server तक सामान्य समय
+
+Read-only
+केवल पढ़ने के लिए
+
+Real-time (first in, first out)
+रीयल टाइम (FIFO)
+
+Real-time (round-robin)
+रीयल टाइम (बारी-बारी)
+
+Received and sent
+प्राप्त और भेजा गया
+
+Render
+रेंडरिंग
+
+Reports a second
+प्रति सेकंड रिपोर्ट
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+माउस हिलाते समय कुछ रिपोर्ट नहीं मिलीं। USB ने रिसीवर को सुला दिया होगा (Olo का udev नियम इसे रोकता है) या 2.4 GHz कनेक्शन पर पैकेट खो रहे हैं। रिसीवर पास लाएँ।
+
+Resident
+रैम में
+
+Resources
+संसाधन
+
+Scan-out
+चित्र आउटपुट
+
+Scheduling
+शेड्यूलिंग
+
+Seems stuck
+अटका लगता है
+
+Shared, changed
+साझा, बदली हुई
+
+Shared, unchanged
+साझा, अपरिवर्तित
+
+Show Program in Tracker
+Tracker में प्रोग्राम दिखाएँ
+
+Show Programs in Tracker
+Tracker में प्रोग्राम दिखाएँ
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+कुछ स्पर्शों को प्रतीक्षा करनी पड़ी क्योंकि टचपैड रिपोर्ट सँभालने वाला app_server का ड्रॉइंग थ्रेड व्यस्त था।
+
+Sooner
+पहले
+
+Stack size
+स्टैक आकार
+
+Swap in memory, compressed
+मेमोरी में संपीड़ित स्वैप
+
+Swap space
+स्वैप स्थान
+
+Swapped out
+स्वैप में
+
+System time
+सिस्टम समय
+
+Temperatures
+तापमान
+
+The mouse's reports arrive as they should
+माउस की रिपोर्ट सामान्य रूप से आ रही हैं
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+निगरानी में इस प्रक्रिया में कोई समस्या नहीं मिली और इसकी प्राथमिकता नहीं बदली गई।
+
+The supervisor is off
+निगरानी बंद है
+
+Touch the pad to see how quickly its reports arrive
+देरी देखने के लिए टचपैड छुएँ
+
+Touches reach app_server as they come
+स्पर्श बिना देरी के app_server तक पहुँचते हैं
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+प्रदर्शन सेटिंग या Deskbar के मीटर से निगरानी चालू करें। यह पृष्ठभूमि कार्यों की प्राथमिकता घटाती है और अटकी प्रक्रियाओं, मेमोरी लीक और मेमोरी के अत्यधिक उपयोग पर नज़र रखती है।
+
+Urgent
+अत्यावश्यक
+
+Used memory
+उपयोग में मेमोरी
+
+User time
+उपयोगकर्ता समय
+
+Waiting for I/O
+इनपुट/आउटपुट की प्रतीक्षा
+
+What each part draws
+हर पुर्ज़े की बिजली खपत
+
+What it maps can be seen with full access.
+पूर्ण पहुँच से मेमोरी मैपिंग देख सकते हैं।
+
+Worn
+घिसा हुआ
+
+hard disk
+हार्ड डिस्क
+
+of {} · {} available
+कुल {} · {} उपलब्ध
+
+removable
+हटाने योग्य
+
+resting
+निष्क्रिय
+
+solid-state
+सॉलिड स्टेट
+
+still
+स्थिर
+
+unlimited
+असीमित
+
+{n} findings
+one: {n} निष्कर्ष
+other: {n} निष्कर्ष
+
+{n} processes
+one: {n} प्रक्रिया
+other: {n} प्रक्रियाएँ
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 और 15 मिनट)
+
+{} (read-only)
+{} (केवल पढ़ने के लिए)
+
+{} driver
+{} ड्राइवर
+
+{} driver · asleep: nothing is using it
+{} ड्राइवर · उपयोग न होने से निष्क्रिय
+
+{} holds
+{} में उपयोग
+
+{} hours, {} times
+{} घंटे, {} बार
+
+{} read, {} written
+{} पढ़ा, {} लिखा
+
+{} urgent
+{} अत्यावश्यक
+
+{} voluntary, {} forced
+{} स्वैच्छिक, {} बाध्य
+
+{}% sure
+{}% निश्चित
+
+{}: {} to {}, now {}
+{}: {} से {}, अभी {}
+
+GPU Clock
+GPU आवृत्ति
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server ने अभी कोई डिस्प्ले नहीं बताया है या इस सत्र का अपना डिस्प्ले नहीं है।
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+हर छूटे फ़्रेम के लिए app_server चित्र बनाने का कुल समय, हर चरण का समय, vblank के बाद की देरी और अन्य रुकावटें दर्ज करता है। Logs में “frames” खोजें। app_server फिर से शुरू होने तक रिकॉर्डिंग जारी रहती है।
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush में धूसर सुझाव इसी कंप्यूटर पर आपकी कमांड के छोटे मॉडल से आ सकते हैं। यह आपकी लिखी कमांड, फ़ोल्डर, इस शेल की पिछली कमांड, समय और दिन देखता है। इसे वरीयताएँ ▸ Terminal में चालू करें।
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+चालू है। अगली बार टाइप करने पर brush, olo-complete शुरू करेगा।
+
+TCP's bytes, each second
+प्रति सेकंड TCP बाइट
+
+TCP's bytes, each second (other users' need full access)
+प्रति सेकंड TCP बाइट (अन्य उपयोगकर्ताओं के लिए पूर्ण पहुँच चाहिए)
+
+Cool: a little ahead of the heat
+ठंडा (पंखे कुछ पहले चलते हैं)
+
+Cooler: well ahead of the heat, and louder
+और ठंडा (पंखे और पहले चलते हैं और ज़्यादा शोर करते हैं)
+
+Coolest: at the first sign of work, the loudest
+सबसे ठंडा (काम शुरू होते ही पंखे चलते हैं और सबसे अधिक शोर करते हैं)
+
+Auto: the firmware's own curve
+स्वतः (फ़र्मवेयर का अपना कर्व)
+
+realtime
+रीयल टाइम
+
+{} idle
+{} निष्क्रिय
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, शेड्यूलिंग {}, इनपुट/आउटपुट {}{}, कारण: {}
+
+and {} as a whole idle
+और पूरी इकाई {} निष्क्रिय
+
+Full Access
+पूर्ण पहुँच
+
+Asking for Full Access…
+पूर्ण पहुँच माँगी जा रही है…
+
+Force Quit
+बलपूर्वक बंद करें
+
+Hang Up (reload)
+कनेक्शन काटें (फिर लोड करें)
+
+Quit and Dump Core
+कोर डंप के साथ बंद करें
+
+Terminate
+समाप्त करें
+
+Kill
+तुरंत समाप्त करें
+
+User Signal 1
+उपयोगकर्ता सिग्नल 1
+
+User Signal 2
+उपयोगकर्ता सिग्नल 2

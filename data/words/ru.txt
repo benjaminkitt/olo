@@ -3130,21 +3130,6 @@ Cap unwritten data in memory
 Caps Lock is another Control key
 Использовать Caps Lock как ещё одну клавишу Control
 
-The workspace pager appears when Deskbar is in a corner.
-Обзор рабочих пространств виден, когда Deskbar находится в углу.
-
-Turn on another display before switching off {}.
-Прежде чем выключить {}, включите другой экран.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo не удалось выключить {}. Экран по-прежнему включён.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo не удалось восстановить прежние настройки для {}. Проверьте настройки экрана.
-
-{} is switched off.
-{} выключен.
-
 Capture Client Requests Again
 Снова записать запросы клиентов
 
@@ -7795,6 +7780,9 @@ IMAP через TLS работает на порту 993.
 INI
 INI
 
+Leftovers
+Остатки
+
 IP Address: {}
 IP-адрес: {}
 
@@ -8734,6 +8722,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 Не удалось начать видео: {}
 
+The workspace pager appears when Deskbar is in a corner.
+Обзор рабочих пространств виден, когда Deskbar находится в углу.
+
 There isn’t enough USB bandwidth for {}.
 Для {} не хватает пропускной способности USB.
 
@@ -8745,6 +8736,15 @@ Timer:
 
 Video
 Видео
+
+Remove the partial files from {n} interrupted downloads.
+one: Удаляется то, что оставила {n} прерванная загрузка.
+few: Удаляется то, что оставили {n} прерванные загрузки.
+many: Удаляется то, что оставили {n} прерванных загрузок.
+other: Удаляется то, что оставили прерванные загрузки: {n}.
+
+Clean pacman’s package cache?
+Очистить кэш пакетов pacman?
 
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
@@ -8805,6 +8805,12 @@ there was no microphone
 
 Update the Service
 Обновить службу
+
+{n} interrupted downloads
+one: {n} прерванная загрузка
+few: {n} прерванные загрузки
+many: {n} прерванных загрузок
+other: Прерванных загрузок: {n}
 
 {} from {} replaces {}, which is removed.
 {} из {} заменяет {}, который будет удалён.
@@ -21958,6 +21964,9 @@ other: и ещё {n} панели
 and {} more
 и ещё {}
 
+another action replaced the quit
+Другое действие заменило завершение работы.
+
 another program set the fans’ curves
 кривые вентиляторов задала другая программа
 
@@ -25044,6 +25053,18 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} остановлен, все его файлы на месте. «Попробовать снова» продолжит с того же места; «Вернуться» снова запустит {} как было.
+
+Turn on another display before switching off {}.
+Прежде чем выключить {}, включите другой экран.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo не удалось выключить {}. Экран по-прежнему включён.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo не удалось восстановить прежние настройки для {}. Проверьте настройки экрана.
+
+{} is switched off.
+{} выключен.
 
 {} is the host’s own address: it isn’t opened here.
 {} — собственный адрес хоста: здесь он не открывается.
@@ -32497,9 +32518,6 @@ Command shortcuts work in every keyboard profile.
 Replace Shortcut
 Заменить сочетание
 
-another action replaced the quit
-Другое действие заменило завершение работы.
-
 Account Pool
 Пул аккаунтов
 
@@ -33270,24 +33288,6 @@ Open Manage Hosts… to connect.
 
 Terminal locked
 Терминал заблокирован
-
-Remove the partial files from {n} interrupted downloads.
-one: Удаляется то, что оставила {n} прерванная загрузка.
-few: Удаляется то, что оставили {n} прерванные загрузки.
-many: Удаляется то, что оставили {n} прерванных загрузок.
-other: Удаляется то, что оставили прерванные загрузки: {n}.
-
-Leftovers
-Остатки
-
-{n} interrupted downloads
-one: {n} прерванная загрузка
-few: {n} прерванные загрузки
-many: {n} прерванных загрузок
-other: Прерванных загрузок: {n}
-
-Clean pacman’s package cache?
-Очистить кэш пакетов pacman?
 
 The replacement changed. Check for updates again.
 Пакет для замены изменился. Проверьте обновления ещё раз.
@@ -34303,45 +34303,6 @@ Operator Identity
 This identity appears in activity and audit logs on every host.
 Эти данные видны в журналах действий и аудита на всех хостах.
 
-(this computer) or
-(этот компьютер) или
-
-Agent Screens on this host run through it.
-Через него работают экраны агентов на хосте.
-
-Always matches this Olo.
-Всегда соответствует местной версии Olo.
-
-An agent can say otherwise:
-Агент может выбрать:
-
-Apply Selected…
-Применить выбранное…
-
-Apply Suggested…
-Применить рекомендации…
-
-Ask to run commands on this computer
-Запрашивать запуск команд на этом компьютере
-
-Both ways
-В обе стороны
-
-Brush shell
-Оболочка Brush
-
-Component
-Компонент
-
-Desktop commands
-Команды рабочего стола
-
-Direction
-Направление
-
-Fails
-Произошла ошибка
-
 Find a host…
 Найти хост…
 
@@ -34368,51 +34329,6 @@ Review the steps before making changes.
 
 Working folder:
 Рабочая папка:
-
-Finishes
-Работа завершена
-
-Host Actions
-Действия с хостом
-
-Host Settings…
-Настройки хоста…
-
-Keeps working with this computer off. You can’t watch it from here.
-Работает и при выключенном компьютере. Отсюда экран не виден.
-
-Last sync
-Синхронизация
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-У каждой панели свой сеанс. По умолчанию SSH допускает десять сеансов на подключение.
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-Выполняет здесь xdg-open, notify-send, op и команды буфера обмена.
-
-Look at Screen
-Показать экран
-
-Needs my attention
-Требуется моё внимание
-
-No matching hosts
-Подходящих хостов нет
-
-No screens yet. Agents on the host start them.
-Экранов пока нет. Их запускают агенты на хосте.
-
-Notify me when a background agent
-Уведомлять о фоновом агенте
-
-Off in this host’s permissions.
-Отключено в разрешениях хоста.
-
-On the host itself
-На самом хосте
-
-Only allow this for hosts you trust as much as this computer.
-Разрешайте это только хостам, которым доверяете так же, как этому компьютеру.
 
 Permissions
 Разрешения
@@ -34470,6 +34386,90 @@ Changing these settings won’t restart {}.
 
 Recorded conversation
 Записанный разговор
+
+(this computer) or
+(этот компьютер) или
+
+Agent Screens on this host run through it.
+Через него работают экраны агентов на хосте.
+
+Always matches this Olo.
+Всегда соответствует местной версии Olo.
+
+An agent can say otherwise:
+Агент может выбрать:
+
+Apply Selected…
+Применить выбранное…
+
+Apply Suggested…
+Применить рекомендации…
+
+Ask to run commands on this computer
+Запрашивать запуск команд на этом компьютере
+
+Both ways
+В обе стороны
+
+Brush shell
+Оболочка Brush
+
+Component
+Компонент
+
+Desktop commands
+Команды рабочего стола
+
+Direction
+Направление
+
+Fails
+Произошла ошибка
+
+Finishes
+Работа завершена
+
+Host Actions
+Действия с хостом
+
+Host Settings…
+Настройки хоста…
+
+Keeps working with this computer off. You can’t watch it from here.
+Работает и при выключенном компьютере. Отсюда экран не виден.
+
+Last sync
+Синхронизация
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+У каждой панели свой сеанс. По умолчанию SSH допускает десять сеансов на подключение.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Выполняет здесь xdg-open, notify-send, op и команды буфера обмена.
+
+Look at Screen
+Показать экран
+
+Needs my attention
+Требуется моё внимание
+
+No matching hosts
+Подходящих хостов нет
+
+No screens yet. Agents on the host start them.
+Экранов пока нет. Их запускают агенты на хосте.
+
+Notify me when a background agent
+Уведомлять о фоновом агенте
+
+Off in this host’s permissions.
+Отключено в разрешениях хоста.
+
+On the host itself
+На самом хосте
+
+Only allow this for hosts you trust as much as this computer.
+Разрешайте это только хостам, которым доверяете так же, как этому компьютеру.
 
 Proposed change
 Предлагаемое изменение
@@ -34800,3 +34800,498 @@ Looking for AirPlay receivers…
 
 No AirPlay receivers answered on this network.
 В этой сети не ответил ни один приёмник AirPlay.
+
+Above Normal
+Выше обычного
+
+Address space
+Адресное пространство
+
+All I/O
+Весь ввод-вывод
+
+Asking for full access…
+Запрашивается полный доступ…
+
+At the 99th percentile
+99-й процентиль
+
+Batch
+Пакетная обработка
+
+Battery charge
+Заряд батареи
+
+Battery power
+Мощность батареи
+
+Below Normal
+Ниже обычного
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo снижает приоритет сборок и других фоновых задач, чтобы активное приложение и Olo быстро отвечали. Отслеживает зависшие процессы, утечки и чрезмерное потребление памяти.
+
+CPU frequency
+Частота ЦП
+
+CPU pressure
+Дефицит времени ЦП
+
+CPU usage
+Загрузка ЦП
+
+Cached memory
+Память кэша
+
+Capture debug information
+Собирать отладочные данные
+
+Cluster {}
+Кластер {}
+
+Control group
+Контрольная группа
+
+Copy Command Line
+Скопировать командную строку
+
+Copy Command Lines
+Скопировать командные строки
+
+Copy Process ID
+Скопировать ID процесса
+
+Copy Process IDs
+Скопировать ID процессов
+
+Core file size
+Размер дампа памяти
+
+Core {}
+Ядро {}
+
+Cores {} to {}
+Ядра с {} по {}
+
+Data size
+Размер данных
+
+Decoder
+Декодер
+
+Disk read
+Чтение с диска
+
+Disk write
+Запись на диск
+
+Drawing a frame, 95th percentile
+Отрисовка, 95-й процентиль
+
+Dropped in the last minute
+Пропущено за минуту
+
+Each takes
+На запрос
+
+Encoder
+Кодировщик
+
+Errors
+Ошибки
+
+Every program's
+Все программы
+
+Every thermal sensor
+Все датчики температуры
+
+Failing
+Близок к отказу
+
+File locks
+Блокировки файлов
+
+File size
+Размер файла
+
+Finding
+Наблюдение
+
+First to Go
+В первую очередь
+
+Frames a second
+Кадров в секунду
+
+Full in
+До полной зарядки
+
+Good
+Хорошее
+
+Highest
+Наивысший
+
+I/O pressure
+Задержки ввода-вывода
+
+I/O stalled (all)
+Все ждут ввода-вывода
+
+Isolated
+Изоляция
+
+Its environment can be seen with full access.
+С полным доступом можно увидеть окружение.
+
+Its memory each holds
+Память по программам
+
+Its memory each holds (other users' need full access)
+Память по программам (для других пользователей нужен полный доступ)
+
+Its open files can be seen with full access.
+С полным доступом можно увидеть открытые файлы.
+
+Its share
+Доля
+
+Its share, of files
+Доля файлов
+
+Its share, private
+Частная доля
+
+Kernel Tuning
+Параметры ядра
+
+Lasts
+Осталось
+
+Leaves zombies
+Оставляет процессы-зомби
+
+Locked in memory
+Закреплено в памяти
+
+Locked memory
+Закреплённая память
+
+Lowest
+Низший
+
+May run on:
+Доступные ЦП:
+
+Memory keeps growing
+Потребление памяти растёт
+
+Memory on the GPU
+Память ГП
+
+Memory stalled (all)
+Все ждут памяти
+
+Network Interface
+Сетевой интерфейс
+
+Network Interfaces
+Сетевые интерфейсы
+
+Network receive
+Приём по сети
+
+Network send
+Передача по сети
+
+Nice priority
+Приоритет nice
+
+No compressed swap
+Нет сжатой подкачки
+
+None: a kernel thread
+Нет (поток ядра)
+
+Normally
+Как обычно
+
+Not running
+Не запущен
+
+Nothing: it's asleep
+Ничего (спящий режим)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Отключено. При включении Olo снижает приоритет сборок и других фоновых задач, чтобы активное приложение и Olo быстро отвечали. Отслеживает зависшие процессы, утечки и чрезмерное потребление памяти.
+
+Open Files
+Открытые файлы
+
+Pending signals
+Ожидающие сигналы
+
+Private, changed
+Частная, изменена
+
+Private, unchanged
+Частная, без изменений
+
+Processors
+Процессоры
+
+Programs of other users show no name without full access
+Имена программ других пользователей видны только с полным доступом
+
+Reaching app_server, typically
+Обычное время до app_server
+
+Read-only
+Только чтение
+
+Real-time (first in, first out)
+Реальное время (FIFO)
+
+Real-time (round-robin)
+Реальное время (по очереди)
+
+Received and sent
+Принято и отправлено
+
+Render
+Отрисовка
+
+Reports a second
+Отчётов в секунду
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+При движении мыши теряются отчёты. Возможно, приостановка USB усыпила приёмник (правило udev в Olo этому мешает) или связь на 2,4 ГГц теряет пакеты. Подвиньте приёмник ближе.
+
+Resident
+В ОЗУ
+
+Resources
+Ресурсы
+
+Scan-out
+Вывод изображения
+
+Scheduling
+Планирование
+
+Seems stuck
+Похоже, завис
+
+Shared, changed
+Общая, изменена
+
+Shared, unchanged
+Общая, без изменений
+
+Show Program in Tracker
+Показать программу в Tracker
+
+Show Programs in Tracker
+Показать программы в Tracker
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Некоторые касания задержались, потому что поток отрисовки app_server, который обрабатывает отчёты тачпада, был занят.
+
+Sooner
+Раньше
+
+Stack size
+Размер стека
+
+Swap in memory, compressed
+Сжатая подкачка в ОЗУ
+
+Swap space
+Область подкачки
+
+Swapped out
+В подкачке
+
+System time
+Системное время
+
+Temperatures
+Температуры
+
+The mouse's reports arrive as they should
+Отчёты мыши поступают без перебоев
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+Служба наблюдения не нашла проблем с этим процессом и не меняла его приоритет.
+
+The supervisor is off
+Наблюдение отключено
+
+Touch the pad to see how quickly its reports arrive
+Коснитесь тачпада, чтобы увидеть задержку
+
+Touches reach app_server as they come
+Касания доходят до app_server без задержки
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Включите наблюдение в настройках производительности или на индикаторе Deskbar. Оно снижает приоритет фоновых задач и отслеживает зависшие процессы, утечки и чрезмерное потребление памяти.
+
+Urgent
+Срочно
+
+Used memory
+Занято памяти
+
+User time
+Пользовательское время
+
+Waiting for I/O
+Ожидание ввода-вывода
+
+What each part draws
+Потребление по компонентам
+
+What it maps can be seen with full access.
+С полным доступом можно увидеть карту памяти процесса.
+
+Worn
+Изношен
+
+hard disk
+жёсткий диск
+
+of {} · {} available
+из {} · доступно {}
+
+removable
+съёмный
+
+resting
+в покое
+
+solid-state
+твердотельный
+
+still
+нет движения
+
+unlimited
+без ограничений
+
+{n} findings
+one: {n} наблюдение
+few: {n} наблюдения
+many: {n} наблюдений
+other: {n} наблюдения
+
+{n} processes
+one: {n} процесс
+few: {n} процесса
+many: {n} процессов
+other: {n} процесса
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 и 15 минут)
+
+{} (read-only)
+{} (только чтение)
+
+{} driver
+Драйвер {}
+
+{} driver · asleep: nothing is using it
+Драйвер {} · спит, нет нагрузки
+
+{} holds
+Занято на {}
+
+{} hours, {} times
+{} ч, включений: {}
+
+{} read, {} written
+Прочитано {}, записано {}
+
+{} urgent
+срочных: {}
+
+{} voluntary, {} forced
+Добровольных {}, принудительных {}
+
+{}% sure
+Уверенность {}%
+
+{}: {} to {}, now {}
+{}: от {} до {}, сейчас {}
+
+GPU Clock
+Частота ГП
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server ещё не сообщил об экранах или у сеанса нет собственных экранов.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+При каждом пропуске кадра app_server записывает общее время отрисовки и время каждого этапа, задержку показа после vblank и другие причины задержки. Откройте Logs и отфильтруйте записи по слову «frames». Запись ведётся до перезапуска app_server.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+Серые подсказки в brush может давать небольшая модель ваших команд на этом компьютере. Она учитывает ввод, папку, предыдущие команды в этой оболочке, время и день недели. Включите её в разделе «Настройки» ▸ «Terminal».
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+Включено. При следующем вводе brush запустит olo-complete.
+
+TCP's bytes, each second
+Байты TCP в секунду
+
+TCP's bytes, each second (other users' need full access)
+Байты TCP в секунду (для других пользователей нужен полный доступ)
+
+Cool: a little ahead of the heat
+Прохладно (вентиляторы включаются чуть раньше)
+
+Cooler: well ahead of the heat, and louder
+Прохладнее (вентиляторы включаются раньше и шумят сильнее)
+
+Coolest: at the first sign of work, the loudest
+Минимальный нагрев (вентиляторы включаются при любой нагрузке и шумят сильнее всего)
+
+Auto: the firmware's own curve
+Авто (кривая прошивки)
+
+realtime
+реальное время
+
+{} idle
+{} простаивает
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, планирование {}, ввод-вывод {}{}, причина: {}
+
+and {} as a whole idle
+и вся группа {} простаивает
+
+Full Access
+Полный доступ
+
+Asking for Full Access…
+Запрашивается полный доступ…
+
+Force Quit
+Завершить принудительно
+
+Hang Up (reload)
+Отключиться (перечитать настройки)
+
+Quit and Dump Core
+Завершить с дампом памяти
+
+Terminate
+Завершить
+
+Kill
+Завершить немедленно
+
+User Signal 1
+Пользовательский сигнал 1
+
+User Signal 2
+Пользовательский сигнал 2

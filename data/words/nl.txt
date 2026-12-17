@@ -3098,21 +3098,6 @@ Ongeschreven gegevens in het geheugen begrenzen
 Caps Lock is another Control key
 Caps Lock als extra Control-toets gebruiken
 
-The workspace pager appears when Deskbar is in a corner.
-Het werkbladoverzicht verschijnt als Deskbar in een hoek staat.
-
-Turn on another display before switching off {}.
-Zet een ander beeldscherm aan voordat je {} uitzet.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo kon {} niet uitzetten. Het scherm staat nog aan.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo kon de vorige instellingen voor {} niet herstellen. Controleer de beeldscherminstellingen.
-
-{} is switched off.
-{} staat uit.
-
 Capture Client Requests Again
 Clientverzoeken opnieuw vastleggen
 
@@ -7711,6 +7696,9 @@ IMAP over TLS gebruikt poort 993.
 INI
 INI
 
+Leftovers
+Restanten
+
 IP Address: {}
 IP-adres: {}
 
@@ -8642,6 +8630,9 @@ De video kon niet worden bewaard: {}
 The video couldn’t be started: {}
 De video kon niet worden gestart: {}
 
+The workspace pager appears when Deskbar is in a corner.
+Het werkbladoverzicht verschijnt als Deskbar in een hoek staat.
+
 There isn’t enough USB bandwidth for {}.
 Er is niet genoeg USB-bandbreedte voor {}.
 
@@ -8653,6 +8644,13 @@ Zelfontspanner:
 
 Video
 Video
+
+Remove the partial files from {n} interrupted downloads.
+one: Wat {n} onderbroken download achterliet, wordt verwijderd.
+other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
+
+Clean pacman’s package cache?
+Pakketcache van pacman opschonen?
 
 Your account can’t read {}.
 Uw account kan {} niet lezen.
@@ -8713,6 +8711,10 @@ er was geen microfoon
 
 Update the Service
 Dienst bijwerken
+
+{n} interrupted downloads
+one: {n} onderbroken download
+other: {n} onderbroken downloads
 
 {} from {} replaces {}, which is removed.
 {} uit {} vervangt {}, dat wordt verwijderd.
@@ -21790,6 +21792,9 @@ other: en nog {n} panelen
 and {} more
 en nog {}
 
+another action replaced the quit
+Een andere actie heeft het afsluiten vervangen.
+
 another program set the fans’ curves
 een ander programma heeft de ventilatorcurves ingesteld
 
@@ -24567,6 +24572,18 @@ De automatische modus heeft {} gestopt: een bericht laat het niet verdergaan. Ty
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} is gestopt, alle bestanden staan er nog. Opnieuw proberen gaat verder waar het was; Teruggaan start {} opnieuw zoals het was.
+
+Turn on another display before switching off {}.
+Zet een ander beeldscherm aan voordat je {} uitzet.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo kon {} niet uitzetten. Het scherm staat nog aan.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo kon de vorige instellingen voor {} niet herstellen. Controleer de beeldscherminstellingen.
+
+{} is switched off.
+{} staat uit.
 
 {} is the host’s own address: it isn’t opened here.
 {} is het eigen adres van de host: het wordt hier niet geopend.
@@ -31926,9 +31943,6 @@ Sneltoetsen voor opdrachten werken in elk toetsenbordprofiel.
 Replace Shortcut
 Sneltoets vervangen
 
-another action replaced the quit
-Een andere actie heeft het afsluiten vervangen.
-
 Account Pool
 Accountgroep
 
@@ -32687,20 +32701,6 @@ Open Hosts beheren… om verbinding te maken.
 
 Terminal locked
 Terminal vergrendeld
-
-Remove the partial files from {n} interrupted downloads.
-one: Wat {n} onderbroken download achterliet, wordt verwijderd.
-other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
-
-Leftovers
-Restanten
-
-{n} interrupted downloads
-one: {n} onderbroken download
-other: {n} onderbroken downloads
-
-Clean pacman’s package cache?
-Pakketcache van pacman opschonen?
 
 The replacement changed. Check for updates again.
 Het vervangende pakket is gewijzigd. Zoek opnieuw naar updates.
@@ -33712,45 +33712,6 @@ Operatoridentiteit
 This identity appears in activity and audit logs on every host.
 Deze identiteit verschijnt op elke host in het activiteitenlogboek en het auditlogboek.
 
-(this computer) or
-(deze computer) of
-
-Agent Screens on this host run through it.
-De agentschermen op deze host gebruiken deze hulp.
-
-Always matches this Olo.
-Past altijd bij deze versie van Olo.
-
-An agent can say otherwise:
-Een agent kan kiezen:
-
-Apply Selected…
-Selectie toepassen…
-
-Apply Suggested…
-Voorstellen toepassen…
-
-Ask to run commands on this computer
-Vragen om opdrachten op deze computer uit te voeren
-
-Both ways
-Beide richtingen
-
-Brush shell
-Brush-shell
-
-Component
-Onderdeel
-
-Desktop commands
-Bureaubladopdrachten
-
-Direction
-Richting
-
-Fails
-Mislukt
-
 Find a host…
 Host zoeken…
 
@@ -33777,51 +33738,6 @@ Controleer de stappen voordat u iets wijzigt.
 
 Working folder:
 Werkmap:
-
-Finishes
-Klaar is
-
-Host Actions
-Hostacties
-
-Host Settings…
-Hostinstellingen…
-
-Keeps working with this computer off. You can’t watch it from here.
-Werkt ook als deze computer uitstaat. U kunt hier niet meekijken.
-
-Last sync
-Laatst bijgewerkt
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-Elk paneel krijgt een sessie. SSH staat er standaard tien per verbinding toe.
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-Voert xdg-open, notify-send, op en klembordopdrachten hier uit.
-
-Look at Screen
-Scherm bekijken
-
-Needs my attention
-Mijn aandacht nodig heeft
-
-No matching hosts
-Geen overeenkomende hosts
-
-No screens yet. Agents on the host start them.
-Nog geen schermen. Agents op de host starten ze.
-
-Notify me when a background agent
-Meld het als een agent op de achtergrond
-
-Off in this host’s permissions.
-Uit in de rechten van deze host.
-
-On the host itself
-Op de host zelf
-
-Only allow this for hosts you trust as much as this computer.
-Sta dit alleen toe voor hosts die u net zo vertrouwt als deze computer.
 
 Permissions
 Rechten
@@ -33879,6 +33795,90 @@ Deze wijzigingen herstarten {} niet.
 
 Recorded conversation
 Vastgelegd gesprek
+
+(this computer) or
+(deze computer) of
+
+Agent Screens on this host run through it.
+De agentschermen op deze host gebruiken deze hulp.
+
+Always matches this Olo.
+Past altijd bij deze versie van Olo.
+
+An agent can say otherwise:
+Een agent kan kiezen:
+
+Apply Selected…
+Selectie toepassen…
+
+Apply Suggested…
+Voorstellen toepassen…
+
+Ask to run commands on this computer
+Vragen om opdrachten op deze computer uit te voeren
+
+Both ways
+Beide richtingen
+
+Brush shell
+Brush-shell
+
+Component
+Onderdeel
+
+Desktop commands
+Bureaubladopdrachten
+
+Direction
+Richting
+
+Fails
+Mislukt
+
+Finishes
+Klaar is
+
+Host Actions
+Hostacties
+
+Host Settings…
+Hostinstellingen…
+
+Keeps working with this computer off. You can’t watch it from here.
+Werkt ook als deze computer uitstaat. U kunt hier niet meekijken.
+
+Last sync
+Laatst bijgewerkt
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+Elk paneel krijgt een sessie. SSH staat er standaard tien per verbinding toe.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Voert xdg-open, notify-send, op en klembordopdrachten hier uit.
+
+Look at Screen
+Scherm bekijken
+
+Needs my attention
+Mijn aandacht nodig heeft
+
+No matching hosts
+Geen overeenkomende hosts
+
+No screens yet. Agents on the host start them.
+Nog geen schermen. Agents op de host starten ze.
+
+Notify me when a background agent
+Meld het als een agent op de achtergrond
+
+Off in this host’s permissions.
+Uit in de rechten van deze host.
+
+On the host itself
+Op de host zelf
+
+Only allow this for hosts you trust as much as this computer.
+Sta dit alleen toe voor hosts die u net zo vertrouwt als deze computer.
 
 Proposed change
 Voorgestelde wijziging
@@ -34207,3 +34207,494 @@ Zoeken naar AirPlay-ontvangers…
 
 No AirPlay receivers answered on this network.
 Geen enkele AirPlay-ontvanger op dit netwerk heeft gereageerd.
+
+Above Normal
+Hoger dan normaal
+
+Address space
+Adresruimte
+
+All I/O
+Alle I/O
+
+Asking for full access…
+Volledige toegang aanvragen…
+
+At the 99th percentile
+99e percentiel
+
+Batch
+Batchverwerking
+
+Battery charge
+Acculading
+
+Battery power
+Accuvermogen
+
+Below Normal
+Lager dan normaal
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo verlaagt de prioriteit van builds en ander achtergrondwerk zodat de actieve app en Olo snel reageren. Olo let op vastgelopen processen, geheugenlekken en overmatig geheugengebruik.
+
+CPU frequency
+CPU-frequentie
+
+CPU pressure
+CPU-druk
+
+CPU usage
+CPU-gebruik
+
+Cached memory
+Cachegeheugen
+
+Capture debug information
+Foutopsporingsgegevens vastleggen
+
+Cluster {}
+Cluster {}
+
+Control group
+Controlegroep
+
+Copy Command Line
+Opdrachtregel kopiëren
+
+Copy Command Lines
+Opdrachtregels kopiëren
+
+Copy Process ID
+Proces-ID kopiëren
+
+Copy Process IDs
+Proces-ID’s kopiëren
+
+Core file size
+Grootte van geheugendump
+
+Core {}
+Kern {}
+
+Cores {} to {}
+Kernen {} tot {}
+
+Data size
+Gegevensgrootte
+
+Decoder
+Decoder
+
+Disk read
+Schijf lezen
+
+Disk write
+Schijf schrijven
+
+Drawing a frame, 95th percentile
+Tekentijd, 95e percentiel
+
+Dropped in the last minute
+Overgeslagen in de laatste minuut
+
+Each takes
+Per verzoek
+
+Encoder
+Encoder
+
+Errors
+Fouten
+
+Every program's
+Alle programma’s
+
+Every thermal sensor
+Alle temperatuursensoren
+
+Failing
+Dreigend defect
+
+File locks
+Bestandsvergrendelingen
+
+File size
+Bestandsgrootte
+
+Finding
+Bevinding
+
+First to Go
+Als eerste
+
+Frames a second
+Beelden per seconde
+
+Full in
+Vol over
+
+Good
+Goed
+
+Highest
+Hoogste
+
+I/O pressure
+I/O-druk
+
+I/O stalled (all)
+Alles wacht op I/O
+
+Isolated
+Geïsoleerd
+
+Its environment can be seen with full access.
+Met volledige toegang is de omgeving zichtbaar.
+
+Its memory each holds
+Geheugen per programma
+
+Its memory each holds (other users' need full access)
+Geheugen per programma (volledige toegang nodig voor andere gebruikers)
+
+Its open files can be seen with full access.
+Met volledige toegang zijn de geopende bestanden zichtbaar.
+
+Its share
+Aandeel
+
+Its share, of files
+Bestandsaandeel
+
+Its share, private
+Privéaandeel
+
+Kernel Tuning
+Kernelparameters
+
+Lasts
+Resterende tijd
+
+Leaves zombies
+Laat zombieprocessen achter
+
+Locked in memory
+Vastgezet in geheugen
+
+Locked memory
+Vastgezet geheugen
+
+Lowest
+Laagste
+
+May run on:
+Toegestane CPU’s:
+
+Memory keeps growing
+Geheugengebruik blijft stijgen
+
+Memory on the GPU
+GPU-geheugen
+
+Memory stalled (all)
+Alles wacht op geheugen
+
+Network Interface
+Netwerkinterface
+
+Network Interfaces
+Netwerkinterfaces
+
+Network receive
+Netwerkontvangst
+
+Network send
+Netwerkverzending
+
+Nice priority
+Nice-waarde
+
+No compressed swap
+Geen gecomprimeerde swap
+
+None: a kernel thread
+Geen (kernelthread)
+
+Normally
+Normaal
+
+Not running
+Niet actief
+
+Nothing: it's asleep
+Niets (slaapstand)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Als de bewaking aanstaat, verlaagt Olo de prioriteit van builds en ander achtergrondwerk zodat de actieve app en Olo snel reageren. Olo let op vastgelopen processen, geheugenlekken en overmatig geheugengebruik.
+
+Open Files
+Geopende bestanden
+
+Pending signals
+Wachtende signalen
+
+Private, changed
+Privé, gewijzigd
+
+Private, unchanged
+Privé, ongewijzigd
+
+Processors
+Processors
+
+Programs of other users show no name without full access
+Namen van programma’s van andere gebruikers vereisen volledige toegang
+
+Reaching app_server, typically
+Gebruikelijke tijd tot app_server
+
+Read-only
+Alleen-lezen
+
+Real-time (first in, first out)
+Realtime (FIFO)
+
+Real-time (round-robin)
+Realtime (beurtelings)
+
+Received and sent
+Ontvangen en verzonden
+
+Render
+Rendering
+
+Reports a second
+Meldingen per seconde
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Er ontbreken meldingen bij het bewegen van de muis. De ontvanger slaapt mogelijk door USB-energiebesparing (de udev-regel van Olo voorkomt dit) of de 2,4 GHz-verbinding verliest pakketten. Plaats de ontvanger dichterbij.
+
+Resident
+Resident
+
+Resources
+Bronnen
+
+Scan-out
+Beelduitvoer
+
+Scheduling
+Planning
+
+Seems stuck
+Lijkt vastgelopen
+
+Shared, changed
+Gedeeld, gewijzigd
+
+Shared, unchanged
+Gedeeld, ongewijzigd
+
+Show Program in Tracker
+Programma tonen in Tracker
+
+Show Programs in Tracker
+Programma’s tonen in Tracker
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Sommige aanrakingen moesten wachten omdat de tekenthread van app_server die het touchpad uitleest bezig was.
+
+Sooner
+Eerder
+
+Stack size
+Stackgrootte
+
+Swap in memory, compressed
+Gecomprimeerde swap in RAM
+
+Swap space
+Wisselruimte
+
+Swapped out
+Uitgewisseld
+
+System time
+Systeemtijd
+
+Temperatures
+Temperaturen
+
+The mouse's reports arrive as they should
+De muis geeft bewegingen normaal door
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+De bewaking vond geen problemen bij dit proces en heeft de prioriteit niet veranderd.
+
+The supervisor is off
+De bewaking staat uit
+
+Touch the pad to see how quickly its reports arrive
+Raak het touchpad aan om de vertraging te zien
+
+Touches reach app_server as they come
+Aanrakingen bereiken app_server zonder vertraging
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Schakel de bewaking in bij de prestatievoorkeuren of via de meter in Deskbar. Ze verlaagt de prioriteit van achtergrondwerk en let op vastgelopen processen, geheugenlekken en overmatig geheugengebruik.
+
+Urgent
+Dringend
+
+Used memory
+Gebruikt geheugen
+
+User time
+Gebruikerstijd
+
+Waiting for I/O
+Wachten op I/O
+
+What each part draws
+Verbruik per onderdeel
+
+What it maps can be seen with full access.
+Met volledige toegang zijn de geheugentoewijzingen zichtbaar.
+
+Worn
+Versleten
+
+hard disk
+harde schijf
+
+of {} · {} available
+van {} · {} beschikbaar
+
+removable
+verwisselbaar
+
+resting
+in rust
+
+solid-state
+SSD
+
+still
+stil
+
+unlimited
+onbeperkt
+
+{n} findings
+one: {n} bevinding
+other: {n} bevindingen
+
+{n} processes
+one: {n} proces
+other: {n} processen
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 en 15 minuten)
+
+{} (read-only)
+{} (alleen-lezen)
+
+{} driver
+Stuurprogramma {}
+
+{} driver · asleep: nothing is using it
+Stuurprogramma {} · in slaapstand wegens inactiviteit
+
+{} holds
+Gebruik van {}
+
+{} hours, {} times
+{} uur, {} keer
+
+{} read, {} written
+{} gelezen, {} geschreven
+
+{} urgent
+{} dringend
+
+{} voluntary, {} forced
+{} vrijwillig, {} gedwongen
+
+{}% sure
+{}% zeker
+
+{}: {} to {}, now {}
+{}: {} tot {}, nu {}
+
+GPU Clock
+GPU-kloksnelheid
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server heeft nog geen schermen gemeld of deze sessie heeft geen eigen schermen.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+Voor elk gemist beeld registreert app_server de totale tekentijd en de tijd per stap, de vertraging na de vblank en andere oorzaken van vertraging. Open Logs en filter op “frames”. De registratie loopt door tot app_server opnieuw start.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+Een klein lokaal model van uw opdrachten kan de grijze suggesties in brush leveren. Het gebruikt uw invoer, de map, eerdere opdrachten in deze shell, het tijdstip en de dag. Zet het aan in Voorkeuren ▸ Terminal.
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+Aan. Bij de volgende invoer start brush olo-complete.
+
+TCP's bytes, each second
+TCP-bytes per seconde
+
+TCP's bytes, each second (other users' need full access)
+TCP-bytes per seconde (volledige toegang nodig voor andere gebruikers)
+
+Cool: a little ahead of the heat
+Koel (iets eerder koelen)
+
+Cooler: well ahead of the heat, and louder
+Koeler (veel eerder koelen, meer geluid)
+
+Coolest: at the first sign of work, the loudest
+Koelst (koelen bij de eerste belasting, meeste geluid)
+
+Auto: the firmware's own curve
+Automatisch (ventilatorcurve van de firmware)
+
+realtime
+realtime
+
+{} idle
+{} inactief
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, planning {}, I/O {}{}, reden: {}
+
+and {} as a whole idle
+en de hele eenheid {} inactief
+
+Full Access
+Volledige toegang
+
+Asking for Full Access…
+Volledige toegang aanvragen…
+
+Force Quit
+Geforceerd afsluiten
+
+Hang Up (reload)
+Verbinding verbreken (herladen)
+
+Quit and Dump Core
+Afsluiten met geheugendump
+
+Terminate
+Beëindigen
+
+Kill
+Direct beëindigen
+
+User Signal 1
+Gebruikerssignaal 1
+
+User Signal 2
+Gebruikerssignaal 2

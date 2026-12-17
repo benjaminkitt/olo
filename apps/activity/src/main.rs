@@ -1626,7 +1626,8 @@ impl Hub {
             .or_else(|| Some(std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim().to_owned()))
             .unwrap_or_else(|| pid.to_string());
         let shared = self.shared.clone();
-        let options = WindowOptions::new(format!("{name} ({pid})"), 620.0, 520.0).min_size(460.0, 380.0).keep_size("inspector");
+        let width = olo_kit::widgets::tabs_width(&inspector::TABS) + 2.0 * m::WINDOW_INSET;
+        let options = WindowOptions::new(format!("{name} ({pid})"), width.max(620.0), 520.0).min_size(460.0, 380.0).keep_size("inspector");
         let window = olo_kit::open_window(options, move |cx| inspector::Inspector::new(pid, name, tab, shared, seen.map(|s| *s), cx));
         self.inspectors.push((pid, window));
         self.request_details(pid);

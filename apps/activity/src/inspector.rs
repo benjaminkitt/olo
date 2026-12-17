@@ -12,6 +12,7 @@ use std::{
     time::Instant,
 };
 
+use olo_kit::words::{of_text, tr};
 use olo_kit::{
     ClipboardItem, Corner, Cx, Element, FontWeight, Hsla, IntoElement as _, Menu, MenuBar, Painter, ParentElement as _, SharedString, Styled as _, View, ViewRef, WindowCx, agent, canvas, clipboard,
     div,
@@ -38,7 +39,7 @@ use crate::{
     tell,
 };
 
-const TABS: [&str; 7] = ["General", "Threads", "Open Files", "Memory", "Environment", "Resources", "Supervisor"];
+pub const TABS: [&str; 7] = ["General", "Threads", "Open Files", "Memory", "Environment", "Resources", "Supervisor"];
 /// The Supervisor tab: what the supervisor's alert and Deskbar's menu open.
 pub const SUPERVISOR_TAB: usize = 6;
 const HEAD: f32 = 64.0;
@@ -202,7 +203,7 @@ impl Inspector {
         let parent_name = if self.seen.parent.is_empty() { String::new() } else { format!("{} ", self.seen.parent) };
         let io = |k: &str| d.io.as_ref().and_then(|io| io.iter().find(|(n, _)| n == k).map(|(_, v)| *v));
         // A kernel thread has no program or folder, even to root.
-        let unreadable = if proc.is_some_and(kernel) { "None: a kernel thread" } else { "Needs full access" };
+        let unreadable = if proc.is_some_and(kernel) { tr("None: a kernel thread") } else { tr("Needs full access") };
         let mut rows: Vec<(&str, String)> = vec![
             ("Program", d.exe.clone().unwrap_or_else(|| unreadable.into())),
             ("Command", if d.command.is_empty() { "—".into() } else { d.command.join(" ") }),
@@ -215,19 +216,19 @@ impl Inspector {
             rows.push(("Started", olo_kit::tr!("{} ago", duration(ago))));
             rows.push(("CPU time", duration(pr.cpu_time)));
         }
-        rows.push(("Scheduling", d.policy.clone()));
+        rows.push(("Scheduling", of_text(&d.policy).to_string()));
         let cores = match &d.affinity {
             Some(a) if a.len() >= self.seen.cores => olo_kit::tr!("Any of the {}", self.seen.cores),
             Some(a) => a.iter().map(|c| (c + 1).to_string()).collect::<Vec<_>>().join(", "),
             None => "—".into(),
         };
         rows.push(("Cores", cores));
-        rows.push(("Switches", format!("{} voluntary, {} forced", status("voluntary_ctxt_switches"), status("nonvoluntary_ctxt_switches"))));
+        rows.push(("Context switches", olo_kit::tr!("{} voluntary, {} forced", status("voluntary_ctxt_switches"), status("nonvoluntary_ctxt_switches"))));
         if let (Some(r), Some(w)) = (io("read_bytes"), io("write_bytes")) {
-            rows.push(("Disk", format!("{} read, {} written", format_size(r), format_size(w))));
+            rows.push(("Disk", olo_kit::tr!("{} read, {} written", format_size(r), format_size(w))));
         }
         if let (Some(r), Some(w)) = (io("rchar"), io("wchar")) {
-            rows.push(("All I/O", format!("{} read, {} written", format_size(r), format_size(w))));
+            rows.push(("All I/O", olo_kit::tr!("{} read, {} written", format_size(r), format_size(w))));
         }
         rows.push(("Control group", if d.cgroup.is_empty() { "—".into() } else { d.cgroup.clone() }));
         if !d.namespaces.is_empty() {
@@ -235,11 +236,11 @@ impl Inspector {
         }
         // Priority, as one more fact (its field's text on the values'
         // line), and the parent.
-        let label_w = facts_label_width(rows.iter().map(|(l, _)| *l).chain(["Priority"]));
-        let facts: Vec<(SharedString, SharedString)> = rows.into_iter().map(|(a, b)| (SharedString::from(a), SharedString::from(b))).collect();
+        let facts: Vec<_> = rows.into_iter().map(|(label, value)| (olo_kit::words::of(label), SharedString::from(value))).collect();
+        let label_w = facts_label_width(facts.iter().map(|(label, _)| label.as_ref()).chain([tr("Priority")]));
         let (dim, text) = (style::disabled_text(&p), c(p.panel_text));
         let nice = proc.map_or(0, |pr| pr.nice);
-        let options: Vec<SharedString> = PRIORITIES.iter().map(|(n, name)| SharedString::from(format!("{name} ({n})"))).collect();
+        let options: Vec<SharedString> = PRIORITIES.iter().map(|(n, name)| SharedString::from(format!("{} ({n})", tr(name)))).collect();
         let chosen = PRIORITIES.iter().position(|(n, _)| *n == nice).unwrap_or_else(|| PRIORITIES.iter().position(|(n, _)| *n >= nice).unwrap_or(3));
         let pid = self.pid;
         let nice_me = *me;
@@ -295,7 +296,7 @@ impl Inspector {
     fn files(&self, me: &Me, d: &Details, cx: &mut Cx<Self>) -> Element {
         let Some(files) = &d.files else { return needs_access(me, self.shared.access, "Its open files can be seen with full access.") };
         let columns = vec![Column::new("FD", 50.0).right(), Column::new("Kind", 70.0), Column::new("Mode", 50.0), Column::new("What", 400.0)];
-        let cells: Rc<Vec<[String; 4]>> = Rc::new(files.iter().map(|f| [f.fd.to_string(), f.kind.clone(), f.mode.clone(), f.target.clone()]).collect());
+        let cells: Rc<Vec<[String; 4]>> = Rc::new(files.iter().map(|f| [f.fd.to_string(), of_text(&f.kind).to_string(), f.mode.clone(), f.target.clone()]).collect());
         let paths: Rc<Vec<Option<String>>> = Rc::new(files.iter().map(|f| (f.kind == "File" || f.kind == "Folder").then(|| f.target.clone())).collect());
         let (open_me, open_paths) = (*me, paths.clone());
         let (menu_me, menu_cells) = (*me, cells.clone());
@@ -377,11 +378,12 @@ impl Inspector {
         let allowed: Vec<bool> = (0..n).map(|i| d.affinity.as_ref().is_none_or(|a| a.contains(&i))).collect();
         let cores = self.cores.clone().filter(|c| c.len() == n).unwrap_or_else(|| allowed.clone());
         // Both labels on one divider, BeOS style.
-        let divider = facts_label_width(["May run on:", "Out of memory:"]);
+        let allowed_on = tr("May run on:");
+        let divider = facts_label_width([allowed_on, tr("Out of memory:")]);
         let text = c(p.panel_text);
         let may = canvas(move |g, b| {
-            let r = style::label(g, b.right() - px(m::LABEL_GAP), b.top() + px(m::MARK_ROW / 2.0), style::Align::Right, "May run on:", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), text);
-            agent::record(g, agent::Node::label("May run on:", r));
+            let r = style::label(g, b.right() - px(m::LABEL_GAP), b.top() + px(m::MARK_ROW / 2.0), style::Align::Right, allowed_on, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), text);
+            agent::record(g, agent::Node::label(allowed_on, r));
         })
         .w(px(divider))
         .flex_shrink_0();
@@ -422,7 +424,7 @@ impl Inspector {
                 })
             }));
         // When memory runs out.
-        let options: Vec<SharedString> = OOM.iter().map(|(v, n)| SharedString::from(format!("{n} ({v})"))).collect();
+        let options: Vec<SharedString> = OOM.iter().map(|(v, n)| SharedString::from(format!("{} ({v})", tr(n)))).collect();
         let adj = d.oom_adjust.unwrap_or(0);
         let chosen = OOM.iter().position(|(v, _)| *v <= adj).unwrap_or(OOM.len() - 1);
         let oom_me = *me;
@@ -497,7 +499,7 @@ fn limit_name(name: &str) -> String {
             if let Some(f) = s.get_mut(0..1) {
                 f.make_ascii_uppercase();
             }
-            s
+            of_text(&s).to_string()
         }
     }
 }
@@ -505,18 +507,19 @@ fn limit_name(name: &str) -> String {
 /// A limit in bytes as a size ("8.0 MB"); others as they are.
 fn limit_value(v: &str, units: &str) -> String {
     match (units, v.parse::<u64>()) {
+        _ if v == "unlimited" => tr("unlimited").into(),
         ("bytes", Ok(n)) => format_size(n),
         _ => v.to_owned(),
     }
 }
 
 /// An empty tab whose contents need full access, with the way to get it.
-fn needs_access(me: &Me, access: Access, text: &str) -> Element {
+fn needs_access(me: &Me, access: Access, text: &'static str) -> Element {
     let text = match access {
         Access::Asking => "Asking for full access…",
         _ => text,
     };
-    let mut empty = EmptyState::new(text.to_owned()).icon("authentication");
+    let mut empty = EmptyState::new(text).icon("authentication");
     if access == Access::Mine && crate::helper::way() != crate::helper::Way::Off {
         let me = *me;
         empty = empty.action("Get Full Access…", move |_, cx| Inspector::run(&me, "full-access", cx));
@@ -553,8 +556,8 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
     let gap = || div().h(px(m::SPACING * 1.5)).flex_shrink_0();
     let mut out = div().flex().flex_col().size_full();
     for f in &findings {
-        let urgent = if f.urgent { ", urgent" } else { "" };
-        out = out.child(heading(format!("{} ({:.0}% sure{urgent})", f.kind.title(), f.confidence * 100.0))).child(para(f.summary.clone(), text));
+        let urgent = if f.urgent { format!(", {}", tr("Urgent")) } else { String::new() };
+        out = out.child(heading(format!("{} ({}{urgent})", tr(f.kind.title()), olo_kit::tr!("{}% sure", format!("{:.0}", f.confidence * 100.0))))).child(para(f.summary.clone(), text));
         for e in &f.evidence {
             out = out.child(para(format!("•  {e}"), dim));
         }
@@ -562,7 +565,7 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
     }
     if let Some(l) = lowered {
         out = out
-            .child(heading("Lowered".into()))
+            .child(heading(tr("Lowered").into()))
             .child(para(
                 olo_kit::tr!(
                     "As {}: nice {} → {}, {} scheduling, {} I/O priority{}, so the active window’s app and Olo stay quick.",
@@ -571,14 +574,14 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
                     l.nice,
                     l.policy,
                     l.io,
-                    l.unit.as_ref().map(|u| format!(", and {u} as a whole idle")).unwrap_or_default()
+                    l.unit.as_ref().map(|u| format!(", {}", olo_kit::tr!("and {} as a whole idle", u))).unwrap_or_default()
                 ),
                 text,
             ))
             .child(gap());
     }
     if favoured {
-        out = out.child(heading("Favoured".into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
+        out = out.child(heading(tr("Favoured").into())).child(para(olo_kit::words::tr("It has the active window: never lowered while it does.").into(), text)).child(gap());
     }
     let mut buttons = div().flex().flex_row().flex_wrap().gap(px(m::SPACING));
     if let Some(f) = findings.first() {
@@ -687,12 +690,22 @@ impl View for Inspector {
                 }
             }
         };
-        let tabs = TabView::new(format!("inspect-tabs-{pid}"), TABS.iter().map(|t| SharedString::from(*t)).collect::<Vec<_>>(), self.tab)
-            .on_select(cx.listener(|v: &mut Inspector, i: &usize, cx| {
-                v.tab = (*i).min(TABS.len() - 1);
-                cx.invalidate();
-            }))
-            .child(content);
+        let names = TABS.iter().copied().map(SharedString::from).collect::<Vec<_>>();
+        let tabs = TabView::new(format!("inspect-tabs-{pid}"), names.clone(), self.tab);
+        let select = cx.listener(|v: &mut Inspector, i: &usize, cx| v.message(Msg::Tab(*i), cx));
+        let page = if tabs.whole_width() <= f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET {
+            tabs.on_select(select).child(content).into_any_element()
+        } else {
+            let chooser = MenuField::new(format!("inspect-section-{pid}"), names, self.tab).name("Section").on_change(select);
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(m::SPACING))
+                .child(div().flex().flex_shrink_0().child(chooser))
+                .child(div().flex_1().min_h_0().flex().flex_col().child(content))
+                .into_any_element()
+        };
 
         // What can be done to it.
         let alive = proc.is_some();
@@ -717,6 +730,6 @@ impl View for Inspector {
             .flex_col()
             .bg(c(p.panel_background))
             .child(bar)
-            .child(div().flex_1().min_h_0().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(head).child(div().flex_1().min_h_0().child(tabs)).child(foot))
+            .child(div().flex_1().min_h_0().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(head).child(div().flex_1().min_h_0().child(page)).child(foot))
     }
 }

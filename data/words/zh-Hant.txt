@@ -3082,21 +3082,6 @@ Cap unwritten data in memory
 Caps Lock is another Control key
 將 Caps Lock 用作額外的 Control 鍵
 
-The workspace pager appears when Deskbar is in a corner.
-將桌面列放在螢幕角落時，會顯示工作區總覽。
-
-Turn on another display before switching off {}.
-請先開啟另一部顯示器，再關閉 {}。
-
-Olo couldn’t switch off {}. It’s still on.
-Olo 無法關閉 {}。顯示器仍處於開啟狀態。
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
-
-{} is switched off.
-{} 已關閉。
-
 Capture Client Requests Again
 重新擷取用戶端要求
 
@@ -7669,6 +7654,9 @@ IMAP over TLS is on port 993.
 INI
 INI
 
+Leftovers
+殘留檔案
+
 IP Address: {}
 IP 位址：{}
 
@@ -8596,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 無法開始錄製影片：{}
 
+The workspace pager appears when Deskbar is in a corner.
+將桌面列放在螢幕角落時，會顯示工作區總覽。
+
 There isn’t enough USB bandwidth for {}.
 USB 頻寬不足，無法使用 {}。
 
@@ -8607,6 +8598,12 @@ Timer:
 
 Video
 影片
+
+Remove the partial files from {n} interrupted downloads.
+other: {n} 個中斷的下載留下的檔案會被刪除。
+
+Clean pacman’s package cache?
+清理 pacman 的套件快取？
 
 Your account can’t read {}.
 你的帳號無法讀取 {}。
@@ -8667,6 +8664,9 @@ there was no microphone
 
 Update the Service
 更新服務
+
+{n} interrupted downloads
+other: {n} 個中斷的下載
 
 {} from {} replaces {}, which is removed.
 來自 {1} 的 {0} 取代 {2}，被取代的套件將被移除。
@@ -21706,6 +21706,9 @@ other: 以及另外 {n} 個窗格
 and {} more
 以及另外 {} 項
 
+another action replaced the quit
+另一項操作取代了結束。
+
 another program set the fans’ curves
 另一個程式設定了風扇曲線
 
@@ -24330,6 +24333,18 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} 已停止，其檔案都還在。「再試一次」會從原處繼續；「退回」會依原樣重新啟動 {}。
+
+Turn on another display before switching off {}.
+請先開啟另一部顯示器，再關閉 {}。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo 無法關閉 {}。顯示器仍處於開啟狀態。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
+
+{} is switched off.
+{} 已關閉。
 
 {} is the host’s own address: it isn’t opened here.
 {} 是主機自己的位址：不會在這裡開啟。
@@ -31642,9 +31657,6 @@ Command shortcuts work in every keyboard profile.
 Replace Shortcut
 取代快速鍵
 
-another action replaced the quit
-另一項操作取代了結束。
-
 Account Pool
 帳戶集區
 
@@ -32397,18 +32409,6 @@ Open Manage Hosts… to connect.
 
 Terminal locked
 終端機已鎖定
-
-Remove the partial files from {n} interrupted downloads.
-other: {n} 個中斷的下載留下的檔案會被刪除。
-
-Leftovers
-殘留檔案
-
-{n} interrupted downloads
-other: {n} 個中斷的下載
-
-Clean pacman’s package cache?
-清理 pacman 的套件快取？
 
 The replacement changed. Check for updates again.
 替代套件已變更。請重新檢查更新。
@@ -33418,45 +33418,6 @@ Operator Identity
 This identity appears in activity and audit logs on every host.
 所有主機的活動和稽核記錄都會顯示此身分。
 
-(this computer) or
-（此電腦）或
-
-Agent Screens on this host run through it.
-此主機上的代理程式螢幕透過它運作。
-
-Always matches this Olo.
-一律與本機的 Olo 版本相符。
-
-An agent can say otherwise:
-代理程式可指定：
-
-Apply Selected…
-套用所選項目…
-
-Apply Suggested…
-套用建議…
-
-Ask to run commands on this computer
-要求在此電腦上執行指令
-
-Both ways
-雙向
-
-Brush shell
-Brush 殼層
-
-Component
-元件
-
-Desktop commands
-桌面指令
-
-Direction
-方向
-
-Fails
-工作失敗
-
 Find a host…
 尋找主機…
 
@@ -33483,51 +33444,6 @@ Review the steps before making changes.
 
 Working folder:
 工作檔案夾：
-
-Finishes
-完成工作
-
-Host Actions
-主機操作
-
-Host Settings…
-主機設定…
-
-Keeps working with this computer off. You can’t watch it from here.
-此電腦關機後仍可運作，無法從此處觀看。
-
-Last sync
-上次同步
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-每個窗格使用獨立工作階段。SSH 預設每個連線允許十個工作階段。
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-在此執行 xdg-open、notify-send、op 和剪貼簿指令。
-
-Look at Screen
-檢視螢幕
-
-Needs my attention
-需要我處理
-
-No matching hosts
-找不到符合的主機
-
-No screens yet. Agents on the host start them.
-尚無螢幕。主機上的代理程式會啟動螢幕。
-
-Notify me when a background agent
-背景代理程式在以下情況下通知我
-
-Off in this host’s permissions.
-已在主機權限中關閉。
-
-On the host itself
-在主機上
-
-Only allow this for hosts you trust as much as this computer.
-請僅對與本機同樣可信的主機授予這些權限。
 
 Permissions
 權限
@@ -33585,6 +33501,90 @@ Changing these settings won’t restart {}.
 
 Recorded conversation
 記錄的對話
+
+(this computer) or
+（此電腦）或
+
+Agent Screens on this host run through it.
+此主機上的代理程式螢幕透過它運作。
+
+Always matches this Olo.
+一律與本機的 Olo 版本相符。
+
+An agent can say otherwise:
+代理程式可指定：
+
+Apply Selected…
+套用所選項目…
+
+Apply Suggested…
+套用建議…
+
+Ask to run commands on this computer
+要求在此電腦上執行指令
+
+Both ways
+雙向
+
+Brush shell
+Brush 殼層
+
+Component
+元件
+
+Desktop commands
+桌面指令
+
+Direction
+方向
+
+Fails
+工作失敗
+
+Finishes
+完成工作
+
+Host Actions
+主機操作
+
+Host Settings…
+主機設定…
+
+Keeps working with this computer off. You can’t watch it from here.
+此電腦關機後仍可運作，無法從此處觀看。
+
+Last sync
+上次同步
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+每個窗格使用獨立工作階段。SSH 預設每個連線允許十個工作階段。
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+在此執行 xdg-open、notify-send、op 和剪貼簿指令。
+
+Look at Screen
+檢視螢幕
+
+Needs my attention
+需要我處理
+
+No matching hosts
+找不到符合的主機
+
+No screens yet. Agents on the host start them.
+尚無螢幕。主機上的代理程式會啟動螢幕。
+
+Notify me when a background agent
+背景代理程式在以下情況下通知我
+
+Off in this host’s permissions.
+已在主機權限中關閉。
+
+On the host itself
+在主機上
+
+Only allow this for hosts you trust as much as this computer.
+請僅對與本機同樣可信的主機授予這些權限。
 
 Proposed change
 建議的變更
@@ -33912,3 +33912,492 @@ Looking for AirPlay receivers…
 
 No AirPlay receivers answered on this network.
 此網路上沒有 AirPlay 接收器回應。
+
+Above Normal
+高於正常
+
+Address space
+位址空間
+
+All I/O
+全部 I/O
+
+Asking for full access…
+正在要求完整取用權限…
+
+At the 99th percentile
+第 99 百分位
+
+Batch
+批次處理
+
+Battery charge
+電池電量
+
+Battery power
+電池功率
+
+Below Normal
+低於正常
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo 降低建置等背景工作的優先順序，讓目前的應用程式和 Olo 保持快速回應，並監測程序停滯、記憶體洩漏和用量過高的情況。
+
+CPU frequency
+CPU 頻率
+
+CPU pressure
+CPU 壓力
+
+CPU usage
+CPU 使用率
+
+Cached memory
+快取記憶體
+
+Capture debug information
+收集偵錯資訊
+
+Cluster {}
+核心叢集 {}
+
+Control group
+控制群組
+
+Copy Command Line
+拷貝命令列
+
+Copy Command Lines
+拷貝命令列
+
+Copy Process ID
+拷貝程序 ID
+
+Copy Process IDs
+拷貝程序 ID
+
+Core file size
+核心傾印大小
+
+Core {}
+核心 {}
+
+Cores {} to {}
+核心 {} 至 {}
+
+Data size
+資料大小
+
+Decoder
+解碼器
+
+Disk read
+磁碟讀取
+
+Disk write
+磁碟寫入
+
+Drawing a frame, 95th percentile
+繪製耗時，第 95 百分位
+
+Dropped in the last minute
+上一分鐘掉格
+
+Each takes
+每次要求
+
+Encoder
+編碼器
+
+Errors
+錯誤
+
+Every program's
+所有程式
+
+Every thermal sensor
+所有溫度感測器
+
+Failing
+即將故障
+
+File locks
+檔案鎖
+
+File size
+檔案大小
+
+Finding
+檢查結果
+
+First to Go
+最先結束
+
+Frames a second
+每秒影格數
+
+Full in
+充飽還需
+
+Good
+良好
+
+Highest
+最高
+
+I/O pressure
+I/O 壓力
+
+I/O stalled (all)
+全部等待 I/O
+
+Isolated
+已隔離
+
+Its environment can be seen with full access.
+有完整取用權限即可查看其環境。
+
+Its memory each holds
+各程式使用的顯示記憶體
+
+Its memory each holds (other users' need full access)
+各程式使用的顯示記憶體（查看其他使用者需完整取用權限）
+
+Its open files can be seen with full access.
+有完整取用權限即可查看開啟的檔案。
+
+Its share
+所占份額
+
+Its share, of files
+檔案份額
+
+Its share, private
+私有份額
+
+Kernel Tuning
+核心參數
+
+Lasts
+剩餘時間
+
+Leaves zombies
+留下殭屍程序
+
+Locked in memory
+鎖定於記憶體
+
+Locked memory
+鎖定的記憶體
+
+Lowest
+最低
+
+May run on:
+允許使用的 CPU：
+
+Memory keeps growing
+記憶體用量持續增加
+
+Memory on the GPU
+顯示記憶體
+
+Memory stalled (all)
+全部等待記憶體
+
+Network Interface
+網路介面
+
+Network Interfaces
+網路介面
+
+Network receive
+網路接收
+
+Network send
+網路傳送
+
+Nice priority
+nice 優先順序
+
+No compressed swap
+無壓縮交換空間
+
+None: a kernel thread
+無（核心執行緒）
+
+Normally
+一般
+
+Not running
+未執行
+
+Nothing: it's asleep
+無（休眠中）
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+已關閉。開啟後，Olo 降低建置等背景工作的優先順序，讓目前的應用程式和 Olo 保持快速回應，並監測程序停滯、記憶體洩漏和用量過高的情況。
+
+Open Files
+開啟的檔案
+
+Pending signals
+待處理訊號
+
+Private, changed
+私有，已修改
+
+Private, unchanged
+私有，未修改
+
+Processors
+處理器
+
+Programs of other users show no name without full access
+查看其他使用者的程式名稱需完整取用權限
+
+Reaching app_server, typically
+抵達 app_server 的一般耗時
+
+Read-only
+唯讀
+
+Real-time (first in, first out)
+即時（先進先出）
+
+Real-time (round-robin)
+即時（輪流）
+
+Received and sent
+接收與傳送
+
+Render
+算繪
+
+Reports a second
+每秒回報數
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+移動滑鼠時遺失回報。可能是 USB 自動暫停使接收器休眠（Olo 的 udev 規則可防止休眠），或 2.4 GHz 連線遺失封包。請將接收器移近滑鼠。
+
+Resident
+常駐記憶體
+
+Resources
+資源
+
+Scan-out
+畫面輸出
+
+Scheduling
+排程
+
+Seems stuck
+似乎已停滯
+
+Shared, changed
+共享，已修改
+
+Shared, unchanged
+共享，未修改
+
+Show Program in Tracker
+在 Tracker 中顯示程式
+
+Show Programs in Tracker
+在 Tracker 中顯示程式
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+app_server 的繪圖執行緒也負責處理觸控板回報，執行緒忙碌導致部分觸控事件延遲。
+
+Sooner
+較早
+
+Stack size
+堆疊大小
+
+Swap in memory, compressed
+記憶體中的壓縮交換空間
+
+Swap space
+交換空間
+
+Swapped out
+已換出
+
+System time
+系統時間
+
+Temperatures
+溫度
+
+The mouse's reports arrive as they should
+滑鼠回報接收正常
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+監控未發現此程序有問題，也未更改其優先順序。
+
+The supervisor is off
+監控已關閉
+
+Touch the pad to see how quickly its reports arrive
+觸碰觸控板以查看延遲
+
+Touches reach app_server as they come
+觸控事件即時送達 app_server
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+在效能偏好設定或 Deskbar 儀表中開啟監控後，系統會降低背景工作的優先順序，並監測程序停滯、記憶體洩漏和用量過高的情況。
+
+Urgent
+緊急
+
+Used memory
+已用記憶體
+
+User time
+使用者時間
+
+Waiting for I/O
+等待 I/O
+
+What each part draws
+各元件耗電量
+
+What it maps can be seen with full access.
+有完整取用權限即可查看記憶體對映。
+
+Worn
+已耗損
+
+hard disk
+傳統硬碟
+
+of {} · {} available
+共 {} · 可用 {}
+
+removable
+可移除
+
+resting
+閒置
+
+solid-state
+固態硬碟
+
+still
+靜止
+
+unlimited
+無限制
+
+{n} findings
+other: {n} 項檢查結果
+
+{n} processes
+other: {n} 個程序
+
+{} (1, 5 and 15 minutes)
+{}（1、5 和 15 分鐘）
+
+{} (read-only)
+{}（唯讀）
+
+{} driver
+{} 驅動程式
+
+{} driver · asleep: nothing is using it
+{} 驅動程式 · 未使用，已休眠
+
+{} holds
+{} 已用
+
+{} hours, {} times
+{} 小時，{} 次
+
+{} read, {} written
+讀取 {}，寫入 {}
+
+{} urgent
+其中 {} 項緊急
+
+{} voluntary, {} forced
+自願 {}，非自願 {}
+
+{}% sure
+可信度 {}%
+
+{}: {} to {}, now {}
+{}：{} 至 {}，目前 {}
+
+GPU Clock
+GPU 時脈
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server 尚未回報顯示器資訊，或此工作階段沒有自己的顯示器。
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+每次掉格時，app_server 都會Logs繪製總時間、各步驟所需時間、垂直空白後的顯示延遲及其他延遲原因。開啟「Logs」，以「frames」篩選。Logs會持續到 app_server 重新啟動。
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush 的灰色提示可由這部電腦上的小型指令模型產生。模型會參考輸入內容、檔案夾、目前 shell 中先前的指令、時間和星期。可在「偏好設定」▸「Terminal」中開啟。
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+已開啟。下次輸入時 brush 會啟動 olo-complete。
+
+TCP's bytes, each second
+每秒 TCP 位元組數
+
+TCP's bytes, each second (other users' need full access)
+每秒 TCP 位元組數（查看其他使用者需完整取用權限）
+
+Cool: a little ahead of the heat
+涼爽（稍早開始散熱）
+
+Cooler: well ahead of the heat, and louder
+更涼爽（更早開始散熱，噪音更大）
+
+Coolest: at the first sign of work, the loudest
+最涼爽（一有負載就開始散熱，噪音最大）
+
+Auto: the firmware's own curve
+自動（韌體的風扇曲線）
+
+realtime
+即時
+
+{} idle
+{} 閒置
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{}（{}）：nice {} → {}，排程 {}，I/O {}{}，原因：{}
+
+and {} as a whole idle
+且整個 {} 單元閒置
+
+Full Access
+完整取用權限
+
+Asking for Full Access…
+正在要求完整取用權限…
+
+Force Quit
+強制結束
+
+Hang Up (reload)
+中斷連線（重新載入）
+
+Quit and Dump Core
+結束並產生核心傾印
+
+Terminate
+終止
+
+Kill
+強制終止
+
+User Signal 1
+使用者訊號 1
+
+User Signal 2
+使用者訊號 2

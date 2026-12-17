@@ -3082,21 +3082,6 @@ Cap unwritten data in memory
 Caps Lock is another Control key
 Caps Lockをもう1つのControlキーにする
 
-The workspace pager appears when Deskbar is in a corner.
-デスクバーを画面の隅に置くと、ワークスペース一覧が表示されます。
-
-Turn on another display before switching off {}.
-{} をオフにする前に、別のディスプレイをオンにしてください。
-
-Olo couldn’t switch off {}. It’s still on.
-Olo は {} をオフにできませんでした。ディスプレイはオンのままです。
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo は {} の設定を元に戻せませんでした。ディスプレイの設定を確認してください。
-
-{} is switched off.
-{}はオフです。
-
 Capture Client Requests Again
 クライアントの要求を再度記録
 
@@ -7669,6 +7654,9 @@ TLS経由のIMAPはポート993です。
 INI
 INI
 
+Leftovers
+残りファイル
+
 IP Address: {}
 IPアドレス：{}
 
@@ -8596,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 ビデオを開始できませんでした: {}
 
+The workspace pager appears when Deskbar is in a corner.
+デスクバーを画面の隅に置くと、ワークスペース一覧が表示されます。
+
 There isn’t enough USB bandwidth for {}.
 {}に必要なUSB帯域幅が足りません。
 
@@ -8607,6 +8598,12 @@ Timer:
 
 Video
 ビデオ
+
+Remove the partial files from {n} interrupted downloads.
+other: 中断された{n}件のダウンロードが残したものを削除します。
+
+Clean pacman’s package cache?
+pacmanのパッケージキャッシュを消去しますか？
 
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
@@ -8667,6 +8664,9 @@ there was no microphone
 
 Update the Service
 サービスを更新
+
+{n} interrupted downloads
+other: 中断されたダウンロード{n}件
 
 {} from {} replaces {}, which is removed.
 {1} の {0} が {2} を置き換えます。置き換えられるパッケージは削除されます。
@@ -21706,6 +21706,9 @@ other: ほか{n}個のペイン
 and {} more
 ほか{}件
 
+another action replaced the quit
+別の操作が終了を置き換えました。
+
 another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
@@ -24330,6 +24333,18 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {}は停止していますが、ファイルはすべて残っています。「再試行」で続きから進め、「戻す」で{}を元の状態で再起動します。
+
+Turn on another display before switching off {}.
+{} をオフにする前に、別のディスプレイをオンにしてください。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo は {} をオフにできませんでした。ディスプレイはオンのままです。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo は {} の設定を元に戻せませんでした。ディスプレイの設定を確認してください。
+
+{} is switched off.
+{}はオフです。
 
 {} is the host’s own address: it isn’t opened here.
 {}はホスト自身のアドレスです。ここでは開きません。
@@ -31642,9 +31657,6 @@ Command shortcuts work in every keyboard profile.
 Replace Shortcut
 ショートカットを置き換える
 
-another action replaced the quit
-別の操作が終了を置き換えました。
-
 Account Pool
 アカウントプール
 
@@ -32397,18 +32409,6 @@ Open Manage Hosts… to connect.
 
 Terminal locked
 ターミナルはロック中
-
-Remove the partial files from {n} interrupted downloads.
-other: 中断された{n}件のダウンロードが残したものを削除します。
-
-Leftovers
-残りファイル
-
-{n} interrupted downloads
-other: 中断されたダウンロード{n}件
-
-Clean pacman’s package cache?
-pacmanのパッケージキャッシュを消去しますか？
 
 The replacement changed. Check for updates again.
 置き換え先のパッケージが変わりました。もう一度アップデートを確認してください。
@@ -33418,45 +33418,6 @@ Operator Identity
 This identity appears in activity and audit logs on every host.
 すべてのホストのアクティビティログと監査ログにこの情報が表示されます。
 
-(this computer) or
-（このコンピュータ）または
-
-Agent Screens on this host run through it.
-このホストのエージェント画面が使用します。
-
-Always matches this Olo.
-常にこの Olo と同じバージョンです。
-
-An agent can say otherwise:
-エージェントが指定する場合：
-
-Apply Selected…
-選択項目を適用…
-
-Apply Suggested…
-推奨設定を適用…
-
-Ask to run commands on this computer
-このコンピュータでコマンドの実行を申請する
-
-Both ways
-双方向
-
-Brush shell
-Brush シェル
-
-Component
-コンポーネント
-
-Desktop commands
-デスクトップコマンド
-
-Direction
-方向
-
-Fails
-失敗したとき
-
 Find a host…
 ホストを検索…
 
@@ -33483,51 +33444,6 @@ Review the steps before making changes.
 
 Working folder:
 作業フォルダー:
-
-Finishes
-完了したとき
-
-Host Actions
-ホストの操作
-
-Host Settings…
-ホスト設定…
-
-Keeps working with this computer off. You can’t watch it from here.
-このコンピュータがオフでも動作します。ここからは見られません。
-
-Last sync
-前回の同期
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-各ペインにセッションを割り当てます。SSH の既定は接続ごとに 10 件です。
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-xdg-open、notify-send、op、クリップボードのコマンドをここで実行します。
-
-Look at Screen
-画面を見る
-
-Needs my attention
-対応が必要なとき
-
-No matching hosts
-一致するホストがありません
-
-No screens yet. Agents on the host start them.
-まだ画面はありません。ホストのエージェントが起動します。
-
-Notify me when a background agent
-バックグラウンドのエージェントの通知
-
-Off in this host’s permissions.
-ホストの権限で無効です。
-
-On the host itself
-ホスト上
-
-Only allow this for hosts you trust as much as this computer.
-このコンピュータと同じくらい信頼できるホストにのみ許可してください。
 
 Permissions
 権限
@@ -33585,6 +33501,90 @@ Changing these settings won’t restart {}.
 
 Recorded conversation
 記録された会話
+
+(this computer) or
+（このコンピュータ）または
+
+Agent Screens on this host run through it.
+このホストのエージェント画面が使用します。
+
+Always matches this Olo.
+常にこの Olo と同じバージョンです。
+
+An agent can say otherwise:
+エージェントが指定する場合：
+
+Apply Selected…
+選択項目を適用…
+
+Apply Suggested…
+推奨設定を適用…
+
+Ask to run commands on this computer
+このコンピュータでコマンドの実行を申請する
+
+Both ways
+双方向
+
+Brush shell
+Brush シェル
+
+Component
+コンポーネント
+
+Desktop commands
+デスクトップコマンド
+
+Direction
+方向
+
+Fails
+失敗したとき
+
+Finishes
+完了したとき
+
+Host Actions
+ホストの操作
+
+Host Settings…
+ホスト設定…
+
+Keeps working with this computer off. You can’t watch it from here.
+このコンピュータがオフでも動作します。ここからは見られません。
+
+Last sync
+前回の同期
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+各ペインにセッションを割り当てます。SSH の既定は接続ごとに 10 件です。
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+xdg-open、notify-send、op、クリップボードのコマンドをここで実行します。
+
+Look at Screen
+画面を見る
+
+Needs my attention
+対応が必要なとき
+
+No matching hosts
+一致するホストがありません
+
+No screens yet. Agents on the host start them.
+まだ画面はありません。ホストのエージェントが起動します。
+
+Notify me when a background agent
+バックグラウンドのエージェントの通知
+
+Off in this host’s permissions.
+ホストの権限で無効です。
+
+On the host itself
+ホスト上
+
+Only allow this for hosts you trust as much as this computer.
+このコンピュータと同じくらい信頼できるホストにのみ許可してください。
 
 Proposed change
 変更案
@@ -33912,3 +33912,492 @@ AirPlayレシーバーを検索中…
 
 No AirPlay receivers answered on this network.
 このネットワークで応答したAirPlayレシーバーはありません。
+
+Above Normal
+通常より高い
+
+Address space
+アドレス空間
+
+All I/O
+入出力合計
+
+Asking for full access…
+フルアクセスを要求中…
+
+At the 99th percentile
+99パーセンタイル
+
+Batch
+バッチ
+
+Battery charge
+バッテリー残量
+
+Battery power
+バッテリー電力
+
+Below Normal
+通常より低い
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+ビルドなどのバックグラウンド処理の優先度を下げ、使用中のアプリと Olo の応答性を保ちます。プロセスの停止やメモリリーク、メモリの過剰使用を監視します。
+
+CPU frequency
+CPU 周波数
+
+CPU pressure
+CPU 負荷による待機
+
+CPU usage
+CPU 使用率
+
+Cached memory
+キャッシュ済みメモリ
+
+Capture debug information
+デバッグ情報を記録
+
+Cluster {}
+クラスタ {}
+
+Control group
+制御グループ
+
+Copy Command Line
+コマンドラインをコピー
+
+Copy Command Lines
+コマンドラインをコピー
+
+Copy Process ID
+プロセス ID をコピー
+
+Copy Process IDs
+プロセス ID をコピー
+
+Core file size
+コアファイルのサイズ
+
+Core {}
+コア {}
+
+Cores {} to {}
+コア {} から {}
+
+Data size
+データサイズ
+
+Decoder
+デコーダー
+
+Disk read
+ディスク読み込み
+
+Disk write
+ディスク書き込み
+
+Drawing a frame, 95th percentile
+描画時間の95パーセンタイル
+
+Dropped in the last minute
+直近1分のコマ落ち
+
+Each takes
+リクエストあたり
+
+Encoder
+エンコーダー
+
+Errors
+エラー
+
+Every program's
+すべてのプログラム
+
+Every thermal sensor
+すべての温度センサー
+
+Failing
+故障の兆候
+
+File locks
+ファイルロック
+
+File size
+ファイルサイズ
+
+Finding
+検出結果
+
+First to Go
+最初
+
+Frames a second
+1秒あたりのフレーム数
+
+Full in
+満充電まで
+
+Good
+良好
+
+Highest
+最高
+
+I/O pressure
+入出力待ち
+
+I/O stalled (all)
+すべて入出力待ち
+
+Isolated
+分離
+
+Its environment can be seen with full access.
+フルアクセスで環境を表示できます。
+
+Its memory each holds
+プログラムごとのメモリ
+
+Its memory each holds (other users' need full access)
+プログラムごとのメモリ（他のユーザー分はフルアクセスが必要）
+
+Its open files can be seen with full access.
+フルアクセスで開いているファイルを表示できます。
+
+Its share
+割り当て分
+
+Its share, of files
+ファイル分
+
+Its share, private
+専用分
+
+Kernel Tuning
+カーネルパラメーター
+
+Lasts
+残り時間
+
+Leaves zombies
+ゾンビプロセスが残る
+
+Locked in memory
+メモリに固定
+
+Locked memory
+固定メモリ
+
+Lowest
+最低
+
+May run on:
+使用可能な CPU:
+
+Memory keeps growing
+メモリ使用量が増加中
+
+Memory on the GPU
+GPU メモリ
+
+Memory stalled (all)
+すべてメモリ待ち
+
+Network Interface
+ネットワークインターフェイス
+
+Network Interfaces
+ネットワークインターフェイス
+
+Network receive
+ネットワーク受信
+
+Network send
+ネットワーク送信
+
+Nice priority
+nice 値
+
+No compressed swap
+圧縮スワップなし
+
+None: a kernel thread
+なし（カーネルスレッド）
+
+Normally
+通常
+
+Not running
+停止中
+
+Nothing: it's asleep
+なし（スリープ中）
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+オフです。オンにすると、ビルドなどのバックグラウンド処理の優先度を下げ、使用中のアプリと Olo の応答性を保ちます。プロセスの停止やメモリリーク、メモリの過剰使用を監視します。
+
+Open Files
+開いているファイル
+
+Pending signals
+保留中のシグナル
+
+Private, changed
+専用、変更あり
+
+Private, unchanged
+専用、変更なし
+
+Processors
+プロセッサ
+
+Programs of other users show no name without full access
+他のユーザーのプログラム名の表示にはフルアクセスが必要です
+
+Reaching app_server, typically
+app_server までの標準時間
+
+Read-only
+読み取り専用
+
+Real-time (first in, first out)
+リアルタイム（FIFO）
+
+Real-time (round-robin)
+リアルタイム（ラウンドロビン）
+
+Received and sent
+受信と送信
+
+Render
+レンダリング
+
+Reports a second
+毎秒のレポート数
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+マウスを動かすとレポートが途切れます。USB の自動サスペンド（Olo の udev ルールで抑止）か、2.4 GHz の通信でパケットが失われている可能性があります。受信機を近づけてください。
+
+Resident
+常駐
+
+Resources
+リソース
+
+Scan-out
+画面出力
+
+Scheduling
+スケジューリング
+
+Seems stuck
+応答がないようです
+
+Shared, changed
+共有、変更あり
+
+Shared, unchanged
+共有、変更なし
+
+Show Program in Tracker
+Tracker でプログラムを表示
+
+Show Programs in Tracker
+Tracker でプログラムを表示
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+タッチパッドのレポートを処理する app_server の描画スレッドがビジーで、一部のタッチ処理が遅れました。
+
+Sooner
+早め
+
+Stack size
+スタックサイズ
+
+Swap in memory, compressed
+メモリ内の圧縮スワップ
+
+Swap space
+スワップ領域
+
+Swapped out
+スワップアウト済み
+
+System time
+システム時間
+
+Temperatures
+温度
+
+The mouse's reports arrive as they should
+マウスのレポートは正常に届いています
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+監視の結果、このプロセスに問題はなく、優先度も変更していません。
+
+The supervisor is off
+監視はオフです
+
+Touch the pad to see how quickly its reports arrive
+タッチパッドに触れると遅延が表示されます
+
+Touches reach app_server as they come
+タッチ操作はすぐに app_server に届いています
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+パフォーマンス設定または Deskbar のメーターでオンにすると、バックグラウンド処理の優先度を下げ、プロセスの停止やメモリリーク、メモリの過剰使用を監視します。
+
+Urgent
+緊急
+
+Used memory
+使用中のメモリ
+
+User time
+ユーザー時間
+
+Waiting for I/O
+入出力待ち
+
+What each part draws
+部品ごとの消費電力
+
+What it maps can be seen with full access.
+フルアクセスでメモリマップを表示できます。
+
+Worn
+消耗
+
+hard disk
+ハードディスク
+
+of {} · {} available
+合計 {} · 空き {}
+
+removable
+取り外し可能
+
+resting
+休止中
+
+solid-state
+SSD
+
+still
+静止中
+
+unlimited
+無制限
+
+{n} findings
+other: {n}件の検出結果
+
+{n} processes
+other: {n}プロセス
+
+{} (1, 5 and 15 minutes)
+{}（1、5、15 分）
+
+{} (read-only)
+{}（読み取り専用）
+
+{} driver
+{} ドライバー
+
+{} driver · asleep: nothing is using it
+{} ドライバー · 未使用のためスリープ中
+
+{} holds
+{} の使用量
+
+{} hours, {} times
+{} 時間、{} 回
+
+{} read, {} written
+読み取り {}、書き込み {}
+
+{} urgent
+緊急 {} 件
+
+{} voluntary, {} forced
+自発 {}、強制 {}
+
+{}% sure
+確度 {}%
+
+{}: {} to {}, now {}
+{}: {} から {}、現在 {}
+
+GPU Clock
+GPU クロック
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server からの情報がまだないか、このセッションには専用のディスプレイがありません。
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+フレームが落ちるたびに、app_server が描画時間とその内訳、垂直帰線期間からの表示の遅れ、ほかの遅延要因を記録します。「Logs」で「frames」を検索してください。記録は app_server の再起動まで続きます。
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush の灰色の候補は、このコンピューターでコマンドを学習した小さなモデルから表示できます。入力内容、フォルダー、このシェルのコマンド履歴、時刻、曜日を考慮します。「環境設定」▸「Terminal」で有効にできます。
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+オンです。次の入力時に brush が olo-complete を起動します。
+
+TCP's bytes, each second
+毎秒の TCP バイト数
+
+TCP's bytes, each second (other users' need full access)
+毎秒の TCP バイト数（他のユーザー分はフルアクセスが必要）
+
+Cool: a little ahead of the heat
+冷却（少し早めに冷却）
+
+Cooler: well ahead of the heat, and louder
+より低温（かなり早めに冷却、動作音が大きめ）
+
+Coolest: at the first sign of work, the loudest
+冷却優先（負荷がかかるとすぐに冷却、動作音が最大）
+
+Auto: the firmware's own curve
+自動（ファームウェアの設定）
+
+realtime
+リアルタイム
+
+{} idle
+{} はアイドル
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}、スケジューリング {}、入出力 {}{}、理由: {}
+
+and {} as a whole idle
+ユニット {} 全体はアイドル
+
+Full Access
+フルアクセス
+
+Asking for Full Access…
+フルアクセスを要求中…
+
+Force Quit
+強制終了
+
+Hang Up (reload)
+切断（再読み込み）
+
+Quit and Dump Core
+コアダンプを残して終了
+
+Terminate
+終了
+
+Kill
+強制終了
+
+User Signal 1
+ユーザーシグナル 1
+
+User Signal 2
+ユーザーシグナル 2

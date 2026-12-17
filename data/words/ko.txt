@@ -3082,21 +3082,6 @@ Cap unwritten data in memory
 Caps Lock is another Control key
 Caps Lock을 Control 키로 사용
 
-The workspace pager appears when Deskbar is in a corner.
-Deskbar를 모서리에 두면 작업 공간 목록이 표시됩니다.
-
-Turn on another display before switching off {}.
-{}을(를) 끄기 전에 다른 디스플레이를 켜세요.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo가 {}을(를) 끄지 못했습니다. 디스플레이가 여전히 켜져 있습니다.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설정을 확인하세요.
-
-{} is switched off.
-{}이(가) 꺼져 있습니다.
-
 Capture Client Requests Again
 클라이언트 요청 다시 기록
 
@@ -7669,6 +7654,9 @@ TLS를 통한 IMAP은 포트 993을 씁니다.
 INI
 INI
 
+Leftovers
+남은 파일
+
 IP Address: {}
 IP 주소: {}
 
@@ -8596,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 비디오를 시작하지 못했습니다: {}
 
+The workspace pager appears when Deskbar is in a corner.
+Deskbar를 모서리에 두면 작업 공간 목록이 표시됩니다.
+
 There isn’t enough USB bandwidth for {}.
 {}에 필요한 USB 대역폭이 부족합니다.
 
@@ -8607,6 +8598,12 @@ Timer:
 
 Video
 비디오
+
+Remove the partial files from {n} interrupted downloads.
+other: 중단된 다운로드 {n}개가 남긴 파일을 삭제합니다.
+
+Clean pacman’s package cache?
+pacman의 패키지 캐시를 정리할까요?
 
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
@@ -8667,6 +8664,9 @@ there was no microphone
 
 Update the Service
 서비스 업데이트
+
+{n} interrupted downloads
+other: 중단된 다운로드 {n}개
 
 {} from {} replaces {}, which is removed.
 {1}의 {0}이(가) {2}을(를) 대체하며, 대체되는 패키지는 제거됩니다.
@@ -21706,6 +21706,9 @@ other: 외 패널 {n}개
 and {} more
 외 {}개
 
+another action replaced the quit
+다른 작업이 종료를 대체했습니다.
+
 another program set the fans’ curves
 다른 프로그램이 팬 곡선을 설정함
 
@@ -24330,6 +24333,18 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {}은(는) 중지되었지만 파일은 모두 그대로 있습니다. 다시 시도하면 이어서 진행하고, 되돌리기를 누르면 {}을(를) 원래대로 다시 시작합니다.
+
+Turn on another display before switching off {}.
+{}을(를) 끄기 전에 다른 디스플레이를 켜세요.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo가 {}을(를) 끄지 못했습니다. 디스플레이가 여전히 켜져 있습니다.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설정을 확인하세요.
+
+{} is switched off.
+{}이(가) 꺼져 있습니다.
 
 {} is the host’s own address: it isn’t opened here.
 {}은(는) 호스트 자체의 주소입니다. 여기서는 열지 않습니다.
@@ -31642,9 +31657,6 @@ Command shortcuts work in every keyboard profile.
 Replace Shortcut
 단축키 바꾸기
 
-another action replaced the quit
-다른 작업이 종료를 대체했습니다.
-
 Account Pool
 계정 풀
 
@@ -32397,18 +32409,6 @@ Open Manage Hosts… to connect.
 
 Terminal locked
 터미널 잠김
-
-Remove the partial files from {n} interrupted downloads.
-other: 중단된 다운로드 {n}개가 남긴 파일을 삭제합니다.
-
-Leftovers
-남은 파일
-
-{n} interrupted downloads
-other: 중단된 다운로드 {n}개
-
-Clean pacman’s package cache?
-pacman의 패키지 캐시를 정리할까요?
 
 The replacement changed. Check for updates again.
 대체 패키지가 변경되었습니다. 업데이트를 다시 확인하세요.
@@ -33418,45 +33418,6 @@ Operator Identity
 This identity appears in activity and audit logs on every host.
 모든 호스트의 활동 및 감사 로그에 이 정보가 표시됩니다.
 
-(this computer) or
-(이 컴퓨터) 또는
-
-Agent Screens on this host run through it.
-이 호스트의 에이전트 화면에서 사용합니다.
-
-Always matches this Olo.
-항상 이 Olo와 같은 버전입니다.
-
-An agent can say otherwise:
-에이전트가 선택 가능:
-
-Apply Selected…
-선택 항목 적용…
-
-Apply Suggested…
-권장 설정 적용…
-
-Ask to run commands on this computer
-이 컴퓨터에서 명령 실행 요청
-
-Both ways
-양방향
-
-Brush shell
-Brush 셸
-
-Component
-구성 요소
-
-Desktop commands
-데스크톱 명령
-
-Direction
-방향
-
-Fails
-실패할 때
-
 Find a host…
 호스트 찾기…
 
@@ -33483,51 +33444,6 @@ Review the steps before making changes.
 
 Working folder:
 작업 폴더:
-
-Finishes
-완료될 때
-
-Host Actions
-호스트 작업
-
-Host Settings…
-호스트 설정…
-
-Keeps working with this computer off. You can’t watch it from here.
-이 컴퓨터가 꺼져도 작동합니다. 여기서는 볼 수 없습니다.
-
-Last sync
-마지막 동기화
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-창마다 별도 세션을 씁니다. SSH는 기본적으로 연결당 10개를 허용합니다.
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-xdg-open, notify-send, op 및 클립보드 명령을 여기서 실행합니다.
-
-Look at Screen
-화면 보기
-
-Needs my attention
-확인이 필요할 때
-
-No matching hosts
-일치하는 호스트 없음
-
-No screens yet. Agents on the host start them.
-아직 화면이 없습니다. 호스트의 에이전트가 시작합니다.
-
-Notify me when a background agent
-백그라운드 에이전트 알림
-
-Off in this host’s permissions.
-호스트 권한에서 꺼져 있습니다.
-
-On the host itself
-호스트에서
-
-Only allow this for hosts you trust as much as this computer.
-이 컴퓨터만큼 신뢰하는 호스트에만 허용하세요.
 
 Permissions
 권한
@@ -33585,6 +33501,90 @@ Changing these settings won’t restart {}.
 
 Recorded conversation
 기록된 대화
+
+(this computer) or
+(이 컴퓨터) 또는
+
+Agent Screens on this host run through it.
+이 호스트의 에이전트 화면에서 사용합니다.
+
+Always matches this Olo.
+항상 이 Olo와 같은 버전입니다.
+
+An agent can say otherwise:
+에이전트가 선택 가능:
+
+Apply Selected…
+선택 항목 적용…
+
+Apply Suggested…
+권장 설정 적용…
+
+Ask to run commands on this computer
+이 컴퓨터에서 명령 실행 요청
+
+Both ways
+양방향
+
+Brush shell
+Brush 셸
+
+Component
+구성 요소
+
+Desktop commands
+데스크톱 명령
+
+Direction
+방향
+
+Fails
+실패할 때
+
+Finishes
+완료될 때
+
+Host Actions
+호스트 작업
+
+Host Settings…
+호스트 설정…
+
+Keeps working with this computer off. You can’t watch it from here.
+이 컴퓨터가 꺼져도 작동합니다. 여기서는 볼 수 없습니다.
+
+Last sync
+마지막 동기화
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+창마다 별도 세션을 씁니다. SSH는 기본적으로 연결당 10개를 허용합니다.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+xdg-open, notify-send, op 및 클립보드 명령을 여기서 실행합니다.
+
+Look at Screen
+화면 보기
+
+Needs my attention
+확인이 필요할 때
+
+No matching hosts
+일치하는 호스트 없음
+
+No screens yet. Agents on the host start them.
+아직 화면이 없습니다. 호스트의 에이전트가 시작합니다.
+
+Notify me when a background agent
+백그라운드 에이전트 알림
+
+Off in this host’s permissions.
+호스트 권한에서 꺼져 있습니다.
+
+On the host itself
+호스트에서
+
+Only allow this for hosts you trust as much as this computer.
+이 컴퓨터만큼 신뢰하는 호스트에만 허용하세요.
 
 Proposed change
 제안된 변경 사항
@@ -33912,3 +33912,492 @@ AirPlay 수신기 찾는 중…
 
 No AirPlay receivers answered on this network.
 이 네트워크에서 응답한 AirPlay 수신기가 없습니다.
+
+Above Normal
+보통 이상
+
+Address space
+주소 공간
+
+All I/O
+전체 입출력
+
+Asking for full access…
+전체 접근 요청 중…
+
+At the 99th percentile
+99백분위수
+
+Batch
+일괄 처리
+
+Battery charge
+배터리 잔량
+
+Battery power
+배터리 전력
+
+Below Normal
+보통 이하
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+빌드 등 백그라운드 작업의 우선순위를 낮춰 활성 앱과 Olo가 빠르게 응답하도록 합니다. 멈춘 프로세스와 메모리 누수, 과다 사용을 감시합니다.
+
+CPU frequency
+CPU 주파수
+
+CPU pressure
+CPU 부하 대기
+
+CPU usage
+CPU 사용률
+
+Cached memory
+캐시된 메모리
+
+Capture debug information
+디버그 정보 수집
+
+Cluster {}
+클러스터 {}
+
+Control group
+제어 그룹
+
+Copy Command Line
+명령줄 복사
+
+Copy Command Lines
+명령줄 복사
+
+Copy Process ID
+프로세스 ID 복사
+
+Copy Process IDs
+프로세스 ID 복사
+
+Core file size
+코어 파일 크기
+
+Core {}
+코어 {}
+
+Cores {} to {}
+코어 {}부터 {}까지
+
+Data size
+데이터 크기
+
+Decoder
+디코더
+
+Disk read
+디스크 읽기
+
+Disk write
+디스크 쓰기
+
+Drawing a frame, 95th percentile
+그리기 시간 95백분위수
+
+Dropped in the last minute
+지난 1분간 누락
+
+Each takes
+요청당
+
+Encoder
+인코더
+
+Errors
+오류
+
+Every program's
+모든 프로그램
+
+Every thermal sensor
+모든 온도 센서
+
+Failing
+고장 임박
+
+File locks
+파일 잠금
+
+File size
+파일 크기
+
+Finding
+발견 사항
+
+First to Go
+가장 먼저
+
+Frames a second
+초당 프레임
+
+Full in
+완충까지
+
+Good
+양호
+
+Highest
+가장 높음
+
+I/O pressure
+입출력 부하 대기
+
+I/O stalled (all)
+모두 입출력 대기 중
+
+Isolated
+격리됨
+
+Its environment can be seen with full access.
+전체 접근 권한이 있으면 환경을 볼 수 있습니다.
+
+Its memory each holds
+프로그램별 메모리
+
+Its memory each holds (other users' need full access)
+프로그램별 메모리(다른 사용자 정보는 전체 접근 권한 필요)
+
+Its open files can be seen with full access.
+전체 접근 권한이 있으면 열린 파일을 볼 수 있습니다.
+
+Its share
+비중
+
+Its share, of files
+파일 비중
+
+Its share, private
+전용 비중
+
+Kernel Tuning
+커널 매개변수
+
+Lasts
+남은 시간
+
+Leaves zombies
+좀비 프로세스를 남김
+
+Locked in memory
+메모리에 고정됨
+
+Locked memory
+고정 메모리
+
+Lowest
+가장 낮음
+
+May run on:
+허용된 CPU:
+
+Memory keeps growing
+메모리 사용량이 계속 증가함
+
+Memory on the GPU
+GPU 메모리
+
+Memory stalled (all)
+모두 메모리 대기 중
+
+Network Interface
+네트워크 인터페이스
+
+Network Interfaces
+네트워크 인터페이스
+
+Network receive
+네트워크 수신
+
+Network send
+네트워크 송신
+
+Nice priority
+nice 우선순위
+
+No compressed swap
+압축 스왑 없음
+
+None: a kernel thread
+없음(커널 스레드)
+
+Normally
+보통
+
+Not running
+실행 중 아님
+
+Nothing: it's asleep
+없음(절전 중)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+꺼져 있습니다. 켜면 빌드 등 백그라운드 작업의 우선순위를 낮춰 활성 앱과 Olo가 빠르게 응답하도록 합니다. 멈춘 프로세스와 메모리 누수, 과다 사용을 감시합니다.
+
+Open Files
+열린 파일
+
+Pending signals
+대기 중인 신호
+
+Private, changed
+전용, 변경됨
+
+Private, unchanged
+전용, 변경 없음
+
+Processors
+프로세서
+
+Programs of other users show no name without full access
+다른 사용자의 프로그램 이름을 보려면 전체 접근 권한이 필요합니다
+
+Reaching app_server, typically
+app_server까지 보통 걸리는 시간
+
+Read-only
+읽기 전용
+
+Real-time (first in, first out)
+실시간(FIFO)
+
+Real-time (round-robin)
+실시간(순환)
+
+Received and sent
+수신 및 송신
+
+Render
+렌더링
+
+Reports a second
+초당 보고 수
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+마우스를 움직일 때 일부 보고가 누락됩니다. USB 자동 절전(Olo의 udev 규칙으로 방지)으로 수신기가 멈췄거나 2.4 GHz 연결에서 패킷이 손실될 수 있습니다. 수신기를 가까이 옮기세요.
+
+Resident
+상주
+
+Resources
+리소스
+
+Scan-out
+화면 출력
+
+Scheduling
+스케줄링
+
+Seems stuck
+멈춘 것 같음
+
+Shared, changed
+공유, 변경됨
+
+Shared, unchanged
+공유, 변경 없음
+
+Show Program in Tracker
+Tracker에서 프로그램 보기
+
+Show Programs in Tracker
+Tracker에서 프로그램 보기
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+터치패드 보고를 처리하는 app_server 그리기 스레드가 바빠 일부 터치가 지연되었습니다.
+
+Sooner
+더 일찍
+
+Stack size
+스택 크기
+
+Swap in memory, compressed
+메모리 내 압축 스왑
+
+Swap space
+스왑 공간
+
+Swapped out
+스왑으로 이동됨
+
+System time
+시스템 시간
+
+Temperatures
+온도
+
+The mouse's reports arrive as they should
+마우스 보고가 정상적으로 도착합니다
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+감시 기능이 이 프로세스에서 문제를 발견하지 않았고 우선순위도 바꾸지 않았습니다.
+
+The supervisor is off
+감시 기능이 꺼져 있습니다
+
+Touch the pad to see how quickly its reports arrive
+터치패드를 만지면 지연 시간이 표시됩니다
+
+Touches reach app_server as they come
+터치가 app_server에 바로 전달됩니다
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+성능 설정이나 Deskbar 계기에서 켜면 백그라운드 작업의 우선순위를 낮추고 멈춘 프로세스와 메모리 누수, 과다 사용을 감시합니다.
+
+Urgent
+긴급
+
+Used memory
+사용 중인 메모리
+
+User time
+사용자 시간
+
+Waiting for I/O
+입출력 대기
+
+What each part draws
+부품별 전력 소비
+
+What it maps can be seen with full access.
+전체 접근 권한이 있으면 메모리 매핑을 볼 수 있습니다.
+
+Worn
+마모됨
+
+hard disk
+하드 디스크
+
+of {} · {} available
+전체 {} · 사용 가능 {}
+
+removable
+이동식
+
+resting
+휴식 중
+
+solid-state
+SSD
+
+still
+정지 상태
+
+unlimited
+무제한
+
+{n} findings
+other: {n}건 발견
+
+{n} processes
+other: {n}개 프로세스
+
+{} (1, 5 and 15 minutes)
+{}(1분, 5분, 15분)
+
+{} (read-only)
+{}(읽기 전용)
+
+{} driver
+{} 드라이버
+
+{} driver · asleep: nothing is using it
+{} 드라이버 · 사용하지 않아 절전 중
+
+{} holds
+{} 사용량
+
+{} hours, {} times
+{}시간, {}회
+
+{} read, {} written
+읽기 {}, 쓰기 {}
+
+{} urgent
+긴급 {}건
+
+{} voluntary, {} forced
+자발적 {}, 강제 {}
+
+{}% sure
+확신도 {}%
+
+{}: {} to {}, now {}
+{}: {}~{}, 현재 {}
+
+GPU Clock
+GPU 클럭
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server가 아직 화면 정보를 보내지 않았거나 이 세션에 자체 화면이 없습니다.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+프레임이 누락될 때마다 app_server가 전체 및 단계별 그리기 시간, 수직 귀선 이후 표시 지연과 다른 지연 원인을 기록합니다. Logs에서 “frames”로 필터링하세요. app_server를 다시 시작할 때까지 기록합니다.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+이 컴퓨터에서 명령을 학습한 작은 모델이 brush에 회색 제안을 표시할 수 있습니다. 입력한 내용, 폴더, 현재 셸의 이전 명령, 시간과 요일을 반영합니다. 환경설정 ▸ Terminal에서 켜세요.
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+켜져 있습니다. 다음 입력 시 brush가 olo-complete를 시작합니다.
+
+TCP's bytes, each second
+초당 TCP 바이트 수
+
+TCP's bytes, each second (other users' need full access)
+초당 TCP 바이트 수(다른 사용자 정보는 전체 접근 권한 필요)
+
+Cool: a little ahead of the heat
+시원하게(조금 일찍 냉각)
+
+Cooler: well ahead of the heat, and louder
+더 시원하게(훨씬 일찍 냉각하며 더 시끄러움)
+
+Coolest: at the first sign of work, the loudest
+가장 시원하게(부하가 생기면 즉시 냉각하며 가장 시끄러움)
+
+Auto: the firmware's own curve
+자동(펌웨어의 팬 곡선)
+
+realtime
+실시간
+
+{} idle
+{} 유휴 상태
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, 스케줄링 {}, 입출력 {}{}, 이유: {}
+
+and {} as a whole idle
+전체 {} 단위가 유휴 상태
+
+Full Access
+전체 접근 권한
+
+Asking for Full Access…
+전체 접근 요청 중…
+
+Force Quit
+강제 종료
+
+Hang Up (reload)
+연결 끊기(다시 불러오기)
+
+Quit and Dump Core
+코어 덤프를 남기고 종료
+
+Terminate
+종료
+
+Kill
+강제 종료
+
+User Signal 1
+사용자 신호 1
+
+User Signal 2
+사용자 신호 2

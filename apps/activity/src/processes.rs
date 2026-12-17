@@ -208,7 +208,7 @@ pub fn signal_menu(pids: &[i32]) -> Menu {
     let mut menu = Menu::new("Send Signal");
     let pids = pids_text(pids);
     for (n, name, what) in SIGNALS {
-        menu = menu.item(format!("{what} ({name})"), format!("signal:{pids}:{n}"));
+        menu = menu.item(format!("{} ({name})", olo_kit::words::tr(what)), format!("signal:{pids}:{n}"));
     }
     menu
 }
@@ -223,7 +223,7 @@ pub fn priority_menu(pids: &[i32], nices: &[i32]) -> Menu {
     let all = nices.first().copied().filter(|n| nices.iter().all(|m| m == n));
     let pids = pids_text(pids);
     for (n, name) in PRIORITIES {
-        menu = menu.item(format!("{name} ({n})"), format!("nice:{pids}:{n}")).checked(all == Some(n));
+        menu = menu.item(format!("{} ({n})", olo_kit::words::tr(name)), format!("nice:{pids}:{n}")).checked(all == Some(n));
     }
     menu
 }
@@ -238,7 +238,7 @@ fn row_menu(app: &Activity, pids: &[i32]) -> Menu {
     let mut menu = Menu::new("")
         .item("Inspect", format!("inspect:{first}"))
         .separator()
-        .item(if several { olo_kit::tr!("Quit {} Processes", pids.len()) } else { "Quit".into() }, format!("quit:{list}"))
+        .item(if several { olo_kit::tr!("Quit {} Processes", pids.len()) } else { olo_kit::words::tr("Quit").into() }, format!("quit:{list}"))
         .item(if several { olo_kit::tr!("Force Quit {} Processes…", pids.len()) } else { olo_kit::words::tr("Force Quit…").into() }, format!("force-quit:{list}"))
         .separator()
         .submenu(signal_menu(pids))

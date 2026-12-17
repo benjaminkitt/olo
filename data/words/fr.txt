@@ -3098,21 +3098,6 @@ Plafonner les données non écrites en mémoire
 Caps Lock is another Control key
 Utiliser Verr. Maj comme touche Contrôle
 
-The workspace pager appears when Deskbar is in a corner.
-Le sélecteur d’espaces de travail apparaît quand Deskbar se trouve dans un coin.
-
-Turn on another display before switching off {}.
-Allumez un autre écran avant d’éteindre {}.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo n’a pas pu éteindre {}. L’écran reste allumé.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo n’a pas pu rétablir les réglages précédents de {}. Vérifiez les réglages d’affichage.
-
-{} is switched off.
-{} est éteint.
-
 Capture Client Requests Again
 Capturer à nouveau les requêtes des clients
 
@@ -7711,6 +7696,9 @@ IMAP sur TLS utilise le port 993.
 INI
 INI
 
+Leftovers
+Restes
+
 IP Address: {}
 Adresse IP : {}
 
@@ -8642,6 +8630,9 @@ La vidéo n’a pas pu être enregistrée : {}
 The video couldn’t be started: {}
 La vidéo n’a pas pu démarrer : {}
 
+The workspace pager appears when Deskbar is in a corner.
+Le sélecteur d’espaces de travail apparaît quand Deskbar se trouve dans un coin.
+
 There isn’t enough USB bandwidth for {}.
 La bande passante USB est insuffisante pour {}.
 
@@ -8653,6 +8644,13 @@ Retardateur :
 
 Video
 Vidéo
+
+Remove the partial files from {n} interrupted downloads.
+one: Ce qu’a laissé {n} téléchargement interrompu est supprimé.
+other: Ce qu’ont laissé {n} téléchargements interrompus est supprimé.
+
+Clean pacman’s package cache?
+Vider le cache des paquets de pacman ?
 
 Your account can’t read {}.
 Votre compte ne peut pas lire {}.
@@ -8713,6 +8711,10 @@ il n’y avait pas de micro
 
 Update the Service
 Mettre à jour le service
+
+{n} interrupted downloads
+one: {n} téléchargement interrompu
+other: {n} téléchargements interrompus
 
 {} from {} replaces {}, which is removed.
 {} de {} remplace {}, qui est supprimé.
@@ -21790,6 +21792,9 @@ other: et {n} autres volets
 and {} more
 et {} de plus
 
+another action replaced the quit
+Une autre action a remplacé la fermeture.
+
 another program set the fans’ curves
 un autre programme a réglé les courbes des ventilateurs
 
@@ -24567,6 +24572,18 @@ Le mode auto a arrêté {} : un message ne lui permettra pas de continuer. Tap
 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} est arrêté, tous ses fichiers sont encore là. Réessayer reprend là où il en était ; Revenir redémarre {} comme avant.
+
+Turn on another display before switching off {}.
+Allumez un autre écran avant d’éteindre {}.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo n’a pas pu éteindre {}. L’écran reste allumé.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo n’a pas pu rétablir les réglages précédents de {}. Vérifiez les réglages d’affichage.
+
+{} is switched off.
+{} est éteint.
 
 {} is the host’s own address: it isn’t opened here.
 {} est l’adresse propre de l’hôte : elle n’est pas ouverte ici.
@@ -31930,9 +31947,6 @@ Les raccourcis des commandes fonctionnent dans tous les profils de clavier.
 Replace Shortcut
 Remplacer le raccourci
 
-another action replaced the quit
-Une autre action a remplacé la fermeture.
-
 Account Pool
 Groupe de comptes
 
@@ -32691,20 +32705,6 @@ Ouvrez Gérer les hôtes… pour vous connecter.
 
 Terminal locked
 Terminal verrouillé
-
-Remove the partial files from {n} interrupted downloads.
-one: Ce qu’a laissé {n} téléchargement interrompu est supprimé.
-other: Ce qu’ont laissé {n} téléchargements interrompus est supprimé.
-
-Leftovers
-Restes
-
-{n} interrupted downloads
-one: {n} téléchargement interrompu
-other: {n} téléchargements interrompus
-
-Clean pacman’s package cache?
-Vider le cache des paquets de pacman ?
 
 The replacement changed. Check for updates again.
 Le paquet de remplacement a changé. Relancez la recherche de mises à jour.
@@ -33716,45 +33716,6 @@ Identité de l’opérateur
 This identity appears in activity and audit logs on every host.
 Cette identité figure dans les journaux d’activité et d’audit de tous les hôtes.
 
-(this computer) or
-(cet ordinateur) ou
-
-Agent Screens on this host run through it.
-Les écrans des agents sur cet hôte passent par cet outil.
-
-Always matches this Olo.
-Suit toujours la version locale d’Olo.
-
-An agent can say otherwise:
-L’agent peut choisir :
-
-Apply Selected…
-Appliquer la sélection…
-
-Apply Suggested…
-Appliquer les suggestions…
-
-Ask to run commands on this computer
-Demander à exécuter des commandes sur cet ordinateur
-
-Both ways
-Dans les deux sens
-
-Brush shell
-Shell Brush
-
-Component
-Composant
-
-Desktop commands
-Commandes du bureau
-
-Direction
-Sens
-
-Fails
-Échoue
-
 Find a host…
 Rechercher un hôte…
 
@@ -33781,51 +33742,6 @@ Vérifiez les étapes avant toute modification.
 
 Working folder:
 Dossier de travail :
-
-Finishes
-A terminé
-
-Host Actions
-Actions sur l’hôte
-
-Host Settings…
-Réglages de l’hôte…
-
-Keeps working with this computer off. You can’t watch it from here.
-Fonctionne même si cet ordinateur est éteint. Invisible d’ici.
-
-Last sync
-Dernière synchro
-
-Lets each pane have its own session; SSH’s default is ten per connection.
-Chaque volet a sa session. SSH en autorise dix par connexion par défaut.
-
-Lets xdg-open, notify-send, op and clipboard commands act here.
-Exécute ici xdg-open, notify-send, op et les commandes du presse-papiers.
-
-Look at Screen
-Voir l’écran
-
-Needs my attention
-Demande mon attention
-
-No matching hosts
-Aucun hôte correspondant
-
-No screens yet. Agents on the host start them.
-Aucun écran. Les agents de l’hôte les démarrent.
-
-Notify me when a background agent
-Me prévenir quand un agent en arrière-plan
-
-Off in this host’s permissions.
-Désactivé dans les autorisations de l’hôte.
-
-On the host itself
-Sur l’hôte lui-même
-
-Only allow this for hosts you trust as much as this computer.
-N’accordez ces droits qu’aux hôtes aussi fiables que cet ordinateur.
 
 Permissions
 Autorisations
@@ -33883,6 +33799,90 @@ Ces changements ne redémarrent pas {}.
 
 Recorded conversation
 Conversation enregistrée
+
+(this computer) or
+(cet ordinateur) ou
+
+Agent Screens on this host run through it.
+Les écrans des agents sur cet hôte passent par cet outil.
+
+Always matches this Olo.
+Suit toujours la version locale d’Olo.
+
+An agent can say otherwise:
+L’agent peut choisir :
+
+Apply Selected…
+Appliquer la sélection…
+
+Apply Suggested…
+Appliquer les suggestions…
+
+Ask to run commands on this computer
+Demander à exécuter des commandes sur cet ordinateur
+
+Both ways
+Dans les deux sens
+
+Brush shell
+Shell Brush
+
+Component
+Composant
+
+Desktop commands
+Commandes du bureau
+
+Direction
+Sens
+
+Fails
+Échoue
+
+Finishes
+A terminé
+
+Host Actions
+Actions sur l’hôte
+
+Host Settings…
+Réglages de l’hôte…
+
+Keeps working with this computer off. You can’t watch it from here.
+Fonctionne même si cet ordinateur est éteint. Invisible d’ici.
+
+Last sync
+Dernière synchro
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+Chaque volet a sa session. SSH en autorise dix par connexion par défaut.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Exécute ici xdg-open, notify-send, op et les commandes du presse-papiers.
+
+Look at Screen
+Voir l’écran
+
+Needs my attention
+Demande mon attention
+
+No matching hosts
+Aucun hôte correspondant
+
+No screens yet. Agents on the host start them.
+Aucun écran. Les agents de l’hôte les démarrent.
+
+Notify me when a background agent
+Me prévenir quand un agent en arrière-plan
+
+Off in this host’s permissions.
+Désactivé dans les autorisations de l’hôte.
+
+On the host itself
+Sur l’hôte lui-même
+
+Only allow this for hosts you trust as much as this computer.
+N’accordez ces droits qu’aux hôtes aussi fiables que cet ordinateur.
 
 Proposed change
 Modification proposée
@@ -34211,3 +34211,494 @@ Recherche de récepteurs AirPlay…
 
 No AirPlay receivers answered on this network.
 Aucun récepteur AirPlay n’a répondu sur ce réseau.
+
+Above Normal
+Supérieure à la normale
+
+Address space
+Espace d’adressage
+
+All I/O
+Total des E/S
+
+Asking for full access…
+Demande d’accès complet…
+
+At the 99th percentile
+99ᵉ centile
+
+Batch
+Par lots
+
+Battery charge
+Charge de la batterie
+
+Battery power
+Puissance de la batterie
+
+Below Normal
+Inférieure à la normale
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo réduit la priorité des compilations et autres tâches de fond pour que l’application active et Olo restent réactifs. Il détecte les processus bloqués, les fuites de mémoire et les consommations excessives.
+
+CPU frequency
+Fréquence du processeur
+
+CPU pressure
+Pression sur le processeur
+
+CPU usage
+Utilisation du processeur
+
+Cached memory
+Mémoire en cache
+
+Capture debug information
+Recueillir les données de débogage
+
+Cluster {}
+Groupe {}
+
+Control group
+Groupe de contrôle
+
+Copy Command Line
+Copier la ligne de commande
+
+Copy Command Lines
+Copier les lignes de commande
+
+Copy Process ID
+Copier l’identifiant du processus
+
+Copy Process IDs
+Copier les identifiants des processus
+
+Core file size
+Taille du vidage mémoire
+
+Core {}
+Cœur {}
+
+Cores {} to {}
+Cœurs {} à {}
+
+Data size
+Taille des données
+
+Decoder
+Décodeur
+
+Disk read
+Lecture du disque
+
+Disk write
+Écriture sur le disque
+
+Drawing a frame, 95th percentile
+Dessin, 95ᵉ centile
+
+Dropped in the last minute
+Perdues en une minute
+
+Each takes
+Par requête
+
+Encoder
+Encodeur
+
+Errors
+Erreurs
+
+Every program's
+Tous les programmes
+
+Every thermal sensor
+Toutes les sondes thermiques
+
+Failing
+Panne imminente
+
+File locks
+Verrous de fichiers
+
+File size
+Taille du fichier
+
+Finding
+Constat
+
+First to Go
+En premier
+
+Frames a second
+Images par seconde
+
+Full in
+Pleine dans
+
+Good
+Bon
+
+Highest
+Maximale
+
+I/O pressure
+Pression sur les E/S
+
+I/O stalled (all)
+Tous en attente d’E/S
+
+Isolated
+Isolé
+
+Its environment can be seen with full access.
+L’accès complet permet de voir son environnement.
+
+Its memory each holds
+Mémoire par programme
+
+Its memory each holds (other users' need full access)
+Mémoire par programme (accès complet requis pour les autres utilisateurs)
+
+Its open files can be seen with full access.
+L’accès complet permet de voir les fichiers ouverts.
+
+Its share
+Sa part
+
+Its share, of files
+Part des fichiers
+
+Its share, private
+Part privée
+
+Kernel Tuning
+Paramètres du noyau
+
+Lasts
+Autonomie restante
+
+Leaves zombies
+Laisse des processus zombies
+
+Locked in memory
+Verrouillé en mémoire
+
+Locked memory
+Mémoire verrouillée
+
+Lowest
+Minimale
+
+May run on:
+Processeurs autorisés :
+
+Memory keeps growing
+La mémoire utilisée augmente sans cesse
+
+Memory on the GPU
+Mémoire du GPU
+
+Memory stalled (all)
+Tous en attente de mémoire
+
+Network Interface
+Interface réseau
+
+Network Interfaces
+Interfaces réseau
+
+Network receive
+Réception réseau
+
+Network send
+Envoi réseau
+
+Nice priority
+Priorité nice
+
+No compressed swap
+Pas de swap compressé
+
+None: a kernel thread
+Aucun (fil du noyau)
+
+Normally
+Normalement
+
+Not running
+À l’arrêt
+
+Nothing: it's asleep
+Rien (en veille)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Désactivée. Une fois la supervision activée, Olo réduit la priorité des compilations et autres tâches de fond pour que l’application active et Olo restent réactifs. Il détecte les processus bloqués, les fuites de mémoire et les consommations excessives.
+
+Open Files
+Fichiers ouverts
+
+Pending signals
+Signaux en attente
+
+Private, changed
+Privée, modifiée
+
+Private, unchanged
+Privée, intacte
+
+Processors
+Processeurs
+
+Programs of other users show no name without full access
+Il faut un accès complet pour voir les noms des programmes des autres utilisateurs
+
+Reaching app_server, typically
+Délai habituel jusqu’à app_server
+
+Read-only
+Lecture seule
+
+Real-time (first in, first out)
+Temps réel (FIFO)
+
+Real-time (round-robin)
+Temps réel (tourniquet)
+
+Received and sent
+Reçu et envoyé
+
+Render
+Rendu
+
+Reports a second
+Rapports par seconde
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Des rapports manquent quand la souris bouge. Le récepteur est peut-être en veille USB (la règle udev d’Olo l’en empêche) ou la liaison à 2,4 GHz perd des paquets. Rapprochez le récepteur.
+
+Resident
+Résidente
+
+Resources
+Ressources
+
+Scan-out
+Sortie vidéo
+
+Scheduling
+Ordonnancement
+
+Seems stuck
+Semble bloqué
+
+Shared, changed
+Partagée, modifiée
+
+Shared, unchanged
+Partagée, intacte
+
+Show Program in Tracker
+Afficher le programme dans Tracker
+
+Show Programs in Tracker
+Afficher les programmes dans Tracker
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Certains gestes ont attendu car le fil de dessin d’app_server, qui traite aussi les rapports du pavé tactile, était occupé.
+
+Sooner
+Plus tôt
+
+Stack size
+Taille de la pile
+
+Swap in memory, compressed
+Swap compressé en mémoire
+
+Swap space
+Espace d’échange
+
+Swapped out
+En swap
+
+System time
+Temps système
+
+Temperatures
+Températures
+
+The mouse's reports arrive as they should
+Les rapports de la souris arrivent normalement
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+La supervision n’a détecté aucun problème avec ce processus et n’a pas modifié sa priorité.
+
+The supervisor is off
+La supervision est désactivée
+
+Touch the pad to see how quickly its reports arrive
+Touchez le pavé tactile pour voir la latence
+
+Touches reach app_server as they come
+Les gestes parviennent sans délai à app_server
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Activez la supervision dans les préférences de performances ou avec la jauge de Deskbar. Elle réduit la priorité des tâches de fond et détecte les processus bloqués, les fuites de mémoire et les consommations excessives.
+
+Urgent
+Urgent
+
+Used memory
+Mémoire utilisée
+
+User time
+Temps utilisateur
+
+Waiting for I/O
+Attente d’E/S
+
+What each part draws
+Puissance par composant
+
+What it maps can be seen with full access.
+L’accès complet permet de voir les projections en mémoire.
+
+Worn
+Usé
+
+hard disk
+disque dur
+
+of {} · {} available
+sur {} · {} disponibles
+
+removable
+amovible
+
+resting
+au repos
+
+solid-state
+SSD
+
+still
+immobile
+
+unlimited
+illimité
+
+{n} findings
+one: {n} constat
+other: {n} constats
+
+{n} processes
+one: {n} processus
+other: {n} processus
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 et 15 minutes)
+
+{} (read-only)
+{} (lecture seule)
+
+{} driver
+Pilote {}
+
+{} driver · asleep: nothing is using it
+Pilote {} · en veille car inutilisé
+
+{} holds
+Occupation de {}
+
+{} hours, {} times
+{} heures, {} démarrages
+
+{} read, {} written
+{} lus, {} écrits
+
+{} urgent
+urgents : {}
+
+{} voluntary, {} forced
+{} volontaires, {} forcés
+
+{}% sure
+Fiabilité de {} %
+
+{}: {} to {}, now {}
+{} : de {} à {}, actuellement {}
+
+GPU Clock
+Fréquence du GPU
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server n’a pas encore signalé d’écran ou cette session n’a pas d’écran propre.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+Pour chaque image perdue, app_server consigne le temps de dessin total et par étape, le retard après le retour vertical et les autres causes de retard. Ouvrez Logs et filtrez sur « frames ». L’enregistrement continue jusqu’au redémarrage d’app_server.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+Un petit modèle local de vos commandes peut fournir les suggestions grises de brush. Il tient compte de votre saisie, du dossier, des commandes précédentes dans ce shell, de l’heure et du jour. Activez-le dans Préférences ▸ Terminal.
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+Activé. brush lancera olo-complete à la prochaine saisie.
+
+TCP's bytes, each second
+Octets TCP par seconde
+
+TCP's bytes, each second (other users' need full access)
+Octets TCP par seconde (accès complet requis pour les autres utilisateurs)
+
+Cool: a little ahead of the heat
+Frais (ventilation un peu plus tôt)
+
+Cooler: well ahead of the heat, and louder
+Plus frais (ventilation plus précoce et plus bruyante)
+
+Coolest: at the first sign of work, the loudest
+Le plus frais (ventilation dès la première activité, bruit maximal)
+
+Auto: the firmware's own curve
+Auto (courbe du micrologiciel)
+
+realtime
+temps réel
+
+{} idle
+{} au repos
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}) : nice {} → {}, ordonnancement {}, E/S {}{}, motif : {}
+
+and {} as a whole idle
+et toute l’unité {} au repos
+
+Full Access
+Accès complet
+
+Asking for Full Access…
+Demande d’accès complet…
+
+Force Quit
+Forcer à quitter
+
+Hang Up (reload)
+Raccrocher (recharger)
+
+Quit and Dump Core
+Quitter et enregistrer l’image mémoire
+
+Terminate
+Terminer
+
+Kill
+Arrêter immédiatement
+
+User Signal 1
+Signal utilisateur 1
+
+User Signal 2
+Signal utilisateur 2

@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Activity Monitor fits the translated tabs
+
+*05:41* — The inspector makes room for all seven tabs. In a narrower window, a menu lists the same pages.
+
+![Activity Monitor fits the translated tabs](2026-12-17/054110-activity-monitor-fits-the-translated-tabs.png)
+
+### Activity Monitor before the German tab fix
+
+*05:41* — The process inspector mixed English and German and shortened six of the seven tab labels.
+
+![Activity Monitor before the German tab fix](2026-12-17/054109-activity-monitor-before-the-german-tab-fix.png)
+
 ### Activity Monitor says when Tuning has no settings
 
 *04:37*
