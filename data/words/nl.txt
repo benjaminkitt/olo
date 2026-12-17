@@ -3378,11 +3378,20 @@ Choose None of These {n}
 one: Selectie van {n} onderdeel opheffen
 other: Selectie van deze {n} onderdelen opheffen
 
+Choose Problems
+Problemen kiezen
+
+Choose Recommendations
+Aanbevelingen kiezen
+
 Choose SSH Key…
 SSH-sleutel kiezen…
 
 Choose Selected
 Selectie kiezen
+
+Choose Suggestions
+Suggesties kiezen
 
 Choose These {n}
 one: {n} onderdeel kiezen

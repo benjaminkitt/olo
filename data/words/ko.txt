@@ -3361,11 +3361,20 @@ Choose None
 Choose None of These {n}
 other: {n}개 모두 선택 해제
 
+Choose Problems
+문제 선택
+
+Choose Recommendations
+권장 사항 선택
+
 Choose SSH Key…
 SSH 키 선택…
 
 Choose Selected
 선택한 항목 선택
+
+Choose Suggestions
+제안 선택
 
 Choose These {n}
 other: 이 {n}개 선택

@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Doctor distinguishes recommendations from suggestions in Chinese
+
+*04:08*
+
+![Doctor distinguishes recommendations from suggestions in Chinese](2026-12-17/040836-doctor-distinguishes-recommendations-from-sugges.png)
+
+### Doctor used the same Chinese label for two filters
+
+*04:08*
+
+![Doctor used the same Chinese label for two filters](2026-12-17/040835-doctor-used-the-same-chinese-label-for-two-filte.png)
+
 ### Doctor identifies the kernel update
 
 *03:33*

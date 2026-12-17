@@ -1113,8 +1113,11 @@ Choose Conversation…
 Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
 Choose None
 Choose None of These {n}
+Choose Problems
+Choose Recommendations
 Choose SSH Key…
 Choose Selected
+Choose Suggestions
 Choose These {n}
 Choose This Folder
 Choose a Folder

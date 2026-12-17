@@ -3361,11 +3361,20 @@ Choose None
 Choose None of These {n}
 other: 取消选择这 {n} 项
 
+Choose Problems
+选择问题
+
+Choose Recommendations
+选择推荐项
+
 Choose SSH Key…
 选择 SSH 密钥…
 
 Choose Selected
 选择所选项
+
+Choose Suggestions
+选择建议
 
 Choose These {n}
 other: 选择这 {n} 项
@@ -14231,13 +14240,13 @@ Recent Requests
 最近的请求
 
 Recommendation
-建议
+推荐项
 
 Recommendations
-建议
+推荐项
 
 Recommended
-建议
+推荐
 
 Recommended by another package
 其他软件包推荐
@@ -23543,7 +23552,7 @@ other: {n} 个带入的程序
 other: {n} 个程序无法登录
 
 {n} recommendations
-other: {n} 条建议
+other: {n} 个推荐项
 
 {n} requests
 other: {n} 次请求
@@ -23600,7 +23609,7 @@ other: {n} 个已停止（已隐藏）
 other: {n} 个已停止（已隐藏）。
 
 {n} suggestions
-other: {n} 条提议
+other: {n} 条建议
 
 {n} sync changes to review
 other: 有 {n} 项同步更改待确认

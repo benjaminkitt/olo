@@ -3361,11 +3361,20 @@ Choose None
 Choose None of These {n}
 other: この{n}件の選択を解除
 
+Choose Problems
+問題を選択
+
+Choose Recommendations
+推奨事項を選択
+
 Choose SSH Key…
 SSH 鍵を選択…
 
 Choose Selected
 選択したものを選ぶ
+
+Choose Suggestions
+提案を選択
 
 Choose These {n}
 other: この{n}件を選択

@@ -3412,11 +3412,20 @@ few: Снять выделение ({n})
 many: Снять выделение ({n})
 other: Снять выделение ({n})
 
+Choose Problems
+Выбрать проблемы
+
+Choose Recommendations
+Выбрать рекомендации
+
 Choose SSH Key…
 Выбрать ключ SSH…
 
 Choose Selected
 Выбрать выделенную
+
+Choose Suggestions
+Выбрать подсказки
 
 Choose These {n}
 one: Выбрать отмеченные ({n})

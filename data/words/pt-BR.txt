@@ -3378,11 +3378,20 @@ Choose None of These {n}
 one: Desmarcar {n} item
 other: Desmarcar estes {n} itens
 
+Choose Problems
+Selecionar problemas
+
+Choose Recommendations
+Selecionar recomendações
+
 Choose SSH Key…
 Escolher chave SSH…
 
 Choose Selected
 Escolher a selecionada
+
+Choose Suggestions
+Selecionar sugestões
 
 Choose These {n}
 one: Selecionar {n} item

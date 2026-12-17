@@ -21152,23 +21152,22 @@ the button for what's checked are under the list, as a dialog's
 buttons: the kit's pattern for acting on what's chosen
 (`olo_kit::chosen`, "Acting on what's chosen" above; Ben, 2026-11-14:
 "the fix all button only fixes all problems but there's no way to
-apply all suggestions. we need a way to do both and either/or"). The
-problems (Critical, Problem, Recommended: kind
-`NEEDED`, "Fix") start checked, the suggestions (`SUGGESTED`, "Apply")
-don't; what the person checks is kept (`Chosen`, in the saved state,
-for findings still listed). "Choose: All · Problems · Suggestions ·
-None" checks every one of them, of a kind, or none, and the default
-button does what's checked and says so: "Fix 2 Problems", "Apply 1
-Suggestion", "Fix 2 and Apply 3" (⇧⌘F, `fix-all`; dimmed with nothing
-checked). The Fix menu has the same (`chosen::menu`): the button's
-item, Choose All (⌘A, Doctor's `choose-all` in `app_keys`), Choose
-Problems, Choose Suggestions, Choose None. A finding being fixed is
-out of what's chosen and its box dimmed until it's done. Which latches
-are open, and what's checked, come back after an upgrade. `OLO_DOCTOR_DEMO=1`
-(`demo.rs`) shows a made-up report, one of every kind, a fine list with
-an undo, an ignored finding, without looking at the computer it runs on
-or telling its Deskbar; its fixes change nothing (one fails, to show a
-failure), so the window can be tried headless. Its file limits are
+apply all suggestions. we need a way to do both and either/or"). Doctor
+checks problems and recommendations by default and leaves suggestions
+unchecked. It remembers your choices for findings still listed. The
+footer links let you choose All, Problems, Recommendations, Suggestions
+or None. In a narrow window the links fold into a Choose menu. The
+default button (⇧⌘F, `fix-all`) says what it will do, such as “Fix 1
+Recommendation”, “Apply 1 Suggestion” or “Fix 2 and Apply 3”. The Fix
+menu offers the same choices, including Choose All (⌘A). Its commands
+keep their original numbers. `choose-kind-1` selects suggestions and
+`choose-kind-2` selects recommendations. While a fix runs, Doctor dims
+the checkbox for that finding and leaves it out of the selection.
+After an upgrade, Doctor restores the open sections and the selection.
+`OLO_DOCTOR_DEMO=1` (`demo.rs`) shows a made-up report with every kind
+of finding, an undo and an ignored finding. It runs without checking
+the computer or notifying Deskbar. Its fixes change nothing. One fails
+to show how Doctor reports a failure. Its file limits are
 the checks' own words on a made-up computer (`checks::file_limits_demo`);
 `OLO_DOCTOR_DEMO=limits` shows them alone, short and as they should
 be, to look at their words at every scale.

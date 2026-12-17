@@ -3378,11 +3378,20 @@ Choose None of These {n}
 one: इन {n} का चयन हटाएँ
 other: इन {n} का चयन हटाएँ
 
+Choose Problems
+समस्याएँ चुनें
+
+Choose Recommendations
+अनुशंसाएँ चुनें
+
 Choose SSH Key…
 SSH कुंजी चुनें…
 
 Choose Selected
 चुना हुआ लें
+
+Choose Suggestions
+सुझाव चुनें
 
 Choose These {n}
 one: ये {n} चुनें

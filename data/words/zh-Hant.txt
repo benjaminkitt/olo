@@ -3361,11 +3361,20 @@ Choose None
 Choose None of These {n}
 other: 取消選擇這 {n} 項
 
+Choose Problems
+選擇問題
+
+Choose Recommendations
+選擇推薦項目
+
 Choose SSH Key…
 選擇 SSH 金鑰…
 
 Choose Selected
 選擇所選項目
+
+Choose Suggestions
+選擇建議
 
 Choose These {n}
 other: 選擇這 {n} 項
@@ -14231,13 +14240,13 @@ Recent Requests
 最近的要求
 
 Recommendation
-建議
+推薦項目
 
 Recommendations
-建議
+推薦項目
 
 Recommended
-建議
+推薦
 
 Recommended by another package
 其他套件建議
@@ -23543,7 +23552,7 @@ other: {n} 個帶入的程式
 other: {n} 個程式無法登入
 
 {n} recommendations
-other: {n} 項建議
+other: {n} 個推薦項目
 
 {n} requests
 other: {n} 次請求
@@ -23600,7 +23609,7 @@ other: {n} 個已停止（已隱藏）
 other: {n} 個已停止（已隱藏）。
 
 {n} suggestions
-other: {n} 項提議
+other: {n} 項建議
 
 {n} sync changes to review
 other: 有 {n} 項同步更改待確認

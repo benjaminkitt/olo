@@ -3378,11 +3378,20 @@ Choose None of These {n}
 one: No elegir
 other: No elegir ninguna de estas {n}
 
+Choose Problems
+Elegir problemas
+
+Choose Recommendations
+Elegir recomendaciones
+
 Choose SSH Key…
 Elegir clave SSH…
 
 Choose Selected
 Elegir la seleccionada
+
+Choose Suggestions
+Elegir sugerencias
 
 Choose These {n}
 one: Elegir
