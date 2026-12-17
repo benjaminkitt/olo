@@ -21,6 +21,8 @@ cmd:python3 python
 cmd:m4 m4
 cmd:git git
 cmd:git-lfs git-lfs
+cmd:patchelf patchelf
+cmd:openssl openssl
 cmd:zig zig
 
 pc:wayland-server wayland
@@ -48,6 +50,7 @@ pc:libelf libelf
 # software driver, lavapipe.
 glob:/usr/lib64/dri/*.so mesa glob:/usr/lib/dri/*.so
 lib:libvulkan.so.1 vulkan-icd-loader
+lib:libpulse.so.0 libpulse
 glob:/usr/share/vulkan/icd.d/*.json vulkan-swrast glob:/usr/share/vulkan/icd.d/lvp_icd*.json
 file:/usr/libexec/fprintd fprintd file:/usr/lib/fprintd
 cmd:pipewire pipewire

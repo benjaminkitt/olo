@@ -336,6 +336,14 @@ pub fn computer_note(c: &Computer) -> String {
     olo_kit::tr!("{}, {}; {} GB free.", system, bundle::arch(), format_args!("{:.0}", c.free as f64 / (1u64 << 30) as f64))
 }
 
+pub fn placement_failure(what: &str, error: bundle::PlacementError) -> Event {
+    let (why, advice) = match error {
+        bundle::PlacementError::Busy => (olo_kit::tr!("Another Olo installation is running.").into(), olo_kit::tr!("Wait for it to finish, then try again.")),
+        bundle::PlacementError::Copy(why) => (why, olo_kit::tr!("Make some room in your home folder, then try again.")),
+    };
+    Event::Failed { what: what.into(), why, advice: advice.into() }
+}
+
 /// Install Olo: `choices`, the archive `given` (else the latest
 /// release), telling `tell` how it goes; stopped when `stop` is set.
 pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, tell: impl Fn(Event) + Send + Sync + 'static) {
@@ -401,7 +409,11 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     }
 
     let what = stage();
-    let source = match bundle::find(given.as_deref()) {
+    let release = match given.is_none().then(bundle::latest).transpose() {
+        Ok(release) => release,
+        Err(e) => return say(fail(olo_kit::tr!("Finding Olo"), e, olo_kit::tr!("Check the network connection, then try again."))),
+    };
+    let source = match release.as_ref().map_or_else(|| bundle::find(given.as_deref()), |r| Ok(r.source.clone())) {
         Ok(s) => s,
         Err(e) => return say(fail(olo_kit::tr!("Finding Olo"), e, olo_kit::tr!("Check the network connection, then try again."))),
     };
@@ -415,7 +427,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
         Vec::new()
     };
     let mut last = -1i64;
-    let archives = bundle::fetch(&source, &skip, &stop, &mut |file, files, got, total| {
+    let mut progress = |file: usize, files: usize, got: u64, total: u64| {
         let mb = (got >> 20) as i64 + ((file as i64) << 40);
         if mb != last {
             last = mb;
@@ -425,7 +437,11 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
             let text = if files > 1 { olo_kit::tr!("Part {} of {}: {}", file, files, text) } else { text };
             say(Event::Progress { share, text });
         }
-    });
+    };
+    let archives = match &release {
+        Some(r) => bundle::fetch_verified(&source, &r.sums, &skip, &bundle::cache_dir(), &stop, &mut progress),
+        None => bundle::fetch(&source, &skip, &stop, &mut progress),
+    };
     let archives = match archives {
         Ok(a) => a,
         Err(_) if stopped() => return say(Event::Stopped),
@@ -451,17 +467,24 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
         Err(e) => return say(fail(what, e, olo_kit::tr!("Try again: if the archive was damaged, it's downloaded again."))),
     };
     let version = bundle::version_of(&olo);
+    if stopped() {
+        return say(Event::Stopped);
+    }
+    if release.as_ref().is_some_and(|r| r.version != version) {
+        return say(fail(what, olo_kit::tr!("The update changed. Check again before installing.").into(), olo_kit::tr!("Check the network connection, then try again.")));
+    }
 
     let what = stage();
     let mut last = 0u64;
-    if let Err(e) = bundle::place(&olo, &c.home, &mut |done, total| {
+    let placement = match bundle::place_files(&olo, &c.home, &mut |done, total| {
         if done == total || done >= last + 25 {
             last = done;
             say(Event::Progress { share: Some(done as f32 / total.max(1) as f32), text: olo_kit::tr!("{} of {} files", done, total) });
         }
     }) {
-        return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again.")));
-    }
+        Ok(placement) => placement,
+        Err(e) => return say(placement_failure(what, e)),
+    };
 
     let what = stage();
     let steps = match session_steps(&c, &olo) {
@@ -525,6 +548,9 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
         Err(e) => say(Event::Note(olo_kit::tr!("Olo couldn't be made your session ({}): choose it from the login screen's gear.", e))),
     }
     let _ = std::fs::remove_dir_all(&staging);
+    if let Err(e) = placement.record_install(release.as_ref()) {
+        return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again.")));
+    }
     say(Event::Done { version, restart });
 }
 

@@ -770,6 +770,9 @@ About {}
 About…
 À propos…
 
+Above the Tray
+Au-dessus de la zone d’état
+
 Acceleration:
 Accélération :
 
@@ -2223,6 +2226,9 @@ En bas
 At the Start
 Au début
 
+At the Top
+En haut
+
 At the start
 Au début
 
@@ -2978,6 +2984,24 @@ Caméra ne peut pas lire l’image envoyée par {}.
 Camera couldn’t open {}.
 Caméra n’a pas pu ouvrir {}.
 
+Camera key failed
+Échec de la touche caméra
+
+Camera not found
+Caméra introuvable
+
+Camera off
+Caméra désactivée
+
+Camera on
+Caméra activée
+
+Camera still off
+Caméra toujours désactivée
+
+Camera still on
+Caméra toujours activée
+
 Can't make {}: {}
 Impossible de créer {} : {}
 
@@ -3073,18 +3097,6 @@ Plafonner les données non écrites en mémoire
 
 Caps Lock is another Control key
 Utiliser Verr. Maj comme touche Contrôle
-
-Turn on another display before switching off {}.
-Allumez un autre écran avant d’éteindre {}.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo n’a pas pu éteindre {}. L’écran reste allumé.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo n’a pas pu rétablir les réglages précédents de {}. Vérifiez les réglages d’affichage.
-
-{} is switched off.
-{} est éteint.
 
 Capture Client Requests Again
 Capturer à nouveau les requêtes des clients
@@ -3351,11 +3363,20 @@ Choose None of These {n}
 one: Ne pas choisir
 other: Ne choisir aucune de ces {n}
 
+Choose Problems
+Choisir les problèmes
+
+Choose Recommendations
+Choisir les recommandations
+
 Choose SSH Key…
 Choisir une clé SSH…
 
 Choose Selected
 Choisir la sélection
+
+Choose Suggestions
+Choisir les suggestions
 
 Choose These {n}
 one: Choisir
@@ -3642,6 +3663,9 @@ Cliquez sur un anneau pour ouvrir un dossier, sur le centre pour remonter ; gl
 
 Click a shortcut to give it other keys.
 Cliquez sur un raccourci pour lui donner d’autres touches.
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+Cliquez sur un espace de travail pour y accéder. Faites glisser une fenêtre vers un autre espace de travail pour la déplacer.
 
 Click an event to see it here; double-click it to change it.
 Cliquez sur un événement pour le voir ici ; double-cliquez pour le modifier.
@@ -5098,6 +5122,9 @@ La Deskbar ne se replie qu’en haut à droite, où elle ne couvre aucune fenêt
 Deskbar shows: {}
 La Deskbar affiche : {}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+La Deskbar s’est arrêtée. Olo a tenté cinq fois de la relancer. Dans Services, sélectionnez Deskbar pour consulter son journal ou la relancer.
+
 Deskbar:
 Deskbar :
 
@@ -5408,6 +5435,9 @@ Ne pas annuler
 
 Don’t Make It
 Ne pas le créer
+
+Don’t Save
+Ne pas enregistrer
 
 Don’t Trust
 Ne pas faire confiance
@@ -6183,6 +6213,9 @@ Luminosité de tout le reste
 
 Everything it needs looked for, in {}.
 Tout ce qu’il faut cherché, dans {}.
+
+Exit Full Screen
+Quitter le plein écran
 
 Exit code
 Code de sortie
@@ -7525,6 +7558,9 @@ En cache
 Hold Fn (🌐) for F1 to F12.
 Maintenez Fn (🌐) pour F1 à F12.
 
+Hold a letter for its accents
+Maintenir une lettre enfoncée pour ses accents
+
 Hold duration:
 Durée d’appui :
 
@@ -7659,6 +7695,9 @@ IMAP sur TLS utilise le port 993.
 
 INI
 INI
+
+Leftovers
+Restes
 
 IP Address: {}
 Adresse IP : {}
@@ -8063,6 +8102,9 @@ Installer l’assistant…
 Install the Rule
 Installer la règle
 
+Install the Service
+Installer le service
+
 Install the Vault service again if it doesn’t start.
 Si le service du coffre ne démarre pas, installez-le à nouveau.
 
@@ -8441,8 +8483,23 @@ Caméra suivante
 No Camera
 Aucune caméra
 
+No app can use it
+Aucune app ne peut l’utiliser
+
+No built-in camera
+Aucune caméra intégrée
+
+Olo Doctor sets up this key
+Olo Doctor configure cette touche
+
 Olo can’t verify the fan record
 Olo ne peut pas vérifier le registre des ventilateurs
+
+Olo couldn’t confirm it’s the same camera
+Pas confirmée comme la même
+
+Olo couldn’t read the cameras
+Olo n’a pas pu lire les caméras
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo n’a pas pu enregistrer votre choix de Chrome. Réessayez ou choisissez « Télécharger celui d’Olo ».
@@ -8453,8 +8510,20 @@ Olo n’a trouvé aucune caméra sur cet ordinateur.
 Olo isn’t allowed to open {}.
 Olo n’est pas autorisé à ouvrir {}.
 
+Olo couldn’t turn off {}
+Olo n’a pas pu désactiver {}
+
+Olo couldn’t turn on {}
+Olo n’a pas pu activer {}
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo a enregistré votre choix, mais n’a pas pu lancer le Chrome installé.
+
+Olo's camera key service is out of date
+Le service de la touche caméra d’Olo n’est pas à jour
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Le service caméra d’Olo fonctionne (olo-camera.service). Seul un appui sur la touche réactive la caméra.
 
 Olo’s fan curve
 Courbe de ventilation d’Olo
@@ -8522,6 +8591,15 @@ La caméra s’est arrêtée au début de la vidéo.
 The photo couldn’t be saved: {}
 La photo n’a pas pu être enregistrée : {}
 
+The camera key can turn the camera off
+La touche caméra peut désactiver la caméra
+
+The camera key can't turn the camera off
+La touche caméra ne peut pas désactiver la caméra
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+La touche caméra du clavier peut désactiver la caméra intégrée pour tous les programmes à la fois, sa caméra infrarouge aussi, donc le déverrouillage par le visage attend. Seul un nouvel appui sur la touche la réactive. Aucun programme ne le peut, même en envoyant la touche. C’est le noyau qui fait le changement, et seul l’administrateur peut l’autoriser. La réparation installe olo-camera.service, qui exécute olo-camera-key en tant que root. Il lit la touche directement sur le clavier.
+
 The power modes can't set the fans
 Les modes d’énergie ne peuvent pas régler les ventilateurs
 
@@ -8552,6 +8630,9 @@ La vidéo n’a pas pu être enregistrée : {}
 The video couldn’t be started: {}
 La vidéo n’a pas pu démarrer : {}
 
+The workspace pager appears when Deskbar is in a corner.
+Le sélecteur d’espaces de travail apparaît quand Deskbar se trouve dans un coin.
+
 There isn’t enough USB bandwidth for {}.
 La bande passante USB est insuffisante pour {}.
 
@@ -8563,6 +8644,13 @@ Retardateur :
 
 Video
 Vidéo
+
+Remove the partial files from {n} interrupted downloads.
+one: Ce qu’a laissé {n} téléchargement interrompu est supprimé.
+other: Ce qu’ont laissé {n} téléchargements interrompus est supprimé.
+
+Clean pacman’s package cache?
+Vider le cache des paquets de pacman ?
 
 Your account can’t read {}.
 Votre compte ne peut pas lire {}.
@@ -8620,6 +8708,13 @@ le serveur audio s’est arrêté
 
 there was no microphone
 il n’y avait pas de micro
+
+Update the Service
+Mettre à jour le service
+
+{n} interrupted downloads
+one: {n} téléchargement interrompu
+other: {n} téléchargements interrompus
 
 {} from {} replaces {}, which is removed.
 {} de {} remplace {}, qui est supprimé.
@@ -11008,6 +11103,9 @@ Nice
 Night Mode
 Mode nuit
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11155,8 +11253,11 @@ Aucun navire en mer
 No To-Do Chosen
 Aucune tâche sélectionnée
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Aucun VPN. Importez une configuration WireGuard ou ajoutez-en un avec l’app de son fabricant.
+No VPNs
+Aucun VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Importez une configuration WireGuard ou ajoutez-en un avec l’app de votre fournisseur.
 
 No account
 Aucun compte
@@ -12772,6 +12873,9 @@ Ouvrir le groupe enregistré
 Open Screenshot
 Ouvrir la capture
 
+Open Services
+Ouvrir Services
+
 Open Sign-In Page
 Ouvrir la page de connexion
 
@@ -12936,6 +13040,9 @@ Ordre :
 
 Original
 Original
+
+Orrery
+Orrery
 
 Other
 Autre
@@ -14015,6 +14122,9 @@ Pluie et grésil
 
 Rain and snow
 Pluie et neige
+
+Raise Limit…
+Augmenter la limite…
 
 Raise Soft Limit to Hard
 Relever la limite souple à la dure
@@ -16273,6 +16383,9 @@ Afficher les autres notifications du téléphone
 Show the places a window can go
 Montrer les emplacements possibles d'une fenêtre
 
+Show the time
+Afficher l'heure
+
 Show typing immediately
 Afficher la frappe immédiatement
 
@@ -16512,6 +16625,9 @@ En sommeil
 
 Sleet
 Neige fondue
+
+Slipstream
+Slipstream
 
 Slot {}
 Emplacement {}
@@ -21242,6 +21358,12 @@ Espace de travail 8
 Workspace 9
 Espace de travail 9
 
+Workspace Pager
+Sélecteur d’espaces de travail
+
+Workspace {}
+Espace de travail {}
+
 Workspace:
 Espace de travail :
 
@@ -21673,6 +21795,9 @@ other: et {n} autres volets
 and {} more
 et {} de plus
 
+another action replaced the quit
+Une autre action a remplacé la fermeture.
+
 another program set the fans’ curves
 un autre programme a réglé les courbes des ventilateurs
 
@@ -21717,6 +21842,9 @@ au plus {}
 
 at once
 aussitôt
+
+at the bottom
+en bas
 
 at {}
 à {}
@@ -23068,6 +23196,9 @@ moins d’une minute
 
 under a second
 moins d’une seconde
+
+under the tray
+sous la zone de notification
 
 unknown
 inconnu
@@ -24445,6 +24576,18 @@ Le mode auto a arrêté {} : un message ne lui permettra pas de continuer. Tap
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} est arrêté, tous ses fichiers sont encore là. Réessayer reprend là où il en était ; Revenir redémarre {} comme avant.
 
+Turn on another display before switching off {}.
+Allumez un autre écran avant d’éteindre {}.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo n’a pas pu éteindre {}. L’écran reste allumé.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo n’a pas pu rétablir les réglages précédents de {}. Vérifiez les réglages d’affichage.
+
+{} is switched off.
+{} est éteint.
+
 {} is the host’s own address: it isn’t opened here.
 {} est l’adresse propre de l’hôte : elle n’est pas ouverte ici.
 
@@ -25044,6 +25187,9 @@ Resté dans la corbeille : {}.
 
 {} wasn’t stopped: {}.
 {} n’a pas été arrêté : {}.
+
+{} went while it was off
+{} a disparu
 
 {} were not imported. “{}”: {}
 {} n’ont pas été importés. « {} » : {}
@@ -26508,6 +26654,9 @@ Doctor n’a pas pu rétablir les réglages OpenSSH. Vérifiez le fichier avant 
 
 OpenSSH prefers ML-KEM.
 OpenSSH privilégie ML-KEM.
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+Les réglages OpenSSH de cet ordinateur donnent déjà la priorité à ML-KEM.
 
 Choose the system upgrades to apply now.
 Choisissez les améliorations du système à appliquer maintenant.
@@ -28296,6 +28445,12 @@ Vérifiez la connexion réseau et réessayez. Les données téléchargées sont 
 Try again: if the archive was damaged, it's downloaded again.
 Réessayez. Si l’archive est endommagée, elle sera téléchargée à nouveau.
 
+Another Olo installation is running.
+Une autre installation d’Olo est en cours.
+
+Wait for it to finish, then try again.
+Attendez la fin de cette installation, puis réessayez.
+
 Make some room in your home folder, then try again.
 Libérez de l’espace dans votre dossier personnel et réessayez.
 
@@ -29961,11 +30116,11 @@ Autoriser la veille
 The other graphics card's power management failed
 La gestion de l’alimentation de l’autre carte graphique a échoué
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Le pilote de Linux (nouveau) n’a pas pu démarrer la carte. Elle est trop récente pour ce pilote.
+The nouveau module is loaded but does not control this card.
+Le module nouveau est chargé, mais ne pilote pas cette carte.
 
-No driver is installed for it.
-Aucun pilote n’est installé pour cette carte.
+Doctor could not check whether the driver package ({}) is installed.
+Doctor n’a pas pu vérifier si le paquet du pilote ({}) est installé.
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo et ses applications utilisent la puce graphique intégrée. Cela suffit au quotidien, mais ni une application qui demande la carte NVIDIA (jeu, CUDA) ni un écran branché à l’une de ses sorties ne la trouveront.
@@ -29976,8 +30131,11 @@ Olo et ses applications utilisent l’autre carte graphique. Cela suffit au quot
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo et ses applications utilisent la puce graphique {}. Cela suffit au quotidien, mais ni une application qui demande la carte NVIDIA (jeu, CUDA) ni un écran branché à l’une de ses sorties ne la trouveront.
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-Le pilote NVIDIA est installé. Redémarrez pour le compiler pour ce noyau et le lancer. Ce premier démarrage prendra quelques minutes de plus.
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+Le paquet du pilote NVIDIA ({}) est installé. Redémarrez l’ordinateur. Si la carte reste inactive, vérifiez que le module NVIDIA a été compilé et chargé pour le noyau actuel.
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+Le démarrage sécurisé est activé. Vérifiez que le noyau reconnaît la clé de signature du module comme une clé de confiance.
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 La correction installe le pilote NVIDIA ({} des dépôts du système) et les en-têtes du noyau pour le compiler pour ce noyau. Redémarrez ensuite. À l’invite, enregistrez sa clé de signature (Secure Boot).
@@ -30000,8 +30158,8 @@ Aucun des dépôts configurés ne propose le pilote NVIDIA. Activez le dépôt �
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 Aucun des dépôts configurés ne propose le pilote NVIDIA. Sous Fedora, activez le dépôt tiers NVIDIA ou ajoutez celui de RPM Fusion pour qu’Olo Doctor puisse l’installer.
 
-The NVIDIA graphics card has no working driver
-La carte graphique NVIDIA n’a pas de pilote fonctionnel
+No driver is active for the NVIDIA graphics card
+Aucun pilote n’est actif pour la carte graphique NVIDIA
 
 Intel graphics decodes every video
 La puce graphique Intel décode toutes les vidéos
@@ -30187,20 +30345,26 @@ Linux détecte les puces audio ({}), mais ignore comment elles sont raccordées 
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Il faut un noyau plus récent et linux-firmware avec les réglages des haut-parleurs de cet ordinateur. Olo Doctor proposera la mise à jour dès sa disponibilité.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Un noyau et un micrologiciel plus récents pourraient résoudre le problème ({}). Mettez tout le système à jour dans Mises à jour du système, puis redémarrez pour utiliser le nouveau noyau.
+A kernel update may restore sound.
+Une mise à jour du noyau pourrait rétablir le son.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Un micrologiciel plus récent pourrait résoudre le problème ({}). Mettez tout le système à jour dans Mises à jour du système.
+A firmware update may restore sound.
+Une mise à jour du micrologiciel pourrait rétablir le son.
+
+Kernel and firmware updates may restore sound.
+Des mises à jour du noyau et du micrologiciel pourraient rétablir le son.
+
+Update the whole system in OS Updates to install {}.
+Pour installer {}, mettez tout le système à jour dans Mises à jour du système.
 
 Open OS Updates
 Ouvrir Mises à jour du système
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Un noyau et un micrologiciel plus récents pourraient résoudre le problème. La correction installe {}. Redémarrez ensuite pour utiliser le nouveau noyau.
+Olo Doctor will install {}.
+Olo Doctor installera {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Un micrologiciel plus récent pourrait résoudre le problème. La correction installe {}.
+Restart the computer to use the new kernel.
+Redémarrez l’ordinateur pour utiliser le nouveau noyau.
 
 Install Driver Updates
 Installer les mises à jour des pilotes
@@ -30451,6 +30615,1076 @@ Les espaces de travail et les pages suivent vos doigts.
 
 Fingers to the right bring in the next workspace and go forward.
 Les doigts vers la droite amènent l’espace de travail suivant et vont en avant.
+
+About Browser
+À propos de Browser
+
+About Olo Desktop…
+À propos d’Olo Desktop…
+
+Add Bookmark
+Ajouter un signet
+
+Add Bookmark…
+Ajouter un signet…
+
+Add pages I visit to History
+Ajouter les pages visitées à l’historique
+
+Address Bar
+Barre d’adresse
+
+Agent is working
+Agent en activité
+
+All Tabs
+Tous les onglets
+
+All files
+Tous les fichiers
+
+All sites
+Tous les sites
+
+Allow notifications from this site for this visit?
+Autoriser les notifications de ce site pour cette visite ?
+
+Allow this site to use your camera for this call?
+Autoriser ce site à utiliser votre caméra pour cet appel ?
+
+Allow this site to use your microphone for this call?
+Autoriser ce site à utiliser votre microphone pour cet appel ?
+
+Allowed
+Autorisé
+
+Allowed once
+Autorisé une fois
+
+Ask to save or update passwords
+Proposer d’enregistrer ou de mettre à jour les mots de passe
+
+Audio
+Audio
+
+Autofill
+Remplissage automatique
+
+Autofill Card
+Remplir la carte
+
+Autofill Card ({})
+Remplir la carte ({})
+
+Autofill with Passwords
+Remplir avec Passwords
+
+Back to Tab
+Revenir à l’onglet
+
+Bing
+Bing
+
+Block
+Bloquer
+
+Block on All Sites
+Bloquer sur tous les sites
+
+Bluetooth is unavailable. Connect and touch your security key.
+Bluetooth est indisponible. Branchez votre clé de sécurité et touchez-la.
+
+Bookmark
+Signet
+
+Bookmarks
+Signets
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser (privé)
+
+Browser Task Manager
+Gestionnaire des tâches de Browser
+
+Browser and Ladybird update together.
+Browser et Ladybird se mettent à jour ensemble.
+
+Browser and services
+Browser et services
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser vous demande où enregistrer chaque fichier. Le sélecteur s’ouvre dans votre dossier Téléchargements.
+
+Browser cancelled the request because the window was not visible.
+Browser a annulé la demande car la fenêtre n’était pas visible.
+
+Browser cannot grant this permission.
+Browser ne peut pas accorder cette autorisation.
+
+Browser can’t save bookmarks, history or tabs.
+Browser ne peut pas enregistrer les signets, l’historique ni les onglets.
+
+Browser cleared this site’s data.
+Browser a effacé les données de ce site.
+
+Browser closed unexpectedly
+Browser s’est fermé de façon inattendue
+
+Browser could not display the page bitmap.
+Browser n’a pas pu afficher l’image de la page.
+
+Browser could not open the page.
+Browser n’a pas pu ouvrir la page.
+
+Browser couldn’t clear all site data.
+Browser n’a pas pu effacer toutes les données du site.
+
+Browser couldn’t open the selected files.
+Browser n’a pas pu ouvrir les fichiers sélectionnés.
+
+Browser couldn’t prepare a PDF of this page.
+Browser n’a pas pu préparer un PDF de cette page.
+
+Browser couldn’t read the document tree.
+Browser n’a pas pu lire l’arborescence du document.
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser n’a pas pu vérifier Ladybird. Réinstallez Browser et relancez la vérification.
+
+Browser couldn’t verify the site’s certificate.
+Browser n’a pas pu vérifier le certificat du site.
+
+Browser doesn’t trust the issuer of this certificate.
+Browser ne fait pas confiance à l’émetteur de ce certificat.
+
+Browser is using the camera and microphone. Click to stop both.
+Browser utilise la caméra et le microphone. Cliquez pour les arrêter.
+
+Browser is using the camera. Click to stop it.
+Browser utilise la caméra. Cliquez pour l’arrêter.
+
+Browser is using the microphone. Click to stop it.
+Browser utilise le microphone. Cliquez pour l’arrêter.
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+Browser recharge ces pages à votre retour. Si la mémoire vient à manquer, il peut libérer plus tôt celle des onglets en veille.
+
+Browser sends what you type to this provider only when you choose Search.
+Browser n’envoie votre saisie à ce moteur que si vous choisissez « Rechercher ».
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+Browser oubliera vos visites à la fermeture de la dernière fenêtre privée. Les fichiers enregistrés resteront sur le disque.
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser effacera les cookies et les données du site et de ses contenus intégrés. Vous devrez peut-être vous reconnecter.
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser effacera vos pages récentes et les suggestions de l’historique. Vos signets seront conservés.
+
+CPU (s)
+CPU (s)
+
+Camera and microphone in use
+Caméra et microphone en cours d’utilisation
+
+Camera in use
+Caméra en cours d’utilisation
+
+Cannot restore this page
+Impossible de restaurer cette page
+
+Capturing media
+Capture en cours
+
+Card
+Carte
+
+Certificate error
+Erreur de certificat
+
+Choose Files
+Choisir des fichiers
+
+Choose Search to send these words to the search provider.
+Choisissez « Rechercher » pour envoyer ces mots au moteur de recherche.
+
+Choose a passkey in Passwords to sign in.
+Choisissez une clé d’accès dans Passwords pour vous connecter.
+
+Choose a saved passkey to use on this page.
+Choisissez une clé d’accès enregistrée à utiliser sur cette page.
+
+Choose a username to fill.
+Choisissez le nom d’utilisateur à insérer.
+
+Choose a window or screen to share with this site.
+Choisissez la fenêtre ou l’écran à partager avec ce site.
+
+Choose how to use a passkey.
+Choisissez comment utiliser une clé d’accès.
+
+Choose pages from 1 to {}.
+Choisissez des pages entre 1 et {}.
+
+Choose the account that needs a one-time code.
+Choisissez le compte qui nécessite un code à usage unique.
+
+Choose the account whose password you want to fill.
+Choisissez le compte dont vous souhaitez insérer le mot de passe.
+
+Choose the account you want to use.
+Choisissez le compte à utiliser.
+
+Choose up to {} files at a time.
+Choisissez jusqu’à {} fichiers à la fois.
+
+Clear Data
+Effacer les données
+
+Clear Site Data…
+Effacer les données du site…
+
+Clear browsing history?
+Effacer l’historique de navigation ?
+
+Clear site data?
+Effacer les données du site ?
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+Lever un blocage permet aux sites de demander votre autorisation. Pour modifier l’accès d’un site, ouvrez « Autorisations des sites » dans Browser.
+
+Clipboard access
+Accès au presse-papiers
+
+Close Find
+Fermer la recherche
+
+Close another tab to free memory, then reload this page.
+Fermez un autre onglet pour libérer de la mémoire, puis rechargez cette page.
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+Fermer « {} » ? Vous risquez de perdre les modifications non enregistrées. Les autres onglets utilisant le même processus resteront ouverts.
+
+Closing Browser now will stop unfinished downloads.
+Si vous fermez Browser maintenant, les téléchargements en cours s’arrêteront.
+
+Complete
+Terminé
+
+Compositor
+Compositeur
+
+Computed value
+Valeur calculée
+
+Connect and touch a security key to create the passkey.
+Branchez une clé de sécurité et touchez-la pour créer la clé d’accès.
+
+Connect and touch your security key to sign in.
+Branchez votre clé de sécurité et touchez-la pour vous connecter.
+
+Connecting to your phone…
+Connexion au téléphone…
+
+Console
+Console
+
+Content peak
+Pic du contenu
+
+Couldn’t change the paper size.
+Impossible de modifier le format du papier.
+
+Couldn’t open Passwords.
+Impossible d’ouvrir Passwords.
+
+Couldn’t open the Save panel.
+Impossible d’ouvrir le panneau d’enregistrement.
+
+Couldn’t print on {}. {}
+Impossible d’imprimer sur {}. {}
+
+Couldn’t save the PDF. {}
+Impossible d’enregistrer le PDF. {}
+
+Couldn’t start printing this page.
+Impossible de lancer l’impression de cette page.
+
+Create Passkey
+Créer une clé d’accès
+
+Create a passkey for “{}”?
+Créer une clé d’accès pour « {} » ?
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · Connexion {} · Attente {} · Réception {} ms
+
+DOM
+DOM
+
+Default camera
+Caméra par défaut
+
+Default microphone
+Microphone par défaut
+
+Discarded
+Déchargé
+
+Download complete
+Téléchargement terminé
+
+Download failed
+Échec du téléchargement
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+Dupliquer l’onglet
+
+Embedded in {}
+Intégré à {}
+
+End Tab
+Arrêter l’onglet
+
+End Tab…
+Arrêter l’onglet…
+
+Engine adapter
+Adaptateur du moteur
+
+Enter an address or search
+Saisir une adresse ou une recherche
+
+Enter the PIN for your security key.
+Saisissez le code PIN de votre clé de sécurité.
+
+Evaluate in this page
+Évaluer dans cette page
+
+Extra Line Spacing
+Interligne élargi
+
+FPS
+IPS
+
+Fill Again
+Remplir à nouveau
+
+Fill Code
+Insérer le code
+
+Fill Password
+Insérer le mot de passe
+
+Fill Username
+Insérer le nom d’utilisateur
+
+Fill this field with the password you generated on this page?
+Remplir ce champ avec le mot de passe généré sur cette page ?
+
+Find on this page
+Rechercher dans cette page
+
+Finish on your phone.
+Terminez sur votre téléphone.
+
+Free memory after 20 minutes in the background
+Libérer la mémoire après 20 minutes en arrière-plan
+
+From your last session
+Dernière session
+
+Generate Password
+Générer un mot de passe
+
+Generate a 24-character password and fill this field?
+Générer un mot de passe de 24 caractères et remplir ce champ ?
+
+Get Code
+Obtenir le code
+
+HTTPS connection
+Connexion HTTPS
+
+Handles
+Descripteurs
+
+Hidden for {} min
+Masqué depuis {} min
+
+Hidden for {} s
+Masqué depuis {} s
+
+High resolution · 256 MiB
+Haute résolution · 256 Mio
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Si une page utilise plus de mémoire, Browser l’arrête. Vous pouvez la recharger. Même la limite la plus élevée laisse de la place aux autres apps.
+
+Image decoder
+Décodeur d’images
+
+Inactive Tabs
+Onglets inactifs
+
+Includes renderers shared with other tabs.
+Inclut les moteurs de rendu partagés avec d’autres onglets.
+
+Keep Awake
+Garder actif
+
+Large Text
+Grand texte
+
+Last hour
+Dernière heure
+
+Leave Page
+Quitter la page
+
+Leave this page?
+Quitter cette page ?
+
+Limit per page
+Limite par page
+
+Loading…
+Chargement…
+
+Local matches
+Résultats locaux
+
+Log
+Journal
+
+Loop
+Lire en boucle
+
+Make the window larger to review this request.
+Agrandissez la fenêtre pour examiner cette demande.
+
+Measuring…
+Mesure en cours…
+
+Media
+Médias
+
+Memory is low. Save your work before closing a tab.
+La mémoire est presque pleine. Enregistrez votre travail avant de fermer un onglet.
+
+Memory limit
+Limite de mémoire
+
+Memory pressure
+Pression mémoire
+
+Message from this page
+Message de cette page
+
+Microphone
+Microphone
+
+Microphone in use
+Microphone en cours d’utilisation
+
+More Accounts…
+Autres comptes…
+
+More Cards…
+Autres cartes…
+
+Mute Tab
+Couper le son de l’onglet
+
+New Private Window
+Nouvelle fenêtre privée
+
+No bookmarks yet.
+Aucun signet pour le moment.
+
+No downloads yet.
+Aucun téléchargement pour le moment.
+
+No matching passkey was found.
+Aucune clé d’accès correspondante.
+
+No recent pages.
+Aucune page récente.
+
+No renderer
+Aucun moteur de rendu
+
+No saved account has a one-time code for this site.
+Aucun compte enregistré n’a de code à usage unique pour ce site.
+
+Node
+Nœud
+
+Not Now
+Plus tard
+
+Notify me when a download finishes
+Me prévenir à la fin d’un téléchargement
+
+Off for {}
+Désactivé pour {}
+
+Offer saved logins and verification codes
+Proposer les identifiants enregistrés et les codes de vérification
+
+On for {}
+Activé pour {}
+
+Open Link in New Tab
+Ouvrir le lien dans un nouvel onglet
+
+Open Page
+Ouvrir une page
+
+Open Page…
+Ouvrir une page…
+
+Open Passwords
+Ouvrir Passwords
+
+Open in Chrome
+Ouvrir dans Chrome
+
+Open in Chrome…
+Ouvrir dans Chrome…
+
+Open in Viewer…
+Ouvrir dans Viewer…
+
+Open tab
+Onglet ouvert
+
+Open tabs stay in your session. Private windows leave no history or session.
+Les onglets ouverts restent dans votre session. Les fenêtres privées ne figurent ni dans l’historique ni dans la session.
+
+Open this address in Chrome?
+Ouvrir cette adresse dans Chrome ?
+
+Other Device…
+Autre appareil…
+
+Out of memory
+Mémoire épuisée
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+PSS indisponible
+
+PSS · PSI
+PSS · PSI
+
+Page
+Page
+
+Page Font
+Police de la page
+
+Page did not respond
+La page n’a pas répondu
+
+Page is busy
+Page occupée
+
+Page unavailable
+Page indisponible
+
+Pages
+Pages
+
+Parent
+Parent
+
+Passwords couldn’t complete this request.
+Passwords n’a pas pu traiter cette demande.
+
+Passwords couldn’t save this login.
+Passwords n’a pas pu enregistrer ces identifiants.
+
+Passwords didn’t respond.
+Passwords n’a pas répondu.
+
+Passwords has no matching passkey for this site.
+Passwords n’a pas de clé d’accès correspondante pour ce site.
+
+Passwords has no saved login for this site.
+Passwords n’a pas d’identifiants enregistrés pour ce site.
+
+Passwords saved this login.
+Passwords a enregistré ces identifiants.
+
+Passwords…
+Passwords…
+
+Picture in Picture
+Image dans l’image
+
+Pin Tab
+Épingler l’onglet
+
+Playing audio
+Lecture audio
+
+Preparing pages…
+Préparation des pages…
+
+Print Preview
+Aperçu avant impression
+
+Print preview
+Aperçu avant impression
+
+Privacy
+Vie privée
+
+Privacy Shield
+Protection de la vie privée
+
+Privacy Shield is unavailable for this page.
+La protection de la vie privée est indisponible sur cette page.
+
+Private
+Privé
+
+Private Window
+Fenêtre privée
+
+Property
+Propriété
+
+Protected page
+Page protégée
+
+Put tabs to sleep after
+Mettre les onglets en veille après
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+Le RSS compte les pages de mémoire partagées dans chaque processus.
+
+Read the clipboard?
+Lire le presse-papiers ?
+
+Reading Style
+Style de lecture
+
+Reading memory use…
+Lecture de la mémoire utilisée…
+
+Refresh to read this document.
+Actualisez pour lire ce document.
+
+Reinstall Browser to restore the missing engine.
+Réinstallez Browser pour restaurer le moteur manquant.
+
+Reload Page
+Recharger la page
+
+Reload Without Cache
+Recharger sans le cache
+
+Reload on selection
+Recharger à la sélection
+
+Reload the page to see its requests.
+Rechargez la page pour voir ses requêtes.
+
+Remove Bookmark
+Supprimer le signet
+
+Renderer processes and page frames sent to the display.
+Processus de rendu et images de la page envoyées à l’écran.
+
+Replace the password for “{}” in “{}”?
+Remplacer le mot de passe de « {} » dans « {} » ?
+
+Request from the frame at {}
+Demande du cadre situé à {}
+
+Requested files
+Fichiers demandés
+
+Reset Permissions
+Réinitialiser les autorisations
+
+Reset Reading Style
+Réinitialiser le style de lecture
+
+Restore Session…
+Restaurer la session…
+
+Restore Windows
+Restaurer les fenêtres
+
+Review Tabs…
+Examiner les onglets…
+
+Run
+Exécuter
+
+Running a worker
+Tâche en arrière-plan
+
+Sans Serif
+Sans empattements
+
+Save Download
+Enregistrer le téléchargement
+
+Save Login
+Enregistrer les identifiants
+
+Save and Open in Viewer
+Enregistrer et ouvrir dans Viewer
+
+Save as PDF
+Enregistrer au format PDF
+
+Save as PDF…
+Enregistrer au format PDF…
+
+Save the login for “{}” in Passwords?
+Enregistrer les identifiants de « {} » dans Passwords ?
+
+Saved password
+Mot de passe enregistré
+
+Saved the PDF.
+PDF enregistré.
+
+Saved the PDF. Viewer couldn’t open it. {}
+PDF enregistré. Viewer n’a pas pu l’ouvrir. {}
+
+Scan the code with your phone or touch your security key.
+Scannez le code avec votre téléphone ou touchez votre clé de sécurité.
+
+Screen sharing
+Partage d’écran
+
+Search provider
+Moteur de recherche
+
+Search {} for “{}”
+Rechercher « {1} » avec {0}
+
+Select a printer.
+Sélectionnez une imprimante.
+
+Select an element in DOM.
+Sélectionnez un élément dans le DOM.
+
+Selecting the tab will wake it.
+La sélection de l’onglet le réactivera.
+
+Sending the document…
+Envoi du document…
+
+Sent job {} to {}.
+Tâche {} envoyée à {}.
+
+Serif
+Avec empattements
+
+Set up Passwords on this computer first.
+Configurez d’abord Passwords sur cet ordinateur.
+
+Share files with {}
+Partager des fichiers avec {}
+
+Share your location until you stop or leave this page?
+Partager votre position jusqu’à ce que vous arrêtiez le partage ou quittiez la page ?
+
+Shared bitmap
+Image matricielle partagée
+
+Sharing a screen
+Partage d’un écran
+
+Sharing a window
+Partage d’une fenêtre
+
+Sharing location. Click to stop.
+Position partagée. Cliquez pour arrêter.
+
+Show Bookmarks
+Afficher les signets
+
+Show DOM
+Afficher le DOM
+
+Show Downloads when a transfer starts
+Afficher les téléchargements au début d’un transfert
+
+Show Suggestions
+Afficher les suggestions
+
+Show or Hide Controls
+Afficher ou masquer les commandes
+
+Sign In with Passkey
+Utiliser une clé d’accès
+
+Sign In with Passkey ({})
+Utiliser une clé d’accès ({})
+
+Site Permissions
+Autorisations des sites
+
+Sleep Tab
+Mettre l’onglet en veille
+
+Start Page
+Page de démarrage
+
+Stop Capture
+Arrêter la capture
+
+Stop Downloads
+Arrêter les téléchargements
+
+Stop Looping
+Arrêter la lecture en boucle
+
+Stop Page
+Arrêter la page
+
+Stop the downloads?
+Arrêter les téléchargements ?
+
+Stopping the page will lose any unsaved changes.
+L’arrêt de la page entraînera la perte des modifications non enregistrées.
+
+Subtitles
+Sous-titres
+
+Suggest tabs, bookmarks and history as I type
+Suggérer des onglets, des signets et des pages de l’historique pendant la saisie
+
+Tabs and Memory
+Onglets et mémoire
+
+Tabs and memory
+Onglets et mémoire
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+Les onglets avec du son, une caméra ou des modifications non enregistrées restent actifs. Vous pouvez aussi choisir « Garder actif » dans le menu Onglets.
+
+Task Manager
+Gestionnaire des tâches
+
+Test device
+Appareil de test
+
+The certificate belongs to another site.
+Le certificat appartient à un autre site.
+
+The certificate has expired.
+Le certificat a expiré.
+
+The certificate is not valid yet.
+Le certificat n’est pas encore valide.
+
+The code expires in {n} seconds.
+one: Le code expire dans {n} seconde.
+other: Le code expire dans {n} secondes.
+
+The computer has blocked this device.
+L’ordinateur a bloqué cet appareil.
+
+The installed engine matches this Browser build.
+Le moteur installé correspond à cette version de Browser.
+
+The limit is {} per page until Browser restarts, then {}.
+La limite par page passera de {} à {} au redémarrage de Browser.
+
+The limit is {} per page.
+La limite est de {} par page.
+
+The page changed. Inspect it again.
+La page a changé. Inspectez-la à nouveau.
+
+The page hasn’t logged a message.
+La page n’a enregistré aucun message.
+
+The page is not responding.
+La page ne répond pas.
+
+The page sent too many messages. Some are missing.
+La page a envoyé trop de messages. Certains manquent.
+
+The phone already has a passkey for this account.
+Le téléphone contient déjà une clé d’accès pour ce compte.
+
+The phone has no passkey for this site.
+Le téléphone ne contient aucune clé d’accès pour ce site.
+
+The process showing this page stopped.
+Le processus qui affichait cette page s’est arrêté.
+
+The security key has blocked PIN entry.
+La clé de sécurité a bloqué la saisie du code PIN.
+
+The security key has no passkey for this site.
+La clé de sécurité ne contient pas de clé d’accès pour ce site.
+
+The security key rejected that PIN. Try again.
+La clé de sécurité a refusé ce code PIN. Réessayez.
+
+These files are no longer downloading.
+Le téléchargement de ces fichiers est terminé.
+
+This computer allows {} per page, so that is the limit.
+Cet ordinateur permet au plus {} par page. Cette limite s’applique.
+
+This connection is not encrypted.
+Cette connexion n’est pas chiffrée.
+
+This library needs a newer version of Browser.
+Cette bibliothèque nécessite une version plus récente de Browser.
+
+This page ran out of memory.
+Cette page a épuisé la mémoire disponible.
+
+This phone cannot complete the request.
+Ce téléphone ne peut pas traiter la demande.
+
+This reply is too large to display.
+Cette réponse est trop longue pour être affichée.
+
+This security key already has a passkey for this account.
+Cette clé de sécurité contient déjà une clé d’accès pour ce compte.
+
+This security key cannot complete the request.
+Cette clé de sécurité ne peut pas traiter la demande.
+
+This site wants to read the text you copied.
+Ce site souhaite lire le texte que vous avez copié.
+
+Transferring data
+Transfert des données
+
+Turn Off for This Site
+Désactiver pour ce site
+
+Turn On for This Site
+Activer pour ce site
+
+Turn on Bluetooth to use a phone, or touch your security key.
+Activez Bluetooth pour utiliser un téléphone ou touchez votre clé de sécurité.
+
+Type an address above. Choose Search to send words to the web.
+Saisissez une adresse ci-dessus. Choisissez « Rechercher » pour chercher sur le web.
+
+Under 1 MiB
+Moins de 1 Mio
+
+Unlock Passwords to check whether you already saved this login.
+Déverrouillez Passwords pour vérifier si ces identifiants sont déjà enregistrés.
+
+Unlock Passwords to see your accounts for this site.
+Déverrouillez Passwords pour voir vos comptes sur ce site.
+
+Unlock Passwords…
+Déverrouiller Passwords…
+
+Unsaved changes
+Modifications non enregistrées
+
+Update Password
+Mettre à jour le mot de passe
+
+Update the password for “{}”?
+Mettre à jour le mot de passe de « {} » ?
+
+Use Code from Mail
+Utiliser le code de Mail
+
+Use Code from Messages
+Utiliser le code de Messages
+
+Use Privacy Shield
+Protéger la vie privée
+
+Use Strong Password
+Utiliser un mot de passe fort
+
+Use this field for your username on this site?
+Utiliser ce champ pour votre nom d’utilisateur sur ce site ?
+
+Using location
+Position en cours d’utilisation
+
+Video (Private)
+Vidéo (privée)
+
+Video decoder
+Décodeur vidéo
+
+Viewer…
+Viewer…
+
+Visible
+Visible
+
+Wait
+Attendre
+
+Waiting for the page
+En attente de la page
+
+Warning
+Avertissement
+
+Web Inspector
+Inspecteur web
+
+Whole browser
+Navigateur entier
+
+You may lose changes you made on this page.
+Vous risquez de perdre les modifications apportées à cette page.
+
+You stopped this page.
+Vous avez arrêté cette page.
+
+{n} nodes
+one: {n} nœud
+other: {n} nœuds
+
+{n} requests blocked
+one: {n} requête bloquée
+other: {n} requêtes bloquées
+
+{n} tabs
+one: {n} onglet
+other: {n} onglets
+
+{n} tabs. Select a tab to load its page.
+one: {n} onglet. Sélectionnez-le pour charger la page.
+other: {n} onglets. Sélectionnez un onglet pour charger sa page.
 
 MCPs & Skills
 MCP et compétences
@@ -30739,9 +31973,6 @@ Les raccourcis des commandes fonctionnent dans tous les profils de clavier.
 
 Replace Shortcut
 Remplacer le raccourci
-
-another action replaced the quit
-Une autre action a remplacé la fermeture.
 
 Account Pool
 Groupe de comptes
@@ -31038,3 +32269,2623 @@ other: Il manque {n} relais
 
 {} resumed in a fresh session with the saved transcript.
 {} a repris le travail dans une nouvelle session avec la transcription enregistrée.
+
+Active Only
+Actifs seulement
+
+Add a host to see its projects in Helm.
+Ajoutez un hôte pour voir ses projets dans Helm.
+
+Age
+Ancienneté
+
+Agent stopped
+Agent arrêté
+
+All Hosts
+Tous les hôtes
+
+All projects
+Tous les projets
+
+Approval
+Approbation
+
+Build slots: {} of {} in use
+Compilations : {} sur {}
+
+Checking hosts…
+Vérification des hôtes…
+
+Choose a conversation
+Choisissez une conversation
+
+Choose a response
+Choisissez une réponse
+
+Content filter
+Filtre de contenu
+
+Cut off
+Connexion perdue
+
+{} cut off at logout
+{} perdus à la sortie
+
+{} disconnected
+{} hors ligne
+
+Decision
+Décision
+
+Draining
+Termine sa tâche
+
+Exited with code {}
+Arrêt avec le code {}
+
+File sent
+Fichier envoyé
+
+Filter projects or agents…
+Filtrer les projets ou agents…
+
+Helm
+Helm
+
+Host unreachable
+Hôte inaccessible
+
+Job failed
+Échec de la tâche
+
+Job input
+Saisie pour la tâche
+
+Last connected {}
+Dernière connexion : {}
+
+Latest activity / Status Board
+Dernière activité / Tableau d’état
+
+Lead status and focus
+État et tâche du responsable
+
+Most urgent first
+Par ordre d’urgence
+
+Needs You
+Demandes
+
+Needs You ({})
+Demandes ({})
+
+Needs You Only
+Avec demandes
+
+Needs you
+À traiter
+
+No lead
+Sans responsable
+
+No matching projects
+Aucun projet correspondant
+
+No matching requests
+Aucune demande correspondante
+
+Nothing needs you
+Aucune demande en attente
+
+Open Activity
+Voir l’activité
+
+Open Agent
+Voir l’agent
+
+Open Job
+Voir la tâche
+
+Open Pin
+Voir l’épingle
+
+Open Status
+Voir l’état
+
+Open a row to go to its lead
+Ouvrez une ligne pour voir le responsable du projet
+
+Pin review
+Épingle à vérifier
+
+Project / Host
+Projet / Hôte
+
+Project / Lead
+Projet / Responsable
+
+Projects ({})
+Projets ({})
+
+Quota reached
+Quota atteint
+
+Reason
+Motif
+
+Renamed
+Renommé
+
+Request
+Demande
+
+Resets at {}
+Réinitialisation : {}
+
+Review…
+Vérifier…
+
+Sign in again to continue.
+Reconnectez-vous.
+
+Sign-in expired
+Session expirée
+
+Starting
+Démarrage
+
+Update on hold
+Mise à jour en attente
+
+Update required
+Mise à jour requise
+
+Update this host to see its projects in Helm.
+Mettez cet hôte à jour pour voir ses projets dans Helm.
+
+Update: {}
+Mise à jour : {}
+
+{} may be waiting for input
+{} attend peut-être une saisie
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+Au travail : {} · Au repos : {} · Bloqués : {} · Arrêtés : {} · Tâches en cours : {}
+
+Tiles
+Vignettes
+
+Preview unavailable
+Aperçu indisponible
+
+Background Applications
+Apps en arrière-plan
+
+Background
+Arrière-plan
+
+No background apps
+Aucune app en arrière-plan
+
+Open Home
+Ouvrir le dossier personnel
+
+Beside the tray
+Près de la zone de notification
+
+Below the workspaces
+Sous les espaces de travail
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+Choisissez un widget et cliquez sur « Ajouter ». Sélectionnez-le dans la liste pour le modifier ou le retirer.
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+Sur chaque écran, la Deskbar garde l’espace de travail actif déplié. La flèche à côté d’un autre espace permet d’afficher ou de masquer ses applications.
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+« Arrière-plan » affiche les applications en cours sans fenêtre ouverte. Choisissez-en une dans le menu pour ouvrir une fenêtre. Si vous retirez ce widget, les applications restent actives.
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+« Arrière-plan » affiche les applications en cours sans fenêtre ouverte. Cliquez sur une application pour ouvrir une fenêtre. Si vous retirez ce widget, les applications restent actives.
+
+Battery health
+État de la batterie
+
+Capacity
+Capacité
+
+Normal
+Normal
+
+Service recommended
+Entretien recommandé
+
+{}% of original capacity
+{} % de la capacité d’origine
+
+The battery lasts less time than when new.
+La batterie tient moins longtemps que lorsqu’elle était neuve.
+
+Installed from
+Installé depuis
+
+Release source:
+Source des mises à jour :
+
+Official releases
+Versions officielles
+
+Fork releases
+Versions d’un fork
+
+Local folder
+Dossier local
+
+Choose a source
+Choisir une source
+
+Release Source
+Source des mises à jour
+
+Where should Olo look for updates?
+Où Olo doit-il chercher les mises à jour ?
+
+Olo releases from benmyles/olo on GitHub.
+Versions d’Olo publiées sur GitHub par benmyles/olo.
+
+Follow another GitHub repository.
+Suivre un autre dépôt GitHub.
+
+Only choose a repository you trust. Its owners will supply your updates.
+Choisissez un dépôt de confiance. Ses responsables fourniront vos mises à jour.
+
+Use the programs in an Olo build folder.
+Utiliser les programmes d’un dossier de compilation d’Olo.
+
+Olo will stop checking GitHub.
+Olo cessera de consulter GitHub.
+
+Olo will check the new source and ask before installing.
+Olo vérifiera la nouvelle source et vous demandera confirmation avant l’installation.
+
+Use Source
+Utiliser cette source
+
+Choose a complete Olo build for this computer.
+Choisissez une compilation complète d’Olo pour cet ordinateur.
+
+No releases for this computer.
+Aucune version pour cet ordinateur.
+
+Olo couldn’t check this repository.
+Olo n’a pas pu vérifier ce dépôt.
+
+Olo can’t find a usable build in this folder.
+Olo ne trouve pas de compilation utilisable dans ce dossier.
+
+Olo will wait for this folder to return.
+Olo attendra que ce dossier soit de nouveau accessible.
+
+Olo couldn’t save the new source.
+Olo n’a pas pu enregistrer la nouvelle source.
+
+The update changed. Check again before installing.
+La mise à jour a changé. Vérifiez-la avant de l’installer.
+
+Olo couldn’t finish installing the build.
+Olo n’a pas pu terminer l’installation de cette compilation.
+
+Choose a source to check for updates.
+Choisissez une source pour rechercher les mises à jour.
+
+Other Releases…
+Autres versions…
+
+Review & Install…
+Vérifier et installer…
+
+Local build
+Compilation locale
+
+This release from {} will replace your installation from {}.
+Cette version de {} remplacera votre installation de {}.
+
+Install Olo
+Installer Olo
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+Ce fork fournira votre bureau et les futures mises à jour. Installez-le uniquement si vous faites confiance à ses responsables.
+
+Go back to this release? Your settings will stay in place.
+Revenir à cette version ? Vos réglages seront conservés.
+
+Olo will reload in this session. Your settings will stay in place.
+Olo se rechargera dans cette session. Vos réglages seront conservés.
+
+Install & Reload
+Installer et recharger
+
+Active projects only
+Projets actifs uniquement
+
+Exit {}
+Code de sortie {}
+
+Find a project or host…
+Chercher un projet ou un hôte…
+
+Grouped by job and result
+Par tâche et résultat
+
+Job History
+Historique des tâches
+
+Job or run
+Tâche ou exécution
+
+Latest activity
+Dernière activité
+
+Lead
+Responsable
+
+Lead terminals
+Terminaux des responsables
+
+Load earlier runs
+Charger les exécutions précédentes
+
+Loading runs…
+Chargement des exécutions…
+
+May need input
+Saisie peut-être nécessaire
+
+No matching runs
+Aucune exécution correspondante
+
+No runs yet
+Aucune exécution pour le moment
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+Les anciens hôtes affichent jusqu’à 200 exécutions récentes et 200 archivées par projet.
+
+Open Project
+Ouvrir le projet
+
+Project views
+Vues du projet
+
+Requested
+Demandé
+
+Requests
+Demandes
+
+Review Requests
+Examiner les demandes
+
+Run {}
+Exécution {}
+
+Runs
+Exécutions
+
+Show all {} runs…
+Voir les {} exécutions…
+
+Show available runs
+Afficher les exécutions disponibles
+
+Signal {}
+Signal {}
+
+Some runs are unavailable.
+Certaines exécutions sont indisponibles.
+
+Switch project
+Changer de projet
+
+Unknown result
+Résultat inconnu
+
+With open requests
+Avec demandes en attente
+
+{n} projects
+one: {n} projet
+other: {n} projets
+
+{n} recent runs
+one: {n} exécution récente
+other: {n} exécutions récentes
+
+{n} runs
+one: {n} exécution
+other: {n} exécutions
+
+{n} runs loaded
+one: {n} exécution chargée
+other: {n} exécutions chargées
+
+{} failed
+{} en échec
+
+{} on {}
+{} sur {}
+
+{} passed
+{} réussies
+
+{}+
+{}+
+
+Auto Approve off
+Approbation automatique désactivée
+
+Auto Approve on
+Approbation automatique activée
+
+Open Manage Hosts… to connect.
+Ouvrez Gérer les hôtes… pour vous connecter.
+
+Terminal locked
+Terminal verrouillé
+
+The replacement changed. Check for updates again.
+Le paquet de remplacement a changé. Relancez la recherche de mises à jour.
+
+File conflicts stopped the update. Nothing changed.
+Des conflits de fichiers ont arrêté la mise à jour. Rien n’a changé.
+
+{} and {} both supply {}.
+Les paquets {} et {} fournissent tous deux {}.
+
+{} would overwrite {} on disk.
+{} écraserait {} sur le disque.
+
+{} would overwrite {} from {}.
+{} écraserait {} du paquet {}.
+
+Only the first few details are shown.
+Seuls les premiers détails sont affichés.
+
+pacman couldn’t write the full log.
+pacman n’a pas pu écrire la totalité du journal.
+
+See pacman’s log for details.
+Consultez le journal de pacman pour plus de détails.
+
+Hot Corners
+Coins actifs
+
+Top left corner
+Coin supérieur gauche
+
+Top right corner
+Coin supérieur droit
+
+Bottom left corner
+Coin inférieur gauche
+
+Bottom right corner
+Coin inférieur droit
+
+App Overview
+Vue d’ensemble de l’application
+
+Show Desktop
+Afficher le bureau
+
+Start Screen Saver
+Lancer l’économiseur d’écran
+
+Don’t Start Screen Saver
+Ne pas lancer l’économiseur d’écran
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+Maintenez Maj et déplacez le pointeur dans un coin extérieur pour lancer une action du bureau. Les coins de l’économiseur d’écran fonctionnent sans Maj, même à la jonction de deux écrans.
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+L’économiseur d’écran est désactivé. « Ne pas lancer l’économiseur d’écran » peut toujours empêcher la mise en veille de l’écran.
+
+Leads
+Responsables
+
+Leads: All ({})
+Tous ({})
+
+Leads: {} of {}
+Responsables : {} sur {}
+
+Filtered out
+Filtré
+
+Space toggles a lead. Esc closes this menu.
+Espace change la sélection. Échap ferme le menu.
+
+{n} selected leads are hidden by filters.
+one: Les filtres masquent {n} responsable sélectionné.
+other: Les filtres masquent {n} responsables sélectionnés.
+
+No leads
+Aucun responsable
+
+No leads selected
+Aucun responsable sélectionné
+
+Choose the projects you want to follow here.
+Choisissez les projets à suivre ici.
+
+Choose Leads…
+Choisir les responsables…
+
+Filters hide the selected leads
+Les filtres masquent les responsables sélectionnés
+
+Clear Filters
+Effacer les filtres
+
+Fixed grid
+Grille fixe
+
+Go Live
+Voir en direct
+
+{} is stopped
+{} est arrêté
+
+Open the project to start its lead.
+Ouvrez le projet pour lancer son responsable.
+
+{} to {} of {}
+{} à {} sur {}
+
+Previous lead
+Responsable précédent
+
+Next lead
+Responsable suivant
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+Au travail : {} · Au repos : {} · Bloqués : {} · Arrêtés : {} · 1 tâche en cours
+
+Goal…
+Objectif…
+
+Goal
+Objectif
+
+Clear Goal
+Effacer l’objectif
+
+Set asks before replacing a goal. Replace confirms the change for you.
+« Régler » demande confirmation avant de remplacer un objectif. « Remplacer » confirme la modification pour vous.
+
+Setting a goal replaces the current one.
+Le nouvel objectif remplace l’objectif actuel.
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+Saisissez une ligne de 512 octets maximum. Évitez les commandes de gestion des objectifs.
+
+Last request
+Dernière demande
+
+Replacement confirmed
+Remplacement confirmé
+
+Check the agent’s terminal.
+Vérifiez le terminal de l’agent.
+
+The terminal shows an active goal.
+Le terminal affiche un objectif actif.
+
+Add App…
+Ajouter une application…
+
+After:
+Après :
+
+Alerts
+Alertes
+
+Always float
+Toujours flottante
+
+Always float {}
+Toujours faire flotter {}
+
+App Rules
+Règles par application
+
+Applies to standard and floating windows.
+S’applique aux fenêtres standard et flottantes.
+
+Apply immediately
+Appliquer immédiatement
+
+At screen edges
+Aux bords de l’écran
+
+Auto-tiling
+Mosaïque automatique
+
+Banners and Deskbar
+Bannières et Deskbar
+
+Bell count colour:
+Couleur du compteur de la cloche :
+
+Between windows
+Entre les fenêtres
+
+Choose Current workspace to remove only the workspace rule.
+Choisissez « Espace de travail actuel » pour supprimer uniquement la règle d’espace de travail.
+
+Current workspace
+Espace de travail actuel
+
+Drag inside windows:
+Glisser dans les fenêtres :
+
+Dragging
+Glissement
+
+Errors still appear unless you’re sharing or recording.
+Les erreurs s’affichent sauf pendant le partage ou l’enregistrement de l’écran.
+
+Errors still appear.
+Les erreurs s’affichent toujours.
+
+Fade over:
+Durée du fondu :
+
+Fade unread dots after viewing
+Estomper les points de non-lus après consultation
+
+Find an app…
+Rechercher une application…
+
+Keep only the latest matching notification
+Ne garder que la dernière notification identique
+
+Layout
+Disposition
+
+Main windows:
+Fenêtres principales :
+
+Move read notifications to Cleared
+Déplacer les notifications lues dans « Effacées »
+
+New windows
+Nouvelles fenêtres
+
+New windows:
+Nouvelles fenêtres :
+
+No app rules
+Aucune règle par application
+
+No matching apps
+Aucune application correspondante
+
+Olo keeps the last 200 until you clear them.
+Olo garde les 200 dernières jusqu’à ce que vous les effaciez.
+
+Olo matches the app, title and text.
+Olo compare l’application, le titre et le texte.
+
+Only errors show. Other notifications go to History.
+Seules les erreurs s’affichent. Les autres notifications vont dans l’historique.
+
+Open on
+Ouvrir sur
+
+Open {} on
+Ouvrir {} sur
+
+Placement & Dragging
+Placement et glissement
+
+Press a letter to place or swap. Escape puts the window back.
+Une lettre place ou échange la fenêtre. Échap la remet à sa place.
+
+Read notifications
+Notifications lues
+
+Remove Rule
+Supprimer la règle
+
+Repeated notifications
+Notifications répétées
+
+Reset Floating
+Réinitialiser le flottement
+
+Restore Mode Defaults
+Rétablir les valeurs du mode
+
+Show the placement guide when dragging a tab
+Afficher le guide de placement en glissant un onglet
+
+Skip spacing for a single auto-tiled window
+Ignorer l’espacement pour une seule fenêtre en mosaïque automatique
+
+Spacing
+Espacement
+
+Unread notifications stay in the list.
+Les notifications non lues restent dans la liste.
+
+While sharing or recording the screen
+Pendant le partage ou l’enregistrement de l’écran
+
+With the key held, left drag moves and right drag resizes.
+Maintenez la touche et glissez avec le bouton gauche pour déplacer, le droit pour redimensionner.
+
+{} pt
+{} pt
+
+Silence banners and sounds
+Couper les bannières et les sons
+
+Choose when to require a password.
+Choisissez quand demander le mot de passe.
+
+1 GB
+1 Go
+
+128 MB
+128 Mo
+
+2 GB
+2 Go
+
+256 MB
+256 Mo
+
+512 MB
+512 Mo
+
+Agent Screens · {}, {}
+Écrans des agents · {}, {}
+
+Answer questions about your mail
+Répondre aux questions sur vos e-mails
+
+App secrets
+Secrets des apps
+
+Assistants
+Assistants
+
+Calendar shares events from the calendars you show.
+Calendrier partage les événements des calendriers affichés.
+
+Delivery
+Remise des codes
+
+DiskBackup agent setup · Claude Code, {}
+Configuration de l’agent DiskBackup · Claude Code, {}
+
+Displays and presence
+Écrans et présence
+
+Enrolled finger
+Doigt enregistré
+
+Feature
+Fonction
+
+Fingerprints
+Empreintes digitales
+
+History…
+Historique…
+
+Keep for:
+Conserver pendant :
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+Après connexion, les clés fonctionnent pour les apps et les demandes d’administration. Elles ne permettent ni de se connecter ni de déverrouiller l’écran.
+
+Look for one-time codes in
+Rechercher les codes à usage unique dans
+
+Mail asks before it sends a reply or makes a change.
+Mail demande votre accord avant d’envoyer une réponse ou de faire une modification.
+
+Mail shares stored account data and the open conversation.
+Mail partage les données de compte enregistrées et la conversation ouverte.
+
+Model & Thinking…
+Modèle et réflexion…
+
+No fingerprints enrolled.
+Aucune empreinte enregistrée.
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo ne peut pas encore lire le capteur. Olo Doctor peut installer les composants nécessaires.
+
+Olo removes the oldest frames and actions first.
+Olo supprime d’abord les images et les actions les plus anciennes.
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+Olo vous avertit quand il saisit un code correspondant et vous interroge en cas de doute.
+
+Olo uses the Codex accounts in Token Pool order.
+Olo utilise les comptes Codex dans l’ordre du Token Pool.
+
+Other tasks
+Autres tâches
+
+Per screen:
+Par écran :
+
+Replay and video history
+Historique de lecture et de vidéo
+
+Requires an infrared camera.
+Nécessite une caméra infrarouge.
+
+Sign-in, screen lock and password prompts
+Connexion, verrouillage et mots de passe
+
+Sync, clipboard and the op command
+Synchronisation, presse-papiers et commande op
+
+Three touches type the key’s one-time code into the active app.
+Trois contacts saisissent le code à usage unique de la clé dans l’app active.
+
+Use for
+Utilisation
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+Utilisez la caméra infrarouge pour vous connecter, déverrouiller l’écran et répondre aux demandes de mot de passe.
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+Météo partage toutes les couches de prévisions du lieu choisi, heure par heure.
+
+What the assistant sees
+Ce que voit l’assistant
+
+Without automatic locking, anyone can use the computer while it’s on.
+Sans verrouillage automatique, tout le monde peut utiliser l’ordinateur tant qu’il est allumé.
+
+You approve new events and changes before Calendar saves them.
+Vous approuvez les nouveaux événements et les modifications avant leur enregistrement dans Calendrier.
+
+Left index finger
+Index gauche
+
+Left little finger
+Auriculaire gauche
+
+Left middle finger
+Majeur gauche
+
+Left ring finger
+Annulaire gauche
+
+Left thumb
+Pouce gauche
+
+Right index finger
+Index droit
+
+Right little finger
+Auriculaire droit
+
+Right middle finger
+Majeur droit
+
+Right ring finger
+Annulaire droit
+
+Right thumb
+Pouce droit
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+Après la configuration, Armada vérifie le compte des agents et ajoute les compétences Olo aux programmes sélectionnés.
+
+Agent folder
+Dossier de l’agent
+
+Agent folder:
+Dossier de l’agent :
+
+Agent folder: {}
+Dossier de l’agent : {}
+
+Allow account MCP servers and connectors
+Autoriser les serveurs MCP et connecteurs du compte
+
+Already installed
+Déjà installé
+
+Another program is being installed.
+Une autre installation est en cours.
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity s’installe dans ~/.local/bin et se met à jour automatiquement.
+
+Antigravity updates itself.
+Antigravity se met à jour automatiquement.
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada vérifie la version et tient à jour olo-agent-armada et, si disponible, olo-screens. Vous devrez vous connecter séparément.
+
+Armada could not read or save the program settings.
+Armada ne peut pas lire ou enregistrer les réglages du programme.
+
+Ask for approval
+Demander l’autorisation
+
+Check quota for managed accounts
+Vérifier les quotas des comptes gérés
+
+Check the executable in Customize.
+Vérifiez l’exécutable dans « Personnaliser ».
+
+Check write access to the account’s home folder.
+Vérifiez l’accès en écriture au dossier personnel.
+
+Checking the version…
+Vérification de la version…
+
+Choose a Pi agent folder this account can read and write.
+Choisissez un dossier d’agent Pi accessible en lecture et en écriture pour ce compte.
+
+Choose a readable script on this host.
+Choisissez un script lisible sur cet hôte.
+
+Choose an agent program.
+Choisissez un programme d’agent.
+
+Choose an executable on this host or reset the command.
+Choisissez un exécutable sur cet hôte ou réinitialisez la commande.
+
+Choose an unprivileged host account.
+Choisissez un compte sans privilèges sur l’hôte.
+
+Choose one script for the start command.
+Choisissez un script pour la commande de démarrage.
+
+Choose settings supported by this program.
+Choisissez des réglages compatibles avec ce programme.
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code s’installe dans ~/.local/bin et vérifie vos réglages du shell.
+
+Close the quotation marks.
+Fermez les guillemets.
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex s’installe dans ~/.local/bin et peut ajouter ce dossier au profil du shell.
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex ne soumet que certaines demandes à révision. Les autres commandes peuvent s’exécuter directement.
+
+Customize Agent Program
+Personnaliser le programme de l’agent
+
+Customize {}
+Personnaliser {}
+
+Defaults for New Agents
+Réglages des nouveaux agents
+
+Detected on this host: {}
+Détecté sur cet hôte : {}
+
+Environment
+Environnement
+
+Environment ({})
+Environnement ({})
+
+Extra arguments
+Arguments supplémentaires
+
+Extra arguments:
+Arguments en plus :
+
+Finish the account change before installing.
+Terminez le changement de compte avant l’installation.
+
+Install Agent Program
+Installer un programme d’agent
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Installez Node.js 22.19 ou ultérieur et npm pour ce compte avant Pi.
+
+Install curl, the interpreter and the required system tools on this host.
+Installez curl, l’interpréteur et les outils système requis sur cet hôte.
+
+Install the release host service to set up agent programs.
+Installez la version publiée du service hôte pour configurer les programmes d’agent.
+
+Install {}
+Installer {}
+
+Install {} and Olo’s skills
+Installer {} et les compétences Olo
+
+Installation failed
+Échec de l’installation
+
+Installation stopped.
+Installation arrêtée.
+
+Installer command
+Commande d’installation
+
+Keep the arguments on one line.
+Gardez les arguments sur une seule ligne.
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+Laissez vide pour la détection automatique. Le changement prendra effet au prochain démarrage ou à la reprise de l’agent.
+
+Needs attention
+À vérifier
+
+No sandbox
+Sans bac à sable
+
+Only a verified host operator can manage agent programs.
+Seul un opérateur vérifié de l’hôte peut gérer les programmes d’agent.
+
+Only enable this for agents that need your connected services.
+Activez cette option uniquement pour les agents qui ont besoin de vos services connectés.
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi peut charger les outils du projet sans confirmation. Les autorisations complètes restent indépendantes.
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi s’installe dans ~/.pi/agent et nécessite Node.js 22.19 ou ultérieur et npm.
+
+Program default
+Par défaut du programme
+
+Refresh the program list and review the change again.
+Actualisez la liste des programmes et vérifiez à nouveau le changement.
+
+Refresh the program list.
+Actualisez la liste des programmes.
+
+Refresh the settings before saving.
+Actualisez les réglages avant d’enregistrer.
+
+Reinstall Agent Program
+Réinstaller le programme de l’agent
+
+Reinstall…
+Réinstaller…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+Retirez les arguments incompatibles. Armada fournit le modèle, les autorisations et la session.
+
+Reset to Default
+Rétablir la commande
+
+Reset to Defaults
+Tout réinitialiser
+
+Sandbox:
+Bac à sable :
+
+Start command
+Commande de démarrage
+
+Start command:
+Commande de démarrage :
+
+Start command: {}
+Commande de démarrage : {}
+
+Start in Auto mode
+Démarrer en mode automatique
+
+The download failed. Check the host’s connection and try again.
+Échec du téléchargement. Vérifiez la connexion de l’hôte et réessayez.
+
+The host could not start the installer.
+L’hôte n’a pas pu lancer le programme d’installation.
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+Le service hôte est prêt. Vérifiez {} dans Fournisseurs ou inspectez à nouveau l’hôte pour reprendre les étapes restantes.
+
+The installer failed. Check the account’s free space and permissions.
+Échec de l’installation. Vérifiez l’espace libre et les autorisations du compte.
+
+The program changed. Refresh and review it again.
+Le programme a changé. Actualisez puis vérifiez à nouveau.
+
+The program did not report its version. Check the executable in Customize.
+Le programme n’indique pas sa version. Vérifiez l’exécutable dans « Personnaliser ».
+
+The publisher’s current release replaces version {} for this account.
+La version actuelle de l’éditeur remplace la version {} pour ce compte.
+
+The service is stopping.
+Le service s’arrête.
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+Ce réglage s’applique immédiatement aux comptes existants de cet hôte. Les relevés précédents peuvent être périmés.
+
+This host cannot run the installer.
+Cet hôte ne peut pas exécuter le programme d’installation.
+
+Trust local project files
+Faire confiance aux fichiers locaux du projet
+
+Try Again…
+Réessayer…
+
+Updating Olo’s skills…
+Mise à jour des compétences Olo…
+
+Use literal arguments without shell commands or expansions.
+Saisissez des arguments littéraux, sans commandes ni expansions du shell.
+
+Use the Vault for secrets. Armada checks each name before saving.
+Utilisez le coffre pour les secrets. Armada vérifie chaque nom avant d’enregistrer.
+
+Use the automatic reviewer
+Utiliser la révision automatique
+
+Use the host service to check this program.
+Utilisez le service hôte pour vérifier ce programme.
+
+Workspace write
+Écriture dans l’espace de travail
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} n’a pas pu mettre à jour les compétences Olo dans {}. Vérifiez les autorisations du dossier.
+
+{} on {} for {}
+{} sur {} pour {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} exécute l’installation uniquement si le programme manque. Armada vérifie la version et met à jour les compétences.
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+Supprimez la variable protégée ou en double. Gardez les secrets dans le coffre.
+
+Free 512 MB of memory on this host before installing Claude Code.
+Libérez 512 Mo de mémoire sur cet hôte avant d’installer Claude Code.
+
+Update status unavailable
+État indisponible
+
+No pins updating
+Aucune épingle en cours de mise à jour
+
+{n} pins updating
+one: Mise à jour de {n} épingle
+other: Mise à jour de {n} épingles
+
+Collapse apps on other workspaces
+Replier les apps des autres espaces de travail
+
+Communication
+Communication
+
+Deskbar widgets
+Widgets de Deskbar
+
+Development
+Développement
+
+Devices
+Appareils
+
+Don't fade when\nmouse is here
+Ne pas assombrir\navec la souris ici
+
+Fade now when\nmouse is here
+Assombrir ici\nimmédiatement
+
+Files and media
+Fichiers et médias
+
+Find a setting…
+Rechercher un réglage…
+
+Find a widget…
+Rechercher un widget…
+
+Internet and location
+Internet et localisation
+
+Layout…
+Disposition…
+
+Maintenance & security
+Maintenance et sécurité
+
+No matching settings
+Aucun réglage correspondant
+
+No matching widgets
+Aucun widget correspondant
+
+Open the same settings from an app’s Preferences menu.
+Ces réglages sont aussi accessibles dans le menu Préférences de chaque app.
+
+Personal
+Personnel
+
+Placement
+Emplacement
+
+Position
+Position
+
+Press Return to open the selected setting. Escape clears the search.
+Appuyez sur Entrée pour ouvrir le réglage sélectionné. Échap efface la recherche.
+
+Remove all widgets from Deskbar?
+Supprimer tous les widgets de Deskbar ?
+
+Reset Widgets…
+Réinitialiser les widgets…
+
+Settings matching “{}”
+Réglages correspondant à « {} »
+
+Show a red dot for unread items
+Afficher un point rouge pour les éléments non lus
+
+System tools
+Outils système
+
+Find an account…
+Rechercher un compte…
+
+Used by
+Utilisé par
+
+No matching accounts
+Aucun compte correspondant
+
+No {} accounts
+Aucun compte {}
+
+Add an account to choose what Olo can use.
+Ajoutez un compte et choisissez ce qu’Olo peut utiliser.
+
+An agent sets up one Google Cloud project per account.
+Un agent configure un projet Google Cloud par compte.
+
+Use an app password with mail and calendar access.
+Utilisez un mot de passe d’application avec accès aux courriels et à l’agenda.
+
+Edits sync back to your CalDAV server.
+Les modifications sont synchronisées avec votre serveur CalDAV.
+
+Mail sends through SMTP and receives through IMAP.
+Mail envoie par SMTP et reçoit par IMAP.
+
+Terminal shows pull requests from public repositories only.
+Terminal n’affiche que les demandes de fusion des dépôts publics.
+
+Connect to see pull requests and checks for private repositories.
+Connectez-vous pour voir les demandes de fusion et les vérifications des dépôts privés.
+
+Olo stores the sign-in in your keyring.
+Olo garde les identifiants dans votre trousseau.
+
+Get an API ID and hash from API development tools at my.telegram.org.
+Récupérez l’ID et le hachage dans « API development tools » sur my.telegram.org.
+
+Olo notifications
+Notifications d’Olo
+
+Notifications…
+Notifications…
+
+Banners, history and app overrides
+Bannières, historique et exceptions par application
+
+Server Settings…
+Réglages des serveurs…
+
+Olo checks only the domain for server settings.
+Olo utilise uniquement le domaine pour trouver les réglages des serveurs.
+
+Olo contacts the mail servers when you choose Add Account.
+Olo contacte les serveurs de messagerie quand vous choisissez « Ajouter un compte ».
+
+Use an app password if required. Olo saves it in the login keyring.
+Si nécessaire, utilisez un mot de passe d’application. Olo le conserve dans votre trousseau de connexion.
+
+Review both servers before Olo connects.
+Vérifiez les deux serveurs avant la connexion d’Olo.
+
+Choose what to save in the backup.
+Choisissez les éléments à sauvegarder.
+
+Select all
+Tout sélectionner
+
+Data
+Données
+
+Protection
+Protection
+
+sealed
+chiffré
+
+sealed only
+chiffré seulement
+
+Include passwords and sign-ins
+Inclure les mots de passe et identifiants
+
+Olo seals them with the password below.
+Olo les chiffre avec le mot de passe ci-dessous.
+
+Backup file
+Fichier de sauvegarde
+
+Choose a backup
+Choisissez une sauvegarde
+
+You can review its contents before importing.
+Vous pouvez vérifier le contenu avant l’importation.
+
+Olo saves your current data before replacing the items you choose.
+Olo enregistre vos données avant de remplacer les éléments sélectionnés.
+
+Index
+Index
+
+Space limit
+Espace maximal
+
+Auto (5%)
+Auto (5 %)
+
+Auto ({})
+Auto ({})
+
+No age limit
+Sans limite de durée
+
+Include shared target files in the limit
+Inclure les fichiers cibles partagés dans la limite
+
+Unused entries
+Entrées inutilisées
+
+Target folders
+Dossiers cibles
+
+Clean when idle
+Nettoyer après inactivité
+
+Clean target folders whose project is gone
+Nettoyer les dossiers cibles des projets supprimés
+
+After a crash, kache may need to rebuild index.db.
+Après un plantage, kache devra peut-être reconstruire index.db.
+
+Compiles and tests
+Compilations et tests
+
+Compiles at once
+Compilations simultanées
+
+One per processor
+Une par processeur
+
+Slots per test
+Places par test
+
+Test wait
+Attente des tests
+
+A test runs without slots when its wait expires.
+Une fois le délai écoulé, le test démarre sans place libre.
+
+Processor use
+Utilisation du processeur
+
+Admit more work when there’s spare capacity
+Lancer plus de tâches si la capacité le permet
+
+Up to
+Jusqu’à
+
+Only index.db changes. The store keeps copy-on-write.
+Seul index.db change. Le stockage conserve la copie sur écriture.
+
+This briefly restarts kache.
+kache redémarre brièvement.
+
+Saved settings take effect when kache restarts.
+Les réglages enregistrés s’appliquent au redémarrage de kache.
+
+Global
+Global
+
+Edit Skill
+Modifier la compétence
+
+Remove this skill from Armada and keep its source folder?
+Retirer cette compétence d’Armada et garder le dossier source ?
+
+Choose at least one project.
+Choisissez au moins un projet.
+
+Select the projects for this shared entry.
+Sélectionnez les projets pour cette entrée partagée.
+
+The saved skill has changed. Import it again.
+La compétence enregistrée a changé. Importez-la à nouveau.
+
+Choose programs that read skills.
+Choisissez des programmes qui lisent les compétences.
+
+Only imported skills can be changed here.
+Vous pouvez uniquement modifier les compétences importées ici.
+
+Only a person can manage shared entries or sign in.
+Seule une personne peut gérer les entrées partagées ou se connecter.
+
+Operator Identity
+Identité de l’opérateur
+
+This identity appears in activity and audit logs on every host.
+Cette identité figure dans les journaux d’activité et d’audit de tous les hôtes.
+
+Find a host…
+Rechercher un hôte…
+
+Containers
+Conteneurs
+
+More Actions
+Autres actions
+
+Podman is off. Agents can’t run containers here.
+Podman est désactivé. Les agents ne peuvent pas lancer de conteneurs ici.
+
+Agent account
+Compte des agents
+
+Run as:
+Exécuter en tant que :
+
+Use an account with administrator access.
+Utilisez un compte administrateur.
+
+Review the steps before making changes.
+Vérifiez les étapes avant toute modification.
+
+Working folder:
+Dossier de travail :
+
+Permissions
+Autorisations
+
+Codex runs as the host account without a sandbox.
+Codex s’exécute avec le compte de l’hôte, sans bac à sable.
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+Le mode automatique vérifie uniquement ce que Codex soumet à son évaluateur. Les pleins pouvoirs désactivent ces contrôles.
+
+{} gets these reminders each time it shortens its context.
+{} reçoit ces rappels à chaque réduction de son contexte.
+
+Add a reminder to keep an instruction across summaries.
+Ajoutez un rappel pour conserver une consigne d’un résumé à l’autre.
+
+An empty field uses the default message.
+Si ce champ est vide, le message par défaut est utilisé.
+
+Automatic answers
+Réponses automatiques
+
+Automatically answer eligible prompts with Yes
+Répondre automatiquement Oui aux demandes autorisées
+
+Armada answers without a countdown.
+Armada répond sans compte à rebours.
+
+Press Stop or type in the terminal to answer a prompt yourself.
+Cliquez sur Arrêter ou tapez dans le terminal pour répondre vous-même.
+
+Only the prompt identified by the hook can receive an answer.
+Seule la demande identifiée par le hook peut recevoir une réponse.
+
+If a person must decide:
+Si une personne doit décider :
+
+Answer No
+Répondre Non
+
+The command won’t run. Only a person can choose Yes.
+La commande ne sera pas exécutée. Seule une personne peut choisir Oui.
+
+The command runs without asking. Only a person can choose Yes.
+La commande s’exécute sans confirmation. Seule une personne peut choisir Oui.
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code attend votre réponse. Seule une personne peut choisir Oui.
+
+Changing these settings won’t restart {}.
+Ces changements ne redémarrent pas {}.
+
+{} resumes the marked conversation at its next start.
+{} reprendra la conversation indiquée au prochain démarrage.
+
+Recorded conversation
+Conversation enregistrée
+
+(this computer) or
+(cet ordinateur) ou
+
+Agent Screens on this host run through it.
+Les écrans des agents sur cet hôte passent par cet outil.
+
+Always matches this Olo.
+Suit toujours la version locale d’Olo.
+
+An agent can say otherwise:
+L’agent peut choisir :
+
+Apply Selected…
+Appliquer la sélection…
+
+Apply Suggested…
+Appliquer les suggestions…
+
+Ask to run commands on this computer
+Demander à exécuter des commandes sur cet ordinateur
+
+Both ways
+Dans les deux sens
+
+Brush shell
+Shell Brush
+
+Component
+Composant
+
+Desktop commands
+Commandes du bureau
+
+Direction
+Sens
+
+Fails
+Échoue
+
+Finishes
+A terminé
+
+Host Actions
+Actions sur l’hôte
+
+Host Settings…
+Réglages de l’hôte…
+
+Keeps working with this computer off. You can’t watch it from here.
+Fonctionne même si cet ordinateur est éteint. Invisible d’ici.
+
+Last sync
+Dernière synchro
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+Chaque volet a sa session. SSH en autorise dix par connexion par défaut.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Exécute ici xdg-open, notify-send, op et les commandes du presse-papiers.
+
+Look at Screen
+Voir l’écran
+
+Needs my attention
+Demande mon attention
+
+No matching hosts
+Aucun hôte correspondant
+
+No screens yet. Agents on the host start them.
+Aucun écran. Les agents de l’hôte les démarrent.
+
+Notify me when a background agent
+Me prévenir quand un agent en arrière-plan
+
+Off in this host’s permissions.
+Désactivé dans les autorisations de l’hôte.
+
+On the host itself
+Sur l’hôte lui-même
+
+Only allow this for hosts you trust as much as this computer.
+N’accordez ces droits qu’aux hôtes aussi fiables que cet ordinateur.
+
+Proposed change
+Modification proposée
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+Installe Olo et Chrome sur l’hôte pour les écrans des agents.
+
+Remove the desktop commands, skill and typing helper?
+Supprimer les commandes du bureau, la compétence et l’assistant de saisie ?
+
+Rex checks what you type against the host’s reply.
+Rex compare votre saisie à la réponse de l’hôte.
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex installe sur chaque hôte un outil qui envoie les frappes dans l’ordre.
+
+Rex server limits
+Limites du serveur Rex
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex attend la fin du tour et l’inactivité du volet. Votre saisie a priorité.
+
+Runs from this computer over Rex (nothing installed on the host).
+Fonctionne ici via Rex. Rien ne s’installe sur l’hôte.
+
+Runs persistent sessions and shells on this host.
+Maintient les sessions et les shells actifs sur cet hôte.
+
+Screens on this host
+Écrans sur cet hôte
+
+Sessions used in:
+Sessions utilisées sur :
+
+Set Up Account…
+Configurer le compte…
+
+Speeds up typing and powers remote files, sync and activity.
+Accélère la saisie et permet l’accès aux fichiers, la synchronisation et le suivi d’activité.
+
+Temporary files
+Fichiers temporaires
+
+Tweaks
+Réglages avancés
+
+Updates automatically when you connect.
+Se met à jour automatiquement à la connexion.
+
+Updates only when you choose (needs root).
+Vous lancez les mises à jour (accès root requis).
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+Mise à jour manuelle. 600 Mo à télécharger, 2,2 Go sur l’hôte.
+
+Where screens open by default
+Où ouvrir les écrans par défaut
+
+You can watch it and take over. Needs this computer on and connected.
+Gardez cet ordinateur allumé et connecté pour voir l’écran et prendre la main.
+
+in memory
+en mémoire
+
+not installed
+non installé
+
+on disk
+sur disque
+
+{n} forwarded ports
+one: {n} port redirigé
+other: {n} ports redirigés
+
+{} of {} settings to change
+Modifier {} réglages sur {}
+
+{} settings to change
+{} réglages à modifier
+
+{} tabs
+{} onglets
+
+Find a command or key…
+Chercher une commande ou une touche…
+
+Glow new windows
+Illuminer les nouvelles fenêtres
+
+Mouse and touchpad
+Souris et pavé tactile
+
+Mute input
+Couper l’entrée
+
+Mute output
+Couper la sortie
+
+Return edits the selected shortcut.
+Appuyez sur Entrée pour modifier le raccourci sélectionné.
+
+Second key
+Seconde touche
+
+Startup
+Démarrage
+
+This Mouse
+Cette souris
+
+Try the keys
+Tester les touches
+
+Type a letter to choose an item. Esc hides the hints.
+Tapez une lettre pour choisir un élément. Échap masque les indications.
+
+Window titles
+Titres des fenêtres
+
+Train Again…
+Réentraîner…
+
+No sound server is running.
+Aucun serveur audio n’est en cours d’exécution.
+
+Mouse defaults
+Réglages par défaut de la souris
+
+Recommended for it: {}.
+Réglage conseillé : {}.
+
+{} characters
+{} caractères
+
+Choose On or Scheduled to adjust warmth.
+Choisissez « Activé » ou « Planifié » pour régler la chaleur des couleurs.
+
+Hold Fn for F1 to F12.
+Maintenez Fn pour utiliser les touches F1 à F12.
+
+Hold Fn to use the symbols on the keys.
+Maintenez Fn pour utiliser les symboles des touches.
+
+Press the Globe key alone to show emoji
+Appuyer sur la touche Globe seule pour afficher les émojis
+
+File Types
+Types de fichiers
+
+Find a file type or extension…
+Rechercher un type ou une extension…
+
+Default app
+Application par défaut
+
+These choices apply wherever you open files and links.
+Ces choix s’appliquent partout où vous ouvrez des fichiers et des liens.
+
+No custom kinds
+Aucun type personnalisé
+
+Assigning an existing extension moves it to this kind.
+Une extension déjà attribuée passe à ce type.
+
+No Ethernet adapter
+Aucun adaptateur Ethernet
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Branchez un adaptateur USB ou Thunderbolt pour voir ses réglages.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Le démarrage du point d’accès déconnecte cet adaptateur du Wi-Fi.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo conserve les clés WireGuard et utilise uniquement le DNS du VPN pendant la connexion.
+
+Olo uses the first connected service. New services go last.
+Olo utilise le premier service connecté. Les nouveaux services vont en fin de liste.
+
+Restore Order
+Rétablir l’ordre
+
+Local host names will appear here.
+Les noms des hôtes locaux apparaîtront ici.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Les limites cessent à la déconnexion ou au redémarrage. Un administrateur doit approuver les changements.
+
+Power mode
+Mode d’alimentation
+
+Activity Monitor shows which processes the supervisor flags.
+Le Moniteur d’activité affiche les processus signalés par le superviseur.
+
+Background programs
+Programmes en arrière-plan
+
+Edit List…
+Modifier la liste…
+
+The nice value lasts until each program exits.
+La valeur nice reste en vigueur jusqu’à la fin de chaque programme.
+
+Condition:
+Condition :
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD réduit l’attente mais peut ralentir le bureau pendant les grosses compilations.
+
+Reserved processors: {}
+Processeurs réservés : {}
+
+Turn this off if the pointer or keyboard stops responding.
+Désactivez cette option si le pointeur ou le clavier ne répond plus.
+
+Changes affect the whole computer and require administrator approval.
+Ces réglages concernent tout l’ordinateur et nécessitent l’accord d’un administrateur.
+
+Connection Details…
+Détails de connexion…
+
+Drive Details…
+Détails du disque…
+
+PDF documents
+Documents PDF
+
+Word documents
+Documents Word
+
+Spreadsheets
+Feuilles de calcul
+
+Presentations
+Présentations
+
+Pictures
+Images
+
+Movies
+Films
+
+Archives
+Archives
+
+Folders
+Dossiers
+
+Web pages and links
+Pages et liens web
+
+Email links
+Liens de courriel
+
+Enterprise
+Entreprise
+
+Secured, saved
+Sécurisé, enregistré
+
+Secured
+Sécurisé
+
+Open, saved
+Ouvert, enregistré
+
+Received Bandwidth
+Débit en réception
+
+Received Delay
+Délai en réception
+
+Received Jitter
+Gigue en réception
+
+Received Loss
+Perte en réception
+
+Sent Bandwidth
+Débit en envoi
+
+Sent Delay
+Délai en envoi
+
+Sent Jitter
+Gigue en envoi
+
+Sent Loss
+Perte en envoi
+
+Unsecured
+Non sécurisé
+
+Not managed
+Non géré
+
+Waiting for a password…
+En attente du mot de passe…
+
+Getting an address…
+Obtention d’une adresse…
+
+Couldn't connect
+Connexion impossible
+
+The password wasn't accepted.
+Le mot de passe a été refusé.
+
+The network didn't answer.
+Le réseau n’a pas répondu.
+
+No address was given out.
+Aucune adresse n’a été attribuée.
+
+No adapter
+Aucun adaptateur
+
+Connected, no router
+Connecté sans routeur
+
+sign-in needed
+connexion requise
+
+Looking for AirPlay receivers…
+Recherche de récepteurs AirPlay…
+
+No AirPlay receivers answered on this network.
+Aucun récepteur AirPlay n’a répondu sur ce réseau.
+
+Above Normal
+Supérieure à la normale
+
+Address space
+Espace d’adressage
+
+All I/O
+Total des E/S
+
+Asking for full access…
+Demande d’accès complet…
+
+At the 99th percentile
+99ᵉ centile
+
+Batch
+Par lots
+
+Battery charge
+Charge de la batterie
+
+Battery power
+Puissance de la batterie
+
+Below Normal
+Inférieure à la normale
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo réduit la priorité des compilations et autres tâches de fond pour que l’application active et Olo restent réactifs. Il détecte les processus bloqués, les fuites de mémoire et les consommations excessives.
+
+CPU frequency
+Fréquence du processeur
+
+CPU pressure
+Pression sur le processeur
+
+CPU usage
+Utilisation du processeur
+
+Cached memory
+Mémoire en cache
+
+Capture debug information
+Recueillir les données de débogage
+
+Cluster {}
+Groupe {}
+
+Control group
+Groupe de contrôle
+
+Copy Command Line
+Copier la ligne de commande
+
+Copy Command Lines
+Copier les lignes de commande
+
+Copy Process ID
+Copier l’identifiant du processus
+
+Copy Process IDs
+Copier les identifiants des processus
+
+Core file size
+Taille du vidage mémoire
+
+Core {}
+Cœur {}
+
+Cores {} to {}
+Cœurs {} à {}
+
+Data size
+Taille des données
+
+Decoder
+Décodeur
+
+Disk read
+Lecture du disque
+
+Disk write
+Écriture sur le disque
+
+Drawing a frame, 95th percentile
+Dessin, 95ᵉ centile
+
+Dropped in the last minute
+Perdues en une minute
+
+Each takes
+Par requête
+
+Encoder
+Encodeur
+
+Errors
+Erreurs
+
+Every program's
+Tous les programmes
+
+Every thermal sensor
+Toutes les sondes thermiques
+
+Failing
+Panne imminente
+
+File locks
+Verrous de fichiers
+
+File size
+Taille du fichier
+
+Finding
+Constat
+
+First to Go
+En premier
+
+Frames a second
+Images par seconde
+
+Full in
+Pleine dans
+
+Good
+Bon
+
+Highest
+Maximale
+
+I/O pressure
+Pression sur les E/S
+
+I/O stalled (all)
+Tous en attente d’E/S
+
+Isolated
+Isolé
+
+Its environment can be seen with full access.
+L’accès complet permet de voir son environnement.
+
+Its memory each holds
+Mémoire par programme
+
+Its memory each holds (other users' need full access)
+Mémoire par programme (accès complet requis pour les autres utilisateurs)
+
+Its open files can be seen with full access.
+L’accès complet permet de voir les fichiers ouverts.
+
+Its share
+Sa part
+
+Its share, of files
+Part des fichiers
+
+Its share, private
+Part privée
+
+Kernel Tuning
+Paramètres du noyau
+
+Lasts
+Autonomie restante
+
+Leaves zombies
+Laisse des processus zombies
+
+Locked in memory
+Verrouillé en mémoire
+
+Locked memory
+Mémoire verrouillée
+
+Lowest
+Minimale
+
+May run on:
+Processeurs autorisés :
+
+Memory keeps growing
+La mémoire utilisée augmente sans cesse
+
+Memory on the GPU
+Mémoire du GPU
+
+Memory stalled (all)
+Tous en attente de mémoire
+
+Network Interface
+Interface réseau
+
+Network Interfaces
+Interfaces réseau
+
+Network receive
+Réception réseau
+
+Network send
+Envoi réseau
+
+Nice priority
+Priorité nice
+
+No compressed swap
+Pas de swap compressé
+
+None: a kernel thread
+Aucun (fil du noyau)
+
+Normally
+Normalement
+
+Not running
+À l’arrêt
+
+Nothing: it's asleep
+Rien (en veille)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Désactivée. Une fois la supervision activée, Olo réduit la priorité des compilations et autres tâches de fond pour que l’application active et Olo restent réactifs. Il détecte les processus bloqués, les fuites de mémoire et les consommations excessives.
+
+Open Files
+Fichiers ouverts
+
+Pending signals
+Signaux en attente
+
+Private, changed
+Privée, modifiée
+
+Private, unchanged
+Privée, intacte
+
+Processors
+Processeurs
+
+Programs of other users show no name without full access
+Il faut un accès complet pour voir les noms des programmes des autres utilisateurs
+
+Reaching app_server, typically
+Délai habituel jusqu’à app_server
+
+Read-only
+Lecture seule
+
+Real-time (first in, first out)
+Temps réel (FIFO)
+
+Real-time (round-robin)
+Temps réel (tourniquet)
+
+Received and sent
+Reçu et envoyé
+
+Render
+Rendu
+
+Reports a second
+Rapports par seconde
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Des rapports manquent quand la souris bouge. Le récepteur est peut-être en veille USB (la règle udev d’Olo l’en empêche) ou la liaison à 2,4 GHz perd des paquets. Rapprochez le récepteur.
+
+Resident
+Résidente
+
+Resources
+Ressources
+
+Scan-out
+Sortie vidéo
+
+Scheduling
+Ordonnancement
+
+Seems stuck
+Semble bloqué
+
+Shared, changed
+Partagée, modifiée
+
+Shared, unchanged
+Partagée, intacte
+
+Show Program in Tracker
+Afficher le programme dans Tracker
+
+Show Programs in Tracker
+Afficher les programmes dans Tracker
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Certains gestes ont attendu car le fil de dessin d’app_server, qui traite aussi les rapports du pavé tactile, était occupé.
+
+Sooner
+Plus tôt
+
+Stack size
+Taille de la pile
+
+Swap in memory, compressed
+Swap compressé en mémoire
+
+Swap space
+Espace d’échange
+
+Swapped out
+En swap
+
+System time
+Temps système
+
+Temperatures
+Températures
+
+The mouse's reports arrive as they should
+Les rapports de la souris arrivent normalement
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+La supervision n’a détecté aucun problème avec ce processus et n’a pas modifié sa priorité.
+
+The supervisor is off
+La supervision est désactivée
+
+Touch the pad to see how quickly its reports arrive
+Touchez le pavé tactile pour voir la latence
+
+Touches reach app_server as they come
+Les gestes parviennent sans délai à app_server
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Activez la supervision dans les préférences de performances ou avec la jauge de Deskbar. Elle réduit la priorité des tâches de fond et détecte les processus bloqués, les fuites de mémoire et les consommations excessives.
+
+Urgent
+Urgent
+
+Used memory
+Mémoire utilisée
+
+User time
+Temps utilisateur
+
+Waiting for I/O
+Attente d’E/S
+
+What each part draws
+Puissance par composant
+
+What it maps can be seen with full access.
+L’accès complet permet de voir les projections en mémoire.
+
+Worn
+Usé
+
+hard disk
+disque dur
+
+of {} · {} available
+sur {} · {} disponibles
+
+removable
+amovible
+
+resting
+au repos
+
+solid-state
+SSD
+
+still
+immobile
+
+unlimited
+illimité
+
+{n} findings
+one: {n} constat
+other: {n} constats
+
+{n} processes
+one: {n} processus
+other: {n} processus
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 et 15 minutes)
+
+{} (read-only)
+{} (lecture seule)
+
+{} driver
+Pilote {}
+
+{} driver · asleep: nothing is using it
+Pilote {} · en veille car inutilisé
+
+{} holds
+Occupation de {}
+
+{} hours, {} times
+{} heures, {} démarrages
+
+{} read, {} written
+{} lus, {} écrits
+
+{} urgent
+urgents : {}
+
+{} voluntary, {} forced
+{} volontaires, {} forcés
+
+{}% sure
+Fiabilité de {} %
+
+{}: {} to {}, now {}
+{} : de {} à {}, actuellement {}
+
+GPU Clock
+Fréquence du GPU
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server n’a pas encore signalé d’écran ou cette session n’a pas d’écran propre.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+Pour chaque image perdue, app_server consigne le temps de dessin total et par étape, le retard après le retour vertical et les autres causes de retard. Ouvrez Logs et filtrez sur « frames ». L’enregistrement continue jusqu’au redémarrage d’app_server.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+Un petit modèle local de vos commandes peut fournir les suggestions grises de brush. Il tient compte de votre saisie, du dossier, des commandes précédentes dans ce shell, de l’heure et du jour. Activez-le dans Préférences ▸ Terminal.
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+Activé. brush lancera olo-complete à la prochaine saisie.
+
+TCP's bytes, each second
+Octets TCP par seconde
+
+TCP's bytes, each second (other users' need full access)
+Octets TCP par seconde (accès complet requis pour les autres utilisateurs)
+
+Cool: a little ahead of the heat
+Frais (ventilation un peu plus tôt)
+
+Cooler: well ahead of the heat, and louder
+Plus frais (ventilation plus précoce et plus bruyante)
+
+Coolest: at the first sign of work, the loudest
+Le plus frais (ventilation dès la première activité, bruit maximal)
+
+Auto: the firmware's own curve
+Auto (courbe du micrologiciel)
+
+realtime
+temps réel
+
+{} idle
+{} au repos
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}) : nice {} → {}, ordonnancement {}, E/S {}{}, motif : {}
+
+and {} as a whole idle
+et toute l’unité {} au repos
+
+Full Access
+Accès complet
+
+Asking for Full Access…
+Demande d’accès complet…
+
+Force Quit
+Forcer à quitter
+
+Hang Up (reload)
+Raccrocher (recharger)
+
+Quit and Dump Core
+Quitter et enregistrer l’image mémoire
+
+Terminate
+Terminer
+
+Kill
+Arrêter immédiatement
+
+User Signal 1
+Signal utilisateur 1
+
+User Signal 2
+Signal utilisateur 2
+
+bytes
+octets
+
+locks
+verrous
+
+processes
+processus
+
+seconds
+secondes
+
+signals
+signaux
+
+Allow {} to sign this release?
+Autoriser {} à signer cette version ?
+
+Approve Once
+Autoriser une fois
+
+Approved one signature for {} on {} {}.
+Une signature autorisée pour {} sur {} {}.
+
+Ask Before Signing
+Demander avant de signer
+
+Declined the signing request from {} for {} {}.
+Demande de signature de {} pour {} {} refusée.
+
+Edit Vault Item
+Modifier un élément du coffre
+
+Expires in {} · {}
+Expire dans {} · {}
+
+Keep current sharing
+Garder le partage actuel
+
+Key Use
+Usage de la clé
+
+Key Use:
+Usage de la clé:
+
+Key fingerprint (SHA-256)
+Empreinte de la clé (SHA-256)
+
+Name, tag, vault, username or address
+Nom, étiquette, coffre, identifiant ou adresse
+
+No matching items
+Aucun élément correspondant
+
+Password or key:
+Mot de passe ou clé :
+
+Release tag
+Étiquette de version
+
+Review Signing
+Vérifier la demande de signature
+
+Review signing:
+Demande de signature :
+
+SSH if supported
+SSH si possible
+
+Search titles and tags
+Chercher un titre ou une étiquette
+
+Sending answer…
+Envoi de la réponse…
+
+Separate tags with commas
+Séparez les étiquettes par des virgules
+
+Sharing:
+Partage :
+
+Sign extensions (RSA)
+Signer des extensions (RSA)
+
+Sign releases (Ed25519)
+Signer des versions (Ed25519)
+
+Sign releases (ML-DSA-87)
+Signer des versions (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+La signature exige aussi une autorisation pour l’exécution en cours de l’agent, le dépôt et l’étiquette de version.
+
+Signing digest (SHA-256)
+Empreinte des données à signer (SHA-256)
+
+Signing request
+Demande de signature
+
+Stop sharing this item before changing Key Use.
+Arrêtez de partager cet élément avant de modifier l’usage de la clé.
+
+Tags
+Étiquettes
+
+The Vault changed. Open the item again.
+Le coffre a changé. Rouvrez l’élément.
+
+This signing request expired.
+Cette demande de signature a expiré.
+
+This signing request was answered or cancelled.
+Cette demande de signature a reçu une réponse ou a été annulée.
+
+{n} signing requests
+one: {n} demande de signature
+other: {n} demandes de signature
+
+{} on {} · Run {}
+{} sur {} · Exécution {}
+
+{} wants to sign {} {}
+{} souhaite signer {} {}
+
+Check Pi settings
+Vérifier les réglages de Pi
+
+Check Pi’s auth.json and models.json files.
+Vérifiez les fichiers auth.json et models.json de Pi.
+
+Use /login in Pi or set a provider API key.
+Utilisez /login dans Pi ou indiquez une clé API du fournisseur.
+
+Find Agents…
+Rechercher des agents…
+
+Focus Message
+Placer le focus sur le message
+
+Helm / Project
+Helm / Projet
+
+Section 5
+Section 5
+
+Section 6
+Section 6
+
+Section 7
+Section 7
+
+Section 8
+Section 8
+
+Switch Project…
+Changer de projet…
+
+Status Views
+Vues d’état

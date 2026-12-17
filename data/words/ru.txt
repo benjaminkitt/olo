@@ -778,6 +778,9 @@ About {}
 About…
 О программе…
 
+Above the Tray
+Над треем
+
 Acceleration:
 Ускорение:
 
@@ -2239,6 +2242,9 @@ At the Bottom
 At the Start
 В начале
 
+At the Top
+Вверху
+
 At the start
 В начале
 
@@ -3004,6 +3010,24 @@ Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
 Камере не удалось открыть {}.
 
+Camera key failed
+Клавиша камеры не сработала
+
+Camera not found
+Камера не найдена
+
+Camera off
+Камера выключена
+
+Camera on
+Камера включена
+
+Camera still off
+Камера всё ещё выключена
+
+Camera still on
+Камера всё ещё включена
+
 Can't make {}: {}
 Не удалось создать {}: {}
 
@@ -3105,18 +3129,6 @@ Cap unwritten data in memory
 
 Caps Lock is another Control key
 Использовать Caps Lock как ещё одну клавишу Control
-
-Turn on another display before switching off {}.
-Прежде чем выключить {}, включите другой экран.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo не удалось выключить {}. Экран по-прежнему включён.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo не удалось восстановить прежние настройки для {}. Проверьте настройки экрана.
-
-{} is switched off.
-{} выключен.
 
 Capture Client Requests Again
 Снова записать запросы клиентов
@@ -3385,11 +3397,20 @@ few: Снять выделение ({n})
 many: Снять выделение ({n})
 other: Снять выделение ({n})
 
+Choose Problems
+Выбрать проблемы
+
+Choose Recommendations
+Выбрать рекомендации
+
 Choose SSH Key…
 Выбрать ключ SSH…
 
 Choose Selected
 Выбрать выделенную
+
+Choose Suggestions
+Выбрать подсказки
 
 Choose These {n}
 one: Выбрать отмеченные ({n})
@@ -3684,6 +3705,9 @@ Click a ring to go into a folder, the middle to go back up; drag anything you do
 
 Click a shortcut to give it other keys.
 Нажмите на сочетание клавиш, чтобы назначить другое.
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+Нажмите на рабочее пространство, чтобы перейти к нему. Перетащите окно в другое рабочее пространство, чтобы переместить его.
 
 Click an event to see it here; double-click it to change it.
 Нажмите на событие, чтобы просмотреть его здесь. Двойной щелчок откроет его для редактирования.
@@ -5158,6 +5182,9 @@ Deskbar сворачивается только в правом верхнем �
 Deskbar shows: {}
 В Deskbar: {}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar остановился. Olo пять раз попыталась его перезапустить. В разделе «Службы» выберите Deskbar, чтобы посмотреть журнал или запустить его снова.
+
 Deskbar:
 Deskbar:
 
@@ -5478,6 +5505,9 @@ Don’t Cancel
 
 Don’t Make It
 Не создавать
+
+Don’t Save
+Не сохранять
 
 Don’t Trust
 Не доверять
@@ -6261,6 +6291,9 @@ Everything else's brightness
 
 Everything it needs looked for, in {}.
 Проверено наличие всех нужных данных в {}.
+
+Exit Full Screen
+Выйти из полноэкранного режима
 
 Exit code
 Код выхода
@@ -7609,6 +7642,9 @@ Hits
 Hold Fn (🌐) for F1 to F12.
 Для F1–F12 удерживайте Fn (🌐).
 
+Hold a letter for its accents
+Удерживать букву для выбора диакритики
+
 Hold duration:
 Время удержания:
 
@@ -7743,6 +7779,9 @@ IMAP через TLS работает на порту 993.
 
 INI
 INI
+
+Leftovers
+Остатки
 
 IP Address: {}
 IP-адрес: {}
@@ -8155,6 +8194,9 @@ Install the Helper…
 Install the Rule
 Установить правило
 
+Install the Service
+Установить службу
+
 Install the Vault service again if it doesn’t start.
 Если служба сейфа не запускается, установите её снова.
 
@@ -8533,8 +8575,23 @@ Next Camera
 No Camera
 Нет камеры
 
+No app can use it
+Недоступна приложениям
+
+No built-in camera
+Нет встроенной камеры
+
+Olo Doctor sets up this key
+Olo Doctor настраивает эту клавишу
+
 Olo can’t verify the fan record
 Olo не может проверить запись о вентиляторах
+
+Olo couldn’t confirm it’s the same camera
+Не подтверждено, что та же
+
+Olo couldn’t read the cameras
+Olo не смог прочитать камеры
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo не удалось сохранить ваш выбор Chrome. Повторите попытку или выберите «Скачать копию Olo».
@@ -8545,8 +8602,20 @@ Olo не нашёл камер на этом компьютере.
 Olo isn’t allowed to open {}.
 У Olo нет разрешения открыть {}.
 
+Olo couldn’t turn off {}
+Olo не смог выключить {}
+
+Olo couldn’t turn on {}
+Olo не смог включить {}
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo сохранил ваш выбор, но не смог запустить установленный Chrome.
+
+Olo's camera key service is out of date
+Служба клавиши камеры Olo устарела
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Служба камеры Olo работает (olo-camera.service). Снова включить камеру можно только нажатием клавиши.
 
 Olo’s fan curve
 Кривая вентиляторов Olo
@@ -8614,6 +8683,15 @@ The camera stopped as the video started.
 The photo couldn’t be saved: {}
 Не удалось сохранить фото: {}
 
+The camera key can turn the camera off
+Клавиша камеры может выключить камеру
+
+The camera key can't turn the camera off
+Клавиша камеры не может выключить камеру
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+Клавиша камеры на клавиатуре может выключить встроенную камеру сразу для всех программ, вместе с её инфракрасной камерой, поэтому разблокировка по лицу ждёт. Снова включить её можно только повторным нажатием клавиши. Ни одна программа не может этого сделать, даже отправив нажатие клавиши. Переключает ядро, и разрешить это может только администратор. Исправление устанавливает olo-camera.service, которая запускает olo-camera-key от имени root. Она читает клавишу прямо с клавиатуры.
+
 The power modes can't set the fans
 Режимы питания не могут управлять вентиляторами
 
@@ -8644,6 +8722,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 Не удалось начать видео: {}
 
+The workspace pager appears when Deskbar is in a corner.
+Обзор рабочих пространств виден, когда Deskbar находится в углу.
+
 There isn’t enough USB bandwidth for {}.
 Для {} не хватает пропускной способности USB.
 
@@ -8655,6 +8736,15 @@ Timer:
 
 Video
 Видео
+
+Remove the partial files from {n} interrupted downloads.
+one: Удаляется то, что оставила {n} прерванная загрузка.
+few: Удаляется то, что оставили {n} прерванные загрузки.
+many: Удаляется то, что оставили {n} прерванных загрузок.
+other: Удаляется то, что оставили прерванные загрузки: {n}.
+
+Clean pacman’s package cache?
+Очистить кэш пакетов pacman?
 
 Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
@@ -8712,6 +8802,15 @@ the sound server stopped
 
 there was no microphone
 микрофона не было
+
+Update the Service
+Обновить службу
+
+{n} interrupted downloads
+one: {n} прерванная загрузка
+few: {n} прерванные загрузки
+many: {n} прерванных загрузок
+other: Прерванных загрузок: {n}
 
 {} from {} replaces {}, which is removed.
 {} из {} заменяет {}, который будет удалён.
@@ -11104,6 +11203,9 @@ Nice
 Night Mode
 Ночной режим
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11251,8 +11353,11 @@ No Ships at Sea
 No To-Do Chosen
 Задача не выбрана
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Нет VPN. Импортируйте конфигурацию WireGuard или добавьте VPN через приложение поставщика.
+No VPNs
+Нет VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Импортируйте конфигурацию WireGuard или добавьте VPN через приложение поставщика.
 
 No account
 Нет учётной записи
@@ -12868,6 +12973,9 @@ Open Saved Group
 Open Screenshot
 Открыть снимок экрана
 
+Open Services
+Открыть службы
+
 Open Sign-In Page
 Открыть страницу входа
 
@@ -13032,6 +13140,9 @@ Order:
 
 Original
 Исходное
+
+Orrery
+Orrery
 
 Other
 Другое
@@ -14115,6 +14226,9 @@ Rain and ice pellets
 
 Rain and snow
 Дождь, снег
+
+Raise Limit…
+Увеличить лимит…
 
 Raise Soft Limit to Hard
 Поднять мягкий предел до жёсткого
@@ -16387,6 +16501,9 @@ Show the phone’s other notifications
 Show the places a window can go
 Показывать места, куда можно поставить окно
 
+Show the time
+Показывать время
+
 Show typing immediately
 Показывать ввод сразу
 
@@ -16626,6 +16743,9 @@ Sleeping
 
 Sleet
 Мокрый снег
+
+Slipstream
+Slipstream
 
 Slot {}
 Слот {}
@@ -21400,6 +21520,12 @@ Workspace 8
 Workspace 9
 Рабочее пространство 9
 
+Workspace Pager
+Обзор рабочих пространств
+
+Workspace {}
+Рабочее пространство {}
+
 Workspace:
 Рабочее пространство:
 
@@ -21841,6 +21967,9 @@ other: и ещё {n} панели
 and {} more
 и ещё {}
 
+another action replaced the quit
+Другое действие заменило завершение работы.
+
 another program set the fans’ curves
 кривые вентиляторов задала другая программа
 
@@ -21885,6 +22014,9 @@ at most {}
 
 at once
 сразу
+
+at the bottom
+внизу
 
 at {}
 в {}
@@ -23268,6 +23400,9 @@ under a minute
 
 under a second
 меньше секунды
+
+under the tray
+под треем
 
 unknown
 неизвестно
@@ -24922,6 +25057,18 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} остановлен, все его файлы на месте. «Попробовать снова» продолжит с того же места; «Вернуться» снова запустит {} как было.
 
+Turn on another display before switching off {}.
+Прежде чем выключить {}, включите другой экран.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo не удалось выключить {}. Экран по-прежнему включён.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo не удалось восстановить прежние настройки для {}. Проверьте настройки экрана.
+
+{} is switched off.
+{} выключен.
+
 {} is the host’s own address: it isn’t opened here.
 {} — собственный адрес хоста: здесь он не открывается.
 
@@ -25521,6 +25668,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} wasn’t stopped: {}.
 {} не остановлен: {}.
+
+{} went while it was off
+{} пропала
 
 {} were not imported. “{}”: {}
 Не импортированы: {}. «{}»: {}
@@ -26997,6 +27147,9 @@ Doctor не смог восстановить настройки OpenSSH. Про
 
 OpenSSH prefers ML-KEM.
 OpenSSH предпочитает ML-KEM.
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+В настройках OpenSSH на этом компьютере уже задан приоритет ML-KEM.
 
 Choose the system upgrades to apply now.
 Выберите улучшения системы, которые нужно применить сейчас.
@@ -28819,6 +28972,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 Повторите попытку. Если архив повреждён, он загрузится заново.
 
+Another Olo installation is running.
+Установка Olo уже идёт.
+
+Wait for it to finish, then try again.
+Дождитесь её завершения и повторите попытку.
+
 Make some room in your home folder, then try again.
 Освободите место в домашней папке и повторите попытку.
 
@@ -30514,11 +30673,11 @@ Let It Sleep
 The other graphics card's power management failed
 Сбой управления питанием другой видеокарты
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Драйвер Linux (nouveau) не смог запустить карту. Она слишком новая для этого драйвера.
+The nouveau module is loaded but does not control this card.
+Модуль nouveau загружен, но не управляет этой картой.
 
-No driver is installed for it.
-Для этой карты не установлен драйвер.
+Doctor could not check whether the driver package ({}) is installed.
+Программе Doctor не удалось проверить, установлен ли пакет драйвера ({}).
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo и приложения работают на встроенном графическом процессоре. Для повседневных задач этого достаточно, но приложения, которым нужна карта NVIDIA (игры, CUDA), её не найдут. Монитор на выходе этой карты тоже не заработает.
@@ -30529,8 +30688,11 @@ Olo и приложения работают на другой видеокар�
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo и приложения работают на графическом процессоре {}. Для повседневных задач этого достаточно, но приложения, которым нужна карта NVIDIA (игры, CUDA), её не найдут. Монитор на выходе этой карты тоже не заработает.
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-Драйвер NVIDIA установлен. Перезагрузите компьютер, чтобы собрать драйвер для этого ядра и запустить его. Первый запуск займёт на несколько минут больше.
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+Пакет драйвера NVIDIA ({}) установлен. Перезагрузите компьютер. Если карта по-прежнему не работает, проверьте, собран ли модуль NVIDIA для текущего ядра и загружен ли он.
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+Безопасная загрузка включена. Проверьте, доверяет ли ядро ключу, которым подписан модуль.
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
@@ -30553,8 +30715,8 @@ NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 В подключённых репозиториях нет драйвера NVIDIA. В Fedora включите сторонний репозиторий NVIDIA или добавьте репозиторий RPM Fusion, и Olo Doctor сможет установить драйвер.
 
-The NVIDIA graphics card has no working driver
-У видеокарты NVIDIA нет рабочего драйвера
+No driver is active for the NVIDIA graphics card
+Для видеокарты NVIDIA нет активного драйвера
 
 Intel graphics decodes every video
 Графический процессор Intel декодирует все видео
@@ -30742,20 +30904,26 @@ Linux обнаруживает звуковые чипы ({}), но не зна�
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Нужны более новое ядро и linux-firmware с настройками динамиков этого компьютера. Olo Doctor предложит обновление, как только оно появится.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Доступны более новое ядро и прошивка, которые могут помочь ({}). Обновите всю систему в разделе «Обновления ОС» и перезагрузите компьютер для запуска нового ядра.
+A kernel update may restore sound.
+Обновление ядра может вернуть звук.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Доступна более новая прошивка, которая может помочь ({}). Обновите всю систему в разделе «Обновления ОС».
+A firmware update may restore sound.
+Обновление прошивки может вернуть звук.
+
+Kernel and firmware updates may restore sound.
+Обновления ядра и прошивки могут вернуть звук.
+
+Update the whole system in OS Updates to install {}.
+Чтобы установить {}, обновите всю систему в разделе «Обновления ОС».
 
 Open OS Updates
 Открыть «Обновления ОС»
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Могут помочь более новое ядро и прошивка. При исправлении будут установлены следующие пакеты ({}). Для запуска нового ядра перезагрузите компьютер.
+Olo Doctor will install {}.
+Olo Doctor установит {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Может помочь более новая прошивка. При исправлении будут установлены следующие пакеты ({}).
+Restart the computer to use the new kernel.
+Перезагрузите компьютер, чтобы использовать новое ядро.
 
 Install Driver Updates
 Установить обновления драйверов
@@ -31008,6 +31176,1086 @@ Workspaces and pages follow your fingers.
 
 Fingers to the right bring in the next workspace and go forward.
 Пальцы вправо открывают следующее рабочее пространство и переходят вперёд.
+
+About Browser
+О Browser
+
+About Olo Desktop…
+Об Olo Desktop…
+
+Add Bookmark
+Добавить закладку
+
+Add Bookmark…
+Добавить закладку…
+
+Add pages I visit to History
+Добавлять посещённые страницы в историю
+
+Address Bar
+Адресная строка
+
+Agent is working
+Агент работает
+
+All Tabs
+Все вкладки
+
+All files
+Все файлы
+
+All sites
+Все сайты
+
+Allow notifications from this site for this visit?
+Разрешить уведомления с этого сайта на время посещения?
+
+Allow this site to use your camera for this call?
+Разрешить сайту использовать камеру на время звонка?
+
+Allow this site to use your microphone for this call?
+Разрешить сайту использовать микрофон на время звонка?
+
+Allowed
+Разрешено
+
+Allowed once
+Разрешено один раз
+
+Ask to save or update passwords
+Предлагать сохранять и обновлять пароли
+
+Audio
+Звук
+
+Autofill
+Автозаполнение
+
+Autofill Card
+Заполнить данные карты
+
+Autofill Card ({})
+Заполнить данные карты ({})
+
+Autofill with Passwords
+Заполнить через Passwords
+
+Back to Tab
+Вернуться к вкладке
+
+Bing
+Bing
+
+Block
+Заблокировать
+
+Block on All Sites
+Запретить на всех сайтах
+
+Bluetooth is unavailable. Connect and touch your security key.
+Bluetooth недоступен. Подключите ключ безопасности и коснитесь его.
+
+Bookmark
+Закладка
+
+Bookmarks
+Закладки
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser (приватное окно)
+
+Browser Task Manager
+Диспетчер задач Browser
+
+Browser and Ladybird update together.
+Browser и Ladybird обновляются вместе.
+
+Browser and services
+Browser и службы
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser спрашивает, куда сохранить каждый файл. Сначала в окне выбора открывается папка загрузок.
+
+Browser cancelled the request because the window was not visible.
+Browser отменил запрос, так как окно не было видно.
+
+Browser cannot grant this permission.
+Browser не может дать это разрешение.
+
+Browser can’t save bookmarks, history or tabs.
+Browser не может сохранить закладки, историю и вкладки.
+
+Browser cleared this site’s data.
+Browser удалил данные этого сайта.
+
+Browser closed unexpectedly
+Browser неожиданно закрылся
+
+Browser could not display the page bitmap.
+Browser не удалось показать изображение страницы.
+
+Browser could not open the page.
+Browser не удалось открыть страницу.
+
+Browser couldn’t clear all site data.
+Browser не удалось удалить все данные сайта.
+
+Browser couldn’t open the selected files.
+Browser не удалось открыть выбранные файлы.
+
+Browser couldn’t prepare a PDF of this page.
+Browser не удалось подготовить PDF этой страницы.
+
+Browser couldn’t read the document tree.
+Browser не удалось прочитать дерево документа.
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser не удалось проверить Ladybird. Установите Browser заново и повторите проверку.
+
+Browser couldn’t verify the site’s certificate.
+Browser не удалось проверить сертификат сайта.
+
+Browser doesn’t trust the issuer of this certificate.
+Browser не доверяет издателю этого сертификата.
+
+Browser is using the camera and microphone. Click to stop both.
+Browser использует камеру и микрофон. Нажмите, чтобы отключить оба устройства.
+
+Browser is using the camera. Click to stop it.
+Browser использует камеру. Нажмите, чтобы отключить её.
+
+Browser is using the microphone. Click to stop it.
+Browser использует микрофон. Нажмите, чтобы отключить его.
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+Когда вы вернётесь, Browser загрузит эти страницы заново. Если памяти мало, Browser может раньше выгрузить спящие вкладки.
+
+Browser sends what you type to this provider only when you choose Search.
+Browser отправит введённый текст этой службе, только когда вы выберете «Поиск».
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+Когда вы закроете последнее приватное окно, Browser удалит историю посещений. Сохранённые файлы останутся.
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser удалит файлы cookie и сохранённые данные сайта и его встроенного содержимого. Возможно, придётся войти заново.
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser удалит недавние страницы и подсказки из истории. Закладки останутся.
+
+CPU (s)
+ЦП (с)
+
+Camera and microphone in use
+Камера и микрофон включены
+
+Camera in use
+Камера включена
+
+Cannot restore this page
+Не удалось восстановить страницу
+
+Capturing media
+Идёт запись
+
+Card
+Карта
+
+Certificate error
+Ошибка сертификата
+
+Choose Files
+Выбрать файлы
+
+Choose Search to send these words to the search provider.
+Выберите «Поиск», чтобы отправить эти слова поисковой службе.
+
+Choose a passkey in Passwords to sign in.
+Чтобы войти, выберите ключ доступа в Passwords.
+
+Choose a saved passkey to use on this page.
+Выберите сохранённый ключ доступа для этой страницы.
+
+Choose a username to fill.
+Выберите имя пользователя для подстановки.
+
+Choose a window or screen to share with this site.
+Выберите окно или экран, к которому хотите открыть доступ сайту.
+
+Choose how to use a passkey.
+Выберите способ использования ключа доступа.
+
+Choose pages from 1 to {}.
+Выберите страницы с 1 по {}.
+
+Choose the account that needs a one-time code.
+Выберите учётную запись, для которой нужен одноразовый код.
+
+Choose the account whose password you want to fill.
+Выберите учётную запись, пароль которой нужно подставить.
+
+Choose the account you want to use.
+Выберите учётную запись для входа.
+
+Choose up to {} files at a time.
+За один раз можно выбрать до {} файлов.
+
+Clear Data
+Удалить данные
+
+Clear Site Data…
+Удалить данные сайта…
+
+Clear browsing history?
+Очистить историю посещений?
+
+Clear site data?
+Удалить данные сайта?
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+Если снять запрет, сайты снова смогут запрашивать разрешение. Чтобы изменить доступ для одного сайта, откройте «Разрешения сайта» в Browser.
+
+Clipboard access
+Доступ к буферу обмена
+
+Close Find
+Закрыть поиск
+
+Close another tab to free memory, then reload this page.
+Закройте другую вкладку, чтобы освободить память, затем обновите эту страницу.
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+Закрыть вкладку «{}»? Несохранённые изменения могут пропасть. Другие вкладки в том же процессе останутся открыты.
+
+Closing Browser now will stop unfinished downloads.
+Если закрыть Browser сейчас, незавершённые загрузки остановятся.
+
+Complete
+Готово
+
+Compositor
+Композитор
+
+Computed value
+Вычисленное значение
+
+Connect and touch a security key to create the passkey.
+Чтобы создать ключ доступа, подключите ключ безопасности и коснитесь его.
+
+Connect and touch your security key to sign in.
+Чтобы войти, подключите ключ безопасности и коснитесь его.
+
+Connecting to your phone…
+Подключение к телефону…
+
+Console
+Консоль
+
+Content peak
+Пик памяти страниц
+
+Couldn’t change the paper size.
+Не удалось изменить размер бумаги.
+
+Couldn’t open Passwords.
+Не удалось открыть Passwords.
+
+Couldn’t open the Save panel.
+Не удалось открыть окно сохранения.
+
+Couldn’t print on {}. {}
+Не удалось напечатать на принтере «{}». {}
+
+Couldn’t save the PDF. {}
+Не удалось сохранить PDF. {}
+
+Couldn’t start printing this page.
+Не удалось начать печать страницы.
+
+Create Passkey
+Создать ключ доступа
+
+Create a passkey for “{}”?
+Создать ключ доступа для «{}»?
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · Подключение {} · Ожидание {} · Приём {} мс
+
+DOM
+DOM
+
+Default camera
+Камера по умолчанию
+
+Default microphone
+Микрофон по умолчанию
+
+Discarded
+Выгружена
+
+Download complete
+Загрузка завершена
+
+Download failed
+Ошибка загрузки
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+Дублировать вкладку
+
+Embedded in {}
+Встроено в {}
+
+End Tab
+Завершить вкладку
+
+End Tab…
+Завершить вкладку…
+
+Engine adapter
+Адаптер движка
+
+Enter an address or search
+Введите адрес или поисковый запрос
+
+Enter the PIN for your security key.
+Введите PIN-код ключа безопасности.
+
+Evaluate in this page
+Выполнить на этой странице
+
+Extra Line Spacing
+Широкий межстрочный интервал
+
+FPS
+FPS
+
+Fill Again
+Подставить снова
+
+Fill Code
+Подставить код
+
+Fill Password
+Подставить пароль
+
+Fill Username
+Подставить имя пользователя
+
+Fill this field with the password you generated on this page?
+Подставить в это поле пароль, созданный на этой странице?
+
+Find on this page
+Найти на странице
+
+Finish on your phone.
+Завершите действие на телефоне.
+
+Free memory after 20 minutes in the background
+Освобождать память через 20 минут в фоне
+
+From your last session
+Из прошлого сеанса
+
+Generate Password
+Создать пароль
+
+Generate a 24-character password and fill this field?
+Создать пароль из 24 символов и подставить его в это поле?
+
+Get Code
+Получить код
+
+HTTPS connection
+Соединение HTTPS
+
+Handles
+Дескрипторы
+
+Hidden for {} min
+Скрыта {} мин
+
+Hidden for {} s
+Скрыта {} с
+
+High resolution · 256 MiB
+Высокое разрешение · 256 МиБ
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Если странице нужно больше памяти, Browser остановит её. Страницу можно загрузить заново. Даже при наибольшем лимите останется место для других приложений.
+
+Image decoder
+Декодер изображений
+
+Inactive Tabs
+Неактивные вкладки
+
+Includes renderers shared with other tabs.
+Включает процессы отрисовки, общие с другими вкладками.
+
+Keep Awake
+Не усыплять
+
+Large Text
+Крупный текст
+
+Last hour
+Последний час
+
+Leave Page
+Покинуть страницу
+
+Leave this page?
+Покинуть страницу?
+
+Limit per page
+Лимит на страницу
+
+Loading…
+Загрузка…
+
+Local matches
+Совпадения на устройстве
+
+Log
+Журнал
+
+Loop
+Повторять
+
+Make the window larger to review this request.
+Увеличьте окно, чтобы просмотреть запрос.
+
+Measuring…
+Измерение…
+
+Media
+Медиа
+
+Memory is low. Save your work before closing a tab.
+Не хватает памяти. Сохраните изменения перед закрытием вкладки.
+
+Memory limit
+Лимит памяти
+
+Memory pressure
+Нехватка памяти
+
+Message from this page
+Сообщение со страницы
+
+Microphone
+Микрофон
+
+Microphone in use
+Микрофон включён
+
+More Accounts…
+Другие учётные записи…
+
+More Cards…
+Другие карты…
+
+Mute Tab
+Выключить звук вкладки
+
+New Private Window
+Новое приватное окно
+
+No bookmarks yet.
+Закладок пока нет.
+
+No downloads yet.
+Загрузок пока нет.
+
+No matching passkey was found.
+Подходящий ключ доступа не найден.
+
+No recent pages.
+Нет недавних страниц.
+
+No renderer
+Нет процесса отрисовки
+
+No saved account has a one-time code for this site.
+Ни у одной сохранённой учётной записи нет одноразового кода для этого сайта.
+
+Node
+Узел
+
+Not Now
+Не сейчас
+
+Notify me when a download finishes
+Уведомлять о завершении загрузки
+
+Off for {}
+Выключено для {}
+
+Offer saved logins and verification codes
+Предлагать данные для входа и коды подтверждения
+
+On for {}
+Включено для {}
+
+Open Link in New Tab
+Открыть ссылку в новой вкладке
+
+Open Page
+Открыть страницу
+
+Open Page…
+Открыть страницу…
+
+Open Passwords
+Открыть Passwords
+
+Open in Chrome
+Открыть в Chrome
+
+Open in Chrome…
+Открыть в Chrome…
+
+Open in Viewer…
+Открыть в Viewer…
+
+Open tab
+Открытая вкладка
+
+Open tabs stay in your session. Private windows leave no history or session.
+Открытые вкладки сохраняются в сеансе. Приватные окна не попадают в историю и сеанс.
+
+Open this address in Chrome?
+Открыть этот адрес в Chrome?
+
+Other Device…
+Другое устройство…
+
+Out of memory
+Память закончилась
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+PSS недоступен
+
+PSS · PSI
+PSS · PSI
+
+Page
+Страница
+
+Page Font
+Шрифт страницы
+
+Page did not respond
+Страница не ответила
+
+Page is busy
+Страница занята
+
+Page unavailable
+Страница недоступна
+
+Pages
+Страницы
+
+Parent
+Родительский узел
+
+Passwords couldn’t complete this request.
+Passwords не удалось выполнить запрос.
+
+Passwords couldn’t save this login.
+Passwords не удалось сохранить данные для входа.
+
+Passwords didn’t respond.
+Passwords не отвечает.
+
+Passwords has no matching passkey for this site.
+В Passwords нет подходящего ключа доступа для этого сайта.
+
+Passwords has no saved login for this site.
+В Passwords нет данных для входа на этот сайт.
+
+Passwords saved this login.
+Passwords сохранил данные для входа.
+
+Passwords…
+Passwords…
+
+Picture in Picture
+Картинка в картинке
+
+Pin Tab
+Закрепить вкладку
+
+Playing audio
+Воспроизводится звук
+
+Preparing pages…
+Подготовка страниц…
+
+Print Preview
+Просмотр перед печатью
+
+Print preview
+Просмотр перед печатью
+
+Privacy
+Конфиденциальность
+
+Privacy Shield
+Защита от отслеживания
+
+Privacy Shield is unavailable for this page.
+Защита от отслеживания недоступна на этой странице.
+
+Private
+Приватный режим
+
+Private Window
+Приватное окно
+
+Property
+Свойство
+
+Protected page
+Защищённая страница
+
+Put tabs to sleep after
+Усыплять вкладки через
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+При подсчёте RSS общие страницы учитываются в каждом процессе.
+
+Read the clipboard?
+Прочитать буфер обмена?
+
+Reading Style
+Стиль чтения
+
+Reading memory use…
+Проверка расхода памяти…
+
+Refresh to read this document.
+Обновите, чтобы прочитать документ.
+
+Reinstall Browser to restore the missing engine.
+Установите Browser заново, чтобы восстановить недостающий движок.
+
+Reload Page
+Обновить страницу
+
+Reload Without Cache
+Обновить без кеша
+
+Reload on selection
+Загрузить заново при выборе
+
+Reload the page to see its requests.
+Обновите страницу, чтобы увидеть её запросы.
+
+Remove Bookmark
+Удалить закладку
+
+Renderer processes and page frames sent to the display.
+Процессы отрисовки и кадры страницы, отправленные на экран.
+
+Replace the password for “{}” in “{}”?
+Заменить пароль для «{}» в «{}»?
+
+Request from the frame at {}
+Запрос из фрейма по адресу {}
+
+Requested files
+Запрошенные файлы
+
+Reset Permissions
+Сбросить разрешения
+
+Reset Reading Style
+Сбросить стиль чтения
+
+Restore Session…
+Восстановить сеанс…
+
+Restore Windows
+Восстановить окна
+
+Review Tabs…
+Проверить вкладки…
+
+Run
+Выполнить
+
+Running a worker
+Работает фоновый поток
+
+Sans Serif
+Без засечек
+
+Save Download
+Сохранить файл
+
+Save Login
+Сохранить данные для входа
+
+Save and Open in Viewer
+Сохранить и открыть в Viewer
+
+Save as PDF
+Сохранить в PDF
+
+Save as PDF…
+Сохранить в PDF…
+
+Save the login for “{}” in Passwords?
+Сохранить данные для входа в «{}» в Passwords?
+
+Saved password
+Сохранённый пароль
+
+Saved the PDF.
+PDF сохранён.
+
+Saved the PDF. Viewer couldn’t open it. {}
+PDF сохранён. Viewer не удалось его открыть. {}
+
+Scan the code with your phone or touch your security key.
+Отсканируйте код телефоном или коснитесь ключа безопасности.
+
+Screen sharing
+Демонстрация экрана
+
+Search provider
+Поисковая служба
+
+Search {} for “{}”
+Искать в {} запрос «{}»
+
+Select a printer.
+Выберите принтер.
+
+Select an element in DOM.
+Выберите элемент в DOM.
+
+Selecting the tab will wake it.
+При выборе вкладка проснётся.
+
+Sending the document…
+Отправка документа…
+
+Sent job {} to {}.
+Задание {} отправлено на принтер «{}».
+
+Serif
+С засечками
+
+Set up Passwords on this computer first.
+Сначала настройте Passwords на этом компьютере.
+
+Share files with {}
+Поделиться файлами с {}
+
+Share your location until you stop or leave this page?
+Делиться местоположением, пока вы не остановите передачу или не покинете страницу?
+
+Shared bitmap
+Общая растровая карта
+
+Sharing a screen
+Идёт показ экрана
+
+Sharing a window
+Идёт показ окна
+
+Sharing location. Click to stop.
+Идёт передача местоположения. Нажмите, чтобы остановить.
+
+Show Bookmarks
+Показать закладки
+
+Show DOM
+Показать DOM
+
+Show Downloads when a transfer starts
+Показывать загрузки при начале передачи
+
+Show Suggestions
+Показать подсказки
+
+Show or Hide Controls
+Показать или скрыть элементы управления
+
+Sign In with Passkey
+Войти с ключом доступа
+
+Sign In with Passkey ({})
+Войти с ключом доступа ({})
+
+Site Permissions
+Разрешения сайта
+
+Sleep Tab
+Усыпить вкладку
+
+Start Page
+Начальная страница
+
+Stop Capture
+Остановить запись
+
+Stop Downloads
+Остановить загрузки
+
+Stop Looping
+Не повторять
+
+Stop Page
+Остановить страницу
+
+Stop the downloads?
+Остановить загрузки?
+
+Stopping the page will lose any unsaved changes.
+Если остановить страницу, несохранённые изменения пропадут.
+
+Subtitles
+Субтитры
+
+Suggest tabs, bookmarks and history as I type
+При вводе предлагать вкладки, закладки и историю
+
+Tabs and Memory
+Вкладки и память
+
+Tabs and memory
+Вкладки и память
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+Вкладки со звуком, активной камерой или несохранёнными изменениями не засыпают. В меню «Вкладки» можно выбрать «Не усыплять».
+
+Task Manager
+Диспетчер задач
+
+Test device
+Тестовое устройство
+
+The certificate belongs to another site.
+Сертификат выдан другому сайту.
+
+The certificate has expired.
+Срок действия сертификата истёк.
+
+The certificate is not valid yet.
+Срок действия сертификата ещё не начался.
+
+The code expires in {n} seconds.
+one: Код истекает через {n} секунду.
+few: Код истекает через {n} секунды.
+many: Код истекает через {n} секунд.
+other: Код истекает через {n} секунды.
+
+The computer has blocked this device.
+Компьютер заблокировал это устройство.
+
+The installed engine matches this Browser build.
+Установленный движок соответствует этой сборке Browser.
+
+The limit is {} per page until Browser restarts, then {}.
+До перезапуска Browser на страницу доступно {}, затем {}.
+
+The limit is {} per page.
+Лимит на страницу составляет {}.
+
+The page changed. Inspect it again.
+Страница изменилась. Проверьте её заново.
+
+The page hasn’t logged a message.
+Страница ещё не записала сообщений в журнал.
+
+The page is not responding.
+Страница не отвечает.
+
+The page sent too many messages. Some are missing.
+Страница отправила слишком много сообщений. Часть из них пропущена.
+
+The phone already has a passkey for this account.
+На телефоне уже есть ключ доступа для этой учётной записи.
+
+The phone has no passkey for this site.
+На телефоне нет ключа доступа для этого сайта.
+
+The process showing this page stopped.
+Процесс, показывавший страницу, остановился.
+
+The security key has blocked PIN entry.
+Ключ безопасности заблокировал ввод PIN-кода.
+
+The security key has no passkey for this site.
+На ключе безопасности нет ключа доступа для этого сайта.
+
+The security key rejected that PIN. Try again.
+Ключ безопасности отклонил PIN-код. Повторите ввод.
+
+These files are no longer downloading.
+Эти файлы больше не загружаются.
+
+This computer allows {} per page, so that is the limit.
+Лимит на страницу равен максимуму для этого компьютера ({}).
+
+This connection is not encrypted.
+Соединение не зашифровано.
+
+This library needs a newer version of Browser.
+Для этой библиотеки нужна более новая версия Browser.
+
+This page ran out of memory.
+Этой странице не хватило памяти.
+
+This phone cannot complete the request.
+Этот телефон не может выполнить запрос.
+
+This reply is too large to display.
+Ответ слишком велик для показа.
+
+This security key already has a passkey for this account.
+На этом ключе безопасности уже есть ключ доступа для этой учётной записи.
+
+This security key cannot complete the request.
+Этот ключ безопасности не может выполнить запрос.
+
+This site wants to read the text you copied.
+Сайт хочет прочитать скопированный вами текст.
+
+Transferring data
+Передача данных
+
+Turn Off for This Site
+Выключить на этом сайте
+
+Turn On for This Site
+Включить на этом сайте
+
+Turn on Bluetooth to use a phone, or touch your security key.
+Чтобы использовать телефон, включите Bluetooth. Если у вас ключ безопасности, коснитесь его.
+
+Type an address above. Choose Search to send words to the web.
+Введите адрес вверху. Чтобы отправить слова в интернет, выберите «Поиск».
+
+Under 1 MiB
+Меньше 1 МиБ
+
+Unlock Passwords to check whether you already saved this login.
+Разблокируйте Passwords, чтобы проверить, сохранены ли эти данные для входа.
+
+Unlock Passwords to see your accounts for this site.
+Разблокируйте Passwords, чтобы увидеть учётные записи для этого сайта.
+
+Unlock Passwords…
+Разблокировать Passwords…
+
+Unsaved changes
+Несохранённые изменения
+
+Update Password
+Обновить пароль
+
+Update the password for “{}”?
+Обновить пароль для «{}»?
+
+Use Code from Mail
+Вставить код из Mail
+
+Use Code from Messages
+Вставить код из сообщений
+
+Use Privacy Shield
+Включить защиту от отслеживания
+
+Use Strong Password
+Использовать надёжный пароль
+
+Use this field for your username on this site?
+Вводить имя пользователя на этом сайте в это поле?
+
+Using location
+Определение местоположения
+
+Video (Private)
+Видео (приватное окно)
+
+Video decoder
+Видеодекодер
+
+Viewer…
+Viewer…
+
+Visible
+На экране
+
+Wait
+Ждать
+
+Waiting for the page
+Ожидание страницы
+
+Warning
+Предупреждение
+
+Web Inspector
+Веб-инспектор
+
+Whole browser
+Весь браузер
+
+You may lose changes you made on this page.
+Изменения на этой странице могут пропасть.
+
+You stopped this page.
+Вы остановили эту страницу.
+
+{n} nodes
+one: {n} узел
+few: {n} узла
+many: {n} узлов
+other: {n} узла
+
+{n} requests blocked
+one: Заблокирован {n} запрос
+few: Заблокировано {n} запроса
+many: Заблокировано {n} запросов
+other: Заблокировано {n} запроса
+
+{n} tabs
+one: {n} вкладка
+few: {n} вкладки
+many: {n} вкладок
+other: {n} вкладки
+
+{n} tabs. Select a tab to load its page.
+one: {n} вкладка. Выберите вкладку, чтобы загрузить страницу.
+few: {n} вкладки. Выберите вкладку, чтобы загрузить страницу.
+many: {n} вкладок. Выберите вкладку, чтобы загрузить страницу.
+other: {n} вкладки. Выберите вкладку, чтобы загрузить страницу.
 
 MCPs & Skills
 MCP и навыки
@@ -31296,9 +32544,6 @@ Command shortcuts work in every keyboard profile.
 
 Replace Shortcut
 Заменить сочетание
-
-another action replaced the quit
-Другое действие заменило завершение работы.
 
 Account Pool
 Пул аккаунтов
@@ -31599,3 +32844,2643 @@ other: Не хватает {n} записки
 
 {} resumed in a fresh session with the saved transcript.
 {} продолжил работу в новом сеансе с сохранённой историей диалога.
+
+Active Only
+Только активные
+
+Add a host to see its projects in Helm.
+Добавьте узел, чтобы увидеть его проекты в Helm.
+
+Age
+Давность
+
+Agent stopped
+Агент остановлен
+
+All Hosts
+Все узлы
+
+All projects
+Все проекты
+
+Approval
+Одобрение
+
+Build slots: {} of {} in use
+Сборки: {}/{}
+
+Checking hosts…
+Проверка узлов…
+
+Choose a conversation
+Выберите диалог
+
+Choose a response
+Выберите ответ
+
+Content filter
+Фильтр содержимого
+
+Cut off
+Связь потеряна
+
+{} cut off at logout
+{} уйдут при выходе
+
+{} disconnected
+{} без связи
+
+Decision
+Решение
+
+Draining
+Завершает задачи
+
+Exited with code {}
+Код выхода: {}
+
+File sent
+Файл отправлен
+
+Filter projects or agents…
+Фильтр проектов или агентов…
+
+Helm
+Helm
+
+Host unreachable
+Узел недоступен
+
+Job failed
+Сбой задания
+
+Job input
+Ввод для задания
+
+Last connected {}
+Последнее подключение: {}
+
+Latest activity / Status Board
+Последняя активность / Доска состояния
+
+Lead status and focus
+Состояние и задача
+
+Most urgent first
+Сначала срочные
+
+Needs You
+Запросы
+
+Needs You ({})
+Запросы ({})
+
+Needs You Only
+С запросами
+
+Needs you
+Требует внимания
+
+No lead
+Нет руководителя
+
+No matching projects
+Нет подходящих проектов
+
+No matching requests
+Нет подходящих запросов
+
+Nothing needs you
+Нет открытых запросов
+
+Open Activity
+Активность
+
+Open Agent
+К агенту
+
+Open Job
+К заданию
+
+Open Pin
+К закрепу
+
+Open Status
+К состоянию
+
+Open a row to go to its lead
+Строка ведёт к руководителю проекта
+
+Pin review
+Проверка закрепа
+
+Project / Host
+Проект / Узел
+
+Project / Lead
+Проект / Руководитель
+
+Projects ({})
+Проекты ({})
+
+Quota reached
+Квота исчерпана
+
+Reason
+Причина
+
+Renamed
+Переименовано
+
+Request
+Запрос
+
+Resets at {}
+Сброс: {}
+
+Review…
+Проверить…
+
+Sign in again to continue.
+Войдите снова.
+
+Sign-in expired
+Сеанс истёк
+
+Starting
+Запуск
+
+Update on hold
+Обновление отложено
+
+Update required
+Нужно обновление
+
+Update this host to see its projects in Helm.
+Обновите этот узел, чтобы увидеть его проекты в Helm.
+
+Update: {}
+Обновление: {}
+
+{} may be waiting for input
+Возможно, {} ожидает ввода
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+Работают: {} · Простаивают: {} · Заблокированы: {} · Остановлены: {} · Заданий в работе: {}
+
+Tiles
+Плитки
+
+Preview unavailable
+Предпросмотр недоступен
+
+Background Applications
+Фоновые приложения
+
+Background
+В фоне
+
+No background apps
+Нет фоновых приложений
+
+Open Home
+Открыть домашнюю папку
+
+Beside the tray
+Рядом с системным лотком
+
+Below the workspaces
+Под рабочими столами
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+Выберите виджет и нажмите «Добавить». Чтобы изменить или удалить виджет, выберите его в списке.
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+На каждом экране Deskbar оставляет текущий рабочий стол развёрнутым. Стрелка рядом с другим рабочим столом показывает или скрывает его приложения.
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+В разделе «В фоне» видны запущенные приложения без открытых окон. Выберите приложение в меню, чтобы открыть окно. Если убрать виджет, приложения продолжат работать.
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+В разделе «В фоне» видны запущенные приложения без открытых окон. Нажмите на приложение, чтобы открыть окно. Если убрать виджет, приложения продолжат работать.
+
+Battery health
+Состояние батареи
+
+Capacity
+Ёмкость
+
+Normal
+Норма
+
+Service recommended
+Рекомендуется обслуживание
+
+{}% of original capacity
+{}% от исходной ёмкости
+
+The battery lasts less time than when new.
+Батарея держит заряд меньше, чем когда была новой.
+
+Installed from
+Источник установки
+
+Release source:
+Источник выпусков:
+
+Official releases
+Официальные выпуски
+
+Fork releases
+Выпуски из форка
+
+Local folder
+Локальная папка
+
+Choose a source
+Выберите источник
+
+Release Source
+Источник выпусков
+
+Where should Olo look for updates?
+Где Olo искать обновления?
+
+Olo releases from benmyles/olo on GitHub.
+Выпуски Olo из benmyles/olo на GitHub.
+
+Follow another GitHub repository.
+Следить за другим репозиторием на GitHub.
+
+Only choose a repository you trust. Its owners will supply your updates.
+Выбирайте только репозиторий, которому доверяете. Обновления будут поставлять его владельцы.
+
+Use the programs in an Olo build folder.
+Использовать программы из папки сборки Olo.
+
+Olo will stop checking GitHub.
+Olo перестанет проверять обновления на GitHub.
+
+Olo will check the new source and ask before installing.
+Olo проверит новый источник и запросит подтверждение перед установкой.
+
+Use Source
+Выбрать источник
+
+Choose a complete Olo build for this computer.
+Выберите полную сборку Olo для этого компьютера.
+
+No releases for this computer.
+Нет выпусков для этого компьютера.
+
+Olo couldn’t check this repository.
+Не удалось проверить этот репозиторий.
+
+Olo can’t find a usable build in this folder.
+В этой папке нет подходящей сборки Olo.
+
+Olo will wait for this folder to return.
+Olo подождёт, пока папка снова станет доступна.
+
+Olo couldn’t save the new source.
+Не удалось сохранить новый источник.
+
+The update changed. Check again before installing.
+Обновление изменилось. Проверьте его ещё раз перед установкой.
+
+Olo couldn’t finish installing the build.
+Не удалось завершить установку сборки Olo.
+
+Choose a source to check for updates.
+Выберите источник для проверки обновлений.
+
+Other Releases…
+Другие выпуски…
+
+Review & Install…
+Проверить и установить…
+
+Local build
+Локальная сборка
+
+This release from {} will replace your installation from {}.
+Этот выпуск из {} заменит установленную версию из {}.
+
+Install Olo
+Установка Olo
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+Этот форк будет поставлять рабочий стол и будущие обновления. Устанавливайте его только в том случае, если доверяете владельцам.
+
+Go back to this release? Your settings will stay in place.
+Вернуться к этому выпуску? Настройки сохранятся.
+
+Olo will reload in this session. Your settings will stay in place.
+Olo перезагрузится в этом сеансе. Настройки сохранятся.
+
+Install & Reload
+Установить и перезагрузить
+
+Active projects only
+Только активные проекты
+
+Exit {}
+Код выхода {}
+
+Find a project or host…
+Найти проект или хост…
+
+Grouped by job and result
+По заданию и результату
+
+Job History
+История заданий
+
+Job or run
+Задание или запуск
+
+Latest activity
+Последнее действие
+
+Lead
+Руководитель
+
+Lead terminals
+Терминалы руководителей
+
+Load earlier runs
+Загрузить старые запуски
+
+Loading runs…
+Загрузка запусков…
+
+May need input
+Возможно, нужен ввод
+
+No matching runs
+Нет подходящих запусков
+
+No runs yet
+Запусков пока нет
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+Старые хосты показывают до 200 недавних и 200 архивных запусков на проект.
+
+Open Project
+Открыть проект
+
+Project views
+Виды проекта
+
+Requested
+Запрошено
+
+Requests
+Запросы
+
+Review Requests
+Просмотреть запросы
+
+Run {}
+Запуск {}
+
+Runs
+Запуски
+
+Show all {} runs…
+Показать все запуски ({})…
+
+Show available runs
+Показать доступные запуски
+
+Signal {}
+Сигнал {}
+
+Some runs are unavailable.
+Некоторые запуски недоступны.
+
+Switch project
+Сменить проект
+
+Unknown result
+Неизвестный результат
+
+With open requests
+С открытыми запросами
+
+{n} projects
+one: {n} проект
+few: {n} проекта
+many: {n} проектов
+other: {n} проекта
+
+{n} recent runs
+one: {n} недавний запуск
+few: {n} недавних запуска
+many: {n} недавних запусков
+other: {n} недавнего запуска
+
+{n} runs
+one: {n} запуск
+few: {n} запуска
+many: {n} запусков
+other: {n} запуска
+
+{n} runs loaded
+one: Загружен {n} запуск
+few: Загружено {n} запуска
+many: Загружено {n} запусков
+other: Загружено {n} запуска
+
+{} failed
+С ошибкой: {}
+
+{} on {}
+{} на {}
+
+{} passed
+Успешно: {}
+
+{}+
+{}+
+
+Auto Approve off
+Автоодобрение выключено
+
+Auto Approve on
+Автоодобрение включено
+
+Open Manage Hosts… to connect.
+Для подключения откройте «Управление хостами…».
+
+Terminal locked
+Терминал заблокирован
+
+The replacement changed. Check for updates again.
+Пакет для замены изменился. Проверьте обновления ещё раз.
+
+File conflicts stopped the update. Nothing changed.
+Обновление остановлено из-за конфликтов файлов. Ничего не изменилось.
+
+{} and {} both supply {}.
+В пакеты {} и {} входят одни и те же файлы ({}).
+
+{} would overwrite {} on disk.
+{} перезапишет {} на диске.
+
+{} would overwrite {} from {}.
+{} перезапишет {} из пакета {}.
+
+Only the first few details are shown.
+Показаны только первые сообщения.
+
+pacman couldn’t write the full log.
+pacman не удалось записать журнал целиком.
+
+See pacman’s log for details.
+Подробности в журнале pacman.
+
+Hot Corners
+Активные углы
+
+Top left corner
+Левый верхний угол
+
+Top right corner
+Правый верхний угол
+
+Bottom left corner
+Левый нижний угол
+
+Bottom right corner
+Правый нижний угол
+
+App Overview
+Обзор приложения
+
+Show Desktop
+Показать рабочий стол
+
+Start Screen Saver
+Запустить заставку
+
+Don’t Start Screen Saver
+Не запускать заставку
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+Удерживая Shift, переместите указатель во внешний угол, чтобы выполнить действие рабочего стола. Углы заставки работают без Shift даже на стыке экранов.
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+Заставка выключена. Пункт «Не запускать заставку» по-прежнему позволяет не давать экрану гаснуть.
+
+Leads
+Ведущие
+
+Leads: All ({})
+Все ведущие ({})
+
+Leads: {} of {}
+Ведущие: {} из {}
+
+Filtered out
+Скрыт фильтром
+
+Space toggles a lead. Esc closes this menu.
+Пробел меняет выбор. Esc закрывает меню.
+
+{n} selected leads are hidden by filters.
+one: Скрыто фильтрами из выбранных: {n}.
+few: Скрыто фильтрами из выбранных: {n}.
+many: Скрыто фильтрами из выбранных: {n}.
+other: Скрыто фильтрами из выбранных: {n}.
+
+No leads
+Нет ведущих
+
+No leads selected
+Ведущие не выбраны
+
+Choose the projects you want to follow here.
+Выберите проекты, за которыми хотите следить.
+
+Choose Leads…
+Выбрать ведущих…
+
+Filters hide the selected leads
+Фильтры скрывают выбранных ведущих
+
+Clear Filters
+Сбросить фильтры
+
+Fixed grid
+Фиксированная сетка
+
+Go Live
+К концу
+
+{} is stopped
+{} остановлен
+
+Open the project to start its lead.
+Откройте проект, чтобы запустить ведущего.
+
+{} to {} of {}
+С {} по {} из {}
+
+Previous lead
+Предыдущий ведущий
+
+Next lead
+Следующий ведущий
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+Работают: {} · Простаивают: {} · Заблокированы: {} · Остановлены: {} · 1 задание в работе
+
+Goal…
+Цель…
+
+Goal
+Цель
+
+Clear Goal
+Удалить цель
+
+Set asks before replacing a goal. Replace confirms the change for you.
+«Установить» запрашивает подтверждение перед заменой цели. «Заменить» подтверждает изменение за вас.
+
+Setting a goal replaces the current one.
+Новая цель заменяет текущую.
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+Введите одну строку до 512 байт. Не используйте команды управления целями.
+
+Last request
+Последний запрос
+
+Replacement confirmed
+Замена подтверждена
+
+Check the agent’s terminal.
+Проверьте терминал агента.
+
+The terminal shows an active goal.
+В терминале показана активная цель.
+
+Add App…
+Добавить приложение…
+
+After:
+Через:
+
+Alerts
+Оповещения
+
+Always float
+Всегда поверх плиток
+
+Always float {}
+{} всегда поверх плиток
+
+App Rules
+Правила приложений
+
+Applies to standard and floating windows.
+Для обычных и плавающих окон.
+
+Apply immediately
+Применять сразу
+
+At screen edges
+По краям экрана
+
+Auto-tiling
+Автоматическая раскладка
+
+Banners and Deskbar
+Баннеры и Deskbar
+
+Bell count colour:
+Цвет счётчика на колокольчике:
+
+Between windows
+Между окнами
+
+Choose Current workspace to remove only the workspace rule.
+Выберите «Текущее рабочее пространство», чтобы убрать только правило рабочего пространства.
+
+Current workspace
+Текущее рабочее пространство
+
+Drag inside windows:
+Перетаскивание внутри окна:
+
+Dragging
+Перетаскивание
+
+Errors still appear unless you’re sharing or recording.
+Ошибки по-прежнему видны, кроме показа или записи экрана.
+
+Errors still appear.
+Ошибки по-прежнему видны.
+
+Fade over:
+Время затухания:
+
+Fade unread dots after viewing
+Плавно скрывать точки непрочитанных после просмотра
+
+Find an app…
+Найти приложение…
+
+Keep only the latest matching notification
+Оставлять только последнее из одинаковых уведомлений
+
+Layout
+Расположение
+
+Main windows:
+Главные окна:
+
+Move read notifications to Cleared
+Переносить прочитанные уведомления в «Сброшенные»
+
+New windows
+Новые окна
+
+New windows:
+Новые окна:
+
+No app rules
+Нет правил приложений
+
+No matching apps
+Нет подходящих приложений
+
+Olo keeps the last 200 until you clear them.
+Olo хранит последние 200, пока вы их не сбросите.
+
+Olo matches the app, title and text.
+Olo сравнивает приложение, заголовок и текст.
+
+Only errors show. Other notifications go to History.
+Видны только ошибки. Остальные уведомления попадают в историю.
+
+Open on
+Открывать на
+
+Open {} on
+Открывать {} на
+
+Placement & Dragging
+Положение и перетаскивание
+
+Press a letter to place or swap. Escape puts the window back.
+Буква размещает окно или меняет окна местами. Esc возвращает окно на место.
+
+Read notifications
+Прочитанные уведомления
+
+Remove Rule
+Убрать правило
+
+Repeated notifications
+Повторные уведомления
+
+Reset Floating
+Сбросить плавающие окна
+
+Restore Mode Defaults
+Сбросить настройки режима
+
+Show the placement guide when dragging a tab
+Показывать подсказки при перетаскивании вкладки
+
+Skip spacing for a single auto-tiled window
+Убирать отступы для единственного окна в автоматической раскладке
+
+Spacing
+Отступы
+
+Unread notifications stay in the list.
+Непрочитанные уведомления остаются в списке.
+
+While sharing or recording the screen
+Во время показа или записи экрана
+
+With the key held, left drag moves and right drag resizes.
+Удерживая клавишу, тяните левой кнопкой для перемещения, правой для изменения размера.
+
+{} pt
+{} пт
+
+Silence banners and sounds
+Отключить баннеры и звуки
+
+Choose when to require a password.
+Выберите, когда запрашивать пароль.
+
+1 GB
+1 ГБ
+
+128 MB
+128 МБ
+
+2 GB
+2 ГБ
+
+256 MB
+256 МБ
+
+512 MB
+512 МБ
+
+Agent Screens · {}, {}
+Экраны агентов · {}, {}
+
+Answer questions about your mail
+Отвечать на вопросы о почте
+
+App secrets
+Секреты приложений
+
+Assistants
+Помощники
+
+Calendar shares events from the calendars you show.
+Календарь передаёт события из видимых календарей.
+
+Delivery
+Доставка
+
+DiskBackup agent setup · Claude Code, {}
+Настройка агента DiskBackup · Claude Code, {}
+
+Displays and presence
+Экраны и присутствие
+
+Enrolled finger
+Зарегистрированный палец
+
+Feature
+Функция
+
+Fingerprints
+Отпечатки пальцев
+
+History…
+История…
+
+Keep for:
+Срок хранения:
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+После входа ключи работают для приложений и запросов прав администратора. С их помощью нельзя войти или разблокировать экран.
+
+Look for one-time codes in
+Где искать одноразовые коды
+
+Mail asks before it sends a reply or makes a change.
+Почта запрашивает разрешение перед отправкой ответа или внесением изменений.
+
+Mail shares stored account data and the open conversation.
+Почта передаёт сохранённые данные учётных записей и открытую переписку.
+
+Model & Thinking…
+Модель и рассуждение…
+
+No fingerprints enrolled.
+Нет зарегистрированных отпечатков.
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo пока не может прочитать данные датчика. Olo Doctor может установить нужные компоненты.
+
+Olo removes the oldest frames and actions first.
+Olo сначала удаляет самые старые кадры и действия.
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+Olo сообщает о вводе подходящего кода и спрашивает подтверждение при сомнениях.
+
+Olo uses the Codex accounts in Token Pool order.
+Olo использует учётные записи Codex в порядке Token Pool.
+
+Other tasks
+Другие задачи
+
+Per screen:
+На экран:
+
+Replay and video history
+История воспроизведения и видео
+
+Requires an infrared camera.
+Нужна инфракрасная камера.
+
+Sign-in, screen lock and password prompts
+Вход, блокировка экрана и запросы пароля
+
+Sync, clipboard and the op command
+Синхронизация, буфер обмена и команда op
+
+Three touches type the key’s one-time code into the active app.
+Три касания вводят одноразовый код ключа в активное приложение.
+
+Use for
+Назначение
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+Используйте инфракрасную камеру для входа, разблокировки экрана и подтверждения запросов пароля.
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+Погода передаёт все слои почасового прогноза для выбранного места.
+
+What the assistant sees
+Что видит помощник
+
+Without automatic locking, anyone can use the computer while it’s on.
+Без автоматической блокировки включённым компьютером может пользоваться кто угодно.
+
+You approve new events and changes before Calendar saves them.
+Календарь сохраняет новые события и изменения после вашего подтверждения.
+
+Left index finger
+Указательный палец левой руки
+
+Left little finger
+Мизинец левой руки
+
+Left middle finger
+Средний палец левой руки
+
+Left ring finger
+Безымянный палец левой руки
+
+Left thumb
+Большой палец левой руки
+
+Right index finger
+Указательный палец правой руки
+
+Right little finger
+Мизинец правой руки
+
+Right middle finger
+Средний палец правой руки
+
+Right ring finger
+Безымянный палец правой руки
+
+Right thumb
+Большой палец правой руки
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+После настройки Armada проверит учётную запись агентов и добавит навыки Olo в каждую выбранную программу.
+
+Agent folder
+Папка агента
+
+Agent folder:
+Папка агента:
+
+Agent folder: {}
+Папка агента: {}
+
+Allow account MCP servers and connectors
+Разрешить серверы MCP и коннекторы учётной записи
+
+Already installed
+Уже установлено
+
+Another program is being installed.
+Идёт установка другой программы.
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity устанавливается в ~/.local/bin и обновляется автоматически.
+
+Antigravity updates itself.
+Antigravity обновляется автоматически.
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada проверяет версию и обновляет olo-agent-armada и, если доступно, olo-screens. Вход выполняется отдельно.
+
+Armada could not read or save the program settings.
+Armada не удалось прочитать или сохранить настройки программы.
+
+Ask for approval
+Запрашивать одобрение
+
+Check quota for managed accounts
+Проверять квоты управляемых учётных записей
+
+Check the executable in Customize.
+Проверьте исполняемый файл в настройках программы.
+
+Check write access to the account’s home folder.
+Проверьте права на запись в домашнюю папку учётной записи.
+
+Checking the version…
+Проверка версии…
+
+Choose a Pi agent folder this account can read and write.
+Выберите папку агента Pi, доступную этой учётной записи для чтения и записи.
+
+Choose a readable script on this host.
+Выберите доступный для чтения скрипт на этом хосте.
+
+Choose an agent program.
+Выберите программу агента.
+
+Choose an executable on this host or reset the command.
+Выберите исполняемый файл на этом хосте или сбросьте команду.
+
+Choose an unprivileged host account.
+Выберите непривилегированную учётную запись хоста.
+
+Choose one script for the start command.
+Выберите один скрипт для команды запуска.
+
+Choose settings supported by this program.
+Выберите настройки, которые поддерживает программа.
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code устанавливается в ~/.local/bin и проверяет настройки оболочки.
+
+Close the quotation marks.
+Закройте кавычки.
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex устанавливается в ~/.local/bin и может добавить эту папку в профиль оболочки.
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex отправляет на проверку лишь часть запросов. Остальные команды могут выполняться сразу.
+
+Customize Agent Program
+Настройка программы агента
+
+Customize {}
+Настроить {}
+
+Defaults for New Agents
+Настройки для новых агентов
+
+Detected on this host: {}
+Обнаружено на хосте: {}
+
+Environment
+Окружение
+
+Environment ({})
+Окружение ({})
+
+Extra arguments
+Дополнительные аргументы
+
+Extra arguments:
+Дополнительные аргументы:
+
+Finish the account change before installing.
+Завершите смену учётной записи перед установкой.
+
+Install Agent Program
+Установка программы агента
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Перед установкой Pi установите для этой учётной записи Node.js 22.19 или новее и npm.
+
+Install curl, the interpreter and the required system tools on this host.
+Установите на хосте curl, интерпретатор и необходимые системные утилиты.
+
+Install the release host service to set up agent programs.
+Для настройки программ агентов установите выпуск службы хоста.
+
+Install {}
+Установить {}
+
+Install {} and Olo’s skills
+Установить {} и навыки Olo
+
+Installation failed
+Ошибка установки
+
+Installation stopped.
+Установка остановлена.
+
+Installer command
+Команда установки
+
+Keep the arguments on one line.
+Введите аргументы в одну строку.
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+Оставьте поле пустым для автоопределения. Изменения вступят в силу при следующем запуске или возобновлении работы агента.
+
+Needs attention
+Требует внимания
+
+No sandbox
+Без песочницы
+
+Only a verified host operator can manage agent programs.
+Управлять программами агентов может только подтверждённый оператор хоста.
+
+Only enable this for agents that need your connected services.
+Включайте только для агентов, которым нужны подключённые сервисы.
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi может загружать инструменты проекта без запроса. Полные права задаются отдельно.
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi устанавливается в ~/.pi/agent. Требуются Node.js 22.19 или новее и npm.
+
+Program default
+Как в программе
+
+Refresh the program list and review the change again.
+Обновите список программ и ещё раз проверьте изменение.
+
+Refresh the program list.
+Обновите список программ.
+
+Refresh the settings before saving.
+Обновите настройки перед сохранением.
+
+Reinstall Agent Program
+Переустановка программы агента
+
+Reinstall…
+Переустановить…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+Удалите неподдерживаемые аргументы. Armada задаёт модель, права и сеанс.
+
+Reset to Default
+Сбросить команду
+
+Reset to Defaults
+Сбросить настройки
+
+Sandbox:
+Песочница:
+
+Start command
+Команда запуска
+
+Start command:
+Команда запуска:
+
+Start command: {}
+Команда запуска: {}
+
+Start in Auto mode
+Запускать в авторежиме
+
+The download failed. Check the host’s connection and try again.
+Не удалось загрузить. Проверьте подключение хоста и повторите попытку.
+
+The host could not start the installer.
+Хосту не удалось запустить установщик.
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+Служба хоста готова. Проверьте {} в разделе «Провайдеры» или повторите проверку хоста, чтобы завершить оставшиеся шаги.
+
+The installer failed. Check the account’s free space and permissions.
+Установка не удалась. Проверьте свободное место и права учётной записи.
+
+The program changed. Refresh and review it again.
+Программа изменилась. Обновите данные и проверьте ещё раз.
+
+The program did not report its version. Check the executable in Customize.
+Программа не сообщила версию. Проверьте исполняемый файл в настройках программы.
+
+The publisher’s current release replaces version {} for this account.
+Текущий выпуск издателя заменит версию {} для этой учётной записи.
+
+The service is stopping.
+Служба останавливается.
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+Это сразу затронет существующие учётные записи на хосте. Прежние показания могут устареть.
+
+This host cannot run the installer.
+На этом хосте нельзя запустить установщик.
+
+Trust local project files
+Доверять локальным файлам проекта
+
+Try Again…
+Повторить…
+
+Updating Olo’s skills…
+Обновление навыков Olo…
+
+Use literal arguments without shell commands or expansions.
+Введите аргументы буквально, без команд и подстановок оболочки.
+
+Use the Vault for secrets. Armada checks each name before saving.
+Храните секреты в хранилище. Armada проверит каждое имя перед сохранением.
+
+Use the automatic reviewer
+Автоматическая проверка
+
+Use the host service to check this program.
+Используйте службу хоста для проверки программы.
+
+Workspace write
+Запись в рабочую область
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} не удалось обновить навыки Olo в {}. Проверьте права на папку.
+
+{} on {} for {}
+{} на {} для {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} запускает установщик только при отсутствии программы. Armada проверяет версию и обновляет навыки.
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+Удалите защищённую или повторяющуюся переменную. Храните секреты в хранилище.
+
+Free 512 MB of memory on this host before installing Claude Code.
+Перед установкой Claude Code освободите на хосте 512 МБ памяти.
+
+Update status unavailable
+Статус недоступен
+
+No pins updating
+Нет обновляемых закрепов
+
+{n} pins updating
+one: Обновляется {n} закреп
+few: Обновляются {n} закрепа
+many: Обновляется {n} закрепов
+other: Обновляется {n} закрепа
+
+Collapse apps on other workspaces
+Сворачивать списки приложений на других рабочих столах
+
+Communication
+Общение
+
+Deskbar widgets
+Виджеты Deskbar
+
+Development
+Разработка
+
+Devices
+Устройства
+
+Don't fade when\nmouse is here
+Курсор здесь:\nне затемнять
+
+Fade now when\nmouse is here
+Курсор здесь:\nзатемнить сразу
+
+Files and media
+Файлы и медиа
+
+Find a setting…
+Найти настройку…
+
+Find a widget…
+Найти виджет…
+
+Internet and location
+Интернет и геолокация
+
+Layout…
+Разметка…
+
+Maintenance & security
+Обслуживание и безопасность
+
+No matching settings
+Подходящих настроек нет
+
+No matching widgets
+Подходящих виджетов нет
+
+Open the same settings from an app’s Preferences menu.
+Эти же настройки есть в меню «Настройки» каждого приложения.
+
+Personal
+Личные настройки
+
+Placement
+Размещение
+
+Position
+Положение
+
+Press Return to open the selected setting. Escape clears the search.
+Enter открывает выбранную настройку. Esc очищает поиск.
+
+Remove all widgets from Deskbar?
+Удалить все виджеты с Deskbar?
+
+Reset Widgets…
+Сбросить виджеты…
+
+Settings matching “{}”
+Настройки по запросу «{}»
+
+Show a red dot for unread items
+Отмечать непрочитанное красной точкой
+
+System tools
+Системные инструменты
+
+Find an account…
+Найти учётную запись…
+
+Used by
+Приложения
+
+No matching accounts
+Нет подходящих учётных записей
+
+No {} accounts
+Нет учётных записей {}
+
+Add an account to choose what Olo can use.
+Добавьте учётную запись и выберите, что разрешить Olo.
+
+An agent sets up one Google Cloud project per account.
+Агент настраивает отдельный проект Google Cloud для каждой учётной записи.
+
+Use an app password with mail and calendar access.
+Используйте пароль приложения с доступом к почте и календарю.
+
+Edits sync back to your CalDAV server.
+Изменения синхронизируются с сервером CalDAV.
+
+Mail sends through SMTP and receives through IMAP.
+Почта отправляет через SMTP и получает через IMAP.
+
+Terminal shows pull requests from public repositories only.
+Терминал показывает запросы на слияние только из открытых репозиториев.
+
+Connect to see pull requests and checks for private repositories.
+Подключитесь, чтобы увидеть запросы на слияние и проверки закрытых репозиториев.
+
+Olo stores the sign-in in your keyring.
+Olo сохраняет данные для входа в связке ключей.
+
+Get an API ID and hash from API development tools at my.telegram.org.
+Получите API ID и хеш в разделе «API development tools» на my.telegram.org.
+
+Olo notifications
+Уведомления Olo
+
+Notifications…
+Уведомления…
+
+Banners, history and app overrides
+Баннеры, история и исключения для приложений
+
+Server Settings…
+Настройки серверов…
+
+Olo checks only the domain for server settings.
+Для поиска настроек серверов Olo использует только домен.
+
+Olo contacts the mail servers when you choose Add Account.
+Olo подключится к почтовым серверам после нажатия «Добавить учётную запись».
+
+Use an app password if required. Olo saves it in the login keyring.
+При необходимости используйте пароль приложения. Olo сохранит его в связке ключей входа.
+
+Review both servers before Olo connects.
+Проверьте оба сервера до подключения Olo.
+
+Choose what to save in the backup.
+Выберите, что сохранить в резервной копии.
+
+Select all
+Выбрать всё
+
+Data
+Данные
+
+Protection
+Защита
+
+sealed
+зашифровано
+
+sealed only
+нужен пароль
+
+Include passwords and sign-ins
+Включить пароли и данные для входа
+
+Olo seals them with the password below.
+Olo зашифрует их указанным ниже паролем.
+
+Backup file
+Файл резервной копии
+
+Choose a backup
+Выберите резервную копию
+
+You can review its contents before importing.
+Перед импортом можно проверить содержимое.
+
+Olo saves your current data before replacing the items you choose.
+Перед заменой выбранных элементов Olo сохранит текущие данные.
+
+Index
+Индекс
+
+Space limit
+Лимит места
+
+Auto (5%)
+Авто (5 %)
+
+Auto ({})
+Авто ({})
+
+No age limit
+Без ограничения срока
+
+Include shared target files in the limit
+Учитывать общие файлы сборки
+
+Unused entries
+Неиспользуемые записи
+
+Target folders
+Папки сборки
+
+Clean when idle
+Очистка при простое
+
+Clean target folders whose project is gone
+Очищать папки сборки удалённых проектов
+
+After a crash, kache may need to rebuild index.db.
+После сбоя kache может потребоваться заново создать index.db.
+
+Compiles and tests
+Компиляция и тесты
+
+Compiles at once
+Компиляций параллельно
+
+One per processor
+Одна на процессор
+
+Slots per test
+Слотов на тест
+
+Test wait
+Ожидание теста
+
+A test runs without slots when its wait expires.
+По истечении времени ожидания тест запустится без слотов.
+
+Processor use
+Загрузка процессора
+
+Admit more work when there’s spare capacity
+Запускать больше задач при наличии ресурсов
+
+Up to
+До
+
+Only index.db changes. The store keeps copy-on-write.
+Изменится только index.db. В хранилище останется копирование при записи.
+
+This briefly restarts kache.
+kache ненадолго перезапустится.
+
+Saved settings take effect when kache restarts.
+Сохранённые настройки вступят в силу после перезапуска kache.
+
+Global
+Глобально
+
+Edit Skill
+Изменить навык
+
+Remove this skill from Armada and keep its source folder?
+Удалить этот навык из Armada и сохранить исходную папку?
+
+Choose at least one project.
+Выберите хотя бы один проект.
+
+Select the projects for this shared entry.
+Выберите проекты для этой общей записи.
+
+The saved skill has changed. Import it again.
+Сохранённый навык изменился. Импортируйте его заново.
+
+Choose programs that read skills.
+Выберите программы, которые читают навыки.
+
+Only imported skills can be changed here.
+Здесь можно изменять только импортированные навыки.
+
+Only a person can manage shared entries or sign in.
+Управлять общими записями или входить в систему может только человек.
+
+Operator Identity
+Оператор
+
+This identity appears in activity and audit logs on every host.
+Эти данные видны в журналах действий и аудита на всех хостах.
+
+Find a host…
+Найти хост…
+
+Containers
+Контейнеры
+
+More Actions
+Другие действия
+
+Podman is off. Agents can’t run containers here.
+Podman выключен. Агенты не могут запускать здесь контейнеры.
+
+Agent account
+Учётная запись агентов
+
+Run as:
+Запуск от имени:
+
+Use an account with administrator access.
+Используйте учётную запись с правами администратора.
+
+Review the steps before making changes.
+Проверьте шаги перед внесением изменений.
+
+Working folder:
+Рабочая папка:
+
+Permissions
+Разрешения
+
+Codex runs as the host account without a sandbox.
+Codex работает от имени учётной записи хоста без песочницы.
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+Автоматический режим проверяет только то, что Codex отправляет на проверку. При полных правах эти проверки пропускаются.
+
+{} gets these reminders each time it shortens its context.
+{} получает эти напоминания при каждом сокращении контекста.
+
+Add a reminder to keep an instruction across summaries.
+Добавьте напоминание, чтобы сохранить указание при каждом обобщении.
+
+An empty field uses the default message.
+Если поле пустое, используется сообщение по умолчанию.
+
+Automatic answers
+Автоматические ответы
+
+Automatically answer eligible prompts with Yes
+Автоматически отвечать «Да» на допустимые запросы
+
+Armada answers without a countdown.
+Armada отвечает без обратного отсчёта.
+
+Press Stop or type in the terminal to answer a prompt yourself.
+Нажмите «Стоп» или начните ввод в терминале, чтобы ответить самостоятельно.
+
+Only the prompt identified by the hook can receive an answer.
+Ответ возможен только на запрос, распознанный хуком.
+
+If a person must decide:
+Если решает человек:
+
+Answer No
+Ответить «Нет»
+
+The command won’t run. Only a person can choose Yes.
+Команда не выполнится. Только человек может выбрать «Да».
+
+The command runs without asking. Only a person can choose Yes.
+Команда выполнится без запроса. Только человек может выбрать «Да».
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code ждёт вашего ответа. Только человек может выбрать «Да».
+
+Changing these settings won’t restart {}.
+Эти изменения не перезапустят {}.
+
+{} resumes the marked conversation at its next start.
+При следующем запуске {} продолжит отмеченный разговор.
+
+Recorded conversation
+Записанный разговор
+
+(this computer) or
+(этот компьютер) или
+
+Agent Screens on this host run through it.
+Через него работают экраны агентов на хосте.
+
+Always matches this Olo.
+Всегда соответствует местной версии Olo.
+
+An agent can say otherwise:
+Агент может выбрать:
+
+Apply Selected…
+Применить выбранное…
+
+Apply Suggested…
+Применить рекомендации…
+
+Ask to run commands on this computer
+Запрашивать запуск команд на этом компьютере
+
+Both ways
+В обе стороны
+
+Brush shell
+Оболочка Brush
+
+Component
+Компонент
+
+Desktop commands
+Команды рабочего стола
+
+Direction
+Направление
+
+Fails
+Произошла ошибка
+
+Finishes
+Работа завершена
+
+Host Actions
+Действия с хостом
+
+Host Settings…
+Настройки хоста…
+
+Keeps working with this computer off. You can’t watch it from here.
+Работает и при выключенном компьютере. Отсюда экран не виден.
+
+Last sync
+Синхронизация
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+У каждой панели свой сеанс. По умолчанию SSH допускает десять сеансов на подключение.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Выполняет здесь xdg-open, notify-send, op и команды буфера обмена.
+
+Look at Screen
+Показать экран
+
+Needs my attention
+Требуется моё внимание
+
+No matching hosts
+Подходящих хостов нет
+
+No screens yet. Agents on the host start them.
+Экранов пока нет. Их запускают агенты на хосте.
+
+Notify me when a background agent
+Уведомлять о фоновом агенте
+
+Off in this host’s permissions.
+Отключено в разрешениях хоста.
+
+On the host itself
+На самом хосте
+
+Only allow this for hosts you trust as much as this computer.
+Разрешайте это только хостам, которым доверяете так же, как этому компьютеру.
+
+Proposed change
+Предлагаемое изменение
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+Устанавливает Olo и Chrome на хост для экранов агентов.
+
+Remove the desktop commands, skill and typing helper?
+Удалить команды рабочего стола, навык и помощника ввода?
+
+Rex checks what you type against the host’s reply.
+Rex сверяет ввод с ответом хоста.
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex устанавливает на каждом хосте помощника для отправки нажатий клавиш по порядку.
+
+Rex server limits
+Лимиты сервера Rex
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex ждёт конца хода и затишья в панели. Ваш ввод имеет приоритет.
+
+Runs from this computer over Rex (nothing installed on the host).
+Работает здесь через Rex без установки на хост.
+
+Runs persistent sessions and shells on this host.
+Поддерживает работу сеансов и оболочек на хосте.
+
+Screens on this host
+Экраны на этом хосте
+
+Sessions used in:
+Сеансы за период:
+
+Set Up Account…
+Настроить учётную запись…
+
+Speeds up typing and powers remote files, sync and activity.
+Ускоряет ввод, обеспечивает доступ к файлам, синхронизацию и просмотр активности.
+
+Temporary files
+Временные файлы
+
+Tweaks
+Тонкая настройка
+
+Updates automatically when you connect.
+Обновляется автоматически при подключении.
+
+Updates only when you choose (needs root).
+Обновляется вручную (нужны права root).
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+Обновление вручную. Загрузка 600 МБ, на хосте 2,2 ГБ.
+
+Where screens open by default
+Где по умолчанию открывать экраны
+
+You can watch it and take over. Needs this computer on and connected.
+Можно смотреть и управлять. Компьютер должен быть включён и подключён.
+
+in memory
+в памяти
+
+not installed
+не установлена
+
+on disk
+на диске
+
+{n} forwarded ports
+one: {n} перенаправленный порт
+few: {n} перенаправленных порта
+many: {n} перенаправленных портов
+other: {n} перенаправленных портов
+
+{} of {} settings to change
+Изменить {} из {} настроек
+
+{} settings to change
+Настроек к изменению: {}
+
+{} tabs
+Вкладок: {}
+
+Find a command or key…
+Найти команду или клавишу…
+
+Glow new windows
+Подсвечивать новые окна
+
+Mouse and touchpad
+Мышь и сенсорная панель
+
+Mute input
+Отключить звук на входе
+
+Mute output
+Отключить звук на выходе
+
+Return edits the selected shortcut.
+Нажмите Enter, чтобы изменить выбранное сочетание.
+
+Second key
+Вторая клавиша
+
+Startup
+Запуск
+
+This Mouse
+Эта мышь
+
+Try the keys
+Проверить клавиши
+
+Type a letter to choose an item. Esc hides the hints.
+Введите букву, чтобы выбрать элемент. Нажмите Esc, чтобы скрыть подсказки.
+
+Window titles
+Заголовки окон
+
+Train Again…
+Повторить обучение…
+
+No sound server is running.
+Звуковой сервер не запущен.
+
+Mouse defaults
+Настройки мыши по умолчанию
+
+Recommended for it: {}.
+Рекомендуется: {}.
+
+{} characters
+{} знаков
+
+Choose On or Scheduled to adjust warmth.
+Чтобы настроить теплоту цвета, выберите «Включено» или «По расписанию».
+
+Hold Fn for F1 to F12.
+Удерживайте Fn для клавиш с F1 по F12.
+
+Hold Fn to use the symbols on the keys.
+Удерживайте Fn, чтобы использовать функции, обозначенные на клавишах.
+
+Press the Globe key alone to show emoji
+Нажатие клавиши с глобусом открывает эмодзи
+
+File Types
+Типы файлов
+
+Find a file type or extension…
+Найти тип файла или расширение…
+
+Default app
+Приложение по умолчанию
+
+These choices apply wherever you open files and links.
+Выбор действует везде, где вы открываете файлы и ссылки.
+
+No custom kinds
+Нет своих типов
+
+Assigning an existing extension moves it to this kind.
+Уже назначенное расширение перейдёт к этому типу.
+
+No Ethernet adapter
+Нет адаптера Ethernet
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Подключите адаптер USB или Thunderbolt для просмотра настроек.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+При запуске точки доступа адаптер отключится от Wi-Fi.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo хранит ключи WireGuard и при подключении использует только DNS сети VPN.
+
+Olo uses the first connected service. New services go last.
+Olo использует первую подключённую службу. Новые службы добавляются в конец.
+
+Restore Order
+Вернуть порядок
+
+Local host names will appear here.
+Здесь появятся имена локальных узлов.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Ограничения снимаются при отключении или перезапуске. Изменения должен одобрить администратор.
+
+Power mode
+Режим питания
+
+Activity Monitor shows which processes the supervisor flags.
+Монитор активности показывает процессы, отмеченные системой наблюдения.
+
+Background programs
+Фоновые программы
+
+Edit List…
+Изменить список…
+
+The nice value lasts until each program exits.
+Значение nice действует до завершения каждой программы.
+
+Condition:
+Условие:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD сокращает ожидание, но может замедлить рабочий стол при больших сборках.
+
+Reserved processors: {}
+Зарезервированные процессоры: {}
+
+Turn this off if the pointer or keyboard stops responding.
+Отключите, если указатель или клавиатура перестали отвечать.
+
+Changes affect the whole computer and require administrator approval.
+Изменения действуют на весь компьютер и требуют одобрения администратора.
+
+Connection Details…
+Сведения о подключении…
+
+Drive Details…
+Сведения о диске…
+
+PDF documents
+Документы PDF
+
+Word documents
+Документы Word
+
+Spreadsheets
+Таблицы
+
+Presentations
+Презентации
+
+Pictures
+Изображения
+
+Movies
+Фильмы
+
+Archives
+Архивы
+
+Folders
+Папки
+
+Web pages and links
+Веб-страницы и ссылки
+
+Email links
+Почтовые ссылки
+
+Enterprise
+Корпоративная
+
+Secured, saved
+Защищена, сохранена
+
+Secured
+Защищена
+
+Open, saved
+Открыта, сохранена
+
+Received Bandwidth
+Скорость приёма
+
+Received Delay
+Задержка при приёме
+
+Received Jitter
+Джиттер при приёме
+
+Received Loss
+Потери при приёме
+
+Sent Bandwidth
+Скорость отправки
+
+Sent Delay
+Задержка при отправке
+
+Sent Jitter
+Джиттер при отправке
+
+Sent Loss
+Потери при отправке
+
+Unsecured
+Открыта
+
+Not managed
+Не управляется
+
+Waiting for a password…
+Ожидание пароля…
+
+Getting an address…
+Получение адреса…
+
+Couldn't connect
+Не удалось подключиться
+
+The password wasn't accepted.
+Пароль отклонён.
+
+The network didn't answer.
+Сеть не ответила.
+
+No address was given out.
+Адрес не назначен.
+
+No adapter
+Нет адаптера
+
+Connected, no router
+Нет маршрутизатора
+
+sign-in needed
+требуется вход
+
+Looking for AirPlay receivers…
+Поиск приёмников AirPlay…
+
+No AirPlay receivers answered on this network.
+В этой сети не ответил ни один приёмник AirPlay.
+
+Above Normal
+Выше обычного
+
+Address space
+Адресное пространство
+
+All I/O
+Весь ввод-вывод
+
+Asking for full access…
+Запрашивается полный доступ…
+
+At the 99th percentile
+99-й процентиль
+
+Batch
+Пакетная обработка
+
+Battery charge
+Заряд батареи
+
+Battery power
+Мощность батареи
+
+Below Normal
+Ниже обычного
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo снижает приоритет сборок и других фоновых задач, чтобы активное приложение и Olo быстро отвечали. Отслеживает зависшие процессы, утечки и чрезмерное потребление памяти.
+
+CPU frequency
+Частота ЦП
+
+CPU pressure
+Дефицит времени ЦП
+
+CPU usage
+Загрузка ЦП
+
+Cached memory
+Память кэша
+
+Capture debug information
+Собирать отладочные данные
+
+Cluster {}
+Кластер {}
+
+Control group
+Контрольная группа
+
+Copy Command Line
+Скопировать командную строку
+
+Copy Command Lines
+Скопировать командные строки
+
+Copy Process ID
+Скопировать ID процесса
+
+Copy Process IDs
+Скопировать ID процессов
+
+Core file size
+Размер дампа памяти
+
+Core {}
+Ядро {}
+
+Cores {} to {}
+Ядра с {} по {}
+
+Data size
+Размер данных
+
+Decoder
+Декодер
+
+Disk read
+Чтение с диска
+
+Disk write
+Запись на диск
+
+Drawing a frame, 95th percentile
+Отрисовка, 95-й процентиль
+
+Dropped in the last minute
+Пропущено за минуту
+
+Each takes
+На запрос
+
+Encoder
+Кодировщик
+
+Errors
+Ошибки
+
+Every program's
+Все программы
+
+Every thermal sensor
+Все датчики температуры
+
+Failing
+Близок к отказу
+
+File locks
+Блокировки файлов
+
+File size
+Размер файла
+
+Finding
+Наблюдение
+
+First to Go
+В первую очередь
+
+Frames a second
+Кадров в секунду
+
+Full in
+До полной зарядки
+
+Good
+Хорошее
+
+Highest
+Наивысший
+
+I/O pressure
+Задержки ввода-вывода
+
+I/O stalled (all)
+Все ждут ввода-вывода
+
+Isolated
+Изоляция
+
+Its environment can be seen with full access.
+С полным доступом можно увидеть окружение.
+
+Its memory each holds
+Память по программам
+
+Its memory each holds (other users' need full access)
+Память по программам (для других пользователей нужен полный доступ)
+
+Its open files can be seen with full access.
+С полным доступом можно увидеть открытые файлы.
+
+Its share
+Доля
+
+Its share, of files
+Доля файлов
+
+Its share, private
+Частная доля
+
+Kernel Tuning
+Параметры ядра
+
+Lasts
+Осталось
+
+Leaves zombies
+Оставляет процессы-зомби
+
+Locked in memory
+Закреплено в памяти
+
+Locked memory
+Закреплённая память
+
+Lowest
+Низший
+
+May run on:
+Доступные ЦП:
+
+Memory keeps growing
+Потребление памяти растёт
+
+Memory on the GPU
+Память ГП
+
+Memory stalled (all)
+Все ждут памяти
+
+Network Interface
+Сетевой интерфейс
+
+Network Interfaces
+Сетевые интерфейсы
+
+Network receive
+Приём по сети
+
+Network send
+Передача по сети
+
+Nice priority
+Приоритет nice
+
+No compressed swap
+Нет сжатой подкачки
+
+None: a kernel thread
+Нет (поток ядра)
+
+Normally
+Как обычно
+
+Not running
+Не запущен
+
+Nothing: it's asleep
+Ничего (спящий режим)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Отключено. При включении Olo снижает приоритет сборок и других фоновых задач, чтобы активное приложение и Olo быстро отвечали. Отслеживает зависшие процессы, утечки и чрезмерное потребление памяти.
+
+Open Files
+Открытые файлы
+
+Pending signals
+Ожидающие сигналы
+
+Private, changed
+Частная, изменена
+
+Private, unchanged
+Частная, без изменений
+
+Processors
+Процессоры
+
+Programs of other users show no name without full access
+Имена программ других пользователей видны только с полным доступом
+
+Reaching app_server, typically
+Обычное время до app_server
+
+Read-only
+Только чтение
+
+Real-time (first in, first out)
+Реальное время (FIFO)
+
+Real-time (round-robin)
+Реальное время (по очереди)
+
+Received and sent
+Принято и отправлено
+
+Render
+Отрисовка
+
+Reports a second
+Отчётов в секунду
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+При движении мыши теряются отчёты. Возможно, приостановка USB усыпила приёмник (правило udev в Olo этому мешает) или связь на 2,4 ГГц теряет пакеты. Подвиньте приёмник ближе.
+
+Resident
+В ОЗУ
+
+Resources
+Ресурсы
+
+Scan-out
+Вывод изображения
+
+Scheduling
+Планирование
+
+Seems stuck
+Похоже, завис
+
+Shared, changed
+Общая, изменена
+
+Shared, unchanged
+Общая, без изменений
+
+Show Program in Tracker
+Показать программу в Tracker
+
+Show Programs in Tracker
+Показать программы в Tracker
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Некоторые касания задержались, потому что поток отрисовки app_server, который обрабатывает отчёты тачпада, был занят.
+
+Sooner
+Раньше
+
+Stack size
+Размер стека
+
+Swap in memory, compressed
+Сжатая подкачка в ОЗУ
+
+Swap space
+Область подкачки
+
+Swapped out
+В подкачке
+
+System time
+Системное время
+
+Temperatures
+Температуры
+
+The mouse's reports arrive as they should
+Отчёты мыши поступают без перебоев
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+Служба наблюдения не нашла проблем с этим процессом и не меняла его приоритет.
+
+The supervisor is off
+Наблюдение отключено
+
+Touch the pad to see how quickly its reports arrive
+Коснитесь тачпада, чтобы увидеть задержку
+
+Touches reach app_server as they come
+Касания доходят до app_server без задержки
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Включите наблюдение в настройках производительности или на индикаторе Deskbar. Оно снижает приоритет фоновых задач и отслеживает зависшие процессы, утечки и чрезмерное потребление памяти.
+
+Urgent
+Срочно
+
+Used memory
+Занято памяти
+
+User time
+Пользовательское время
+
+Waiting for I/O
+Ожидание ввода-вывода
+
+What each part draws
+Потребление по компонентам
+
+What it maps can be seen with full access.
+С полным доступом можно увидеть карту памяти процесса.
+
+Worn
+Изношен
+
+hard disk
+жёсткий диск
+
+of {} · {} available
+из {} · доступно {}
+
+removable
+съёмный
+
+resting
+в покое
+
+solid-state
+твердотельный
+
+still
+нет движения
+
+unlimited
+без ограничений
+
+{n} findings
+one: {n} наблюдение
+few: {n} наблюдения
+many: {n} наблюдений
+other: {n} наблюдения
+
+{n} processes
+one: {n} процесс
+few: {n} процесса
+many: {n} процессов
+other: {n} процесса
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 и 15 минут)
+
+{} (read-only)
+{} (только чтение)
+
+{} driver
+Драйвер {}
+
+{} driver · asleep: nothing is using it
+Драйвер {} · спит, нет нагрузки
+
+{} holds
+Занято на {}
+
+{} hours, {} times
+{} ч, включений: {}
+
+{} read, {} written
+Прочитано {}, записано {}
+
+{} urgent
+срочных: {}
+
+{} voluntary, {} forced
+Добровольных {}, принудительных {}
+
+{}% sure
+Уверенность {}%
+
+{}: {} to {}, now {}
+{}: от {} до {}, сейчас {}
+
+GPU Clock
+Частота ГП
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server ещё не сообщил об экранах или у сеанса нет собственных экранов.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+При каждом пропуске кадра app_server записывает общее время отрисовки и время каждого этапа, задержку показа после vblank и другие причины задержки. Откройте Logs и отфильтруйте записи по слову «frames». Запись ведётся до перезапуска app_server.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+Серые подсказки в brush может давать небольшая модель ваших команд на этом компьютере. Она учитывает ввод, папку, предыдущие команды в этой оболочке, время и день недели. Включите её в разделе «Настройки» ▸ «Terminal».
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+Включено. При следующем вводе brush запустит olo-complete.
+
+TCP's bytes, each second
+Байты TCP в секунду
+
+TCP's bytes, each second (other users' need full access)
+Байты TCP в секунду (для других пользователей нужен полный доступ)
+
+Cool: a little ahead of the heat
+Прохладно (вентиляторы включаются чуть раньше)
+
+Cooler: well ahead of the heat, and louder
+Прохладнее (вентиляторы включаются раньше и шумят сильнее)
+
+Coolest: at the first sign of work, the loudest
+Минимальный нагрев (вентиляторы включаются при любой нагрузке и шумят сильнее всего)
+
+Auto: the firmware's own curve
+Авто (кривая прошивки)
+
+realtime
+реальное время
+
+{} idle
+{} простаивает
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, планирование {}, ввод-вывод {}{}, причина: {}
+
+and {} as a whole idle
+и вся группа {} простаивает
+
+Full Access
+Полный доступ
+
+Asking for Full Access…
+Запрашивается полный доступ…
+
+Force Quit
+Завершить принудительно
+
+Hang Up (reload)
+Отключиться (перечитать настройки)
+
+Quit and Dump Core
+Завершить с дампом памяти
+
+Terminate
+Завершить
+
+Kill
+Завершить немедленно
+
+User Signal 1
+Пользовательский сигнал 1
+
+User Signal 2
+Пользовательский сигнал 2
+
+bytes
+байт
+
+locks
+блокировок
+
+processes
+процессов
+
+seconds
+секунд
+
+signals
+сигналов
+
+Allow {} to sign this release?
+Разрешить агенту {} подписать этот выпуск?
+
+Approve Once
+Разрешить один раз
+
+Approved one signature for {} on {} {}.
+Агенту {} разрешена одна подпись для {} {}.
+
+Ask Before Signing
+Спрашивать перед подписью
+
+Declined the signing request from {} for {} {}.
+Отклонён запрос от {} на подпись для {} {}.
+
+Edit Vault Item
+Изменить запись сейфа
+
+Expires in {} · {}
+Осталось {} · до {}
+
+Keep current sharing
+Оставить текущий доступ
+
+Key Use
+Назначение ключа
+
+Key Use:
+Назначение ключа:
+
+Key fingerprint (SHA-256)
+Отпечаток ключа (SHA-256)
+
+Name, tag, vault, username or address
+Имя, метка, сейф, логин или адрес
+
+No matching items
+Нет подходящих записей
+
+Password or key:
+Пароль или ключ:
+
+Release tag
+Тег выпуска
+
+Review Signing
+Проверка запроса подписи
+
+Review signing:
+Запрос подписи:
+
+SSH if supported
+SSH, если доступно
+
+Search titles and tags
+Поиск по названиям и меткам
+
+Sending answer…
+Отправка ответа…
+
+Separate tags with commas
+Разделяйте метки запятыми
+
+Sharing:
+Доступ:
+
+Sign extensions (RSA)
+Подпись расширений (RSA)
+
+Sign releases (Ed25519)
+Подпись выпусков (Ed25519)
+
+Sign releases (ML-DSA-87)
+Подпись выпусков (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Для подписи также нужно разрешение на текущий запуск агента, репозиторий и тег выпуска.
+
+Signing digest (SHA-256)
+Хеш подписываемых данных (SHA-256)
+
+Signing request
+Запрос подписи
+
+Stop sharing this item before changing Key Use.
+Прежде чем менять назначение ключа, закройте доступ к записи.
+
+Tags
+Метки
+
+The Vault changed. Open the item again.
+Сейф изменился. Откройте запись ещё раз.
+
+This signing request expired.
+Срок этого запроса подписи истёк.
+
+This signing request was answered or cancelled.
+На запрос подписи уже ответили или его отменили.
+
+{n} signing requests
+one: {n} запрос подписи
+few: {n} запроса подписи
+many: {n} запросов подписи
+other: {n} запроса подписи
+
+{} on {} · Run {}
+{} на {} · Запуск {}
+
+{} wants to sign {} {}
+{} запрашивает подпись {} {}
+
+Check Pi settings
+Проверьте настройки Pi
+
+Check Pi’s auth.json and models.json files.
+Проверьте файлы auth.json и models.json в папке Pi.
+
+Use /login in Pi or set a provider API key.
+Выполните /login в Pi или укажите ключ API поставщика.
+
+Find Agents…
+Найти агентов…
+
+Focus Message
+Перейти к полю сообщения
+
+Helm / Project
+Helm / Проект
+
+Section 5
+Раздел 5
+
+Section 6
+Раздел 6
+
+Section 7
+Раздел 7
+
+Section 8
+Раздел 8
+
+Switch Project…
+Сменить проект…
+
+Status Views
+Виды статуса

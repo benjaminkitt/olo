@@ -253,6 +253,7 @@ About {n} hours left
 About {n} minutes left
 About {}
 About…
+Above the Tray
 Acceleration:
 Accent
 Accept
@@ -736,6 +737,7 @@ At least
 At once
 At the Bottom
 At the Start
+At the Top
 At the start
 At the time it's due
 At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
@@ -986,6 +988,12 @@ Came from:
 Camera
 Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
+Camera key failed
+Camera not found
+Camera off
+Camera on
+Camera still off
+Camera still on
 Can't make {}: {}
 Can't move it: {}
 Can't remove {}: {}
@@ -1105,8 +1113,11 @@ Choose Conversation…
 Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
 Choose None
 Choose None of These {n}
+Choose Problems
+Choose Recommendations
 Choose SSH Key…
 Choose Selected
+Choose Suggestions
 Choose These {n}
 Choose This Folder
 Choose a Folder
@@ -1201,6 +1212,7 @@ Click Back Up Now to make the first.
 Click a graph to see what was busy then
 Click a ring to go into a folder, the middle to go back up; drag anything you don’t need into the Collector.
 Click a shortcut to give it other keys.
+Click a workspace to switch to it. Drag a window to another workspace to move it.
 Click an event to see it here; double-click it to change it.
 Click and hold
 Click pressure:
@@ -1683,6 +1695,7 @@ Deskbar
 Deskbar clock
 Deskbar folds only at the top right, where it covers no window.
 Deskbar shows: {}
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
 Deskbar:
 Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
 Desktop
@@ -1785,6 +1798,7 @@ Done.
 Done: {}
 Don’t Cancel
 Don’t Make It
+Don’t Save
 Don’t Trust
 Don’t Trust Folder
 Double-press speed
@@ -2042,6 +2056,7 @@ Everything
 Everything Else
 Everything else's brightness
 Everything it needs looked for, in {}.
+Exit Full Screen
 Exit code
 Exit code {}
 Exited
@@ -2488,6 +2503,7 @@ Highest clock
 History
 Hits
 Hold Fn (🌐) for F1 to F12.
+Hold a letter for its accents
 Hold duration:
 Hold it there…
 Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
@@ -2533,6 +2549,7 @@ ID
 IMAP
 IMAP over TLS is on port 993.
 INI
+Leftovers
 IP Address: {}
 IP address:
 Ice pellets
@@ -2666,6 +2683,7 @@ Install olo-armadad and the “oa” command
 Install the Fan Service
 Install the Helper…
 Install the Rule
+Install the Service
 Install the Vault service again if it doesn’t start.
 Install the program on the host first.
 Install what Agent Screens draw with
@@ -2792,11 +2810,20 @@ Moving the Vault
 New items are shared with this project’s agents.
 Next Camera
 No Camera
+No app can use it
+No built-in camera
+Olo Doctor sets up this key
 Olo can’t verify the fan record
+Olo couldn’t confirm it’s the same camera
+Olo couldn’t read the cameras
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo found no camera on this computer.
 Olo isn’t allowed to open {}.
+Olo couldn’t turn off {}
+Olo couldn’t turn on {}
 Olo saved your choice but couldn’t start the installed Chrome.
+Olo's camera key service is out of date
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
 Olo’s fan curve
 Open Pictures Folder
 Open Videos Folder
@@ -2819,6 +2846,9 @@ That camera isn’t connected.
 The Vault service and its passwords and keys stay on this host.
 The camera stopped as the video started.
 The photo couldn’t be saved: {}
+The camera key can turn the camera off
+The camera key can't turn the camera off
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
 The power modes can't set the fans
 The provider account selection will be cleared.
 Some packages couldn’t be downloaded: the mirrors couldn’t be reached, or are behind. Try again later.
@@ -2829,10 +2859,13 @@ Don’t Install
 Replace {} with {}?
 The video couldn’t be saved: {}
 The video couldn’t be started: {}
+The workspace pager appears when Deskbar is in a corner.
 There isn’t enough USB bandwidth for {}.
 Timer
 Timer:
 Video
+Remove the partial files from {n} interrupted downloads.
+Clean pacman’s package cache?
 Your account can’t read {}.
 can't reach the sound server
 can't record
@@ -2852,6 +2885,8 @@ the sound server opened the microphone “{}”, not “{}”
 the sound server didn't say which microphone it opened for “{}”
 the sound server stopped
 there was no microphone
+Update the Service
+{n} interrupted downloads
 {} from {} replaces {}, which is removed.
 Don’t Replace
 Remove {}?
@@ -3647,6 +3682,7 @@ Next workspace
 Next {}.
 Nice
 Night Mode
+Night Shift
 Nix
 No
 No Accounts in the Pool
@@ -3696,7 +3732,8 @@ No Screens Yet
 No Section
 No Ships at Sea
 No To-Do Chosen
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
+No VPNs
+Import a WireGuard configuration or add a VPN with your provider’s app.
 No account
 No account is listed: nobody can sign in through the login server.
 No accounts in the pool. Choose Manage Token Pool… to sign in to one.
@@ -4235,6 +4272,7 @@ Open Power
 Open Pull Request #{}
 Open Saved Group
 Open Screenshot
+Open Services
 Open Sign-In Page
 Open Telegram
 Open There
@@ -4290,6 +4328,7 @@ Orange
 Orange, then red, as it runs low
 Order:
 Original
+Orrery
 Other
 Other Applications
 Other Mice
@@ -4649,6 +4688,7 @@ Rain
 Rain and freezing rain
 Rain and ice pellets
 Rain and snow
+Raise Limit…
 Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 Ran for
@@ -5399,6 +5439,7 @@ Show seconds
 Show the desktop
 Show the phone’s other notifications
 Show the places a window can go
+Show the time
 Show typing immediately
 Show what a message says
 Show what's used, not what's left
@@ -5479,6 +5520,7 @@ Skipped
 Sleep
 Sleeping
 Sleet
+Slipstream
 Slot {}
 Slots
 Slots & Locks
@@ -7048,6 +7090,8 @@ Workspace 6
 Workspace 7
 Workspace 8
 Workspace 9
+Workspace Pager
+Workspace {}
 Workspace:
 Workspaces
 Worst
@@ -7206,6 +7250,7 @@ asleep
 at least {}
 at most {}
 at once
+at the bottom
 at {}
 at {},{}
 auto approving
@@ -7651,6 +7696,7 @@ unassigned
 unchanged: the one in the keyring
 under a minute
 under a second
+under the tray
 unknown
 unpacking
 up to
@@ -8268,6 +8314,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} was turned on.
 {} wasn’t deleted: {}.
 {} wasn’t stopped: {}.
+{} went while it was off
 {} were not imported. “{}”: {}
 {} whole{}, and {} a word at a time
 {} will hold:
@@ -8752,6 +8799,7 @@ Check the OpenSSH settings again before applying this change.
 OpenSSH rejected the settings. Doctor restored the previous configuration.
 Doctor couldn’t restore the OpenSSH settings. Check the file before restarting SSH.
 OpenSSH prefers ML-KEM.
+This computer’s own OpenSSH settings already prefer ML-KEM.
 Choose the system upgrades to apply now.
 Doctor needs administrator rights to read /etc/ssh/sshd_config.d. It can’t tell whether its file is there. Ask an administrator to check the folder.
 • {} (not applied)
@@ -9342,6 +9390,8 @@ RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo
 Finding Olo
 Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
+Another Olo installation is running.
+Wait for it to finish, then try again.
 Make some room in your home folder, then try again.
 The archive is missing a part: try again.
 Try again.
@@ -9892,12 +9942,13 @@ The {} graphics card's sleep isn't kept at boot
 The {} graphics card never sleeps
 Let It Sleep
 The other graphics card's power management failed
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-No driver is installed for it.
+The nouveau module is loaded but does not control this card.
+Doctor could not check whether the driver package ({}) is installed.
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo and its apps run on the other graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
@@ -9905,7 +9956,7 @@ The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), buil
 Install NVIDIA's Driver
 NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
-The NVIDIA graphics card has no working driver
+No driver is active for the NVIDIA graphics card
 Intel graphics decodes every video
 Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GPU.
 Intel graphics can't decode videos
@@ -9967,11 +10018,13 @@ Linux finds its sound chips ({}; {}) but doesn't know how this computer wires th
 {n} amplifiers
 Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
+A kernel update may restore sound.
+A firmware update may restore sound.
+Kernel and firmware updates may restore sound.
+Update the whole system in OS Updates to install {}.
 Open OS Updates
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-A newer firmware is waiting, which may know it: the fix installs {}.
+Olo Doctor will install {}.
+Restart the computer to use the new kernel.
 Install Driver Updates
 Sound plays through Bluetooth, USB and HDMI meanwhile.
 The built-in speakers and microphones have no driver
@@ -10055,6 +10108,361 @@ Dragging with four fingers is on, so four-finger swipes do nothing.
 Natural swiping
 Workspaces and pages follow your fingers.
 Fingers to the right bring in the next workspace and go forward.
+About Browser
+About Olo Desktop…
+Add Bookmark
+Add Bookmark…
+Add pages I visit to History
+Address Bar
+Agent is working
+All Tabs
+All files
+All sites
+Allow notifications from this site for this visit?
+Allow this site to use your camera for this call?
+Allow this site to use your microphone for this call?
+Allowed
+Allowed once
+Ask to save or update passwords
+Audio
+Autofill
+Autofill Card
+Autofill Card ({})
+Autofill with Passwords
+Back to Tab
+Bing
+Block
+Block on All Sites
+Bluetooth is unavailable. Connect and touch your security key.
+Bookmark
+Bookmarks
+Brave Search
+Browser
+Browser (Private)
+Browser Task Manager
+Browser and Ladybird update together.
+Browser and services
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser cancelled the request because the window was not visible.
+Browser cannot grant this permission.
+Browser can’t save bookmarks, history or tabs.
+Browser cleared this site’s data.
+Browser closed unexpectedly
+Browser could not display the page bitmap.
+Browser could not open the page.
+Browser couldn’t clear all site data.
+Browser couldn’t open the selected files.
+Browser couldn’t prepare a PDF of this page.
+Browser couldn’t read the document tree.
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser couldn’t verify the site’s certificate.
+Browser doesn’t trust the issuer of this certificate.
+Browser is using the camera and microphone. Click to stop both.
+Browser is using the camera. Click to stop it.
+Browser is using the microphone. Click to stop it.
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+Browser sends what you type to this provider only when you choose Search.
+Browser will forget your visits when you close the last private window. Files you save will stay.
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+CPU (s)
+Camera and microphone in use
+Camera in use
+Cannot restore this page
+Capturing media
+Card
+Certificate error
+Choose Files
+Choose Search to send these words to the search provider.
+Choose a passkey in Passwords to sign in.
+Choose a saved passkey to use on this page.
+Choose a username to fill.
+Choose a window or screen to share with this site.
+Choose how to use a passkey.
+Choose pages from 1 to {}.
+Choose the account that needs a one-time code.
+Choose the account whose password you want to fill.
+Choose the account you want to use.
+Choose up to {} files at a time.
+Clear Data
+Clear Site Data…
+Clear browsing history?
+Clear site data?
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+Clipboard access
+Close Find
+Close another tab to free memory, then reload this page.
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+Closing Browser now will stop unfinished downloads.
+Complete
+Compositor
+Computed value
+Connect and touch a security key to create the passkey.
+Connect and touch your security key to sign in.
+Connecting to your phone…
+Console
+Content peak
+Couldn’t change the paper size.
+Couldn’t open Passwords.
+Couldn’t open the Save panel.
+Couldn’t print on {}. {}
+Couldn’t save the PDF. {}
+Couldn’t start printing this page.
+Create Passkey
+Create a passkey for “{}”?
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DOM
+Default camera
+Default microphone
+Discarded
+Download complete
+Download failed
+DuckDuckGo
+Duplicate Tab
+Embedded in {}
+End Tab
+End Tab…
+Engine adapter
+Enter an address or search
+Enter the PIN for your security key.
+Evaluate in this page
+Extra Line Spacing
+FPS
+Fill Again
+Fill Code
+Fill Password
+Fill Username
+Fill this field with the password you generated on this page?
+Find on this page
+Finish on your phone.
+Free memory after 20 minutes in the background
+From your last session
+Generate Password
+Generate a 24-character password and fill this field?
+Get Code
+HTTPS connection
+Handles
+Hidden for {} min
+Hidden for {} s
+High resolution · 256 MiB
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Image decoder
+Inactive Tabs
+Includes renderers shared with other tabs.
+Keep Awake
+Large Text
+Last hour
+Leave Page
+Leave this page?
+Limit per page
+Loading…
+Local matches
+Log
+Loop
+Make the window larger to review this request.
+Measuring…
+Media
+Memory is low. Save your work before closing a tab.
+Memory limit
+Memory pressure
+Message from this page
+Microphone
+Microphone in use
+More Accounts…
+More Cards…
+Mute Tab
+New Private Window
+No bookmarks yet.
+No downloads yet.
+No matching passkey was found.
+No recent pages.
+No renderer
+No saved account has a one-time code for this site.
+Node
+Not Now
+Notify me when a download finishes
+Off for {}
+Offer saved logins and verification codes
+On for {}
+Open Link in New Tab
+Open Page
+Open Page…
+Open Passwords
+Open in Chrome
+Open in Chrome…
+Open in Viewer…
+Open tab
+Open tabs stay in your session. Private windows leave no history or session.
+Open this address in Chrome?
+Other Device…
+Out of memory
+PID
+PIN
+PSS
+PSS unavailable
+PSS · PSI
+Page
+Page Font
+Page did not respond
+Page is busy
+Page unavailable
+Pages
+Parent
+Passwords couldn’t complete this request.
+Passwords couldn’t save this login.
+Passwords didn’t respond.
+Passwords has no matching passkey for this site.
+Passwords has no saved login for this site.
+Passwords saved this login.
+Passwords…
+Picture in Picture
+Pin Tab
+Playing audio
+Preparing pages…
+Print Preview
+Print preview
+Privacy
+Privacy Shield
+Privacy Shield is unavailable for this page.
+Private
+Private Window
+Property
+Protected page
+Put tabs to sleep after
+RSS
+RSS counts shared pages in every process.
+Read the clipboard?
+Reading Style
+Reading memory use…
+Refresh to read this document.
+Reinstall Browser to restore the missing engine.
+Reload Page
+Reload Without Cache
+Reload on selection
+Reload the page to see its requests.
+Remove Bookmark
+Renderer processes and page frames sent to the display.
+Replace the password for “{}” in “{}”?
+Request from the frame at {}
+Requested files
+Reset Permissions
+Reset Reading Style
+Restore Session…
+Restore Windows
+Review Tabs…
+Run
+Running a worker
+Sans Serif
+Save Download
+Save Login
+Save and Open in Viewer
+Save as PDF
+Save as PDF…
+Save the login for “{}” in Passwords?
+Saved password
+Saved the PDF.
+Saved the PDF. Viewer couldn’t open it. {}
+Scan the code with your phone or touch your security key.
+Screen sharing
+Search provider
+Search {} for “{}”
+Select a printer.
+Select an element in DOM.
+Selecting the tab will wake it.
+Sending the document…
+Sent job {} to {}.
+Serif
+Set up Passwords on this computer first.
+Share files with {}
+Share your location until you stop or leave this page?
+Shared bitmap
+Sharing a screen
+Sharing a window
+Sharing location. Click to stop.
+Show Bookmarks
+Show DOM
+Show Downloads when a transfer starts
+Show Suggestions
+Show or Hide Controls
+Sign In with Passkey
+Sign In with Passkey ({})
+Site Permissions
+Sleep Tab
+Start Page
+Stop Capture
+Stop Downloads
+Stop Looping
+Stop Page
+Stop the downloads?
+Stopping the page will lose any unsaved changes.
+Subtitles
+Suggest tabs, bookmarks and history as I type
+Tabs and Memory
+Tabs and memory
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+Task Manager
+Test device
+The certificate belongs to another site.
+The certificate has expired.
+The certificate is not valid yet.
+The code expires in {n} seconds.
+The computer has blocked this device.
+The installed engine matches this Browser build.
+The limit is {} per page until Browser restarts, then {}.
+The limit is {} per page.
+The page changed. Inspect it again.
+The page hasn’t logged a message.
+The page is not responding.
+The page sent too many messages. Some are missing.
+The phone already has a passkey for this account.
+The phone has no passkey for this site.
+The process showing this page stopped.
+The security key has blocked PIN entry.
+The security key has no passkey for this site.
+The security key rejected that PIN. Try again.
+These files are no longer downloading.
+This computer allows {} per page, so that is the limit.
+This connection is not encrypted.
+This library needs a newer version of Browser.
+This page ran out of memory.
+This phone cannot complete the request.
+This reply is too large to display.
+This security key already has a passkey for this account.
+This security key cannot complete the request.
+This site wants to read the text you copied.
+Transferring data
+Turn Off for This Site
+Turn On for This Site
+Turn on Bluetooth to use a phone, or touch your security key.
+Type an address above. Choose Search to send words to the web.
+Under 1 MiB
+Unlock Passwords to check whether you already saved this login.
+Unlock Passwords to see your accounts for this site.
+Unlock Passwords…
+Unsaved changes
+Update Password
+Update the password for “{}”?
+Use Code from Mail
+Use Code from Messages
+Use Privacy Shield
+Use Strong Password
+Use this field for your username on this site?
+Using location
+Video (Private)
+Video decoder
+Viewer…
+Visible
+Wait
+Waiting for the page
+Warning
+Web Inspector
+Whole browser
+You may lose changes you made on this page.
+You stopped this page.
+{n} nodes
+{n} requests blocked
+{n} tabs
+{n} tabs. Select a tab to load its page.
 MCPs & Skills
 MCP Servers
 Add MCP Server
@@ -10249,3 +10657,873 @@ Armada finished the account handoff.
 5 hours
 {} is waiting for quota.
 {} resumed in a fresh session with the saved transcript.
+Active Only
+Add a host to see its projects in Helm.
+Age
+Agent stopped
+All Hosts
+All projects
+Approval
+Build slots: {} of {} in use
+Checking hosts…
+Choose a conversation
+Choose a response
+Content filter
+Cut off
+{} cut off at logout
+{} disconnected
+Decision
+Draining
+Exited with code {}
+File sent
+Filter projects or agents…
+Helm
+Host unreachable
+Job failed
+Job input
+Last connected {}
+Latest activity / Status Board
+Lead status and focus
+Most urgent first
+Needs You
+Needs You ({})
+Needs You Only
+Needs you
+No lead
+No matching projects
+No matching requests
+Nothing needs you
+Open Activity
+Open Agent
+Open Job
+Open Pin
+Open Status
+Open a row to go to its lead
+Pin review
+Project / Host
+Project / Lead
+Projects ({})
+Quota reached
+Reason
+Renamed
+Request
+Resets at {}
+Review…
+Sign in again to continue.
+Sign-in expired
+Starting
+Update on hold
+Update required
+Update this host to see its projects in Helm.
+Update: {}
+{} may be waiting for input
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+Tiles
+Preview unavailable
+Background Applications
+Background
+No background apps
+Open Home
+Beside the tray
+Below the workspaces
+Choose a widget and click Add. Select it in the list to change or remove it.
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+Battery health
+Capacity
+Normal
+Service recommended
+{}% of original capacity
+The battery lasts less time than when new.
+Installed from
+Release source:
+Official releases
+Fork releases
+Local folder
+Choose a source
+Release Source
+Where should Olo look for updates?
+Olo releases from benmyles/olo on GitHub.
+Follow another GitHub repository.
+Only choose a repository you trust. Its owners will supply your updates.
+Use the programs in an Olo build folder.
+Olo will stop checking GitHub.
+Olo will check the new source and ask before installing.
+Use Source
+Choose a complete Olo build for this computer.
+No releases for this computer.
+Olo couldn’t check this repository.
+Olo can’t find a usable build in this folder.
+Olo will wait for this folder to return.
+Olo couldn’t save the new source.
+The update changed. Check again before installing.
+Olo couldn’t finish installing the build.
+Choose a source to check for updates.
+Other Releases…
+Review & Install…
+Local build
+This release from {} will replace your installation from {}.
+Install Olo
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+Go back to this release? Your settings will stay in place.
+Olo will reload in this session. Your settings will stay in place.
+Install & Reload
+Active projects only
+Exit {}
+Find a project or host…
+Grouped by job and result
+Job History
+Job or run
+Latest activity
+Lead
+Lead terminals
+Load earlier runs
+Loading runs…
+May need input
+No matching runs
+No runs yet
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+Open Project
+Project views
+Requested
+Requests
+Review Requests
+Run {}
+Runs
+Show all {} runs…
+Show available runs
+Signal {}
+Some runs are unavailable.
+Switch project
+Unknown result
+With open requests
+{n} projects
+{n} recent runs
+{n} runs
+{n} runs loaded
+{} failed
+{} on {}
+{} passed
+{}+
+Auto Approve off
+Auto Approve on
+Open Manage Hosts… to connect.
+Terminal locked
+The replacement changed. Check for updates again.
+File conflicts stopped the update. Nothing changed.
+{} and {} both supply {}.
+{} would overwrite {} on disk.
+{} would overwrite {} from {}.
+Only the first few details are shown.
+pacman couldn’t write the full log.
+See pacman’s log for details.
+Hot Corners
+Top left corner
+Top right corner
+Bottom left corner
+Bottom right corner
+App Overview
+Show Desktop
+Start Screen Saver
+Don’t Start Screen Saver
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+Leads
+Leads: All ({})
+Leads: {} of {}
+Filtered out
+Space toggles a lead. Esc closes this menu.
+{n} selected leads are hidden by filters.
+No leads
+No leads selected
+Choose the projects you want to follow here.
+Choose Leads…
+Filters hide the selected leads
+Clear Filters
+Fixed grid
+Go Live
+{} is stopped
+Open the project to start its lead.
+{} to {} of {}
+Previous lead
+Next lead
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+Goal…
+Goal
+Clear Goal
+Set asks before replacing a goal. Replace confirms the change for you.
+Setting a goal replaces the current one.
+Enter one line of up to 512 bytes. Avoid goal commands.
+Last request
+Replacement confirmed
+Check the agent’s terminal.
+The terminal shows an active goal.
+Add App…
+After:
+Alerts
+Always float
+Always float {}
+App Rules
+Applies to standard and floating windows.
+Apply immediately
+At screen edges
+Auto-tiling
+Banners and Deskbar
+Bell count colour:
+Between windows
+Choose Current workspace to remove only the workspace rule.
+Current workspace
+Drag inside windows:
+Dragging
+Errors still appear unless you’re sharing or recording.
+Errors still appear.
+Fade over:
+Fade unread dots after viewing
+Find an app…
+Keep only the latest matching notification
+Layout
+Main windows:
+Move read notifications to Cleared
+New windows
+New windows:
+No app rules
+No matching apps
+Olo keeps the last 200 until you clear them.
+Olo matches the app, title and text.
+Only errors show. Other notifications go to History.
+Open on
+Open {} on
+Placement & Dragging
+Press a letter to place or swap. Escape puts the window back.
+Read notifications
+Remove Rule
+Repeated notifications
+Reset Floating
+Restore Mode Defaults
+Show the placement guide when dragging a tab
+Skip spacing for a single auto-tiled window
+Spacing
+Unread notifications stay in the list.
+While sharing or recording the screen
+With the key held, left drag moves and right drag resizes.
+{} pt
+Silence banners and sounds
+Choose when to require a password.
+1 GB
+128 MB
+2 GB
+256 MB
+512 MB
+Agent Screens · {}, {}
+Answer questions about your mail
+App secrets
+Assistants
+Calendar shares events from the calendars you show.
+Delivery
+DiskBackup agent setup · Claude Code, {}
+Displays and presence
+Enrolled finger
+Feature
+Fingerprints
+History…
+Keep for:
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+Look for one-time codes in
+Mail asks before it sends a reply or makes a change.
+Mail shares stored account data and the open conversation.
+Model & Thinking…
+No fingerprints enrolled.
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo removes the oldest frames and actions first.
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+Olo uses the Codex accounts in Token Pool order.
+Other tasks
+Per screen:
+Replay and video history
+Requires an infrared camera.
+Sign-in, screen lock and password prompts
+Sync, clipboard and the op command
+Three touches type the key’s one-time code into the active app.
+Use for
+Use the infrared camera for sign-in, screen lock and password prompts.
+Weather shares every layer of the forecast for the selected place, hour by hour.
+What the assistant sees
+Without automatic locking, anyone can use the computer while it’s on.
+You approve new events and changes before Calendar saves them.
+Left index finger
+Left little finger
+Left middle finger
+Left ring finger
+Left thumb
+Right index finger
+Right little finger
+Right middle finger
+Right ring finger
+Right thumb
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+Agent folder
+Agent folder:
+Agent folder: {}
+Allow account MCP servers and connectors
+Already installed
+Another program is being installed.
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity updates itself.
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada could not read or save the program settings.
+Ask for approval
+Check quota for managed accounts
+Check the executable in Customize.
+Check write access to the account’s home folder.
+Checking the version…
+Choose a Pi agent folder this account can read and write.
+Choose a readable script on this host.
+Choose an agent program.
+Choose an executable on this host or reset the command.
+Choose an unprivileged host account.
+Choose one script for the start command.
+Choose settings supported by this program.
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Close the quotation marks.
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex sends only some requests for review. Other commands can run directly.
+Customize Agent Program
+Customize {}
+Defaults for New Agents
+Detected on this host: {}
+Environment
+Environment ({})
+Extra arguments
+Extra arguments:
+Finish the account change before installing.
+Install Agent Program
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Install curl, the interpreter and the required system tools on this host.
+Install the release host service to set up agent programs.
+Install {}
+Install {} and Olo’s skills
+Installation failed
+Installation stopped.
+Installer command
+Keep the arguments on one line.
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+Needs attention
+No sandbox
+Only a verified host operator can manage agent programs.
+Only enable this for agents that need your connected services.
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Program default
+Refresh the program list and review the change again.
+Refresh the program list.
+Refresh the settings before saving.
+Reinstall Agent Program
+Reinstall…
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+Reset to Default
+Reset to Defaults
+Sandbox:
+Start command
+Start command:
+Start command: {}
+Start in Auto mode
+The download failed. Check the host’s connection and try again.
+The host could not start the installer.
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+The installer failed. Check the account’s free space and permissions.
+The program changed. Refresh and review it again.
+The program did not report its version. Check the executable in Customize.
+The publisher’s current release replaces version {} for this account.
+The service is stopping.
+This affects existing accounts on this host now. Earlier readings may be out of date.
+This host cannot run the installer.
+Trust local project files
+Try Again…
+Updating Olo’s skills…
+Use literal arguments without shell commands or expansions.
+Use the Vault for secrets. Armada checks each name before saving.
+Use the automatic reviewer
+Use the host service to check this program.
+Workspace write
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} on {} for {}
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+Free 512 MB of memory on this host before installing Claude Code.
+Update status unavailable
+No pins updating
+{n} pins updating
+Collapse apps on other workspaces
+Communication
+Deskbar widgets
+Development
+Devices
+Don't fade when\nmouse is here
+Fade now when\nmouse is here
+Files and media
+Find a setting…
+Find a widget…
+Internet and location
+Layout…
+Maintenance & security
+No matching settings
+No matching widgets
+Open the same settings from an app’s Preferences menu.
+Personal
+Placement
+Position
+Press Return to open the selected setting. Escape clears the search.
+Remove all widgets from Deskbar?
+Reset Widgets…
+Settings matching “{}”
+Show a red dot for unread items
+System tools
+Find an account…
+Used by
+No matching accounts
+No {} accounts
+Add an account to choose what Olo can use.
+An agent sets up one Google Cloud project per account.
+Use an app password with mail and calendar access.
+Edits sync back to your CalDAV server.
+Mail sends through SMTP and receives through IMAP.
+Terminal shows pull requests from public repositories only.
+Connect to see pull requests and checks for private repositories.
+Olo stores the sign-in in your keyring.
+Get an API ID and hash from API development tools at my.telegram.org.
+Olo notifications
+Notifications…
+Banners, history and app overrides
+Server Settings…
+Olo checks only the domain for server settings.
+Olo contacts the mail servers when you choose Add Account.
+Use an app password if required. Olo saves it in the login keyring.
+Review both servers before Olo connects.
+Choose what to save in the backup.
+Select all
+Data
+Protection
+sealed
+sealed only
+Include passwords and sign-ins
+Olo seals them with the password below.
+Backup file
+Choose a backup
+You can review its contents before importing.
+Olo saves your current data before replacing the items you choose.
+Index
+Space limit
+Auto (5%)
+Auto ({})
+No age limit
+Include shared target files in the limit
+Unused entries
+Target folders
+Clean when idle
+Clean target folders whose project is gone
+After a crash, kache may need to rebuild index.db.
+Compiles and tests
+Compiles at once
+One per processor
+Slots per test
+Test wait
+A test runs without slots when its wait expires.
+Processor use
+Admit more work when there’s spare capacity
+Up to
+Only index.db changes. The store keeps copy-on-write.
+This briefly restarts kache.
+Saved settings take effect when kache restarts.
+Global
+Edit Skill
+Remove this skill from Armada and keep its source folder?
+Choose at least one project.
+Select the projects for this shared entry.
+The saved skill has changed. Import it again.
+Choose programs that read skills.
+Only imported skills can be changed here.
+Only a person can manage shared entries or sign in.
+Operator Identity
+This identity appears in activity and audit logs on every host.
+Find a host…
+Containers
+More Actions
+Podman is off. Agents can’t run containers here.
+Agent account
+Run as:
+Use an account with administrator access.
+Review the steps before making changes.
+Working folder:
+Permissions
+Codex runs as the host account without a sandbox.
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+{} gets these reminders each time it shortens its context.
+Add a reminder to keep an instruction across summaries.
+An empty field uses the default message.
+Automatic answers
+Automatically answer eligible prompts with Yes
+Armada answers without a countdown.
+Press Stop or type in the terminal to answer a prompt yourself.
+Only the prompt identified by the hook can receive an answer.
+If a person must decide:
+Answer No
+The command won’t run. Only a person can choose Yes.
+The command runs without asking. Only a person can choose Yes.
+Claude Code waits for you to answer. Only a person can choose Yes.
+Changing these settings won’t restart {}.
+{} resumes the marked conversation at its next start.
+Recorded conversation
+(this computer) or
+Agent Screens on this host run through it.
+Always matches this Olo.
+An agent can say otherwise:
+Apply Selected…
+Apply Suggested…
+Ask to run commands on this computer
+Both ways
+Brush shell
+Component
+Desktop commands
+Direction
+Fails
+Finishes
+Host Actions
+Host Settings…
+Keeps working with this computer off. You can’t watch it from here.
+Last sync
+Lets each pane have its own session; SSH’s default is ten per connection.
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Look at Screen
+Needs my attention
+No matching hosts
+No screens yet. Agents on the host start them.
+Notify me when a background agent
+Off in this host’s permissions.
+On the host itself
+Only allow this for hosts you trust as much as this computer.
+Proposed change
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+Remove the desktop commands, skill and typing helper?
+Rex checks what you type against the host’s reply.
+Rex installs the helper on each host to send keystrokes in order.
+Rex server limits
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Runs from this computer over Rex (nothing installed on the host).
+Runs persistent sessions and shells on this host.
+Screens on this host
+Sessions used in:
+Set Up Account…
+Speeds up typing and powers remote files, sync and activity.
+Temporary files
+Tweaks
+Updates automatically when you connect.
+Updates only when you choose (needs root).
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+Where screens open by default
+You can watch it and take over. Needs this computer on and connected.
+in memory
+not installed
+on disk
+{n} forwarded ports
+{} of {} settings to change
+{} settings to change
+{} tabs
+Find a command or key…
+Glow new windows
+Mouse and touchpad
+Mute input
+Mute output
+Return edits the selected shortcut.
+Second key
+Startup
+This Mouse
+Try the keys
+Type a letter to choose an item. Esc hides the hints.
+Window titles
+Train Again…
+No sound server is running.
+Mouse defaults
+Recommended for it: {}.
+{} characters
+Choose On or Scheduled to adjust warmth.
+Hold Fn for F1 to F12.
+Hold Fn to use the symbols on the keys.
+Press the Globe key alone to show emoji
+File Types
+Find a file type or extension…
+Default app
+These choices apply wherever you open files and links.
+No custom kinds
+Assigning an existing extension moves it to this kind.
+No Ethernet adapter
+Plug in a USB or Thunderbolt adapter to see its settings.
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo uses the first connected service. New services go last.
+Restore Order
+Local host names will appear here.
+Limits end on disconnect or restart. An administrator must approve changes.
+Power mode
+Activity Monitor shows which processes the supervisor flags.
+Background programs
+Edit List…
+The nice value lasts until each program exits.
+Condition:
+LAVD favors short waits but may slow the desktop during heavy builds.
+Reserved processors: {}
+Turn this off if the pointer or keyboard stops responding.
+Changes affect the whole computer and require administrator approval.
+Connection Details…
+Drive Details…
+PDF documents
+Word documents
+Spreadsheets
+Presentations
+Pictures
+Movies
+Archives
+Folders
+Web pages and links
+Email links
+Enterprise
+Secured, saved
+Secured
+Open, saved
+Received Bandwidth
+Received Delay
+Received Jitter
+Received Loss
+Sent Bandwidth
+Sent Delay
+Sent Jitter
+Sent Loss
+Unsecured
+Not managed
+Waiting for a password…
+Getting an address…
+Couldn't connect
+The password wasn't accepted.
+The network didn't answer.
+No address was given out.
+No adapter
+Connected, no router
+sign-in needed
+Looking for AirPlay receivers…
+No AirPlay receivers answered on this network.
+Above Normal
+Address space
+All I/O
+Asking for full access…
+At the 99th percentile
+Batch
+Battery charge
+Battery power
+Below Normal
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+CPU frequency
+CPU pressure
+CPU usage
+Cached memory
+Capture debug information
+Cluster {}
+Control group
+Copy Command Line
+Copy Command Lines
+Copy Process ID
+Copy Process IDs
+Core file size
+Core {}
+Cores {} to {}
+Data size
+Decoder
+Disk read
+Disk write
+Drawing a frame, 95th percentile
+Dropped in the last minute
+Each takes
+Encoder
+Errors
+Every program's
+Every thermal sensor
+Failing
+File locks
+File size
+Finding
+First to Go
+Frames a second
+Full in
+Good
+Highest
+I/O pressure
+I/O stalled (all)
+Isolated
+Its environment can be seen with full access.
+Its memory each holds
+Its memory each holds (other users' need full access)
+Its open files can be seen with full access.
+Its share
+Its share, of files
+Its share, private
+Kernel Tuning
+Lasts
+Leaves zombies
+Locked in memory
+Locked memory
+Lowest
+May run on:
+Memory keeps growing
+Memory on the GPU
+Memory stalled (all)
+Network Interface
+Network Interfaces
+Network receive
+Network send
+Nice priority
+No compressed swap
+None: a kernel thread
+Normally
+Not running
+Nothing: it's asleep
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Open Files
+Pending signals
+Private, changed
+Private, unchanged
+Processors
+Programs of other users show no name without full access
+Reaching app_server, typically
+Read-only
+Real-time (first in, first out)
+Real-time (round-robin)
+Received and sent
+Render
+Reports a second
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Resident
+Resources
+Scan-out
+Scheduling
+Seems stuck
+Shared, changed
+Shared, unchanged
+Show Program in Tracker
+Show Programs in Tracker
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Sooner
+Stack size
+Swap in memory, compressed
+Swap space
+Swapped out
+System time
+Temperatures
+The mouse's reports arrive as they should
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+The supervisor is off
+Touch the pad to see how quickly its reports arrive
+Touches reach app_server as they come
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Urgent
+Used memory
+User time
+Waiting for I/O
+What each part draws
+What it maps can be seen with full access.
+Worn
+hard disk
+of {} · {} available
+removable
+resting
+solid-state
+still
+unlimited
+{n} findings
+{n} processes
+{} (1, 5 and 15 minutes)
+{} (read-only)
+{} driver
+{} driver · asleep: nothing is using it
+{} holds
+{} hours, {} times
+{} read, {} written
+{} urgent
+{} voluntary, {} forced
+{}% sure
+{}: {} to {}, now {}
+GPU Clock
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+TCP's bytes, each second
+TCP's bytes, each second (other users' need full access)
+Cool: a little ahead of the heat
+Cooler: well ahead of the heat, and louder
+Coolest: at the first sign of work, the loudest
+Auto: the firmware's own curve
+realtime
+{} idle
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+and {} as a whole idle
+Full Access
+Asking for Full Access…
+Force Quit
+Hang Up (reload)
+Quit and Dump Core
+Terminate
+Kill
+User Signal 1
+User Signal 2
+bytes
+locks
+processes
+seconds
+signals
+Allow {} to sign this release?
+Approve Once
+Approved one signature for {} on {} {}.
+Ask Before Signing
+Declined the signing request from {} for {} {}.
+Edit Vault Item
+Expires in {} · {}
+Keep current sharing
+Key Use
+Key Use:
+Key fingerprint (SHA-256)
+Name, tag, vault, username or address
+No matching items
+Password or key:
+Release tag
+Review Signing
+Review signing:
+SSH if supported
+Search titles and tags
+Sending answer…
+Separate tags with commas
+Sharing:
+Sign extensions (RSA)
+Sign releases (Ed25519)
+Sign releases (ML-DSA-87)
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Signing digest (SHA-256)
+Signing request
+Stop sharing this item before changing Key Use.
+Tags
+The Vault changed. Open the item again.
+This signing request expired.
+This signing request was answered or cancelled.
+{n} signing requests
+{} on {} · Run {}
+{} wants to sign {} {}
+Check Pi settings
+Check Pi’s auth.json and models.json files.
+Use /login in Pi or set a provider API key.
+Find Agents…
+Focus Message
+Helm / Project
+Section 5
+Section 6
+Section 7
+Section 8
+Switch Project…
+Status Views

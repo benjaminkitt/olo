@@ -100,7 +100,7 @@ const LICENCE: &str = include_str!("licence.txt");
 
 /// `OLO_SETUP_DEMO` sets the demonstration mode:
 /// - Begin does not install. It shows the events of an installation
-///   (`done`, `restart`, `fail`).
+///   (`done`, `restart`, `fail`, `busy`).
 /// - Log Out and Restart only show what they will do.
 /// - The computer is an imaginary stock Fedora. With
 ///   `OLO_SETUP_DEMO_SYSTEM=arch`, it is an imaginary CachyOS.
@@ -251,6 +251,9 @@ fn pretend(how: &str, computer: String, stop: &AtomicBool, tell: impl Fn(Event))
     let nap = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
     for (i, title) in stages.iter().enumerate() {
         tell(Event::Stage { n: i + 1, of: stages.len(), title: (*title).to_owned() });
+        if how == "busy" && *title == olo_kit::tr!("Copying files") {
+            return tell(plan::placement_failure(title, crate::bundle::PlacementError::Busy));
+        }
         if i == 0 {
             tell(Event::Note(computer.clone()));
         }

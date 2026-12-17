@@ -33,14 +33,114 @@ Olo is a Wayland window server and more than two dozen native Rust apps built on
 The last five releases, newest first. See [GitHub Releases](https://github.com/benmyles/olo/releases) for full notes and older builds.
 
 <!-- visual-changelog:start -->
+<!-- release:start {"tag": "v2026.12.17", "date": "2026-12-17", "title": "Olo Browser, built on the Ladybird engine"} -->
+### `v2026.12.17` (2026-12-17)
+
+This release adds Olo Browser, a web browser built on the Ladybird engine that fills logins from Olo Passwords. Preferences groups its panels and finds a setting as you type, Helm shows three lead terminals side by side and Deskbar gains a workspace pager.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/olo-browser.webp" alt="Olo Browser"><br>
+<sub><b>Olo Browser</b>: Open Browser from Deskbar or Palette. It ships with its own Ladybird engine and fills logins from Olo Passwords. Your default browser stays as it is.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/preferences-in-groups-with-search.webp" alt="Preferences in groups, with search"><br>
+<sub><b>Preferences in groups, with search</b>: Panels sit under Desktop, Devices, Connections, Personal and Maintenance &amp; security. Type in Find a setting… to go to a control in any panel.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/three-lead-terminals-in-helm.webp" alt="Three lead terminals in Helm"><br>
+<sub><b>Three lead terminals in Helm</b>: Helm shows each project lead’s terminal live. When the window gets narrower, scroll sideways to reach the others. Page Up pauses a preview and Go Live follows it again.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.17/a-workspace-pager-in-deskbar.webp" alt="A workspace pager in Deskbar"><br>
+<sub><b>A workspace pager in Deskbar</b>: Add the Workspace Pager widget in Deskbar preferences. Click a workspace to switch to it, or drag a window onto another workspace to move it. A community contribution.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2026.12.17 -->
+
+<!-- release:start {"tag": "v2026.12.16.2", "date": "2026-12-16", "title": "Approve Without Asking works again with Put the Desktop First"} -->
+### `v2026.12.16.2` (2026-12-16)
+
+Approve Without Asking works again with Put the Desktop First. You can keep GPU priority on and upgrade without restarting or logging out. This update also brings three screen savers, an optional clock and full terminal previews in Armada.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16.2/a-clock-for-every-screen-saver.webp" alt="A clock for every screen saver"><br>
+<sub><b>A clock for every screen saver</b>: Turn on Show the time in Screen Saver preferences. Try another module and the clock stays on. Test shows the same picture full screen.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16.2/night-shift-takes-flight.webp" alt="Night Shift takes flight"><br>
+<sub><b>Night Shift takes flight</b>: Three winged windows weave through Olo’s ring. Night Shift is the default on a new desktop. An upgrade keeps your choice.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16.2/wind-over-the-dunes-in-slipstream.webp" alt="Wind over the dunes in Slipstream"><br>
+<sub><b>Wind over the dunes in Slipstream</b>: A gust lifts a broken O of sand above the ridges. The screen saver draws the dunes and grains at the size of your display.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16.2/show-the-time-on-orrery.webp" alt="Show the time on Orrery"><br>
+<sub><b>Show the time on Orrery</b>: The main ring floats lower to make room for the date and time. The clock follows your choice of screen saver.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2026.12.16.2 -->
+
+<!-- release:start {"tag": "v2026.12.16", "date": "2026-12-16", "title": "Armada’s Helm shows requests and live terminals across all your hosts"} -->
+<details>
+<summary><strong><code>v2026.12.16</code></strong> (2026-12-16): Armada’s Helm shows requests and live terminals across all your hosts</summary>
+
+<br>
+
+Armada’s Helm shows requests and live terminals across all your hosts. This release also adds Camera, IMAP and SMTP accounts in Mail, and new ways to switch between windows and workspaces. It fixes disappearing Deskbars, terminal flashes and several sources of audio distortion.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16/live-terminal-previews-in-armada-s-helm.webp" alt="Live terminal previews in Armada’s Helm"><br>
+<sub><b>Live terminal previews in Armada’s Helm</b>: Choose Tiles to see each project’s lead terminal. Open a tile to work with the lead, then use Back to return to the same tile.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16/when-deskbar-keeps-stopping.webp" alt="When Deskbar keeps stopping"><br>
+<sub><b>When Deskbar keeps stopping</b>: Olo restarts Deskbar up to five times in a minute. If Deskbar still fails, Olo Doctor offers to open Services, where you can read the log or start Deskbar again.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16/deskbar-returns-to-its-display.webp" alt="Deskbar returns to its display"><br>
+<sub><b>Deskbar returns to its display</b>: Each row shows the top right corners of D−1 on the left and D0 on the right. At the top, both bars opened on D0 when D−1 reconnected. At the bottom, each display has its own bar after reconnecting. StyledEdit stays on D0.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.16/account-pool-in-olo-agent-armada.webp" alt="Account Pool in Olo Agent Armada"><br>
+<sub><b>Account Pool in Olo Agent Armada</b>: In Providers, choose Account Pool for Codex, Claude Code or Antigravity. At 5% quota remaining, Armada asks each agent using that program to write a handoff and pause. After two minutes, you can choose “Stop Now…” or keep waiting. At 1%, Armada stops the remaining runs.</sub>
+</td>
+</tr>
+</table>
+
+</details>
+<!-- release:end v2026.12.16 -->
+
 <!-- release:start {"tag": "v2026.12.14.2", "date": "2026-12-14", "title": "Keep child Token Pool eligibility independent of maker harness"} -->
-### `v2026.12.14.2` (2026-12-14)
+<details>
+<summary><strong><code>v2026.12.14.2</code></strong> (2026-12-14): Keep child Token Pool eligibility independent of maker harness</summary>
+
+<br>
 
 This release fixes a host daemon bug where a project lead running Antigravity, Pi, or another harness without Token Pool stripped Token Pool access from Codex and Claude Code agents it created or updated. Token Pool eligibility now follows each agent’s manifest and the host’s provider setting. Update each Armada host from the app after installing.
+
+</details>
 <!-- release:end v2026.12.14.2 -->
 
 <!-- release:start {"tag": "v2026.12.14", "date": "2026-12-14", "title": "Window names in the overview, terminal lock beside Actions, and display sensors"} -->
-### `v2026.12.14` (2026-12-14)
+<details>
+<summary><strong><code>v2026.12.14</code></strong> (2026-12-14): Window names in the overview, terminal lock beside Actions, and display sensors</summary>
+
+<br>
 
 This release adds window names below previews in the overview, puts the terminal lock beside Actions in Olo Agent Armada, keeps Codex messages ordered during startup, submits Agent Pin notes on Enter, and adds automatic screen rotation and brightness.
 
@@ -66,89 +166,9 @@ This release adds window names below previews in the overview, puts the terminal
 </td>
 </tr>
 </table>
+
+</details>
 <!-- release:end v2026.12.14 -->
-
-<!-- release:start {"tag": "v2026.12.13", "date": "2026-12-13", "title": "Tab Bundles, Unlock with the Screen, Arch Linux install, and Armada port forwarding"} -->
-<details>
-<summary><strong><code>v2026.12.13</code></strong> (2026-12-13): Tab Bundles, Unlock with the Screen, Arch Linux install, and Armada port forwarding</summary>
-
-<br>
-
-This release adds Tab Bundles, Unlock with the Screen and a password-manager picker in Preferences ▸ Security, Arch Linux and CachyOS installation, Armada host port forwarding, inline approval requests, and live harness or model switching.
-
-<table>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/tab-bundles.webp" alt="Tab Bundles"><br>
-<sub><b>Tab Bundles</b>: Fold a group of window tabs into a filterable, sortable bundle tab and drag rows back out when needed.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/inline-agent-approvals.webp" alt="Inline agent approvals"><br>
-<sub><b>Inline agent approvals</b>: Olo Agent Armada shows approval prompts and questions right beside the agent’s terminal.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/host-port-forwarding.webp" alt="Host port forwarding"><br>
-<sub><b>Host port forwarding</b>: Forward remote build-host ports to 127.0.0.1 from Status ▸ Ports or with oa port forward.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.13/security-and-password-manager.webp" alt="Security and password manager"><br>
-<sub><b>Security and password manager</b>: Pick Olo Passwords or 1Password for SSH, Git, and the Command Palette, and unlock Passwords with the screen.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.13 -->
-
-<!-- release:start {"tag": "v2026.12.12.3", "date": "2026-12-12", "title": "Isolated Armada Vault, Token Pool handover fix, and 30% smaller updates"} -->
-<details>
-<summary><strong><code>v2026.12.12.3</code></strong> (2026-12-12): Isolated Armada Vault, Token Pool handover fix, and 30% smaller updates</summary>
-
-<br>
-
-This release moves Armada’s Vault into its own system account with selective timed item sharing, keeps Claude Code and Codex inside Token Pool across handovers, cuts update downloads by roughly 30%, and expands translations across 13 languages.
-
-<table>
-<tr>
-<td width="33%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.12.3/isolated-vault-with-timed-sharing.webp" alt="Isolated Vault with timed sharing"><br>
-<sub><b>Isolated Vault with timed sharing</b>: Armada’s Vault runs in its own account and shares only the items you choose for each project.</sub>
-</td>
-<td width="33%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.12.3/scrollable-vault-fill-sheet.webp" alt="Scrollable Vault fill sheet"><br>
-<sub><b>Scrollable Vault fill sheet</b>: Compact tiles keep Cancel and Type It anchored while long field details scroll.</sub>
-</td>
-<td width="33%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.12.3/13-language-translations.webp" alt="13-language translations"><br>
-<sub><b>13-language translations</b>: OS Updates, Token Pool, Power, Doctor, and Armada translate dialogs and dates across 13 languages.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.12.3 -->
-
-<!-- release:start {"tag": "v2026.12.12.2", "date": "2026-12-12", "title": "Armada auto-reconnect, unlimited lead messages, and Debian Face Unlock"} -->
-<details>
-<summary><strong><code>v2026.12.12.2</code></strong> (2026-12-12): Armada auto-reconnect, unlimited lead messages, and Debian Face Unlock</summary>
-
-<br>
-
-This release removes the 20-message limit between project leads in Olo Agent Armada, reconnects Armada windows automatically when the network changes, and adds Debian and Ubuntu support for Face Unlock.
-
-<table>
-<tr>
-<td align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.12.2/automatic-network-reconnect.webp" width="720" alt="Automatic network reconnect"><br>
-<sub><b>Automatic network reconnect</b>: Armada follows route and address changes so windows reconnect without stalling on stale retries.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.12.2 -->
 <!-- visual-changelog:end -->
 
 ## Desktop and Windowing

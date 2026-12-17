@@ -237,6 +237,11 @@ are universal and non-negotiable:
   landed, live). What a review finds outside the item goes to
   `docs/TODO.md` in its words, or becomes the next item when it is a
   bug. Nothing is released that the lead has not read.
+  One more reader since 2026-12-17, for design alone: a change to the
+  UX built by an agent on another model is also reviewed by an agent on
+  Claude Fable 5.2 at `xhigh` before it is committed ("UX design is
+  Fable's", in the Armada section below). The lead's own look counts
+  as that review while the lead runs that model at that effort.
 - **Leave the person's session alone.** Never reload, upgrade or install
   into it unless asked. Work reaches it as a release (below): their
   session asks GitHub for Olo's releases and offers a newer one in
@@ -362,6 +367,19 @@ are universal and non-negotiable:
   code, and never compare Olo's performance with it or with the build
   from before the kits (`~/.local/olo-kept/before-kits` was a login
   fallback, never a yardstick; Olo Doctor suggests removing it).
+- **Every Olo release must upgrade directly from any earlier release.**
+  A person can skip any number of releases. Never require them to install
+  an intermediate version. Keep the migrations for every shipped format
+  and run all the steps a particular installation needs in one upgrade.
+  This includes the installer, settings and stored data, and the handoff
+  between old and new programs in a running desktop. Preserve the person's
+  data, choices and security settings. When changing an upgrade path, test
+  a direct jump from each affected older format as well as from the latest
+  release. Include a jump that skips releases and keep regression coverage.
+  Every publication must run `tools/dev/release-upgrade` through
+  `tools/publish-release.sh`. Install the candidate directly from the
+  tenth previous release and verify settings and unsaved work in the
+  running desktop. A missing check or a broken upgrade blocks release.
 - **Survive in-place reload.** Apps reconnect when app_server restarts and
   re-exec after an upgrade; implement `View::save_state` (and
   `olo_kit::on_upgrade` for several windows) / `olo_kit::restored_state()`
@@ -486,6 +504,16 @@ are universal and non-negotiable:
   first rule is non-negotiable: a pull request's code is untrusted, and
   nothing of it is checked out, built, or run before its review for
   malice has passed with a written verdict for every changed file.
+  **Never ask a contributor to bring a pull request up to date with
+  `main`.** We merge the reviewed head into our own branch from
+  `origin/main`, resolve conflicts and run the checks ourselves. If
+  `main` moves again, we do that work again on our side.
+  **Never ask the contributor to split a pull request for us.** Take
+  the whole change if we want all of it, even when the parts are
+  unrelated. If we want only some, cherry-pick the relevant commits
+  or select the hunks ourselves. Preserve authorship and say what
+  landed. Do straightforward follow-up work ourselves. Ask only when
+  the contributor has information we need and cannot get ourselves.
 - **GitHub issues: the `github-issues` skill
   (`.claude/skills/github-issues/`).** Every GitHub issue is handled by
   the `github-issues` skill: product-fit triage, priority proposal by
@@ -531,6 +559,27 @@ are universal and non-negotiable:
     agents, those started later too. (Earlier that day the ones once
     on GPT 6.2 Sol ran it at medium.) Their commits end with
     `Assisted-by: GPT 6.3 Astra (Codex)`.
+  - *UX design is Fable's.* Ben, 2026-12-17: "only fable 5.2 xhigh is
+    allowed to do ux design changes and if any other agent model builds
+    something that changes the ux then fable 5.2 xhigh must do a design
+    review. please codify in the rules/skills etc." The UX is what a
+    person sees or does: a layout, a control, a menu, a shortcut, an
+    icon, a flow, the words on screen. Designing a change to it (the
+    mocks, the choice between alternatives, the look and wording of a
+    new control) is done only by an agent on Claude Fable 5.2 at
+    `xhigh` (`--cli claude --model claude-fable-5-2 --effort xhigh`):
+    a design agent, or the lead while it runs that model at that
+    effort. Such an agent builds its own design too when Ben says so.
+    When an agent on any other model builds something that changes
+    the UX, a bug fix that moves or rewords something included, a
+    Fable 5.2 `xhigh` agent reviews the design before the lead
+    approves the commit. It is given the patch, the new words and the
+    pictures (before and after at 2×, dark and light, every changed
+    state), and answers `DESIGN OK` or its findings. The builder mends
+    the findings and shows them again. The item's `READY` names the
+    review. It comes on top of the lead's reading of every line, and
+    covers outside pull requests as it covers builders. A change with
+    no UX in it needs none. When in doubt, ask for the review.
   - *No sandboxes.* Ben, 2026-12-08: "codex agents shouldn't be
     sandboxed in the first place, no sandboxes!!" That covers a
     harness's own sandbox too. Where a harness or a design keeps
@@ -566,6 +615,12 @@ are universal and non-negotiable:
     its harness won't, never another account's files, the shared
     screens folder, or a branch holding commits `main` lacks, and tells
     Ben what went and its size.
+  - *Stopped Agent Screens.* Ben, 2026-12-15, asked us to delete
+    Olo project agents' stopped screens after an hour if they will
+    not be used again. Check ownership, last use and stopped state
+    again before deleting each one with the screen command. Keep
+    screens still needed for a test or a comparison. Leave other
+    projects' and people's screens alone.
   - *Worktrees stay, and stay cheap.* Ben, 2026-12-12, asked whether
     one folder for all the agents (GitButler's branches) would be
     quicker than "so many worktrees and independent instances of the

@@ -545,23 +545,7 @@ impl HostSync {
     /// Refresh Olo-marked skills in `~/.claude/skills` and `~/.agents/skills`.
     /// Returns `(wrote_any, first_error)`.
     fn refresh_skills(&self, engine: &ArmadaEngine) -> (bool, Option<String>) {
-        let carried = crate::skills::carried(engine.screens.bin_dir().is_some());
-        let mut wrote_any = false;
-        let mut first_err: Option<String> = None;
-        for cli in [CliKind::Claude, CliKind::Codex] {
-            let Some(folder) = crate::skills::folder(cli, &engine.home_dir, None) else { continue };
-            match crate::skills::install(&folder, &carried) {
-                Ok(written) if !written.is_empty() => wrote_any = true,
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!(folder = %folder.display(), "host-sync skills refresh failed: {e}");
-                    if first_err.is_none() {
-                        first_err = Some(e);
-                    }
-                }
-            }
-        }
-        (wrote_any, first_err)
+        engine.refresh_program_skills(true)
     }
 
     /// Inspect all host pieces for a dev build (`is_release == false`).
@@ -768,7 +752,9 @@ impl HostSync {
             };
         }
         let link = std::fs::read_link(&pool_bin).ok().map(|p| p.to_string_lossy().into_owned());
-        let live = engine.pool.ask(&serde_json::json!({ "do": "status" })).ok();
+        // A desktop pool can answer while the installed host service is
+        // stopped. Its release says nothing about the host binary.
+        let live = engine.pool.host().and_then(|path| crate::pool::PoolAt::Named(path).ask(&serde_json::json!({ "do": "status" })).ok());
         let live_release = live.as_ref().and_then(|v| v["release"].as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
         let live_version = live.as_ref().and_then(|v| v["release_version"].as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
         let disk_release = if live_release.is_some() { None } else { self.probe_pool_release(&engine.home_dir, &pool_bin) };

@@ -200,7 +200,7 @@ impl Checks {
         if !engine.account_holds().iter().any(|h| h.reason == AccountReason::Managed && h.programs.contains(&cli)) {
             return Err(Failure::Writer(State::Cancelled));
         }
-        if cli != CliKind::Antigravity {
+        if cli != CliKind::Antigravity || engine.program_settings(cli).map_or(true, |s| s.disable_quota) {
             return Err(Failure::Off);
         }
         with_retry(|| {
@@ -307,6 +307,9 @@ impl ArmadaEngine {
     pub(crate) fn request_quota(self: &Arc<Self>, work: Arc<Demand>, why: Trigger) {
         let Some(target) = work.current.lock().unwrap().clone() else { return };
         let cli = target.program;
+        if cli == CliKind::Antigravity && self.program_settings(cli).map_or(true, |s| s.disable_quota) {
+            return;
+        }
         // Retirement removes the queue under this same lock. It either
         // sees the new caller or finishes before we choose a queue.
         let mut queues = self.quota_checks.by_program.lock().unwrap();
@@ -417,7 +420,8 @@ impl Target {
         let operation = format!("{:016x}", getrandom::u64().map_err(|_| Failure::Unknown)?);
         let selection = Selection { cli: self.program, generation: self.generation, id: &self.account, operation: &operation };
         let mut lease = CheckLease::open(&selection, pool, home, stop, candidates)?;
-        let mut cfg = crate::agy_auth::private_config(self.program, installed.executable(), lease.root.clone());
+        let path = crate::account_path::path(home, Some(&installed.path), None);
+        let mut cfg = crate::agy_auth::private_config(self.program, installed.executable(), lease.root.clone(), path);
         cfg.argv.extend(["usage".into(), "--json".into()]);
         let result = (|| {
             stop.wait(None)?;

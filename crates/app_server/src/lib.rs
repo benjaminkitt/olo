@@ -32,15 +32,17 @@ pub mod udev;
 #[cfg(feature = "winit")]
 pub mod winit;
 
+pub mod accents;
 pub mod apple_keys;
-pub mod asus_keys;
 pub mod approve;
+pub mod asus_keys;
 pub mod desktop;
 pub mod dmabuf_check;
 pub mod egl_vendor;
 pub mod felt;
 pub mod frames;
 pub mod handover;
+pub mod hot_corners;
 pub mod identify;
 pub mod insert;
 pub mod ipc;

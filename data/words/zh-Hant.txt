@@ -766,6 +766,9 @@ About {}
 About…
 關於…
 
+Above the Tray
+在系統匣上方
+
 Acceleration:
 加速度：
 
@@ -2215,6 +2218,9 @@ At the Bottom
 At the Start
 開頭
 
+At the Top
+頂端
+
 At the start
 開頭
 
@@ -2965,6 +2971,24 @@ Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
 相機無法開啟 {}。
 
+Camera key failed
+相機鍵失敗
+
+Camera not found
+找不到相機
+
+Camera off
+相機已關閉
+
+Camera on
+相機已開啟
+
+Camera still off
+相機仍為關閉
+
+Camera still on
+相機仍為開啟
+
 Can't make {}: {}
 無法建立 {}：{}
 
@@ -3057,18 +3081,6 @@ Cap unwritten data in memory
 
 Caps Lock is another Control key
 將 Caps Lock 用作額外的 Control 鍵
-
-Turn on another display before switching off {}.
-請先開啟另一部顯示器，再關閉 {}。
-
-Olo couldn’t switch off {}. It’s still on.
-Olo 無法關閉 {}。顯示器仍處於開啟狀態。
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
-
-{} is switched off.
-{} 已關閉。
 
 Capture Client Requests Again
 重新擷取用戶端要求
@@ -3334,11 +3346,20 @@ Choose None
 Choose None of These {n}
 other: 取消選擇這 {n} 項
 
+Choose Problems
+選擇問題
+
+Choose Recommendations
+選擇推薦項目
+
 Choose SSH Key…
 選擇 SSH 金鑰…
 
 Choose Selected
 選擇所選項目
+
+Choose Suggestions
+選擇建議
 
 Choose These {n}
 other: 選擇這 {n} 項
@@ -3621,6 +3642,9 @@ Click a ring to go into a folder, the middle to go back up; drag anything you do
 
 Click a shortcut to give it other keys.
 點按快速鍵可重新指定按鍵。
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+按一下工作區即可切換。將視窗拖曳到其他工作區即可移動。
 
 Click an event to see it here; double-click it to change it.
 點按行程在此查看，連按兩下可編輯。
@@ -5068,6 +5092,9 @@ Deskbar 只能在右上角摺疊，那裡不會遮擋視窗。
 Deskbar shows: {}
 Deskbar 顯示：{}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar 已停止。Olo 已嘗試重新啟動五次。在「服務」中選取 Deskbar，即可查看記錄或再次啟動。
+
 Deskbar:
 Deskbar：
 
@@ -5373,6 +5400,9 @@ Don’t Cancel
 
 Don’t Make It
 不建立
+
+Don’t Save
+不要儲存
 
 Don’t Trust
 不信任
@@ -6144,6 +6174,9 @@ Everything else's brightness
 
 Everything it needs looked for, in {}.
 已在 {} 中檢查所有必需資料。
+
+Exit Full Screen
+結束全螢幕
 
 Exit code
 結束代碼
@@ -7483,6 +7516,9 @@ Hits
 Hold Fn (🌐) for F1 to F12.
 按住 Fn（🌐）即可使用 F1 至 F12。
 
+Hold a letter for its accents
+按住字母以顯示帶重音的字母
+
 Hold duration:
 按住時間長度：
 
@@ -7617,6 +7653,9 @@ IMAP over TLS is on port 993.
 
 INI
 INI
+
+Leftovers
+殘留檔案
 
 IP Address: {}
 IP 位址：{}
@@ -8017,6 +8056,9 @@ Install the Helper…
 Install the Rule
 安裝規則
 
+Install the Service
+安裝服務
+
 Install the Vault service again if it doesn’t start.
 如果保險庫服務無法啟動，請重新安裝。
 
@@ -8395,8 +8437,23 @@ Next Camera
 No Camera
 沒有相機
 
+No app can use it
+任何 App 都無法使用
+
+No built-in camera
+沒有內建相機
+
+Olo Doctor sets up this key
+Olo Doctor 可設定此鍵
+
 Olo can’t verify the fan record
 Olo 無法驗證風扇記錄
+
+Olo couldn’t confirm it’s the same camera
+Olo 無法確認是否為同一台相機
+
+Olo couldn’t read the cameras
+Olo 無法讀取相機
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo 無法儲存你選擇的 Chrome 版本。請重試，或選擇「下載 Olo 自己的副本」。
@@ -8407,8 +8464,20 @@ Olo 在這台電腦上找不到相機。
 Olo isn’t allowed to open {}.
 Olo 沒有權限開啟 {}。
 
+Olo couldn’t turn off {}
+Olo 無法關閉 {}
+
+Olo couldn’t turn on {}
+Olo 無法開啟 {}
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo 已儲存你的選擇，但無法啟動已安裝的 Chrome。
+
+Olo's camera key service is out of date
+Olo 的相機鍵服務已過時
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Olo 的相機服務正在執行（olo-camera.service）。只有按下該鍵才能重新開啟相機。
 
 Olo’s fan curve
 Olo 的風扇曲線
@@ -8476,6 +8545,15 @@ The camera stopped as the video started.
 The photo couldn’t be saved: {}
 無法儲存照片：{}
 
+The camera key can turn the camera off
+相機鍵可以關閉相機
+
+The camera key can't turn the camera off
+相機鍵無法關閉相機
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+鍵盤上的相機鍵可以為所有程式同時關閉內建相機，包括其紅外線相機，因此臉部解鎖會等待。只有再按一次該鍵才能重新開啟。任何程式都做不到，即使傳送該按鍵也不行。切換由核心完成，只有管理員可以允許。此修正會安裝 olo-camera.service，它以 root 身分執行 olo-camera-key，直接從鍵盤讀取按鍵。
+
 The power modes can't set the fans
 電源模式無法設定風扇
 
@@ -8506,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 無法開始錄製影片：{}
 
+The workspace pager appears when Deskbar is in a corner.
+將桌面列放在螢幕角落時，會顯示工作區總覽。
+
 There isn’t enough USB bandwidth for {}.
 USB 頻寬不足，無法使用 {}。
 
@@ -8517,6 +8598,12 @@ Timer:
 
 Video
 影片
+
+Remove the partial files from {n} interrupted downloads.
+other: {n} 個中斷的下載留下的檔案會被刪除。
+
+Clean pacman’s package cache?
+清理 pacman 的套件快取？
 
 Your account can’t read {}.
 你的帳號無法讀取 {}。
@@ -8574,6 +8661,12 @@ the sound server stopped
 
 there was no microphone
 沒有麥克風
+
+Update the Service
+更新服務
+
+{n} interrupted downloads
+other: {n} 個中斷的下載
 
 {} from {} replaces {}, which is removed.
 來自 {1} 的 {0} 取代 {2}，被取代的套件將被移除。
@@ -10960,6 +11053,9 @@ Nice
 Night Mode
 夜間模式
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11107,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 未選取待辦事項
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-沒有 VPN。請匯入 WireGuard 設定，或使用提供方的應用程式新增 VPN。
+No VPNs
+沒有 VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+請匯入 WireGuard 設定，或使用提供方的應用程式新增 VPN。
 
 No account
 沒有帳號
@@ -12724,6 +12823,9 @@ Open Saved Group
 Open Screenshot
 開啟螢幕截圖
 
+Open Services
+開啟服務
+
 Open Sign-In Page
 開啟登入頁面
 
@@ -12888,6 +12990,9 @@ Order:
 
 Original
 原始
+
+Orrery
+Orrery
 
 Other
 其他
@@ -13966,6 +14071,9 @@ Rain and ice pellets
 Rain and snow
 雨，伴有雪
 
+Raise Limit…
+提高上限…
+
 Raise Soft Limit to Hard
 將軟限制提高到硬限制
 
@@ -14138,13 +14246,13 @@ Recent Requests
 最近的要求
 
 Recommendation
-建議
+推薦項目
 
 Recommendations
-建議
+推薦項目
 
 Recommended
-建議
+推薦
 
 Recommended by another package
 其他套件建議
@@ -16216,6 +16324,9 @@ Show the phone’s other notifications
 Show the places a window can go
 顯示視窗可以放置的位置
 
+Show the time
+顯示時間
+
 Show typing immediately
 立即顯示輸入內容
 
@@ -16455,6 +16566,9 @@ Sleeping
 
 Sleet
 雨夾雪
+
+Slipstream
+Slipstream
 
 Slot {}
 插槽 {}
@@ -21163,6 +21277,12 @@ Workspace 8
 Workspace 9
 工作區 9
 
+Workspace Pager
+工作區總覽
+
+Workspace {}
+工作區 {}
+
 Workspace:
 工作區：
 
@@ -21589,6 +21709,9 @@ other: 以及另外 {n} 個窗格
 and {} more
 以及另外 {} 項
 
+another action replaced the quit
+另一項操作取代了結束。
+
 another program set the fans’ curves
 另一個程式設定了風扇曲線
 
@@ -21633,6 +21756,9 @@ at most {}
 
 at once
 立即
+
+at the bottom
+底部
 
 at {}
 在 {}
@@ -22969,6 +23095,9 @@ under a minute
 under a second
 不到一秒
 
+under the tray
+系統匣下方
+
 unknown
 未知
 
@@ -23432,7 +23561,7 @@ other: {n} 個帶入的程式
 other: {n} 個程式無法登入
 
 {n} recommendations
-other: {n} 項建議
+other: {n} 個推薦項目
 
 {n} requests
 other: {n} 次請求
@@ -23489,7 +23618,7 @@ other: {n} 個已停止（已隱藏）
 other: {n} 個已停止（已隱藏）。
 
 {n} suggestions
-other: {n} 項提議
+other: {n} 項建議
 
 {n} sync changes to review
 other: 有 {n} 項同步更改待確認
@@ -24208,6 +24337,18 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} 已停止，其檔案都還在。「再試一次」會從原處繼續；「退回」會依原樣重新啟動 {}。
 
+Turn on another display before switching off {}.
+請先開啟另一部顯示器，再關閉 {}。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo 無法關閉 {}。顯示器仍處於開啟狀態。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
+
+{} is switched off.
+{} 已關閉。
+
 {} is the host’s own address: it isn’t opened here.
 {} 是主機自己的位址：不會在這裡開啟。
 
@@ -24807,6 +24948,9 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 
 {} wasn’t stopped: {}.
 {} 未停止：{}。
+
+{} went while it was off
+{} 在關閉期間消失了
 
 {} were not imported. “{}”: {}
 {} 未匯入。「{}」：{}
@@ -26259,6 +26403,9 @@ Doctor 無法還原 OpenSSH 設定。請在重新啟動 SSH 前檢查檔案。
 
 OpenSSH prefers ML-KEM.
 OpenSSH 優先使用 ML-KEM。
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+這台電腦的 OpenSSH 已設為優先使用 ML-KEM。
 
 Choose the system upgrades to apply now.
 選取要立即套用的系統改進。
@@ -28030,6 +28177,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 請再試一次。如果壓縮檔損毀，會重新下載。
 
+Another Olo installation is running.
+另一個 Olo 安裝程式正在執行。
+
+Wait for it to finish, then try again.
+請等候安裝完成後再試一次。
+
 Make some room in your home folder, then try again.
 請釋出個人專屬檔案夾的空間後再試一次。
 
@@ -29680,11 +29833,11 @@ Let It Sleep
 The other graphics card's power management failed
 另一張顯示卡的電源管理失敗
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Linux 內建的驅動程式（nouveau）無法啟動這張顯示卡。顯示卡太新，驅動程式尚未支援。
+The nouveau module is loaded but does not control this card.
+nouveau 模組已載入，但並未控制這張顯示卡。
 
-No driver is installed for it.
-這張顯示卡尚未安裝驅動程式。
+Doctor could not check whether the driver package ({}) is installed.
+Doctor 無法確認是否已安裝驅動程式套件（{}）。
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo 及其應用程式使用內建顯示晶片，不影響日常使用。但需要 NVIDIA 顯示卡的應用程式（例如遊戲或 CUDA 程式）找不到它，接到其連接埠的顯示器也無法使用。
@@ -29695,8 +29848,11 @@ Olo 及其應用程式使用另一張顯示卡，不影響日常使用。但需�
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo 及其應用程式使用 {} 顯示卡，不影響日常使用。但需要 NVIDIA 顯示卡的應用程式（例如遊戲或 CUDA 程式）找不到它，接到其連接埠的顯示器也無法使用。
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-已安裝 NVIDIA 驅動程式。請重新開機，以便為目前的核心編譯並啟動驅動程式。首次開機會多花幾分鐘。
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+已安裝 NVIDIA 驅動程式套件（{}）。請重新啟動電腦。如果顯示卡仍未啟用，請檢查是否已為目前的核心編譯並載入 NVIDIA 模組。
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+安全開機已啟用。請檢查核心是否信任用來簽署此模組的金鑰。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 修正時會從系統套件庫安裝 NVIDIA 驅動程式（{}）及核心標頭檔，並為目前的核心編譯驅動程式。完成後請重新開機。請依提示註冊驅動程式的簽署金鑰（安全開機）。
@@ -29719,8 +29875,8 @@ NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 目前使用的套件庫都沒有 NVIDIA 驅動程式。在 Fedora 啟用 NVIDIA 第三方套件庫或加入 RPM Fusion 的套件庫後，Olo Doctor 就能安裝。
 
-The NVIDIA graphics card has no working driver
-NVIDIA 顯示卡沒有可正常運作的驅動程式
+No driver is active for the NVIDIA graphics card
+NVIDIA 顯示卡沒有正在使用的驅動程式
 
 Intel graphics decodes every video
 Intel 顯示晶片可解碼所有影片
@@ -29905,20 +30061,26 @@ Linux 偵測到音效晶片（{}），但不知道這台電腦的接線方式，
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 需要更新的核心，以及含有這台電腦喇叭調校資料的 linux-firmware。更新推出後，Olo Doctor 會提供更新選項。
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-已有新核心和韌體（{}），可能解決這個問題。請在「系統更新」中更新整個系統，然後重新啟動以使用新核心。
+A kernel update may restore sound.
+更新核心可能會恢復聲音。
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-已有新韌體（{}），可能解決這個問題。請在「系統更新」中更新整個系統。
+A firmware update may restore sound.
+更新韌體可能會恢復聲音。
+
+Kernel and firmware updates may restore sound.
+更新核心和韌體可能會恢復聲音。
+
+Update the whole system in OS Updates to install {}.
+若要安裝 {}，請在「系統更新」中更新整個系統。
 
 Open OS Updates
 開啟系統更新
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-新核心和韌體可能解決這個問題。修復會安裝 {}。安裝後請重新啟動以使用新核心。
+Olo Doctor will install {}.
+Olo Doctor 會安裝 {}。
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-新韌體可能解決這個問題。修復會安裝 {}。
+Restart the computer to use the new kernel.
+請重新啟動電腦以使用新核心。
 
 Install Driver Updates
 安裝驅動程式更新
@@ -30168,6 +30330,1071 @@ Workspaces and pages follow your fingers.
 
 Fingers to the right bring in the next workspace and go forward.
 手指向右移動會顯示下一個工作區，並前進一頁。
+
+About Browser
+關於 Browser
+
+About Olo Desktop…
+關於 Olo Desktop…
+
+Add Bookmark
+加入書籤
+
+Add Bookmark…
+加入書籤…
+
+Add pages I visit to History
+將瀏覽過的網頁加入歷史記錄
+
+Address Bar
+網址列
+
+Agent is working
+代理程式正在操作
+
+All Tabs
+所有分頁
+
+All files
+所有檔案
+
+All sites
+所有網站
+
+Allow notifications from this site for this visit?
+允許此網站在這次瀏覽期間傳送通知嗎？
+
+Allow this site to use your camera for this call?
+允許此網站在這次通話中使用相機嗎？
+
+Allow this site to use your microphone for this call?
+允許此網站在這次通話中使用麥克風嗎？
+
+Allowed
+已允許
+
+Allowed once
+已允許一次
+
+Ask to save or update passwords
+詢問是否儲存或更新密碼
+
+Audio
+音訊
+
+Autofill
+自動填寫
+
+Autofill Card
+自動填寫卡片資料
+
+Autofill Card ({})
+自動填寫卡片資料（{}）
+
+Autofill with Passwords
+使用 Passwords 自動填寫
+
+Back to Tab
+返回分頁
+
+Bing
+Bing
+
+Block
+封鎖
+
+Block on All Sites
+在所有網站上封鎖
+
+Bluetooth is unavailable. Connect and touch your security key.
+無法使用藍牙。請連接並觸碰安全金鑰。
+
+Bookmark
+書籤
+
+Bookmarks
+書籤
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser（私密瀏覽）
+
+Browser Task Manager
+Browser 工作管理員
+
+Browser and Ladybird update together.
+Browser 和 Ladybird 會一起更新。
+
+Browser and services
+Browser 和服務
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser 會詢問每個檔案的儲存位置。檔案面板預設會開啟下載項目檔案夾。
+
+Browser cancelled the request because the window was not visible.
+因為看不到視窗，Browser 已取消要求。
+
+Browser cannot grant this permission.
+Browser 無法授予此權限。
+
+Browser can’t save bookmarks, history or tabs.
+Browser 無法儲存書籤、歷史記錄和分頁。
+
+Browser cleared this site’s data.
+Browser 已清除此網站的資料。
+
+Browser closed unexpectedly
+Browser 意外結束
+
+Browser could not display the page bitmap.
+Browser 無法顯示網頁點陣圖。
+
+Browser could not open the page.
+Browser 無法開啟網頁。
+
+Browser couldn’t clear all site data.
+Browser 無法清除所有網站資料。
+
+Browser couldn’t open the selected files.
+Browser 無法開啟所選的檔案。
+
+Browser couldn’t prepare a PDF of this page.
+Browser 無法製作此網頁的 PDF。
+
+Browser couldn’t read the document tree.
+Browser 無法讀取文件樹。
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser 無法驗證 Ladybird。請重新安裝 Browser，然後再檢查一次。
+
+Browser couldn’t verify the site’s certificate.
+Browser 無法驗證網站憑證。
+
+Browser doesn’t trust the issuer of this certificate.
+Browser 不信任此憑證的簽發者。
+
+Browser is using the camera and microphone. Click to stop both.
+Browser 正在使用相機和麥克風。按一下即可同時停用。
+
+Browser is using the camera. Click to stop it.
+Browser 正在使用相機。按一下即可停用。
+
+Browser is using the microphone. Click to stop it.
+Browser 正在使用麥克風。按一下即可停用。
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+返回分頁時，Browser 會重新載入網頁。記憶體不足時，Browser 可能會提早釋放休眠分頁佔用的記憶體。
+
+Browser sends what you type to this provider only when you choose Search.
+你選擇「搜尋」後，Browser 才會將輸入的內容傳送給這個搜尋服務。
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+關閉最後一個私密視窗時，Browser 會清除瀏覽記錄。你儲存的檔案會保留。
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser 會刪除此網站及其嵌入內容的 Cookie 和已儲存資料。你可能需要重新登入。
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser 將移除最近瀏覽的網頁和歷史記錄建議。書籤會保留。
+
+CPU (s)
+CPU（秒）
+
+Camera and microphone in use
+正在使用相機和麥克風
+
+Camera in use
+正在使用相機
+
+Cannot restore this page
+無法回復此網頁
+
+Capturing media
+正在擷取媒體
+
+Card
+卡片
+
+Certificate error
+憑證錯誤
+
+Choose Files
+選擇檔案
+
+Choose Search to send these words to the search provider.
+選擇「搜尋」即可將這些字詞傳送給搜尋服務。
+
+Choose a passkey in Passwords to sign in.
+請在 Passwords 中選擇通行密鑰來登入。
+
+Choose a saved passkey to use on this page.
+請選擇要在此網頁使用的已儲存通行密鑰。
+
+Choose a username to fill.
+請選擇要填入的使用者名稱。
+
+Choose a window or screen to share with this site.
+選擇要與此網站共享的視窗或螢幕。
+
+Choose how to use a passkey.
+請選擇通行密鑰的使用方式。
+
+Choose pages from 1 to {}.
+請在第 1 到第 {} 頁中選擇。
+
+Choose the account that needs a one-time code.
+請選擇需要一次性驗證碼的帳號。
+
+Choose the account whose password you want to fill.
+請選擇要填入密碼的帳號。
+
+Choose the account you want to use.
+請選擇要使用的帳號。
+
+Choose up to {} files at a time.
+一次最多可選擇 {} 個檔案。
+
+Clear Data
+清除資料
+
+Clear Site Data…
+清除網站資料…
+
+Clear browsing history?
+清除瀏覽記錄嗎？
+
+Clear site data?
+要清除網站資料嗎？
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+解除封鎖後，網站就能再次要求權限。如要變更單一網站的權限，請在 Browser 中開啟「網站權限」。
+
+Clipboard access
+取用剪貼簿
+
+Close Find
+關閉尋找
+
+Close another tab to free memory, then reload this page.
+請關閉其他分頁來釋放記憶體，然後重新載入此網頁。
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+要關閉「{}」嗎？未儲存的變更可能會遺失。共用此程序的其他分頁會保持開啟。
+
+Closing Browser now will stop unfinished downloads.
+現在關閉 Browser 會停止尚未完成的下載。
+
+Complete
+已完成
+
+Compositor
+合成器
+
+Computed value
+計算值
+
+Connect and touch a security key to create the passkey.
+請連接並觸碰安全金鑰來建立通行密鑰。
+
+Connect and touch your security key to sign in.
+請連接並觸碰安全金鑰來登入。
+
+Connecting to your phone…
+正在連接手機…
+
+Console
+主控台
+
+Content peak
+內容記憶體用量峰值
+
+Couldn’t change the paper size.
+無法更改紙張大小。
+
+Couldn’t open Passwords.
+無法開啟 Passwords。
+
+Couldn’t open the Save panel.
+無法開啟儲存面板。
+
+Couldn’t print on {}. {}
+無法在 {} 上列印。{}
+
+Couldn’t save the PDF. {}
+無法儲存 PDF。{}
+
+Couldn’t start printing this page.
+無法開始列印此網頁。
+
+Create Passkey
+建立通行密鑰
+
+Create a passkey for “{}”?
+為「{}」建立通行密鑰嗎？
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · 連線 {} · 等候 {} · 接收 {} 毫秒
+
+DOM
+DOM
+
+Default camera
+預設相機
+
+Default microphone
+預設麥克風
+
+Discarded
+已釋放
+
+Download complete
+下載完成
+
+Download failed
+下載失敗
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+複製分頁
+
+Embedded in {}
+嵌入在 {} 中
+
+End Tab
+結束分頁
+
+End Tab…
+結束分頁…
+
+Engine adapter
+引擎介面卡
+
+Enter an address or search
+輸入網址或搜尋
+
+Enter the PIN for your security key.
+請輸入安全金鑰的 PIN 碼。
+
+Evaluate in this page
+在此網頁中執行
+
+Extra Line Spacing
+加大行距
+
+FPS
+FPS
+
+Fill Again
+重新填入
+
+Fill Code
+填入驗證碼
+
+Fill Password
+填入密碼
+
+Fill Username
+填入使用者名稱
+
+Fill this field with the password you generated on this page?
+要將你在此網頁產生的密碼填入此欄位嗎？
+
+Find on this page
+在此網頁中尋找
+
+Finish on your phone.
+請在手機上完成操作。
+
+Free memory after 20 minutes in the background
+在背景閒置 20 分鐘後釋放記憶體
+
+From your last session
+上次工作階段
+
+Generate Password
+產生密碼
+
+Generate a 24-character password and fill this field?
+產生一組 24 個字元的密碼並填入此欄位嗎？
+
+Get Code
+取得驗證碼
+
+HTTPS connection
+HTTPS 連線
+
+Handles
+控制代碼
+
+Hidden for {} min
+已隱藏 {} 分鐘
+
+Hidden for {} s
+已隱藏 {} 秒
+
+High resolution · 256 MiB
+高解析度 · 256 MiB
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+如果網頁使用的記憶體超過上限，Browser 會停止該網頁。你可以重新載入網頁。即使選擇最高上限，也會為其他 App 保留記憶體。
+
+Image decoder
+影像解碼器
+
+Inactive Tabs
+閒置分頁
+
+Includes renderers shared with other tabs.
+包含與其他分頁共用的算繪程序。
+
+Keep Awake
+保持喚醒
+
+Large Text
+大型文字
+
+Last hour
+過去一小時
+
+Leave Page
+離開網頁
+
+Leave this page?
+要離開此網頁嗎？
+
+Limit per page
+每頁記憶體上限
+
+Loading…
+正在載入…
+
+Local matches
+本機相符項目
+
+Log
+記錄
+
+Loop
+循環播放
+
+Make the window larger to review this request.
+請放大視窗以查看此要求。
+
+Measuring…
+正在測量…
+
+Media
+媒體
+
+Memory is low. Save your work before closing a tab.
+記憶體不足。請先儲存變更再關閉分頁。
+
+Memory limit
+記憶體上限
+
+Memory pressure
+記憶體壓力
+
+Message from this page
+此網頁傳來的訊息
+
+Microphone
+麥克風
+
+Microphone in use
+正在使用麥克風
+
+More Accounts…
+更多帳號…
+
+More Cards…
+更多卡片…
+
+Mute Tab
+將分頁靜音
+
+New Private Window
+新增私密視窗
+
+No bookmarks yet.
+還沒有書籤。
+
+No downloads yet.
+尚無下載項目。
+
+No matching passkey was found.
+找不到相符的通行密鑰。
+
+No recent pages.
+沒有最近瀏覽的網頁。
+
+No renderer
+無算繪程序
+
+No saved account has a one-time code for this site.
+儲存的帳號中，沒有為此網站設定一次性驗證碼的帳號。
+
+Node
+節點
+
+Not Now
+稍後再說
+
+Notify me when a download finishes
+下載完成時通知我
+
+Off for {}
+已為 {} 關閉
+
+Offer saved logins and verification codes
+建議已儲存的登入資訊和驗證碼
+
+On for {}
+已為 {} 開啟
+
+Open Link in New Tab
+在新分頁中打開連結
+
+Open Page
+開啟網頁
+
+Open Page…
+開啟網頁…
+
+Open Passwords
+開啟 Passwords
+
+Open in Chrome
+使用 Chrome 開啟
+
+Open in Chrome…
+使用 Chrome 開啟…
+
+Open in Viewer…
+使用 Viewer 開啟…
+
+Open tab
+已開啟的分頁
+
+Open tabs stay in your session. Private windows leave no history or session.
+開啟的分頁會保留在工作階段中。私密視窗不會留下瀏覽記錄或工作階段。
+
+Open this address in Chrome?
+使用 Chrome 開啟此網址嗎？
+
+Other Device…
+其他裝置…
+
+Out of memory
+記憶體不足
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+無法取得 PSS
+
+PSS · PSI
+PSS · PSI
+
+Page
+網頁
+
+Page Font
+頁面字體
+
+Page did not respond
+網頁沒有回應
+
+Page is busy
+網頁忙碌中
+
+Page unavailable
+網頁無法使用
+
+Pages
+頁面
+
+Parent
+上層節點
+
+Passwords couldn’t complete this request.
+Passwords 無法完成此要求。
+
+Passwords couldn’t save this login.
+Passwords 無法儲存此登入資訊。
+
+Passwords didn’t respond.
+Passwords 沒有回應。
+
+Passwords has no matching passkey for this site.
+Passwords 中沒有符合此網站的通行密鑰。
+
+Passwords has no saved login for this site.
+Passwords 中未儲存此網站的登入資訊。
+
+Passwords saved this login.
+Passwords 已儲存此登入資訊。
+
+Passwords…
+Passwords…
+
+Picture in Picture
+子母畫面
+
+Pin Tab
+釘選分頁
+
+Playing audio
+正在播放音訊
+
+Preparing pages…
+正在準備頁面…
+
+Print Preview
+預覽列印
+
+Print preview
+預覽列印
+
+Privacy
+隱私權
+
+Privacy Shield
+隱私防護
+
+Privacy Shield is unavailable for this page.
+此網頁無法使用隱私防護。
+
+Private
+私密瀏覽
+
+Private Window
+私密視窗
+
+Property
+屬性
+
+Protected page
+受保護的網頁
+
+Put tabs to sleep after
+分頁休眠等候時間
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+RSS 會在每個程序中計入共用的記憶體分頁。
+
+Read the clipboard?
+要讀取剪貼簿嗎？
+
+Reading Style
+閱讀樣式
+
+Reading memory use…
+正在讀取記憶體用量…
+
+Refresh to read this document.
+請重新整理以讀取此文件。
+
+Reinstall Browser to restore the missing engine.
+找不到引擎。請重新安裝 Browser 以還原引擎。
+
+Reload Page
+重新載入網頁
+
+Reload Without Cache
+略過快取重新載入
+
+Reload on selection
+選取時重新載入
+
+Reload the page to see its requests.
+請重新載入網頁以查看要求。
+
+Remove Bookmark
+移除書籤
+
+Renderer processes and page frames sent to the display.
+算繪程序和傳送到螢幕的網頁影格。
+
+Replace the password for “{}” in “{}”?
+要更換「{1}」中「{0}」的密碼嗎？
+
+Request from the frame at {}
+來自 {} 框架的要求
+
+Requested files
+要求的檔案
+
+Reset Permissions
+重置權限
+
+Reset Reading Style
+重置閱讀樣式
+
+Restore Session…
+回復工作階段…
+
+Restore Windows
+回復視窗
+
+Review Tabs…
+檢視分頁…
+
+Run
+執行
+
+Running a worker
+正在執行背景工作
+
+Sans Serif
+無襯線字體
+
+Save Download
+儲存下載項目
+
+Save Login
+儲存登入資訊
+
+Save and Open in Viewer
+儲存並使用 Viewer 開啟
+
+Save as PDF
+儲存為 PDF
+
+Save as PDF…
+儲存為 PDF…
+
+Save the login for “{}” in Passwords?
+要將「{}」的登入資訊儲存到 Passwords 嗎？
+
+Saved password
+已儲存的密碼
+
+Saved the PDF.
+已儲存 PDF。
+
+Saved the PDF. Viewer couldn’t open it. {}
+已儲存 PDF。Viewer 無法開啟。{}
+
+Scan the code with your phone or touch your security key.
+請用手機掃描條碼或觸碰安全金鑰。
+
+Screen sharing
+螢幕共享
+
+Search provider
+搜尋服務
+
+Search {} for “{}”
+使用 {} 搜尋「{}」
+
+Select a printer.
+請選取印表機。
+
+Select an element in DOM.
+請在 DOM 中選取元素。
+
+Selecting the tab will wake it.
+選取分頁即可喚醒。
+
+Sending the document…
+正在傳送文件…
+
+Sent job {} to {}.
+已將工作 {} 傳送至 {}。
+
+Serif
+襯線字體
+
+Set up Passwords on this computer first.
+請先在此電腦上設定 Passwords。
+
+Share files with {}
+與 {} 共享檔案
+
+Share your location until you stop or leave this page?
+要分享位置，直到你停止分享或離開此頁面嗎？
+
+Shared bitmap
+共用點陣圖
+
+Sharing a screen
+正在共享螢幕
+
+Sharing a window
+正在共享視窗
+
+Sharing location. Click to stop.
+正在分享位置。按一下即可停止。
+
+Show Bookmarks
+顯示書籤
+
+Show DOM
+顯示 DOM
+
+Show Downloads when a transfer starts
+開始傳輸時顯示下載項目
+
+Show Suggestions
+顯示建議
+
+Show or Hide Controls
+顯示或隱藏控制項
+
+Sign In with Passkey
+使用通行密鑰登入
+
+Sign In with Passkey ({})
+使用通行密鑰登入（{}）
+
+Site Permissions
+網站權限
+
+Sleep Tab
+讓分頁休眠
+
+Start Page
+起始頁
+
+Stop Capture
+停止擷取
+
+Stop Downloads
+停止下載
+
+Stop Looping
+停止循環播放
+
+Stop Page
+停止網頁
+
+Stop the downloads?
+要停止下載嗎？
+
+Stopping the page will lose any unsaved changes.
+停止網頁會遺失所有未儲存的變更。
+
+Subtitles
+字幕
+
+Suggest tabs, bookmarks and history as I type
+輸入時建議分頁、書籤和歷史記錄
+
+Tabs and Memory
+分頁和記憶體
+
+Tabs and memory
+分頁和記憶體
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+正在播放聲音、使用相機或有未儲存變更的分頁不會休眠。你也可以在「分頁」選單中選擇「保持喚醒」。
+
+Task Manager
+工作管理員
+
+Test device
+測試裝置
+
+The certificate belongs to another site.
+此憑證屬於其他網站。
+
+The certificate has expired.
+憑證已過期。
+
+The certificate is not valid yet.
+憑證尚未生效。
+
+The code expires in {n} seconds.
+other: 驗證碼將於 {n} 秒後失效。
+
+The computer has blocked this device.
+此電腦已封鎖這個裝置。
+
+The installed engine matches this Browser build.
+已安裝的引擎與此版本的 Browser 相符。
+
+The limit is {} per page until Browser restarts, then {}.
+每個網頁的記憶體上限目前為 {}，重新啟動 Browser 後會改為 {}。
+
+The limit is {} per page.
+每個網頁的記憶體上限為 {}。
+
+The page changed. Inspect it again.
+網頁已變更。請重新檢查。
+
+The page hasn’t logged a message.
+網頁還沒記錄任何訊息。
+
+The page is not responding.
+網頁沒有回應。
+
+The page sent too many messages. Some are missing.
+網頁傳送的訊息過多，部分訊息已遺失。
+
+The phone already has a passkey for this account.
+手機上已有此帳號的通行密鑰。
+
+The phone has no passkey for this site.
+手機上沒有此網站的通行密鑰。
+
+The process showing this page stopped.
+顯示此網頁的程序已停止。
+
+The security key has blocked PIN entry.
+安全金鑰已禁止輸入 PIN 碼。
+
+The security key has no passkey for this site.
+安全金鑰中沒有此網站的通行密鑰。
+
+The security key rejected that PIN. Try again.
+安全金鑰的 PIN 碼不正確。請再試一次。
+
+These files are no longer downloading.
+這些檔案的下載已結束。
+
+This computer allows {} per page, so that is the limit.
+這台電腦最多允許每個網頁使用 {} 記憶體，已將上限設為這個值。
+
+This connection is not encrypted.
+此連線未加密。
+
+This library needs a newer version of Browser.
+此資料庫需要較新版本的 Browser。
+
+This page ran out of memory.
+此網頁已用盡記憶體。
+
+This phone cannot complete the request.
+此手機無法完成要求。
+
+This reply is too large to display.
+回覆太大，無法顯示。
+
+This security key already has a passkey for this account.
+此安全金鑰中已有此帳號的通行密鑰。
+
+This security key cannot complete the request.
+此安全金鑰無法完成要求。
+
+This site wants to read the text you copied.
+此網站想讀取你複製的文字。
+
+Transferring data
+正在傳輸資料
+
+Turn Off for This Site
+對此網站關閉
+
+Turn On for This Site
+對此網站開啟
+
+Turn on Bluetooth to use a phone, or touch your security key.
+如要使用手機，請開啟藍牙。如要使用安全金鑰，請觸碰金鑰。
+
+Type an address above. Choose Search to send words to the web.
+在上方輸入網址。選擇「搜尋」可將輸入的字詞傳送到網路上。
+
+Under 1 MiB
+不到 1 MiB
+
+Unlock Passwords to check whether you already saved this login.
+解鎖 Passwords 以查看是否已儲存此登入資訊。
+
+Unlock Passwords to see your accounts for this site.
+解鎖 Passwords 以查看此網站的帳號。
+
+Unlock Passwords…
+解鎖 Passwords…
+
+Unsaved changes
+未儲存的變更
+
+Update Password
+更新密碼
+
+Update the password for “{}”?
+要更新「{}」的密碼嗎？
+
+Use Code from Mail
+使用 Mail 中的驗證碼
+
+Use Code from Messages
+使用訊息中的驗證碼
+
+Use Privacy Shield
+使用隱私防護
+
+Use Strong Password
+使用高強度密碼
+
+Use this field for your username on this site?
+要在此網站上用這個欄位填寫使用者名稱嗎？
+
+Using location
+正在使用位置
+
+Video (Private)
+影片（私密瀏覽）
+
+Video decoder
+影片解碼器
+
+Viewer…
+Viewer…
+
+Visible
+可見
+
+Wait
+等候
+
+Waiting for the page
+正在等待網頁
+
+Warning
+警告
+
+Web Inspector
+網頁檢閱器
+
+Whole browser
+整個瀏覽器
+
+You may lose changes you made on this page.
+你在此網頁的變更可能會遺失。
+
+You stopped this page.
+你已停止此網頁。
+
+{n} nodes
+other: {n} 個節點
+
+{n} requests blocked
+other: 已封鎖 {n} 個要求
+
+{n} tabs
+other: {n} 個分頁
+
+{n} tabs. Select a tab to load its page.
+other: {n} 個分頁。選取分頁即可載入網頁。
 
 MCPs & Skills
 MCP 與技能
@@ -30456,9 +31683,6 @@ Command shortcuts work in every keyboard profile.
 
 Replace Shortcut
 取代快速鍵
-
-another action replaced the quit
-另一項操作取代了結束。
 
 Account Pool
 帳戶集區
@@ -30753,3 +31977,2613 @@ other: 缺少 {n} 份交接說明
 
 {} resumed in a fresh session with the saved transcript.
 {} 已在新的工作階段中使用儲存的對話紀錄繼續工作。
+
+Active Only
+僅活動專案
+
+Add a host to see its projects in Helm.
+加入主機後，即可在 Helm 中查看該主機的專案。
+
+Age
+經過時間
+
+Agent stopped
+代理程式已停止
+
+All Hosts
+所有主機
+
+All projects
+所有專案
+
+Approval
+核准
+
+Build slots: {} of {} in use
+建置名額：已用 {} / {}
+
+Checking hosts…
+正在檢查主機…
+
+Choose a conversation
+選擇對話
+
+Choose a response
+選擇回覆
+
+Content filter
+內容篩選
+
+Cut off
+連線已中斷
+
+{} cut off at logout
+{} 個登出時中斷
+
+{} disconnected
+{} 個已中斷
+
+Decision
+待決定
+
+Draining
+正在收尾
+
+Exited with code {}
+已結束，結束碼為 {}
+
+File sent
+檔案已送出
+
+Filter projects or agents…
+篩選專案或代理程式…
+
+Helm
+Helm
+
+Host unreachable
+無法連上主機
+
+Job failed
+工作失敗
+
+Job input
+工作輸入
+
+Last connected {}
+上次連線：{}
+
+Latest activity / Status Board
+最近活動 / 狀態看板
+
+Lead status and focus
+負責人狀態與任務
+
+Most urgent first
+緊急事項優先
+
+Needs You
+待處理
+
+Needs You ({})
+待處理（{}）
+
+Needs You Only
+僅待處理
+
+Needs you
+需要你處理
+
+No lead
+無負責人
+
+No matching projects
+沒有符合條件的專案
+
+No matching requests
+沒有符合條件的要求
+
+Nothing needs you
+沒有待處理的要求
+
+Open Activity
+開啟活動
+
+Open Agent
+開啟代理程式
+
+Open Job
+開啟工作
+
+Open Pin
+開啟釘選
+
+Open Status
+開啟狀態
+
+Open a row to go to its lead
+開啟一列即可前往專案負責人
+
+Pin review
+檢查釘選
+
+Project / Host
+專案 / 主機
+
+Project / Lead
+專案 / 負責人
+
+Projects ({})
+專案（{}）
+
+Quota reached
+已達配額上限
+
+Reason
+原因
+
+Renamed
+已重新命名
+
+Request
+要求
+
+Resets at {}
+{} 重設
+
+Review…
+檢查…
+
+Sign in again to continue.
+請重新登入以繼續。
+
+Sign-in expired
+登入已逾時
+
+Starting
+正在啟動
+
+Update on hold
+更新已暫緩
+
+Update required
+需要更新
+
+Update this host to see its projects in Helm.
+更新此主機後，即可在 Helm 中查看該主機的專案。
+
+Update: {}
+更新：{}
+
+{} may be waiting for input
+{} 可能正在等候輸入
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+工作中 {} · 閒置 {} · 受阻 {} · 已停止 {} · 執行中的工作 {}
+
+Tiles
+圖塊
+
+Preview unavailable
+無法顯示預覽
+
+Background Applications
+背景應用程式
+
+Background
+背景
+
+No background apps
+沒有背景應用程式
+
+Open Home
+打開個人資料夾
+
+Beside the tray
+系統匣旁
+
+Below the workspaces
+工作區下方
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+選取小工具，然後按一下「新增」。若要更改或移除小工具，請在列表中選取它。
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+每個顯示器的 Deskbar 會展開目前的工作區。按一下其他工作區旁的箭頭，即可顯示或隱藏其中的應用程式。
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+「背景」列出正在執行但未開啟視窗的應用程式。從選單中選取應用程式即可開啟視窗。移除小工具後，應用程式仍會繼續執行。
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+「背景」列出正在執行但未開啟視窗的應用程式。按一下應用程式即可開啟視窗。移除小工具後，應用程式仍會繼續執行。
+
+Battery health
+電池健康
+
+Capacity
+容量
+
+Normal
+正常
+
+Service recommended
+建議維修
+
+{}% of original capacity
+{}% 佔初始容量
+
+The battery lasts less time than when new.
+電池續航時間比新電池時短。
+
+Installed from
+安裝來源
+
+Release source:
+版本來源：
+
+Official releases
+官方版本
+
+Fork releases
+分支版本
+
+Local folder
+本機資料夾
+
+Choose a source
+選擇來源
+
+Release Source
+版本來源
+
+Where should Olo look for updates?
+Olo 應從哪裡檢查更新？
+
+Olo releases from benmyles/olo on GitHub.
+從 GitHub 上的 benmyles/olo 取得 Olo 版本。
+
+Follow another GitHub repository.
+使用其他 GitHub 儲存庫。
+
+Only choose a repository you trust. Its owners will supply your updates.
+儲存庫擁有者會提供更新。請只選擇你信任的儲存庫。
+
+Use the programs in an Olo build folder.
+使用 Olo 建置資料夾中的程式。
+
+Olo will stop checking GitHub.
+Olo 將停止在 GitHub 上檢查更新。
+
+Olo will check the new source and ask before installing.
+Olo 會檢查新來源，並在安裝前詢問你。
+
+Use Source
+使用此來源
+
+Choose a complete Olo build for this computer.
+請選擇適用於本機的完整 Olo 建置版本。
+
+No releases for this computer.
+沒有適用於本機的版本。
+
+Olo couldn’t check this repository.
+Olo 無法檢查此儲存庫。
+
+Olo can’t find a usable build in this folder.
+Olo 在此資料夾中找不到可用的建置版本。
+
+Olo will wait for this folder to return.
+Olo 會等到此資料夾恢復可用。
+
+Olo couldn’t save the new source.
+Olo 無法儲存新來源。
+
+The update changed. Check again before installing.
+更新已變更。請在安裝前重新檢查。
+
+Olo couldn’t finish installing the build.
+Olo 未能完成建置版本的安裝。
+
+Choose a source to check for updates.
+請選擇來源以檢查更新。
+
+Other Releases…
+其他版本…
+
+Review & Install…
+檢視並安裝…
+
+Local build
+本機建置版本
+
+This release from {} will replace your installation from {}.
+來自 {} 的此版本會取代從 {} 安裝的 Olo。
+
+Install Olo
+安裝 Olo
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+此分支將提供桌面和後續更新。請僅在信任其擁有者時安裝。
+
+Go back to this release? Your settings will stay in place.
+要回到此版本嗎？會保留設定。
+
+Olo will reload in this session. Your settings will stay in place.
+Olo 會在目前的工作階段重新載入。會保留設定。
+
+Install & Reload
+安裝並重新載入
+
+Active projects only
+只顯示使用中的專案
+
+Exit {}
+結束代碼 {}
+
+Find a project or host…
+尋找專案或主機…
+
+Grouped by job and result
+依工作和結果分組
+
+Job History
+工作記錄
+
+Job or run
+工作或執行記錄
+
+Latest activity
+最近活動
+
+Lead
+負責人
+
+Lead terminals
+負責人終端機
+
+Load earlier runs
+載入更早的執行記錄
+
+Loading runs…
+正在載入執行記錄…
+
+May need input
+可能需要輸入
+
+No matching runs
+沒有相符的執行記錄
+
+No runs yet
+尚無執行記錄
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+舊版主機每個專案最多顯示 200 筆近期記錄和 200 筆封存記錄。
+
+Open Project
+開啟專案
+
+Project views
+專案檢視
+
+Requested
+要求時間
+
+Requests
+要求
+
+Review Requests
+檢視要求
+
+Run {}
+執行 {}
+
+Runs
+執行次數
+
+Show all {} runs…
+顯示全部 {} 筆記錄…
+
+Show available runs
+顯示可用記錄
+
+Signal {}
+訊號 {}
+
+Some runs are unavailable.
+部分執行記錄無法使用。
+
+Switch project
+切換專案
+
+Unknown result
+結果未知
+
+With open requests
+有未處理要求
+
+{n} projects
+other: {n} 個專案
+
+{n} recent runs
+other: 最近 {n} 次執行
+
+{n} runs
+other: {n} 次執行
+
+{n} runs loaded
+other: 已載入 {n} 筆執行記錄
+
+{} failed
+{} 次失敗
+
+{} on {}
+{}（{}）
+
+{} passed
+{} 次通過
+
+{}+
+{}+
+
+Auto Approve off
+自動核准已關閉
+
+Auto Approve on
+自動核准已開啟
+
+Open Manage Hosts… to connect.
+開啟「管理主機…」以連線。
+
+Terminal locked
+終端機已鎖定
+
+The replacement changed. Check for updates again.
+替代套件已變更。請重新檢查更新。
+
+File conflicts stopped the update. Nothing changed.
+檔案衝突導致更新停止。未做任何變更。
+
+{} and {} both supply {}.
+{} 和 {} 都提供了{}。
+
+{} would overwrite {} on disk.
+{} 將覆寫磁碟上的{}。
+
+{} would overwrite {} from {}.
+{0} 將覆寫 {2} 中的{1}。
+
+Only the first few details are shown.
+僅顯示前幾筆詳細資訊。
+
+pacman couldn’t write the full log.
+pacman 無法寫入完整的日誌。
+
+See pacman’s log for details.
+詳情請查看 pacman 日誌。
+
+Hot Corners
+熱點
+
+Top left corner
+左上角
+
+Top right corner
+右上角
+
+Bottom left corner
+左下角
+
+Bottom right corner
+右下角
+
+App Overview
+應用程式概覽
+
+Show Desktop
+顯示桌面
+
+Start Screen Saver
+啟動螢幕保護程式
+
+Don’t Start Screen Saver
+不啟動螢幕保護程式
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+按住 Shift 並將指標移到外角即可執行桌面動作。螢幕保護程式的角落不必按 Shift，在兩個螢幕的交界處也有效。
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+螢幕保護程式已關閉。「不啟動螢幕保護程式」仍可讓螢幕保持喚醒。
+
+Leads
+負責人
+
+Leads: All ({})
+所有負責人（{}）
+
+Leads: {} of {}
+負責人：{} / {}
+
+Filtered out
+已篩除
+
+Space toggles a lead. Esc closes this menu.
+按空白鍵切換選取，按 Esc 關閉選單。
+
+{n} selected leads are hidden by filters.
+other: 篩選條件隱藏了 {n} 位已選取的負責人。
+
+No leads
+沒有負責人
+
+No leads selected
+未選取負責人
+
+Choose the projects you want to follow here.
+選取要在此追蹤的專案。
+
+Choose Leads…
+選取負責人…
+
+Filters hide the selected leads
+篩選條件隱藏了已選取的負責人
+
+Clear Filters
+清除篩選條件
+
+Fixed grid
+固定格線
+
+Go Live
+檢視即時輸出
+
+{} is stopped
+{} 已停止
+
+Open the project to start its lead.
+開啟專案以啟動負責人。
+
+{} to {} of {}
+第 {} 至 {} 位，共 {} 位
+
+Previous lead
+上一位負責人
+
+Next lead
+下一位負責人
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+工作中 {} · 閒置 {} · 受阻 {} · 已停止 {} · 1 個工作正在執行
+
+Goal…
+目標…
+
+Goal
+目標
+
+Clear Goal
+清除目標
+
+Set asks before replacing a goal. Replace confirms the change for you.
+「設定」會在取代目標前要求確認。「替換」會自動確認變更。
+
+Setting a goal replaces the current one.
+設定新目標會取代目前的目標。
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+請輸入一行不超過 512 位元組的內容。請勿使用目標指令。
+
+Last request
+上次要求
+
+Replacement confirmed
+已確認取代
+
+Check the agent’s terminal.
+請檢查代理程式的終端機。
+
+The terminal shows an active goal.
+終端機顯示有正在執行的目標。
+
+Add App…
+加入 App…
+
+After:
+經過時間：
+
+Alerts
+提示
+
+Always float
+永遠浮動
+
+Always float {}
+永遠浮動顯示 {}
+
+App Rules
+App 規則
+
+Applies to standard and floating windows.
+適用於標準和浮動視窗。
+
+Apply immediately
+立即套用
+
+At screen edges
+螢幕邊緣
+
+Auto-tiling
+自動並排
+
+Banners and Deskbar
+橫幅和 Deskbar
+
+Bell count colour:
+鈴鐺計數顏色：
+
+Between windows
+視窗之間
+
+Choose Current workspace to remove only the workspace rule.
+選取「目前的工作區」可只移除工作區規則。
+
+Current workspace
+目前的工作區
+
+Drag inside windows:
+視窗內拖移：
+
+Dragging
+拖移
+
+Errors still appear unless you’re sharing or recording.
+除了分享或錄製螢幕時，仍會顯示錯誤。
+
+Errors still appear.
+仍會顯示錯誤。
+
+Fade over:
+淡出時間：
+
+Fade unread dots after viewing
+檢視後淡出未讀圓點
+
+Find an app…
+尋找 App…
+
+Keep only the latest matching notification
+相同的通知只保留最新一則
+
+Layout
+佈局
+
+Main windows:
+主視窗數量：
+
+Move read notifications to Cleared
+將已讀通知移到「已清除」
+
+New windows
+新視窗
+
+New windows:
+新視窗：
+
+No app rules
+沒有 App 規則
+
+No matching apps
+沒有相符的 App
+
+Olo keeps the last 200 until you clear them.
+Olo 會保留最近的 200 則通知，直到你清除為止。
+
+Olo matches the app, title and text.
+Olo 會比對 App、標題和內文。
+
+Only errors show. Other notifications go to History.
+僅顯示錯誤。其他通知會移到歷史記錄。
+
+Open on
+開啟位置
+
+Open {} on
+{} 的開啟位置
+
+Placement & Dragging
+放置與拖移
+
+Press a letter to place or swap. Escape puts the window back.
+按字母鍵放置或交換視窗。按 Esc 將視窗放回原處。
+
+Read notifications
+已讀通知
+
+Remove Rule
+移除規則
+
+Repeated notifications
+重複通知
+
+Reset Floating
+重設浮動
+
+Restore Mode Defaults
+還原模式預設值
+
+Show the placement guide when dragging a tab
+拖移標籤頁時顯示放置指引
+
+Skip spacing for a single auto-tiled window
+自動並排時若只有一個視窗則不留間距
+
+Spacing
+間距
+
+Unread notifications stay in the list.
+未讀通知會保留在列表中。
+
+While sharing or recording the screen
+分享或錄製螢幕時
+
+With the key held, left drag moves and right drag resizes.
+按住此鍵，以左鍵拖移可移動視窗，右鍵拖移可調整大小。
+
+{} pt
+{} 點
+
+Silence banners and sounds
+關閉橫幅和聲音
+
+Choose when to require a password.
+選擇何時需要輸入密碼。
+
+1 GB
+1 GB
+
+128 MB
+128 MB
+
+2 GB
+2 GB
+
+256 MB
+256 MB
+
+512 MB
+512 MB
+
+Agent Screens · {}, {}
+代理程式螢幕 · {}，{}
+
+Answer questions about your mail
+回答有關郵件的問題
+
+App secrets
+App 機密
+
+Assistants
+助理
+
+Calendar shares events from the calendars you show.
+行事曆會分享目前顯示的行事曆中的行程。
+
+Delivery
+驗證碼傳送
+
+DiskBackup agent setup · Claude Code, {}
+DiskBackup 代理程式設定 · Claude Code，{}
+
+Displays and presence
+顯示器與在席偵測
+
+Enrolled finger
+已登錄的手指
+
+Feature
+功能
+
+Fingerprints
+指紋
+
+History…
+記錄…
+
+Keep for:
+保留時間：
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+登入後，金鑰可用於 App 和管理員權限要求。不能用來登入或解鎖螢幕。
+
+Look for one-time codes in
+尋找一次性驗證碼的位置
+
+Mail asks before it sends a reply or makes a change.
+郵件會在傳送回覆或進行更改前徵得你的同意。
+
+Mail shares stored account data and the open conversation.
+郵件會分享已儲存的帳號資料及目前開啟的對話。
+
+Model & Thinking…
+模型與思考…
+
+No fingerprints enrolled.
+尚未登錄指紋。
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo 暫時無法讀取感測器。Olo Doctor 可以安裝所需元件。
+
+Olo removes the oldest frames and actions first.
+Olo 會先移除最舊的畫面和操作。
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+Olo 填入相符的驗證碼後會通知你，不確定時會先詢問。
+
+Olo uses the Codex accounts in Token Pool order.
+Olo 依 Token Pool 中的順序使用 Codex 帳號。
+
+Other tasks
+其他工作
+
+Per screen:
+每個螢幕：
+
+Replay and video history
+重播和影片記錄
+
+Requires an infrared camera.
+需要紅外線攝影機。
+
+Sign-in, screen lock and password prompts
+登入、鎖定螢幕和密碼提示
+
+Sync, clipboard and the op command
+同步、剪貼簿和 op 指令
+
+Three touches type the key’s one-time code into the active app.
+觸碰三次即可在目前的 App 輸入金鑰的一次性驗證碼。
+
+Use for
+用途
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+用紅外線攝影機登入、解鎖螢幕和回應密碼提示。
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+天氣會分享所選地點逐小時預報的所有圖層。
+
+What the assistant sees
+助理可查看的內容
+
+Without automatic locking, anyone can use the computer while it’s on.
+關閉自動鎖定後，任何人都可以在開機時使用這部電腦。
+
+You approve new events and changes before Calendar saves them.
+行事曆會在你核准後儲存新行程和更改。
+
+Left index finger
+左手食指
+
+Left little finger
+左手小指
+
+Left middle finger
+左手中指
+
+Left ring finger
+左手無名指
+
+Left thumb
+左手拇指
+
+Right index finger
+右手食指
+
+Right little finger
+右手小指
+
+Right middle finger
+右手中指
+
+Right ring finger
+右手無名指
+
+Right thumb
+右手拇指
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+設定後，Armada 會檢查代理程式帳號，並為所選的每個程式加入 Olo 技能。
+
+Agent folder
+代理程式檔案夾
+
+Agent folder:
+代理程式檔案夾：
+
+Agent folder: {}
+代理程式檔案夾：{}
+
+Allow account MCP servers and connectors
+允許帳號的 MCP 伺服器和連接器
+
+Already installed
+已安裝
+
+Another program is being installed.
+正在安裝其他程式。
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity 會安裝到 ~/.local/bin 並自動更新。
+
+Antigravity updates itself.
+Antigravity 會自動更新。
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada 會檢查版本並更新 olo-agent-armada，若支援也會更新 olo-screens。這項操作不會登入。
+
+Armada could not read or save the program settings.
+Armada 無法讀取或儲存程式設定。
+
+Ask for approval
+請求核准
+
+Check quota for managed accounts
+檢查受管理帳號的配額
+
+Check the executable in Customize.
+請在「自訂」中檢查執行檔。
+
+Check write access to the account’s home folder.
+請檢查帳號個人檔案夾的寫入權限。
+
+Checking the version…
+正在檢查版本…
+
+Choose a Pi agent folder this account can read and write.
+請選擇此帳號可讀寫的 Pi 代理程式檔案夾。
+
+Choose a readable script on this host.
+請選擇此主機上可讀取的指令稿。
+
+Choose an agent program.
+請選擇代理程式。
+
+Choose an executable on this host or reset the command.
+請選擇此主機上的執行檔或重設指令。
+
+Choose an unprivileged host account.
+請選擇沒有特殊權限的主機帳號。
+
+Choose one script for the start command.
+請為啟動指令選擇一個指令稿。
+
+Choose settings supported by this program.
+請選擇此程式支援的設定。
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code 會安裝到 ~/.local/bin 並檢查 shell 設定。
+
+Close the quotation marks.
+請補上結尾引號。
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex 會安裝到 ~/.local/bin，可能會將該檔案夾加入 shell 設定檔。
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex 只提交部分請求供審核。其他指令可直接執行。
+
+Customize Agent Program
+自訂代理程式
+
+Customize {}
+自訂 {}
+
+Defaults for New Agents
+新代理程式的預設值
+
+Detected on this host: {}
+在此主機上偵測到：{}
+
+Environment
+環境
+
+Environment ({})
+環境（{}）
+
+Extra arguments
+額外引數
+
+Extra arguments:
+額外引數：
+
+Finish the account change before installing.
+請先完成帳號變更再安裝。
+
+Install Agent Program
+安裝代理程式
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+請先為此帳號安裝 Node.js 22.19 或以上版本及 npm，再安裝 Pi。
+
+Install curl, the interpreter and the required system tools on this host.
+請在此主機上安裝 curl、直譯器和所需的系統工具。
+
+Install the release host service to set up agent programs.
+請安裝正式版主機服務以設定代理程式。
+
+Install {}
+安裝 {}
+
+Install {} and Olo’s skills
+安裝 {} 和 Olo 技能
+
+Installation failed
+安裝失敗
+
+Installation stopped.
+安裝已停止。
+
+Installer command
+安裝指令
+
+Keep the arguments on one line.
+請將引數寫在同一行。
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+留空以自動偵測。變更在下次啟動或繼續執行代理程式時生效。
+
+Needs attention
+需要處理
+
+No sandbox
+無沙盒
+
+Only a verified host operator can manage agent programs.
+只有通過驗證的主機操作員才能管理代理程式。
+
+Only enable this for agents that need your connected services.
+僅為需要存取已連線服務的代理程式開啟此項。
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi 可直接載入專案工具。完整權限仍需另外設定。
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi 會安裝到 ~/.pi/agent。需要 Node.js 22.19 或以上版本及 npm。
+
+Program default
+程式預設值
+
+Refresh the program list and review the change again.
+請重新整理程式列表並再次檢視變更。
+
+Refresh the program list.
+請重新整理程式列表。
+
+Refresh the settings before saving.
+請先重新整理設定再儲存。
+
+Reinstall Agent Program
+重新安裝代理程式
+
+Reinstall…
+重新安裝…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+請移除不支援的引數。Armada 會提供模型、權限和工作階段。
+
+Reset to Default
+還原預設值
+
+Reset to Defaults
+還原所有預設值
+
+Sandbox:
+沙盒：
+
+Start command
+啟動指令
+
+Start command:
+啟動指令：
+
+Start command: {}
+啟動指令：{}
+
+Start in Auto mode
+以自動模式啟動
+
+The download failed. Check the host’s connection and try again.
+下載失敗。請檢查主機連線後再試一次。
+
+The host could not start the installer.
+主機無法啟動安裝程式。
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+主機服務已就緒。請在「供應商」中檢查 {}，或重新檢查主機以重試未完成的步驟。
+
+The installer failed. Check the account’s free space and permissions.
+安裝失敗。請檢查帳號的可用空間和權限。
+
+The program changed. Refresh and review it again.
+程式已變更。請重新整理後再次檢視。
+
+The program did not report its version. Check the executable in Customize.
+程式未回報版本。請在「自訂」中檢查執行檔。
+
+The publisher’s current release replaces version {} for this account.
+發行者的目前版本將取代此帳號的 {} 版。
+
+The service is stopping.
+服務正在停止。
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+此變更會立即影響此主機上的現有帳號。先前的讀數可能已過時。
+
+This host cannot run the installer.
+此主機無法執行安裝程式。
+
+Trust local project files
+信任本機專案檔案
+
+Try Again…
+再試一次…
+
+Updating Olo’s skills…
+正在更新 Olo 技能…
+
+Use literal arguments without shell commands or expansions.
+請使用字面引數，不要使用 shell 指令或展開式。
+
+Use the Vault for secrets. Armada checks each name before saving.
+請將機密存入保險庫。Armada 會在儲存前檢查每個名稱。
+
+Use the automatic reviewer
+使用自動審核
+
+Use the host service to check this program.
+請使用主機服務檢查此程式。
+
+Workspace write
+工作區可寫入
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} 無法更新 {} 中的 Olo 技能。請檢查檔案夾權限。
+
+{} on {} for {}
+{}，主機 {}，帳號 {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} 僅在缺少該程式時執行安裝程式。Armada 會檢查版本並更新技能。
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+請移除受保護或重複的變數。請將機密存入保險庫。
+
+Free 512 MB of memory on this host before installing Claude Code.
+請先在此主機上釋出 512 MB 記憶體再安裝 Claude Code。
+
+Update status unavailable
+無法取得更新狀態
+
+No pins updating
+沒有正在更新的釘選項目
+
+{n} pins updating
+other: 正在更新 {n} 個釘選項目
+
+Collapse apps on other workspaces
+收合其他工作區的 App
+
+Communication
+通訊
+
+Deskbar widgets
+Deskbar 小工具
+
+Development
+開發
+
+Devices
+裝置
+
+Don't fade when\nmouse is here
+滑鼠移到這裡時\n不要變暗
+
+Fade now when\nmouse is here
+滑鼠移到這裡時\n立即變暗
+
+Files and media
+檔案與媒體
+
+Find a setting…
+尋找設定…
+
+Find a widget…
+尋找小工具…
+
+Internet and location
+網際網路與位置
+
+Layout…
+佈局…
+
+Maintenance & security
+維護與安全
+
+No matching settings
+沒有符合的設定
+
+No matching widgets
+沒有符合的小工具
+
+Open the same settings from an app’s Preferences menu.
+也可以從各 App 的偏好設定選單開啟這些設定。
+
+Personal
+個人
+
+Placement
+放置方式
+
+Position
+位置
+
+Press Return to open the selected setting. Escape clears the search.
+按 Return 鍵開啟選取的設定。按 Esc 清除搜尋。
+
+Remove all widgets from Deskbar?
+要從 Deskbar 移除所有小工具嗎？
+
+Reset Widgets…
+重置小工具…
+
+Settings matching “{}”
+符合「{}」的設定
+
+Show a red dot for unread items
+用紅點標示未讀項目
+
+System tools
+系統工具
+
+Find an account…
+尋找帳號…
+
+Used by
+使用者
+
+No matching accounts
+沒有相符的帳號
+
+No {} accounts
+沒有{}帳號
+
+Add an account to choose what Olo can use.
+加入帳號並選擇 Olo 可用的內容。
+
+An agent sets up one Google Cloud project per account.
+代理程式會為每個帳號設定一個 Google Cloud 專案。
+
+Use an app password with mail and calendar access.
+請使用可存取郵件與行事曆的應用程式密碼。
+
+Edits sync back to your CalDAV server.
+變更會同步回 CalDAV 伺服器。
+
+Mail sends through SMTP and receives through IMAP.
+郵件透過 SMTP 傳送，透過 IMAP 接收。
+
+Terminal shows pull requests from public repositories only.
+終端機只顯示公開儲存庫的提取要求。
+
+Connect to see pull requests and checks for private repositories.
+連線後可查看私人儲存庫的提取要求與檢查。
+
+Olo stores the sign-in in your keyring.
+Olo 會將登入資訊儲存在鑰匙圈中。
+
+Get an API ID and hash from API development tools at my.telegram.org.
+從 my.telegram.org 的「API development tools」取得 API ID 與雜湊值。
+
+Olo notifications
+Olo 通知
+
+Notifications…
+通知…
+
+Banners, history and app overrides
+橫幅、記錄與個別應用程式設定
+
+Server Settings…
+伺服器設定…
+
+Olo checks only the domain for server settings.
+Olo 只會使用網域名稱查詢伺服器設定。
+
+Olo contacts the mail servers when you choose Add Account.
+選擇「加入帳號」後，Olo 才會連線至郵件伺服器。
+
+Use an app password if required. Olo saves it in the login keyring.
+如有需要，請使用應用程式密碼。Olo 會將它儲存在登入鑰匙圈中。
+
+Review both servers before Olo connects.
+請在 Olo 連線前檢查兩部伺服器。
+
+Choose what to save in the backup.
+選擇要備份的內容。
+
+Select all
+全選
+
+Data
+資料
+
+Protection
+保護
+
+sealed
+已加密
+
+sealed only
+必須加密
+
+Include passwords and sign-ins
+包含密碼與登入資訊
+
+Olo seals them with the password below.
+Olo 會使用下方密碼加密。
+
+Backup file
+備份檔案
+
+Choose a backup
+選擇備份
+
+You can review its contents before importing.
+可在匯入前檢查內容。
+
+Olo saves your current data before replacing the items you choose.
+Olo 會先儲存目前的資料，再取代所選項目。
+
+Index
+索引
+
+Space limit
+空間上限
+
+Auto (5%)
+自動 (5%)
+
+Auto ({})
+自動 ({})
+
+No age limit
+不限時間
+
+Include shared target files in the limit
+將共用目標檔案計入上限
+
+Unused entries
+未使用的項目
+
+Target folders
+目標檔案夾
+
+Clean when idle
+閒置後清理
+
+Clean target folders whose project is gone
+清理已刪除專案的目標檔案夾
+
+After a crash, kache may need to rebuild index.db.
+當機後，kache 可能需要重建 index.db。
+
+Compiles and tests
+編譯和測試
+
+Compiles at once
+同時編譯數
+
+One per processor
+每個處理器一個
+
+Slots per test
+每次測試的槽位
+
+Test wait
+測試等待時間
+
+A test runs without slots when its wait expires.
+等候逾時後，測試會直接執行，不占用槽位。
+
+Processor use
+處理器使用率
+
+Admit more work when there’s spare capacity
+有餘裕時接受更多工作
+
+Up to
+上限
+
+Only index.db changes. The store keeps copy-on-write.
+只會更改 index.db。儲存區繼續使用寫入時複製。
+
+This briefly restarts kache.
+這會短暫重新啟動 kache。
+
+Saved settings take effect when kache restarts.
+儲存的設定會在 kache 重新啟動後生效。
+
+Global
+全域
+
+Edit Skill
+編輯技能
+
+Remove this skill from Armada and keep its source folder?
+要從 Armada 移除此技能並保留來源資料夾嗎？
+
+Choose at least one project.
+請至少選擇一個專案。
+
+Select the projects for this shared entry.
+請選擇要共用此項目的專案。
+
+The saved skill has changed. Import it again.
+儲存的技能已變更。請重新匯入。
+
+Choose programs that read skills.
+請選擇可讀取技能的程式。
+
+Only imported skills can be changed here.
+此處只能變更已匯入的技能。
+
+Only a person can manage shared entries or sign in.
+只有使用者本人可以管理共用項目或登入。
+
+Operator Identity
+操作員身分
+
+This identity appears in activity and audit logs on every host.
+所有主機的活動和稽核記錄都會顯示此身分。
+
+Find a host…
+尋找主機…
+
+Containers
+容器
+
+More Actions
+更多動作
+
+Podman is off. Agents can’t run containers here.
+Podman 已關閉。代理程式無法在此執行容器。
+
+Agent account
+代理程式帳號
+
+Run as:
+執行身分：
+
+Use an account with administrator access.
+請使用具有管理員權限的帳號。
+
+Review the steps before making changes.
+變更前請檢查各個步驟。
+
+Working folder:
+工作檔案夾：
+
+Permissions
+權限
+
+Codex runs as the host account without a sandbox.
+Codex 使用主機帳號執行，不使用沙箱。
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+自動模式只檢查 Codex 送交審查的內容。授予完整權限後將略過這些檢查。
+
+{} gets these reminders each time it shortens its context.
+{} 每次縮短上下文時都會收到這些提醒。
+
+Add a reminder to keep an instruction across summaries.
+加入提醒，讓指示在每次摘要後保留下來。
+
+An empty field uses the default message.
+留空則使用預設訊息。
+
+Automatic answers
+自動回覆
+
+Automatically answer eligible prompts with Yes
+對符合條件的提示自動回答「是」
+
+Armada answers without a countdown.
+Armada 會立即回答，不倒數。
+
+Press Stop or type in the terminal to answer a prompt yourself.
+按下「停止」或在終端機中輸入即可自行回答。
+
+Only the prompt identified by the hook can receive an answer.
+只有掛鉤識別出的提示才能收到回覆。
+
+If a person must decide:
+需要人員決定時：
+
+Answer No
+回答「否」
+
+The command won’t run. Only a person can choose Yes.
+指令不會執行。只有人可以選擇「是」。
+
+The command runs without asking. Only a person can choose Yes.
+指令會直接執行，不再詢問。只有人可以選擇「是」。
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code 會等您回答。只有人可以選擇「是」。
+
+Changing these settings won’t restart {}.
+更改這些設定不會重新啟動 {}。
+
+{} resumes the marked conversation at its next start.
+{} 下次啟動時會繼續標記的對話。
+
+Recorded conversation
+記錄的對話
+
+(this computer) or
+（此電腦）或
+
+Agent Screens on this host run through it.
+此主機上的代理程式螢幕透過它運作。
+
+Always matches this Olo.
+一律與本機的 Olo 版本相符。
+
+An agent can say otherwise:
+代理程式可指定：
+
+Apply Selected…
+套用所選項目…
+
+Apply Suggested…
+套用建議…
+
+Ask to run commands on this computer
+要求在此電腦上執行指令
+
+Both ways
+雙向
+
+Brush shell
+Brush 殼層
+
+Component
+元件
+
+Desktop commands
+桌面指令
+
+Direction
+方向
+
+Fails
+工作失敗
+
+Finishes
+完成工作
+
+Host Actions
+主機操作
+
+Host Settings…
+主機設定…
+
+Keeps working with this computer off. You can’t watch it from here.
+此電腦關機後仍可運作，無法從此處觀看。
+
+Last sync
+上次同步
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+每個窗格使用獨立工作階段。SSH 預設每個連線允許十個工作階段。
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+在此執行 xdg-open、notify-send、op 和剪貼簿指令。
+
+Look at Screen
+檢視螢幕
+
+Needs my attention
+需要我處理
+
+No matching hosts
+找不到符合的主機
+
+No screens yet. Agents on the host start them.
+尚無螢幕。主機上的代理程式會啟動螢幕。
+
+Notify me when a background agent
+背景代理程式在以下情況下通知我
+
+Off in this host’s permissions.
+已在主機權限中關閉。
+
+On the host itself
+在主機上
+
+Only allow this for hosts you trust as much as this computer.
+請僅對與本機同樣可信的主機授予這些權限。
+
+Proposed change
+建議的變更
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+在主機上安裝 Olo 與 Chrome，以執行代理程式螢幕。
+
+Remove the desktop commands, skill and typing helper?
+移除桌面指令、技能和輸入輔助程式？
+
+Rex checks what you type against the host’s reply.
+Rex 會比對輸入內容與主機的回應。
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex 會在每部主機上安裝輔助程式，依序傳送按鍵。
+
+Rex server limits
+Rex 伺服器限制
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex 會等到本輪結束且窗格閒置。您的輸入優先。
+
+Runs from this computer over Rex (nothing installed on the host).
+在本機上透過 Rex 運作，無須在主機上安裝。
+
+Runs persistent sessions and shells on this host.
+在此主機上維持工作階段與 Shell 運作。
+
+Screens on this host
+此主機上的螢幕
+
+Sessions used in:
+工作階段使用時間：
+
+Set Up Account…
+設定帳號…
+
+Speeds up typing and powers remote files, sync and activity.
+加快輸入，並支援遠端檔案、同步和活動檢視。
+
+Temporary files
+暫存檔
+
+Tweaks
+微調
+
+Updates automatically when you connect.
+連線時自動更新。
+
+Updates only when you choose (needs root).
+僅在您選擇時更新（需要 root 權限）。
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+手動更新。下載 600 MB，在主機上佔用 2.2 GB。
+
+Where screens open by default
+預設開啟螢幕的位置
+
+You can watch it and take over. Needs this computer on and connected.
+可以觀看及接管。此電腦須保持開機和連線。
+
+in memory
+在記憶體中
+
+not installed
+未安裝
+
+on disk
+在磁碟上
+
+{n} forwarded ports
+other: {n} 個轉送連接埠
+
+{} of {} settings to change
+需變更 {} 項，共 {} 項
+
+{} settings to change
+需變更 {} 項設定
+
+{} tabs
+{} 個分頁
+
+Find a command or key…
+尋找指令或按鍵…
+
+Glow new windows
+醒目顯示新視窗
+
+Mouse and touchpad
+滑鼠和觸控板
+
+Mute input
+將輸入靜音
+
+Mute output
+將輸出靜音
+
+Return edits the selected shortcut.
+按 Return 鍵編輯所選的快速鍵。
+
+Second key
+第二個鍵
+
+Startup
+啟動
+
+This Mouse
+此滑鼠
+
+Try the keys
+測試按鍵
+
+Type a letter to choose an item. Esc hides the hints.
+輸入字母來選取項目。按 Esc 隱藏提示。
+
+Window titles
+視窗標題
+
+Train Again…
+重新訓練…
+
+No sound server is running.
+音效伺服器未執行。
+
+Mouse defaults
+滑鼠預設值
+
+Recommended for it: {}.
+此裝置的建議值為{}。
+
+{} characters
+{} 個字元
+
+Choose On or Scheduled to adjust warmth.
+選取「開」或「已計劃」即可調整色溫。
+
+Hold Fn for F1 to F12.
+按住 Fn 即可使用 F1 至 F12。
+
+Hold Fn to use the symbols on the keys.
+按住 Fn 即可使用按鍵上符號所示的功能。
+
+Press the Globe key alone to show emoji
+單按地球儀鍵顯示表情符號
+
+File Types
+檔案類型
+
+Find a file type or extension…
+尋找檔案類型或副檔名…
+
+Default app
+預設應用程式
+
+These choices apply wherever you open files and links.
+這些選擇適用於所有開啟檔案與連結的位置。
+
+No custom kinds
+沒有自訂類型
+
+Assigning an existing extension moves it to this kind.
+指派現有的副檔名會將其移到此類型。
+
+No Ethernet adapter
+沒有乙太網路轉接器
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+插入 USB 或 Thunderbolt 轉接器即可查看設定。
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+啟動熱點會中斷此轉接器的 Wi-Fi 連線。
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo 會保留 WireGuard 金鑰，連線期間只使用 VPN 的 DNS。
+
+Olo uses the first connected service. New services go last.
+Olo 使用清單中第一個已連線的服務。新服務排在最後。
+
+Restore Order
+回復順序
+
+Local host names will appear here.
+本機主機名稱會顯示在這裡。
+
+Limits end on disconnect or restart. An administrator must approve changes.
+中斷連線或重新啟動後限制失效。變更需要管理員核准。
+
+Power mode
+電源模式
+
+Activity Monitor shows which processes the supervisor flags.
+活動監視器會顯示監督程式標記的程序。
+
+Background programs
+背景程式
+
+Edit List…
+編輯列表…
+
+The nice value lasts until each program exits.
+nice 值會持續生效，直到各程式結束。
+
+Condition:
+條件：
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD 可縮短等待時間，但在大型建置期間可能使桌面變慢。
+
+Reserved processors: {}
+保留的處理器：{}
+
+Turn this off if the pointer or keyboard stops responding.
+如果指標或鍵盤沒有回應，請關閉此項。
+
+Changes affect the whole computer and require administrator approval.
+變更會影響整台電腦，需要管理員核准。
+
+Connection Details…
+連線詳細資訊…
+
+Drive Details…
+磁碟詳細資訊…
+
+PDF documents
+PDF 文件
+
+Word documents
+Word 文件
+
+Spreadsheets
+試算表
+
+Presentations
+簡報
+
+Pictures
+圖片
+
+Movies
+影片
+
+Archives
+壓縮檔
+
+Folders
+資料夾
+
+Web pages and links
+網頁與連結
+
+Email links
+電子郵件連結
+
+Enterprise
+企業級
+
+Secured, saved
+已加密，已儲存
+
+Secured
+已加密
+
+Open, saved
+開放，已儲存
+
+Received Bandwidth
+接收頻寬
+
+Received Delay
+接收延遲
+
+Received Jitter
+接收抖動
+
+Received Loss
+接收封包遺失
+
+Sent Bandwidth
+傳送頻寬
+
+Sent Delay
+傳送延遲
+
+Sent Jitter
+傳送抖動
+
+Sent Loss
+傳送封包遺失
+
+Unsecured
+未加密
+
+Not managed
+未受管理
+
+Waiting for a password…
+正在等待密碼…
+
+Getting an address…
+正在取得位址…
+
+Couldn't connect
+無法連線
+
+The password wasn't accepted.
+密碼遭拒。
+
+The network didn't answer.
+網路沒有回應。
+
+No address was given out.
+未分配位址。
+
+No adapter
+無介面卡
+
+Connected, no router
+已連線，無路由器
+
+sign-in needed
+需要登入
+
+Looking for AirPlay receivers…
+正在尋找 AirPlay 接收器…
+
+No AirPlay receivers answered on this network.
+此網路上沒有 AirPlay 接收器回應。
+
+Above Normal
+高於正常
+
+Address space
+位址空間
+
+All I/O
+全部 I/O
+
+Asking for full access…
+正在要求完整取用權限…
+
+At the 99th percentile
+第 99 百分位
+
+Batch
+批次處理
+
+Battery charge
+電池電量
+
+Battery power
+電池功率
+
+Below Normal
+低於正常
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo 降低建置等背景工作的優先順序，讓目前的應用程式和 Olo 保持快速回應，並監測程序停滯、記憶體洩漏和用量過高的情況。
+
+CPU frequency
+CPU 頻率
+
+CPU pressure
+CPU 壓力
+
+CPU usage
+CPU 使用率
+
+Cached memory
+快取記憶體
+
+Capture debug information
+收集偵錯資訊
+
+Cluster {}
+核心叢集 {}
+
+Control group
+控制群組
+
+Copy Command Line
+拷貝命令列
+
+Copy Command Lines
+拷貝命令列
+
+Copy Process ID
+拷貝程序 ID
+
+Copy Process IDs
+拷貝程序 ID
+
+Core file size
+核心傾印大小
+
+Core {}
+核心 {}
+
+Cores {} to {}
+核心 {} 至 {}
+
+Data size
+資料大小
+
+Decoder
+解碼器
+
+Disk read
+磁碟讀取
+
+Disk write
+磁碟寫入
+
+Drawing a frame, 95th percentile
+繪製耗時，第 95 百分位
+
+Dropped in the last minute
+上一分鐘掉格
+
+Each takes
+每次要求
+
+Encoder
+編碼器
+
+Errors
+錯誤
+
+Every program's
+所有程式
+
+Every thermal sensor
+所有溫度感測器
+
+Failing
+即將故障
+
+File locks
+檔案鎖
+
+File size
+檔案大小
+
+Finding
+檢查結果
+
+First to Go
+最先結束
+
+Frames a second
+每秒影格數
+
+Full in
+充飽還需
+
+Good
+良好
+
+Highest
+最高
+
+I/O pressure
+I/O 壓力
+
+I/O stalled (all)
+全部等待 I/O
+
+Isolated
+已隔離
+
+Its environment can be seen with full access.
+有完整取用權限即可查看其環境。
+
+Its memory each holds
+各程式使用的顯示記憶體
+
+Its memory each holds (other users' need full access)
+各程式使用的顯示記憶體（查看其他使用者需完整取用權限）
+
+Its open files can be seen with full access.
+有完整取用權限即可查看開啟的檔案。
+
+Its share
+所占份額
+
+Its share, of files
+檔案份額
+
+Its share, private
+私有份額
+
+Kernel Tuning
+核心參數
+
+Lasts
+剩餘時間
+
+Leaves zombies
+留下殭屍程序
+
+Locked in memory
+鎖定於記憶體
+
+Locked memory
+鎖定的記憶體
+
+Lowest
+最低
+
+May run on:
+允許使用的 CPU：
+
+Memory keeps growing
+記憶體用量持續增加
+
+Memory on the GPU
+顯示記憶體
+
+Memory stalled (all)
+全部等待記憶體
+
+Network Interface
+網路介面
+
+Network Interfaces
+網路介面
+
+Network receive
+網路接收
+
+Network send
+網路傳送
+
+Nice priority
+nice 優先順序
+
+No compressed swap
+無壓縮交換空間
+
+None: a kernel thread
+無（核心執行緒）
+
+Normally
+一般
+
+Not running
+未執行
+
+Nothing: it's asleep
+無（休眠中）
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+已關閉。開啟後，Olo 降低建置等背景工作的優先順序，讓目前的應用程式和 Olo 保持快速回應，並監測程序停滯、記憶體洩漏和用量過高的情況。
+
+Open Files
+開啟的檔案
+
+Pending signals
+待處理訊號
+
+Private, changed
+私有，已修改
+
+Private, unchanged
+私有，未修改
+
+Processors
+處理器
+
+Programs of other users show no name without full access
+查看其他使用者的程式名稱需完整取用權限
+
+Reaching app_server, typically
+抵達 app_server 的一般耗時
+
+Read-only
+唯讀
+
+Real-time (first in, first out)
+即時（先進先出）
+
+Real-time (round-robin)
+即時（輪流）
+
+Received and sent
+接收與傳送
+
+Render
+算繪
+
+Reports a second
+每秒回報數
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+移動滑鼠時遺失回報。可能是 USB 自動暫停使接收器休眠（Olo 的 udev 規則可防止休眠），或 2.4 GHz 連線遺失封包。請將接收器移近滑鼠。
+
+Resident
+常駐記憶體
+
+Resources
+資源
+
+Scan-out
+畫面輸出
+
+Scheduling
+排程
+
+Seems stuck
+似乎已停滯
+
+Shared, changed
+共享，已修改
+
+Shared, unchanged
+共享，未修改
+
+Show Program in Tracker
+在 Tracker 中顯示程式
+
+Show Programs in Tracker
+在 Tracker 中顯示程式
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+app_server 的繪圖執行緒也負責處理觸控板回報，執行緒忙碌導致部分觸控事件延遲。
+
+Sooner
+較早
+
+Stack size
+堆疊大小
+
+Swap in memory, compressed
+記憶體中的壓縮交換空間
+
+Swap space
+交換空間
+
+Swapped out
+已換出
+
+System time
+系統時間
+
+Temperatures
+溫度
+
+The mouse's reports arrive as they should
+滑鼠回報接收正常
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+監控未發現此程序有問題，也未更改其優先順序。
+
+The supervisor is off
+監控已關閉
+
+Touch the pad to see how quickly its reports arrive
+觸碰觸控板以查看延遲
+
+Touches reach app_server as they come
+觸控事件即時送達 app_server
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+在效能偏好設定或 Deskbar 儀表中開啟監控後，系統會降低背景工作的優先順序，並監測程序停滯、記憶體洩漏和用量過高的情況。
+
+Urgent
+緊急
+
+Used memory
+已用記憶體
+
+User time
+使用者時間
+
+Waiting for I/O
+等待 I/O
+
+What each part draws
+各元件耗電量
+
+What it maps can be seen with full access.
+有完整取用權限即可查看記憶體對映。
+
+Worn
+已耗損
+
+hard disk
+傳統硬碟
+
+of {} · {} available
+共 {} · 可用 {}
+
+removable
+可移除
+
+resting
+閒置
+
+solid-state
+固態硬碟
+
+still
+靜止
+
+unlimited
+無限制
+
+{n} findings
+other: {n} 項檢查結果
+
+{n} processes
+other: {n} 個程序
+
+{} (1, 5 and 15 minutes)
+{}（1、5 和 15 分鐘）
+
+{} (read-only)
+{}（唯讀）
+
+{} driver
+{} 驅動程式
+
+{} driver · asleep: nothing is using it
+{} 驅動程式 · 未使用，已休眠
+
+{} holds
+{} 已用
+
+{} hours, {} times
+{} 小時，{} 次
+
+{} read, {} written
+讀取 {}，寫入 {}
+
+{} urgent
+其中 {} 項緊急
+
+{} voluntary, {} forced
+自願 {}，非自願 {}
+
+{}% sure
+可信度 {}%
+
+{}: {} to {}, now {}
+{}：{} 至 {}，目前 {}
+
+GPU Clock
+GPU 時脈
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server 尚未回報顯示器資訊，或此工作階段沒有自己的顯示器。
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+每次掉格時，app_server 都會Logs繪製總時間、各步驟所需時間、垂直空白後的顯示延遲及其他延遲原因。開啟「Logs」，以「frames」篩選。Logs會持續到 app_server 重新啟動。
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush 的灰色提示可由這部電腦上的小型指令模型產生。模型會參考輸入內容、檔案夾、目前 shell 中先前的指令、時間和星期。可在「偏好設定」▸「Terminal」中開啟。
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+已開啟。下次輸入時 brush 會啟動 olo-complete。
+
+TCP's bytes, each second
+每秒 TCP 位元組數
+
+TCP's bytes, each second (other users' need full access)
+每秒 TCP 位元組數（查看其他使用者需完整取用權限）
+
+Cool: a little ahead of the heat
+涼爽（稍早開始散熱）
+
+Cooler: well ahead of the heat, and louder
+更涼爽（更早開始散熱，噪音更大）
+
+Coolest: at the first sign of work, the loudest
+最涼爽（一有負載就開始散熱，噪音最大）
+
+Auto: the firmware's own curve
+自動（韌體的風扇曲線）
+
+realtime
+即時
+
+{} idle
+{} 閒置
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{}（{}）：nice {} → {}，排程 {}，I/O {}{}，原因：{}
+
+and {} as a whole idle
+且整個 {} 單元閒置
+
+Full Access
+完整取用權限
+
+Asking for Full Access…
+正在要求完整取用權限…
+
+Force Quit
+強制結束
+
+Hang Up (reload)
+中斷連線（重新載入）
+
+Quit and Dump Core
+結束並產生核心傾印
+
+Terminate
+終止
+
+Kill
+強制終止
+
+User Signal 1
+使用者訊號 1
+
+User Signal 2
+使用者訊號 2
+
+bytes
+位元組
+
+locks
+鎖定
+
+processes
+行程
+
+seconds
+秒
+
+signals
+訊號
+
+Allow {} to sign this release?
+允許 {} 為此版本簽署嗎？
+
+Approve Once
+僅允許一次
+
+Approved one signature for {} on {} {}.
+已允許 {} 為 {} {} 簽署一次。
+
+Ask Before Signing
+簽署前詢問
+
+Declined the signing request from {} for {} {}.
+已拒絕 {} 為 {} {} 簽署的要求。
+
+Edit Vault Item
+編輯保險庫項目
+
+Expires in {} · {}
+剩餘 {} · {} 到期
+
+Keep current sharing
+保留目前的共享設定
+
+Key Use
+金鑰用途
+
+Key Use:
+金鑰用途：
+
+Key fingerprint (SHA-256)
+金鑰指紋 (SHA-256)
+
+Name, tag, vault, username or address
+名稱、標籤、保險庫、使用者名稱或位址
+
+No matching items
+沒有符合的項目
+
+Password or key:
+密碼或金鑰：
+
+Release tag
+版本標籤
+
+Review Signing
+審核簽署要求
+
+Review signing:
+審核簽署：
+
+SSH if supported
+支援時使用 SSH
+
+Search titles and tags
+搜尋標題和標籤
+
+Sending answer…
+正在傳送答覆…
+
+Separate tags with commas
+以半形逗號分隔標籤
+
+Sharing:
+共享：
+
+Sign extensions (RSA)
+簽署擴充功能 (RSA)
+
+Sign releases (Ed25519)
+簽署版本 (Ed25519)
+
+Sign releases (ML-DSA-87)
+簽署版本 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+簽署還需要針對代理程式本次執行、儲存庫和版本標籤的授權。
+
+Signing digest (SHA-256)
+待簽署資料摘要 (SHA-256)
+
+Signing request
+簽署要求
+
+Stop sharing this item before changing Key Use.
+變更金鑰用途前，請停止共享此項目。
+
+Tags
+標籤
+
+The Vault changed. Open the item again.
+保險庫已變更。請重新開啟此項目。
+
+This signing request expired.
+此簽署要求已過期。
+
+This signing request was answered or cancelled.
+此簽署要求已答覆或取消。
+
+{n} signing requests
+other: {n} 個簽署要求
+
+{} on {} · Run {}
+{} · 主機 {} · 第 {} 次執行
+
+{} wants to sign {} {}
+{} 要求簽署 {} {}
+
+Check Pi settings
+檢查 Pi 設定
+
+Check Pi’s auth.json and models.json files.
+請檢查 Pi 的 auth.json 和 models.json 檔案。
+
+Use /login in Pi or set a provider API key.
+請在 Pi 中執行 /login 或設定供應商的 API 金鑰。
+
+Find Agents…
+尋找代理程式…
+
+Focus Message
+將焦點移至訊息輸入欄
+
+Helm / Project
+Helm / 專案
+
+Section 5
+區段 5
+
+Section 6
+區段 6
+
+Section 7
+區段 7
+
+Section 8
+區段 8
+
+Switch Project…
+切換專案…
+
+Status Views
+狀態檢視

@@ -266,7 +266,7 @@ impl MessageTo {
 }
 
 impl ArmadaApp {
-    fn message_row(&self, from: MessageFrom) -> &MessageRow {
+    pub(super) fn message_row(&self, from: MessageFrom) -> &MessageRow {
         match from {
             MessageFrom::Agent => &self.agent_message,
             MessageFrom::Status => &self.status_message,
@@ -801,9 +801,6 @@ impl ArmadaApp {
             .children(history_buttons)
             .child(div().flex_1().min_w_0().h(px(field_h)).child(well))
             .child(send);
-        if matches!(from, MessageFrom::Agent) {
-            self.message_lines = lines;
-        }
         // (Files dropped anywhere on it are attached: on its field, on Attach… or Send, on what
         // is attached, in the gaps between. While what it takes is dragged over it, it outlines
         // itself, as the kit's drop targets do, a little outside its controls; what it won't
@@ -1259,8 +1256,13 @@ mod tests {
         assert_eq!(ask(&window, |app, cx| app.pins_message.field.read(cx).text().to_owned()), "Kept for later");
         window.close();
 
-        // Too short for both (a horizontal third's room): the bar gives way, the pin stays.
-        let window = open(None, conn, 250.0, vec![pinned.clone()]);
+        // With the sidebar hidden the section picker takes a row. The pin stays.
+        let window = open(None, conn, crate::MIN_HEIGHT, vec![pinned.clone()]);
+        ask(&window, |app, cx| {
+            app.side_pane.set_collapsed(true);
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
         assert!(shows(&window, "Standup") && !ask(&window, |app, _| app.pins_bar_drawn), "the bar stood in a tab too short for it and the pins");
         assert!(!nodes(&window).iter().any(|n| n.name.as_deref() == Some("Message")), "the bar's field is in a tab too short for it");
         window.close();
@@ -1435,7 +1437,7 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
-        let words = "Please read the release notes for the new build before Friday, and say what you would change in them, which of the pictures should go, and whether the part about the installer says enough.";
+        let words = "Please read the release notes for the new build before Friday, and say what you would change in them, including the pictures.";
         ask(&window, move |app, cx| {
             app.connecting = true;
             app.active_tree = Some("site".into());
@@ -1501,7 +1503,7 @@ mod tests {
         // frame after the well is as tall as it may be.)
         ask(&window, move |app, cx| {
             app.tab = MainTab::Agent;
-            let long = words.repeat(4);
+            let long = words.repeat(6);
             app.message_row(MessageFrom::Agent).field.update(cx, |f, cx| f.set_text(long.as_str(), cx));
             cx.invalidate();
         });

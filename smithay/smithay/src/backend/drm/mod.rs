@@ -184,8 +184,16 @@ fn planes(
         })?;
         let filter = info.possible_crtcs();
         if resources.filter_crtcs(filter).contains(crtc) {
-            let zpos = plane_zpos(dev, plane).ok().flatten();
             let type_ = plane_type(dev, plane)?;
+            // (Olo: a cursor plane goes where each commit puts it.)
+            let top = if type_ == PlaneType::Cursor {
+                cursor_top_zpos(dev, plane).ok().flatten()
+            } else {
+                None
+            };
+            let zpos = top
+                .map(|z| z as i32)
+                .or_else(|| plane_zpos(dev, plane).ok().flatten());
             let formats = plane_formats(dev, plane)?;
             let size_hints = plane_size_hints(dev, plane)?;
             let plane_info = PlaneInfo {
@@ -305,6 +313,60 @@ fn plane_zpos(dev: &(impl ControlDevice + DevPath), plane: plane::Handle) -> Res
         }
     }
     Ok(None)
+}
+
+/// Olo: the top of a cursor plane's `zpos`, where it can be set; None
+/// where the driver fixes it (i915, amdgpu) or has none. Planes keep the
+/// `zpos` the last DRM master gave them: with msm's primary planes left
+/// at 255 and its cursor planes at 0, the pointer was under the desktop,
+/// gone wherever the plane held it (the AYN Thor, 2026-12-16). So each
+/// commit of a cursor plane sets it.
+fn cursor_top_zpos(
+    dev: &(impl ControlDevice + DevPath),
+    plane: plane::Handle,
+) -> Result<Option<u64>, DrmError> {
+    let access = |errmsg, source| {
+        DrmError::Access(AccessError {
+            errmsg,
+            dev: dev.dev_path(),
+            source,
+        })
+    };
+    let props = dev
+        .get_properties(plane)
+        .map_err(|e| access("Failed to get properties of plane", e))?;
+    for &id in props.as_props_and_values().0 {
+        let info = dev
+            .get_property(id)
+            .map_err(|e| access("Failed to get property info", e))?;
+        if info.name().to_str() == Ok("zpos") {
+            return Ok(top_of_zpos(info.mutable(), &info.value_type()));
+        }
+    }
+    Ok(None)
+}
+
+/// The highest value a `zpos` property takes, if it can be set.
+fn top_of_zpos(mutable: bool, kind: &drm::control::property::ValueType) -> Option<u64> {
+    use drm::control::property::ValueType;
+    match kind {
+        _ if !mutable => None,
+        ValueType::UnsignedRange(_, max) => Some(*max),
+        // (drm-rs takes a range from 0 to 1 for a boolean.)
+        ValueType::Boolean => Some(1),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_a_settable_zpos_has_a_top() {
+    use drm::control::property::ValueType;
+    // msm's, which the last DRM master may have left at any value.
+    assert_eq!(top_of_zpos(true, &ValueType::UnsignedRange(0, 255)), Some(255));
+    assert_eq!(top_of_zpos(true, &ValueType::Boolean), Some(1));
+    // Fixed by the driver, or not a range: never written.
+    assert_eq!(top_of_zpos(false, &ValueType::UnsignedRange(2, 2)), None);
+    assert_eq!(top_of_zpos(true, &ValueType::Unknown), None);
 }
 
 fn plane_formats(dev: &(impl ControlDevice + DevPath), plane: plane::Handle) -> Result<FormatSet, DrmError> {

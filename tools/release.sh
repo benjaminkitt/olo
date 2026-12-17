@@ -19,10 +19,10 @@
 #
 # VERSION is the date and the commit (2026.11.07-60cbfff5). The bundle
 # holds, under olo/:
-#   bin/       every olo-* program, pam_olo_keyring.so and
+#   bin/       the desktop programs, pam_olo_keyring.so and
 #              libpam_olo_face.so, each with its symbol table and without
 #              its line tables (below)
-#   share/olo/ Olo's data: icons, brand, fonts, the models that read
+#   share/olo/ Browser's signed engine, icons, brand, fonts, the models that read
 #              text in pictures, the themes' icons (what an upgrade
 #              installs: crates/session/src/upgrade.rs); the wallpapers'
 #              archive holds olo/share/olo/wallpapers
@@ -30,6 +30,8 @@
 #              session entry, udev rules, PAM services, the login screen's
 #              unit, user and folders (data/session, udev, pam, systemd,
 #              sysusers, tmpfiles)
+#   platform-fixes/ source patches and tests for distribution maintainers.
+#              Setup leaves them in the archive.
 #   VERSION, LICENSE
 # Every program it ships, in the bundle and beside it, keeps its symbol
 # table and loses its line tables (`strip --strip-debug`): a crash report
@@ -38,13 +40,14 @@
 # 2026-12-10, the symbols made the bundle 9.0% larger (725.8 MB to 790.9)
 # and its programs 27% (2.4 GB to 3.1 installed); with the line tables
 # too the bundle was 116% larger, which Ben chose not to ship (request 97).
-# Run `jato build --release --workspace` first. This script packages
-# the build. Publishing to GitHub is a separate step.
+# tools/browser/release-engine builds the workspace and signs Browser
+# before this step. Publishing to GitHub is a separate step.
 set -eu
 cd "$(dirname "$0")/.."
 OUT=${1:-target/dist}
 ARCH=$(uname -m)
 VERSION="${OLO_RELEASE_VERSION:-$(date -u +%Y.%m.%d)-$(git rev-parse --short=8 HEAD)}"
+case "$VERSION" in '' | [!a-zA-Z0-9]* | *[!a-zA-Z0-9._-]*) echo "Invalid release name" >&2; exit 1 ;; esac
 if [ -x target/release/olo-armada ]; then
     sh tools/verify-armada-elevation.sh target/release/olo-armada target/elevation/release
 fi
@@ -61,7 +64,8 @@ for b in target/release/olo-*; do
     # its agents service, so it answers 126 for what Rex asks a local host.
     # Rex carries the agents-capable build itself and installs it on a host
     # — HACKING, "A helper on the host"; BUG-29.)
-    case "$name" in *.*) continue ;; olo-installer | olo-scx-lavd | olo-rex-link) continue ;; esac
+    # Only the worker in the signed directory loads the matching adapter.
+    case "$name" in *.*) continue ;; olo-installer | olo-scx-lavd | olo-rex-link | olo-browser-engine | olo-browser-package) continue ;; esac
     strip --strip-debug -o "$STAGE/olo/bin/$name" "$b"
 done
 strip --strip-debug -o "$STAGE/olo/bin/pam_olo_keyring.so" target/release/libpam_olo_keyring.so
@@ -76,6 +80,17 @@ strip --strip-debug -o "$STAGE/olo/bin/libpam_olo_face.so" target/release/libpam
 # not in the repository), which went into the bundle and made it 4.7 GB
 # (2026-11-17; GitHub takes 2 GiB a file).
 SHARE="$STAGE/olo/share/olo"
+# Older updaters copy regular files under share/olo. Each release gets
+# its own receipt so the updater can keep the previous set for rollback.
+engine="$SHARE/Browser/Engine"
+setdir=target/browser-release
+cmp "$STAGE/olo/bin/olo-browser" "$setdir/bin/olo-browser"
+digest=$(sha256sum "$setdir/Browser.json")
+digest=${digest%% *}
+mkdir -p "$engine/Releases" "$engine/Versions"
+cp -a --reflink=auto "$setdir" "$engine/Versions/$digest"
+printf '%s\n' "$digest" > "$engine/Releases/$VERSION"
+target/release/olo-browser-package verify-release "$STAGE/olo"
 # An icon set's drawings (svg/), and a theme's colours for the classic
 # set's (recolour.txt); not its sources.
 drawings() {
@@ -88,10 +103,11 @@ for theme in data/themes/*/; do
     theme=${theme%/}
     if [ -d "$theme/icons" ]; then drawings "$theme/icons" "$SHARE/themes/${theme##*/}/icons"; fi
 done
-# The brand's pictures, the fonts, the models that read the text in
-# pictures and that know a face (both were left out: a released Olo
-# read no text and had no face unlock).
-cp -r data/brand data/fonts data/ocr data/face "$SHARE/"
+# The word catalogs, the accent lists, the brand's pictures, the
+# fonts, the models that read the text in pictures and that know a face
+# (both were left out: a released Olo read no text and had no face
+# unlock).
+cp -r data/accents data/brand data/fonts data/ocr data/face data/words "$SHARE/"
 # The wallpaper pack has its own archive to stay under GitHub's 2 GiB
 # limit. Use the last wallpaper commit time for the whole pack. For an
 # exported tree, set OLO_RELEASE_VERSION and SOURCE_DATE_EPOCH.
@@ -108,6 +124,19 @@ done
 echo "$VERSION" > "$STAGE/olo/VERSION"
 # (MIT: the notice goes with every copy.)
 cp LICENSE "$STAGE/olo/LICENSE"
+# Keep the system package fixes outside the trees that Setup installs.
+# Copy only the sources, even if someone ran a replay in this folder.
+(
+    mkdir "$STAGE/olo/platform-fixes"
+    patches=$(cd "$STAGE/olo/platform-fixes" && pwd)
+    cd tools/dev/platform-fixes
+    cp --parents README.md verify \
+        pipewire/0001-pulse-capture.patch pipewire/0002-raop-latency.patch \
+        pipewire/COPYING pipewire/LICENSE pipewire/pulse.c pipewire/raop.c \
+        pipewire/rtp.c pipewire/matrix.py pipewire/replay \
+        passt/0001-splice-close.patch passt/GPL-2.0-or-later.txt passt/splice.c passt/replay \
+        "$patches"
+)
 BUNDLE="olo-$VERSION-$ARCH.tar.zst"
 tar -C "$STAGE" --owner=0 --group=0 --numeric-owner --sort=name -cf - olo | zstd -q -19 --long=27 -T0 -o "$OUT/$BUNDLE" -f
 # (The pictures are compressed already: packed fast.)

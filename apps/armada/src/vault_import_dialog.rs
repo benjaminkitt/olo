@@ -1,5 +1,5 @@
 //! Importing items from a person's own password store (Olo Passwords or 1Password, through
-//! `op`) into a project's Vault, which every agent of the project can read and use. (Adding
+//! `op`) into a project’s Vault. (Adding
 //! one by hand is the Vault's Add Item…, `vault_add_dialog`.)
 //!
 //! A real store has thousands of items, so the list is one to work in: it loads as the
@@ -33,6 +33,8 @@ pub struct VaultImportDialog {
     /// Who will use what is imported, as the host says.
     reach: crate::vault_tab::VaultReach,
     share: bool,
+    choice: Option<crate::vault_key::Choice>,
+    chosen_key: Option<String>,
     search: Child<TextField>,
     /// Every item the store listed, and what each is searched by (lower case).
     items: Vec<OpItemOverview>,
@@ -62,6 +64,7 @@ pub struct VaultImportDialog {
 
 #[derive(Clone)]
 pub enum VaultImportMsg {
+    Policy(crate::vault_key::Change),
     Reload,
     /// The store is still being read: its busy bar moves on.
     Tick,
@@ -84,7 +87,7 @@ pub enum VaultImportMsg {
 
 /// What an item is searched by.
 fn haystack(item: &OpItemOverview) -> String {
-    format!("{}\n{}\n{}\n{}", item.title, item.vault_name, item.username.as_deref().unwrap_or(""), item.url.as_deref().unwrap_or("")).to_lowercase()
+    format!("{}\n{}\n{}\n{}\n{}", item.tags.join("\n"), item.title, item.vault_name, item.username.as_deref().unwrap_or(""), item.url.as_deref().unwrap_or("")).to_lowercase()
 }
 
 /// The rows of `haystacks` that hold every word of `query`, in vault `vault` when one is named.
@@ -101,7 +104,7 @@ impl VaultImportDialog {
     }
 
     fn new(conn: Arc<ArmadaConn>, tree_id: String, reach: crate::vault_tab::VaultReach, on_imported: OnVaultImported, cx: &mut Cx<Self>) -> Self {
-        let search = cx.new_view(|_| TextField::new().name("Search").hint("Name, vault, username or address"));
+        let search = cx.new_view(|_| TextField::new().name("Search").hint("Name, tag, vault, username or address"));
 
         cx.subscribe(&search, |this, ev: &TextFieldEvent, cx| match ev {
             TextFieldEvent::Changed | TextFieldEvent::Typed(_) => this.message(VaultImportMsg::Narrowed, cx),
@@ -113,6 +116,8 @@ impl VaultImportDialog {
             conn,
             tree_id,
             reach,
+            choice: (reach == crate::vault_tab::VaultReach::Keys).then(crate::vault_key::Choice::new),
+            chosen_key: None,
             share: true,
             search,
             items: Vec::new(),
@@ -153,6 +158,7 @@ impl VaultImportDialog {
         // (What was chosen goes with the list it was chosen in: left, the button went
         // on saying "Import 4 Items" of rows no longer shown.)
         self.list.state_mut().selected.clear();
+        self.selection_changed();
         if self.tick.is_none() {
             self.tick = Some(cx.every(std::time::Duration::from_millis(250), || VaultImportMsg::Tick));
         }
@@ -179,6 +185,7 @@ impl VaultImportDialog {
         self.shown = narrow(&self.items, &self.haystacks, self.search.read(cx).text(), vault.as_deref());
         // (A selection is of rows: what they were is gone once the rows change.)
         self.list.state_mut().selected.clear();
+        self.selection_changed();
         cx.invalidate();
     }
 
@@ -187,7 +194,21 @@ impl VaultImportDialog {
         self.list.selected_rows().into_iter().filter_map(|row| self.shown.get(row)).filter_map(|&i| self.items.get(i)).cloned().collect()
     }
 
+    // A Key Use belongs to the one item selected when it was chosen.
+    // Keep the sharing preset when selecting a new item or a batch.
+    fn selection_changed(&mut self) {
+        if let Some(id) = &self.chosen_key
+            && !matches!(self.selected().as_slice(), [item] if &item.id == id)
+        {
+            self.chosen_key = None;
+            if let Some(choice) = &mut self.choice {
+                choice.clear_use();
+            }
+        }
+    }
+
     fn import_selected(&mut self, cx: &mut Cx<Self>) {
+        self.selection_changed();
         let picked = self.selected();
         // (Nor while the store is read: the list of before stays up for the first half
         // second of a Reload, and a row of it opened then, by a double click or Return,
@@ -200,6 +221,7 @@ impl VaultImportDialog {
         self.error = None;
         let (conn, tree_id, messenger) = (self.conn.clone(), self.tree_id.clone(), cx.messenger());
         let share = self.share;
+        let choice = self.choice;
         olo_kit::app_kit::pool::run(move || {
             let mut failed = Vec::new();
             for item in picked {
@@ -208,7 +230,7 @@ impl VaultImportDialog {
                 }
                 // (By its id, in its vault: two items may share a name, and a name may hold a `/`.)
                 let res = olo_armada_proto::op_cli::fetch_item(&item.id, Some(&item.vault_name)).map_err(|e| e.to_string()).and_then(|got| {
-                    match conn.call(VaultPrivateImport {
+                    let item = VaultPrivateImport {
                         tree_id: tree_id.clone(),
                         title: got.title,
                         category: got.category,
@@ -216,7 +238,9 @@ impl VaultImportDialog {
                         username: got.username,
                         source_op_ref: Some(got.source_op_ref),
                         fields: got.fields,
-                    }.request(share))? {
+                    };
+                    let request = if let Some(choice) = choice { olo_armada_proto::Request::VaultPut { item, options: choice.options(Some(got.tags)) } } else { item.request(share) };
+                    match conn.call(request)? {
                         ResponseData::VaultItem(summary) => Ok(Box::new(summary)),
                         _ => Err(olo_kit::words::tr("the host answered something else than the item").into()),
                     }
@@ -293,8 +317,22 @@ impl View for VaultImportDialog {
                 self.vault_idx = i;
                 self.renarrow(cx);
             }
-            VaultImportMsg::SelectionChanged | VaultImportMsg::Sorted => cx.invalidate(),
+            VaultImportMsg::SelectionChanged | VaultImportMsg::Sorted => {
+                self.selection_changed();
+                cx.invalidate();
+            }
             VaultImportMsg::ImportSelected => self.import_selected(cx),
+            VaultImportMsg::Policy(change) => {
+                if matches!(change, crate::vault_key::Change::Use(_)) {
+                    let selected = self.selected();
+                    let [item] = selected.as_slice() else { return };
+                    self.chosen_key = Some(item.id.clone());
+                }
+                if let Some(choice) = &mut self.choice {
+                    choice.change(change);
+                    cx.invalidate();
+                }
+            }
             VaultImportMsg::Share(share) => {
                 self.share = share;
                 cx.invalidate();
@@ -336,7 +374,12 @@ impl View for VaultImportDialog {
         let chosen = self.list.state().selected.len();
         let busy = self.importing.is_some();
 
-        let cols = crate::fit_titles(vec![Column::new("Item", 250.0), Column::new("Vault", 120.0), Column::new("Username", 190.0)], 0, 160.0);
+        let cols = if self.items.iter().any(|item| !item.tags.is_empty()) {
+            vec![Column::new("Item", 180.0), Column::new("Vault", 100.0), Column::new("Username", 150.0), Column::new("Tags", 130.0)]
+        } else {
+            vec![Column::new("Item", 250.0), Column::new("Vault", 120.0), Column::new("Username", 190.0)]
+        };
+        let cols = crate::fit_titles(cols, 0, 140.0);
         // (The rows found, in the order of the title clicked: by name, by vault, by username,
         // an item with none last.)
         let (items, shown) = (&self.items, &self.shown);
@@ -345,6 +388,7 @@ impl View for VaultImportDialog {
             match column {
                 0 => crate::sort_text(&item.title),
                 1 => crate::sort_text(&item.vault_name),
+                3 => crate::sort_text(item.tags.join(", ")),
                 _ => crate::sort_text(item.username.as_deref().unwrap_or_default()),
             }
         });
@@ -354,6 +398,7 @@ impl View for VaultImportDialog {
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
             match cell.column {
                 0 => cell.text(g, item.title.clone()),
+                3 => cell.text_with(g, item.tags.join(", "), style::ui_font(FontWeight::NORMAL), quiet),
                 1 => cell.text_with(g, item.vault_name.clone(), style::ui_font(FontWeight::NORMAL), quiet),
                 2 => cell.text_with(g, item.username.clone().unwrap_or_else(|| "—".into()), style::ui_font(FontWeight::NORMAL), quiet),
                 _ => {}
@@ -430,7 +475,10 @@ impl View for VaultImportDialog {
                 ),
             )
             .child(div().h(px(232.0)).w_full().child(listed));
-        if self.reach == crate::vault_tab::VaultReach::Selective {
+        if let Some(choice) = self.choice {
+            let divider = olo_kit::widgets::divider_for(&["Key Use:", "Sharing:"]);
+            store_box = store_box.child(choice.controls(cx, VaultImportMsg::Policy, divider, !busy, chosen == 1));
+        } else if self.reach == crate::vault_tab::VaultReach::Selective {
             store_box = store_box.child(CheckBox::new("Share with project’s agents", self.share).enabled(!busy).on_toggle(cx.msg_with(|v: &bool| VaultImportMsg::Share(*v))));
         }
         let store_box = store_box.child(actions);
@@ -459,7 +507,7 @@ mod tests {
     use super::*;
 
     fn item(title: &str, vault: &str, user: Option<&str>, url: Option<&str>) -> OpItemOverview {
-        OpItemOverview { id: title.to_lowercase(), title: title.into(), vault_name: vault.into(), category: "LOGIN".into(), username: user.map(Into::into), url: url.map(Into::into) }
+        OpItemOverview { tags: vec![], id: title.to_lowercase(), title: title.into(), vault_name: vault.into(), category: "LOGIN".into(), username: user.map(Into::into), url: url.map(Into::into) }
     }
 
     /// What a person types finds an item by any of what it is known by, every word
@@ -467,12 +515,14 @@ mod tests {
     /// the only way to the one wanted.
     #[test]
     fn a_search_finds_items_by_every_word_in_any_of_their_parts() {
-        let items = vec![
+        let mut items = vec![
             item("Staging Stripe", "Work", Some("qa@example.com"), Some("https://dashboard.stripe.com")),
             item("Stripe (personal)", "Private", Some("me@example.org"), None),
             item("GitHub", "Work", Some("octo"), Some("https://github.com/login")),
         ];
+        items[1].tags.push("Receipts".into());
         let hay: Vec<String> = items.iter().map(haystack).collect();
+        assert_eq!(narrow(&items, &hay, "stripe receip", None), vec![1]);
         assert_eq!(narrow(&items, &hay, "", None), vec![0, 1, 2]);
         assert_eq!(narrow(&items, &hay, "STRIPE", None), vec![0, 1]);
         assert_eq!(narrow(&items, &hay, "stripe qa@", None), vec![0]);
@@ -498,7 +548,9 @@ mod tests {
         let window = olo_kit::open_window(WindowOptions::new("Import into the Vault", 640.0, 480.0), move |cx| VaultImportDialog {
             conn,
             tree_id: "t".into(),
-            reach: crate::vault_tab::VaultReach::Project,
+            reach: crate::vault_tab::VaultReach::Keys,
+            choice: Some(crate::vault_key::Choice::new()),
+            chosen_key: None,
             share: true,
             search: cx.new_view(|_| TextField::new()),
             items: Vec::new(),
@@ -542,12 +594,18 @@ mod tests {
         let nodes_now = nodes();
         click(middle(nodes_now.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|n| n.starts_with("GitHub"))).expect("no GitHub row")));
         assert_eq!(shown(), said(["build server", "GitHub", "Mail"], None), "by name, as it came");
+        ask(&window, |dialog, cx| dialog.message(VaultImportMsg::Policy(crate::vault_key::Change::Use(1)), cx));
+        let shows_ask = || nodes().iter().any(|n| n.name.as_deref() == Some("Ask Before Signing"));
+        assert!(shows_ask());
         let title = middle(nodes_now.iter().find(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Username")).unwrap());
         click(title);
         assert_eq!(shown(), said(["Mail", "GitHub", "build server"], Some("ascending")));
         click(title);
         assert_eq!(shown(), said(["GitHub", "Mail", "build server"], Some("descending")));
         assert_eq!(ask(&window, |dialog, _| dialog.selected().into_iter().map(|i| i.title).collect::<Vec<_>>()), ["GitHub"], "Import takes another item");
+        assert!(shows_ask(), "Sorting lost the key choice");
+        click(middle(nodes().iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|n| n.starts_with("Mail"))).unwrap()));
+        assert!(!shows_ask(), "A different item inherited the signing policy");
         window.close();
     }
 }

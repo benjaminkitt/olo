@@ -16,7 +16,11 @@ use crate::{style, theme};
 const RADIO_WIDTH: f32 = 13.0;
 
 fn described(mark: impl IntoElement, width: f32, text: impl Into<SharedString>) -> Element {
-    div().flex().flex_col().child(mark).child(div().pl(px(width + m::MARK_GAP)).child(super::StringView::new(text).dim(true).wrap(true))).into_element()
+    described_at(mark, width + m::MARK_GAP, text)
+}
+
+fn described_at(mark: impl IntoElement, inset: f32, text: impl Into<SharedString>) -> Element {
+    div().flex().flex_col().child(mark).child(div().pl(px(inset)).child(super::StringView::new(text).dim(true).wrap(true))).into_element()
 }
 
 /// As [`described`], in a note's small words: for a window whose notes
@@ -293,11 +297,11 @@ fn measured_width(label: SharedString, small: bool, min: f32, menu: bool) -> f32
 /// up: so does this): for a row of them that gives way where it doesn't
 /// fit, measured as the box is drawn.
 pub fn check_box_width(label: &str) -> f32 {
-    check_box_width_of(crate::words::of_text(label))
+    check_box_width_of(crate::words::of_text(label), m::MARK_GAP)
 }
 
-fn check_box_width_of(label: SharedString) -> f32 {
-    m::MARK_SIZE + m::MARK_GAP + f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil()
+fn check_box_width_of(label: SharedString, gap: f32) -> f32 {
+    m::MARK_SIZE + gap + f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil()
 }
 
 impl IntoElement for Button {
@@ -971,7 +975,7 @@ impl IntoElement for LinkButton {
 /// panel, and over a dark one the button all but went (12,21,27 on
 /// 24,43,54, where light's is 153,159,167 on 219,227,238: Opus's look at
 /// About's Software Update).
-fn dims_itself() -> bool {
+pub(super) fn dims_itself() -> bool {
     theme::palette().mode == olo_theme::ThemeMode::Dark
 }
 
@@ -995,6 +999,19 @@ fn small_lift(g: &Painter, middle: Pixels, font_size: f32) -> Pixels {
     // pixels: the baseline goes to the nearest).
     let off = f32::from(style::snap_coord(g, middle + half_caps) - (middle + half_caps)) * s;
     px((s + off).floor().max(0.0) / s)
+}
+
+/// A disabled button or menu in a dark look has a flat face. Fading a
+/// raised face leaves a bright bevel and makes the rest look sunken.
+pub(super) fn disabled_face(g: &mut Painter, r: Bounds<Pixels>, p: &olo_theme::Palette, border: olo_theme::Rgba) {
+    let bg = p.panel_background;
+    let inner = style::inset(g, r, 1.0);
+    let face = olo_theme::mix(bg, p.control_background, 0.5);
+    style::fill_rect(g, inner, style::c(face));
+    style::frame_rect(g, r, style::c(olo_theme::mix(bg, border, 0.5)));
+    let lit = style::c(olo_theme::mix(face, p.shine, 0.35));
+    style::hline(g, inner.left(), inner.right(), inner.top(), lit);
+    style::vline(g, inner.left(), inner.top(), inner.bottom(), lit);
 }
 
 /// A button's face and its label (`room`: cut with "…" to that width, where it is held to
@@ -1025,24 +1042,11 @@ fn paint_button(g: &mut Painter, r: Bounds<Pixels>, s: ControlState, label: &str
     }
     let pressed = s.pressed || pushed;
     let colors = p.button_face(pressed, s.hovered);
-    let border = if s.enabled || own_dim { style::c(colors.border) } else { style::shade(&p, bg, 1.3) };
-    let inner = style::inset(g, r, 1.0);
     if own_dim {
-        // Dimmed in a dark look: flat, a shade lighter than the panel,
-        // with a faint light along its top and left, its frame half as
-        // far from the panel, its label greyed. Faded whole, its face came
-        // out darker than the panel and it read as a sunken well, not a
-        // button that can't be pressed now ("keep the raised fill and
-        // bevel and dim only the label"; "Drop the bevel's light and dark
-        // edges and draw the frame at about half contrast against the
-        // panel": Opus 5.5's looks, 2026-11-24 and 25).
-        let face = olo_theme::mix(bg, p.control_background, 0.5);
-        style::fill_rect(g, inner, style::c(face));
-        style::frame_rect(g, r, style::c(olo_theme::mix(bg, colors.border, 0.5)));
-        let lit = style::c(olo_theme::mix(face, p.shine, 0.35));
-        style::hline(g, inner.left(), inner.right(), inner.top(), lit);
-        style::vline(g, inner.left(), inner.top(), inner.bottom(), lit);
+        disabled_face(g, r, &p, colors.border);
     } else {
+        let border = if s.enabled { style::c(colors.border) } else { style::shade(&p, bg, 1.3) };
+        let inner = style::inset(g, r, 1.0);
         style::vgradient(g, inner, style::c(colors.gradient.0), style::c(colors.gradient.1));
         style::frame_rect(g, r, border);
         style::bevel(g, inner, style::c(colors.bevel.0), style::c(colors.bevel.1));
@@ -1239,6 +1243,7 @@ pub struct CheckBox {
     mixed: bool,
     enabled: bool,
     mark_only: bool,
+    label_gap: f32,
     /// Its label wrapped to the width it is given (`CheckBox::wrap`).
     wrap: bool,
     height: f32,
@@ -1249,7 +1254,7 @@ pub struct CheckBox {
 impl CheckBox {
     pub fn new(label: impl Into<SharedString>, checked: bool) -> CheckBox {
         let label = crate::words::of(label);
-        CheckBox { id: label.clone(), label, checked, mixed: false, enabled: true, mark_only: false, wrap: false, height: m::MARK_ROW, tip: None, on_toggle: None }
+        CheckBox { id: label.clone(), label, checked, mixed: false, enabled: true, mark_only: false, label_gap: m::MARK_GAP, wrap: false, height: m::MARK_ROW, tip: None, on_toggle: None }
     }
 
     /// A tip saying `text`, once the pointer has rested on it: for a mark
@@ -1283,6 +1288,12 @@ impl CheckBox {
         self
     }
 
+    /// Align the words with a column beside other marks. Defaults to `metrics::MARK_GAP`.
+    pub fn label_gap(mut self, gap: f32) -> Self {
+        self.label_gap = gap.max(0.0);
+        self
+    }
+
     /// Its label wrapped onto as many lines as the width it is given
     /// needs, the mark beside the first: for a label that is a sentence,
     /// or one in a pane a person can make narrow (on one line, Olo Agent
@@ -1310,7 +1321,8 @@ impl CheckBox {
 
     /// Add a wrapped explanation directly beneath this mark's label.
     pub fn description(self, text: impl Into<SharedString>) -> Element {
-        described(self, m::MARK_SIZE, text)
+        let inset = m::MARK_SIZE + self.label_gap;
+        described_at(self, inset, text)
     }
 
     /// Gets the new value when clicked.
@@ -1323,13 +1335,9 @@ impl CheckBox {
 /// A check box's mark, its well's left at `left`, beside a label whose
 /// capitals' middle is `caps`, as it stands in `s`: its well's bounds.
 fn check_mark_at(g: &mut Painter, left: Pixels, caps: Pixels, p: &olo_theme::Palette, s: ControlState, checked: bool, mixed: bool) -> Bounds<Pixels> {
-    // Its middle half a point under the label's capitals' middle, between
-    // it and the lowercase letters' (`MARK_DROP`), on the device grid:
-    // centred on the capitals it stood a pixel high against the words
-    // beside it ("the checkbox squares sit about 1px high relative to the
-    // visual middle of the lowercase label text": Gemini 4 Neon,
-    // 2026-11-25).
-    let top = style::snap_coord(g, px((f32::from(caps) + MARK_DROP - m::MARK_SIZE / 2.0).round()));
+    // Snap once, on the device grid. Rounding to whole points first
+    // moved the square down another pixel at 2×.
+    let top = style::snap_coord(g, caps + px(MARK_DROP - m::MARK_SIZE / 2.0));
     let well = Bounds { origin: point(style::snap_coord(g, left), top), size: size(px(m::MARK_SIZE), px(m::MARK_SIZE)) };
     mark_well(g, well, p, s.pressed, s.enabled);
     let ink = if s.enabled { style::c(p.control_mark) } else { style::disabled_text(p) };
@@ -1387,7 +1395,7 @@ impl CheckBox {
             let next = mixed || !checked;
             c = c.on_click(move |_, cx| f(&next, cx));
         }
-        let whole = div().relative().w_full().min_w_0().py(px(pad)).pl(px(m::MARK_SIZE + m::MARK_GAP)).child(words).child(c);
+        let whole = div().relative().w_full().min_w_0().py(px(pad)).pl(px(m::MARK_SIZE + self.label_gap)).child(words).child(c);
         match self.tip {
             Some(text) => crate::tip::on(whole, format!("tip-{}", self.id), text),
             None => whole.into_element(),
@@ -1402,7 +1410,8 @@ impl IntoElement for CheckBox {
         // was lost among them (Preferences ▸ Notifications' apps).
         debug_assert!(!self.id.is_empty(), "a CheckBox without a label needs an id of its own (CheckBox::id)");
         let mark_only = self.mark_only;
-        let w = if mark_only { m::MARK_SIZE } else { check_box_width_of(self.label.clone()) };
+        let gap = self.label_gap;
+        let w = if mark_only { m::MARK_SIZE } else { check_box_width_of(self.label.clone(), self.label_gap) };
         if self.wrap && !mark_only {
             return self.wrapped();
         }
@@ -1419,12 +1428,12 @@ impl IntoElement for CheckBox {
                 return;
             }
             let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
-            let text = style::label(g, well.right() + px(m::MARK_GAP), r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
+            let text = style::label(g, well.right() + px(gap), r.center().y, style::Align::Left, label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color);
             if s.focused {
                 focus_underline(g, text, &p);
             }
         })
-        .look((&self.label, checked, mixed, mark_only))
+        .look((&self.label, checked, mixed, mark_only, gap.to_bits()))
         .enabled(self.enabled)
         .focusable()
         .agent("CheckBox", self.label.clone(), Some(checked && !mixed));
@@ -1549,7 +1558,7 @@ impl IntoElement for PaneSwitch {
     }
 }
 
-/// How far under its row's middle a check box's well is centred.
+/// Centre both marks between the capitals and lowercase letters.
 const MARK_DROP: f32 = 0.5;
 
 /// Where a check box's mark goes in its `well`: as far from the right
@@ -1653,7 +1662,7 @@ impl IntoElement for RadioButton {
             let p = theme::palette();
             let bg = p.panel_background;
             let cx0 = r.left() + px(RADIO_WIDTH / 2.0);
-            let cy0 = px(f32::from(r.center().y).round() - 0.5);
+            let cy0 = r.center().y + px(MARK_DROP);
             let circle = |g: &mut Painter, x: Pixels, y: Pixels, radius: f32, color: olo_interface::Hsla| {
                 let b = Bounds { origin: point(x - px(radius), y - px(radius)), size: size(px(2.0 * radius), px(2.0 * radius)) };
                 g.paint_quad(fill(b, color).corner_radii(px(radius)));

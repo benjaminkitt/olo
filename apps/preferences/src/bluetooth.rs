@@ -282,7 +282,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             .child(CheckBox::new("Bluetooth", adapter.powered).on_toggle(move |on, _| {
                 let _ = link.tx.send(Request::Power(path.clone(), *on));
             }))
-            .child(StringView::new(text).dim(true)),
+            .child(StringView::new(text).dim(true).wrap(true)),
     );
     // A controller that doesn't answer: nothing would connect (AirPods
     // sat at Connecting…, Ben, 2026-11-09), and turning it off and on
@@ -318,7 +318,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             l.select(i);
         }
     }
-    let columns = vec![Column::new("Device", 230.0), Column::new("Type", 120.0), Column::new("Status", 140.0)];
+    let columns = vec![Column::new("Device", 320.0), Column::new("Type", 170.0), Column::new("Status", 200.0)];
     let (cells, doing2) = (devs.clone(), doing.clone());
     let paths: Vec<String> = devs.iter().map(|d| d.path.clone()).collect();
     let model = st.list.clone();
@@ -332,9 +332,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let picked = at.and_then(|i| devs.get(i)).cloned();
     // A double click (or Return) pairs or connects, as the button would.
     let open = {
-        let picked = picked.clone();
-        move |_: &usize, _: &mut WindowCx| {
-            if let Some(d) = &picked
+        let devices = devs.clone();
+        move |index: &usize, _: &mut WindowCx| {
+            if let Some(d) = devices.get(*index)
                 && !doing2.contains_key(&d.path)
                 && !d.connected
             {
@@ -378,7 +378,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
 
     let label = if adapter.discovering { "Searching…" } else { "Search" };
     let path = adapter.path.clone();
-    let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(Button::new(label).enabled(!adapter.discovering).on_click(move |_, _| {
+    let mut row = div().flex().flex_row().flex_wrap().items_center().gap(px(m::SPACING)).child(Button::new(label).enabled(!adapter.discovering).on_click(move |_, _| {
         let _ = link.tx.send(Request::Search(path.clone()));
     }));
     match picked {

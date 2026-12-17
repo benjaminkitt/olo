@@ -143,7 +143,7 @@ In **Deskbar**’s tray, each workspace chooses Standard, **Focus** (⌃⌥⌘O,
 
 > **Tip:** Reach any button without a mouse
 >
-> Tick Press Control twice for keyboard hints in **Preferences ▸ Keyboard ▸ Typing**, then press ⌃ twice. Yellow key caps appear over every control; type a letter to pick it, or press Esc to clear them.
+> Tick Press Control twice for keyboard hints in **Preferences ▸ Keyboard ▸ Shortcuts**, then press ⌃ twice. Yellow key caps appear over every control; type a letter to pick it, or press Esc to clear them.
 
 ## Chapter 2. Files, Folders and Finding Things
 
@@ -240,11 +240,13 @@ For local work, **Terminal** keeps its shells inside a separate daemon (`olo-ter
 ![Olo Agent Armada showing a tree of agents with status markers, beside the Status Board’s Fleet view, each agent a ship with what it is doing under its name.](img/agent-armada-1to1-2x.webp)
 *Figure 3-1. Olo Agent Armada: a live multi-harness fleet (Claude Code, Codex, Antigravity, Pi) with status markers, Approvals, Status Board, Vault, Providers and Remote Agent Screens*
 
-For local and remote agent fleets alike, **Olo Agent Armada** (`olo-armada`, `olo-armadad`, and the `oa` CLI) connects over SSH and post-quantum CNSA 2.0 QUIC using in-memory `op://` SSH keys from Olo Passwords or 1Password, keeping persistent agent trees alive on the host across sleeps, reloads and network changes. Run it inside Olo Desktop or standalone (`Olo-Agent-Armada-x86_64.AppImage`), which needs x86_64 Linux, Wayland, and glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
+**Olo Agent Armada** (`olo-armada`, `olo-armadad`, and the `oa` CLI) connects over SSH and post-quantum CNSA 2.0 QUIC using in-memory `op://` SSH keys from Olo Passwords or 1Password, keeping agent trees alive through sleep, reloads and network changes. Run it inside Olo Desktop or standalone (`Olo-Agent-Armada-x86_64.AppImage`), which needs x86_64 Linux, Wayland, and glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
+
+Hold Command on Mac, Ctrl+Shift on Windows or Alt on BeOS. Press 9 to switch between Helm and Project, 1 to 8 for Project’s sidebar or 1 to 5 for Helm’s views. In Files, 1 to 4 change folder views. E focuses Message, U attaches a file and J opens a request for review. L locks the terminal or asks to unlock it.
 
 > **Try This:** Safe `/fork` and verified resume
 >
-> In Olo Agent Armada, forks open as clearly badged read-only lanes whose tree writes stay blocked until you click **Adopt Tree**, and every resume verifies the live harness conversation ID before sending a prompt.
+> Armada keeps forks read-only until you click **Adopt Tree**. On resume, Armada checks the live conversation ID before sending a prompt.
 
 ### Persistent Agent Trees, Approvals and Vaults
 
@@ -262,7 +264,11 @@ $ oa screen start qa-desktop --assign qa
 ```
 *Figure 3-2. Starting a persistent multi-agent tree, watching events, running a slotted job and creating a headless Agent Screen*
 
-The **Vault** tab stores encrypted project passwords and SSH keys. Use **Set Up…** to move the Vault into its own account on the host. After the move, the **Shared** column shows which items the project’s agents can use. Choose items and use **Share** to change sharing or set an end time. The import sheet shares items by default. Clear its checkbox to import with sharing off. Agents use shared SSH keys through their SSH agent and can type shared passwords into their Agent Screens. When the service needs a new build, choose **Update…** on the Vault tab and approve the restart.
+The **Vault** tab keeps a project’s passwords and keys encrypted. Agents can use only the items you share. The **Shared** column shows which items you share and when sharing ends. Agents use shared SSH keys through their SSH agent and can type shared passwords into Agent Screens.
+
+Search by title or tag. Choose **Edit** to change sharing or **Key Use**. Stop sharing a key before switching between SSH and signing. An agent needs a grant for its run, repository and release tag. With **Ask Before Signing** on, open **Review** in Vault or Activity. You have up to 90 seconds to check the fingerprint and digest and approve one signature or decline.
+
+Choose **Set Up…** or **Update…** if Vault asks you to do so before adding a signing key. **Add Item…** and **Import from Passwords…** leave new signing keys unshared. Ask Before Signing starts on for continuing shares and off for **For 1 Hour**. Sharing alone never grants permission to sign.
 
 The daemon checks sharing for each agent. An agent of another project gets none of your project’s Vault. The daemon and agents run under the same account. The Vault service treats any program that connects directly to its socket under that account as the daemon. The service never returns an SSH private key.
 
@@ -273,7 +279,7 @@ The **Providers** tab toggles Token Pool per harness (`Claude Code`, `Codex`, `P
 | `oa tree up` | Starts or verifies-and-resumes every lane in a tree |
 | `oa watch` | Streams durable agent, approval, board and job events without polling |
 | `oa job run` | Runs a daemon-owned job with exclusive locks and counted slots |
-| `oa vault add` | Adds a password to the project’s Vault, for every agent of it |
+| `oa vault add` | Adds an item to the project’s Vault |
 | `oa vault share` | Changes sharing for selected Vault items |
 | `oa pool status` | Inspects or switches the host’s Token Pool and direct provider accounts |
 | `oa screen start` | Launches a remote headless Agent Screen with automatic vault sync |

@@ -770,6 +770,9 @@ About {}
 About…
 परिचय…
 
+Above the Tray
+ट्रे के ऊपर
+
 Acceleration:
 त्वरण:
 
@@ -2223,6 +2226,9 @@ At the Bottom
 At the Start
 शुरुआत में
 
+At the Top
+सबसे ऊपर
+
 At the start
 शुरुआत में
 
@@ -2978,6 +2984,24 @@ Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
 कैमरा {} को नहीं खोल पाया।
 
+Camera key failed
+कैमरा कुंजी विफल रही
+
+Camera not found
+कैमरा नहीं मिला
+
+Camera off
+कैमरा बंद
+
+Camera on
+कैमरा चालू
+
+Camera still off
+कैमरा अब भी बंद है
+
+Camera still on
+कैमरा अब भी चालू है
+
 Can't make {}: {}
 {} नहीं बना सके: {}
 
@@ -3073,18 +3097,6 @@ Cap unwritten data in memory
 
 Caps Lock is another Control key
 Caps Lock को दूसरी Control कुंजी बनाएँ
-
-Turn on another display before switching off {}.
-{} को बंद करने से पहले दूसरा डिस्प्ले चालू करें।
-
-Olo couldn’t switch off {}. It’s still on.
-Olo, {} को बंद नहीं कर सका। यह अभी भी चालू है।
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo, {} की पिछली सेटिंग्स बहाल नहीं कर सका। डिस्प्ले की सेटिंग्स जाँचें।
-
-{} is switched off.
-{} बंद है।
 
 Capture Client Requests Again
 क्लाइंट के अनुरोध फिर रिकॉर्ड करें
@@ -3351,11 +3363,20 @@ Choose None of These {n}
 one: इन {n} का चयन हटाएँ
 other: इन {n} का चयन हटाएँ
 
+Choose Problems
+समस्याएँ चुनें
+
+Choose Recommendations
+अनुशंसाएँ चुनें
+
 Choose SSH Key…
 SSH कुंजी चुनें…
 
 Choose Selected
 चुना हुआ लें
+
+Choose Suggestions
+सुझाव चुनें
 
 Choose These {n}
 one: ये {n} चुनें
@@ -3642,6 +3663,9 @@ Click a ring to go into a folder, the middle to go back up; drag anything you do
 
 Click a shortcut to give it other keys.
 नई कुंजियाँ देने के लिए शॉर्टकट पर क्लिक करें।
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+किसी कार्यस्थान पर जाने के लिए उस पर क्लिक करें। विंडो को दूसरे कार्यस्थान में ले जाने के लिए उसे वहाँ खींचें।
 
 Click an event to see it here; double-click it to change it.
 कार्यक्रम देखने के लिए क्लिक करें, बदलने के लिए डबल-क्लिक करें।
@@ -5098,6 +5122,9 @@ Deskbar केवल ऊपर दाईं ओर ही सिमटता ह
 Deskbar shows: {}
 Deskbar पर: {}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar बंद हो गया। Olo ने इसे पाँच बार फिर से शुरू करने की कोशिश की। लॉग देखने या इसे फिर से शुरू करने के लिए सेवाएँ में Deskbar चुनें।
+
 Deskbar:
 Deskbar:
 
@@ -5408,6 +5435,9 @@ Don’t Cancel
 
 Don’t Make It
 न बनाएँ
+
+Don’t Save
+न सहेजें
 
 Don’t Trust
 भरोसा न करें
@@ -6183,6 +6213,9 @@ Everything else's brightness
 
 Everything it needs looked for, in {}.
 {} में सभी ज़रूरी चीज़ें जाँची गईं।
+
+Exit Full Screen
+फ़ुल स्क्रीन से बाहर निकलें
 
 Exit code
 निकास कोड
@@ -7525,6 +7558,9 @@ Hits
 Hold Fn (🌐) for F1 to F12.
 F1 से F12 के लिए Fn (🌐) दबाए रखें।
 
+Hold a letter for its accents
+किसी अक्षर को दबाए रखने पर उसके एक्सेंट दिखाएँ
+
 Hold duration:
 दबाए रखने की अवधि:
 
@@ -7659,6 +7695,9 @@ TLS पर IMAP पोर्ट 993 पर चलता है।
 
 INI
 INI
+
+Leftovers
+बचा हुआ
 
 IP Address: {}
 IP पता: {}
@@ -8063,6 +8102,9 @@ Install the Helper…
 Install the Rule
 नियम इंस्टॉल करें
 
+Install the Service
+सेवा इंस्टॉल करें
+
 Install the Vault service again if it doesn’t start.
 अगर तिजोरी सेवा शुरू नहीं होती है, तो उसे फिर से इंस्टॉल करें।
 
@@ -8441,8 +8483,23 @@ Next Camera
 No Camera
 कोई कैमरा नहीं
 
+No app can use it
+कोई ऐप इसका उपयोग नहीं कर सकता
+
+No built-in camera
+कोई बिल्ट-इन कैमरा नहीं
+
+Olo Doctor sets up this key
+Olo Doctor इस कुंजी को सेट करता है
+
 Olo can’t verify the fan record
 Olo पंखों के रिकॉर्ड की जाँच नहीं कर सका
+
+Olo couldn’t confirm it’s the same camera
+Olo पुष्टि नहीं कर सका कि यह वही कैमरा है
+
+Olo couldn’t read the cameras
+Olo कैमरे नहीं पढ़ सका
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo आपका Chrome का चुनाव सहेज नहीं सका। फिर कोशिश करें या «Olo की अपनी डाउनलोड करें» चुनें।
@@ -8453,8 +8510,20 @@ Olo को इस कंप्यूटर पर कोई कैमरा न�
 Olo isn’t allowed to open {}.
 Olo को {} खोलने की अनुमति नहीं है।
 
+Olo couldn’t turn off {}
+Olo {} को बंद नहीं कर सका
+
+Olo couldn’t turn on {}
+Olo {} को चालू नहीं कर सका
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo ने आपका चुनाव सहेज लिया, लेकिन इंस्टॉल किया हुआ Chrome नहीं चला सका।
+
+Olo's camera key service is out of date
+Olo की कैमरा कुंजी सेवा पुरानी है
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Olo की कैमरा सेवा चल रही है (olo-camera.service)। केवल कुंजी दबाने से ही कैमरा फिर से चालू होता है।
 
 Olo’s fan curve
 Olo का पंखा वक्र
@@ -8522,6 +8591,15 @@ The camera stopped as the video started.
 The photo couldn’t be saved: {}
 फ़ोटो सहेजी नहीं जा सकी: {}
 
+The camera key can turn the camera off
+कैमरा कुंजी कैमरा बंद कर सकती है
+
+The camera key can't turn the camera off
+कैमरा कुंजी कैमरा बंद नहीं कर सकती
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+कीबोर्ड की कैमरा कुंजी बिल्ट-इन कैमरे को सभी प्रोग्रामों के लिए एक साथ बंद कर सकती है, उसके इन्फ्रारेड कैमरे को भी, इसलिए फ़ेस अनलॉक रुका रहता है। केवल कुंजी को फिर से दबाने पर ही यह वापस चालू होता है। कोई प्रोग्राम ऐसा नहीं कर सकता, कुंजी भेजकर भी नहीं। बदलाव कर्नेल करता है, जिसकी अनुमति केवल व्यवस्थापक दे सकता है। सुधार olo-camera.service इंस्टॉल करता है, जो olo-camera-key को root के रूप में चलाती है। यह कुंजी को सीधे कीबोर्ड से पढ़ती है।
+
 The power modes can't set the fans
 पावर मोड पंखों को सेट नहीं कर सकते
 
@@ -8552,6 +8630,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 वीडियो शुरू नहीं हो सका: {}
 
+The workspace pager appears when Deskbar is in a corner.
+डेस्कबार को किसी कोने में रखने पर कार्यस्थान अवलोकन दिखाई देता है।
+
 There isn’t enough USB bandwidth for {}.
 {} के लिए USB बैंडविड्थ काफ़ी नहीं है।
 
@@ -8563,6 +8644,13 @@ Timer:
 
 Video
 वीडियो
+
+Remove the partial files from {n} interrupted downloads.
+one: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
+other: {n} रुकी हुई डाउनलोड ने जो छोड़ा, वह हटा दिया जाता है।
+
+Clean pacman’s package cache?
+pacman का पैकेज कैश साफ़ करें?
 
 Your account can’t read {}.
 आपका खाता {} नहीं पढ़ सकता।
@@ -8620,6 +8708,13 @@ the sound server stopped
 
 there was no microphone
 कोई माइक्रोफ़ोन नहीं था
+
+Update the Service
+सेवा अपडेट करें
+
+{n} interrupted downloads
+one: {n} रुकी हुई डाउनलोड
+other: {n} रुकी हुई डाउनलोड
 
 {} from {} replaces {}, which is removed.
 {1} का {0} {2} की जगह लेता है, जिसे हटाया जाता है।
@@ -11008,6 +11103,9 @@ Nice
 Night Mode
 रात का मोड
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11155,8 +11253,11 @@ No Ships at Sea
 No To-Do Chosen
 कोई कार्य नहीं चुना गया
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-कोई VPN नहीं है। WireGuard कॉन्फ़िगरेशन आयात करें या प्रदाता के ऐप से जोड़ें।
+No VPNs
+कोई VPN नहीं है
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+WireGuard कॉन्फ़िगरेशन आयात करें या प्रदाता के ऐप से जोड़ें।
 
 No account
 कोई खाता नहीं
@@ -12772,6 +12873,9 @@ Open Saved Group
 Open Screenshot
 स्क्रीनशॉट खोलें
 
+Open Services
+सेवाएँ खोलें
+
 Open Sign-In Page
 लॉगिन पेज खोलें
 
@@ -12936,6 +13040,9 @@ Order:
 
 Original
 मूल
+
+Orrery
+Orrery
 
 Other
 अन्य
@@ -14015,6 +14122,9 @@ Rain and ice pellets
 
 Rain and snow
 बारिश और बर्फ़बारी
+
+Raise Limit…
+सीमा बढ़ाएँ…
 
 Raise Soft Limit to Hard
 नरम सीमा कठोर सीमा तक बढ़ाएँ
@@ -16273,6 +16383,9 @@ Show the phone’s other notifications
 Show the places a window can go
 वे जगहें दिखाएँ जहाँ विंडो जा सकती है
 
+Show the time
+समय दिखाएँ
+
 Show typing immediately
 टाइपिंग तुरंत दिखाएँ
 
@@ -16512,6 +16625,9 @@ Sleeping
 
 Sleet
 बर्फ़-मिश्रित बारिश
+
+Slipstream
+Slipstream
 
 Slot {}
 स्लॉट {}
@@ -21242,6 +21358,12 @@ Workspace 8
 Workspace 9
 कार्यक्षेत्र 9
 
+Workspace Pager
+कार्यस्थान अवलोकन
+
+Workspace {}
+कार्यस्थान {}
+
 Workspace:
 कार्यक्षेत्र:
 
@@ -21673,6 +21795,9 @@ other: और {n} पैनल
 and {} more
 और {} अन्य
 
+another action replaced the quit
+किसी अन्य कार्रवाई ने बाहर निकलने को बदल दिया।
+
 another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
@@ -21717,6 +21842,9 @@ at most {}
 
 at once
 तुरंत
+
+at the bottom
+सबसे नीचे
 
 at {}
 {} पर
@@ -23068,6 +23196,9 @@ under a minute
 
 under a second
 एक सेकंड से कम
+
+under the tray
+ट्रे के नीचे
 
 unknown
 अज्ञात
@@ -24443,6 +24574,18 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} रुका हुआ है, उसकी सारी फ़ाइलें अब भी वहीं हैं। “फिर कोशिश करें” वहीं से आगे बढ़ता है जहाँ था; “वापस जाएँ” {} को पहले जैसा फिर से शुरू करता है।
 
+Turn on another display before switching off {}.
+{} को बंद करने से पहले दूसरा डिस्प्ले चालू करें।
+
+Olo couldn’t switch off {}. It’s still on.
+Olo, {} को बंद नहीं कर सका। यह अभी भी चालू है।
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo, {} की पिछली सेटिंग्स बहाल नहीं कर सका। डिस्प्ले की सेटिंग्स जाँचें।
+
+{} is switched off.
+{} बंद है।
+
 {} is the host’s own address: it isn’t opened here.
 {} होस्ट का अपना पता है: इसे यहाँ नहीं खोला जाता।
 
@@ -25042,6 +25185,9 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 
 {} wasn’t stopped: {}.
 {} नहीं रोकी गई: {}।
+
+{} went while it was off
+{} बंद रहते हुए गायब हो गया
 
 {} were not imported. “{}”: {}
 {} आयात नहीं हुए। “{}”: {}
@@ -26507,6 +26653,9 @@ Doctor OpenSSH की सेटिंग बहाल नहीं कर सक
 
 OpenSSH prefers ML-KEM.
 OpenSSH ML-KEM को प्राथमिकता देता है।
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+इस कंप्यूटर की OpenSSH सेटिंग में ML-KEM को पहले से ही प्राथमिकता दी गई है।
 
 Choose the system upgrades to apply now.
 सिस्टम के वे सुधार चुनें जिन्हें आप अभी लागू करना चाहते हैं।
@@ -28295,6 +28444,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 फिर कोशिश करें। दूषित आर्काइव दोबारा डाउनलोड होगा।
 
+Another Olo installation is running.
+Olo की एक और स्थापना चल रही है।
+
+Wait for it to finish, then try again.
+इसके पूरा होने तक प्रतीक्षा करें, फिर दोबारा कोशिश करें।
+
 Make some room in your home folder, then try again.
 होम फ़ोल्डर में जगह खाली करके फिर कोशिश करें।
 
@@ -29960,11 +30115,11 @@ Let It Sleep
 The other graphics card's power management failed
 दूसरे ग्राफ़िक्स कार्ड का पावर प्रबंधन विफल रहा
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Linux का अपना ड्राइवर (nouveau) इस कार्ड को शुरू नहीं कर सका। कार्ड इतना नया है कि ड्राइवर अभी इसे नहीं पहचानता।
+The nouveau module is loaded but does not control this card.
+nouveau मॉड्यूल लोड है, लेकिन यह इस कार्ड को नियंत्रित नहीं करता।
 
-No driver is installed for it.
-इस कार्ड के लिए कोई ड्राइवर इंस्टॉल नहीं है।
+Doctor could not check whether the driver package ({}) is installed.
+Doctor यह जाँच नहीं कर सका कि ड्राइवर पैकेज ({}) इंस्टॉल है या नहीं।
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo और इसके ऐप बिल्ट-इन ग्राफ़िक्स पर चलते हैं, इसलिए रोज़मर्रा के काम में कोई कमी नहीं है। लेकिन NVIDIA कार्ड चाहने वाले ऐप (गेम, CUDA) को यह कार्ड नहीं मिलेगा और इसके पोर्ट पर लगा डिस्प्ले भी काम नहीं करेगा।
@@ -29975,8 +30130,11 @@ Olo और इसके ऐप दूसरे ग्राफ़िक्स �
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo और इसके ऐप {} ग्राफ़िक्स पर चलते हैं, इसलिए रोज़मर्रा के काम में कोई कमी नहीं है। लेकिन NVIDIA कार्ड चाहने वाले ऐप (गेम, CUDA) को यह कार्ड नहीं मिलेगा और इसके पोर्ट पर लगा डिस्प्ले भी काम नहीं करेगा।
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-NVIDIA का ड्राइवर इंस्टॉल है। कंप्यूटर रीस्टार्ट करें ताकि ड्राइवर इस कर्नेल के लिए बनकर शुरू हो सके। पहली बार कुछ मिनट ज़्यादा लगेंगे।
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+NVIDIA ड्राइवर पैकेज ({}) इंस्टॉल है। कंप्यूटर रीस्टार्ट करें। अगर कार्ड अब भी निष्क्रिय है, तो जाँचें कि मौजूदा कर्नेल के लिए NVIDIA मॉड्यूल बनाया और लोड किया गया है या नहीं।
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+Secure Boot चालू है। जाँचें कि मॉड्यूल पर हस्ताक्षर करने के लिए इस्तेमाल की गई कुंजी पर कर्नेल भरोसा करता है या नहीं।
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
@@ -29999,8 +30157,8 @@ NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 इस्तेमाल हो रही किसी भी रिपॉज़िटरी में NVIDIA का ड्राइवर नहीं है। Fedora में तीसरे पक्ष की NVIDIA रिपॉज़िटरी चालू करें या RPM Fusion की रिपॉज़िटरी जोड़ें ताकि Olo Doctor इसे इंस्टॉल कर सके।
 
-The NVIDIA graphics card has no working driver
-NVIDIA ग्राफ़िक्स कार्ड का कोई काम करने वाला ड्राइवर नहीं है
+No driver is active for the NVIDIA graphics card
+NVIDIA ग्राफ़िक्स कार्ड के लिए कोई ड्राइवर सक्रिय नहीं है
 
 Intel graphics decodes every video
 Intel ग्राफ़िक्स सभी वीडियो डिकोड करता है
@@ -30186,20 +30344,26 @@ Linux को ऑडियो चिप ({}) मिलीं, लेकिन उ
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 इससे नया कर्नेल और इस कंप्यूटर के स्पीकर की सेटिंग वाला linux-firmware चाहिए। उपलब्ध होते ही Olo Doctor अपडेट का विकल्प देगा।
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-नए कर्नेल और फ़र्मवेयर से समस्या हल हो सकती है ({})। सिस्टम अपडेट में पूरा सिस्टम अपडेट करें और नए कर्नेल के लिए रीस्टार्ट करें।
+A kernel update may restore sound.
+कर्नेल अपडेट से आवाज़ वापस आ सकती है।
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-नए फ़र्मवेयर से समस्या हल हो सकती है ({})। सिस्टम अपडेट में पूरा सिस्टम अपडेट करें।
+A firmware update may restore sound.
+फ़र्मवेयर अपडेट से आवाज़ वापस आ सकती है।
+
+Kernel and firmware updates may restore sound.
+कर्नेल और फ़र्मवेयर अपडेट से आवाज़ वापस आ सकती है।
+
+Update the whole system in OS Updates to install {}.
+{} इंस्टॉल करने के लिए सिस्टम अपडेट में पूरा सिस्टम अपडेट करें।
 
 Open OS Updates
 सिस्टम अपडेट खोलें
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-नए कर्नेल और फ़र्मवेयर से समस्या हल हो सकती है। सुधार {} इंस्टॉल करेगा। इसके बाद नए कर्नेल के लिए रीस्टार्ट करें।
+Olo Doctor will install {}.
+Olo Doctor {} इंस्टॉल करेगा।
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-नए फ़र्मवेयर से समस्या हल हो सकती है। सुधार {} इंस्टॉल करेगा।
+Restart the computer to use the new kernel.
+नए कर्नेल का उपयोग करने के लिए कंप्यूटर रीस्टार्ट करें।
 
 Install Driver Updates
 ड्राइवर अपडेट इंस्टॉल करें
@@ -30450,6 +30614,1076 @@ Workspaces and pages follow your fingers.
 
 Fingers to the right bring in the next workspace and go forward.
 दाईं ओर उँगलियाँ चलाने से अगला कार्यक्षेत्र आता है और पन्ना आगे जाता है।
+
+About Browser
+Browser के बारे में
+
+About Olo Desktop…
+Olo Desktop का परिचय…
+
+Add Bookmark
+बुकमार्क जोड़ें
+
+Add Bookmark…
+बुकमार्क जोड़ें…
+
+Add pages I visit to History
+मेरे देखे हुए पेज इतिहास में जोड़ें
+
+Address Bar
+पता बार
+
+Agent is working
+एजेंट काम कर रहा है
+
+All Tabs
+सभी टैब
+
+All files
+सभी फ़ाइलें
+
+All sites
+सभी साइटें
+
+Allow notifications from this site for this visit?
+इस बार इस साइट से सूचनाएँ आने दें?
+
+Allow this site to use your camera for this call?
+इस कॉल के लिए इस साइट को आपका कैमरा इस्तेमाल करने दें?
+
+Allow this site to use your microphone for this call?
+इस कॉल के लिए इस साइट को आपका माइक्रोफ़ोन इस्तेमाल करने दें?
+
+Allowed
+अनुमति है
+
+Allowed once
+एक बार की अनुमति
+
+Ask to save or update passwords
+पासवर्ड सहेजने या अपडेट करने के लिए पूछें
+
+Audio
+ऑडियो
+
+Autofill
+अपने आप भरें
+
+Autofill Card
+कार्ड की जानकारी भरें
+
+Autofill Card ({})
+कार्ड की जानकारी भरें ({})
+
+Autofill with Passwords
+Passwords से भरें
+
+Back to Tab
+टैब पर लौटें
+
+Bing
+Bing
+
+Block
+रोकें
+
+Block on All Sites
+सभी साइटों पर रोकें
+
+Bluetooth is unavailable. Connect and touch your security key.
+ब्लूटूथ उपलब्ध नहीं है। सुरक्षा कुंजी जोड़ें और उसे छुएँ।
+
+Bookmark
+बुकमार्क
+
+Bookmarks
+बुकमार्क
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser (निजी)
+
+Browser Task Manager
+Browser कार्य प्रबंधक
+
+Browser and Ladybird update together.
+Browser और Ladybird एक साथ अपडेट होते हैं।
+
+Browser and services
+Browser और सेवाएँ
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser पूछता है कि हर फ़ाइल कहाँ सहेजनी है। फ़ाइल पैनल आपके डाउनलोड फ़ोल्डर में खुलता है।
+
+Browser cancelled the request because the window was not visible.
+विंडो दिखाई न देने के कारण Browser ने अनुरोध रद्द कर दिया।
+
+Browser cannot grant this permission.
+Browser यह अनुमति नहीं दे सकता।
+
+Browser can’t save bookmarks, history or tabs.
+Browser बुकमार्क, इतिहास और टैब नहीं सहेज सकता।
+
+Browser cleared this site’s data.
+Browser ने इस साइट का डेटा मिटा दिया है।
+
+Browser closed unexpectedly
+Browser अचानक बंद हो गया
+
+Browser could not display the page bitmap.
+Browser पेज का बिटमैप नहीं दिखा सका।
+
+Browser could not open the page.
+Browser पेज नहीं खोल सका।
+
+Browser couldn’t clear all site data.
+Browser साइट का पूरा डेटा नहीं मिटा सका।
+
+Browser couldn’t open the selected files.
+Browser चुनी गई फ़ाइलें नहीं खोल सका।
+
+Browser couldn’t prepare a PDF of this page.
+Browser इस पेज का PDF नहीं बना सका।
+
+Browser couldn’t read the document tree.
+Browser दस्तावेज़ की संरचना नहीं पढ़ सका।
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser, Ladybird की पुष्टि नहीं कर सका। Browser फिर से इंस्टॉल करें और दोबारा जाँचें।
+
+Browser couldn’t verify the site’s certificate.
+Browser इस साइट के प्रमाणपत्र की पुष्टि नहीं कर सका।
+
+Browser doesn’t trust the issuer of this certificate.
+Browser को इस प्रमाणपत्र के जारीकर्ता पर भरोसा नहीं है।
+
+Browser is using the camera and microphone. Click to stop both.
+Browser कैमरे और माइक्रोफ़ोन का इस्तेमाल कर रहा है। दोनों को बंद करने के लिए क्लिक करें।
+
+Browser is using the camera. Click to stop it.
+Browser कैमरे का इस्तेमाल कर रहा है। उसे बंद करने के लिए क्लिक करें।
+
+Browser is using the microphone. Click to stop it.
+Browser माइक्रोफ़ोन का इस्तेमाल कर रहा है। उसे बंद करने के लिए क्लिक करें।
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+जब आप इन पेजों पर लौटते हैं, तो Browser इन्हें फिर लोड करता है। मेमोरी कम होने पर वह सोए हुए टैब की मेमोरी पहले भी खाली कर सकता है।
+
+Browser sends what you type to this provider only when you choose Search.
+आपके “खोजें” चुनने पर ही Browser आपका लिखा पाठ इस प्रदाता को भेजता है।
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+आखिरी निजी विंडो बंद करते ही Browser आपके देखे हुए पेज भूल जाएगा। जो फ़ाइलें आपने सहेजी हैं वे बनी रहेंगी।
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser इस साइट और इसमें एम्बेड की गई सामग्री की कुकी और सेव किया गया डेटा मिटा देगा। आपको दोबारा साइन इन करना पड़ सकता है।
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser हाल में देखे गए पेज और इतिहास के सुझाव हटा देगा। बुकमार्क बने रहेंगे।
+
+CPU (s)
+CPU (सेकंड)
+
+Camera and microphone in use
+कैमरा और माइक्रोफ़ोन चालू हैं
+
+Camera in use
+कैमरा चालू है
+
+Cannot restore this page
+यह पेज बहाल नहीं हो सकता
+
+Capturing media
+मीडिया रिकॉर्ड हो रहा है
+
+Card
+कार्ड
+
+Certificate error
+प्रमाणपत्र में गड़बड़ी
+
+Choose Files
+फ़ाइलें चुनें
+
+Choose Search to send these words to the search provider.
+ये शब्द खोज प्रदाता को भेजने के लिए “खोजें” चुनें।
+
+Choose a passkey in Passwords to sign in.
+साइन इन करने के लिए Passwords में पासकी चुनें।
+
+Choose a saved passkey to use on this page.
+इस पेज पर इस्तेमाल करने के लिए सहेजी गई पासकी चुनें।
+
+Choose a username to fill.
+भरने के लिए उपयोगकर्ता नाम चुनें।
+
+Choose a window or screen to share with this site.
+इस साइट के साथ साझा करने के लिए कोई विंडो या स्क्रीन चुनें।
+
+Choose how to use a passkey.
+चुनें कि पासकी कैसे इस्तेमाल करनी है।
+
+Choose pages from 1 to {}.
+1 से {} तक के पेज चुनें।
+
+Choose the account that needs a one-time code.
+वह खाता चुनें जिसके लिए एक बार का कोड चाहिए।
+
+Choose the account whose password you want to fill.
+वह खाता चुनें जिसका पासवर्ड भरना है।
+
+Choose the account you want to use.
+जिस खाते का इस्तेमाल करना है उसे चुनें।
+
+Choose up to {} files at a time.
+एक बार में अधिकतम {} फ़ाइलें चुनें।
+
+Clear Data
+डेटा मिटाएँ
+
+Clear Site Data…
+साइट का डेटा मिटाएँ…
+
+Clear browsing history?
+ब्राउज़िंग इतिहास साफ़ करें?
+
+Clear site data?
+साइट का डेटा मिटाएँ?
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+रोक हटाने पर साइटें फिर अनुमति माँग सकेंगी। किसी एक साइट की पहुँच बदलने के लिए Browser में “साइट की अनुमतियाँ” खोलें।
+
+Clipboard access
+क्लिपबोर्ड की पहुँच
+
+Close Find
+खोज बंद करें
+
+Close another tab to free memory, then reload this page.
+मेमोरी खाली करने के लिए कोई दूसरा टैब बंद करें, फिर यह पेज दोबारा लोड करें।
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+“{}” बंद करें? जो काम आपने सहेजा नहीं है वह खो सकता है। इसी प्रक्रिया के दूसरे टैब खुले रहेंगे।
+
+Closing Browser now will stop unfinished downloads.
+अभी Browser बंद करने पर अधूरे डाउनलोड रुक जाएँगे।
+
+Complete
+पूरा हुआ
+
+Compositor
+कंपोज़िटर
+
+Computed value
+परिकलित मान
+
+Connect and touch a security key to create the passkey.
+पासकी बनाने के लिए सुरक्षा कुंजी जोड़ें और उसे छुएँ।
+
+Connect and touch your security key to sign in.
+साइन इन करने के लिए अपनी सुरक्षा कुंजी जोड़ें और उसे छुएँ।
+
+Connecting to your phone…
+फ़ोन से जुड़ रहा है…
+
+Console
+कंसोल
+
+Content peak
+सामग्री की अधिकतम मेमोरी
+
+Couldn’t change the paper size.
+काग़ज़ का आकार नहीं बदल सका।
+
+Couldn’t open Passwords.
+Passwords नहीं खोल सका।
+
+Couldn’t open the Save panel.
+सहेजने का पैनल नहीं खोल सका।
+
+Couldn’t print on {}. {}
+{} पर प्रिंट नहीं कर सका। {}
+
+Couldn’t save the PDF. {}
+PDF नहीं सहेज सका। {}
+
+Couldn’t start printing this page.
+इस पेज की छपाई शुरू नहीं हो सकी।
+
+Create Passkey
+पासकी बनाएँ
+
+Create a passkey for “{}”?
+“{}” के लिए पासकी बनाएँ?
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · कनेक्शन {} · प्रतीक्षा {} · प्राप्ति {} मि॰से॰
+
+DOM
+DOM
+
+Default camera
+डिफ़ॉल्ट कैमरा
+
+Default microphone
+डिफ़ॉल्ट माइक्रोफ़ोन
+
+Discarded
+मेमोरी से हटाया गया
+
+Download complete
+डाउनलोड पूरा हुआ
+
+Download failed
+डाउनलोड विफल रहा
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+टैब की कॉपी बनाएँ
+
+Embedded in {}
+{} में जुड़ा है
+
+End Tab
+टैब बंद करें
+
+End Tab…
+टैब बंद करें…
+
+Engine adapter
+इंजन अडैप्टर
+
+Enter an address or search
+पता लिखें या खोजें
+
+Enter the PIN for your security key.
+अपनी सुरक्षा कुंजी का PIN डालें।
+
+Evaluate in this page
+इस पेज में चलाएँ
+
+Extra Line Spacing
+पंक्तियों में अधिक दूरी
+
+FPS
+FPS
+
+Fill Again
+फिर भरें
+
+Fill Code
+कोड भरें
+
+Fill Password
+पासवर्ड भरें
+
+Fill Username
+उपयोगकर्ता नाम भरें
+
+Fill this field with the password you generated on this page?
+इस फ़ील्ड में वह पासवर्ड भरें जो आपने इस पेज पर बनाया था?
+
+Find on this page
+इस पेज पर खोजें
+
+Finish on your phone.
+फ़ोन पर पूरा करें।
+
+Free memory after 20 minutes in the background
+बैकग्राउंड में 20 मिनट बाद मेमोरी खाली करें
+
+From your last session
+आपके पिछले सत्र से
+
+Generate Password
+पासवर्ड बनाएँ
+
+Generate a 24-character password and fill this field?
+24 वर्णों का पासवर्ड बनाकर इस फ़ील्ड में भरें?
+
+Get Code
+कोड लें
+
+HTTPS connection
+HTTPS कनेक्शन
+
+Handles
+हैंडल
+
+Hidden for {} min
+{} मिनट से छिपा है
+
+Hidden for {} s
+{} सेकंड से छिपा है
+
+High resolution · 256 MiB
+उच्च रिज़ॉल्यूशन · 256 MiB
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+कोई पेज इससे ज़्यादा मेमोरी ले तो Browser उसे रोक देता है। आप उसे फिर से लोड कर सकते हैं। सबसे ऊँची सीमा पर भी दूसरे ऐप के लिए जगह बचती है।
+
+Image decoder
+इमेज डिकोडर
+
+Inactive Tabs
+निष्क्रिय टैब
+
+Includes renderers shared with other tabs.
+इसमें दूसरे टैब के साथ साझा रेंडरर भी शामिल हैं।
+
+Keep Awake
+सक्रिय रखें
+
+Large Text
+बड़ा टेक्स्ट
+
+Last hour
+पिछला घंटा
+
+Leave Page
+पेज छोड़ें
+
+Leave this page?
+यह पेज छोड़ें?
+
+Limit per page
+हर पेज की सीमा
+
+Loading…
+लोड हो रहा है…
+
+Local matches
+स्थानीय नतीजे
+
+Log
+लॉग
+
+Loop
+दोहराएँ
+
+Make the window larger to review this request.
+इस अनुरोध की समीक्षा के लिए विंडो बड़ी करें।
+
+Measuring…
+माप रहा है…
+
+Media
+मीडिया
+
+Memory is low. Save your work before closing a tab.
+मेमोरी कम है। टैब बंद करने से पहले काम सहेजें।
+
+Memory limit
+मेमोरी की सीमा
+
+Memory pressure
+मेमोरी पर दबाव
+
+Message from this page
+इस पेज का संदेश
+
+Microphone
+माइक्रोफ़ोन
+
+Microphone in use
+माइक्रोफ़ोन चालू है
+
+More Accounts…
+और खाते…
+
+More Cards…
+और कार्ड…
+
+Mute Tab
+टैब की आवाज़ बंद करें
+
+New Private Window
+नई निजी विंडो
+
+No bookmarks yet.
+अभी कोई बुकमार्क नहीं।
+
+No downloads yet.
+अभी तक कोई डाउनलोड नहीं।
+
+No matching passkey was found.
+कोई मेल खाती पासकी नहीं मिली।
+
+No recent pages.
+हाल में कोई पेज नहीं देखा।
+
+No renderer
+रेंडरर नहीं है
+
+No saved account has a one-time code for this site.
+किसी भी सहेजे गए खाते में इस साइट के लिए एक बार का कोड नहीं है।
+
+Node
+नोड
+
+Not Now
+अभी नहीं
+
+Notify me when a download finishes
+डाउनलोड पूरा होने पर सूचना दें
+
+Off for {}
+{} के लिए बंद
+
+Offer saved logins and verification codes
+सहेजे हुए लॉगिन और सत्यापन कोड सुझाएँ
+
+On for {}
+{} के लिए चालू
+
+Open Link in New Tab
+लिंक नए टैब में खोलें
+
+Open Page
+पेज खोलें
+
+Open Page…
+पेज खोलें…
+
+Open Passwords
+Passwords खोलें
+
+Open in Chrome
+Chrome में खोलें
+
+Open in Chrome…
+Chrome में खोलें…
+
+Open in Viewer…
+Viewer में खोलें…
+
+Open tab
+खुला टैब
+
+Open tabs stay in your session. Private windows leave no history or session.
+खुले टैब आपके सत्र में रहते हैं। निजी विंडो का इतिहास या सत्र नहीं सहेजा जाता।
+
+Open this address in Chrome?
+यह पता Chrome में खोलें?
+
+Other Device…
+दूसरा डिवाइस…
+
+Out of memory
+मेमोरी खत्म हो गई
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+PSS उपलब्ध नहीं
+
+PSS · PSI
+PSS · PSI
+
+Page
+पेज
+
+Page Font
+पेज का फ़ॉन्ट
+
+Page did not respond
+पेज ने जवाब नहीं दिया
+
+Page is busy
+पेज व्यस्त है
+
+Page unavailable
+पेज उपलब्ध नहीं है
+
+Pages
+पेज
+
+Parent
+मूल
+
+Passwords couldn’t complete this request.
+Passwords यह अनुरोध पूरा नहीं कर सका।
+
+Passwords couldn’t save this login.
+Passwords यह लॉगिन नहीं सहेज सका।
+
+Passwords didn’t respond.
+Passwords ने जवाब नहीं दिया।
+
+Passwords has no matching passkey for this site.
+Passwords में इस साइट के लिए कोई मेल खाती पासकी नहीं है।
+
+Passwords has no saved login for this site.
+Passwords में इस साइट का कोई लॉगिन सहेजा नहीं गया है।
+
+Passwords saved this login.
+Passwords ने यह लॉगिन सहेज लिया।
+
+Passwords…
+Passwords…
+
+Picture in Picture
+पिक्चर इन पिक्चर
+
+Pin Tab
+टैब पिन करें
+
+Playing audio
+ऑडियो चल रहा है
+
+Preparing pages…
+पेज तैयार हो रहे हैं…
+
+Print Preview
+प्रिंट पूर्वावलोकन
+
+Print preview
+प्रिंट पूर्वावलोकन
+
+Privacy
+निजता
+
+Privacy Shield
+गोपनीयता सुरक्षा
+
+Privacy Shield is unavailable for this page.
+इस पेज के लिए गोपनीयता सुरक्षा उपलब्ध नहीं है।
+
+Private
+निजी
+
+Private Window
+निजी विंडो
+
+Property
+गुण
+
+Protected page
+सुरक्षित पेज
+
+Put tabs to sleep after
+टैब सुलाने से पहले प्रतीक्षा
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+RSS में साझा पेज हर प्रक्रिया के लिए अलग गिने जाते हैं।
+
+Read the clipboard?
+क्लिपबोर्ड पढ़ें?
+
+Reading Style
+पढ़ने की शैली
+
+Reading memory use…
+मेमोरी का इस्तेमाल देख रहा है…
+
+Refresh to read this document.
+यह दस्तावेज़ पढ़ने के लिए रीफ़्रेश करें।
+
+Reinstall Browser to restore the missing engine.
+गायब इंजन वापस पाने के लिए Browser फिर से इंस्टॉल करें।
+
+Reload Page
+पेज फिर लोड करें
+
+Reload Without Cache
+कैश के बिना फिर लोड करें
+
+Reload on selection
+चुनने पर फिर लोड करें
+
+Reload the page to see its requests.
+पेज के अनुरोध देखने के लिए उसे फिर लोड करें।
+
+Remove Bookmark
+बुकमार्क हटाएँ
+
+Renderer processes and page frames sent to the display.
+रेंडरर प्रक्रियाएँ और स्क्रीन को भेजे गए पेज के फ़्रेम।
+
+Replace the password for “{}” in “{}”?
+“{1}” में “{0}” का पासवर्ड बदलें?
+
+Request from the frame at {}
+{} के फ़्रेम से अनुरोध
+
+Requested files
+माँगी गई फ़ाइलें
+
+Reset Permissions
+अनुमतियाँ रीसेट करें
+
+Reset Reading Style
+पढ़ने की शैली रीसेट करें
+
+Restore Session…
+सत्र बहाल करें…
+
+Restore Windows
+विंडो बहाल करें
+
+Review Tabs…
+टैब देखें…
+
+Run
+चलाएँ
+
+Running a worker
+वर्कर चल रहा है
+
+Sans Serif
+सैंस सेरिफ़
+
+Save Download
+डाउनलोड सहेजें
+
+Save Login
+लॉगिन सहेजें
+
+Save and Open in Viewer
+सहेजें और Viewer में खोलें
+
+Save as PDF
+PDF के रूप में सहेजें
+
+Save as PDF…
+PDF के रूप में सहेजें…
+
+Save the login for “{}” in Passwords?
+“{}” का लॉगिन Passwords में सहेजें?
+
+Saved password
+सहेजा हुआ पासवर्ड
+
+Saved the PDF.
+PDF सहेज लिया।
+
+Saved the PDF. Viewer couldn’t open it. {}
+PDF सहेज लिया। Viewer उसे नहीं खोल सका। {}
+
+Scan the code with your phone or touch your security key.
+फ़ोन से कोड स्कैन करें या अपनी सुरक्षा कुंजी छुएँ।
+
+Screen sharing
+स्क्रीन साझा हो रही है
+
+Search provider
+खोज प्रदाता
+
+Search {} for “{}”
+{0} पर “{1}” खोजें
+
+Select a printer.
+प्रिंटर चुनें।
+
+Select an element in DOM.
+DOM में कोई एलिमेंट चुनें।
+
+Selecting the tab will wake it.
+टैब चुनते ही वह जाग जाएगा।
+
+Sending the document…
+दस्तावेज़ भेज रहा है…
+
+Sent job {} to {}.
+काम {0} को {1} पर भेज दिया।
+
+Serif
+सेरिफ़
+
+Set up Passwords on this computer first.
+पहले इस कंप्यूटर पर Passwords सेट अप करें।
+
+Share files with {}
+{} के साथ फ़ाइलें साझा करें
+
+Share your location until you stop or leave this page?
+जब तक आप रोकें या यह पेज छोड़ें, तब तक अपनी लोकेशन शेयर करें?
+
+Shared bitmap
+साझा बिटमैप
+
+Sharing a screen
+स्क्रीन साझा हो रही है
+
+Sharing a window
+विंडो साझा हो रही है
+
+Sharing location. Click to stop.
+लोकेशन शेयर हो रही है। रोकने के लिए क्लिक करें।
+
+Show Bookmarks
+बुकमार्क दिखाएँ
+
+Show DOM
+DOM दिखाएँ
+
+Show Downloads when a transfer starts
+ट्रांसफ़र शुरू होने पर डाउनलोड दिखाएँ
+
+Show Suggestions
+सुझाव दिखाएँ
+
+Show or Hide Controls
+कंट्रोल दिखाएँ या छिपाएँ
+
+Sign In with Passkey
+पासकी से साइन इन करें
+
+Sign In with Passkey ({})
+पासकी से साइन इन करें ({})
+
+Site Permissions
+साइट की अनुमतियाँ
+
+Sleep Tab
+टैब सुलाएँ
+
+Start Page
+आरंभ पृष्ठ
+
+Stop Capture
+रिकॉर्डिंग रोकें
+
+Stop Downloads
+डाउनलोड रोकें
+
+Stop Looping
+दोहराना बंद करें
+
+Stop Page
+पेज रोकें
+
+Stop the downloads?
+डाउनलोड रोकें?
+
+Stopping the page will lose any unsaved changes.
+पेज रोकने पर बिना सहेजे बदलाव खो जाएँगे।
+
+Subtitles
+उपशीर्षक
+
+Suggest tabs, bookmarks and history as I type
+लिखते समय टैब, बुकमार्क और इतिहास से सुझाव दें
+
+Tabs and Memory
+टैब और मेमोरी
+
+Tabs and memory
+टैब और मेमोरी
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+ध्वनि, कैमरे या बिना सहेजे बदलावों वाले टैब सक्रिय रहते हैं। आप टैब मेनू से “सक्रिय रखें” भी चुन सकते हैं।
+
+Task Manager
+कार्य प्रबंधक
+
+Test device
+परीक्षण डिवाइस
+
+The certificate belongs to another site.
+यह प्रमाणपत्र किसी दूसरी साइट का है।
+
+The certificate has expired.
+प्रमाणपत्र की समयसीमा खत्म हो गई है।
+
+The certificate is not valid yet.
+प्रमाणपत्र अभी मान्य नहीं है।
+
+The code expires in {n} seconds.
+one: कोड {n} सेकंड में खत्म हो जाएगा।
+other: कोड {n} सेकंड में खत्म हो जाएगा।
+
+The computer has blocked this device.
+कंप्यूटर ने इस डिवाइस पर रोक लगाई है।
+
+The installed engine matches this Browser build.
+इंस्टॉल किया गया इंजन Browser के इस संस्करण से मेल खाता है।
+
+The limit is {} per page until Browser restarts, then {}.
+हर पेज की सीमा अभी {} है। Browser दोबारा शुरू होने पर यह {} होगी।
+
+The limit is {} per page.
+हर पेज की सीमा {} है।
+
+The page changed. Inspect it again.
+पेज बदल गया। उसे फिर जाँचें।
+
+The page hasn’t logged a message.
+पेज ने अब तक कोई संदेश दर्ज नहीं किया।
+
+The page is not responding.
+पेज जवाब नहीं दे रहा।
+
+The page sent too many messages. Some are missing.
+पेज ने बहुत ज़्यादा संदेश भेजे। कुछ संदेश छूट गए।
+
+The phone already has a passkey for this account.
+फ़ोन में इस खाते की पासकी पहले से है।
+
+The phone has no passkey for this site.
+फ़ोन में इस साइट की कोई पासकी नहीं है।
+
+The process showing this page stopped.
+इस पेज को दिखाने वाली प्रक्रिया रुक गई।
+
+The security key has blocked PIN entry.
+सुरक्षा कुंजी ने PIN डालने पर रोक लगा दी है।
+
+The security key has no passkey for this site.
+सुरक्षा कुंजी में इस साइट की कोई पासकी नहीं है।
+
+The security key rejected that PIN. Try again.
+सुरक्षा कुंजी ने यह PIN स्वीकार नहीं किया। फिर कोशिश करें।
+
+These files are no longer downloading.
+इन फ़ाइलों का डाउनलोड अब नहीं चल रहा है।
+
+This computer allows {} per page, so that is the limit.
+इस कंप्यूटर पर हर पेज को ज़्यादा से ज़्यादा {} मिलते हैं। यही सीमा है।
+
+This connection is not encrypted.
+यह कनेक्शन एन्क्रिप्ट नहीं है।
+
+This library needs a newer version of Browser.
+इस लाइब्रेरी के लिए Browser का नया संस्करण चाहिए।
+
+This page ran out of memory.
+इस पेज की मेमोरी खत्म हो गई।
+
+This phone cannot complete the request.
+यह फ़ोन अनुरोध पूरा नहीं कर सकता।
+
+This reply is too large to display.
+जवाब इतना बड़ा है कि दिखाया नहीं जा सकता।
+
+This security key already has a passkey for this account.
+इस सुरक्षा कुंजी में इस खाते की पासकी पहले से है।
+
+This security key cannot complete the request.
+यह सुरक्षा कुंजी अनुरोध पूरा नहीं कर सकती।
+
+This site wants to read the text you copied.
+यह साइट आपका कॉपी किया हुआ पाठ पढ़ना चाहती है।
+
+Transferring data
+डेटा भेजा जा रहा है
+
+Turn Off for This Site
+इस साइट के लिए बंद करें
+
+Turn On for This Site
+इस साइट के लिए चालू करें
+
+Turn on Bluetooth to use a phone, or touch your security key.
+फ़ोन इस्तेमाल करने के लिए ब्लूटूथ चालू करें या सुरक्षा कुंजी को छुएँ।
+
+Type an address above. Choose Search to send words to the web.
+ऊपर पता लिखें। वेब पर शब्द भेजने के लिए “खोजें” चुनें।
+
+Under 1 MiB
+1 MiB से कम
+
+Unlock Passwords to check whether you already saved this login.
+यह देखने के लिए कि आपने यह लॉगिन पहले ही सहेजा है या नहीं, Passwords अनलॉक करें।
+
+Unlock Passwords to see your accounts for this site.
+इस साइट के खाते देखने के लिए Passwords अनलॉक करें।
+
+Unlock Passwords…
+Passwords अनलॉक करें…
+
+Unsaved changes
+बिना सहेजे बदलाव
+
+Update Password
+पासवर्ड अपडेट करें
+
+Update the password for “{}”?
+“{}” का पासवर्ड अपडेट करें?
+
+Use Code from Mail
+Mail का कोड इस्तेमाल करें
+
+Use Code from Messages
+संदेश का कोड इस्तेमाल करें
+
+Use Privacy Shield
+गोपनीयता सुरक्षा इस्तेमाल करें
+
+Use Strong Password
+मज़बूत पासवर्ड इस्तेमाल करें
+
+Use this field for your username on this site?
+इस साइट पर आपके उपयोगकर्ता नाम के लिए यह फ़ील्ड इस्तेमाल करें?
+
+Using location
+स्थान का इस्तेमाल हो रहा है
+
+Video (Private)
+वीडियो (निजी)
+
+Video decoder
+वीडियो डिकोडर
+
+Viewer…
+Viewer…
+
+Visible
+दिखाई दे रहा है
+
+Wait
+प्रतीक्षा करें
+
+Waiting for the page
+पेज की प्रतीक्षा है
+
+Warning
+चेतावनी
+
+Web Inspector
+वेब इंस्पेक्टर
+
+Whole browser
+पूरा ब्राउज़र
+
+You may lose changes you made on this page.
+इस पेज में किए गए बदलाव खो सकते हैं।
+
+You stopped this page.
+आपने यह पेज रोक दिया।
+
+{n} nodes
+one: {n} नोड
+other: {n} नोड
+
+{n} requests blocked
+one: {n} अनुरोध रोका गया
+other: {n} अनुरोध रोके गए
+
+{n} tabs
+one: {n} टैब
+other: {n} टैब
+
+{n} tabs. Select a tab to load its page.
+one: {n} टैब। पेज लोड करने के लिए टैब चुनें।
+other: {n} टैब। पेज लोड करने के लिए कोई टैब चुनें।
 
 MCPs & Skills
 MCP और कौशल
@@ -30738,9 +31972,6 @@ Command shortcuts work in every keyboard profile.
 
 Replace Shortcut
 शॉर्टकट बदलें
-
-another action replaced the quit
-किसी अन्य कार्रवाई ने बाहर निकलने को बदल दिया।
 
 Account Pool
 खाता पूल
@@ -31037,3 +32268,2623 @@ other: {n} हैंडऑफ़ नहीं मिले
 
 {} resumed in a fresh session with the saved transcript.
 {} ने बातचीत के सहेजे गए रिकॉर्ड के साथ नए सत्र में काम फिर शुरू किया।
+
+Active Only
+केवल सक्रिय
+
+Add a host to see its projects in Helm.
+Helm में प्रोजेक्ट देखने के लिए उनका होस्ट जोड़ें।
+
+Age
+समय
+
+Agent stopped
+एजेंट रुक गया
+
+All Hosts
+सभी होस्ट
+
+All projects
+सभी प्रोजेक्ट
+
+Approval
+स्वीकृति
+
+Build slots: {} of {} in use
+बिल्ड के {1} में से {0} स्लॉट उपयोग में
+
+Checking hosts…
+होस्ट जाँचे जा रहे हैं…
+
+Choose a conversation
+बातचीत चुनें
+
+Choose a response
+जवाब चुनें
+
+Content filter
+सामग्री फ़िल्टर
+
+Cut off
+संपर्क टूटा
+
+{} cut off at logout
+{} लॉग आउट पर कटेंगे
+
+{} disconnected
+{} संपर्क टूटे
+
+Decision
+निर्णय
+
+Draining
+काम पूरा कर रहा है
+
+Exited with code {}
+कोड {} के साथ बंद हुआ
+
+File sent
+फ़ाइल भेजी गई
+
+Filter projects or agents…
+प्रोजेक्ट या एजेंट फ़िल्टर करें…
+
+Helm
+Helm
+
+Host unreachable
+होस्ट से संपर्क नहीं
+
+Job failed
+जॉब विफल
+
+Job input
+जॉब का इनपुट
+
+Last connected {}
+पिछला कनेक्शन: {}
+
+Latest activity / Status Board
+हाल की गतिविधि / स्थिति बोर्ड
+
+Lead status and focus
+प्रमुख एजेंट की स्थिति और काम
+
+Most urgent first
+सबसे ज़रूरी पहले
+
+Needs You
+अनुरोध
+
+Needs You ({})
+अनुरोध ({})
+
+Needs You Only
+सिर्फ़ अनुरोध वाले
+
+Needs you
+आपकी ज़रूरत है
+
+No lead
+कोई प्रमुख एजेंट नहीं
+
+No matching projects
+कोई मेल खाता प्रोजेक्ट नहीं
+
+No matching requests
+कोई मेल खाता अनुरोध नहीं
+
+Nothing needs you
+कोई अनुरोध लंबित नहीं
+
+Open Activity
+गतिविधि खोलें
+
+Open Agent
+एजेंट खोलें
+
+Open Job
+जॉब खोलें
+
+Open Pin
+पिन खोलें
+
+Open Status
+स्थिति खोलें
+
+Open a row to go to its lead
+प्रमुख एजेंट पर जाने के लिए प्रोजेक्ट की पंक्ति खोलें
+
+Pin review
+पिन की समीक्षा
+
+Project / Host
+प्रोजेक्ट / होस्ट
+
+Project / Lead
+प्रोजेक्ट / प्रमुख
+
+Projects ({})
+प्रोजेक्ट ({})
+
+Quota reached
+कोटा पूरा हुआ
+
+Reason
+कारण
+
+Renamed
+नाम बदला गया
+
+Request
+अनुरोध
+
+Resets at {}
+{} पर कोटा फिर से मिलेगा
+
+Review…
+जाँचें…
+
+Sign in again to continue.
+फिर से साइन इन करें।
+
+Sign-in expired
+सत्र खत्म हुआ
+
+Starting
+शुरू हो रहा है
+
+Update on hold
+अपडेट रुका हुआ है
+
+Update required
+अपडेट ज़रूरी है
+
+Update this host to see its projects in Helm.
+इस होस्ट के प्रोजेक्ट Helm में देखने के लिए इसे अपडेट करें।
+
+Update: {}
+अपडेट: {}
+
+{} may be waiting for input
+शायद {} को इनपुट का इंतज़ार है
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+काम कर रहे: {} · निष्क्रिय: {} · बाधित: {} · बंद: {} · चल रहे जॉब: {}
+
+Tiles
+टाइलें
+
+Preview unavailable
+पूर्वावलोकन उपलब्ध नहीं है
+
+Background Applications
+बैकग्राउंड ऐप्लिकेशन
+
+Background
+बैकग्राउंड
+
+No background apps
+कोई बैकग्राउंड ऐप नहीं
+
+Open Home
+होम खोलें
+
+Beside the tray
+ट्रे के पास
+
+Below the workspaces
+कार्यस्थानों के नीचे
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+विजेट चुनें और “जोड़ें” पर क्लिक करें। विजेट बदलने या हटाने के लिए उसे सूची में चुनें।
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+हर स्क्रीन का Deskbar मौजूदा कार्यस्थान खुला रखता है। दूसरे कार्यस्थान के ऐप्लिकेशन दिखाने या छिपाने के लिए उसके बगल वाले तीर पर क्लिक करें।
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+“बैकग्राउंड” में वे ऐप्लिकेशन दिखते हैं जो बिना किसी खुली विंडो के चल रहे हैं। विंडो खोलने के लिए मेनू से ऐप्लिकेशन चुनें। विजेट हटाने पर भी ऐप्लिकेशन चलते रहेंगे।
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+“बैकग्राउंड” में वे ऐप्लिकेशन दिखते हैं जो बिना किसी खुली विंडो के चल रहे हैं। विंडो खोलने के लिए ऐप्लिकेशन पर क्लिक करें। विजेट हटाने पर भी ऐप्लिकेशन चलते रहेंगे।
+
+Battery health
+बैटरी की स्थिति
+
+Capacity
+क्षमता
+
+Normal
+सामान्य
+
+Service recommended
+रखरखाव की सिफ़ारिश
+
+{}% of original capacity
+{}% मूल क्षमता के सापेक्ष
+
+The battery lasts less time than when new.
+बैटरी नई होने की तुलना में कम समय चलती है।
+
+Installed from
+इंस्टॉल करने का स्रोत
+
+Release source:
+रिलीज़ का स्रोत:
+
+Official releases
+आधिकारिक रिलीज़
+
+Fork releases
+फ़ोर्क की रिलीज़
+
+Local folder
+स्थानीय फ़ोल्डर
+
+Choose a source
+स्रोत चुनें
+
+Release Source
+रिलीज़ का स्रोत
+
+Where should Olo look for updates?
+Olo अपडेट कहाँ ढूँढे?
+
+Olo releases from benmyles/olo on GitHub.
+GitHub पर benmyles/olo से Olo की रिलीज़ लें।
+
+Follow another GitHub repository.
+किसी दूसरे GitHub रिपॉज़िटरी से अपडेट लें।
+
+Only choose a repository you trust. Its owners will supply your updates.
+सिर्फ़ भरोसेमंद रिपॉज़िटरी चुनें। इसके मालिक आपको अपडेट देंगे।
+
+Use the programs in an Olo build folder.
+Olo के बिल्ड फ़ोल्डर में मौजूद प्रोग्राम इस्तेमाल करें।
+
+Olo will stop checking GitHub.
+Olo अब GitHub पर अपडेट नहीं ढूँढेगा।
+
+Olo will check the new source and ask before installing.
+Olo नए स्रोत की जाँच करेगा और इंस्टॉल करने से पहले आपसे पूछेगा।
+
+Use Source
+स्रोत इस्तेमाल करें
+
+Choose a complete Olo build for this computer.
+इस कंप्यूटर के लिए Olo का पूरा बिल्ड चुनें।
+
+No releases for this computer.
+इस कंप्यूटर के लिए कोई रिलीज़ नहीं है।
+
+Olo couldn’t check this repository.
+Olo इस रिपॉज़िटरी की जाँच नहीं कर सका।
+
+Olo can’t find a usable build in this folder.
+Olo को इस फ़ोल्डर में कोई उपयुक्त बिल्ड नहीं मिला।
+
+Olo will wait for this folder to return.
+Olo इस फ़ोल्डर के फिर से उपलब्ध होने का इंतज़ार करेगा।
+
+Olo couldn’t save the new source.
+Olo नया स्रोत नहीं सहेज सका।
+
+The update changed. Check again before installing.
+अपडेट बदल गया है। इंस्टॉल करने से पहले फिर से जाँचें।
+
+Olo couldn’t finish installing the build.
+Olo बिल्ड का इंस्टॉलेशन पूरा नहीं कर सका।
+
+Choose a source to check for updates.
+अपडेट की जाँच करने के लिए स्रोत चुनें।
+
+Other Releases…
+अन्य रिलीज़…
+
+Review & Install…
+समीक्षा करके इंस्टॉल करें…
+
+Local build
+स्थानीय बिल्ड
+
+This release from {} will replace your installation from {}.
+{} की यह रिलीज़ {} से इंस्टॉल किए गए Olo की जगह लेगी।
+
+Install Olo
+Olo इंस्टॉल करें
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+यह फ़ोर्क आपका डेस्कटॉप और आगे के अपडेट देगा। इसके मालिकों पर भरोसा हो तभी इंस्टॉल करें।
+
+Go back to this release? Your settings will stay in place.
+इस रिलीज़ पर वापस जाएँ? आपकी सेटिंग बनी रहेंगी।
+
+Olo will reload in this session. Your settings will stay in place.
+Olo इसी सत्र में फिर से लोड होगा। आपकी सेटिंग बनी रहेंगी।
+
+Install & Reload
+इंस्टॉल करके फिर से लोड करें
+
+Active projects only
+सिर्फ़ सक्रिय प्रोजेक्ट
+
+Exit {}
+निकास कोड {}
+
+Find a project or host…
+प्रोजेक्ट या होस्ट खोजें…
+
+Grouped by job and result
+जॉब और नतीजे के अनुसार
+
+Job History
+जॉब का इतिहास
+
+Job or run
+जॉब या रन
+
+Latest activity
+हाल की गतिविधि
+
+Lead
+प्रमुख
+
+Lead terminals
+प्रमुखों के टर्मिनल
+
+Load earlier runs
+पिछले रन लोड करें
+
+Loading runs…
+रन लोड हो रहे हैं…
+
+May need input
+जवाब चाहिए हो सकता है
+
+No matching runs
+कोई मेल खाता रन नहीं
+
+No runs yet
+अभी कोई रन नहीं
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+पुराने होस्ट हर प्रोजेक्ट के लिए 200 हाल के और 200 संग्रहित रन तक दिखाते हैं।
+
+Open Project
+प्रोजेक्ट खोलें
+
+Project views
+प्रोजेक्ट दृश्य
+
+Requested
+अनुरोध का समय
+
+Requests
+अनुरोध
+
+Review Requests
+अनुरोध जाँचें
+
+Run {}
+रन {}
+
+Runs
+रन
+
+Show all {} runs…
+सभी {} रन दिखाएँ…
+
+Show available runs
+उपलब्ध रन दिखाएँ
+
+Signal {}
+सिग्नल {}
+
+Some runs are unavailable.
+कुछ रन उपलब्ध नहीं हैं।
+
+Switch project
+प्रोजेक्ट बदलें
+
+Unknown result
+अज्ञात नतीजा
+
+With open requests
+खुले अनुरोध वाले
+
+{n} projects
+one: {n} प्रोजेक्ट
+other: {n} प्रोजेक्ट
+
+{n} recent runs
+one: {n} हाल का रन
+other: {n} हाल के रन
+
+{n} runs
+one: {n} रन
+other: {n} रन
+
+{n} runs loaded
+one: {n} रन लोड हुआ
+other: {n} रन लोड हुए
+
+{} failed
+{} असफल
+
+{} on {}
+{} ({})
+
+{} passed
+{} सफल
+
+{}+
+{}+
+
+Auto Approve off
+स्वचालित स्वीकृति बंद
+
+Auto Approve on
+स्वचालित स्वीकृति चालू
+
+Open Manage Hosts… to connect.
+कनेक्ट करने के लिए होस्ट प्रबंधित करें… खोलें।
+
+Terminal locked
+टर्मिनल लॉक है
+
+The replacement changed. Check for updates again.
+बदलने वाला पैकेज बदल गया है। अपडेट फिर से जाँचें।
+
+File conflicts stopped the update. Nothing changed.
+फ़ाइलों के टकराव से अपडेट रुक गया। कुछ नहीं बदला।
+
+{} and {} both supply {}.
+{} और {} दोनों में {} हैं।
+
+{} would overwrite {} on disk.
+{} डिस्क पर {} को बदल देगा।
+
+{} would overwrite {} from {}.
+{0} पैकेज {2} की {1} को बदल देगा।
+
+Only the first few details are shown.
+सिर्फ़ शुरुआती जानकारी दिखाई गई है।
+
+pacman couldn’t write the full log.
+pacman पूरा लॉग नहीं लिख सका।
+
+See pacman’s log for details.
+ज़्यादा जानकारी के लिए pacman का लॉग देखें।
+
+Hot Corners
+हॉट कॉर्नर
+
+Top left corner
+ऊपर बायाँ कोना
+
+Top right corner
+ऊपर दायाँ कोना
+
+Bottom left corner
+नीचे बायाँ कोना
+
+Bottom right corner
+नीचे दायाँ कोना
+
+App Overview
+ऐप्लिकेशन अवलोकन
+
+Show Desktop
+डेस्कटॉप दिखाएँ
+
+Start Screen Saver
+स्क्रीनसेवर शुरू करें
+
+Don’t Start Screen Saver
+स्क्रीनसेवर शुरू न करें
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+डेस्कटॉप की कार्रवाई के लिए Shift दबाए रखकर पॉइंटर को किसी बाहरी कोने में ले जाएँ। स्क्रीनसेवर के कोने बिना Shift के भी काम करते हैं, वहाँ भी जहाँ दो स्क्रीन मिलती हैं।
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+स्क्रीनसेवर बंद है। “स्क्रीनसेवर शुरू न करें” फिर भी स्क्रीन को चालू रख सकता है।
+
+Leads
+प्रमुख
+
+Leads: All ({})
+सभी प्रमुख ({})
+
+Leads: {} of {}
+प्रमुख: {} / {}
+
+Filtered out
+फ़िल्टर ने छिपाया
+
+Space toggles a lead. Esc closes this menu.
+स्पेस से चयन बदलें। Esc से मेन्यू बंद करें।
+
+{n} selected leads are hidden by filters.
+one: फ़िल्टर ने चुना हुआ {n} प्रमुख छिपाया है।
+other: फ़िल्टर ने चुने हुए {n} प्रमुख छिपाए हैं।
+
+No leads
+कोई प्रमुख नहीं
+
+No leads selected
+कोई प्रमुख नहीं चुना
+
+Choose the projects you want to follow here.
+वे प्रोजेक्ट चुनें जिन्हें आप यहाँ देखना चाहते हैं।
+
+Choose Leads…
+प्रमुख चुनें…
+
+Filters hide the selected leads
+फ़िल्टर ने चुने हुए प्रमुख छिपाए हैं
+
+Clear Filters
+फ़िल्टर हटाएँ
+
+Fixed grid
+स्थिर ग्रिड
+
+Go Live
+लाइव देखें
+
+{} is stopped
+{} बंद है
+
+Open the project to start its lead.
+प्रमुख को शुरू करने के लिए प्रोजेक्ट खोलें।
+
+{} to {} of {}
+{} से {}, कुल {}
+
+Previous lead
+पिछला प्रमुख
+
+Next lead
+अगला प्रमुख
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+काम कर रहे: {} · निष्क्रिय: {} · बाधित: {} · बंद: {} · 1 जॉब चल रहा है
+
+Goal…
+लक्ष्य…
+
+Goal
+लक्ष्य
+
+Clear Goal
+लक्ष्य हटाएँ
+
+Set asks before replacing a goal. Replace confirms the change for you.
+“तय करें” लक्ष्य बदलने से पहले पुष्टि माँगता है। “बदलें” आपकी ओर से पुष्टि करता है।
+
+Setting a goal replaces the current one.
+नया लक्ष्य मौजूदा लक्ष्य की जगह लेता है।
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+512 बाइट तक की एक पंक्ति लिखें। लक्ष्य से जुड़े कमांड का उपयोग न करें।
+
+Last request
+पिछला अनुरोध
+
+Replacement confirmed
+बदलाव की पुष्टि हुई
+
+Check the agent’s terminal.
+एजेंट का टर्मिनल जाँचें।
+
+The terminal shows an active goal.
+टर्मिनल में एक सक्रिय लक्ष्य दिख रहा है।
+
+Add App…
+ऐप जोड़ें…
+
+After:
+इतने समय बाद:
+
+Alerts
+अलर्ट
+
+Always float
+हमेशा फ़्लोट करें
+
+Always float {}
+{} को हमेशा फ़्लोट करें
+
+App Rules
+ऐप के नियम
+
+Applies to standard and floating windows.
+मानक और फ़्लोटिंग विंडो पर लागू होता है।
+
+Apply immediately
+तुरंत लागू करें
+
+At screen edges
+स्क्रीन के किनारों पर
+
+Auto-tiling
+अपने आप टाइल करें
+
+Banners and Deskbar
+बैनर और Deskbar
+
+Bell count colour:
+घंटी पर संख्या का रंग:
+
+Between windows
+विंडो के बीच
+
+Choose Current workspace to remove only the workspace rule.
+सिर्फ़ कार्यक्षेत्र का नियम हटाने के लिए “मौजूदा कार्यक्षेत्र” चुनें।
+
+Current workspace
+मौजूदा कार्यक्षेत्र
+
+Drag inside windows:
+विंडो के अंदर खींचें:
+
+Dragging
+खींचना
+
+Errors still appear unless you’re sharing or recording.
+स्क्रीन साझा या रिकॉर्ड करते समय के अलावा त्रुटियाँ दिखती रहेंगी।
+
+Errors still appear.
+त्रुटियाँ दिखती रहेंगी।
+
+Fade over:
+फीका पड़ने का समय:
+
+Fade unread dots after viewing
+देखने के बाद अपठित के बिंदु फीके करें
+
+Find an app…
+ऐप खोजें…
+
+Keep only the latest matching notification
+सिर्फ़ सबसे नई मिलती-जुलती सूचना रखें
+
+Layout
+लेआउट
+
+Main windows:
+मुख्य विंडो:
+
+Move read notifications to Cleared
+पढ़ी गई सूचनाएँ “हटाई गईं” में भेजें
+
+New windows
+नई विंडो
+
+New windows:
+नई विंडो:
+
+No app rules
+ऐप का कोई नियम नहीं
+
+No matching apps
+कोई मेल खाता ऐप नहीं
+
+Olo keeps the last 200 until you clear them.
+Olo आखिरी 200 सूचनाएँ तब तक रखता है जब तक आप उन्हें हटा नहीं देते।
+
+Olo matches the app, title and text.
+Olo ऐप, शीर्षक और टेक्स्ट मिलाता है।
+
+Only errors show. Other notifications go to History.
+सिर्फ़ त्रुटियाँ दिखती हैं। बाकी सूचनाएँ इतिहास में जाती हैं।
+
+Open on
+यहाँ खोलें
+
+Open {} on
+{} को यहाँ खोलें
+
+Placement & Dragging
+स्थान और खींचना
+
+Press a letter to place or swap. Escape puts the window back.
+जगह तय करने या बदलने के लिए कोई अक्षर दबाएँ। Esc विंडो को वापस रखता है।
+
+Read notifications
+पढ़ी गई सूचनाएँ
+
+Remove Rule
+नियम हटाएँ
+
+Repeated notifications
+दोहराई गई सूचनाएँ
+
+Reset Floating
+फ़्लोटिंग रीसेट करें
+
+Restore Mode Defaults
+मोड के डिफ़ॉल्ट लौटाएँ
+
+Show the placement guide when dragging a tab
+टैब खींचते समय स्थान गाइड दिखाएँ
+
+Skip spacing for a single auto-tiled window
+अपने आप टाइल हुई एकमात्र विंडो के लिए जगह न छोड़ें
+
+Spacing
+खाली जगह
+
+Unread notifications stay in the list.
+अपठित सूचनाएँ सूची में रहती हैं।
+
+While sharing or recording the screen
+स्क्रीन साझा या रिकॉर्ड करते समय
+
+With the key held, left drag moves and right drag resizes.
+कुंजी दबाकर बाएँ बटन से खींचें तो विंडो खिसकती है, दाएँ से आकार बदलता है।
+
+{} pt
+{} पॉइंट
+
+Silence banners and sounds
+बैनर और आवाज़ बंद करें
+
+Choose when to require a password.
+चुनें कि पासवर्ड कब माँगा जाए।
+
+1 GB
+1 GB
+
+128 MB
+128 MB
+
+2 GB
+2 GB
+
+256 MB
+256 MB
+
+512 MB
+512 MB
+
+Agent Screens · {}, {}
+एजेंट स्क्रीन · {}, {}
+
+Answer questions about your mail
+आपके मेल से जुड़े सवालों के जवाब दें
+
+App secrets
+ऐप के गोपनीय डेटा
+
+Assistants
+सहायक
+
+Calendar shares events from the calendars you show.
+कैलेंडर आपके दिखाए गए कैलेंडर के इवेंट साझा करता है।
+
+Delivery
+कोड भेजना
+
+DiskBackup agent setup · Claude Code, {}
+DiskBackup एजेंट सेटअप · Claude Code, {}
+
+Displays and presence
+डिस्प्ले और मौजूदगी
+
+Enrolled finger
+पंजीकृत उँगली
+
+Feature
+सुविधा
+
+Fingerprints
+फ़िंगरप्रिंट
+
+History…
+इतिहास…
+
+Keep for:
+इतने समय तक रखें:
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+साइन इन के बाद ऐप और व्यवस्थापक के अनुरोधों में कुंजियाँ काम करती हैं। इनसे साइन इन या स्क्रीन अनलॉक नहीं कर सकते।
+
+Look for one-time codes in
+एक बार इस्तेमाल होने वाले कोड यहाँ खोजें
+
+Mail asks before it sends a reply or makes a change.
+Mail जवाब भेजने या बदलाव करने से पहले आपकी अनुमति माँगता है।
+
+Mail shares stored account data and the open conversation.
+Mail सहेजे गए खाते का डेटा और खुली बातचीत साझा करता है।
+
+Model & Thinking…
+मॉडल और सोच…
+
+No fingerprints enrolled.
+कोई फ़िंगरप्रिंट पंजीकृत नहीं है।
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo अभी सेंसर नहीं पढ़ सकता। Olo Doctor ज़रूरी घटक इंस्टॉल कर सकता है।
+
+Olo removes the oldest frames and actions first.
+Olo सबसे पुराने फ़्रेम और कार्रवाइयाँ पहले हटाता है।
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+सही कोड भरने पर Olo आपको बताता है और संदेह होने पर आपसे पूछता है।
+
+Olo uses the Codex accounts in Token Pool order.
+Olo, Token Pool के क्रम में Codex खातों का इस्तेमाल करता है।
+
+Other tasks
+अन्य काम
+
+Per screen:
+हर स्क्रीन पर:
+
+Replay and video history
+रीप्ले और वीडियो का इतिहास
+
+Requires an infrared camera.
+इन्फ़्रारेड कैमरा ज़रूरी है।
+
+Sign-in, screen lock and password prompts
+साइन इन, स्क्रीन लॉक और पासवर्ड के अनुरोध
+
+Sync, clipboard and the op command
+सिंक, क्लिपबोर्ड और op कमांड
+
+Three touches type the key’s one-time code into the active app.
+तीन बार छूने पर कुंजी का एक बार इस्तेमाल होने वाला कोड सक्रिय ऐप में दर्ज होता है।
+
+Use for
+इस्तेमाल
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+साइन इन करने, स्क्रीन खोलने और पासवर्ड के अनुरोधों के लिए इन्फ़्रारेड कैमरा इस्तेमाल करें।
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+मौसम ऐप चुनी हुई जगह के पूर्वानुमान की हर परत घंटेवार साझा करता है।
+
+What the assistant sees
+सहायक क्या देखता है
+
+Without automatic locking, anyone can use the computer while it’s on.
+अपने आप लॉक न होने पर चालू कंप्यूटर का इस्तेमाल कोई भी कर सकता है।
+
+You approve new events and changes before Calendar saves them.
+कैलेंडर में नए इवेंट और बदलाव आपकी अनुमति के बाद सहेजे जाते हैं।
+
+Left index finger
+बाएँ हाथ की तर्जनी
+
+Left little finger
+बाएँ हाथ की छोटी उँगली
+
+Left middle finger
+बाएँ हाथ की मध्यमा
+
+Left ring finger
+बाएँ हाथ की अनामिका
+
+Left thumb
+बाएँ हाथ का अंगूठा
+
+Right index finger
+दाएँ हाथ की तर्जनी
+
+Right little finger
+दाएँ हाथ की छोटी उँगली
+
+Right middle finger
+दाएँ हाथ की मध्यमा
+
+Right ring finger
+दाएँ हाथ की अनामिका
+
+Right thumb
+दाएँ हाथ का अंगूठा
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+सेटअप के बाद Armada एजेंट खाते की जाँच करता है और हर चुने हुए प्रोग्राम में Olo के कौशल जोड़ता है।
+
+Agent folder
+एजेंट फ़ोल्डर
+
+Agent folder:
+एजेंट फ़ोल्डर:
+
+Agent folder: {}
+एजेंट फ़ोल्डर: {}
+
+Allow account MCP servers and connectors
+खाते के MCP सर्वर और कनेक्टर की अनुमति दें
+
+Already installed
+पहले से इंस्टॉल है
+
+Another program is being installed.
+दूसरा प्रोग्राम इंस्टॉल हो रहा है।
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity ~/.local/bin में इंस्टॉल होता है और अपने आप अपडेट होता है।
+
+Antigravity updates itself.
+Antigravity अपने आप अपडेट होता है।
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada वर्शन की जाँच करता है और olo-agent-armada व उपलब्ध होने पर olo-screens को अपडेट रखता है। इससे आप साइन इन नहीं होते।
+
+Armada could not read or save the program settings.
+Armada प्रोग्राम की सेटिंग पढ़ या सहेज नहीं सका।
+
+Ask for approval
+मंज़ूरी माँगें
+
+Check quota for managed accounts
+प्रबंधित खातों का कोटा जाँचें
+
+Check the executable in Customize.
+अनुकूलित करें में निष्पादन योग्य फ़ाइल जाँचें।
+
+Check write access to the account’s home folder.
+खाते के होम फ़ोल्डर में लिखने की अनुमति जाँचें।
+
+Checking the version…
+वर्शन की जाँच हो रही है…
+
+Choose a Pi agent folder this account can read and write.
+ऐसा Pi एजेंट फ़ोल्डर चुनें जिसे यह खाता पढ़ और लिख सकता है।
+
+Choose a readable script on this host.
+इस होस्ट पर पढ़ने योग्य स्क्रिप्ट चुनें।
+
+Choose an agent program.
+एजेंट प्रोग्राम चुनें।
+
+Choose an executable on this host or reset the command.
+इस होस्ट पर निष्पादन योग्य फ़ाइल चुनें या कमांड रीसेट करें।
+
+Choose an unprivileged host account.
+होस्ट का सामान्य खाता चुनें।
+
+Choose one script for the start command.
+शुरू करने की कमांड के लिए एक स्क्रिप्ट चुनें।
+
+Choose settings supported by this program.
+इस प्रोग्राम की समर्थित सेटिंग चुनें।
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code ~/.local/bin में इंस्टॉल होता है और शेल की सेटिंग जाँचता है।
+
+Close the quotation marks.
+उद्धरण चिह्न बंद करें।
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex ~/.local/bin में इंस्टॉल होता है और यह फ़ोल्डर शेल प्रोफ़ाइल में जोड़ सकता है।
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex कुछ ही अनुरोध समीक्षा के लिए भेजता है। अन्य कमांड सीधे चल सकती हैं।
+
+Customize Agent Program
+एजेंट प्रोग्राम अनुकूलित करें
+
+Customize {}
+{} अनुकूलित करें
+
+Defaults for New Agents
+नए एजेंटों के डिफ़ॉल्ट
+
+Detected on this host: {}
+इस होस्ट पर मिला: {}
+
+Environment
+परिवेश
+
+Environment ({})
+परिवेश ({})
+
+Extra arguments
+अतिरिक्त तर्क
+
+Extra arguments:
+अतिरिक्त तर्क:
+
+Finish the account change before installing.
+इंस्टॉल करने से पहले खाते में बदलाव पूरा करें।
+
+Install Agent Program
+एजेंट प्रोग्राम इंस्टॉल करें
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Pi से पहले इस खाते में Node.js 22.19 या बाद का वर्शन और npm इंस्टॉल करें।
+
+Install curl, the interpreter and the required system tools on this host.
+इस होस्ट पर curl, इंटरप्रेटर और ज़रूरी सिस्टम टूल इंस्टॉल करें।
+
+Install the release host service to set up agent programs.
+एजेंट प्रोग्राम सेट अप करने के लिए होस्ट सेवा का रिलीज़ वर्शन इंस्टॉल करें।
+
+Install {}
+{} इंस्टॉल करें
+
+Install {} and Olo’s skills
+{} और Olo के कौशल इंस्टॉल करें
+
+Installation failed
+इंस्टॉल नहीं हुआ
+
+Installation stopped.
+इंस्टॉल करना रोक दिया गया।
+
+Installer command
+इंस्टॉल करने की कमांड
+
+Keep the arguments on one line.
+तर्क एक ही पंक्ति में रखें।
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+अपने आप पता लगाने के लिए खाली छोड़ें। अगली बार एजेंट शुरू होने या काम फिर शुरू करने पर बदलाव लागू होंगे।
+
+Needs attention
+ध्यान दें
+
+No sandbox
+सैंडबॉक्स के बिना
+
+Only a verified host operator can manage agent programs.
+सिर्फ़ सत्यापित होस्ट ऑपरेटर एजेंट प्रोग्राम का प्रबंधन कर सकता है।
+
+Only enable this for agents that need your connected services.
+इसे उन्हीं एजेंटों के लिए चालू करें जिन्हें आपकी जुड़ी हुई सेवाएँ चाहिए।
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi बिना पूछे प्रोजेक्ट के टूल लोड कर सकता है। पूरी अनुमतियाँ अलग हैं।
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi ~/.pi/agent में इंस्टॉल होता है। इसके लिए Node.js 22.19 या बाद का वर्शन और npm चाहिए।
+
+Program default
+प्रोग्राम का डिफ़ॉल्ट
+
+Refresh the program list and review the change again.
+प्रोग्राम सूची रीफ़्रेश करें और बदलाव की फिर समीक्षा करें।
+
+Refresh the program list.
+प्रोग्राम सूची रीफ़्रेश करें।
+
+Refresh the settings before saving.
+सहेजने से पहले सेटिंग रीफ़्रेश करें।
+
+Reinstall Agent Program
+एजेंट प्रोग्राम फिर इंस्टॉल करें
+
+Reinstall…
+फिर इंस्टॉल करें…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+असमर्थित तर्क हटाएँ। मॉडल, अनुमतियाँ और सत्र Armada तय करता है।
+
+Reset to Default
+डिफ़ॉल्ट पर रीसेट करें
+
+Reset to Defaults
+सभी डिफ़ॉल्ट बहाल करें
+
+Sandbox:
+सैंडबॉक्स:
+
+Start command
+शुरू करने की कमांड
+
+Start command:
+शुरू करने की कमांड:
+
+Start command: {}
+शुरू करने की कमांड: {}
+
+Start in Auto mode
+अपने आप मोड में शुरू करें
+
+The download failed. Check the host’s connection and try again.
+डाउनलोड नहीं हुआ। होस्ट का कनेक्शन जाँचें और फिर प्रयास करें।
+
+The host could not start the installer.
+होस्ट इंस्टॉलर शुरू नहीं कर सका।
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+होस्ट सेवा तैयार है। प्रदाताओं में {} जाँचें या अधूरे चरणों को फिर चलाने के लिए होस्ट की फिर से जाँच करें।
+
+The installer failed. Check the account’s free space and permissions.
+इंस्टॉल नहीं हुआ। खाते का खाली स्थान और अनुमतियाँ जाँचें।
+
+The program changed. Refresh and review it again.
+प्रोग्राम बदल गया। रीफ़्रेश करें और फिर समीक्षा करें।
+
+The program did not report its version. Check the executable in Customize.
+प्रोग्राम ने वर्शन नहीं बताया। अनुकूलित करें में निष्पादन योग्य फ़ाइल जाँचें।
+
+The publisher’s current release replaces version {} for this account.
+इस खाते में वर्शन {} की जगह प्रकाशक का मौजूदा रिलीज़ आएगा।
+
+The service is stopping.
+सेवा रुक रही है।
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+इसका असर इस होस्ट के मौजूदा खातों पर तुरंत होगा। पहले की रीडिंग पुरानी हो सकती हैं।
+
+This host cannot run the installer.
+यह होस्ट इंस्टॉलर नहीं चला सकता।
+
+Trust local project files
+स्थानीय प्रोजेक्ट फ़ाइलों पर भरोसा करें
+
+Try Again…
+फिर प्रयास करें…
+
+Updating Olo’s skills…
+Olo कौशल अपडेट हो रहे हैं…
+
+Use literal arguments without shell commands or expansions.
+शेल कमांड या विस्तार के बिना सीधे तर्क लिखें।
+
+Use the Vault for secrets. Armada checks each name before saving.
+गुप्त जानकारी तिजोरी में रखें। सहेजने से पहले Armada हर नाम जाँचता है।
+
+Use the automatic reviewer
+स्वचालित समीक्षक का उपयोग करें
+
+Use the host service to check this program.
+यह प्रोग्राम जाँचने के लिए होस्ट सेवा का उपयोग करें।
+
+Workspace write
+कार्यक्षेत्र में लिखें
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} ने {} में Olo के कौशल अपडेट नहीं किए। फ़ोल्डर की अनुमतियाँ जाँचें।
+
+{} on {} for {}
+{} · होस्ट {} · खाता {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} सिर्फ़ प्रोग्राम न होने पर इंस्टॉलर चलाता है। Armada वर्शन जाँचता है और कौशल अपडेट करता है।
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+सुरक्षित या दोहराया गया वैरिएबल हटाएँ। गुप्त जानकारी तिजोरी में रखें।
+
+Free 512 MB of memory on this host before installing Claude Code.
+Claude Code इंस्टॉल करने से पहले इस होस्ट पर 512 MB मेमोरी खाली करें।
+
+Update status unavailable
+स्थिति उपलब्ध नहीं है
+
+No pins updating
+कोई पिन अपडेट नहीं हो रहा है
+
+{n} pins updating
+one: {n} पिन अपडेट हो रहा है
+other: {n} पिन अपडेट हो रहे हैं
+
+Collapse apps on other workspaces
+दूसरे कार्यस्थानों के ऐप समेटें
+
+Communication
+संचार
+
+Deskbar widgets
+Deskbar के विजेट
+
+Development
+डेवलपमेंट
+
+Devices
+डिवाइस
+
+Don't fade when\nmouse is here
+माउस यहाँ हो तो\nमंद न करें
+
+Fade now when\nmouse is here
+माउस यहाँ हो तो\nअभी मंद करें
+
+Files and media
+फ़ाइलें और मीडिया
+
+Find a setting…
+सेटिंग खोजें…
+
+Find a widget…
+विजेट खोजें…
+
+Internet and location
+इंटरनेट और स्थान
+
+Layout…
+लेआउट…
+
+Maintenance & security
+रखरखाव और सुरक्षा
+
+No matching settings
+कोई मेल खाती सेटिंग नहीं
+
+No matching widgets
+कोई मेल खाता विजेट नहीं
+
+Open the same settings from an app’s Preferences menu.
+ये सेटिंग ऐप के प्राथमिकताएँ मेन्यू में भी मिलती हैं।
+
+Personal
+व्यक्तिगत
+
+Placement
+स्थान
+
+Position
+स्थिति
+
+Press Return to open the selected setting. Escape clears the search.
+चुनी हुई सेटिंग खोलने के लिए Enter दबाएँ। Esc से खोज साफ़ होती है।
+
+Remove all widgets from Deskbar?
+Deskbar से सभी विजेट हटाएँ?
+
+Reset Widgets…
+विजेट रीसेट करें…
+
+Settings matching “{}”
+“{}” से मिलती सेटिंग
+
+Show a red dot for unread items
+बिना पढ़े आइटम पर लाल बिंदु दिखाएँ
+
+System tools
+सिस्टम टूल
+
+Find an account…
+खाता खोजें…
+
+Used by
+उपयोगकर्ता
+
+No matching accounts
+कोई खाता मेल नहीं खाता
+
+No {} accounts
+{} का कोई खाता नहीं
+
+Add an account to choose what Olo can use.
+खाता जोड़ें और चुनें कि Olo क्या इस्तेमाल कर सकता है।
+
+An agent sets up one Google Cloud project per account.
+एजेंट हर खाते के लिए एक Google Cloud प्रोजेक्ट बनाता है।
+
+Use an app password with mail and calendar access.
+मेल और कैलेंडर की अनुमति वाला ऐप पासवर्ड इस्तेमाल करें।
+
+Edits sync back to your CalDAV server.
+बदलाव आपके CalDAV सर्वर पर सिंक होते हैं।
+
+Mail sends through SMTP and receives through IMAP.
+मेल SMTP से भेजता है और IMAP से पाता है।
+
+Terminal shows pull requests from public repositories only.
+टर्मिनल सिर्फ़ सार्वजनिक रिपॉज़िटरी के पुल अनुरोध दिखाता है।
+
+Connect to see pull requests and checks for private repositories.
+निजी रिपॉज़िटरी के पुल अनुरोध और जाँच देखने के लिए कनेक्ट करें।
+
+Olo stores the sign-in in your keyring.
+Olo साइन इन की जानकारी आपकी कीरिंग में रखता है।
+
+Get an API ID and hash from API development tools at my.telegram.org.
+my.telegram.org पर “API development tools” से API ID और हैश लें।
+
+Olo notifications
+Olo सूचनाएँ
+
+Notifications…
+सूचनाएँ…
+
+Banners, history and app overrides
+बैनर, इतिहास और ऐप के अपवाद
+
+Server Settings…
+सर्वर सेटिंग…
+
+Olo checks only the domain for server settings.
+Olo सर्वर सेटिंग खोजने के लिए सिर्फ़ डोमेन का इस्तेमाल करता है।
+
+Olo contacts the mail servers when you choose Add Account.
+“खाता जोड़ें” चुनने पर Olo मेल सर्वर से संपर्क करता है।
+
+Use an app password if required. Olo saves it in the login keyring.
+ज़रूरत हो तो ऐप पासवर्ड इस्तेमाल करें। Olo इसे लॉगिन कीरिंग में रखता है।
+
+Review both servers before Olo connects.
+Olo के कनेक्ट होने से पहले दोनों सर्वर जाँचें।
+
+Choose what to save in the backup.
+चुनें कि बैकअप में क्या रखना है।
+
+Select all
+सभी चुनें
+
+Data
+डेटा
+
+Protection
+सुरक्षा
+
+sealed
+एन्क्रिप्टेड
+
+sealed only
+सिर्फ़ एन्क्रिप्टेड
+
+Include passwords and sign-ins
+पासवर्ड और साइन इन शामिल करें
+
+Olo seals them with the password below.
+Olo इन्हें नीचे दिए पासवर्ड से एन्क्रिप्ट करता है।
+
+Backup file
+बैकअप फ़ाइल
+
+Choose a backup
+बैकअप चुनें
+
+You can review its contents before importing.
+आयात करने से पहले सामग्री देख सकते हैं।
+
+Olo saves your current data before replacing the items you choose.
+चुनी हुई चीज़ों को बदलने से पहले Olo मौजूदा डेटा सहेजता है।
+
+Index
+इंडेक्स
+
+Space limit
+जगह की सीमा
+
+Auto (5%)
+अपने आप (5%)
+
+Auto ({})
+अपने आप ({})
+
+No age limit
+समय सीमा नहीं
+
+Include shared target files in the limit
+साझा लक्ष्य फ़ाइलें भी गिनें
+
+Unused entries
+अनुपयोगी प्रविष्टियाँ
+
+Target folders
+लक्ष्य फ़ोल्डर
+
+Clean when idle
+निष्क्रिय होने पर साफ़ करें
+
+Clean target folders whose project is gone
+हटाए गए प्रोजेक्ट के लक्ष्य फ़ोल्डर साफ़ करें
+
+After a crash, kache may need to rebuild index.db.
+क्रैश के बाद kache को index.db फिर से बनाना पड़ सकता है।
+
+Compiles and tests
+संकलन और परीक्षण
+
+Compiles at once
+एक साथ संकलन
+
+One per processor
+हर प्रोसेसर पर एक
+
+Slots per test
+हर परीक्षण के स्लॉट
+
+Test wait
+परीक्षण का इंतज़ार
+
+A test runs without slots when its wait expires.
+इंतज़ार की सीमा के बाद परीक्षण बिना स्लॉट के चलता है।
+
+Processor use
+प्रोसेसर का उपयोग
+
+Admit more work when there’s spare capacity
+क्षमता बची होने पर और काम शुरू करें
+
+Up to
+अधिकतम
+
+Only index.db changes. The store keeps copy-on-write.
+केवल index.db बदलेगी। स्टोर में लिखने पर कॉपी बनती रहेगी।
+
+This briefly restarts kache.
+इससे kache थोड़ी देर के लिए फिर शुरू होगा।
+
+Saved settings take effect when kache restarts.
+सहेजी गई सेटिंग kache के फिर शुरू होने पर लागू होती हैं।
+
+Global
+वैश्विक
+
+Edit Skill
+कौशल संपादित करें
+
+Remove this skill from Armada and keep its source folder?
+इस कौशल को Armada से हटाएँ और स्रोत फ़ोल्डर को रखें?
+
+Choose at least one project.
+कम से कम एक प्रोजेक्ट चुनें।
+
+Select the projects for this shared entry.
+इस साझा प्रविष्टि के लिए प्रोजेक्ट चुनें।
+
+The saved skill has changed. Import it again.
+सहेजा गया कौशल बदल गया है। इसे फिर से आयात करें।
+
+Choose programs that read skills.
+कौशल पढ़ने वाले प्रोग्राम चुनें।
+
+Only imported skills can be changed here.
+यहाँ केवल आयात किए गए कौशल बदले जा सकते हैं।
+
+Only a person can manage shared entries or sign in.
+केवल कोई व्यक्ति ही साझा प्रविष्टियाँ प्रबंधित कर सकता है या साइन इन कर सकता है।
+
+Operator Identity
+संचालक की पहचान
+
+This identity appears in activity and audit logs on every host.
+यह पहचान हर होस्ट की गतिविधि और ऑडिट लॉग में दिखती है।
+
+Find a host…
+होस्ट ढूँढें…
+
+Containers
+कंटेनर
+
+More Actions
+और कार्रवाइयाँ
+
+Podman is off. Agents can’t run containers here.
+Podman बंद है। एजेंट यहाँ कंटेनर नहीं चला सकते।
+
+Agent account
+एजेंट खाता
+
+Run as:
+इस रूप में चलाएँ:
+
+Use an account with administrator access.
+व्यवस्थापक अधिकारों वाला खाता इस्तेमाल करें।
+
+Review the steps before making changes.
+बदलाव करने से पहले चरणों की समीक्षा करें।
+
+Working folder:
+कार्य फ़ोल्डर:
+
+Permissions
+अनुमतियाँ
+
+Codex runs as the host account without a sandbox.
+Codex होस्ट खाते से बिना सैंडबॉक्स के चलता है।
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+स्वचालित मोड सिर्फ़ वही जाँचता है जो Codex समीक्षक को भेजता है। पूरी अनुमतियाँ देने से ये जाँच नहीं होतीं।
+
+{} gets these reminders each time it shortens its context.
+हर बार संदर्भ छोटा करने पर {} को ये रिमाइंडर मिलते हैं।
+
+Add a reminder to keep an instruction across summaries.
+सारांश के बाद भी निर्देश बनाए रखने के लिए रिमाइंडर जोड़ें।
+
+An empty field uses the default message.
+खाली छोड़ने पर डिफ़ॉल्ट संदेश भेजा जाता है।
+
+Automatic answers
+स्वचालित उत्तर
+
+Automatically answer eligible prompts with Yes
+अनुमत सवालों का जवाब अपने आप हाँ में दें
+
+Armada answers without a countdown.
+Armada बिना उलटी गिनती के जवाब देता है।
+
+Press Stop or type in the terminal to answer a prompt yourself.
+खुद जवाब देने के लिए रोकें दबाएँ या टर्मिनल में टाइप करें।
+
+Only the prompt identified by the hook can receive an answer.
+हुक जिस सवाल को पहचानता है सिर्फ़ उसे जवाब मिल सकता है।
+
+If a person must decide:
+अगर किसी व्यक्ति को तय करना हो:
+
+Answer No
+नहीं में जवाब दें
+
+The command won’t run. Only a person can choose Yes.
+कमांड नहीं चलेगी। सिर्फ़ व्यक्ति हाँ चुन सकता है।
+
+The command runs without asking. Only a person can choose Yes.
+कमांड बिना पूछे चलेगी। सिर्फ़ व्यक्ति हाँ चुन सकता है।
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code आपके जवाब का इंतज़ार करता है। सिर्फ़ व्यक्ति हाँ चुन सकता है।
+
+Changing these settings won’t restart {}.
+ये सेटिंग बदलने से {} फिर से शुरू नहीं होगा।
+
+{} resumes the marked conversation at its next start.
+अगली बार शुरू होने पर {} चिह्नित बातचीत जारी रखेगा।
+
+Recorded conversation
+दर्ज बातचीत
+
+(this computer) or
+(यह कंप्यूटर) या
+
+Agent Screens on this host run through it.
+इस होस्ट की एजेंट स्क्रीन इसके ज़रिए चलती हैं।
+
+Always matches this Olo.
+इस Olo के संस्करण से हमेशा मेल खाता है।
+
+An agent can say otherwise:
+एजेंट चुन सकता है:
+
+Apply Selected…
+चयन लागू करें…
+
+Apply Suggested…
+सुझाव लागू करें…
+
+Ask to run commands on this computer
+इस कंप्यूटर पर कमांड चलाने की अनुमति माँगें
+
+Both ways
+दोनों ओर
+
+Brush shell
+Brush शेल
+
+Component
+घटक
+
+Desktop commands
+डेस्कटॉप कमांड
+
+Direction
+दिशा
+
+Fails
+काम विफल हुआ
+
+Finishes
+काम पूरा हुआ
+
+Host Actions
+होस्ट की कार्रवाइयाँ
+
+Host Settings…
+होस्ट सेटिंग…
+
+Keeps working with this computer off. You can’t watch it from here.
+कंप्यूटर बंद हो तब भी चलता है। यहाँ से देख नहीं सकते।
+
+Last sync
+पिछला सिंक
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+हर पैन की अपनी सत्र सुविधा है। SSH आम तौर पर हर कनेक्शन पर दस सत्र देता है।
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+xdg-open, notify-send, op और क्लिपबोर्ड कमांड यहाँ चलाता है।
+
+Look at Screen
+स्क्रीन देखें
+
+Needs my attention
+मेरा ध्यान चाहिए
+
+No matching hosts
+कोई होस्ट मेल नहीं खाता
+
+No screens yet. Agents on the host start them.
+अभी कोई स्क्रीन नहीं है। होस्ट के एजेंट इन्हें शुरू करते हैं।
+
+Notify me when a background agent
+बैकग्राउंड एजेंट के लिए सूचना दें
+
+Off in this host’s permissions.
+होस्ट की अनुमतियों में बंद है।
+
+On the host itself
+होस्ट पर ही
+
+Only allow this for hosts you trust as much as this computer.
+सिर्फ़ उन्हीं होस्ट को अनुमति दें जिन पर आपको इस कंप्यूटर जितना भरोसा है।
+
+Proposed change
+प्रस्तावित बदलाव
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+एजेंट स्क्रीन के लिए इस होस्ट पर Olo और Chrome इंस्टॉल करता है।
+
+Remove the desktop commands, skill and typing helper?
+डेस्कटॉप कमांड, स्किल और टाइपिंग सहायक हटाएँ?
+
+Rex checks what you type against the host’s reply.
+Rex आपकी टाइप की हुई बात को होस्ट के जवाब से मिलाता है।
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex हर होस्ट पर एक सहायक इंस्टॉल करता है जो कुंजियाँ क्रम से भेजता है।
+
+Rex server limits
+Rex सर्वर की सीमाएँ
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex बारी खत्म होने और पैनल शांत होने तक रुकता है। आपके इनपुट को प्राथमिकता मिलती है।
+
+Runs from this computer over Rex (nothing installed on the host).
+इस कंप्यूटर से Rex पर चलता है। होस्ट पर कुछ इंस्टॉल नहीं होता।
+
+Runs persistent sessions and shells on this host.
+इस होस्ट पर सत्र और शेल चालू रखता है।
+
+Screens on this host
+इस होस्ट पर स्क्रीन
+
+Sessions used in:
+सत्र की अवधि:
+
+Set Up Account…
+खाता सेट अप करें…
+
+Speeds up typing and powers remote files, sync and activity.
+टाइपिंग तेज़ करता है और दूरस्थ फ़ाइलें, सिंक और गतिविधि उपलब्ध कराता है।
+
+Temporary files
+अस्थायी फ़ाइलें
+
+Tweaks
+उन्नत सेटिंग
+
+Updates automatically when you connect.
+कनेक्ट होने पर अपने आप अपडेट होता है।
+
+Updates only when you choose (needs root).
+आपके कहने पर ही अपडेट होता है (root ज़रूरी है)।
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+मैन्युअल अपडेट। 600 MB डाउनलोड, होस्ट पर 2.2 GB।
+
+Where screens open by default
+स्क्रीन डिफ़ॉल्ट रूप से कहाँ खुलें
+
+You can watch it and take over. Needs this computer on and connected.
+देख और संभाल सकते हैं। यह कंप्यूटर चालू और कनेक्टेड रहे।
+
+in memory
+मेमोरी में
+
+not installed
+इंस्टॉल नहीं है
+
+on disk
+डिस्क पर
+
+{n} forwarded ports
+one: {n} फ़ॉरवर्ड किया गया पोर्ट
+other: {n} फ़ॉरवर्ड किए गए पोर्ट
+
+{} of {} settings to change
+{} सेटिंग बदलें (कुल {})
+
+{} settings to change
+{} सेटिंग बदलनी हैं
+
+{} tabs
+{} टैब
+
+Find a command or key…
+कमांड या कुंजी खोजें…
+
+Glow new windows
+नई विंडो चमकाएँ
+
+Mouse and touchpad
+माउस और टचपैड
+
+Mute input
+इनपुट म्यूट करें
+
+Mute output
+आउटपुट म्यूट करें
+
+Return edits the selected shortcut.
+चुना हुआ शॉर्टकट बदलने के लिए Enter दबाएँ।
+
+Second key
+दूसरी कुंजी
+
+Startup
+स्टार्टअप
+
+This Mouse
+यह माउस
+
+Try the keys
+कुंजियाँ आज़माएँ
+
+Type a letter to choose an item. Esc hides the hints.
+आइटम चुनने के लिए एक अक्षर टाइप करें। संकेत छिपाने के लिए Esc दबाएँ।
+
+Window titles
+विंडो शीर्षक
+
+Train Again…
+फिर से प्रशिक्षित करें…
+
+No sound server is running.
+कोई ध्वनि सर्वर नहीं चल रहा है।
+
+Mouse defaults
+माउस की डिफ़ॉल्ट सेटिंग
+
+Recommended for it: {}.
+इसके लिए सुझाव: {}।
+
+{} characters
+{} अक्षर
+
+Choose On or Scheduled to adjust warmth.
+रंगों की गर्माहट बदलने के लिए “चालू” या “तय समय पर” चुनें।
+
+Hold Fn for F1 to F12.
+F1 से F12 के लिए Fn दबाए रखें।
+
+Hold Fn to use the symbols on the keys.
+कुंजियों पर बने चिह्नों का उपयोग करने के लिए Fn दबाए रखें।
+
+Press the Globe key alone to show emoji
+इमोजी दिखाने के लिए सिर्फ़ ग्लोब कुंजी दबाएँ
+
+File Types
+फ़ाइल प्रकार
+
+Find a file type or extension…
+फ़ाइल प्रकार या एक्सटेंशन खोजें…
+
+Default app
+डिफ़ॉल्ट ऐप
+
+These choices apply wherever you open files and links.
+जहाँ भी आप फ़ाइलें और लिंक खोलते हैं, वहाँ ये विकल्प लागू होते हैं।
+
+No custom kinds
+कोई कस्टम प्रकार नहीं
+
+Assigning an existing extension moves it to this kind.
+पहले से तय एक्सटेंशन अब इस प्रकार का हो जाएगा।
+
+No Ethernet adapter
+कोई ईथरनेट अडैप्टर नहीं
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+सेटिंग देखने के लिए USB या Thunderbolt अडैप्टर लगाएँ।
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+हॉटस्पॉट चालू करने पर इस अडैप्टर का वाई-फ़ाई कनेक्शन टूट जाएगा।
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo WireGuard कुंजियाँ रखता है और कनेक्शन के दौरान केवल VPN का DNS इस्तेमाल करता है।
+
+Olo uses the first connected service. New services go last.
+Olo पहली जुड़ी सेवा का उपयोग करता है। नई सेवाएँ अंत में जुड़ती हैं।
+
+Restore Order
+क्रम बहाल करें
+
+Local host names will appear here.
+स्थानीय होस्ट के नाम यहाँ दिखेंगे।
+
+Limits end on disconnect or restart. An administrator must approve changes.
+कनेक्शन टूटने या रीस्टार्ट होने पर सीमाएँ हटेंगी। बदलावों के लिए प्रशासक की मंज़ूरी चाहिए।
+
+Power mode
+ऊर्जा मोड
+
+Activity Monitor shows which processes the supervisor flags.
+गतिविधि मॉनिटर में सुपरवाइज़र की चिह्नित प्रक्रियाएँ दिखती हैं।
+
+Background programs
+पृष्ठभूमि प्रोग्राम
+
+Edit List…
+सूची संपादित करें…
+
+The nice value lasts until each program exits.
+हर प्रोग्राम के बंद होने तक nice मान लागू रहता है।
+
+Condition:
+शर्त:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD प्रतीक्षा घटाता है लेकिन बड़े बिल्ड के दौरान डेस्कटॉप धीमा कर सकता है।
+
+Reserved processors: {}
+आरक्षित प्रोसेसर: {}
+
+Turn this off if the pointer or keyboard stops responding.
+पॉइंटर या कीबोर्ड काम करना बंद करे तो इसे बंद करें।
+
+Changes affect the whole computer and require administrator approval.
+बदलाव पूरे कंप्यूटर पर लागू होंगे और प्रशासक की मंज़ूरी चाहिए।
+
+Connection Details…
+कनेक्शन विवरण…
+
+Drive Details…
+ड्राइव विवरण…
+
+PDF documents
+PDF दस्तावेज़
+
+Word documents
+Word दस्तावेज़
+
+Spreadsheets
+स्प्रेडशीट
+
+Presentations
+प्रस्तुतियाँ
+
+Pictures
+चित्र
+
+Movies
+फ़िल्में
+
+Archives
+संग्रह
+
+Folders
+फ़ोल्डर
+
+Web pages and links
+वेब पेज और लिंक
+
+Email links
+ईमेल लिंक
+
+Enterprise
+उद्यम
+
+Secured, saved
+सुरक्षित, सहेजा गया
+
+Secured
+सुरक्षित
+
+Open, saved
+खुला, सहेजा गया
+
+Received Bandwidth
+प्राप्ति बैंडविड्थ
+
+Received Delay
+प्राप्ति विलंब
+
+Received Jitter
+प्राप्ति में उतार-चढ़ाव
+
+Received Loss
+प्राप्ति में हानि
+
+Sent Bandwidth
+प्रेषण बैंडविड्थ
+
+Sent Delay
+प्रेषण विलंब
+
+Sent Jitter
+प्रेषण में उतार-चढ़ाव
+
+Sent Loss
+प्रेषण में हानि
+
+Unsecured
+असुरक्षित
+
+Not managed
+अप्रबंधित
+
+Waiting for a password…
+पासवर्ड की प्रतीक्षा है…
+
+Getting an address…
+पता लिया जा रहा है…
+
+Couldn't connect
+कनेक्ट नहीं हो सका
+
+The password wasn't accepted.
+पासवर्ड स्वीकार नहीं किया गया।
+
+The network didn't answer.
+नेटवर्क ने जवाब नहीं दिया।
+
+No address was given out.
+कोई पता नहीं मिला।
+
+No adapter
+एडैप्टर नहीं है
+
+Connected, no router
+कनेक्ट है, राउटर नहीं है
+
+sign-in needed
+साइन इन करें
+
+Looking for AirPlay receivers…
+AirPlay रिसीवर खोजे जा रहे हैं…
+
+No AirPlay receivers answered on this network.
+इस नेटवर्क पर किसी AirPlay रिसीवर ने जवाब नहीं दिया।
+
+Above Normal
+सामान्य से अधिक
+
+Address space
+पता स्थान
+
+All I/O
+कुल इनपुट/आउटपुट
+
+Asking for full access…
+पूर्ण पहुँच माँगी जा रही है…
+
+At the 99th percentile
+99वाँ प्रतिशतक
+
+Batch
+बैच
+
+Battery charge
+बैटरी चार्ज
+
+Battery power
+बैटरी की शक्ति
+
+Below Normal
+सामान्य से कम
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo बिल्ड और अन्य पृष्ठभूमि कार्यों की प्राथमिकता घटाता है ताकि सक्रिय ऐप और Olo तेज़ रहें। यह अटकी प्रक्रियाओं, मेमोरी लीक और मेमोरी के अत्यधिक उपयोग पर नज़र रखता है।
+
+CPU frequency
+CPU आवृत्ति
+
+CPU pressure
+CPU पर दबाव
+
+CPU usage
+CPU उपयोग
+
+Cached memory
+कैश की गई मेमोरी
+
+Capture debug information
+डीबग जानकारी जुटाएँ
+
+Cluster {}
+क्लस्टर {}
+
+Control group
+नियंत्रण समूह
+
+Copy Command Line
+कमांड लाइन कॉपी करें
+
+Copy Command Lines
+कमांड लाइनें कॉपी करें
+
+Copy Process ID
+प्रक्रिया आईडी कॉपी करें
+
+Copy Process IDs
+प्रक्रियाओं की आईडी कॉपी करें
+
+Core file size
+कोर फ़ाइल का आकार
+
+Core {}
+कोर {}
+
+Cores {} to {}
+कोर {} से {}
+
+Data size
+डेटा का आकार
+
+Decoder
+डिकोडर
+
+Disk read
+डिस्क पढ़ना
+
+Disk write
+डिस्क पर लिखना
+
+Drawing a frame, 95th percentile
+फ़्रेम बनाने का समय, 95वाँ प्रतिशतक
+
+Dropped in the last minute
+पिछले मिनट में छूटे
+
+Each takes
+प्रति अनुरोध
+
+Encoder
+एन्कोडर
+
+Errors
+त्रुटियाँ
+
+Every program's
+सभी प्रोग्राम
+
+Every thermal sensor
+सभी तापमान सेंसर
+
+Failing
+खराब होने का खतरा
+
+File locks
+फ़ाइल लॉक
+
+File size
+फ़ाइल का आकार
+
+Finding
+निष्कर्ष
+
+First to Go
+सबसे पहले
+
+Frames a second
+फ़्रेम प्रति सेकंड
+
+Full in
+पूरा चार्ज होने में
+
+Good
+अच्छा
+
+Highest
+सर्वोच्च
+
+I/O pressure
+इनपुट/आउटपुट दबाव
+
+I/O stalled (all)
+सभी इनपुट/आउटपुट की प्रतीक्षा में
+
+Isolated
+अलग किया गया
+
+Its environment can be seen with full access.
+पूर्ण पहुँच से इसका परिवेश देख सकते हैं।
+
+Its memory each holds
+प्रति प्रोग्राम मेमोरी
+
+Its memory each holds (other users' need full access)
+प्रति प्रोग्राम मेमोरी (अन्य उपयोगकर्ताओं के लिए पूर्ण पहुँच चाहिए)
+
+Its open files can be seen with full access.
+पूर्ण पहुँच से इसकी खुली फ़ाइलें देख सकते हैं।
+
+Its share
+इसका हिस्सा
+
+Its share, of files
+फ़ाइलों का हिस्सा
+
+Its share, private
+निजी हिस्सा
+
+Kernel Tuning
+कर्नेल पैरामीटर
+
+Lasts
+शेष समय
+
+Leaves zombies
+ज़ॉम्बी प्रक्रियाएँ छोड़ता है
+
+Locked in memory
+मेमोरी में लॉक
+
+Locked memory
+लॉक की गई मेमोरी
+
+Lowest
+सबसे कम
+
+May run on:
+अनुमत CPU:
+
+Memory keeps growing
+मेमोरी का उपयोग लगातार बढ़ रहा है
+
+Memory on the GPU
+GPU मेमोरी
+
+Memory stalled (all)
+सभी मेमोरी की प्रतीक्षा में
+
+Network Interface
+नेटवर्क इंटरफ़ेस
+
+Network Interfaces
+नेटवर्क इंटरफ़ेस
+
+Network receive
+नेटवर्क से प्राप्त
+
+Network send
+नेटवर्क पर भेजा गया
+
+Nice priority
+नाइस प्राथमिकता
+
+No compressed swap
+कोई संपीड़ित स्वैप नहीं
+
+None: a kernel thread
+कोई नहीं (कर्नेल थ्रेड)
+
+Normally
+सामान्य रूप से
+
+Not running
+नहीं चल रहा
+
+Nothing: it's asleep
+कुछ नहीं (निष्क्रिय)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+बंद है। चालू करने पर Olo बिल्ड और अन्य पृष्ठभूमि कार्यों की प्राथमिकता घटाता है ताकि सक्रिय ऐप और Olo तेज़ रहें। यह अटकी प्रक्रियाओं, मेमोरी लीक और मेमोरी के अत्यधिक उपयोग पर नज़र रखता है।
+
+Open Files
+खुली फ़ाइलें
+
+Pending signals
+लंबित सिग्नल
+
+Private, changed
+निजी, बदली हुई
+
+Private, unchanged
+निजी, अपरिवर्तित
+
+Processors
+प्रोसेसर
+
+Programs of other users show no name without full access
+अन्य उपयोगकर्ताओं के प्रोग्राम के नाम देखने के लिए पूर्ण पहुँच चाहिए
+
+Reaching app_server, typically
+app_server तक सामान्य समय
+
+Read-only
+केवल पढ़ने के लिए
+
+Real-time (first in, first out)
+रीयल टाइम (FIFO)
+
+Real-time (round-robin)
+रीयल टाइम (बारी-बारी)
+
+Received and sent
+प्राप्त और भेजा गया
+
+Render
+रेंडरिंग
+
+Reports a second
+प्रति सेकंड रिपोर्ट
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+माउस हिलाते समय कुछ रिपोर्ट नहीं मिलीं। USB ने रिसीवर को सुला दिया होगा (Olo का udev नियम इसे रोकता है) या 2.4 GHz कनेक्शन पर पैकेट खो रहे हैं। रिसीवर पास लाएँ।
+
+Resident
+रैम में
+
+Resources
+संसाधन
+
+Scan-out
+चित्र आउटपुट
+
+Scheduling
+शेड्यूलिंग
+
+Seems stuck
+अटका लगता है
+
+Shared, changed
+साझा, बदली हुई
+
+Shared, unchanged
+साझा, अपरिवर्तित
+
+Show Program in Tracker
+Tracker में प्रोग्राम दिखाएँ
+
+Show Programs in Tracker
+Tracker में प्रोग्राम दिखाएँ
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+कुछ स्पर्शों को प्रतीक्षा करनी पड़ी क्योंकि टचपैड रिपोर्ट सँभालने वाला app_server का ड्रॉइंग थ्रेड व्यस्त था।
+
+Sooner
+पहले
+
+Stack size
+स्टैक आकार
+
+Swap in memory, compressed
+मेमोरी में संपीड़ित स्वैप
+
+Swap space
+स्वैप स्थान
+
+Swapped out
+स्वैप में
+
+System time
+सिस्टम समय
+
+Temperatures
+तापमान
+
+The mouse's reports arrive as they should
+माउस की रिपोर्ट सामान्य रूप से आ रही हैं
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+निगरानी में इस प्रक्रिया में कोई समस्या नहीं मिली और इसकी प्राथमिकता नहीं बदली गई।
+
+The supervisor is off
+निगरानी बंद है
+
+Touch the pad to see how quickly its reports arrive
+देरी देखने के लिए टचपैड छुएँ
+
+Touches reach app_server as they come
+स्पर्श बिना देरी के app_server तक पहुँचते हैं
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+प्रदर्शन सेटिंग या Deskbar के मीटर से निगरानी चालू करें। यह पृष्ठभूमि कार्यों की प्राथमिकता घटाती है और अटकी प्रक्रियाओं, मेमोरी लीक और मेमोरी के अत्यधिक उपयोग पर नज़र रखती है।
+
+Urgent
+अत्यावश्यक
+
+Used memory
+उपयोग में मेमोरी
+
+User time
+उपयोगकर्ता समय
+
+Waiting for I/O
+इनपुट/आउटपुट की प्रतीक्षा
+
+What each part draws
+हर पुर्ज़े की बिजली खपत
+
+What it maps can be seen with full access.
+पूर्ण पहुँच से मेमोरी मैपिंग देख सकते हैं।
+
+Worn
+घिसा हुआ
+
+hard disk
+हार्ड डिस्क
+
+of {} · {} available
+कुल {} · {} उपलब्ध
+
+removable
+हटाने योग्य
+
+resting
+निष्क्रिय
+
+solid-state
+सॉलिड स्टेट
+
+still
+स्थिर
+
+unlimited
+असीमित
+
+{n} findings
+one: {n} निष्कर्ष
+other: {n} निष्कर्ष
+
+{n} processes
+one: {n} प्रक्रिया
+other: {n} प्रक्रियाएँ
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 और 15 मिनट)
+
+{} (read-only)
+{} (केवल पढ़ने के लिए)
+
+{} driver
+{} ड्राइवर
+
+{} driver · asleep: nothing is using it
+{} ड्राइवर · उपयोग न होने से निष्क्रिय
+
+{} holds
+{} में उपयोग
+
+{} hours, {} times
+{} घंटे, {} बार
+
+{} read, {} written
+{} पढ़ा, {} लिखा
+
+{} urgent
+{} अत्यावश्यक
+
+{} voluntary, {} forced
+{} स्वैच्छिक, {} बाध्य
+
+{}% sure
+{}% निश्चित
+
+{}: {} to {}, now {}
+{}: {} से {}, अभी {}
+
+GPU Clock
+GPU आवृत्ति
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server ने अभी कोई डिस्प्ले नहीं बताया है या इस सत्र का अपना डिस्प्ले नहीं है।
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+हर छूटे फ़्रेम के लिए app_server चित्र बनाने का कुल समय, हर चरण का समय, vblank के बाद की देरी और अन्य रुकावटें दर्ज करता है। Logs में “frames” खोजें। app_server फिर से शुरू होने तक रिकॉर्डिंग जारी रहती है।
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush में धूसर सुझाव इसी कंप्यूटर पर आपकी कमांड के छोटे मॉडल से आ सकते हैं। यह आपकी लिखी कमांड, फ़ोल्डर, इस शेल की पिछली कमांड, समय और दिन देखता है। इसे वरीयताएँ ▸ Terminal में चालू करें।
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+चालू है। अगली बार टाइप करने पर brush, olo-complete शुरू करेगा।
+
+TCP's bytes, each second
+प्रति सेकंड TCP बाइट
+
+TCP's bytes, each second (other users' need full access)
+प्रति सेकंड TCP बाइट (अन्य उपयोगकर्ताओं के लिए पूर्ण पहुँच चाहिए)
+
+Cool: a little ahead of the heat
+ठंडा (पंखे कुछ पहले चलते हैं)
+
+Cooler: well ahead of the heat, and louder
+और ठंडा (पंखे और पहले चलते हैं और ज़्यादा शोर करते हैं)
+
+Coolest: at the first sign of work, the loudest
+सबसे ठंडा (काम शुरू होते ही पंखे चलते हैं और सबसे अधिक शोर करते हैं)
+
+Auto: the firmware's own curve
+स्वतः (फ़र्मवेयर का अपना कर्व)
+
+realtime
+रीयल टाइम
+
+{} idle
+{} निष्क्रिय
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, शेड्यूलिंग {}, इनपुट/आउटपुट {}{}, कारण: {}
+
+and {} as a whole idle
+और पूरी इकाई {} निष्क्रिय
+
+Full Access
+पूर्ण पहुँच
+
+Asking for Full Access…
+पूर्ण पहुँच माँगी जा रही है…
+
+Force Quit
+बलपूर्वक बंद करें
+
+Hang Up (reload)
+कनेक्शन काटें (फिर लोड करें)
+
+Quit and Dump Core
+कोर डंप के साथ बंद करें
+
+Terminate
+समाप्त करें
+
+Kill
+तुरंत समाप्त करें
+
+User Signal 1
+उपयोगकर्ता सिग्नल 1
+
+User Signal 2
+उपयोगकर्ता सिग्नल 2
+
+bytes
+बाइट
+
+locks
+लॉक
+
+processes
+प्रक्रियाएँ
+
+seconds
+सेकंड
+
+signals
+सिग्नल
+
+Allow {} to sign this release?
+क्या {} को इस रिलीज़ पर हस्ताक्षर करने दें?
+
+Approve Once
+एक बार अनुमति दें
+
+Approved one signature for {} on {} {}.
+{} को {} {} पर एक बार हस्ताक्षर करने की अनुमति दी गई।
+
+Ask Before Signing
+हस्ताक्षर से पहले पूछें
+
+Declined the signing request from {} for {} {}.
+{} का {} {} पर हस्ताक्षर करने का अनुरोध अस्वीकार किया गया।
+
+Edit Vault Item
+तिजोरी का आइटम बदलें
+
+Expires in {} · {}
+{} में समाप्त · {}
+
+Keep current sharing
+मौजूदा साझाकरण रखें
+
+Key Use
+कुंजी का उपयोग
+
+Key Use:
+कुंजी का उपयोग:
+
+Key fingerprint (SHA-256)
+कुंजी की फ़िंगरप्रिंट (SHA-256)
+
+Name, tag, vault, username or address
+नाम, टैग, तिजोरी, उपयोगकर्ता नाम या पता
+
+No matching items
+कोई आइटम मेल नहीं खाता
+
+Password or key:
+पासवर्ड या कुंजी:
+
+Release tag
+रिलीज़ टैग
+
+Review Signing
+हस्ताक्षर का अनुरोध जाँचें
+
+Review signing:
+हस्ताक्षर जाँचें:
+
+SSH if supported
+यदि समर्थित हो तो SSH
+
+Search titles and tags
+शीर्षक और टैग खोजें
+
+Sending answer…
+जवाब भेजा जा रहा है…
+
+Separate tags with commas
+टैग को कॉमा से अलग करें
+
+Sharing:
+साझाकरण:
+
+Sign extensions (RSA)
+एक्सटेंशन पर हस्ताक्षर (RSA)
+
+Sign releases (Ed25519)
+रिलीज़ पर हस्ताक्षर (Ed25519)
+
+Sign releases (ML-DSA-87)
+रिलीज़ पर हस्ताक्षर (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+हस्ताक्षर के लिए एजेंट के मौजूदा रन, रिपॉज़िटरी और रिलीज़ टैग की अनुमति भी चाहिए।
+
+Signing digest (SHA-256)
+हस्ताक्षर किए जाने वाले डेटा का डाइजेस्ट (SHA-256)
+
+Signing request
+हस्ताक्षर का अनुरोध
+
+Stop sharing this item before changing Key Use.
+कुंजी का उपयोग बदलने से पहले यह आइटम साझा करना बंद करें।
+
+Tags
+टैग
+
+The Vault changed. Open the item again.
+तिजोरी बदल गई है। आइटम फिर से खोलें।
+
+This signing request expired.
+इस हस्ताक्षर अनुरोध का समय समाप्त हो गया है।
+
+This signing request was answered or cancelled.
+इस हस्ताक्षर अनुरोध का जवाब दिया गया या इसे रद्द कर दिया गया।
+
+{n} signing requests
+one: {n} हस्ताक्षर का अनुरोध
+other: {n} हस्ताक्षर के अनुरोध
+
+{} on {} · Run {}
+{} · होस्ट {} · रन {}
+
+{} wants to sign {} {}
+{} ने {} {} पर हस्ताक्षर की अनुमति माँगी है
+
+Check Pi settings
+Pi की सेटिंग जाँचें
+
+Check Pi’s auth.json and models.json files.
+Pi की auth.json और models.json फ़ाइलें जाँचें।
+
+Use /login in Pi or set a provider API key.
+Pi में /login चलाएँ या प्रदाता की API कुंजी सेट करें।
+
+Find Agents…
+एजेंट खोजें…
+
+Focus Message
+संदेश पर फ़ोकस करें
+
+Helm / Project
+Helm / प्रोजेक्ट
+
+Section 5
+अनुभाग 5
+
+Section 6
+अनुभाग 6
+
+Section 7
+अनुभाग 7
+
+Section 8
+अनुभाग 8
+
+Switch Project…
+प्रोजेक्ट बदलें…
+
+Status Views
+स्थिति के दृश्य

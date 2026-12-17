@@ -766,6 +766,9 @@ About {}
 About…
 关于…
 
+Above the Tray
+在托盘上方
+
 Acceleration:
 加速度：
 
@@ -2215,6 +2218,9 @@ At the Bottom
 At the Start
 开头
 
+At the Top
+顶部
+
 At the start
 开头
 
@@ -2965,6 +2971,24 @@ Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
 相机无法打开 {}。
 
+Camera key failed
+摄像头键失败
+
+Camera not found
+找不到摄像头
+
+Camera off
+摄像头已关闭
+
+Camera on
+摄像头已打开
+
+Camera still off
+摄像头仍处于关闭状态
+
+Camera still on
+摄像头仍处于打开状态
+
 Can't make {}: {}
 无法创建 {}：{}
 
@@ -3057,18 +3081,6 @@ Cap unwritten data in memory
 
 Caps Lock is another Control key
 将 Caps Lock 用作额外的 Control 键
-
-Turn on another display before switching off {}.
-请先打开另一台显示器，再关闭 {}。
-
-Olo couldn’t switch off {}. It’s still on.
-Olo 无法关闭 {}。显示器仍处于开启状态。
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo 无法恢复 {} 之前的设置。请检查显示器设置。
-
-{} is switched off.
-{} 已关闭。
 
 Capture Client Requests Again
 重新捕获客户端请求
@@ -3334,11 +3346,20 @@ Choose None
 Choose None of These {n}
 other: 取消选择这 {n} 项
 
+Choose Problems
+选择问题
+
+Choose Recommendations
+选择推荐项
+
 Choose SSH Key…
 选择 SSH 密钥…
 
 Choose Selected
 选择所选项
+
+Choose Suggestions
+选择建议
 
 Choose These {n}
 other: 选择这 {n} 项
@@ -3621,6 +3642,9 @@ Click a ring to go into a folder, the middle to go back up; drag anything you do
 
 Click a shortcut to give it other keys.
 点击快捷键可重新指定按键。
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+点击工作区可切换到该工作区。将窗口拖到其他工作区即可移动。
 
 Click an event to see it here; double-click it to change it.
 点击日程在此查看，连按两下可编辑。
@@ -5068,6 +5092,9 @@ Deskbar 只能在右上角折叠，那里不会遮挡窗口。
 Deskbar shows: {}
 Deskbar 显示：{}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar 已停止。Olo 已尝试重新启动五次。在“服务”中选择 Deskbar 可查看日志或再次启动。
+
 Deskbar:
 Deskbar：
 
@@ -5373,6 +5400,9 @@ Don’t Cancel
 
 Don’t Make It
 不创建
+
+Don’t Save
+不保存
 
 Don’t Trust
 不信任
@@ -6144,6 +6174,9 @@ Everything else's brightness
 
 Everything it needs looked for, in {}.
 已在 {} 中检查所有必需数据。
+
+Exit Full Screen
+退出全屏
 
 Exit code
 退出代码
@@ -7483,6 +7516,9 @@ Hits
 Hold Fn (🌐) for F1 to F12.
 按住 Fn（🌐）即可使用 F1 至 F12。
 
+Hold a letter for its accents
+按住字母以显示带重音的字母
+
 Hold duration:
 按住时长：
 
@@ -7617,6 +7653,9 @@ IMAP over TLS is on port 993.
 
 INI
 INI
+
+Leftovers
+残留文件
 
 IP Address: {}
 IP 地址：{}
@@ -8017,6 +8056,9 @@ Install the Helper…
 Install the Rule
 安装规则
 
+Install the Service
+安装服务
+
 Install the Vault service again if it doesn’t start.
 如果保险库服务无法启动，请重新安装。
 
@@ -8395,8 +8437,23 @@ Next Camera
 No Camera
 没有相机
 
+No app can use it
+任何应用都无法使用
+
+No built-in camera
+没有内置摄像头
+
+Olo Doctor sets up this key
+Olo Doctor 可设置此键
+
 Olo can’t verify the fan record
 Olo 无法验证风扇记录
+
+Olo couldn’t confirm it’s the same camera
+Olo 无法确认是否为同一个摄像头
+
+Olo couldn’t read the cameras
+Olo 无法读取摄像头
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo 无法保存你选择的 Chrome 版本。请重试，或选择“下载 Olo 自己的副本”。
@@ -8407,8 +8464,20 @@ Olo 在这台电脑上没有找到相机。
 Olo isn’t allowed to open {}.
 Olo 无权打开 {}。
 
+Olo couldn’t turn off {}
+Olo 无法关闭 {}
+
+Olo couldn’t turn on {}
+Olo 无法打开 {}
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo 已保存你的选择，但无法启动已安装的 Chrome。
+
+Olo's camera key service is out of date
+Olo 的摄像头键服务已过时
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Olo 的摄像头服务正在运行（olo-camera.service）。只有按下该键才能重新打开摄像头。
 
 Olo’s fan curve
 Olo 的风扇曲线
@@ -8476,6 +8545,15 @@ The camera stopped as the video started.
 The photo couldn’t be saved: {}
 无法保存照片：{}
 
+The camera key can turn the camera off
+摄像头键可以关闭摄像头
+
+The camera key can't turn the camera off
+摄像头键无法关闭摄像头
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+键盘上的摄像头键可以为所有程序同时关闭内置摄像头，包括其红外摄像头，因此人脸解锁会等待。只有再次按下该键才能重新打开。任何程序都做不到，即使发送该按键也不行。切换由内核完成，只有管理员可以允许。此修复会安装 olo-camera.service，它以 root 身份运行 olo-camera-key，直接从键盘读取按键。
+
 The power modes can't set the fans
 电源模式无法设置风扇
 
@@ -8506,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 无法开始录制视频：{}
 
+The workspace pager appears when Deskbar is in a corner.
+将桌面栏放在屏幕一角时，会显示工作区概览。
+
 There isn’t enough USB bandwidth for {}.
 USB 带宽不足，无法使用 {}。
 
@@ -8517,6 +8598,12 @@ Timer:
 
 Video
 视频
+
+Remove the partial files from {n} interrupted downloads.
+other: {n} 个中断的下载留下的文件会被删除。
+
+Clean pacman’s package cache?
+清理 pacman 的软件包缓存？
 
 Your account can’t read {}.
 你的账户无法读取 {}。
@@ -8574,6 +8661,12 @@ the sound server stopped
 
 there was no microphone
 没有麦克风
+
+Update the Service
+更新服务
+
+{n} interrupted downloads
+other: {n} 个中断的下载
 
 {} from {} replaces {}, which is removed.
 来自 {1} 的 {0} 替换 {2}，被替换的软件包将被移除。
@@ -10960,6 +11053,9 @@ Nice
 Night Mode
 夜间模式
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11107,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 未选择任务
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-没有 VPN。请导入 WireGuard 配置，或使用提供方的应用添加 VPN。
+No VPNs
+没有 VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+请导入 WireGuard 配置，或使用提供方的应用添加 VPN。
 
 No account
 没有账户
@@ -12724,6 +12823,9 @@ Open Saved Group
 Open Screenshot
 打开截图
 
+Open Services
+打开服务
+
 Open Sign-In Page
 打开登录页面
 
@@ -12888,6 +12990,9 @@ Order:
 
 Original
 原始
+
+Orrery
+Orrery
 
 Other
 其他
@@ -13966,6 +14071,9 @@ Rain and ice pellets
 Rain and snow
 雨，伴有雪
 
+Raise Limit…
+提高上限…
+
 Raise Soft Limit to Hard
 将软限制提高到硬限制
 
@@ -14138,13 +14246,13 @@ Recent Requests
 最近的请求
 
 Recommendation
-建议
+推荐项
 
 Recommendations
-建议
+推荐项
 
 Recommended
-建议
+推荐
 
 Recommended by another package
 其他软件包推荐
@@ -16216,6 +16324,9 @@ Show the phone’s other notifications
 Show the places a window can go
 显示窗口可以放置的位置
 
+Show the time
+显示时间
+
 Show typing immediately
 立即显示键入内容
 
@@ -16455,6 +16566,9 @@ Sleeping
 
 Sleet
 雨夹雪
+
+Slipstream
+Slipstream
 
 Slot {}
 插槽 {}
@@ -21163,6 +21277,12 @@ Workspace 8
 Workspace 9
 工作区 9
 
+Workspace Pager
+工作区概览
+
+Workspace {}
+工作区 {}
+
 Workspace:
 工作区：
 
@@ -21589,6 +21709,9 @@ other: 以及另外 {n} 个窗格
 and {} more
 以及另外 {} 项
 
+another action replaced the quit
+另一项操作取代了退出。
+
 another program set the fans’ curves
 另一个程序设置了风扇曲线
 
@@ -21633,6 +21756,9 @@ at most {}
 
 at once
 立即
+
+at the bottom
+底部
 
 at {}
 在 {}
@@ -22969,6 +23095,9 @@ under a minute
 under a second
 不到一秒
 
+under the tray
+托盘下方
+
 unknown
 未知
 
@@ -23432,7 +23561,7 @@ other: {n} 个带入的程序
 other: {n} 个程序无法登录
 
 {n} recommendations
-other: {n} 条建议
+other: {n} 个推荐项
 
 {n} requests
 other: {n} 次请求
@@ -23489,7 +23618,7 @@ other: {n} 个已停止（已隐藏）
 other: {n} 个已停止（已隐藏）。
 
 {n} suggestions
-other: {n} 条提议
+other: {n} 条建议
 
 {n} sync changes to review
 other: 有 {n} 项同步更改待确认
@@ -24208,6 +24337,18 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} 已停止，其文件都还在。“重试”会从原处继续；“回退”会按原样重新启动 {}。
 
+Turn on another display before switching off {}.
+请先打开另一台显示器，再关闭 {}。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo 无法关闭 {}。显示器仍处于开启状态。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo 无法恢复 {} 之前的设置。请检查显示器设置。
+
+{} is switched off.
+{} 已关闭。
+
 {} is the host’s own address: it isn’t opened here.
 {} 是主机自己的地址：不会在这里打开。
 
@@ -24807,6 +24948,9 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 
 {} wasn’t stopped: {}.
 {} 未停止：{}。
+
+{} went while it was off
+{} 在关闭期间消失了
 
 {} were not imported. “{}”: {}
 {} 未导入。“{}”：{}
@@ -26259,6 +26403,9 @@ Doctor 无法恢复 OpenSSH 设置。请在重启 SSH 前检查文件。
 
 OpenSSH prefers ML-KEM.
 OpenSSH 优先使用 ML-KEM。
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+此电脑的 OpenSSH 已设置为优先使用 ML-KEM。
 
 Choose the system upgrades to apply now.
 选择现在要应用的系统改进。
@@ -28030,6 +28177,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 请重试。如果压缩包损坏，将重新下载。
 
+Another Olo installation is running.
+另一个 Olo 安装程序正在运行。
+
+Wait for it to finish, then try again.
+请等它完成安装后再试。
+
 Make some room in your home folder, then try again.
 请释放主文件夹中的空间后重试。
 
@@ -29680,11 +29833,11 @@ Let It Sleep
 The other graphics card's power management failed
 另一张显卡的电源管理失败
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Linux 自带的驱动程序（nouveau）无法启动这张显卡。显卡太新，该驱动程序还不支持。
+The nouveau module is loaded but does not control this card.
+nouveau 模块已加载，但并未控制这张显卡。
 
-No driver is installed for it.
-这张显卡没有安装驱动程序。
+Doctor could not check whether the driver package ({}) is installed.
+Doctor 无法确认是否已安装驱动程序包（{}）。
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo 及其应用使用集成显卡，不影响日常使用。但需要 NVIDIA 显卡的应用（如游戏或 CUDA 应用）找不到它，连接到其端口的显示器也无法使用。
@@ -29695,8 +29848,11 @@ Olo 及其应用使用另一张显卡，不影响日常使用。但需要 NVIDIA
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo 及其应用使用 {} 显卡，不影响日常使用。但需要 NVIDIA 显卡的应用（如游戏或 CUDA 应用）找不到它，连接到其端口的显示器也无法使用。
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-已安装 NVIDIA 驱动程序。请重启电脑，以便为当前内核编译并启动驱动程序。首次启动会多花几分钟。
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+已安装 NVIDIA 驱动程序包（{}）。请重启计算机。如果显卡仍未启用，请检查是否已为当前内核编译并加载 NVIDIA 模块。
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+安全启动已开启。请检查内核是否信任用于签署该模块的密钥。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 修复时会从系统软件仓库安装 NVIDIA 驱动程序（{}）和内核头文件，并为当前内核编译驱动程序。完成后请重启电脑。请按提示登记驱动程序的签名密钥（安全启动）。
@@ -29719,8 +29875,8 @@ NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 当前启用的软件仓库都没有 NVIDIA 驱动程序。在 Fedora 中启用 NVIDIA 第三方仓库或添加 RPM Fusion 的仓库后，Olo Doctor 即可安装。
 
-The NVIDIA graphics card has no working driver
-NVIDIA 显卡没有可正常工作的驱动程序
+No driver is active for the NVIDIA graphics card
+NVIDIA 显卡没有正在使用的驱动程序
 
 Intel graphics decodes every video
 Intel 显卡可以解码所有视频
@@ -29905,20 +30061,26 @@ Linux 检测到了音频芯片（{}），但不知道这台计算机的接线方
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 需要更新的内核和包含本机扬声器调校数据的 linux-firmware。更新发布后，Olo Doctor 会提供更新选项。
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-已有新内核和固件（{}），可能解决此问题。请在“系统更新”中更新整个系统，然后重启以使用新内核。
+A kernel update may restore sound.
+更新内核可能会恢复声音。
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-已有新固件（{}），可能解决此问题。请在“系统更新”中更新整个系统。
+A firmware update may restore sound.
+更新固件可能会恢复声音。
+
+Kernel and firmware updates may restore sound.
+更新内核和固件可能会恢复声音。
+
+Update the whole system in OS Updates to install {}.
+要安装 {}，请在“系统更新”中更新整个系统。
 
 Open OS Updates
 打开系统更新
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-新内核和固件可能解决此问题。修复会安装 {}。安装后请重启以使用新内核。
+Olo Doctor will install {}.
+Olo Doctor 将安装 {}。
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-新固件可能解决此问题。修复会安装 {}。
+Restart the computer to use the new kernel.
+请重启计算机以使用新内核。
 
 Install Driver Updates
 安装驱动程序更新
@@ -30168,6 +30330,1071 @@ Workspaces and pages follow your fingers.
 
 Fingers to the right bring in the next workspace and go forward.
 手指向右移动会显示下一个工作区，并前进一页。
+
+About Browser
+关于 Browser
+
+About Olo Desktop…
+关于 Olo Desktop…
+
+Add Bookmark
+添加书签
+
+Add Bookmark…
+添加书签…
+
+Add pages I visit to History
+将访问的页面添加到历史记录
+
+Address Bar
+地址栏
+
+Agent is working
+智能体正在操作
+
+All Tabs
+所有标签页
+
+All files
+所有文件
+
+All sites
+所有网站
+
+Allow notifications from this site for this visit?
+允许此网站在本次访问期间发送通知吗？
+
+Allow this site to use your camera for this call?
+允许此网站在本次通话中使用摄像头吗？
+
+Allow this site to use your microphone for this call?
+允许此网站在本次通话中使用麦克风吗？
+
+Allowed
+已允许
+
+Allowed once
+已允许一次
+
+Ask to save or update passwords
+询问是否保存或更新密码
+
+Audio
+音频
+
+Autofill
+自动填充
+
+Autofill Card
+自动填充卡片信息
+
+Autofill Card ({})
+自动填充卡片信息（{}）
+
+Autofill with Passwords
+使用 Passwords 自动填充
+
+Back to Tab
+返回标签页
+
+Bing
+Bing
+
+Block
+阻止
+
+Block on All Sites
+在所有网站上阻止
+
+Bluetooth is unavailable. Connect and touch your security key.
+蓝牙不可用。请连接并触碰安全密钥。
+
+Bookmark
+书签
+
+Bookmarks
+书签
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser（隐私浏览）
+
+Browser Task Manager
+Browser 任务管理器
+
+Browser and Ladybird update together.
+Browser 和 Ladybird 会一起更新。
+
+Browser and services
+Browser 和服务
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser 会询问每个文件的保存位置。文件面板默认打开下载文件夹。
+
+Browser cancelled the request because the window was not visible.
+由于窗口不可见，Browser 已取消请求。
+
+Browser cannot grant this permission.
+Browser 无法授予此权限。
+
+Browser can’t save bookmarks, history or tabs.
+Browser 无法保存书签、历史记录和标签页。
+
+Browser cleared this site’s data.
+Browser 已清除此网站的数据。
+
+Browser closed unexpectedly
+Browser 意外关闭
+
+Browser could not display the page bitmap.
+Browser 无法显示页面位图。
+
+Browser could not open the page.
+Browser 无法打开页面。
+
+Browser couldn’t clear all site data.
+Browser 未能清除全部网站数据。
+
+Browser couldn’t open the selected files.
+Browser 无法打开所选文件。
+
+Browser couldn’t prepare a PDF of this page.
+Browser 无法生成此页面的 PDF。
+
+Browser couldn’t read the document tree.
+Browser 无法读取文档树。
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser 无法验证 Ladybird。请重新安装 Browser，然后再次检查。
+
+Browser couldn’t verify the site’s certificate.
+Browser 无法验证网站证书。
+
+Browser doesn’t trust the issuer of this certificate.
+Browser 不信任此证书的颁发者。
+
+Browser is using the camera and microphone. Click to stop both.
+Browser 正在使用摄像头和麦克风。点击可同时停用。
+
+Browser is using the camera. Click to stop it.
+Browser 正在使用摄像头。点击可停用。
+
+Browser is using the microphone. Click to stop it.
+Browser 正在使用麦克风。点击可停用。
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+返回标签页时，Browser 会重新加载页面。内存不足时，Browser 可能提前释放休眠标签页占用的内存。
+
+Browser sends what you type to this provider only when you choose Search.
+只有在你选择“搜索”后，Browser 才会将输入的内容发送给此搜索服务。
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+关闭最后一个隐私窗口时，Browser 会清除浏览记录。你保存的文件将保留。
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser 将删除此网站及其嵌入内容的 Cookie 和已存数据。你可能需要重新登录。
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser 会移除最近访问的页面和历史记录建议。书签将保留。
+
+CPU (s)
+CPU（秒）
+
+Camera and microphone in use
+正在使用摄像头和麦克风
+
+Camera in use
+正在使用摄像头
+
+Cannot restore this page
+无法恢复此页面
+
+Capturing media
+正在采集媒体
+
+Card
+卡片
+
+Certificate error
+证书错误
+
+Choose Files
+选择文件
+
+Choose Search to send these words to the search provider.
+选择“搜索”即可将这些字词发送给搜索服务。
+
+Choose a passkey in Passwords to sign in.
+请在 Passwords 中选择通行密钥以登录。
+
+Choose a saved passkey to use on this page.
+请选择要在此页面使用的已存通行密钥。
+
+Choose a username to fill.
+请选择要填入的用户名。
+
+Choose a window or screen to share with this site.
+选择要与此网站共享的窗口或屏幕。
+
+Choose how to use a passkey.
+请选择通行密钥的使用方式。
+
+Choose pages from 1 to {}.
+请在第 1 至 {} 页中选择。
+
+Choose the account that needs a one-time code.
+请选择需要一次性验证码的账号。
+
+Choose the account whose password you want to fill.
+请选择要填入密码的账号。
+
+Choose the account you want to use.
+请选择要使用的账号。
+
+Choose up to {} files at a time.
+一次最多选择 {} 个文件。
+
+Clear Data
+清除数据
+
+Clear Site Data…
+清除网站数据…
+
+Clear browsing history?
+清除浏览历史记录吗？
+
+Clear site data?
+要清除网站数据吗？
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+解除阻止后，网站可以再次请求权限。要更改某个网站的权限，请在 Browser 中打开“网站权限”。
+
+Clipboard access
+访问剪贴板
+
+Close Find
+关闭查找
+
+Close another tab to free memory, then reload this page.
+请关闭其他标签页以释放内存，然后重新加载此页面。
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+关闭“{}”吗？未保存的更改可能会丢失。共用此进程的其他标签页将保持打开。
+
+Closing Browser now will stop unfinished downloads.
+现在关闭 Browser 会停止尚未完成的下载。
+
+Complete
+已完成
+
+Compositor
+合成器
+
+Computed value
+计算值
+
+Connect and touch a security key to create the passkey.
+请连接并触碰安全密钥以创建通行密钥。
+
+Connect and touch your security key to sign in.
+请连接并触碰安全密钥以登录。
+
+Connecting to your phone…
+正在连接手机…
+
+Console
+控制台
+
+Content peak
+内容内存峰值
+
+Couldn’t change the paper size.
+无法更改纸张大小。
+
+Couldn’t open Passwords.
+无法打开 Passwords。
+
+Couldn’t open the Save panel.
+无法打开保存面板。
+
+Couldn’t print on {}. {}
+无法在 {} 上打印。{}
+
+Couldn’t save the PDF. {}
+无法保存 PDF。{}
+
+Couldn’t start printing this page.
+无法开始打印此页面。
+
+Create Passkey
+创建通行密钥
+
+Create a passkey for “{}”?
+为“{}”创建通行密钥吗？
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · 连接 {} · 等待 {} · 接收 {} 毫秒
+
+DOM
+DOM
+
+Default camera
+默认摄像头
+
+Default microphone
+默认麦克风
+
+Discarded
+已释放
+
+Download complete
+下载完成
+
+Download failed
+下载失败
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+复制标签页
+
+Embedded in {}
+嵌入在 {} 中
+
+End Tab
+结束标签页
+
+End Tab…
+结束标签页…
+
+Engine adapter
+引擎适配器
+
+Enter an address or search
+输入地址或搜索
+
+Enter the PIN for your security key.
+请输入安全密钥的 PIN 码。
+
+Evaluate in this page
+在此页面中执行
+
+Extra Line Spacing
+加大行距
+
+FPS
+FPS
+
+Fill Again
+重新填入
+
+Fill Code
+填入验证码
+
+Fill Password
+填入密码
+
+Fill Username
+填入用户名
+
+Fill this field with the password you generated on this page?
+将你在此页面生成的密码填入此栏吗？
+
+Find on this page
+在此页面上查找
+
+Finish on your phone.
+请在手机上完成操作。
+
+Free memory after 20 minutes in the background
+在后台停留 20 分钟后释放内存
+
+From your last session
+上次会话
+
+Generate Password
+生成密码
+
+Generate a 24-character password and fill this field?
+生成一个 24 位密码并填入此栏吗？
+
+Get Code
+获取验证码
+
+HTTPS connection
+HTTPS 连接
+
+Handles
+句柄
+
+Hidden for {} min
+已隐藏 {} 分钟
+
+Hidden for {} s
+已隐藏 {} 秒
+
+High resolution · 256 MiB
+高分辨率 · 256 MiB
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+如果网页使用的内存超出上限，Browser 会停止该网页。你可以重新加载网页。即使选择最高上限，也会为其他应用留出内存。
+
+Image decoder
+图像解码器
+
+Inactive Tabs
+非活动标签页
+
+Includes renderers shared with other tabs.
+包括与其他标签页共用的渲染进程。
+
+Keep Awake
+保持唤醒
+
+Large Text
+大号文字
+
+Last hour
+过去一小时
+
+Leave Page
+离开页面
+
+Leave this page?
+离开此页面吗？
+
+Limit per page
+每页内存上限
+
+Loading…
+正在加载…
+
+Local matches
+本地匹配项
+
+Log
+日志
+
+Loop
+循环播放
+
+Make the window larger to review this request.
+请放大窗口以查看此请求。
+
+Measuring…
+正在测量…
+
+Media
+媒体
+
+Memory is low. Save your work before closing a tab.
+内存不足。请在关闭标签页前保存更改。
+
+Memory limit
+内存上限
+
+Memory pressure
+内存压力
+
+Message from this page
+此页面发来的消息
+
+Microphone
+麦克风
+
+Microphone in use
+正在使用麦克风
+
+More Accounts…
+更多账户…
+
+More Cards…
+更多卡片…
+
+Mute Tab
+将标签页静音
+
+New Private Window
+新建隐私窗口
+
+No bookmarks yet.
+尚无书签。
+
+No downloads yet.
+尚无下载内容。
+
+No matching passkey was found.
+找不到匹配的通行密钥。
+
+No recent pages.
+没有最近访问的页面。
+
+No renderer
+无渲染进程
+
+No saved account has a one-time code for this site.
+已存账号中没有为此网站设置一次性验证码的账号。
+
+Node
+节点
+
+Not Now
+暂不
+
+Notify me when a download finishes
+下载完成时通知我
+
+Off for {}
+已为 {} 关闭
+
+Offer saved logins and verification codes
+建议使用已保存的登录信息和验证码
+
+On for {}
+已为 {} 开启
+
+Open Link in New Tab
+在新标签页中打开链接
+
+Open Page
+打开页面
+
+Open Page…
+打开页面…
+
+Open Passwords
+打开 Passwords
+
+Open in Chrome
+用 Chrome 打开
+
+Open in Chrome…
+用 Chrome 打开…
+
+Open in Viewer…
+用 Viewer 打开…
+
+Open tab
+已打开的标签页
+
+Open tabs stay in your session. Private windows leave no history or session.
+已打开的标签页保留在会话中。隐私窗口不会留下历史记录或会话。
+
+Open this address in Chrome?
+用 Chrome 打开此地址吗？
+
+Other Device…
+其他设备…
+
+Out of memory
+内存不足
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+无法获取 PSS
+
+PSS · PSI
+PSS · PSI
+
+Page
+页面
+
+Page Font
+页面字体
+
+Page did not respond
+页面未响应
+
+Page is busy
+页面正忙
+
+Page unavailable
+网页不可用
+
+Pages
+页面
+
+Parent
+父节点
+
+Passwords couldn’t complete this request.
+Passwords 无法完成此请求。
+
+Passwords couldn’t save this login.
+Passwords 无法保存此登录信息。
+
+Passwords didn’t respond.
+Passwords 没有响应。
+
+Passwords has no matching passkey for this site.
+Passwords 中没有与此网站匹配的通行密钥。
+
+Passwords has no saved login for this site.
+Passwords 中未保存此网站的登录信息。
+
+Passwords saved this login.
+Passwords 已保存此登录信息。
+
+Passwords…
+Passwords…
+
+Picture in Picture
+画中画
+
+Pin Tab
+固定标签页
+
+Playing audio
+正在播放音频
+
+Preparing pages…
+正在准备页面…
+
+Print Preview
+打印预览
+
+Print preview
+打印预览
+
+Privacy
+隐私
+
+Privacy Shield
+隐私防护
+
+Privacy Shield is unavailable for this page.
+此页面无法使用隐私防护。
+
+Private
+隐私浏览
+
+Private Window
+隐私窗口
+
+Property
+属性
+
+Protected page
+受保护的页面
+
+Put tabs to sleep after
+标签页休眠等待时间
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+RSS 在每个进程中都会计算共享页。
+
+Read the clipboard?
+读取剪贴板吗？
+
+Reading Style
+阅读样式
+
+Reading memory use…
+正在读取内存使用情况…
+
+Refresh to read this document.
+请刷新以读取此文档。
+
+Reinstall Browser to restore the missing engine.
+找不到引擎。请重新安装 Browser 以恢复引擎。
+
+Reload Page
+重新加载页面
+
+Reload Without Cache
+忽略缓存重新加载
+
+Reload on selection
+选择时重新加载
+
+Reload the page to see its requests.
+重新加载页面以查看其请求。
+
+Remove Bookmark
+移除书签
+
+Renderer processes and page frames sent to the display.
+渲染进程和发送到显示器的页面帧。
+
+Replace the password for “{}” in “{}”?
+替换“{1}”中“{0}”的密码吗？
+
+Request from the frame at {}
+来自 {} 框架的请求
+
+Requested files
+请求的文件
+
+Reset Permissions
+重置权限
+
+Reset Reading Style
+重置阅读样式
+
+Restore Session…
+恢复会话…
+
+Restore Windows
+恢复窗口
+
+Review Tabs…
+查看标签页…
+
+Run
+运行
+
+Running a worker
+正在运行工作线程
+
+Sans Serif
+无衬线字体
+
+Save Download
+保存下载内容
+
+Save Login
+保存登录信息
+
+Save and Open in Viewer
+保存并用 Viewer 打开
+
+Save as PDF
+另存为 PDF
+
+Save as PDF…
+另存为 PDF…
+
+Save the login for “{}” in Passwords?
+将“{}”的登录信息保存到 Passwords 吗？
+
+Saved password
+已保存的密码
+
+Saved the PDF.
+已保存 PDF。
+
+Saved the PDF. Viewer couldn’t open it. {}
+已保存 PDF。Viewer 无法打开它。{}
+
+Scan the code with your phone or touch your security key.
+请用手机扫描二维码或触碰安全密钥。
+
+Screen sharing
+屏幕共享
+
+Search provider
+搜索服务
+
+Search {} for “{}”
+用 {} 搜索“{}”
+
+Select a printer.
+请选择打印机。
+
+Select an element in DOM.
+请在 DOM 中选择一个元素。
+
+Selecting the tab will wake it.
+选择此标签页即可唤醒它。
+
+Sending the document…
+正在发送文档…
+
+Sent job {} to {}.
+已将作业 {} 发送至 {}。
+
+Serif
+衬线字体
+
+Set up Passwords on this computer first.
+请先在此计算机上设置 Passwords。
+
+Share files with {}
+与 {} 共享文件
+
+Share your location until you stop or leave this page?
+共享位置，直到你停止共享或离开此页面？
+
+Shared bitmap
+共享位图
+
+Sharing a screen
+正在共享屏幕
+
+Sharing a window
+正在共享窗口
+
+Sharing location. Click to stop.
+正在共享位置。点击停止。
+
+Show Bookmarks
+显示书签
+
+Show DOM
+显示 DOM
+
+Show Downloads when a transfer starts
+开始传输时显示下载内容
+
+Show Suggestions
+显示建议
+
+Show or Hide Controls
+显示或隐藏控件
+
+Sign In with Passkey
+使用通行密钥登录
+
+Sign In with Passkey ({})
+使用通行密钥登录（{}）
+
+Site Permissions
+网站权限
+
+Sleep Tab
+让标签页休眠
+
+Start Page
+起始页
+
+Stop Capture
+停止采集
+
+Stop Downloads
+停止下载
+
+Stop Looping
+停止循环播放
+
+Stop Page
+停止页面
+
+Stop the downloads?
+停止下载吗？
+
+Stopping the page will lose any unsaved changes.
+停止页面会丢失所有未保存的更改。
+
+Subtitles
+字幕
+
+Suggest tabs, bookmarks and history as I type
+输入时建议标签页、书签和历史记录
+
+Tabs and Memory
+标签页和内存
+
+Tabs and memory
+标签页和内存
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+播放声音、使用摄像头或有未保存更改的标签页不会休眠。你也可以在“标签页”菜单中选择“保持唤醒”。
+
+Task Manager
+任务管理器
+
+Test device
+测试设备
+
+The certificate belongs to another site.
+此证书属于其他网站。
+
+The certificate has expired.
+证书已过期。
+
+The certificate is not valid yet.
+证书尚未生效。
+
+The code expires in {n} seconds.
+other: 验证码将在 {n} 秒后失效。
+
+The computer has blocked this device.
+此计算机已阻止使用该设备。
+
+The installed engine matches this Browser build.
+已安装的引擎与此版本的 Browser 匹配。
+
+The limit is {} per page until Browser restarts, then {}.
+每个网页的内存上限目前为 {}，重启 Browser 后将改为 {}。
+
+The limit is {} per page.
+每个网页的内存上限为 {}。
+
+The page changed. Inspect it again.
+页面已更改，请重新检查。
+
+The page hasn’t logged a message.
+页面尚未记录任何消息。
+
+The page is not responding.
+页面无响应。
+
+The page sent too many messages. Some are missing.
+页面发送的消息过多，部分消息已丢失。
+
+The phone already has a passkey for this account.
+手机上已有此账号的通行密钥。
+
+The phone has no passkey for this site.
+手机上没有此网站的通行密钥。
+
+The process showing this page stopped.
+显示此页面的进程已停止。
+
+The security key has blocked PIN entry.
+安全密钥已禁止输入 PIN 码。
+
+The security key has no passkey for this site.
+安全密钥中没有此网站的通行密钥。
+
+The security key rejected that PIN. Try again.
+安全密钥的 PIN 码不正确，请重试。
+
+These files are no longer downloading.
+这些文件的下载已结束。
+
+This computer allows {} per page, so that is the limit.
+这台电脑最多允许每个网页使用 {} 内存，已将上限设为该值。
+
+This connection is not encrypted.
+此连接未加密。
+
+This library needs a newer version of Browser.
+此资料库需要更新版本的 Browser。
+
+This page ran out of memory.
+此页面已耗尽内存。
+
+This phone cannot complete the request.
+此手机无法完成请求。
+
+This reply is too large to display.
+回复过大，无法显示。
+
+This security key already has a passkey for this account.
+此安全密钥中已有此账号的通行密钥。
+
+This security key cannot complete the request.
+此安全密钥无法完成请求。
+
+This site wants to read the text you copied.
+此网站想读取你复制的文本。
+
+Transferring data
+正在传输数据
+
+Turn Off for This Site
+对此网站关闭
+
+Turn On for This Site
+对此网站开启
+
+Turn on Bluetooth to use a phone, or touch your security key.
+要使用手机，请打开蓝牙。若要使用安全密钥，请触碰它。
+
+Type an address above. Choose Search to send words to the web.
+在上方输入地址。选择“搜索”可将输入的字词发送到网上。
+
+Under 1 MiB
+不足 1 MiB
+
+Unlock Passwords to check whether you already saved this login.
+解锁 Passwords 以查看是否已保存此登录信息。
+
+Unlock Passwords to see your accounts for this site.
+解锁 Passwords 以查看此网站的账号。
+
+Unlock Passwords…
+解锁 Passwords…
+
+Unsaved changes
+未保存的更改
+
+Update Password
+更新密码
+
+Update the password for “{}”?
+要更新“{}”的密码吗？
+
+Use Code from Mail
+使用 Mail 中的验证码
+
+Use Code from Messages
+使用消息中的验证码
+
+Use Privacy Shield
+使用隐私防护
+
+Use Strong Password
+使用强密码
+
+Use this field for your username on this site?
+在此网站上用此栏填写用户名吗？
+
+Using location
+正在使用位置
+
+Video (Private)
+视频（隐私浏览）
+
+Video decoder
+视频解码器
+
+Viewer…
+Viewer…
+
+Visible
+可见
+
+Wait
+等待
+
+Waiting for the page
+正在等待页面
+
+Warning
+警告
+
+Web Inspector
+网页检查器
+
+Whole browser
+整个浏览器
+
+You may lose changes you made on this page.
+你在此页面上的更改可能会丢失。
+
+You stopped this page.
+你已停止此页面。
+
+{n} nodes
+other: {n} 个节点
+
+{n} requests blocked
+other: 已阻止 {n} 个请求
+
+{n} tabs
+other: {n} 个标签页
+
+{n} tabs. Select a tab to load its page.
+other: {n} 个标签页。选择标签页即可加载页面。
 
 MCPs & Skills
 MCP 与技能
@@ -30456,9 +31683,6 @@ Command shortcuts work in every keyboard profile.
 
 Replace Shortcut
 替换快捷键
-
-another action replaced the quit
-另一项操作取代了退出。
 
 Account Pool
 账户池
@@ -30753,3 +31977,2613 @@ other: 缺少 {n} 份交接说明
 
 {} resumed in a fresh session with the saved transcript.
 {} 已在新会话中使用保存的会话记录继续工作。
+
+Active Only
+仅活动项目
+
+Add a host to see its projects in Helm.
+添加主机后即可在 Helm 中查看它的项目。
+
+Age
+经过时间
+
+Agent stopped
+智能体已停止
+
+All Hosts
+所有主机
+
+All projects
+所有项目
+
+Approval
+批准
+
+Build slots: {} of {} in use
+构建槽位：已用 {} / {}
+
+Checking hosts…
+正在检查主机…
+
+Choose a conversation
+选择对话
+
+Choose a response
+选择回复
+
+Content filter
+内容过滤
+
+Cut off
+连接已断开
+
+{} cut off at logout
+{} 个注销时断开
+
+{} disconnected
+{} 个已断开
+
+Decision
+待决定
+
+Draining
+正在收尾
+
+Exited with code {}
+已退出，代码为 {}
+
+File sent
+文件已发送
+
+Filter projects or agents…
+筛选项目或智能体…
+
+Helm
+Helm
+
+Host unreachable
+无法连接主机
+
+Job failed
+作业失败
+
+Job input
+作业输入
+
+Last connected {}
+上次连接：{}
+
+Latest activity / Status Board
+最近活动 / 状态看板
+
+Lead status and focus
+负责人状态和任务
+
+Most urgent first
+紧急事项优先
+
+Needs You
+待处理
+
+Needs You ({})
+待处理（{}）
+
+Needs You Only
+仅待处理
+
+Needs you
+需要你处理
+
+No lead
+无负责人
+
+No matching projects
+没有匹配的项目
+
+No matching requests
+没有匹配的请求
+
+Nothing needs you
+没有待处理的请求
+
+Open Activity
+打开活动
+
+Open Agent
+打开智能体
+
+Open Job
+打开作业
+
+Open Pin
+查看置顶
+
+Open Status
+打开状态
+
+Open a row to go to its lead
+打开一行即可前往项目负责人
+
+Pin review
+检查置顶
+
+Project / Host
+项目 / 主机
+
+Project / Lead
+项目 / 负责人
+
+Projects ({})
+项目（{}）
+
+Quota reached
+已达到配额上限
+
+Reason
+原因
+
+Renamed
+已重命名
+
+Request
+请求
+
+Resets at {}
+{} 重置
+
+Review…
+检查…
+
+Sign in again to continue.
+请重新登录以继续。
+
+Sign-in expired
+登录已过期
+
+Starting
+正在启动
+
+Update on hold
+更新已暂缓
+
+Update required
+需要更新
+
+Update this host to see its projects in Helm.
+更新此主机后即可在 Helm 中查看它的项目。
+
+Update: {}
+更新：{}
+
+{} may be waiting for input
+{} 可能正在等待输入
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+工作中 {} · 空闲 {} · 受阻 {} · 已停止 {} · 运行中的作业 {}
+
+Tiles
+平铺
+
+Preview unavailable
+预览不可用
+
+Background Applications
+后台应用程序
+
+Background
+后台
+
+No background apps
+没有后台应用程序
+
+Open Home
+打开主文件夹
+
+Beside the tray
+托盘旁
+
+Below the workspaces
+工作区下方
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+选择小组件并点按“添加”。要更改或移除小组件，请在列表中选择它。
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+每个显示器的 Deskbar 会展开当前工作区。点按其他工作区旁的箭头即可显示或隐藏其中的应用程序。
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+“后台”列出正在运行但没有打开窗口的应用程序。从菜单中选择应用程序即可打开窗口。移除小组件后，应用程序会继续运行。
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+“后台”列出正在运行但没有打开窗口的应用程序。点按应用程序即可打开窗口。移除小组件后，应用程序会继续运行。
+
+Battery health
+电池健康
+
+Capacity
+容量
+
+Normal
+正常
+
+Service recommended
+建议维修
+
+{}% of original capacity
+{}% 占初始容量
+
+The battery lasts less time than when new.
+电池续航时间比新电池时短。
+
+Installed from
+安装来源
+
+Release source:
+版本来源：
+
+Official releases
+官方版本
+
+Fork releases
+分支版本
+
+Local folder
+本地文件夹
+
+Choose a source
+选择来源
+
+Release Source
+版本来源
+
+Where should Olo look for updates?
+Olo 应从哪里检查更新？
+
+Olo releases from benmyles/olo on GitHub.
+从 GitHub 上的 benmyles/olo 获取 Olo 版本。
+
+Follow another GitHub repository.
+使用其他 GitHub 仓库。
+
+Only choose a repository you trust. Its owners will supply your updates.
+仓库所有者将提供更新。请只选择你信任的仓库。
+
+Use the programs in an Olo build folder.
+使用 Olo 构建文件夹中的程序。
+
+Olo will stop checking GitHub.
+Olo 将停止在 GitHub 上检查更新。
+
+Olo will check the new source and ask before installing.
+Olo 将检查新来源，并在安装前询问你。
+
+Use Source
+使用此来源
+
+Choose a complete Olo build for this computer.
+请选择适用于本机的完整 Olo 构建。
+
+No releases for this computer.
+没有适用于本机的版本。
+
+Olo couldn’t check this repository.
+Olo 无法检查此仓库。
+
+Olo can’t find a usable build in this folder.
+Olo 在此文件夹中找不到可用的构建。
+
+Olo will wait for this folder to return.
+Olo 将等待此文件夹恢复可用。
+
+Olo couldn’t save the new source.
+Olo 无法保存新来源。
+
+The update changed. Check again before installing.
+更新已更改。请在安装前重新检查。
+
+Olo couldn’t finish installing the build.
+Olo 未能完成构建的安装。
+
+Choose a source to check for updates.
+请选择来源以检查更新。
+
+Other Releases…
+其他版本…
+
+Review & Install…
+查看并安装…
+
+Local build
+本地构建
+
+This release from {} will replace your installation from {}.
+来自 {} 的此版本将替换从 {} 安装的 Olo。
+
+Install Olo
+安装 Olo
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+此分支将提供桌面和后续更新。请仅在信任其所有者时安装。
+
+Go back to this release? Your settings will stay in place.
+要退回此版本吗？设置将保留。
+
+Olo will reload in this session. Your settings will stay in place.
+Olo 将在当前会话中重新加载。设置将保留。
+
+Install & Reload
+安装并重新加载
+
+Active projects only
+仅活跃项目
+
+Exit {}
+退出码 {}
+
+Find a project or host…
+查找项目或主机…
+
+Grouped by job and result
+按作业和结果分组
+
+Job History
+作业历史
+
+Job or run
+作业或运行记录
+
+Latest activity
+最近活动
+
+Lead
+负责人
+
+Lead terminals
+负责人终端
+
+Load earlier runs
+加载更早的运行记录
+
+Loading runs…
+正在加载运行记录…
+
+May need input
+可能需要输入
+
+No matching runs
+没有匹配的运行记录
+
+No runs yet
+暂无运行记录
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+旧版主机每个项目最多显示 200 条近期记录和 200 条归档记录。
+
+Open Project
+打开项目
+
+Project views
+项目视图
+
+Requested
+请求时间
+
+Requests
+请求
+
+Review Requests
+查看请求
+
+Run {}
+运行 {}
+
+Runs
+运行次数
+
+Show all {} runs…
+显示全部 {} 条记录…
+
+Show available runs
+显示可用记录
+
+Signal {}
+信号 {}
+
+Some runs are unavailable.
+部分运行记录不可用。
+
+Switch project
+切换项目
+
+Unknown result
+结果未知
+
+With open requests
+有待处理请求
+
+{n} projects
+other: {n} 个项目
+
+{n} recent runs
+other: 最近 {n} 次运行
+
+{n} runs
+other: {n} 次运行
+
+{n} runs loaded
+other: 已加载 {n} 条运行记录
+
+{} failed
+{} 次失败
+
+{} on {}
+{}（{}）
+
+{} passed
+{} 次通过
+
+{}+
+{}+
+
+Auto Approve off
+自动批准已关闭
+
+Auto Approve on
+自动批准已开启
+
+Open Manage Hosts… to connect.
+打开“管理主机…”以连接。
+
+Terminal locked
+终端已锁定
+
+The replacement changed. Check for updates again.
+替换包已更改。请重新检查更新。
+
+File conflicts stopped the update. Nothing changed.
+文件冲突导致更新停止。未作任何更改。
+
+{} and {} both supply {}.
+{} 和 {} 都提供了{}。
+
+{} would overwrite {} on disk.
+{} 将覆盖磁盘上的{}。
+
+{} would overwrite {} from {}.
+{0} 将覆盖 {2} 中的{1}。
+
+Only the first few details are shown.
+只显示前几条详细信息。
+
+pacman couldn’t write the full log.
+pacman 无法写入完整的日志。
+
+See pacman’s log for details.
+详情请查看 pacman 日志。
+
+Hot Corners
+触发角
+
+Top left corner
+左上角
+
+Top right corner
+右上角
+
+Bottom left corner
+左下角
+
+Bottom right corner
+右下角
+
+App Overview
+应用程序概览
+
+Show Desktop
+显示桌面
+
+Start Screen Saver
+启动屏幕保护程序
+
+Don’t Start Screen Saver
+不启动屏幕保护程序
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+按住 Shift 并将指针移到外角即可执行桌面操作。屏幕保护程序的角落无需按 Shift，在两块显示屏的交界处也有效。
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+屏幕保护程序已关闭。“不启动屏幕保护程序”仍可让屏幕保持唤醒。
+
+Leads
+负责人
+
+Leads: All ({})
+全部负责人（{}）
+
+Leads: {} of {}
+负责人：{} / {}
+
+Filtered out
+已过滤
+
+Space toggles a lead. Esc closes this menu.
+按空格键切换选择，按 Esc 关闭菜单。
+
+{n} selected leads are hidden by filters.
+other: 筛选条件隐藏了 {n} 位已选负责人。
+
+No leads
+没有负责人
+
+No leads selected
+未选择负责人
+
+Choose the projects you want to follow here.
+选择要在此关注的项目。
+
+Choose Leads…
+选择负责人…
+
+Filters hide the selected leads
+筛选条件隐藏了已选负责人
+
+Clear Filters
+清除筛选条件
+
+Fixed grid
+固定网格
+
+Go Live
+查看实时输出
+
+{} is stopped
+{} 已停止
+
+Open the project to start its lead.
+打开项目以启动负责人。
+
+{} to {} of {}
+第 {} 至 {} 位，共 {} 位
+
+Previous lead
+上一位负责人
+
+Next lead
+下一位负责人
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+工作中 {} · 空闲 {} · 受阻 {} · 已停止 {} · 1 个作业正在运行
+
+Goal…
+目标…
+
+Goal
+目标
+
+Clear Goal
+清除目标
+
+Set asks before replacing a goal. Replace confirms the change for you.
+“设置”会在替换目标前要求确认。“替换”会自动确认更改。
+
+Setting a goal replaces the current one.
+设置新目标会替换当前目标。
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+请输入一行不超过 512 字节的内容。请勿使用目标命令。
+
+Last request
+上次请求
+
+Replacement confirmed
+已确认替换
+
+Check the agent’s terminal.
+请检查智能体的终端。
+
+The terminal shows an active goal.
+终端显示有正在执行的目标。
+
+Add App…
+添加应用…
+
+After:
+等待时间：
+
+Alerts
+提醒
+
+Always float
+始终浮动
+
+Always float {}
+始终浮动显示 {}
+
+App Rules
+应用规则
+
+Applies to standard and floating windows.
+适用于标准窗口和浮动窗口。
+
+Apply immediately
+立即应用
+
+At screen edges
+屏幕边缘
+
+Auto-tiling
+自动平铺
+
+Banners and Deskbar
+横幅和 Deskbar
+
+Bell count colour:
+铃铛计数颜色：
+
+Between windows
+窗口之间
+
+Choose Current workspace to remove only the workspace rule.
+选择“当前工作区”可仅移除工作区规则。
+
+Current workspace
+当前工作区
+
+Drag inside windows:
+窗口内拖动：
+
+Dragging
+拖动
+
+Errors still appear unless you’re sharing or recording.
+除共享或录制屏幕时外，仍会显示错误。
+
+Errors still appear.
+仍会显示错误。
+
+Fade over:
+淡出时长：
+
+Fade unread dots after viewing
+查看后淡出未读圆点
+
+Find an app…
+查找应用…
+
+Keep only the latest matching notification
+相同通知仅保留最新一条
+
+Layout
+布局
+
+Main windows:
+主窗口数量：
+
+Move read notifications to Cleared
+将已读通知移到“已清除”
+
+New windows
+新窗口
+
+New windows:
+新窗口：
+
+No app rules
+没有应用规则
+
+No matching apps
+没有匹配的应用
+
+Olo keeps the last 200 until you clear them.
+Olo 会保留最近的 200 条通知，直到你清除它们。
+
+Olo matches the app, title and text.
+Olo 会比对应用、标题和正文。
+
+Only errors show. Other notifications go to History.
+仅显示错误。其他通知会移到历史记录。
+
+Open on
+打开位置
+
+Open {} on
+{} 的打开位置
+
+Placement & Dragging
+放置和拖动
+
+Press a letter to place or swap. Escape puts the window back.
+按字母键放置或交换窗口。按 Esc 将窗口放回原处。
+
+Read notifications
+已读通知
+
+Remove Rule
+移除规则
+
+Repeated notifications
+重复通知
+
+Reset Floating
+重置浮动
+
+Restore Mode Defaults
+恢复模式默认值
+
+Show the placement guide when dragging a tab
+拖动标签页时显示放置指南
+
+Skip spacing for a single auto-tiled window
+自动平铺时仅有一个窗口则不留间距
+
+Spacing
+间距
+
+Unread notifications stay in the list.
+未读通知会保留在列表中。
+
+While sharing or recording the screen
+共享或录制屏幕时
+
+With the key held, left drag moves and right drag resizes.
+按住此键，左键拖动可移动窗口，右键拖动可调整大小。
+
+{} pt
+{} 点
+
+Silence banners and sounds
+关闭横幅和声音
+
+Choose when to require a password.
+选择何时要求输入密码。
+
+1 GB
+1 GB
+
+128 MB
+128 MB
+
+2 GB
+2 GB
+
+256 MB
+256 MB
+
+512 MB
+512 MB
+
+Agent Screens · {}, {}
+代理屏幕 · {}，{}
+
+Answer questions about your mail
+回答有关邮件的问题
+
+App secrets
+应用机密
+
+Assistants
+助手
+
+Calendar shares events from the calendars you show.
+日历会共享当前显示的日历中的日程。
+
+Delivery
+验证码传送
+
+DiskBackup agent setup · Claude Code, {}
+DiskBackup 代理设置 · Claude Code，{}
+
+Displays and presence
+显示器和人体存在感应
+
+Enrolled finger
+已登记的手指
+
+Feature
+功能
+
+Fingerprints
+指纹
+
+History…
+历史记录…
+
+Keep for:
+保留时长：
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+登录后，密钥可用于应用和管理员权限请求。不能用来登录或解锁屏幕。
+
+Look for one-time codes in
+查找一次性验证码的位置
+
+Mail asks before it sends a reply or makes a change.
+邮件会在发送回复或进行更改前征得你的同意。
+
+Mail shares stored account data and the open conversation.
+邮件会共享已存储的账户数据和当前打开的对话。
+
+Model & Thinking…
+模型和思考…
+
+No fingerprints enrolled.
+未登记指纹。
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo 暂时无法读取传感器。Olo Doctor 可以安装所需组件。
+
+Olo removes the oldest frames and actions first.
+Olo 会先移除最早的画面和操作。
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+Olo 填入匹配的验证码后会通知你，不确定时会先询问。
+
+Olo uses the Codex accounts in Token Pool order.
+Olo 按 Token Pool 中的顺序使用 Codex 账户。
+
+Other tasks
+其他任务
+
+Per screen:
+每个屏幕：
+
+Replay and video history
+回放和视频历史记录
+
+Requires an infrared camera.
+需要红外摄像头。
+
+Sign-in, screen lock and password prompts
+登录、锁屏和密码提示
+
+Sync, clipboard and the op command
+同步、剪贴板和 op 命令
+
+Three touches type the key’s one-time code into the active app.
+触摸三次即可在当前应用中输入密钥的一次性验证码。
+
+Use for
+用途
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+用红外摄像头登录、解锁屏幕和响应密码提示。
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+天气会共享所选地点逐小时预报的所有图层。
+
+What the assistant sees
+助手可查看的内容
+
+Without automatic locking, anyone can use the computer while it’s on.
+关闭自动锁定后，任何人都可以在开机时使用此电脑。
+
+You approve new events and changes before Calendar saves them.
+日历会在你批准后保存新日程和更改。
+
+Left index finger
+左手食指
+
+Left little finger
+左手小指
+
+Left middle finger
+左手中指
+
+Left ring finger
+左手无名指
+
+Left thumb
+左手拇指
+
+Right index finger
+右手食指
+
+Right little finger
+右手小指
+
+Right middle finger
+右手中指
+
+Right ring finger
+右手无名指
+
+Right thumb
+右手拇指
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+设置后，Armada 会检查代理账户，并为所选的每个程序添加 Olo 技能。
+
+Agent folder
+代理文件夹
+
+Agent folder:
+代理文件夹：
+
+Agent folder: {}
+代理文件夹：{}
+
+Allow account MCP servers and connectors
+允许账户的 MCP 服务器和连接器
+
+Already installed
+已安装
+
+Another program is being installed.
+正在安装其他程序。
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity 会安装到 ~/.local/bin 并自动更新。
+
+Antigravity updates itself.
+Antigravity 会自动更新。
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada 会检查版本并更新 olo-agent-armada，在支持时还会更新 olo-screens。此操作不会登录。
+
+Armada could not read or save the program settings.
+Armada 无法读取或保存程序设置。
+
+Ask for approval
+请求批准
+
+Check quota for managed accounts
+检查托管账户的配额
+
+Check the executable in Customize.
+请在“自定义”中检查可执行文件。
+
+Check write access to the account’s home folder.
+请检查账户主文件夹的写入权限。
+
+Checking the version…
+正在检查版本…
+
+Choose a Pi agent folder this account can read and write.
+请选择此账户可读写的 Pi 代理文件夹。
+
+Choose a readable script on this host.
+请选择此主机上可读取的脚本。
+
+Choose an agent program.
+请选择代理程序。
+
+Choose an executable on this host or reset the command.
+请选择此主机上的可执行文件或重置命令。
+
+Choose an unprivileged host account.
+请选择非特权主机账户。
+
+Choose one script for the start command.
+请为启动命令选择一个脚本。
+
+Choose settings supported by this program.
+请选择此程序支持的设置。
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code 会安装到 ~/.local/bin 并检查 shell 设置。
+
+Close the quotation marks.
+请补上结束引号。
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex 会安装到 ~/.local/bin，可能会将该文件夹添加到 shell 配置中。
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex 只提交部分请求供审核。其他命令可直接运行。
+
+Customize Agent Program
+自定义代理程序
+
+Customize {}
+自定义 {}
+
+Defaults for New Agents
+新代理的默认设置
+
+Detected on this host: {}
+在此主机上检测到：{}
+
+Environment
+环境
+
+Environment ({})
+环境（{}）
+
+Extra arguments
+附加参数
+
+Extra arguments:
+附加参数：
+
+Finish the account change before installing.
+请先完成账户更改再安装。
+
+Install Agent Program
+安装代理程序
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+请先为此账户安装 Node.js 22.19 或更高版本及 npm，再安装 Pi。
+
+Install curl, the interpreter and the required system tools on this host.
+请在此主机上安装 curl、解释器和所需的系统工具。
+
+Install the release host service to set up agent programs.
+请安装正式版主机服务以设置代理程序。
+
+Install {}
+安装 {}
+
+Install {} and Olo’s skills
+安装 {} 和 Olo 技能
+
+Installation failed
+安装失败
+
+Installation stopped.
+安装已停止。
+
+Installer command
+安装命令
+
+Keep the arguments on one line.
+请将参数写在同一行。
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+留空以自动检测。更改在下次启动或恢复代理时生效。
+
+Needs attention
+需要处理
+
+No sandbox
+无沙盒
+
+Only a verified host operator can manage agent programs.
+只有已验证的主机操作员才能管理代理程序。
+
+Only enable this for agents that need your connected services.
+仅为需要访问已连接服务的代理启用此项。
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi 可直接加载项目工具。完全权限仍需单独设置。
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi 会安装到 ~/.pi/agent。需要 Node.js 22.19 或更高版本及 npm。
+
+Program default
+程序默认值
+
+Refresh the program list and review the change again.
+请刷新程序列表并重新查看更改。
+
+Refresh the program list.
+请刷新程序列表。
+
+Refresh the settings before saving.
+请先刷新设置再保存。
+
+Reinstall Agent Program
+重新安装代理程序
+
+Reinstall…
+重新安装…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+请移除不支持的参数。Armada 会提供模型、权限和会话。
+
+Reset to Default
+恢复默认值
+
+Reset to Defaults
+恢复所有默认值
+
+Sandbox:
+沙盒：
+
+Start command
+启动命令
+
+Start command:
+启动命令：
+
+Start command: {}
+启动命令：{}
+
+Start in Auto mode
+以自动模式启动
+
+The download failed. Check the host’s connection and try again.
+下载失败。请检查主机连接后重试。
+
+The host could not start the installer.
+主机无法启动安装程序。
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+主机服务已就绪。请在“提供商”中检查 {}，或重新检查主机以重试未完成的步骤。
+
+The installer failed. Check the account’s free space and permissions.
+安装失败。请检查账户的可用空间和权限。
+
+The program changed. Refresh and review it again.
+程序已更改。请刷新后再次查看。
+
+The program did not report its version. Check the executable in Customize.
+程序未报告版本。请在“自定义”中检查可执行文件。
+
+The publisher’s current release replaces version {} for this account.
+发布者的当前版本将替换此账户的 {} 版。
+
+The service is stopping.
+服务正在停止。
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+此更改立即影响此主机上的现有账户。之前的读数可能已过时。
+
+This host cannot run the installer.
+此主机无法运行安装程序。
+
+Trust local project files
+信任本地项目文件
+
+Try Again…
+重试…
+
+Updating Olo’s skills…
+正在更新 Olo 技能…
+
+Use literal arguments without shell commands or expansions.
+请使用字面参数，不要使用 shell 命令或展开式。
+
+Use the Vault for secrets. Armada checks each name before saving.
+请将机密存入保险库。Armada 会在保存前检查每个名称。
+
+Use the automatic reviewer
+使用自动审核
+
+Use the host service to check this program.
+请使用主机服务检查此程序。
+
+Workspace write
+工作区可写
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} 无法更新 {} 中的 Olo 技能。请检查文件夹权限。
+
+{} on {} for {}
+{}，主机 {}，账户 {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} 仅在缺少该程序时运行安装程序。Armada 会检查版本并更新技能。
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+请移除受保护或重复的变量。请将机密存入保险库。
+
+Free 512 MB of memory on this host before installing Claude Code.
+请先在此主机上释放 512 MB 内存再安装 Claude Code。
+
+Update status unavailable
+无法获取更新状态
+
+No pins updating
+没有正在更新的置顶项
+
+{n} pins updating
+other: 正在更新 {n} 个置顶项
+
+Collapse apps on other workspaces
+折叠其他工作区的应用
+
+Communication
+通信
+
+Deskbar widgets
+Deskbar 小组件
+
+Development
+开发
+
+Devices
+设备
+
+Don't fade when\nmouse is here
+鼠标移到这里时\n不要变暗
+
+Fade now when\nmouse is here
+鼠标移到这里时\n立即变暗
+
+Files and media
+文件和媒体
+
+Find a setting…
+查找设置…
+
+Find a widget…
+查找小组件…
+
+Internet and location
+互联网和位置
+
+Layout…
+布局…
+
+Maintenance & security
+维护与安全
+
+No matching settings
+没有匹配的设置
+
+No matching widgets
+没有匹配的小组件
+
+Open the same settings from an app’s Preferences menu.
+也可以从各应用的偏好设置菜单打开这些设置。
+
+Personal
+个人
+
+Placement
+放置方式
+
+Position
+位置
+
+Press Return to open the selected setting. Escape clears the search.
+按回车键打开选中的设置。按 Esc 清空搜索。
+
+Remove all widgets from Deskbar?
+从 Deskbar 移除所有小组件？
+
+Reset Widgets…
+重置小组件…
+
+Settings matching “{}”
+与“{}”匹配的设置
+
+Show a red dot for unread items
+用红点标记未读项目
+
+System tools
+系统工具
+
+Find an account…
+查找账户…
+
+Used by
+使用者
+
+No matching accounts
+没有匹配的账户
+
+No {} accounts
+没有{}账户
+
+Add an account to choose what Olo can use.
+添加账户并选择 Olo 可用的内容。
+
+An agent sets up one Google Cloud project per account.
+代理会为每个账户设置一个 Google Cloud 项目。
+
+Use an app password with mail and calendar access.
+请使用有权访问邮件和日历的应用密码。
+
+Edits sync back to your CalDAV server.
+更改会同步回 CalDAV 服务器。
+
+Mail sends through SMTP and receives through IMAP.
+邮件通过 SMTP 发送，通过 IMAP 接收。
+
+Terminal shows pull requests from public repositories only.
+终端仅显示公共仓库的拉取请求。
+
+Connect to see pull requests and checks for private repositories.
+连接后可查看私有仓库的拉取请求和检查。
+
+Olo stores the sign-in in your keyring.
+Olo 会将登录信息保存在密钥环中。
+
+Get an API ID and hash from API development tools at my.telegram.org.
+从 my.telegram.org 的“API development tools”获取 API ID 和哈希值。
+
+Olo notifications
+Olo 通知
+
+Notifications…
+通知…
+
+Banners, history and app overrides
+横幅、历史记录和应用例外设置
+
+Server Settings…
+服务器设置…
+
+Olo checks only the domain for server settings.
+Olo 只使用域名查找服务器设置。
+
+Olo contacts the mail servers when you choose Add Account.
+选择“添加账户”后，Olo 才会连接邮件服务器。
+
+Use an app password if required. Olo saves it in the login keyring.
+如有需要，请使用应用密码。Olo 会将其保存在登录密钥环中。
+
+Review both servers before Olo connects.
+请在 Olo 连接前检查两台服务器。
+
+Choose what to save in the backup.
+选择要备份的内容。
+
+Select all
+全选
+
+Data
+数据
+
+Protection
+保护
+
+sealed
+已加密
+
+sealed only
+必须加密
+
+Include passwords and sign-ins
+包含密码和登录信息
+
+Olo seals them with the password below.
+Olo 使用下方密码对其加密。
+
+Backup file
+备份文件
+
+Choose a backup
+选择备份
+
+You can review its contents before importing.
+可在导入前查看内容。
+
+Olo saves your current data before replacing the items you choose.
+Olo 会先保存当前数据，再替换所选项目。
+
+Index
+索引
+
+Space limit
+空间上限
+
+Auto (5%)
+自动 (5%)
+
+Auto ({})
+自动 ({})
+
+No age limit
+不限时长
+
+Include shared target files in the limit
+计入共享目标文件
+
+Unused entries
+未使用的条目
+
+Target folders
+目标文件夹
+
+Clean when idle
+闲置后清理
+
+Clean target folders whose project is gone
+清理已删除项目的目标文件夹
+
+After a crash, kache may need to rebuild index.db.
+崩溃后，kache 可能需要重建 index.db。
+
+Compiles and tests
+编译和测试
+
+Compiles at once
+并行编译数
+
+One per processor
+每个处理器一个
+
+Slots per test
+每次测试的槽位
+
+Test wait
+测试等待时间
+
+A test runs without slots when its wait expires.
+等待超时后，测试将不占用槽位直接运行。
+
+Processor use
+处理器使用率
+
+Admit more work when there’s spare capacity
+有空余容量时接受更多任务
+
+Up to
+上限
+
+Only index.db changes. The store keeps copy-on-write.
+仅更改 index.db。存储区继续使用写时复制。
+
+This briefly restarts kache.
+这会短暂重启 kache。
+
+Saved settings take effect when kache restarts.
+保存的设置将在 kache 重启后生效。
+
+Global
+全局
+
+Edit Skill
+编辑技能
+
+Remove this skill from Armada and keep its source folder?
+从 Armada 中移除此技能并保留源文件夹吗？
+
+Choose at least one project.
+请至少选择一个项目。
+
+Select the projects for this shared entry.
+请选择要共享此条目的项目。
+
+The saved skill has changed. Import it again.
+保存的技能已更改。请重新导入。
+
+Choose programs that read skills.
+请选择可读取技能的程序。
+
+Only imported skills can be changed here.
+此处只能更改已导入的技能。
+
+Only a person can manage shared entries or sign in.
+只有用户本人可以管理共享条目或登录。
+
+Operator Identity
+操作员身份
+
+This identity appears in activity and audit logs on every host.
+所有主机的活动日志和审计日志都会显示此身份。
+
+Find a host…
+查找主机…
+
+Containers
+容器
+
+More Actions
+更多操作
+
+Podman is off. Agents can’t run containers here.
+Podman 已关闭。智能体无法在此运行容器。
+
+Agent account
+智能体账户
+
+Run as:
+运行身份：
+
+Use an account with administrator access.
+请使用具有管理员权限的账户。
+
+Review the steps before making changes.
+更改前请检查各个步骤。
+
+Working folder:
+工作文件夹：
+
+Permissions
+权限
+
+Codex runs as the host account without a sandbox.
+Codex 使用主机账户运行，不使用沙盒。
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+自动模式只检查 Codex 提交审核的内容。授予完全权限后将跳过这些检查。
+
+{} gets these reminders each time it shortens its context.
+{} 每次压缩上下文时都会收到这些提醒。
+
+Add a reminder to keep an instruction across summaries.
+添加提醒，让指令在每次摘要后得以保留。
+
+An empty field uses the default message.
+留空则使用默认消息。
+
+Automatic answers
+自动应答
+
+Automatically answer eligible prompts with Yes
+对符合条件的提示自动回答“是”
+
+Armada answers without a countdown.
+Armada 会立即回答，不进行倒计时。
+
+Press Stop or type in the terminal to answer a prompt yourself.
+按“停止”或在终端中输入即可自行回答。
+
+Only the prompt identified by the hook can receive an answer.
+只有钩子识别出的提示才能收到回答。
+
+If a person must decide:
+需要人工决定时：
+
+Answer No
+回答“否”
+
+The command won’t run. Only a person can choose Yes.
+命令不会运行。只有人可以选择“是”。
+
+The command runs without asking. Only a person can choose Yes.
+命令将直接运行，不再询问。只有人可以选择“是”。
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code 会等待您回答。只有人可以选择“是”。
+
+Changing these settings won’t restart {}.
+更改这些设置不会重启 {}。
+
+{} resumes the marked conversation at its next start.
+{} 下次启动时会继续标记的对话。
+
+Recorded conversation
+记录的对话
+
+(this computer) or
+（此电脑）或
+
+Agent Screens on this host run through it.
+此主机上的智能体屏幕通过它运行。
+
+Always matches this Olo.
+始终与本机的 Olo 版本一致。
+
+An agent can say otherwise:
+智能体可以指定：
+
+Apply Selected…
+应用所选项…
+
+Apply Suggested…
+应用建议…
+
+Ask to run commands on this computer
+请求在此电脑上运行命令
+
+Both ways
+双向
+
+Brush shell
+Brush 终端
+
+Component
+组件
+
+Desktop commands
+桌面命令
+
+Direction
+方向
+
+Fails
+任务失败
+
+Finishes
+完成任务
+
+Host Actions
+主机操作
+
+Host Settings…
+主机设置…
+
+Keeps working with this computer off. You can’t watch it from here.
+此电脑关机后仍可运行，无法从此处观看。
+
+Last sync
+上次同步
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+每个窗格使用独立会话。SSH 默认每个连接允许十个会话。
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+在此处执行 xdg-open、notify-send、op 和剪贴板命令。
+
+Look at Screen
+查看屏幕
+
+Needs my attention
+需要我处理
+
+No matching hosts
+没有匹配的主机
+
+No screens yet. Agents on the host start them.
+暂无屏幕。主机上的智能体会启动屏幕。
+
+Notify me when a background agent
+后台智能体在以下情况下通知我
+
+Off in this host’s permissions.
+已在主机权限中关闭。
+
+On the host itself
+在主机上
+
+Only allow this for hosts you trust as much as this computer.
+请仅对与本机同样可信的主机授予这些权限。
+
+Proposed change
+建议的更改
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+在主机上安装 Olo 和 Chrome，以运行智能体屏幕。
+
+Remove the desktop commands, skill and typing helper?
+移除桌面命令、技能和输入助手？
+
+Rex checks what you type against the host’s reply.
+Rex 会将输入内容与主机的回复进行比对。
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex 会在每台主机上安装助手，按顺序发送按键。
+
+Rex server limits
+Rex 服务器限制
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex 会等到本轮结束且窗格空闲。您的输入优先。
+
+Runs from this computer over Rex (nothing installed on the host).
+在本机上通过 Rex 运行，无需在主机上安装。
+
+Runs persistent sessions and shells on this host.
+在此主机上保持会话和 Shell 运行。
+
+Screens on this host
+此主机上的屏幕
+
+Sessions used in:
+会话使用时间：
+
+Set Up Account…
+设置账户…
+
+Speeds up typing and powers remote files, sync and activity.
+加快输入，并支持远程文件、同步和活动查看。
+
+Temporary files
+临时文件
+
+Tweaks
+微调
+
+Updates automatically when you connect.
+连接时自动更新。
+
+Updates only when you choose (needs root).
+仅在您选择时更新（需要 root 权限）。
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+手动更新。下载 600 MB，在主机上占用 2.2 GB。
+
+Where screens open by default
+默认打开屏幕的位置
+
+You can watch it and take over. Needs this computer on and connected.
+可以观看和接管。此电脑须保持开机和连接。
+
+in memory
+在内存中
+
+not installed
+未安装
+
+on disk
+在磁盘上
+
+{n} forwarded ports
+other: {n} 个转发端口
+
+{} of {} settings to change
+需更改 {} 项，共 {} 项
+
+{} settings to change
+需更改 {} 项设置
+
+{} tabs
+{} 个标签页
+
+Find a command or key…
+查找命令或按键…
+
+Glow new windows
+高亮显示新窗口
+
+Mouse and touchpad
+鼠标和触控板
+
+Mute input
+将输入静音
+
+Mute output
+将输出静音
+
+Return edits the selected shortcut.
+按回车键编辑所选快捷键。
+
+Second key
+第二个键
+
+Startup
+启动
+
+This Mouse
+此鼠标
+
+Try the keys
+测试按键
+
+Type a letter to choose an item. Esc hides the hints.
+输入字母以选择项目。按 Esc 隐藏提示。
+
+Window titles
+窗口标题
+
+Train Again…
+重新训练…
+
+No sound server is running.
+声音服务器未运行。
+
+Mouse defaults
+鼠标默认设置
+
+Recommended for it: {}.
+此设备的建议值为{}。
+
+{} characters
+{} 个字符
+
+Choose On or Scheduled to adjust warmth.
+选择“开”或“已计划”即可调整色温。
+
+Hold Fn for F1 to F12.
+按住 Fn 即可使用 F1 至 F12。
+
+Hold Fn to use the symbols on the keys.
+按住 Fn 即可使用按键上符号所示的功能。
+
+Press the Globe key alone to show emoji
+单按地球仪键显示表情符号
+
+File Types
+文件类型
+
+Find a file type or extension…
+查找文件类型或扩展名…
+
+Default app
+默认应用
+
+These choices apply wherever you open files and links.
+这些选择适用于打开文件和链接的所有位置。
+
+No custom kinds
+没有自定义类型
+
+Assigning an existing extension moves it to this kind.
+分配已有扩展名会将其移到此类型。
+
+No Ethernet adapter
+没有以太网适配器
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+插入 USB 或雷雳适配器即可查看设置。
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+启动热点会断开此适配器的无线网络连接。
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo 会保留 WireGuard 密钥，连接期间仅使用 VPN 的 DNS。
+
+Olo uses the first connected service. New services go last.
+Olo 使用列表中首个已连接的服务。新服务排在末尾。
+
+Restore Order
+恢复顺序
+
+Local host names will appear here.
+本地主机名将显示在这里。
+
+Limits end on disconnect or restart. An administrator must approve changes.
+断开连接或重启后限制失效。更改需要管理员批准。
+
+Power mode
+电源模式
+
+Activity Monitor shows which processes the supervisor flags.
+活动监视器会显示监管程序标记的进程。
+
+Background programs
+后台程序
+
+Edit List…
+编辑列表…
+
+The nice value lasts until each program exits.
+nice 值一直有效，直到相应程序退出。
+
+Condition:
+条件：
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD 可缩短等待时间，但在大型构建期间可能使桌面变慢。
+
+Reserved processors: {}
+预留处理器：{}
+
+Turn this off if the pointer or keyboard stops responding.
+如果指针或键盘无响应，请关闭此项。
+
+Changes affect the whole computer and require administrator approval.
+更改会影响整台电脑，需要管理员批准。
+
+Connection Details…
+连接详情…
+
+Drive Details…
+驱动器详情…
+
+PDF documents
+PDF 文档
+
+Word documents
+Word 文档
+
+Spreadsheets
+电子表格
+
+Presentations
+演示文稿
+
+Pictures
+图片
+
+Movies
+影片
+
+Archives
+压缩包
+
+Folders
+文件夹
+
+Web pages and links
+网页和链接
+
+Email links
+电子邮件链接
+
+Enterprise
+企业级
+
+Secured, saved
+已加密，已保存
+
+Secured
+已加密
+
+Open, saved
+开放，已保存
+
+Received Bandwidth
+接收带宽
+
+Received Delay
+接收延迟
+
+Received Jitter
+接收抖动
+
+Received Loss
+接收丢包
+
+Sent Bandwidth
+发送带宽
+
+Sent Delay
+发送延迟
+
+Sent Jitter
+发送抖动
+
+Sent Loss
+发送丢包
+
+Unsecured
+未加密
+
+Not managed
+未托管
+
+Waiting for a password…
+正在等待密码…
+
+Getting an address…
+正在获取地址…
+
+Couldn't connect
+无法连接
+
+The password wasn't accepted.
+密码被拒绝。
+
+The network didn't answer.
+网络未响应。
+
+No address was given out.
+未分配地址。
+
+No adapter
+无适配器
+
+Connected, no router
+已连接，无路由器
+
+sign-in needed
+需要登录
+
+Looking for AirPlay receivers…
+正在查找 AirPlay 接收器…
+
+No AirPlay receivers answered on this network.
+此网络上没有 AirPlay 接收器响应。
+
+Above Normal
+高于正常
+
+Address space
+地址空间
+
+All I/O
+全部 I/O
+
+Asking for full access…
+正在请求完全访问权限…
+
+At the 99th percentile
+第 99 百分位
+
+Batch
+批处理
+
+Battery charge
+电池电量
+
+Battery power
+电池功率
+
+Below Normal
+低于正常
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo 降低构建等后台任务的优先级，让当前应用和 Olo 保持快速响应，并监测进程卡死、内存泄漏和内存占用过高的情况。
+
+CPU frequency
+CPU 频率
+
+CPU pressure
+CPU 压力
+
+CPU usage
+CPU 使用率
+
+Cached memory
+缓存内存
+
+Capture debug information
+收集调试信息
+
+Cluster {}
+核簇 {}
+
+Control group
+控制组
+
+Copy Command Line
+复制命令行
+
+Copy Command Lines
+复制命令行
+
+Copy Process ID
+复制进程 ID
+
+Copy Process IDs
+复制进程 ID
+
+Core file size
+核心转储大小
+
+Core {}
+核心 {}
+
+Cores {} to {}
+核心 {} 至 {}
+
+Data size
+数据大小
+
+Decoder
+解码器
+
+Disk read
+磁盘读取
+
+Disk write
+磁盘写入
+
+Drawing a frame, 95th percentile
+绘制耗时，第 95 百分位
+
+Dropped in the last minute
+上一分钟丢帧
+
+Each takes
+每次请求
+
+Encoder
+编码器
+
+Errors
+错误
+
+Every program's
+所有程序
+
+Every thermal sensor
+所有温度传感器
+
+Failing
+即将故障
+
+File locks
+文件锁
+
+File size
+文件大小
+
+Finding
+检测结果
+
+First to Go
+最先终止
+
+Frames a second
+每秒帧数
+
+Full in
+距充满
+
+Good
+良好
+
+Highest
+最高
+
+I/O pressure
+I/O 压力
+
+I/O stalled (all)
+全部等待 I/O
+
+Isolated
+已隔离
+
+Its environment can be seen with full access.
+获得完全访问权限后可查看其环境。
+
+Its memory each holds
+各程序占用的显存
+
+Its memory each holds (other users' need full access)
+各程序占用的显存（查看其他用户需完全访问权限）
+
+Its open files can be seen with full access.
+获得完全访问权限后可查看打开的文件。
+
+Its share
+所占份额
+
+Its share, of files
+文件份额
+
+Its share, private
+私有份额
+
+Kernel Tuning
+内核参数
+
+Lasts
+剩余时间
+
+Leaves zombies
+留下僵尸进程
+
+Locked in memory
+锁定在内存中
+
+Locked memory
+锁定内存
+
+Lowest
+最低
+
+May run on:
+允许使用的 CPU：
+
+Memory keeps growing
+内存用量持续增长
+
+Memory on the GPU
+显存
+
+Memory stalled (all)
+全部等待内存
+
+Network Interface
+网络接口
+
+Network Interfaces
+网络接口
+
+Network receive
+网络接收
+
+Network send
+网络发送
+
+Nice priority
+nice 优先级
+
+No compressed swap
+无压缩交换空间
+
+None: a kernel thread
+无（内核线程）
+
+Normally
+正常
+
+Not running
+未运行
+
+Nothing: it's asleep
+无（休眠中）
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+已关闭。开启后，Olo 降低构建等后台任务的优先级，让当前应用和 Olo 保持快速响应，并监测进程卡死、内存泄漏和内存占用过高的情况。
+
+Open Files
+打开的文件
+
+Pending signals
+待处理信号
+
+Private, changed
+私有，已修改
+
+Private, unchanged
+私有，未修改
+
+Processors
+处理器
+
+Programs of other users show no name without full access
+查看其他用户的程序名称需要完全访问权限
+
+Reaching app_server, typically
+到达 app_server 的典型耗时
+
+Read-only
+只读
+
+Real-time (first in, first out)
+实时（先进先出）
+
+Real-time (round-robin)
+实时（轮转）
+
+Received and sent
+接收和发送
+
+Render
+渲染
+
+Reports a second
+每秒报告数
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+移动鼠标时报告丢失。可能是 USB 自动挂起使接收器休眠（Olo 的 udev 规则可防止休眠），或 2.4 GHz 连接丢包。请将接收器移近鼠标。
+
+Resident
+常驻内存
+
+Resources
+资源
+
+Scan-out
+画面输出
+
+Scheduling
+调度
+
+Seems stuck
+似乎已卡住
+
+Shared, changed
+共享，已修改
+
+Shared, unchanged
+共享，未修改
+
+Show Program in Tracker
+在 Tracker 中显示程序
+
+Show Programs in Tracker
+在 Tracker 中显示程序
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+app_server 的绘图线程还负责处理触控板报告，线程繁忙导致部分触摸事件延迟。
+
+Sooner
+较早
+
+Stack size
+栈大小
+
+Swap in memory, compressed
+内存中的压缩交换空间
+
+Swap space
+交换空间
+
+Swapped out
+已换出
+
+System time
+系统时间
+
+Temperatures
+温度
+
+The mouse's reports arrive as they should
+鼠标报告接收正常
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+监控未发现此进程有问题，也未更改其优先级。
+
+The supervisor is off
+监控已关闭
+
+Touch the pad to see how quickly its reports arrive
+轻触触控板查看延迟
+
+Touches reach app_server as they come
+触摸事件即时到达 app_server
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+在性能偏好设置或 Deskbar 仪表中开启监控后，系统会降低后台任务的优先级，并监测进程卡死、内存泄漏和内存占用过高的情况。
+
+Urgent
+紧急
+
+Used memory
+已用内存
+
+User time
+用户时间
+
+Waiting for I/O
+等待 I/O
+
+What each part draws
+各部件功耗
+
+What it maps can be seen with full access.
+获得完全访问权限后可查看内存映射。
+
+Worn
+已磨损
+
+hard disk
+机械硬盘
+
+of {} · {} available
+共 {} · 可用 {}
+
+removable
+可移动
+
+resting
+空闲
+
+solid-state
+固态硬盘
+
+still
+静止
+
+unlimited
+无限制
+
+{n} findings
+other: {n} 项检测结果
+
+{n} processes
+other: {n} 个进程
+
+{} (1, 5 and 15 minutes)
+{}（1、5 和 15 分钟）
+
+{} (read-only)
+{}（只读）
+
+{} driver
+{} 驱动
+
+{} driver · asleep: nothing is using it
+{} 驱动 · 未使用，已休眠
+
+{} holds
+{} 已用
+
+{} hours, {} times
+{} 小时，{} 次
+
+{} read, {} written
+读取 {}，写入 {}
+
+{} urgent
+其中 {} 项紧急
+
+{} voluntary, {} forced
+主动 {}，被动 {}
+
+{}% sure
+置信度 {}%
+
+{}: {} to {}, now {}
+{}：{} 至 {}，当前 {}
+
+GPU Clock
+GPU 频率
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server 尚未报告显示器信息，或此会话没有自己的显示器。
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+每次丢帧时，app_server 都会记录绘制总耗时、各步骤耗时、垂直消隐后的显示延迟及其他延迟原因。打开“Logs”，用“frames”筛选。记录会持续到 app_server 重启。
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush 的灰色提示可由本机上的小型命令模型生成。模型会参考你输入的内容、文件夹、当前 shell 中之前的命令、时间和星期。在“偏好设置”▸“Terminal”中开启。
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+已开启。下次输入时 brush 会启动 olo-complete。
+
+TCP's bytes, each second
+每秒 TCP 字节数
+
+TCP's bytes, each second (other users' need full access)
+每秒 TCP 字节数（查看其他用户需完全访问权限）
+
+Cool: a little ahead of the heat
+凉爽（稍早开始散热）
+
+Cooler: well ahead of the heat, and louder
+更凉爽（更早开始散热，噪音更大）
+
+Coolest: at the first sign of work, the loudest
+最凉爽（有负载就开始散热，噪音最大）
+
+Auto: the firmware's own curve
+自动（固件的风扇曲线）
+
+realtime
+实时
+
+{} idle
+{} 空闲
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{}（{}）：nice {} → {}，调度 {}，I/O {}{}，原因：{}
+
+and {} as a whole idle
+且整个 {} 单元空闲
+
+Full Access
+完全访问权限
+
+Asking for Full Access…
+正在请求完全访问权限…
+
+Force Quit
+强制退出
+
+Hang Up (reload)
+挂断（重新加载）
+
+Quit and Dump Core
+退出并生成核心转储
+
+Terminate
+终止
+
+Kill
+强制终止
+
+User Signal 1
+用户信号 1
+
+User Signal 2
+用户信号 2
+
+bytes
+字节
+
+locks
+锁
+
+processes
+进程
+
+seconds
+秒
+
+signals
+信号
+
+Allow {} to sign this release?
+允许 {} 为此版本签名吗？
+
+Approve Once
+仅允许一次
+
+Approved one signature for {} on {} {}.
+已允许 {} 为 {} {} 签名一次。
+
+Ask Before Signing
+签名前询问
+
+Declined the signing request from {} for {} {}.
+已拒绝 {} 为 {} {} 签名的请求。
+
+Edit Vault Item
+编辑保险库项目
+
+Expires in {} · {}
+剩余 {} · {} 到期
+
+Keep current sharing
+保留当前共享设置
+
+Key Use
+密钥用途
+
+Key Use:
+密钥用途：
+
+Key fingerprint (SHA-256)
+密钥指纹 (SHA-256)
+
+Name, tag, vault, username or address
+名称、标签、保险库、用户名或地址
+
+No matching items
+没有匹配的项目
+
+Password or key:
+密码或密钥：
+
+Release tag
+版本标签
+
+Review Signing
+审核签名请求
+
+Review signing:
+审核签名：
+
+SSH if supported
+支持时使用 SSH
+
+Search titles and tags
+搜索标题和标签
+
+Sending answer…
+正在发送答复…
+
+Separate tags with commas
+用英文逗号分隔标签
+
+Sharing:
+共享：
+
+Sign extensions (RSA)
+签署扩展程序 (RSA)
+
+Sign releases (Ed25519)
+签署版本 (Ed25519)
+
+Sign releases (ML-DSA-87)
+签署版本 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+签名还需要针对代理本次运行、代码仓库和版本标签的授权。
+
+Signing digest (SHA-256)
+待签名数据摘要 (SHA-256)
+
+Signing request
+签名请求
+
+Stop sharing this item before changing Key Use.
+更改密钥用途前，请停止共享此项目。
+
+Tags
+标签
+
+The Vault changed. Open the item again.
+保险库已更改。请重新打开该项目。
+
+This signing request expired.
+此签名请求已过期。
+
+This signing request was answered or cancelled.
+此签名请求已答复或取消。
+
+{n} signing requests
+other: {n} 个签名请求
+
+{} on {} · Run {}
+{} · 主机 {} · 第 {} 次运行
+
+{} wants to sign {} {}
+{} 请求为 {} {} 签名
+
+Check Pi settings
+检查 Pi 设置
+
+Check Pi’s auth.json and models.json files.
+请检查 Pi 的 auth.json 和 models.json 文件。
+
+Use /login in Pi or set a provider API key.
+请在 Pi 中运行 /login 或设置提供商的 API 密钥。
+
+Find Agents…
+查找智能体…
+
+Focus Message
+聚焦消息输入框
+
+Helm / Project
+Helm / 项目
+
+Section 5
+分区 5
+
+Section 6
+分区 6
+
+Section 7
+分区 7
+
+Section 8
+分区 8
+
+Switch Project…
+切换项目…
+
+Status Views
+状态视图

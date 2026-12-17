@@ -305,6 +305,8 @@ pub(crate) struct JobsPane {
     /// The list's columns as last laid out, by title: what its sort's column is.
     columns: Vec<&'static str>,
     pub(crate) output: Child<TerminalView>,
+    pub(super) output_drawn: bool,
+    pub(super) output_lock: Rc<std::cell::RefCell<terminal_view::Lock>>,
     shown: Output,
     saving: Option<Saving>,
     /// The jobs listed, as indexes of the app's, in the list's order: made once a drawing.
@@ -389,7 +391,9 @@ impl JobsPane {
             holds_open: kept.holds_open,
             sort: kept.sort,
             columns: Vec::new(),
+            output_lock: output.read(cx).lock_flag(),
             output,
+            output_drawn: false,
             shown: Output::None,
             saving: None,
             rows: Vec::new(),
@@ -1736,10 +1740,22 @@ impl ArmadaApp {
         }
     }
 
-    /// What was typed in the job's terminal shown live, to it.
+    pub(super) fn job_lock_visible(&self) -> bool {
+        !self.helm.active
+            && self.tab == MainTab::Board
+            && self.board_pane.view == crate::board::BoardView::Jobs
+            && self.jobs_pane.output_drawn
+            && !self.back_in_page()
+            && self.jobs_pane.hold.is_none()
+            && matches!(&self.jobs_pane.shown, Output::Live { job_id, tree_id, conn, pty_id: Some(_), .. }
+                if self.active_tree.as_ref() == Some(tree_id) && self.conn.as_ref().is_some_and(|c| Arc::ptr_eq(c, conn))
+                && self.chosen_job().is_some_and(|j| j.job_id == *job_id && active(j)))
+    }
+
+    /// Send input to the live terminal shown for this job.
     fn type_to_job(&mut self, bytes: Vec<u8>, typed: u64, keys: Vec<olo_armada_proto::PtyKey>) {
         let Output::Live { job_id, tree_id, pty_id: Some(pty_id), .. } = &self.jobs_pane.shown else { return };
-        let write = PtyWrite { tree_id: tree_id.clone(), handle: olo_armada_proto::job_handle(job_id), bytes, typed, pty_id: Some(pty_id.clone()), host: self.host_key(), keys };
+        let write = PtyWrite { tree_id: tree_id.clone(), handle: olo_armada_proto::job_handle(job_id), bytes, typed, pty_id: Some(pty_id.clone()), host: self.host_key(), keys, revoked: None };
         let _ = self.pty_tx.send(write);
     }
 
@@ -2309,6 +2325,7 @@ impl ArmadaApp {
         };
         // (Its terminal's lock on its heading, where the terminal is shown: unlocked by the
         // person, each time it is shown; greyed, saying why, where nothing reads it.)
+        self.jobs_pane.output_drawn = terminal_shown;
         let lock_btn = self.jobs_pane.output.read(cx).lock_button().filter(|_| terminal_shown).map(|b| b.on_click(cx.msg(Msg::Jobs(JobsMsg::ToggleLock))).beside(style::PLAIN_SIZE));
         // (What the column has left, however tall: the facts were fitted over four lines
         // of it, but the height a tab is told is the window's less a reckoning of what's

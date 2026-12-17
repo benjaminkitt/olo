@@ -1541,7 +1541,9 @@ impl ArmadaApp {
         let table = if sorts { table.on_sort(cx.msg(Msg::Activity(ActivityMsg::Sorted))) } else { table };
 
         let show_split = rows > 0 && self.activity.reading.is_none() && (self.conn.is_none() || self.activity.listed);
+        let requests = self.signing_row(cx);
         let chrome_h = 2.0 * (m::CONTROL_HEIGHT + m::STACK)
+            + if requests.is_some() { m::CONTROL_HEIGHT + self.signing_gap(cx) } else { 0. }
             + if self.activity.older { 2.0 * m::LABEL_ROW + m::STACK } else { 0.0 }
             + if self.activity.saving.is_some() { m::CONTROL_HEIGHT + 16.0 + m::STACK } else { 0.0 }
             + if self.activity.confirm.is_some() { 116.0 + m::STACK } else { 0.0 };
@@ -1577,7 +1579,8 @@ impl ArmadaApp {
             div().flex_1().min_h_0().w_full().child(list).into_element()
         };
 
-        let mut page = div().size_full().flex().flex_col().gap(px(m::STACK)).child(head).child(middle);
+        let mut page =
+            div().size_full().flex().flex_col().gap(px(m::STACK)).child(div().flex().flex_col().w_full().flex_shrink_0().gap(px(self.signing_gap(cx))).child(head).children(requests)).child(middle);
         if let Some(agent) = self.agents.iter().find(|agent| self.selected_agent.as_ref() == Some(&agent.handle) && agent.codex_wait_menu_dismissals != 0) {
             page = page.child(StringView::new(olo_kit::tr!("{} · Faster-model menus dismissed · {}", agent.handle, agent.codex_wait_menu_dismissals)).small(true).dim(true).wrap(true));
         }

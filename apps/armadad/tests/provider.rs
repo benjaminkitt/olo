@@ -80,6 +80,25 @@ fn rpc(line: &str, mut socket: UnixStream, answer: impl FnOnce(Request) -> RpcRe
 }
 
 #[test]
+fn pi_host_list_distinguishes_missing_credentials_from_unrecognised_settings() {
+    for (detail, expected) in [(None, "/login"), (Some("Check Pi settings"), "Check Pi settings")] {
+        let out = run(&["list"], None, |line, socket| {
+            rpc(line, socket, |req| match req {
+                Request::ProviderList => RpcReply::ok(1, ResponseData::Providers(serde_json::from_value(json!([{
+                    "cli":"pi","display_name":"Pi","supports_pool":false,"use_token_pool":false,
+                    "cli_available":true,"direct_signed_in":false,"direct_detail":detail
+                }])).unwrap())),
+                Request::ProviderAccounts(_) => RpcReply::err(1, "invalid_json", "older build"),
+                _ => panic!("unexpected request"),
+            });
+        });
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success() && said.contains(expected), "{said}");
+        assert_eq!(said.contains("account=not signed in"), detail.is_none());
+    }
+}
+
+#[test]
 fn provider_list_keeps_pi_and_reports_the_account_wake_only_when_supported() {
     for supported in [true, false] {
         let result = run(&["list", "--json"], None, |line, socket| {

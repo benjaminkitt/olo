@@ -3,6 +3,8 @@
 use super::*;
 use crate::{activity_tab::Filter, board::BoardView, sidebar_filter::RowKey};
 use olo_kit::history::History;
+#[path = "helm_navigation.rs"]
+mod helm_navigation;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Destination {
@@ -31,6 +33,10 @@ enum Focus {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Place {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    helm: Option<helm::ViewState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<helm::Key>,
     to: Destination,
     search: String,
     stopped: bool,
@@ -49,12 +55,16 @@ pub(super) struct Saved {
     version: u8,
     places: Vec<Place>,
     at: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_mode: Option<Place>,
 }
 
 #[derive(Default)]
 pub(super) struct Navigation {
     pub(super) fallback: olo_kit::FocusHandle,
-    pub(super) in_sidebar: bool,
+    // Back can leave the last project ahead of us. A new visit drops
+    // forward history, but the mode switch should still resume it.
+    other_mode: Option<Place>,
     visits: Option<History<Place>>,
     restoring: bool,
     installing: Option<Destination>,
@@ -73,8 +83,25 @@ struct Pending {
 
 impl Navigation {
     pub(super) fn new(saved: Option<Saved>) -> Self {
-        let visits = saved.filter(|s| s.version == 1 && s.at < s.places.len() && s.places.len() <= olo_kit::history::MOST).and_then(|s| History::with_places(s.places, s.at));
-        Self { restoring: visits.is_some(), visits, ..Default::default() }
+        let Some(saved) = saved.filter(|s| s.version == 1 && s.at < s.places.len() && s.places.len() <= olo_kit::history::MOST) else { return Self::default() };
+        // Older windows only saved the visit list.
+        let in_helm = saved.places[saved.at].helm.is_some();
+        let other_mode = saved.other_mode.or_else(|| {
+            saved.places[..saved.at].iter().rev().chain(&saved.places[saved.at + 1..]).find(|p| p.helm.is_some() != in_helm).cloned()
+        });
+        let visits = History::with_places(saved.places, saved.at);
+        Self { restoring: visits.is_some(), visits, other_mode, ..Default::default() }
+    }
+
+    pub(super) fn leaving_mode(&mut self, helm: bool) {
+        if let Some(place) = self.visits.as_ref().map(History::here).filter(|p| p.helm.is_some() == helm) {
+            self.other_mode = Some(place.clone());
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn waiting_for_test(&self) -> bool {
+        self.pending.is_some()
     }
 
     pub(super) fn cancel_visit(&mut self) {
@@ -84,7 +111,7 @@ impl Navigation {
 
     pub(super) fn saved(&self) -> Option<Saved> {
         let (places, at) = self.visits.as_ref()?.places();
-        Some(Saved { version: 1, places: places.to_vec(), at })
+        Some(Saved { version: 1, places: places.to_vec(), at, other_mode: self.other_mode.clone() })
     }
 
     pub(super) fn mark_pin(&mut self, pin: Option<&olo_armada_proto::PinInfo>) {
@@ -119,12 +146,23 @@ impl Destination {
 }
 
 impl ArmadaApp {
-    fn navigation_blocked(&self) -> bool {
+    pub(super) fn navigation_blocked(&self) -> bool {
         self.settings_unread.is_some() || self.asking_in_page() || self.starting_project.is_some() || self.removing.is_some() || self.review.is_some() || self.activity.confirm.is_some()
     }
 
     pub(super) fn capture_navigation(&mut self, event: &olo_kit::KeyDownEvent, cx: &mut Cx<Self>) {
         let k = &event.keystroke;
+        if !k.is_ime_in_progress() && self.screen_key(event, cx) {
+            return;
+        }
+        if self.picker_key(k, cx) {
+            return;
+        }
+        if self.helm.active && self.helm.sidebar && k.key == "escape" && !k.is_ime_in_progress() {
+            self.helm_message(helm::Message::Sidebar(false), cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.navigation_blocked() || k.is_ime_in_progress() {
             return;
         }
@@ -132,6 +170,20 @@ impl ArmadaApp {
             self.navigation.held = None;
         } else if self.navigation.held.as_deref() == Some(&k.key) {
             cx.stop_propagation();
+            return;
+        }
+        if shortcuts::command_held(k)
+            && let Some(command) = olo_kit::menu::shortcut_command(cx, k)
+            && shortcuts::window_command(&command)
+        {
+            cx.stop_propagation();
+            if !event.is_held {
+                self.navigation.held = Some(k.key.clone());
+                if command != "edit.find" && command != "project.switch" {
+                    self.close_picker(cx);
+                }
+                self.command(&command, cx);
+            }
             return;
         }
         if let Some(by) = chord(k) {
@@ -206,6 +258,8 @@ impl ArmadaApp {
             .and_then(|handle| self.agents.iter().find(|a| a.handle == handle))
             .map(|a| a.agent_id.clone());
         Place {
+            helm: None,
+            source: None,
             to,
             search: self.sidebar_query.clone(),
             stopped: self.sidebar_show_stopped,
@@ -238,6 +292,10 @@ impl ArmadaApp {
         if self.settings_unread.is_some() || self.navigation.restoring || self.navigation.installing.is_some() {
             return;
         }
+        if self.helm.active {
+            self.remember_helm(cx, leaving);
+            return;
+        }
         if self.tab != MainTab::Pins {
             self.navigation.pin = None;
         }
@@ -251,7 +309,7 @@ impl ArmadaApp {
         let place = self.here(to, cx);
         match &mut self.navigation.visits {
             None => self.navigation.visits = Some(History::new(place)),
-            Some(h) if same => h.update(place),
+            Some(h) if same => h.update(Place { source: h.here().source.clone(), ..place }),
             Some(h)
                 if h.here().to.tab == MainTab::Activity
                     && place.to.tab == MainTab::Activity
@@ -269,9 +327,18 @@ impl ArmadaApp {
     }
 
     fn available(&self, p: &Place) -> bool {
+        if p.helm.is_some() { return p.to.account == self.config.user.handle }
+        if let Some(key) = &p.source && self.connections.helm(&key.host).is_some_and(|(book,_)| book.live) && !self.still_in_helm(key) {
+            return false;
+        }
         let d = &p.to;
         if !self.config.hosts.iter().any(|h| d.matches(h, &self.config.user.handle)) {
             return false;
+        }
+        // Helm can know about a new project or pin before the background
+        // listing does. The fresh project reply checks the destination.
+        if p.source.is_some() {
+            return true;
         }
         let (trees, tree, agents, pins) = if self.connected_host_id.as_ref() == Some(&d.host) && self.conn.is_some() {
             (&self.trees, &self.active_tree, &self.agents, &self.pins)
@@ -287,6 +354,14 @@ impl ArmadaApp {
         !self.navigation_blocked() && self.navigation.visits.as_ref().is_some_and(|v| v.can_step(by, |p| self.available(p)))
     }
 
+    pub(super) fn last_project_label(&self) -> Option<String> {
+        let id = self.config.active_host_id.as_ref()?;
+        let (places, at) = self.navigation.visits.as_ref()?.places();
+        let tree = places[..=at].iter().rev().find(|p| p.helm.is_none() && &p.to.host == id)?.to.tree.as_ref()?;
+        let (book, _) = self.connections.helm(id)?;
+        Some(book.projects.iter().find(|p| &p.tree == tree)?.name.clone())
+    }
+
     pub(super) fn arrows(&self, cx: &Cx<Self>) -> Element {
         let arrow = |by, label: &'static str| {
             let next = self.navigation.visits.as_ref().and_then(|h| {
@@ -296,6 +371,9 @@ impl ArmadaApp {
             let name = olo_kit::words::tr(label);
             let tip = next
                 .and_then(|p| {
+                    if p.helm.is_some() {
+                        return Some(format!("{} · {}", name, olo_kit::words::tr("Helm")));
+                    }
                     let host = self.config.hosts.iter().find(|h| h.id == p.to.host)?;
                     Some(format!("{} · {} · {}", name, host.shown_label(), olo_kit::words::tr(LONG_TABS[p.to.tab.index()])))
                 })
@@ -303,7 +381,7 @@ impl ArmadaApp {
             let button = if by < 0 { ArrowButton::back(tip) } else { ArrowButton::on(tip) };
             button.enabled(next.is_some() && !self.navigation_blocked()).on_click(cx.msg(Msg::Go(by)))
         };
-        div().flex().flex_row().flex_shrink_0().child(arrow(-1, "Back")).child(arrow(1, "Forward")).into_element()
+        div().flex().flex_row().items_center().flex_shrink_0().child(arrow(-1, "Back")).child(arrow(1, "Forward")).into_element()
     }
 
     pub(super) fn restore_anchor(&mut self, cx: &mut Cx<Self>) {
@@ -337,7 +415,7 @@ impl ArmadaApp {
     }
 
     fn try_step(&mut self, mut visits: History<Place>, by: isize, cx: &mut Cx<Self>) {
-        if visits.step(by, |p| self.available(p)).is_none() {
+        if by == 0 || visits.step(by, |p| self.available(p)).is_none() {
             return;
         }
         self.prepare(Pending { visits, by }, cx);
@@ -349,6 +427,11 @@ impl ArmadaApp {
         self.navigation.reconnecting = false;
         self.navigation.serial += 1;
         let serial = self.navigation.serial;
+        if let Some(view) = p.helm.clone() {
+            self.enter_helm(view, cx);
+            self.navigation.visits = Some(pending.visits);
+            return;
+        }
         let Some(conn) = self.connections.route(&d.host) else {
             let Some(host) = self.config.hosts.iter().find(|h| h.id == d.host) else { return };
             let text = format!("{} · {}", host.shown_label(), olo_kit::words::tr("Disconnected"));
@@ -364,7 +447,7 @@ impl ArmadaApp {
         };
         let front = self.connected_host_id.as_ref() == Some(&d.host);
         let listed = if front { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
-        let tree = d.tree.as_ref().filter(|tree| Some(*tree) != listed).cloned();
+        let tree = d.tree.as_ref().filter(|tree| p.source.is_some() || Some(*tree) != listed).cloned();
         let activity = d.activity.filter(|seq| !front || tree.is_some() || self.activity.filter != p.activity_filter || !self.activity.items.iter().any(|i| i.seq == *seq || i.seqs.contains(seq)));
         let job = d.job.clone().filter(|id| !self.listed_jobs(&d.host).iter().any(|j| j.job_id == *id) || tree.is_some());
         if tree.is_none() && activity.is_none() && job.is_none() {
@@ -374,13 +457,21 @@ impl ArmadaApp {
         let filter = p.activity_filter;
         let order = self.activity_order();
         let project = d.tree.clone();
+        let check_lead = matches!(p.source.as_ref().map(|s| &s.link), Some(helm::Link::Project(_)));
+        let first = self.connections.helm_only(&d.host);
         let from = Arc::downgrade(&conn);
         self.navigation.pending = Some(pending);
         cx.work(
             move || {
                 let mut loaded = Loaded::default();
                 if let Some(tree) = tree {
-                    loaded.project = Some(fetch_project(&conn, tree, None).map_err(|_| ())?);
+                    let mut project = if first { fetch_snapshot(&conn, Some(tree), None) } else { fetch_project(&conn, tree, None) }.map_err(|_| ())?;
+                    if check_lead {
+                        let reply = conn.call_reply(Request::TreeList).map_err(|_| ())?;
+                        let Some(ResponseData::Trees(trees)) = reply.data else { return Err(()) };
+                        project.trees = trees;
+                    }
+                    loaded.project = Some(project);
                 }
                 if let Some(job_id) = job {
                     let reply = conn.call_reply(Request::JobShow { job_id }).map_err(|_| ())?;
@@ -457,7 +548,7 @@ impl ArmadaApp {
         if self.connected_host_id.as_deref() == Some(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
     }
 
-    fn arrive(&mut self, pending: Pending, loaded: Loaded, cx: &mut Cx<Self>) {
+    fn arrive(&mut self, pending: Pending, mut loaded: Loaded, cx: &mut Cx<Self>) {
         let p = pending.visits.here();
         let d = &p.to;
         if !self.available(p) || loaded.project.as_ref().is_some_and(|s| s.active_tree != d.tree || !d.exists(&s.agents, &s.pins)) {
@@ -475,15 +566,29 @@ impl ArmadaApp {
         {
             return;
         }
+        if let Some(key) = &p.source
+            && !self.confirm_jump(key, loaded.project.as_ref(), loaded.job.as_ref()) {
+            self.try_step(pending.visits, pending.by, cx);
+            return;
+        }
+        if self.helm.active {
+            self.navigation.leaving_mode(true);
+            self.tab = MainTab::Agent;
+            self.helm.active = false;
+        }
         let host = d.host.clone();
         self.selected_files = None;
         self.navigation.installing = Some(d.clone());
         let changed_host = self.connected_host_id.as_ref() != Some(&host);
+        let listed = loaded.project.is_some();
         if changed_host {
+            self.connections.first_listing(&host, &mut loaded.project);
             self.connect_host(&host, cx);
         }
         if let Some(snap) = loaded.project {
             self.apply_snapshot(snap, false, cx);
+        }
+        if listed {
             self.persist_profile();
         }
         self.navigation.installing = None;

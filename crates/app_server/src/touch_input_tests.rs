@@ -19,6 +19,10 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::{
     zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1, zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_confined_pointer_v1::ZwpConfinedPointerV1,
+    zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
+};
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_swipe_v1 as swipe, zwp_pointer_gestures_v1::ZwpPointerGesturesV1};
 use wayland_protocols::xdg::decoration::zv1::client::{zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -131,6 +135,7 @@ struct Client {
     decoration: Option<ZxdgToplevelDecorationV1>,
     touch: Option<wl_touch::WlTouch>,
     pointer: Option<wl_pointer::WlPointer>,
+    constraints: Option<ZwpPointerConstraintsV1>,
     gestures: Option<ZwpPointerGesturesV1>,
     swipe: Option<swipe::ZwpPointerGestureSwipeV1>,
     /// The swipe going on (fingers, how far across) and those that ended
@@ -144,6 +149,7 @@ struct Client {
     touch_frames: usize,
     buttons: Vec<wl_pointer::ButtonState>,
     closes: usize,
+    layer_closes: usize,
     synced: usize,
     outputs: std::collections::HashMap<u32, SeenOutput>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
@@ -172,6 +178,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "zwp_keyboard_shortcuts_inhibit_manager_v1" => c.inhibits = Some(registry.bind(name, 1, qh, ())),
                 "zxdg_decoration_manager_v1" if c.frame => c.manager = Some(registry.bind(name, 1, qh, ())),
                 "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
+                "zwp_pointer_constraints_v1" => c.constraints = Some(registry.bind(name, 1, qh, ())),
                 "zwp_pointer_gestures_v1" => c.gestures = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
@@ -272,6 +279,8 @@ impl Dispatch<swipe::ZwpPointerGestureSwipeV1, ()> for Client {
 }
 
 delegate_noop!(Client: ignore ZwpPointerGesturesV1);
+delegate_noop!(Client: ignore ZwpPointerConstraintsV1);
+delegate_noop!(Client: ignore ZwpConfinedPointerV1);
 
 impl Dispatch<wl_callback::WlCallback, ()> for Client {
     fn event(c: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -305,7 +314,9 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Client {
 
 impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> for Client {
     fn event(c: &mut Self, layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, event: zwlr_layer_surface_v1::Event, surface: &wl_surface::WlSurface, _: &Connection, qh: &QueueHandle<Self>) {
-        if let zwlr_layer_surface_v1::Event::Configure { serial, width, height } = event {
+        if let zwlr_layer_surface_v1::Event::Closed = event {
+            c.layer_closes += 1;
+        } else if let zwlr_layer_surface_v1::Event::Configure { serial, width, height } = event {
             layer.ack_configure(serial);
             let (w, h) = if width > 0 && height > 0 { (width as i32, height as i32) } else { (WIDTH, HEIGHT) };
             let file = tempfile::tempfile().unwrap();
@@ -427,6 +438,18 @@ impl Window {
     fn take_touch(&mut self, rig: &mut Rig) -> Vec<Touch> {
         self.sync(rig);
         std::mem::take(&mut self.client.received)
+    }
+
+    pub(crate) fn go_fullscreen(&mut self, rig: &mut Rig) {
+        self._toplevel.set_fullscreen(None);
+        self.sync(rig);
+    }
+
+    pub(crate) fn confine(&mut self, rig: &mut Rig) -> ZwpConfinedPointerV1 {
+        let pointer = self.client.pointer.as_ref().unwrap();
+        let fence = self.client.constraints.as_ref().unwrap().confine_pointer(&self._surface, pointer, None, Lifetime::Persistent, &self.queue.handle(), ());
+        self.sync(rig);
+        fence
     }
 
     pub(crate) fn title(&mut self, rig: &mut Rig, title: &str) {
@@ -578,17 +601,21 @@ fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&
 }
 
 /// Locked, with a lock window on every display, as olo-lock covers them:
-/// the keyboard goes to the one on the first display that can be seen,
-/// where the password box is. The built-in panel turned down to dark
-/// passes it to the next, and brightened takes it back (typing went to
+/// the keyboard goes to the window with the password box. olo-lock puts
+/// the box on the first display `olo_protocol::password_displays` lists,
+/// which is the main display, or the first that can be seen while the
+/// main one is dark. The built-in panel turned down to dark passes the
+/// keyboard to the next, and brightened takes it back (typing went to
 /// the dark panel while the box was on the monitor: found on a laptop
-/// with a monitor, 2026-12-14).
+/// with a monitor, 2026-12-14). A monitor made the main display takes
+/// the box and the keyboard (both stayed on the first display, whichever
+/// was main).
 #[test]
 fn the_keyboard_goes_to_the_lock_on_a_display_that_can_be_seen() {
     isolated("input_handler::touch_input_tests::the_keyboard_goes_to_the_lock_on_a_display_that_can_be_seen", || {
         let mut rig = Rig::start();
         rig.state.displays_changed();
-        rig.attach("DP-1");
+        let monitor = rig.attach("DP-1");
         let (server, peer) = UnixStream::pair().unwrap();
         let locker = rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
         rig.state.lock.use_test_locker(locker.id());
@@ -617,16 +644,94 @@ fn the_keyboard_goes_to_the_lock_on_a_display_that_can_be_seen() {
             let Some(crate::focus::KeyboardFocusTarget::Surface(s)) = focus else { return None };
             rig.state.space.outputs().find(|o| rig.state.lock.surface_for(o) == Some(&s)).map(|o| o.name())
         };
+        // Where olo-lock puts the password box, from what it is told.
+        let box_on = |rig: &Rig| olo_protocol::password_displays(&rig.state.output_infos()).into_iter().next();
         assert_eq!(typed_on(&rig).as_deref(), Some("DSI-1"));
+        assert_eq!(box_on(&rig).as_deref(), Some("DSI-1"));
         rig.state.set_brightness(0.0);
         let now = typed_on(&rig);
         assert!(now.is_some() && now.as_deref() != Some("DSI-1"), "the dark panel kept the keyboard: {now:?}");
+        assert_eq!(now, box_on(&rig), "the keyboard isn't where the box is");
         rig.state.set_brightness(0.6);
         assert_eq!(typed_on(&rig).as_deref(), Some("DSI-1"));
+        let mut settings = rig.state.settings.clone();
+        settings.display.main = Some(crate::desktop::display_key(&monitor));
+        rig.state.apply_settings(settings);
+        assert_eq!(box_on(&rig).as_deref(), Some("DP-1"), "the box isn't on the main display");
+        assert_eq!(typed_on(&rig).as_deref(), Some("DP-1"), "the keyboard must follow the box before the first key");
         drop(covers);
         lock.unlock_and_destroy();
         Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
         assert!(!rig.state.lock.locked());
+    });
+}
+
+/// The login screen has a window on every display, as olo-greeter opens
+/// them. The window with the password box asks for the keyboard and the
+/// others don't. When the box moves to another display (one made main),
+/// that display's window, already shown, asks for the keyboard and has
+/// it from then on, before any key is pressed. It used to stay with the
+/// window the box had left until a key came (found in review of the
+/// greeter's change, 2026-12-15).
+#[test]
+fn the_keyboard_follows_the_login_screens_password_box_to_another_display() {
+    isolated("input_handler::touch_input_tests::the_keyboard_follows_the_login_screens_password_box_to_another_display", || {
+        use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity as Keyboard};
+        // (The rig's two panels, DSI-1 and DSI-2.)
+        let mut rig = Rig::start();
+        let (server, peer) = UnixStream::pair().unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
+        let connection = Connection::from_socket(peer).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        let screens: std::collections::HashMap<String, _> = client
+            .outputs
+            .values()
+            .map(|output| {
+                let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+                let layer = client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(&output.wl), zwlr_layer_shell_v1::Layer::Overlay, crate::power::LOGIN_LAYER.into(), &qh, surface.clone());
+                layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+                layer.set_keyboard_interactivity(if output.name == "DSI-1" { Keyboard::Exclusive } else { Keyboard::None });
+                surface.commit();
+                (output.name.clone(), (surface, layer))
+            })
+            .collect();
+        assert_eq!(screens.len(), 2);
+        // Each window shows once it has drawn the size it was asked to be.
+        let drawn = |rig: &Rig| {
+            rig.state.space.outputs().all(|o| {
+                layer_map_for_output(o).layers().any(|l| {
+                    l.namespace() == crate::power::LOGIN_LAYER
+                        && smithay::wayland::compositor::with_states(l.wl_surface(), |s| s.data_map.get::<smithay::backend::renderer::utils::RendererSurfaceStateUserData>().is_some_and(|d| d.lock().unwrap().buffer().is_some()))
+                })
+            })
+        };
+        let deadline = Instant::now() + HANG_GUARD;
+        while !drawn(&rig) {
+            Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+            assert!(Instant::now() < deadline, "hit the hang guard waiting for the login screen's windows to show");
+        }
+        // Which display's login window has the keyboard.
+        let typed_on = |rig: &Rig| {
+            let focus = rig.state.seat.get_keyboard().unwrap().current_focus();
+            let Some(crate::focus::KeyboardFocusTarget::LayerSurface(s)) = focus else { return None };
+            rig.state.space.outputs().find(|o| layer_map_for_output(o).layers().any(|l| l.wl_surface() == s.wl_surface())).map(|o| o.name())
+        };
+        assert_eq!(typed_on(&rig).as_deref(), Some("DSI-1"));
+
+        // The box moves to DSI-2: DSI-1's window lets the keyboard go and
+        // DSI-2's asks for it, each with a commit and nothing drawn anew.
+        for (name, keyboard) in [("DSI-1", Keyboard::None), ("DSI-2", Keyboard::Exclusive)] {
+            let (surface, layer) = &screens[name];
+            layer.set_keyboard_interactivity(keyboard);
+            surface.commit();
+        }
+        Window::roundtrip(&mut rig, &connection, &mut queue, &mut client);
+        assert_eq!(typed_on(&rig).as_deref(), Some("DSI-2"), "the keyboard stayed behind when the password box moved");
     });
 }
 
@@ -752,6 +857,52 @@ fn screen_lock_shortcut_works_in_overview() {
     });
 }
 
+/// A dock can reconnect between Deskbar binding the output and asking
+/// for its bar. The connector name is the same on both sides of the gap.
+#[test]
+fn a_late_bar_for_a_disconnected_output_closes_and_can_reopen() {
+    isolated("input_handler::touch_input_tests::a_late_bar_for_a_disconnected_output_closes_and_can_reopen", || {
+        let mut rig = Rig::start();
+        let mut window = Window::framed(&mut rig, 0);
+        let open = |w: &Window| {
+            let qh = w.queue.handle();
+            let output = w.client.outputs.values().find(|o| o.name == "DP-1").unwrap();
+            let surface = w.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+            let layer = w.client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(&output.wl), zwlr_layer_shell_v1::Layer::Top, "deskbar".into(), &qh, surface.clone());
+            layer.set_size(172, 200);
+            surface.commit();
+            (surface, layer)
+        };
+        let mut results = Vec::new();
+        for held in [false, true] {
+            let old = rig.attach("DP-1");
+            window.sync(&mut rig);
+            window.sync(&mut rig);
+            rig.detach("DP-1");
+            let _keep_alive = held.then_some(old);
+            let new = rig.attach("DP-1");
+
+            // The request is already on its way when global_remove arrives.
+            let before = window.client.layer_closes;
+            let (surface, layer) = open(&window);
+            window.sync(&mut rig);
+            results.push((window.client.layer_closes - before, layer_shows(&rig, "deskbar")));
+            layer.destroy();
+            surface.destroy();
+            window.sync(&mut rig);
+
+            let (surface, layer) = open(&window);
+            window.sync(&mut rig);
+            assert!(layer_map_for_output(&new).layers().any(|l| l.namespace() == "deskbar"));
+            layer.destroy();
+            surface.destroy();
+            window.sync(&mut rig);
+            rig.detach("DP-1");
+        }
+        assert_eq!(results, [(1, false), (1, false)], "close once without placing a second bar on the main display");
+    });
+}
+
 #[test]
 fn clients_learn_where_a_display_moves_to() {
     isolated("input_handler::touch_input_tests::clients_learn_where_a_display_moves_to", || {
@@ -783,6 +934,9 @@ fn overview_wakes_the_display_showing_a_parked_window() {
 
     isolated("input_handler::touch_input_tests::overview_wakes_the_display_showing_a_parked_window", || {
         let mut rig = Rig::start();
+        // A wallpaper load finishing during pre_repaint can wake both
+        // panels independently of the client's commit. Use a plain desk.
+        rig.state.settings.wallpaper = None;
         let mut client = Window::framed(&mut rig, 1);
         let window = rig.state.space.elements().next().unwrap().clone();
         rig.state.move_to_workspace(&window, 1);

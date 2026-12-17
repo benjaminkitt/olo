@@ -26,6 +26,7 @@ mod backup;
 mod test_language;
 
 mod bluetooth;
+mod browser;
 mod caldav;
 mod camera;
 mod chrome;
@@ -40,6 +41,7 @@ mod fastmail;
 mod fork;
 mod form;
 mod google;
+mod hot_corners;
 mod imap;
 mod imap_dialog;
 mod integrations;
@@ -85,9 +87,14 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, Styled as _, View, WindowHandle, WindowOptions, canvas, div, fill, icons,
+    Bounds, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, canvas, div, fill,
+    icons,
     instance::{self, Launch},
-    metrics as m, point, px, size, style, theme,
+    metrics as m, point, px,
+    search::{SearchEvent, SearchField, search_field},
+    size, style, theme,
+    widgets::{Column, ColumnListView, ListModel, SCROLL_BAR, StringView, TabView, list_height},
+    words,
 };
 use olo_protocol::{OutputInfo, PowerStatus, Settings};
 
@@ -219,6 +226,9 @@ impl Shown {
 // Box Reset and Undo rebuild settings from JSON. Only the server's
 // reply tells us which Security controls it supports.
 fn keep_server_support(new: &mut Settings, before: &Settings) {
+    if before.deskbar.pagers_omitted.0 {
+        new.deskbar.put_pagers(None);
+    }
     if before.security.never_lock_by_itself.is_none() {
         new.security.never_lock_by_itself = None;
     }
@@ -332,18 +342,22 @@ impl Prefs {
         self.windows.push(Shown::Panel(panel, window));
     }
 
-    fn open_launcher(&mut self) {
+    fn open_launcher(&mut self, saved: Option<String>) {
         self.windows.retain(Shown::is_open);
         if let Some(w) = self.windows.iter().find(|w| w.panel().is_none()) {
             w.raise();
             return;
         }
-        // As many columns as there's room for beside Deskbar (five where
-        // there is: opened at five on a screen of 720 points, its fifth
-        // was under Deskbar; reviews, 2026-11-28).
-        let (w, h) = launcher_size((olo_kit::screen_room_across(), olo_kit::screen_room().floor()));
-        let options = WindowOptions { fixed: true, ..WindowOptions::new("Preferences", w, h).min_size(w, h).floating() };
-        let window = olo_kit::open_window(options, |_| Launcher { hovered: None, scroll: olo_kit::ScrollHandle::new() });
+        let width = olo_kit::screen_room_across().min(746.);
+        let options = WindowOptions { fixed: true, ..WindowOptions::new("Preferences", width, 200.).fits_content().floating() };
+        let window = olo_kit::open_window(options, move |cx| {
+            let mut launcher = Launcher::new(cx);
+            if let Some((tab, query)) = saved.and_then(|s| serde_json::from_str::<(usize, String)>(&s).ok()) {
+                launcher.tab = tab.min(1);
+                launcher.search.update(cx, |s, cx| s.choose(query, cx));
+            }
+            launcher
+        });
         self.windows.push(Shown::Launcher(window));
     }
 
@@ -366,7 +380,7 @@ impl Prefs {
         let (files, panels): (Vec<&String>, Vec<&String>) =
             rest.iter().filter(|a| !a.starts_with('-')).partition(|a| [backup::EXTENSION, backup::OLD_EXTENSION].iter().any(|x| a.ends_with(&format!(".{x}"))));
         if panels.is_empty() && files.is_empty() {
-            self.open_launcher();
+            self.open_launcher(None);
         }
         for p in &panels {
             self.open(p);
@@ -384,7 +398,7 @@ impl Prefs {
         // (Told once its view is made: its window's looper takes what
         // it's sent in turn.)
         if let Some(window) = last.and_then(Panel::from_arg).and_then(|panel| self.window_of(panel))
-            && (tab.is_some() || show.is_some())
+            && (tab.is_some() || show.is_some() || group.is_some())
         {
             window.messenger().send(PanelMsg::Show { tab, group, name: show });
         }
@@ -413,6 +427,8 @@ impl Prefs {
                 // field, or the server keeps the key the user just chose.
                 s.keyboard.drag_windows.get_or_insert(olo_protocol::DragKey::Off);
                 s.keyboard.asus_display_key.get_or_insert(false);
+                // And accents, as they were in effect (the profile's).
+                s.keyboard.accents = Some(s.keyboard.accents());
                 // And mice's natural scrolling, as it was in effect (the
                 // touchpad's, when the settings didn't have it), and the
                 // swipes' fingers and way.
@@ -546,6 +562,11 @@ impl PanelView {
         if let panel::State::Security(st) = &self.state {
             return panel::Page::Security(st.tab);
         }
+        if let panel::State::Deskbar(st) = &self.state
+            && st.widgets
+        {
+            return panel::Page::DeskbarWidgets;
+        }
         self.panel.page(self.section)
     }
 
@@ -578,6 +599,12 @@ impl PanelView {
             return;
         }
         let (from, to) = (self.page().panel(), self.panel.page(at).panel());
+        if let panel::State::Network(st) = &mut self.state {
+            st.clear_result();
+        }
+        if let panel::State::Performance(st) = &mut self.state {
+            st.hide();
+        }
         self.section = at;
         // (Pages of one panel share what it keeps: Olo Rex Client's.)
         if from != to {
@@ -615,6 +642,12 @@ impl View for PanelView {
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
         let section = match &self.state {
             panel::State::Security(st) => st.tab.name(),
+            panel::State::DefaultApps(st) => st.tab_name(),
+            panel::State::Performance(st) => st.tab_name(),
+            panel::State::Keyboard(st) => st.tab_name(),
+            panel::State::Touchpad(st) => st.tab_name(),
+            panel::State::Sound(st) => st.tab_name(),
+            panel::State::Deskbar(st) if self.panel == Panel::Deskbar => st.tab_name(),
             _ => self.panel.sections().get(self.section).map(|s| s.name).unwrap_or_default(),
         };
         let (mut power, mut rex) = (None, None);
@@ -625,7 +658,7 @@ impl View for PanelView {
                 panel::State::Power(st) if self.panel == Panel::Power => power = Some(st.saved()),
                 // (`rex_tab`: whether Hosts was showing, for a build from
                 // before the pane's sections.)
-                panel::State::Rex(st) => rex = Some(rex::Saved { rex_tab: usize::from(self.page() == panel::Page::Rex(rex::Page::Hosts)), rex_selected: st.selected.clone() }),
+                panel::State::Rex(st) => rex = Some(st.save(self.page() == panel::Page::Rex(rex::Page::Hosts))),
                 _ => {}
             }
         }
@@ -676,7 +709,7 @@ impl View for PanelView {
             }
             PanelMsg::RestoreRex(saved) => {
                 if let panel::State::Rex(st) = &mut self.state {
-                    st.selected = saved.rex_selected;
+                    st.restore(saved.clone());
                 }
                 // (Kept by a build from before the pane's sections, with
                 // Hosts showing: there. A build since keeps the section
@@ -701,8 +734,14 @@ impl View for PanelView {
             PanelMsg::Show { tab, group, name } => {
                 // A section of its pane, by its name (`rex --tab Agents`;
                 // a setting's own, from the palette); or, of Olo Rex
-                // Client's, a host's permissions (`rex --tab host:ID`).
+                // Client's, a host's settings (`rex --tab host:ID`).
                 let section = tab.as_deref().and_then(|tab| {
+                    if self.panel.section_called(tab).is_some()
+                        && let panel::State::Rex(st) = &mut self.state
+                        && st.detail.is_some()
+                    {
+                        st.back();
+                    }
                     self.panel.section_called(tab).or_else(|| match &mut self.state {
                         panel::State::Rex(st) => rex::show(st, tab).and_then(|page| self.panel.sections().iter().position(|s| s.page == panel::Page::Rex(page))),
                         _ => None,
@@ -712,21 +751,65 @@ impl View for PanelView {
                     self.show_section(at, cx);
                 }
                 // (Its section found: what is left to find is in its page.)
-                let tab = tab.filter(|_| section.is_none());
+                let tab = tab.filter(|tab| section.is_none() || default_apps::is_tab(tab));
+                // A Palette result can be behind a list selection or condition.
+                if let Some(tab) = tab.as_deref() {
+                    if default_apps::is_tab(tab) {
+                        if let Some(at) = self.panel.section_of(Panel::DefaultApps) {
+                            self.show_section(at, cx);
+                        }
+                        if let panel::State::DefaultApps(st) = &mut self.state {
+                            st.show(tab, name.as_deref(), cx);
+                        }
+                    } else if performance::TABS.iter().any(|t| t.eq_ignore_ascii_case(tab)) {
+                        if let Some(at) = self.panel.section_of(Panel::Performance) {
+                            self.show_section(at, cx);
+                        }
+                        if let panel::State::Performance(st) = &mut self.state {
+                            performance::show_tab(st, tab);
+                            st.reveal(group.as_deref(), name.as_deref());
+                        }
+                    }
+                }
                 // A tab alone: the panel opens on it, by its state (its
                 // old names too: Power's Graphics, Security's Passwords).
                 if let (Some(tab), None) = (&tab, &name) {
                     match &mut self.state {
-                        panel::State::Network(st) => network::show_tab(st, tab),
+                        panel::State::DefaultApps(_) | panel::State::Performance(_) => {}
+                        panel::State::Deskbar(st) => st.show_tab(tab),
                         panel::State::Power(st) => power::show_tab(st, tab),
-                        panel::State::Performance(st) => performance::show_tab(st, tab),
                         panel::State::Security(st) => security::show_tab(st, tab),
                         // (Any other panel's, as a click on it would:
                         // `keyboard --tab Shortcuts` opened on Keyboard.)
-                        _ => cx.after(LIGHT_AFTER, PanelMsg::Tab { tab: tab.clone(), tries: 20 }),
+                        _ => cx.after(LIGHT_AFTER, PanelMsg::Tab { tab: words::of_text(tab).to_string(), tries: 20 }),
                     }
                 }
+                if let (panel::State::Touchpad(st), Some(group)) = (&mut self.state, &group) {
+                    st.show_group(group);
+                }
+                if self.page().panel() == Panel::Ai
+                    && let Some(group) = &group
+                {
+                    ai::show_group(cx, group);
+                }
                 if let Some(name) = name {
+                    let tab = tab.filter(|s| !s.is_empty()).map(|s| words::of_text(&s).to_string());
+                    let group = group.map(|s| words::of_text(&s).to_string());
+                    // When a Night Mode setting is hidden, point to the
+                    // control that reveals it without changing the schedule.
+                    let mut name = name.as_str();
+                    if self.page().panel() == Panel::Appearance
+                        && let Some(s) = &prefs().settings
+                    {
+                        let night = &s.appearance.night_light;
+                        name = match name {
+                            "Warmth" if night.mode == olo_protocol::NightLightMode::Off => "Schedule",
+                            "Shift over" | "Shift gradually, starting at From" if night.mode != olo_protocol::NightLightMode::Scheduled => "Schedule",
+                            "Shift over" if !night.gradual => "Shift gradually, starting at From",
+                            _ => name,
+                        };
+                    }
+                    let name = setting_label(name).to_owned();
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: 20 });
                 }
             }
@@ -735,7 +818,20 @@ impl View for PanelView {
             // showing; then the control, once that has drawn.)
             PanelMsg::Light { tab, group, name, tries } => {
                 let on_tab = tab.as_deref().is_none_or(|t| t.is_empty() || !olo_kit::spotlight::show_tab(cx, t) || olo_kit::spotlight::tab_selected(cx, t));
-                if !(on_tab && olo_kit::spotlight::show(cx, group.as_deref(), &name)) && tries > 0 {
+                // Raise Limit… opens this menu for keyboard use. The group
+                // can appear before the memory reading and its menu arrive.
+                let ready = if self.panel == Panel::Browser && name == setting_label("Limit per page") {
+                    if !matches!(self.page(), panel::Page::Browser(browser::Page::Tabs)) {
+                        return;
+                    }
+                    cx.agent_nodes()
+                        .iter()
+                        .position(|n| n.enabled && n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == name))
+                        .is_some_and(|index| cx.focus_agent_node(index))
+                } else {
+                    true
+                };
+                if !(on_tab && ready && olo_kit::spotlight::show(cx, group.as_deref(), &name)) && tries > 0 {
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: tries - 1 });
                 }
                 return;
@@ -782,7 +878,7 @@ fn restored(s: &str) -> Option<Restored> {
         .or_else(|| {
             serde_json::from_str::<(Vec<String>, Option<power::Saved>, Option<rex::Selection>)>(s)
                 .ok()
-                .map(|(open, saved, rex)| (open, saved, rex.map(|rex_selected| rex::Saved { rex_tab: 1, rex_selected }), Vec::new()))
+                .map(|(open, saved, rex)| (open, saved, rex.map(|rex_selected| rex::Saved { rex_tab: 1, rex_selected, ..Default::default() }), Vec::new()))
         })
         .or_else(|| serde_json::from_str::<(Vec<String>, Option<power::Saved>)>(s).ok().map(|(open, saved)| (open, saved, None, Vec::new())))
         .or_else(|| serde_json::from_str::<Vec<String>>(s).ok().map(|open| (open, None, None, Vec::new())))
@@ -803,82 +899,228 @@ fn undo_command(command: &str) -> bool {
     }
 }
 
-/// The launcher's columns as it is made (fewer where its window is
-/// narrower: `launcher_grid`).
-const LAUNCHER_COLUMNS: usize = 5;
-/// (Wide enough for the longest names, "Touchpad & Mouse" and "About Olo
-/// Desktop": at 104 they ran past their cells, into the next; and for
-/// "Language & Region" to have room either side in its tile's highlight,
-/// 4 points at 120: Gemini's look, 2026-11-28. At most 124, for four
-/// columns in the room beside Deskbar on 1440 × 900 at 2×, 534.)
-const LAUNCHER_CELL: (f32, f32) = (124.0, 64.0);
-/// The launcher's grid's room at its sides (`SPACING`, as a list's): four
-/// columns and the scroll bar fit the room beside Deskbar on a 720-point
-/// screen, 534 (4 × 124 + 2 × 12 + 14), as the window's inset of 16 did
-/// not.
-const LAUNCHER_INSET: f32 = m::SPACING;
+type Group = (&'static str, &'static [Panel]);
+const SYSTEM: &[Group] = &[
+    ("Desktop", &[Panel::Appearance, Panel::Backgrounds, Panel::Deskbar, Panel::HotCorners, Panel::Themes, Panel::Windows, Panel::Workspaces]),
+    ("Devices", &[Panel::Bluetooth, Panel::Display, Panel::Keyboard, Panel::Phone, Panel::Sound, Panel::Touchpad]),
+    ("Connections", &[Panel::AirPlay, Panel::Integrations, Panel::Network]),
+    ("Personal", &[Panel::Ai, Panel::DateTime, Panel::DefaultApps, Panel::Language, Panel::Notifications, Panel::ScreenSaver]),
+    ("Maintenance & security", &[Panel::About, Panel::Backup, Panel::Performance, Panel::Power, Panel::Security, Panel::Services]),
+];
+const APPLICATIONS: &[Group] = &[
+    ("Communication", &[Panel::Calendar, Panel::Mail, Panel::Telegram]),
+    ("Files and media", &[Panel::Camera, Panel::StyledEdit, Panel::Tracker, Panel::Viewer]),
+    ("Internet and location", &[Panel::Browser, Panel::Chrome, Panel::Weather]),
+    ("Development", &[Panel::Screens, Panel::Rex, Panel::Terminal, Panel::Pool]),
+    ("System tools", &[Panel::Doctor, Panel::Updates, Panel::Passwords]),
+];
 
-/// The launcher's grid in a window `width` points across: as many
-/// columns as fit inside its insets (`LAUNCHER_COLUMNS` at most, one at
-/// least), and how tall its rows are, insets and all. A window squeezed
-/// onto a small screen (1440 × 900 at 2×: 534 across) shows four, its
-/// rows scrolled, where the fifth ran past its edge (QA, 2026-11-28).
-/// The launcher's width as it opens with `room` across: as many whole
-/// columns as fit (`launcher_grid`), five at most.
-/// The launcher's size as it opens with `room` across and down (the
-/// screen's room): as wide as its whole columns, as tall as its rows; or,
-/// its rows more than the room down, as tall as the room, its scroll bar's
-/// width kept beside the columns, so it scrolls with as many. It opened
-/// 544 tall on a screen with room for 386, its last rows out of reach, and
-/// once squeezed, its bar took a column (review, 2026-11-28).
-fn launcher_size(room: (f32, f32)) -> (f32, f32) {
-    let (cols, height) = launcher_grid(room.0);
-    if height <= room.1 {
-        return (2.0 * LAUNCHER_INSET + cols as f32 * LAUNCHER_CELL.0, height);
+/// The index strips a field label's colon. Its translation may still
+/// carry it, with a space before it in French.
+fn setting_label(name: &str) -> &str {
+    words::lookup(&format!("{name}:")).or_else(|| words::lookup(name)).unwrap_or(name).trim_end_matches(':').trim_end()
+}
+
+struct Destination {
+    name: SharedString,
+    location: SharedString,
+    panel: &'static str,
+    setting: Option<&'static olo_xdg::settings::Setting>,
+}
+
+impl Destination {
+    fn open(&self) {
+        if let Some(s) = self.setting {
+            prefs().handle_args(&[s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
+        } else {
+            prefs().handle_args(&[self.panel.into()]);
+        }
     }
-    let bar = olo_kit::widgets::SCROLL_BAR;
-    let (cols, height) = launcher_grid(room.0 - bar);
-    (2.0 * LAUNCHER_INSET + cols as f32 * LAUNCHER_CELL.0 + bar, height.min(room.1).floor())
 }
 
-/// The launcher's grid in a window `view` across and down: its columns,
-/// its height, and whether it scrolls (in the room beside its bar).
-fn launcher_layout(view: (f32, f32)) -> (usize, f32, bool) {
-    let (cols, height) = launcher_grid(view.0);
-    if height <= view.1 + 0.5 {
-        return (cols, height, false);
+/// Search the same controls that the command palette can open. Only
+/// the visible words are translated. The arguments remain stable.
+fn destinations(query: &str) -> Vec<Destination> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
     }
-    let (cols, height) = launcher_grid(view.0 - olo_kit::widgets::SCROLL_BAR);
-    (cols, height, true)
+    let alias = Panel::from_arg(&query.replace(' ', "-"));
+    let matches = |text: &str| {
+        let text = text.to_lowercase();
+        query.split_whitespace().all(|part| text.contains(part))
+    };
+    let mut found = Vec::new();
+    for &(title, panels) in SYSTEM.iter().chain(APPLICATIONS) {
+        for &panel in panels {
+            let name = words::tr(panel.title());
+            if matches(name) || matches(panel.title()) || alias == Some(panel) {
+                found.push(Destination { name: name.into(), location: words::of(title), panel: panel.arg(), setting: None });
+            }
+        }
+    }
+    for s in olo_xdg::settings::PREFERENCE_SETTINGS {
+        let Some(panel) = Panel::from_arg(s.panel) else { continue };
+        let name = setting_label(s.name);
+        let mut path = vec![words::tr(panel.title())];
+        for level in [s.tab, s.group].into_iter().filter(|l| !l.is_empty()) {
+            let text = words::lookup(level).unwrap_or(level);
+            if !path.contains(&text) {
+                path.push(text);
+            }
+        }
+        let location = path.join(" › ");
+        if matches(&format!("{name} {location} {} {} {} {}", s.name, s.tab, s.group, panel.title())) {
+            found.push(Destination { name: name.to_owned().into(), location: location.into(), panel: s.panel, setting: Some(s) });
+        }
+    }
+    // Put “Lock after” ahead of “24-hour clock” and matches in a path.
+    // Keep substring matches for languages with compound words.
+    found.sort_by_cached_key(|item| {
+        let name = item.name.to_lowercase();
+        if item.setting.is_none() || name.starts_with(&query) {
+            0
+        } else if name.split_whitespace().any(|part| part.starts_with(&query)) {
+            1
+        } else if matches(&name) {
+            2
+        } else {
+            3
+        }
+    });
+    found
 }
 
-fn launcher_grid(width: f32) -> (usize, f32) {
-    let cols = (((width - 2.0 * LAUNCHER_INSET) / LAUNCHER_CELL.0).floor().max(0.0) as usize).clamp(1, LAUNCHER_COLUMNS);
-    let (panels, panes) = launcher_rows(cols);
-    (cols, 2.0 * m::WINDOW_INSET + (panels + panes) as f32 * LAUNCHER_CELL.1 + LAUNCHER_HEADING)
-}
-
-/// The launcher's rows with `cols` columns: the desktop's panels', and
-/// the apps' panes' under their heading.
-fn launcher_rows(cols: usize) -> (usize, usize) {
-    (Panel::ALL.len().div_ceil(cols), Panel::APPS.len().div_ceil(cols))
-}
-
-/// The band between the desktop's panels and the apps' panes, with the
-/// panes' heading in it: nearer the tiles it names than those above it.
-const LAUNCHER_HEADING: f32 = 36.0;
-
-/// The launcher: every panel's icon and name, then every app's pane's
-/// under "Applications"; a click opens it.
 struct Launcher {
-    /// The cell the pointer is over.
-    hovered: Option<usize>,
-    /// Its rows, scrolled where they're taller than its window.
-    scroll: olo_kit::ScrollHandle,
+    tab: usize,
+    hovered: Option<Panel>,
+    search: olo_kit::Child<SearchField>,
+    results: Vec<Destination>,
+    selection: ListModel,
+}
+
+impl Launcher {
+    fn new(cx: &mut Cx<Self>) -> Self {
+        let search = search_field(cx, "Find a setting…");
+        cx.subscribe(&search, |v: &mut Self, event: &SearchEvent, cx| match event {
+            SearchEvent::Changed => {
+                v.results = destinations(v.search.read(cx).text(cx));
+                v.selection.scroll().set_offset(cx, point(px(0.), px(0.)));
+                v.selection.state_mut().selected.clear();
+                if !v.results.is_empty() {
+                    v.selection.select_row(0);
+                }
+                v.hovered = None;
+                cx.notify();
+            }
+            SearchEvent::Entered => {
+                if let Some(item) = v.selection.selected_row().and_then(|i| v.results.get(i)) {
+                    item.open();
+                }
+            }
+        });
+        Self { tab: 0, hovered: None, search, results: Vec::new(), selection: ListModel::new(false) }
+    }
+
+    fn tile(&self, panel: Panel, cx: &mut Cx<Self>) -> Element {
+        let hovered = self.hovered == Some(panel);
+        let title = words::tr(panel.title());
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(px(34.))
+            .child(
+                canvas(move |g, b| {
+                    let p = theme::palette();
+                    let ink = if hovered {
+                        g.paint_quad(fill(style::snap(g, b), style::c(p.list_selected_background)).corner_radii(px(3.0)));
+                        style::c(p.list_selected_item_text)
+                    } else {
+                        style::c(p.panel_text)
+                    };
+                    let icon = Bounds { origin: point(b.left() + px(m::TIGHT), b.center().y - px(12.)), size: size(px(24.), px(24.)) };
+                    icons::paint(g, icon, panel.icon());
+                    let x = icon.right() + px(m::STACK);
+                    style::label_fit(g, x, b.center().y, style::Align::Left, title, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, b.right() - x - px(m::TIGHT));
+                    olo_kit::agent::record(g, olo_kit::agent::Node::button(title, b));
+                })
+                .size_full(),
+            )
+            .on_hover(cx.listener(move |v: &mut Self, over: &bool, cx| {
+                if *over || v.hovered == Some(panel) {
+                    v.hovered = over.then_some(panel);
+                    cx.invalidate();
+                }
+            }))
+            .on_mouse_down(MouseButton::Left, move |_, _| prefs().open(panel.arg()))
+            .into_element()
+    }
+
+    fn groups(&self, width: f32, cx: &mut Cx<Self>) -> Element {
+        let mut page = div().flex().flex_col().gap(px(m::SPACING));
+        // Leave room for the Frame's scroll bar on a small display.
+        let columns = ((width / 188.) as usize).clamp(1, 3);
+        for &(name, panels) in if self.tab == 0 { SYSTEM } else { APPLICATIONS } {
+            let heading = div().flex().flex_row().items_center().gap(px(m::STACK)).child(olo_kit::widgets::heading(name)).child(div().flex_1().child(olo_kit::widgets::separator()));
+            let mut group = div().relative().flex().flex_col().gap(px(m::TIGHT)).child(security::section_group(name)).child(heading);
+            for chunk in panels.chunks(columns) {
+                let mut row = div().flex().flex_row();
+                for panel in chunk {
+                    row = row.child(self.tile(*panel, cx));
+                }
+                for _ in chunk.len()..columns {
+                    row = row.child(div().flex_1());
+                }
+                group = group.child(row);
+            }
+            page = page.child(group);
+        }
+        if self.tab == 1 {
+            page = page.child(StringView::new("Open the same settings from an app’s Preferences menu.").wrap(true).color(style::secondary_text(&theme::palette())));
+        }
+        page.into_element()
+    }
+
+    fn matches(&self, query: &str, width: f32, cx: &mut Cx<Self>) -> Element {
+        let space = width - SCROLL_BAR - list_height(0, 0., false);
+        let first = (space * 0.44).floor();
+        let columns = vec![Column::new("Setting", first).no_sort(), Column::new("Location", space - first).no_sort()];
+        let table = ColumnListView::new(cx, "settings", &self.selection, columns, self.results.len(), |v: &Self, cell, g| {
+            if let Some(item) = v.results.get(cell.row) {
+                if cell.column == 0 {
+                    cell.text(g, item.name.clone());
+                } else {
+                    let ink = if cell.selected { cell.text_color } else { style::secondary_text(&theme::palette()) };
+                    cell.text_with(g, item.location.clone(), style::ui_font(FontWeight::NORMAL), ink);
+                }
+            }
+        })
+        .empty_text("No matching settings")
+        .row_height(32.)
+        .on_open(cx.listener(|v: &mut Self, row: &usize, _| {
+            if let Some(item) = v.results.get(*row) {
+                item.open();
+            }
+        }));
+        let height = list_height(self.results.len().clamp(4, 12), 32., true);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(m::SPACING))
+            .child(olo_kit::widgets::heading(olo_kit::tr!("Settings matching “{}”", query)))
+            .child(div().h(px(height)).child(table))
+            .child(StringView::new("Press Return to open the selected setting. Escape clears the search.").wrap(true).color(style::secondary_text(&theme::palette())))
+            .into_element()
+    }
 }
 
 impl View for Launcher {
     type Message = ();
+
+    fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
+        let kept_section = serde_json::to_string(&(self.tab, self.search.read(cx).text(cx))).ok()?;
+        serde_json::to_string(&Kept { kept_section, ..Kept::default() }).ok()
+    }
 
     fn message(&mut self, _: (), cx: &mut Cx<Self>) {
         cx.invalidate();
@@ -891,88 +1133,51 @@ impl View for Launcher {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let edit = prefs().history.edit_items(olo_kit::Menu::new("Edit"));
         olo_kit::menu::offer_asked(cx, vec![edit], |_| Some(vec![PREFS.get()?.try_lock().ok()?.history.edit_items(olo_kit::Menu::new("Edit"))]));
-        // As many columns as its window has room for, centred in it (at
-        // its own size, five, at its inset), the rows scrolled past its
-        // foot. (Its size asked for here: said again as it changes.)
-        let view = olo_kit::viewport_size();
-        // (Scrolled: in the room beside the scroll bar.)
-        let (cols, height, scrolls) = launcher_layout((f32::from(view.width), f32::from(view.height)));
-        let room = f32::from(view.width) - if scrolls { olo_kit::widgets::SCROLL_BAR } else { 0.0 };
-        let left = ((room - cols as f32 * LAUNCHER_CELL.0) / 2.0).max(LAUNCHER_INSET).floor();
-        let mut grid = div().relative().w_full().h(px(height)).flex_shrink_0();
-        // The apps' panes under the desktop's panels, by their heading: a
-        // name and a groove to the grid's edge, inside the tiles' own.
-        let panes_top = m::WINDOW_INSET + launcher_rows(cols).0 as f32 * LAUNCHER_CELL.1;
-        grid = grid.child(
-            div()
-                .absolute()
-                .left(px(left + m::TIGHT))
-                .top(px(panes_top))
-                .w(px(cols as f32 * LAUNCHER_CELL.0 - 2.0 * m::TIGHT))
-                .h(px(LAUNCHER_HEADING))
-                .pt(px(m::TIGHT))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(m::TIGHT))
-                .child(olo_kit::widgets::heading("Applications"))
-                .child(div().flex_1().child(olo_kit::widgets::separator())),
-        );
-        for (i, panel) in Panel::every().enumerate() {
-            let (at, top) = match i.checked_sub(Panel::ALL.len()) {
-                Some(at) => (at, panes_top + LAUNCHER_HEADING),
-                None => (i, m::WINDOW_INSET),
+        let width = f32::from(cx.viewport_size().width) - 4. * m::WINDOW_INSET;
+        let query = self.search.read(cx).text(cx).trim().to_owned();
+        let content = if query.is_empty() { self.groups(width, cx) } else { self.matches(&query, width, cx) };
+        let tabs = TabView::new("preferences", vec!["System".into(), "Applications".into()], self.tab)
+            .grows()
+            .on_select(cx.listener(|v: &mut Self, at: &usize, cx| {
+                v.tab = *at;
+                v.hovered = None;
+                v.search.update(cx, |search, cx| search.choose("", cx));
+                cx.notify();
+            }))
+            .child(content);
+        let field = div().child(&self.search).capture_key_down(cx.listener(|v: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+            if e.keystroke.modifiers.modified() || v.results.is_empty() {
+                return;
+            }
+            let at = v.selection.selected_row().unwrap_or(0);
+            let next = match e.keystroke.key.as_str() {
+                "up" => at.saturating_sub(1),
+                "down" => (at + 1).min(v.results.len() - 1),
+                _ => return,
             };
-            let (col, row) = (at % cols, at / cols);
-            let (x, y) = (left + col as f32 * LAUNCHER_CELL.0, top + row as f32 * LAUNCHER_CELL.1);
-            let hovered = self.hovered == Some(i);
-            let cell = div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(LAUNCHER_CELL.0))
-                .h(px(LAUNCHER_CELL.1))
-                .child(
-                    canvas(move |g, b| {
-                        let p = theme::palette();
-                        // The tile the pointer is over in the selection's
-                        // colours, as a list's chosen row and the emoji
-                        // grid's are (the panel a shade darker was about
-                        // 1.2:1, near gone in the dark: Opus's look,
-                        // 2026-11-28).
-                        let ink = if hovered {
-                            g.paint_quad(fill(style::snap(g, b), style::c(p.list_selected_background)).corner_radii(px(3.0)));
-                            style::c(p.list_selected_item_text)
-                        } else {
-                            style::c(p.panel_text)
-                        };
-                        let icon = Bounds { origin: point(b.center().x - px(16.0), b.top() + px(4.0)), size: size(px(32.0), px(32.0)) };
-                        icons::paint(g, icon, panel.icon());
-                        style::label(g, b.center().x, icon.bottom() + px(12.0), style::Align::Center, panel.title(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
-                        olo_kit::agent::record(g, olo_kit::agent::Node::button(panel.title(), b));
-                        // (Each name centred under its icon: not lined up
-                        // on the left with the one under it.)
-                        olo_kit::review::own_grid(g, b);
-                    })
-                    .size_full(),
-                )
-                .on_hover(cx.listener(move |v: &mut Launcher, over: &bool, cx| {
-                    let now = if *over {
-                        Some(i)
-                    } else if v.hovered == Some(i) {
-                        None
-                    } else {
-                        v.hovered
-                    };
-                    if v.hovered != now {
-                        v.hovered = now;
-                        cx.invalidate();
-                    }
-                }))
-                .on_mouse_down(MouseButton::Left, move |_, _| prefs().open(panel.arg()));
-            grid = grid.child(cell);
+            v.selection.select_row(next);
+            v.selection.reveal(cx, next);
+            cx.notify();
+            cx.stop_propagation();
+        }));
+        let mut root = div().relative().flex().flex_col().p(px(m::WINDOW_INSET)).gap(px(m::STACK));
+        let room = width - tabs.whole_width() - m::STACK;
+        if room >= 160. {
+            root = root.child(tabs).child(field.absolute().right(px(m::WINDOW_INSET)).top(px(m::WINDOW_INSET)).w(px(room.min(272.))));
+        } else {
+            root = root.child(field).child(tabs);
         }
-        if scrolls { olo_kit::widgets::ScrollView::new(&self.scroll).border(false).child(grid).into_element() } else { grid.into_element() }
+        root.on_window_key_down(cx.listener(|v: &mut Self, e: &olo_kit::KeyDownEvent, cx| {
+            let k = &e.keystroke;
+            if k.key == "f" && (k.modifiers.platform || k.modifiers.control) && !k.modifiers.alt {
+                v.search.update(cx, |search, cx| search.focus(cx));
+                cx.stop_propagation();
+            } else if k.key == "escape" && !v.search.read(cx).text(cx).is_empty() {
+                v.search.update(cx, |search, cx| search.choose("", cx));
+                cx.stop_propagation();
+            }
+        }))
+        .into_element()
     }
 }
 
@@ -1107,7 +1312,7 @@ fn main() {
                 Some((open, saved, rex, sections)) => {
                     for name in open {
                         if name.is_empty() {
-                            p.open_launcher();
+                            p.open_launcher(sections.iter().find(|(pane, _)| pane.is_empty()).map(|(_, s)| s.clone()));
                         } else {
                             p.open(&name);
                             if name == "power"
@@ -1121,7 +1326,8 @@ fn main() {
                                 w.messenger().send(PanelMsg::RestoreRex(selected));
                             }
                             // Its pane's section, as it was left.
-                            if let Some((_, section)) = sections.iter().find(|(pane, _)| *pane == name)
+                            if !(name == "rex" && rex.as_ref().is_some_and(|s| s.rex_tab == 1))
+                                && let Some((_, section)) = sections.iter().find(|(pane, _)| *pane == name)
                                 && let Some(w) = Panel::from_arg(&name).and_then(|panel| p.window_of(panel))
                             {
                                 w.messenger().send(PanelMsg::Show { tab: Some(section.clone()), group: None, name: None });
@@ -1185,89 +1391,17 @@ mod kept_tests {
         let (open, power, rex, sections) = restored(r#"[["rex","terminal",""],null,{"rex_tab":0,"rex_selected":{"Host":"far"}},[["rex","Hosts"],["terminal","Appearance"]]]"#).unwrap();
         assert_eq!(open, ["rex", "terminal", ""]);
         assert!(power.is_none());
-        assert_eq!(rex, Some(rex::Saved { rex_tab: 0, rex_selected: far.clone() }));
+        assert_eq!(rex, Some(rex::Saved { rex_tab: 0, rex_selected: far.clone(), ..Default::default() }));
         assert_eq!(sections, [("rex".to_owned(), "Hosts".to_owned()), ("terminal".to_owned(), "Appearance".to_owned())]);
         // Before the panes had sections: Olo Rex Client's tab, with its host.
         let (open, power, rex, sections) = restored(r#"[["rex","power"],{"tab":1,"hardware":true,"idle_options":false},{"rex_tab":1,"rex_selected":"Local"}]"#).unwrap();
         assert_eq!((open.len(), power.is_some(), rex.map(|r| r.rex_tab), sections.len()), (2, true, Some(1), 0));
         // Before its tabs: its host alone, on what is Hosts now.
         let (_, _, rex, _) = restored(r#"[["rex"],null,{"Host":"far"}]"#).unwrap();
-        assert_eq!(rex, Some(rex::Saved { rex_tab: 1, rex_selected: far }));
+        assert_eq!(rex, Some(rex::Saved { rex_tab: 1, rex_selected: far, ..Default::default() }));
         // Before either kept anything; and before that, the windows alone.
         assert_eq!(restored(r#"[["sound","display"],null]"#).unwrap().0, ["sound", "display"]);
         assert_eq!(restored(r#"["sound"]"#).unwrap().0, ["sound"]);
         assert!(restored("{}").is_none());
-    }
-}
-
-#[cfg(test)]
-mod launcher_tests {
-    use super::*;
-
-    /// The launcher's grid: five columns at the size it's made, fewer in a
-    /// narrower window (squeezed onto a small screen), one at least, every
-    /// column inside the window's insets, every panel and every app's
-    /// pane in a row, the panes' heading between them.
-    #[test]
-    fn the_launcher_reflows_to_its_window() {
-        let made = 2.0 * LAUNCHER_INSET + LAUNCHER_COLUMNS as f32 * LAUNCHER_CELL.0;
-        assert_eq!(launcher_grid(made).0, LAUNCHER_COLUMNS);
-        // 1440 × 900 at 2×, beside Deskbar: four, and four beside the bar.
-        assert_eq!(launcher_grid(534.0).0, 4);
-        assert_eq!(launcher_grid(534.0 - olo_kit::widgets::SCROLL_BAR).0, 4);
-        for width in [made + 300.0, made, 534.0, 400.0, 260.0, 2.0 * LAUNCHER_INSET + LAUNCHER_CELL.0, 60.0, 0.0] {
-            let (cols, height) = launcher_grid(width);
-            let rows = Panel::ALL.len().div_ceil(cols) + Panel::APPS.len().div_ceil(cols);
-            assert!((1..=LAUNCHER_COLUMNS).contains(&cols), "{width} wide: {cols} columns");
-            assert_eq!(height, 2.0 * m::WINDOW_INSET + rows as f32 * LAUNCHER_CELL.1 + LAUNCHER_HEADING, "{width} wide");
-            if width >= 2.0 * LAUNCHER_INSET + LAUNCHER_CELL.0 {
-                assert!(cols as f32 * LAUNCHER_CELL.0 + 2.0 * LAUNCHER_INSET <= width + 0.01, "{width} wide: {cols} columns run past its insets");
-            }
-        }
-    }
-
-    /// Every tile's name has room either side of it in its highlight (the
-    /// cell's whole width), 6 points at least: "Language & Region" had 4.
-    #[test]
-    fn the_tiles_names_have_room() {
-        for panel in Panel::every() {
-            let w = f32::from(style::text_width(panel.title().to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
-            assert!((LAUNCHER_CELL.0 - w) / 2.0 >= 6.0, "“{}”: {w:.1} across, {:.1} either side", panel.title(), (LAUNCHER_CELL.0 - w) / 2.0);
-        }
-    }
-
-    /// Opened fresh, the launcher is as wide as its columns where there's
-    /// room beside Deskbar: five on the smallest screen (1,094 across),
-    /// four on 1440 × 900 at 2× (534), never wider than the room; it
-    /// opened at five there, its fifth under Deskbar.
-    #[test]
-    fn the_launcher_opens_within_the_room() {
-        let five = 2.0 * LAUNCHER_INSET + LAUNCHER_COLUMNS as f32 * LAUNCHER_CELL.0;
-        assert_eq!(launcher_size((1094.0, 736.0)).0, five);
-        for room in [1094.0, 656.0, 534.0, 400.0, 320.0] {
-            let (w, h) = launcher_size((room, 736.0));
-            assert!(w <= room, "{room} across: opened {w} wide");
-            assert_eq!(launcher_layout((w, h)).0, launcher_layout((room, 736.0)).0, "{room} across: its columns at the width it opened");
-        }
-    }
-
-    /// Opened fresh on 1440 × 900 at 2× (534 across, 386 or 417 down for
-    /// it), the launcher is no taller than the room and keeps four
-    /// columns with its scroll bar beside them, scrolled to its last row;
-    /// on the smallest screen it is as tall as its rows, five across.
-    #[test]
-    fn the_launcher_opens_in_the_room_down_too() {
-        for down in [386.0, 417.0] {
-            let (w, h) = launcher_size((534.0, down));
-            assert!(w <= 534.0 && h <= down, "{w} × {h} in 534 × {down}");
-            let (cols, height, scrolls) = launcher_layout((w, h));
-            assert!(scrolls && cols == 4, "{w} × {h}: {cols} columns, scrolls {scrolls}");
-            assert!(LAUNCHER_INSET * 2.0 + cols as f32 * LAUNCHER_CELL.0 + olo_kit::widgets::SCROLL_BAR <= w + 0.01);
-            // Its last row (the apps' panes') in the content it scrolls through.
-            let (panels, panes) = launcher_rows(cols);
-            assert!(height >= m::WINDOW_INSET + (panels + panes) as f32 * LAUNCHER_CELL.1 + LAUNCHER_HEADING, "{height}: its rows cut");
-        }
-        let (w, h) = launcher_size((1094.0, 736.0));
-        assert_eq!(launcher_layout((w, h)), (LAUNCHER_COLUMNS, h, false));
     }
 }

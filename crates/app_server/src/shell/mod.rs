@@ -437,29 +437,44 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     /// An exclusive layer (the palette, Quick Look's overlay, a window's
     /// menu) has the keyboard from when it shows, as layer-shell says, not
     /// from the next key pressed: and with the keyboard, the clipboard's
-    /// offer, which the palette reads as it opens.
+    /// offer, which the palette reads as it opens. A layer already shown
+    /// that asks for the keyboard has it from that commit too: the login
+    /// screen has a window on every display, and the one the password box
+    /// moves to asks for it as the box comes (`olo-greeter`).
     fn focus_shown_layer(&mut self, surface: &WlSurface) {
         if smithay::wayland::compositor::get_role(surface) != Some(LAYER_SURFACE_ROLE) || self.lock.locked() {
             return;
         }
-        let (came, exclusive) = with_states(surface, |states| {
+        let (came, takes, released) = with_states(surface, |states| {
             let shown = states.data_map.get::<RendererSurfaceStateUserData>().is_some_and(|d| d.lock().unwrap().buffer().is_some());
-            let was = states.data_map.get_or_insert(|| LayerShown(std::cell::Cell::new(false))).0.replace(shown);
             let mut cached = states.cached_state.get::<LayerSurfaceCachedState>();
             let c = cached.current();
-            (shown && !was, c.keyboard_interactivity == KeyboardInteractivity::Exclusive && matches!(c.layer, Layer::Top | Layer::Overlay))
+            let exclusive = shown && c.keyboard_interactivity == KeyboardInteractivity::Exclusive && matches!(c.layer, Layer::Top | Layer::Overlay);
+            let (was, was_exclusive) = states.data_map.get_or_insert(|| LayerShown(std::cell::Cell::new((false, false)))).0.replace((shown, exclusive));
+            (shown && !was, exclusive && !was_exclusive, was_exclusive && c.keyboard_interactivity == KeyboardInteractivity::None)
         });
-        if !came {
+        // Deskbar takes Escape during a drag and gives the keyboard
+        // back without unmapping. A menu may already have taken it.
+        if released
+            && !crate::rescue::active()
+            && let Some(crate::focus::KeyboardFocusTarget::LayerSurface(layer)) = self.seat.get_keyboard().and_then(|k| k.current_focus())
+            && layer.wl_surface() == surface
+            && layer.namespace() == "deskbar"
+        {
+            self.focus_topmost();
+        }
+        if came {
+            // (Under the pointer, it has it: Quick Look over Tracker takes
+            // the scroll that comes next without the pointer moving.)
+            self.repoint_soon();
+        } else if !takes {
             return;
         }
-        // (Under the pointer, it has it: Quick Look over Tracker takes the
-        // scroll that comes next without the pointer moving.)
-        self.repoint_soon();
         let Some(layer) = self.space.outputs().find_map(|o| layer_map_for_output(o).layer_for_surface(surface, WindowSurfaceType::TOPLEVEL).cloned()) else { return };
         // In Rescue, only Rescue's own; and Rescue's that takes the
         // keyboard (the one with its terminal) as it comes, whatever had it.
-        let rescue = crate::rescue::active() && layer.namespace() == olo_protocol::rescue::NAMESPACE && layer.can_receive_keyboard_focus();
-        if !crate::rescue::shows_layer(&layer) || !(exclusive || rescue) {
+        let rescue = came && crate::rescue::active() && layer.namespace() == olo_protocol::rescue::NAMESPACE && layer.can_receive_keyboard_focus();
+        if !crate::rescue::shows_layer(&layer) || !(takes || rescue) {
             return;
         }
         // Menus up (Deskbar's) go, as for a window taking the keyboard
@@ -485,6 +500,14 @@ impl<BackendData: Backend> WlrLayerShellHandler for AnvilState<BackendData> {
             crate::realtime::always(pid);
         }
         let asked = wl_output.as_ref().and_then(Output::from_resource);
+        // A connector can return with the same name between bind and
+        // get_layer_surface. Close a request for the old output so Deskbar
+        // can ask again. Mirrors and displays switched off still advertise
+        // their outputs even while they are outside the desktop.
+        if wl_output.is_some() && asked.as_ref().is_none_or(|o| !self.space.outputs().chain(&self.mirrors).any(|live| live == o)) {
+            surface.send_close();
+            return;
+        }
         // The palette opens on the display in use (the focused window's,
         // else the pointer's), as shortcuts act there, not on the main one.
         let asked = asked.or_else(|| OPEN_WHERE_IN_USE.contains(&namespace.as_str()).then(|| self.active_output()).flatten());
@@ -761,9 +784,9 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
     }
 }
 
-/// Whether a layer surface had a buffer at its last commit
-/// (`focus_shown_layer`).
-struct LayerShown(std::cell::Cell<bool>);
+/// Whether a layer surface had a buffer at its last commit, and whether
+/// it then asked for the keyboard (`focus_shown_layer`).
+struct LayerShown(std::cell::Cell<(bool, bool)>);
 
 /// Whether a window whose app gives it these least and most sizes is of
 /// one size both ways (an alert; a most of 0 is none), so can't be

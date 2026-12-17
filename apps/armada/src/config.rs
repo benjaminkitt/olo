@@ -215,6 +215,12 @@ pub struct ClientConfig {
     /// closed by this person: each by host, project and the update's time (said once).
     #[serde(default)]
     pub vault_notices_closed: Vec<String>,
+    #[serde(default)]
+    pub helm_tiles: bool,
+    #[serde(default)]
+    pub helm_active_only: bool,
+    #[serde(default)]
+    pub helm_leads: crate::helm::Picks,
 }
 
 /// The terminals' look as the file keeps it, its text's size the nearest of those Bigger and
@@ -380,7 +386,7 @@ fn read_settings(p: &Path) -> Result<ClientConfig, Box<Unread>> {
     };
     let file = match std::fs::File::open(p) {
         Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(ClientConfig::default()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(ClientConfig { helm_active_only: true, ..Default::default() }),
         Err(e) => return unread(why_not(&e), std::fs::metadata(p).ok().map(|meta| Found::of(&meta))),
     };
     // (What was read is what was found: the open file's own.)
@@ -404,7 +410,7 @@ fn read_settings(p: &Path) -> Result<ClientConfig, Box<Unread>> {
         }
     };
     if text.trim_matches([' ', '\t', '\n', '\r']).is_empty() {
-        return Ok(ClientConfig::default());
+        return Ok(ClientConfig { helm_active_only: true, ..Default::default() });
     }
     serde_json::from_str(text).or_else(|e| {
         use serde_json::error::Category;

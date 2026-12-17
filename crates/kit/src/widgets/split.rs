@@ -157,6 +157,7 @@ pub fn split_divider(split: &Split, y: f32, name: &'static str, on_change: impl 
         // (Nothing drawn: the panes' edges are the divider.)
         canvas(move |g, b| {
             let (collapsed, height) = (said.collapsed(), said.height());
+            crate::review::undrawn_grip(g);
             g.agent(agent::Node {
                 role: "Splitter",
                 name: Some(name.into()),

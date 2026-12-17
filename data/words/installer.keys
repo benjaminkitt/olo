@@ -5,6 +5,7 @@ Add repositories for NVIDIA drivers and more video formats. This computer has an
 Adding Olo to the login screen
 Adding RPM Fusion
 Agree
+Another Olo installation is running.
 Begin
 Check the network connection, then try again.
 Check the network connection, then try again. If the system's software was updating, let it finish first.
@@ -68,6 +69,7 @@ The Installer runs as you, not as root: it asks for the administrator's password
 The archive is missing a part: try again.
 The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
 The new version will replace Olo {}.
+The update changed. Check again before installing.
 These repositories are already available for NVIDIA drivers and more video formats.
 This computer
 This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
@@ -79,6 +81,7 @@ Try again: if the archive was damaged, it's downloaded again.
 Try again: this computer has no other login screen, so Olo needs its own.
 Unpacking Olo
 Version {}
+Wait for it to finish, then try again.
 Waiting for the administrator’s password…
 the network is unreachable
 {} MB

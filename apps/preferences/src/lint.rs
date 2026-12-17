@@ -163,6 +163,27 @@ fn translated_sections_fit_beside_the_doctor_page() {
 }
 
 #[test]
+fn file_type_results_open_the_right_kind_inside_an_app_pane() {
+    let mut lint = Lint::new();
+    fresh();
+    for panel in [Panel::Tracker, Panel::Chrome, Panel::StyledEdit, Panel::Viewer] {
+        let (w, h) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, Settings::default(), cx),
+            |v, cx| {
+                for (tab, name) in [("Open With", None), ("Default Apps", Some("Email links"))] {
+                    olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some(tab.into()), group: None, name: name.map(String::from) }, cx);
+                }
+            },
+        );
+        let label = olo_kit::words::tr("Email links");
+        assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(label)), "{panel:?} did not show {label}");
+    }
+}
+
+#[test]
 fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
     use std::{fs, sync::mpsc};
 
@@ -348,14 +369,14 @@ fn ui_lint_screen_lock_shows_when_the_screen_locks_and_the_displays_turn_off() {
     }
 }
 
-/// Click the only Reset in the window, then let its looper finish the click.
-fn click_reset(window: &olo_kit::WindowHandle<PanelView>) {
+/// Wait for the looper to take both halves of the click.
+fn click_button(window: &olo_kit::WindowHandle<PanelView>, label: &'static str) {
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
     let (tx, rx) = std::sync::mpsc::channel();
     window.with(move |cx| {
         cx.flush_then(move |cx| {
-            let reset = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_ref() == olo_kit::words::tr("Reset"))).expect("box Reset").bounds;
-            let point = olo_kit::point(reset.origin.x + reset.size.width / 2.0, reset.origin.y + reset.size.height / 2.0);
+            let button = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_ref() == olo_kit::words::tr(label))).expect(label).bounds;
+            let point = olo_kit::point(button.origin.x + button.size.width / 2.0, button.origin.y + button.size.height / 2.0);
             tx.send([true, false].map(|down| cx.headless_button(point, olo_kit::MouseButton::Left, down))).unwrap();
         });
     });
@@ -363,6 +384,89 @@ fn click_reset(window: &olo_kit::WindowHandle<PanelView>) {
         queued.recv_timeout(HANG_GUARD).unwrap();
     }
     let _ = olo_kit::lint::nodes(window);
+}
+
+#[test]
+fn preferences_home_lists_every_panel_and_finds_settings_in_both_tabs() {
+    let mut lint = Lint::new();
+    fresh();
+    let options = WindowOptions::new("Preferences", 746., 200.).fits_content();
+    let tabs = lint.trees(&options, crate::Launcher::new);
+    assert_eq!(tabs.len(), 2);
+    for ((_, nodes), panels) in tabs.iter().zip([Panel::ALL, Panel::APPS]) {
+        let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+        for &panel in panels {
+            let name = olo_kit::words::tr(panel.title());
+            assert_eq!(buttons.iter().filter(|s| **s == name).count(), 1, "{panel:?}: {buttons:?}");
+        }
+    }
+    for (query, panel) in [("hot corners", Panel::HotCorners), ("trackpad", Panel::Touchpad), ("mail model", Panel::Mail)] {
+        let nodes = lint.tree_after(&options, crate::Launcher::new, move |v, cx| v.search.update(cx, |s, cx| s.choose(query, cx)));
+        assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains(olo_kit::words::tr(panel.title())))), "{query}: {nodes:?}");
+    }
+}
+
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_preferences_home() {
+    let mut lint = Lint::new();
+    fresh();
+    let options = WindowOptions::new("Preferences", 746., 200.).fits_content();
+    assert_clean("Preferences", &lint.window(&options, crate::Launcher::new));
+}
+
+/// Filtering makes the second widget the first visible row. Removing
+/// that row must leave the first widget and the workspace pager alone.
+#[test]
+fn removing_a_filtered_widget_and_undoing_it_keeps_the_other_widgets() {
+    use olo_protocol::deskbar::{Measure, Widget};
+    let _lint = Lint::new();
+    let mut settings = Settings::default();
+    settings.deskbar.widgets = vec![Widget::new(11, Measure::Memory { swap: false }), Widget::new(29, Measure::Cpu { cores: false }), Widget::new(38, Measure::WorkspacePager)];
+    crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+    let panel = Panel::Deskbar;
+    let (w, h) = panel.design();
+    let opened = settings.clone();
+    let window = olo_kit::open_window(WindowOptions::new(panel.title(), w, h).fits_content(), move |cx| {
+        let mut v = PanelView::new(panel, opened, cx);
+        let crate::panel::State::Deskbar(st) = &mut v.state else { unreachable!() };
+        st.show_tab("Widgets");
+        st.search.update(cx, |s, cx| s.choose(olo_kit::words::tr("CPU"), cx));
+        v
+    });
+
+    click_button(&window, "Remove");
+    window.close();
+    let mut prefs = crate::prefs();
+    let widgets = &prefs.settings.as_ref().unwrap().deskbar.widgets;
+    assert_eq!(widgets.iter().map(|w| w.id).collect::<Vec<_>>(), [11, 38]);
+    prefs.undo_redo(false);
+    assert_eq!(prefs.settings.as_ref().unwrap().deskbar.widgets, settings.deskbar.widgets);
+}
+
+/// Opening Modules must show the selection, even for a saved module
+/// near the end of the list. The clock belongs to all modules.
+#[test]
+fn the_screen_saver_opens_with_its_selected_row_and_clock_in_view() {
+    let mut lint = Lint::new();
+    let panel = Panel::ScreenSaver;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    for (saved, selected, time) in [(None, "Night Shift", false), (Some("SuperString"), "SuperString", true), (Some("Olo"), "Orrery", false)] {
+        let mut settings = Settings::default();
+        if let Some(name) = saved {
+            settings.screen_saver.module = name.into();
+            settings.screen_saver.show_time = time;
+        }
+        crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+        let tabs = lint.trees(&options, move |cx| PanelView::new(panel, settings.clone(), cx));
+        let (_, nodes) = tabs.iter().find(|(tab, _)| tab.as_deref() == Some(olo_kit::words::tr("Modules"))).unwrap();
+        let row = nodes.iter().find(|n| n.role == "ListItem" && n.selected == Some(true)).unwrap();
+        assert_eq!(row.name.as_deref(), Some(olo_kit::words::tr(selected)));
+        assert!(!row.offscreen && row.height >= olo_kit::metrics::LIST_ROW, "{row:?}");
+        let clock = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(olo_kit::words::tr("Show the time"))).unwrap();
+        assert!(!clock.offscreen && clock.checked == Some(time), "{clock:?}");
+    }
 }
 
 /// The Screen Saver box's Reset follows the lock time saved, not the
@@ -393,7 +497,7 @@ fn ui_lint_screen_lock_reset_follows_the_saved_lock_time() {
                 crate::security::show_tab(st, "Screen Lock");
                 view
             });
-            click_reset(&window);
+            click_button(&window, "Reset");
             window.close();
         }
         let saved = crate::prefs().settings.as_ref().unwrap().screen_saver.clone();
@@ -525,17 +629,20 @@ fn ui_lint_deskbar_widgets() {
     let (w, h) = Panel::Deskbar.size();
     let options = WindowOptions::new(Panel::Deskbar.title(), w as f32, h as f32).fits_content();
     let mut found = Vec::new();
-    for (i, widget) in widgets.iter().enumerate() {
+    settings.deskbar.running_group = true;
+    for i in 0..=widgets.len() {
+        let label = widgets.get(i).map_or_else(|| "Background Applications".to_owned(), |w| format!("{} ({:?})", w.measure.kind_name(), w.look));
         crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
         let (s, sources) = (settings.clone(), sources.clone());
+        let chosen = widgets.get(i).map(|w| w.id);
         for f in lint.window(&options, move |cx| {
             let mut view = PanelView::new(Panel::Deskbar, s.clone(), cx);
             if let crate::panel::State::Deskbar(st) = &mut view.state {
-                crate::deskbar::for_lint(st, sources.clone(), i);
+                crate::deskbar::for_lint(st, sources.clone(), chosen);
             }
             view
         }) {
-            found.push(olo_kit::lint::Found { text: format!("{} ({:?}): {}", widget.measure.kind_name(), widget.look, f.text), ..f });
+            found.push(olo_kit::lint::Found { text: format!("{label}: {}", f.text), ..f });
         }
     }
     assert_clean("Deskbar's widgets", &found);
@@ -620,6 +727,24 @@ fn ui_lint_display_automatic_choices_are_localized() {
     }
 }
 
+/// Scheduled adds both times and two sliders. With a gradual shift the
+/// footer used to fall below the bottom of a 1280 × 800 screen.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_scheduled_night_mode() {
+    let mut lint = Lint::new();
+    fresh();
+    let mut settings = Settings::default();
+    let night = &mut settings.appearance.night_light;
+    night.mode = olo_protocol::NightLightMode::Scheduled;
+    night.gradual = true;
+    crate::prefs().settings = Some(settings.clone());
+    let (w, h) = Panel::Appearance.size();
+    let options = WindowOptions::new(Panel::Appearance.window_title(), w as f32, h as f32).fits_content();
+    let found = lint.window(&options, move |cx| PanelView::new(Panel::Appearance, settings.clone(), cx));
+    assert_clean("Appearance with a gradual shift", &found);
+}
+
 /// Keyboard's Keyboards tab (beside the Keyboard tab the panel lint
 /// sees): the made-up keyboards plugged in, the Magic Keyboard with
 /// Touch ID among them, known, in its own box with its picture; and an
@@ -667,11 +792,8 @@ fn ui_lint_command_suggestions() {
     assert_clean("Terminal's command suggestions", &found);
 }
 
-/// Olo Rex Client's Hosts: a host's own settings (its fields and
-/// grants, at the tallest: the missing address note and the trust
-/// caution both), and beside the list a far host's whole page at each of
-/// its tabs, drawn from what the app's demo says of its made-up hosts
-/// (`fixtures/rex-hosts.json`); its Rex server's window.
+/// Exercise the host list, local and offline permissions, and the sections
+/// supplied by a connected Rex Client in the window an agent sees.
 #[ignore = "live: rendering, headless windows"]
 #[test]
 fn ui_lint_rex_host() {
@@ -679,6 +801,7 @@ fn ui_lint_rex_host() {
 
     let mut lint = Lint::new();
     let mut settings = Settings::default();
+    settings.rex.local.passwords = false;
     for i in 1..=4 {
         settings.rex.hosts.push(RexHost {
             id: format!("host-{i}"),
@@ -696,19 +819,17 @@ fn ui_lint_rex_host() {
     crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
     let hosts = Panel::Rex.section_called("Hosts").unwrap();
     let (w, h) = Panel::Rex.design();
-    // (As designed, the host's whole page beside the list; in a window
-    // too narrow for that, the list beside the chosen host's settings;
-    // and at the narrowest it is laid out, the list over them.)
     for width in [w, 880.0, Panel::Rex.narrowest().unwrap()] {
         let options = WindowOptions::new("Olo Rex Client", width, h).fits_content();
-        let view_at = |selection: crate::rex::Selection, tab: Option<&'static str>| {
+        let view_at = |selection: crate::rex::Selection, section: Option<usize>| {
             let settings = settings.clone();
             move |cx: &mut olo_kit::Cx<PanelView>| {
                 let mut view = PanelView::at(Panel::Rex, hosts, settings.clone(), cx);
                 if let crate::panel::State::Rex(st) = &mut view.state {
                     st.selected = selection.clone();
-                    st.live.own_tab = tab.is_none();
-                    st.live.tab_wanted = tab.map(str::to_owned);
+                    if let Some(at) = section {
+                        st.open(at);
+                    }
                 }
                 view
             }
@@ -719,39 +840,34 @@ fn ui_lint_rex_host() {
             let settings = settings.clone();
             move |cx: &mut olo_kit::Cx<PanelView>| PanelView::new(Panel::Rex, settings.clone(), cx)
         };
-        // (Hosts, at This computer, keeps the room of the caution a
-        // remote host shows under its ticks, so the window keeps its
-        // height from one to another.)
-        lint.keeps_room(2.0 + 2.0 * olo_kit::style::line_row(olo_kit::style::SMALL_SIZE), "the caution under a host's grants, kept at This computer");
         assert_clean(&format!("Rex’s General at {width} points"), &lint.window(&options, general));
-        let remote = crate::rex::Selection::Host("host-4".into());
-        let found = lint.window(&options, view(remote.clone()));
-        assert_clean(&format!("Rex’s remote hosts at {width} points"), &found);
-        // Selecting a host never moves the fields, grants or Revert,
-        // even when both the address hint and trust caution appear.
-        let mut positions = |selection| {
-            let trees = lint.trees(&options, view(selection));
-            let nodes = &trees[0].1;
-            ["Name", "Address", "Connect when Olo Rex Client starts", "Open links on this computer", "Revert"].map(|name| {
-                let want = olo_kit::words::tr(name);
-                let n = nodes.iter().find(|n| n.name.as_deref() == Some(want)).unwrap();
-                (n.x, n.y, n.width, n.height)
-            })
-        };
-        assert_eq!(positions(crate::rex::Selection::Local), positions(remote));
-        // A far host's whole page, where the window has room for it:
-        // connected, connecting, disconnected and failed. (Each of its
-        // tabs: the lint chooses them in turn. One opened at a tab by
-        // its name, as the app's commands open it.)
+        use crate::rex::Selection::{Host, Local};
+        assert_clean("Rex Hosts", &lint.window(&options, view(Local)));
+        for (key, remote) in [("local", false), ("host-4", true)] {
+            let mut nodes = |page| {
+                let tab = Some(format!("host:{key}:{page}"));
+                lint.tree_after(&options, view(Local), move |v, cx| {
+                    olo_kit::View::message(v, crate::PanelMsg::Show { tab, group: None, name: None }, cx);
+                })
+            };
+            let fields = nodes("settings");
+            let grants = nodes("permissions");
+            let named = |node: &olo_kit::commands::UiNode, text: &'static str| node.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == olo_kit::words::tr(text));
+            assert_eq!(fields.iter().find(|n| named(n, "Address") && n.role == "TextInput").map(|n| n.enabled), Some(remote), "{key}: {fields:?}");
+            assert!(!fields.iter().any(|n| named(n, "Open links on this computer")));
+            assert!(!grants.iter().any(|n| named(n, "Address")));
+            assert_eq!(grants.iter().find(|n| named(n, "Get items from Passwords")).and_then(|n| n.checked), Some(remote));
+            assert_eq!(grants.iter().any(|n| named(n, "Sign in to other hosts with your SSH keys")), remote);
+        }
+        for (key, _) in far {
+            for (at, name) in crate::rex::SECTIONS.iter().enumerate() {
+                let found = lint.window(&options, view_at(Host(key.into()), Some(at)));
+                assert_clean(&format!("Rex {key}, {name} at {width} points"), &found);
+            }
+        }
         if width < w {
             continue;
         }
-        for (key, _) in far {
-            let found = lint.window(&options, view_at(crate::rex::Selection::Host(key.into()), None));
-            assert_clean(&format!("Rex’s host {key}"), &found);
-        }
-        let found = lint.window(&options, view_at(crate::rex::Selection::Host("dev-box".into()), Some("screens")));
-        assert_clean("Rex’s host dev-box, opened at Screens", &found);
         // Backups tab: each of its five sub-tabs (Schedule, Files, Backups, Speed, Destination).
         for (sub_idx, sub_name) in olo_diskbackup_ui::words::COMPACT_TABS.iter().enumerate() {
             let settings = settings.clone();
@@ -759,8 +875,7 @@ fn ui_lint_rex_host() {
                 let mut view = PanelView::at(Panel::Rex, hosts, settings.clone(), cx);
                 if let crate::panel::State::Rex(st) = &mut view.state {
                     st.selected = crate::rex::Selection::Host("dev-box".into());
-                    st.live.own_tab = false;
-                    st.live.tab_wanted = Some("backups".into());
+                    st.open(7);
                     st.live.backup_sub_tab = sub_idx;
                 }
                 view
@@ -941,7 +1056,7 @@ fn generic_group(group: &str, name: &str) -> String {
         "Fingerprints".into()
     } else if group == "Logitech G309 LIGHTSPEED" {
         "This Mouse".into()
-    } else if group == "Magic Keyboard with Touch ID and Numeric Keypad" && name == "Press 🌐 alone to show emoji" {
+    } else if group == "Magic Keyboard with Touch ID and Numeric Keypad" && name == "Press the Globe key alone to show emoji" {
         // Globe is shared. The function keys belong to each keyboard.
         "Built-in Keyboard".into()
     } else {
@@ -990,12 +1105,85 @@ fn ui_lint_settings_index() {
             // (As Preferences opens it: following what it shows; Keyboard
             // also on an ASUS laptop, for the box only its keyboard has.)
             let options = WindowOptions::new(panel.title(), w, h).fits_content();
+            if panel == Panel::Ai {
+                for feature in crate::ai::FEATURES.into_iter().chain([crate::ai::Part::ClaudeCode]) {
+                    let nodes = lint.tree_after(
+                        &options,
+                        move |cx| PanelView::new(panel, Settings::default(), cx),
+                        move |v, cx| {
+                            olo_kit::View::message(v, crate::PanelMsg::Show { tab: None, group: Some(feature.name().into()), name: None }, cx);
+                        },
+                    );
+                    assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == Some(feature.name())), "missing {feature:?} inspector");
+                    trees.push((None, nodes));
+                }
+                continue;
+            }
+            if panel == Panel::Rex && section.is_some_and(|s| s.name == "Hosts") {
+                // Index the controls behind the host list without naming a saved host.
+                for tab in &crate::rex::SECTIONS[..2] {
+                    let nodes = lint.tree_after(
+                        &options,
+                        move |cx| PanelView::at(panel, at, Settings::default(), cx),
+                        move |v, cx| {
+                            olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some((*tab).into()), group: None, name: None }, cx);
+                        },
+                    );
+                    trees.push((Some((*tab).to_owned()), nodes));
+                }
+            }
+            // Index conditional controls with their section visible.
+            // Each selection exposes a different set of controls. Use
+            // the same route as a search result in Preferences or Palette.
+            let selections: Vec<_> = match panel {
+                Panel::Performance => crate::performance::CONDITIONS.iter().map(|g| ("Watchdog", Some(*g), None)).chain([("Supervisor", None, Some("Background"))]).collect(),
+                Panel::DefaultApps => crate::default_apps::KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|k| ("File Types", None, Some(k.name)))).collect(),
+                _ => Vec::new(),
+            };
+            for (tab, group, name) in selections {
+                let nodes = lint.tree_after(
+                    &options,
+                    move |cx| PanelView::new(panel, Settings::default(), cx),
+                    move |v, cx| {
+                        olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some(tab.into()), group: group.map(String::from), name: name.map(String::from) }, cx);
+                    },
+                );
+                if let Some(kind) = name {
+                    let role = if panel == Panel::Performance { "TextInput" } else { "ComboBox" };
+                    assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref().unwrap_or("").trim_end_matches(':') == kind), "missing {kind} control");
+                } else {
+                    assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == group), "missing {group:?} thresholds");
+                }
+                trees.push((Some(tab.into()), nodes));
+            }
+            if panel == Panel::Touchpad {
+                for group in ["This Mouse", "TrackPoint"] {
+                    let nodes = lint.tree_after(
+                        &options,
+                        move |cx| PanelView::new(panel, Settings::default(), cx),
+                        move |v, cx| {
+                            olo_kit::View::message(v, crate::PanelMsg::Show { tab: None, group: Some(group.into()), name: None }, cx);
+                        },
+                    );
+                    assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == Some(group)), "missing {group} controls");
+                    trees.push((Some("Mouse".into()), nodes));
+                }
+            }
+            if panel == Panel::Appearance {
+                let mut prefs = crate::prefs();
+                let night = &mut prefs.settings.as_mut().unwrap().appearance.night_light;
+                night.mode = olo_protocol::NightLightMode::Scheduled;
+                night.gradual = true;
+            }
             for asus in [false, true].into_iter().take(if panel == Panel::Keyboard { 2 } else { 1 }) {
                 crate::keyboard::ASUS_DEMO.store(asus, std::sync::atomic::Ordering::Relaxed);
                 for (tab, nodes) in lint.trees(&options, move |cx| PanelView::at(panel, at, Settings::default(), cx)) {
                     trees.push((section.map(|s| s.name.to_owned()).or(tab), nodes));
                 }
                 crate::keyboard::ASUS_DEMO.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            if panel == Panel::Appearance {
+                crate::prefs().settings = Some(Settings::default());
             }
         }
         let tabs = trees.len();
@@ -1022,6 +1210,11 @@ fn ui_lint_settings_index() {
                 // on the GPUI kit it lay under a module's row scrolled out of
                 // sight.)
                 if (n.role == "Button" && (name.starts_with("Scroll ") || matches!(name.as_str(), "Defaults" | "Revert" | "Use Default" | "Searching…" | "Fix in Olo Doctor…" | "Test")))
+                    || (panel == Panel::Ai && name == "Collapse")
+                    || (panel == Panel::Performance && n.role == "Button" && name == "Done")
+                    || (panel == Panel::Rex && name == "All Hosts")
+                    || (matches!(name.as_str(), "Close" | "Reset") && n.role == "Button")
+                    || (panel == Panel::Deskbar && name == "Find a widget…")
                     || this_machines(&name)
                 {
                     continue;
@@ -1156,7 +1349,7 @@ fn opening_language_leaves_other_programs_alone() {
 
     let settings = crate::prefs().settings.clone().unwrap();
     let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, settings, cx));
-    click_reset(&window);
+    click_button(&window, "Reset");
     window.close();
     assert_eq!(crate::prefs().settings.as_ref().unwrap().language, Settings::default().language);
     assert_eq!(fs::read_to_string(&path).unwrap(), "LANG=it_IT.UTF-8\nLANGUAGE=\"en_US:en\"\n");

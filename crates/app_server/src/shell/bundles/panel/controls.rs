@@ -41,6 +41,25 @@ impl Area {
         inner.edge(image, line, face.bevel.0, face.bevel.1);
     }
 
+    // Deskbar's minimized window mark (kit/src/menu.rs, diamond).
+    pub(super) fn diamond(self, image: &mut Pixmap, scale: f64, ink: Rgba) {
+        let x = (self.x + self.w / 2) as f32;
+        let y = (self.y + self.h / 2) as f32;
+        let radius = 4. * scale as f32;
+        let mut path = PathBuilder::new();
+        path.move_to(x, y - radius);
+        path.line_to(x + radius, y);
+        path.line_to(x, y + radius);
+        path.line_to(x - radius, y);
+        path.close();
+        if let Some(path) = path.finish() {
+            let mut paint = Paint::default();
+            paint.set_color(color(ink));
+            let stroke = tiny_skia::Stroke { width: 1.2 * scale as f32, ..Default::default() };
+            image.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+    }
+
     pub(super) fn check(self, image: &mut Pixmap, p: &Palette, scale: f64, tick: bool) {
         self.paint(image, p.document_background);
         self.well(image, lines(scale).0, p.check_well(), None);
@@ -114,15 +133,15 @@ impl Layout {
         }
 
         let thumb = self.thumb;
-        thumb.face(image, line, p.scroll_thumb(false), true);
-        if thumb.h > px(20.) {
-            let (shadow, shine) = p.scroll_grip();
-            let pad = px(4.);
-            for dy in [-px(3.), 0, px(3.)] {
-                let y = thumb.y + (thumb.h + 1) / 2 + dy;
-                fill(image, thumb.x + pad, y - line, thumb.w - 2 * pad, line, shadow);
-                fill(image, thumb.x + pad, y, thumb.w - 2 * pad, line, shine);
-            }
+        let knob = p.scroll_thumb_at((thumb.h as f64 / self.scale) as f32, false);
+        thumb.face(image, line, knob.face, true);
+        let (shadow, shine) = knob.grip;
+        let pad = px(4.);
+        for &offset in knob.ridges {
+            let dy = f64::from(offset);
+            let y = thumb.y + if knob.ridges.len() == 3 { (thumb.h + 1) / 2 + px(dy) } else { (thumb.h as f64 * 0.5 + dy * self.scale).round() as i32 };
+            fill(image, thumb.x + pad, y - line, thumb.w - 2 * pad, line, shadow);
+            fill(image, thumb.x + pad, y, thumb.w - 2 * pad, line, shine);
         }
     }
 }

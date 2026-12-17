@@ -170,6 +170,14 @@ impl ArmadaApp {
         Some((pin, attach))
     }
 
+    pub(crate) fn focused_pin_attachment(&self) -> Option<AttachFor> {
+        let slot = self.pins_pane.attach_keyboard.as_ref()?;
+        let (pin, attach) = self.attach_shown(slot)?;
+        let count = |held: &Held| held.files.files().len();
+        let used = self.pins_pane.attached.get(slot).filter(|held| held.owner == pin.owner).map_or(0, count) + self.pins_pane.pressing.get(slot).map_or(0, count);
+        (used < attach.most && self.attach_why(pin).is_none() && self.pins_pane.sending_on(&pin.name).is_none()).then(|| AttachFor::Pin(slot.clone()))
+    }
+
     /// A pin's attach block's messages (the bar's are `attachments.rs`'s).
     pub(crate) fn pin_attach_message(&mut self, msg: AttachMsg, cx: &mut Cx<Self>) {
         match msg {

@@ -1,0 +1,183 @@
+#!/usr/bin/python3
+"""Check the selected page limit, the Hub timer and downloaded font reuse."""
+
+import argparse
+import os
+from pathlib import Path
+import runpy
+import select
+
+HERE = Path(__file__).resolve().parent
+memory = runpy.run_path(HERE / "memory-check")
+desktop = memory["helper"]
+until = desktop["until"]
+
+
+class Survey(memory["Article"]):
+    def do_GET(self):
+        if self.path == "/survey":
+            # Stay below 1 GiB even when the test runs without a page limit.
+            return self.send(b"""<!doctype html><title>Reading scans</title>
+                <h1>Observatory archive</h1><p>Reading 52 scans from the summit.</p>
+                <script>
+                const scans = []
+                function read() {
+                    scans.push(new Uint8Array(16 * 1024 * 1024).fill(scans.length + 1))
+                    if (scans.length < 52) setTimeout(read, 55)
+                    else {
+                        document.title = "Survey loaded"
+                        fetch('/visible', {method: 'POST'})
+                    }
+                }
+                setTimeout(read, 500)
+                </script>""")
+        if self.path in ("/normal", "/mono"):
+            return self.send(b"""<!doctype html><title>Reading fonts</title>
+                <style>@font-face {font-family: chart; src: url('/chart.ttf')}
+                body {font: 24px chart}</style><p>Summit elevation</p>
+                <script>
+                document.fonts.ready.then(() => {
+                    const pen = document.createElement('canvas').getContext('2d')
+                    pen.font = '24px chart'
+                    const mono = pen.measureText('iii').width == pen.measureText('WWW').width
+                    if ([...document.fonts][0].status === 'loaded')
+                        document.title = mono ? 'Monospace' : 'Proportional'
+                })
+                </script>""")
+        if self.path == "/chart.ttf":
+            self.server.requests += 1
+            return self.send(self.server.font, "font/ttf")
+        super().do_GET()
+
+
+def close(desk, window):
+    fd = os.pidfd_open(window["pid"])
+    try:
+        desk.ipc("close", id=window["id"])
+        assert select.select([fd], [], [], 8)[0], "Browser stayed open"
+    finally:
+        os.close(fd)
+
+
+def fonts(desk, server, url):
+    """The same URL and size can carry a different font after an edit."""
+    folder = HERE.parents[1] / "data/fonts"
+    normal = (folder / "NotoSans[wght].ttf").read_bytes()
+    mono = (folder / "NotoSansMono[wght].ttf").read_bytes()
+    assert len(normal) > len(mono) > 400000, "Check out the two test fonts with Git LFS"
+    server.font, server.requests = normal, 0
+    window = desk.launch(url + "/normal")
+    desk.wait_title("Proportional")
+
+    def buffers():
+        tree = desk.sample(window["pid"])["tree"]
+        result = set()
+        for child, process in tree.items():
+            if process["name"] != "ladybird-gpu":
+                continue
+            for descriptor in Path(f"/proc/{child}/fd").iterdir():
+                try:
+                    info = descriptor.stat()
+                    if info.st_size == len(normal) and str(descriptor.readlink()).startswith("/memfd:"):
+                        result.add(info.st_ino)
+                except FileNotFoundError:
+                    pass
+        return result
+
+    original = until(buffers)
+    assert len(original) == 1
+    desk.key(125, 19)
+    until(lambda: server.requests >= 2)
+    desk.wait_title("Proportional")
+    # Paint the changed face too. Both paints must reach the compositor
+    # before we count its retained font files.
+    server.font = mono.ljust(len(normal), b"\0")
+    desk.navigate(url + "/mono")
+    desk.wait_title("Monospace")
+    until(lambda: len(buffers()) >= 2)
+    desk.drawn()
+    retained = buffers()
+    assert original < retained and len(retained) == 2, "Reload kept another copy of an unchanged font"
+    close(desk, window)
+    print("Reload reused the font. A different face of the same size appeared after the edit.")
+
+
+def limits(desk, server, url, destination):
+    def change(mib):
+        settings = desk.ipc("get_settings")["settings"]
+        settings["browser"]["page_limit_mib"] = mib
+        assert desk.ipc("set_settings", settings=settings)["type"] == "ok"
+        assert desk.ipc("get_settings")["settings"]["browser"]["page_limit_mib"] == mib
+
+    def visible(name):
+        return any(node.get("name") == name for node in desk.nodes())
+
+    def find_enabled():
+        return next(item["enabled"] for item in desk.ask(menus=True)["entries"] if item["command"] == "find")
+
+    # A 4 GiB computer gives Browser 2 GiB and each page 1 GiB on Automatic.
+    env = {"OLO_BROWSER_MEMORY_MIB": 2048}
+    change(512)
+    window = desk.launch(url + "/survey", env={**env, "OLO_BROWSER_TEST_MEMORY_TIMER": 1})
+    until(lambda: visible("This page ran out of memory."), 15)
+    assert desk.control("Raise Limit…")
+    assert not find_enabled()
+    desk.still(destination / "stopped.png")
+    desk.command("review")
+    assert desk.ask(invoke="tasks")["ok"]
+    until(lambda: (desk.window() or {}).get("title") == "Browser Task Manager")
+    until(lambda: visible("Out of memory"))
+    assert visible("2 GiB") and visible("512 MiB") and not visible("No cgroup")
+    desk.still(destination / "tasks.png")
+    desk.command("review")
+    desk.ipc("close", id=desk.window()["id"])
+    until(lambda: (desk.window() or {}).get("id") == window["id"])
+    def preferences():
+        return next((w for w in desk.ipc("list_windows")["windows"]
+                     if w["app_id"] == "olo.preferences" and w["focused"] and desk.mapped(w)), None)
+
+    desk.button("Raise Limit…")
+    panel = until(preferences)
+    until(lambda: any(n["role"] == "ComboBox" and n.get("name") == "Limit per page" and n.get("focused")
+                      for w in desk.measure["ask"](panel["pid"], {"tree": True}) for n in w["nodes"]))
+
+    def notice(text):
+        def present():
+            return any(n.get("name") == text for w in desk.measure["ask"](panel["pid"], {"tree": True}) for n in w["nodes"])
+        until(present)
+
+    notice("The limit is 512 MiB per page.")
+    change(1024)
+    notice("The limit is 512 MiB per page until Browser restarts, then 1 GiB.")
+    change(512)
+    notice("The limit is 512 MiB per page.")
+    change(1024)
+    notice("The limit is 512 MiB per page until Browser restarts, then 1 GiB.")
+    close(desk, window)
+    notice("The limit is 1 GiB per page.")
+    desk.ipc("close", id=panel["id"])
+    change(0)
+    print("The Hub timer enforced 512 MiB. Task Manager showed why the page stopped.")
+
+    window = desk.launch(url + "/survey", env=env)
+    desk.wait_title("Survey loaded")
+    assert find_enabled()
+    assert desk.ask(invoke="tasks")["ok"]
+    until(lambda: (desk.window() or {}).get("title") == "Browser Task Manager")
+    until(lambda: visible("1 GiB"))
+    print("Automatic let the same page finish after restart with a 1 GiB limit.")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("destination", type=Path)
+    args = cli.parse_args()
+    args.destination.mkdir(parents=True, exist_ok=False)
+    with memory["origins"](1, Survey) as (server,), desktop["private"]() as desk:
+        url = f"http://127.0.0.1:{server.server_port}"
+        fonts(desk, server, url)
+        limits(desk, server, url, args.destination)
+
+
+if __name__ == "__main__":
+    main()

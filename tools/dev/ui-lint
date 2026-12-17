@@ -100,7 +100,7 @@ TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
 
 # Preferences' panels (Bluetooth stays out of test runs; AirPods needs
 # its fake device).
-PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps", "deskbar", "display", "gpus", "integrations", "keyboard", "network", "notifications",
+PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps", "deskbar", "display", "gpus", "hot-corners", "integrations", "keyboard", "notifications",
           "performance", "power", "screensaver", "security", "services", "sound", "themes", "touchid", "touchpad", "windows", "workspaces", "about"]
 
 # The apps' panes, and each one's sections as its sidebar names them
@@ -109,9 +109,11 @@ PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps
 # the way an app's menu and the palette open it (`--tab`), since a
 # sidebar's rows aren't tabs the lint clicks.
 PANES = {
+    "network": ["Wi-Fi", "Ethernet", "VPN", "Service Order", "DNS", "Hosts", "Shaping", "Details"],
     "rex": ["General", "Appearance", "Agents", "Hosts", "Ports", "Remote Access", "Diagnostics"],
     "terminal": ["General", "Appearance", "Coding Agents", "GitHub"],
     "tracker": ["Windows", "Default Apps"],
+    "browser": ["General", "Tabs and Memory", "Privacy", "Site Permissions", "Downloads"],
     "chrome": ["General", "Default Apps"],
     "mail": ["Accounts", "Assistant"],
     "calendar": ["Accounts", "Assistant"],
@@ -145,6 +147,8 @@ def apps(home):
         # (Made up: never the person's kache, its service or its files.)
         # (Its demo calendars, on a server of its own in the process, on a
         # day of its own: no account, the same picture every day.)
+        # Browser opens its native Start Page without an engine install.
+        ("Browser", ["olo-browser"], {}, False),
         ("Calendar", ["olo-calendar"], {"OLO_CALENDAR_DEMO": "1", "OLO_CALENDAR_NOW": "2026-11-18T10:30"}, False),
         # (The stand-in camera: never the computer's, whose light would
         # come on.)
@@ -305,7 +309,7 @@ def sh(*args, check=False):
     env["TSESSION_PROFILE"] = PROFILE
     # (The tree's own builds alone: never a program from the PATH.)
     env["TSESSION_TREE_ONLY"] = "1"
-    r = subprocess.run(["/usr/bin/python3", TSESSION, *args], capture_output=True, text=True, env=env)
+    r = subprocess.run([sys.executable, TSESSION, *args], capture_output=True, text=True, env=env)
     if check and r.returncode:
         raise RuntimeError(f"tsession {' '.join(args)}: {r.stderr or r.stdout}")
     return r.stdout
@@ -3885,8 +3889,8 @@ def main():
     # (Stopped, it ends what it started before it goes: end_started.)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, end_started)
-    env = dict(os.environ, PATH="/usr/bin:" + os.environ.get("PATH", ""))
-    made = subprocess.run([os.path.join(ROOT, "tools/dev/fixture-home"), master], capture_output=True, text=True, env=env)
+    env = dict(os.environ, PATH="/usr/bin:" + os.environ.get("PATH", ""), OLO_TEST_PYTHON=sys.executable)
+    made = subprocess.run(["bash", os.path.join(ROOT, "tools/dev/fixture-home"), master], capture_output=True, text=True, env=env)
     if made.returncode:
         subprocess.run(["rm", "-rf", work])
         sys.exit(f"tools/dev/fixture-home failed: {made.stderr}")

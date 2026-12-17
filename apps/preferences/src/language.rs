@@ -48,14 +48,15 @@ pub fn tell_others(code: &str) {
 
 pub fn ui(ui: &mut Ui) {
     let now = chosen(&ui.s.language);
-    ui.bbox("Language", |ui| {
+    let width = ui.width() - 2.0 * olo_kit::metrics::WINDOW_INSET;
+    ui.settings_section("Language", |ui| {
         // (Each in itself, as it would want to be found; never translated.)
         let names: Vec<SharedString> = words::LANGUAGES.iter().map(|l| SharedString::from(if l.name == l.english { l.name.to_owned() } else { format!("{} ({})", l.name, l.english) })).collect();
         let saved = ui.s.language.clone();
         ui.menu_with_probe(
             "language",
             (names, now),
-            |f| f.label("Olo’s language:"),
+            |f| f.label("Olo’s language:").width(width),
             move |s| s.language = saved.clone(),
             |s, i| s.language = if i == 0 { String::new() } else { words::LANGUAGES[i].code.to_owned() },
         );
@@ -70,7 +71,7 @@ pub fn ui(ui: &mut Ui) {
         }
         ui.note("Olo’s windows change at once. Other programs take it as they next start, in the languages they have.");
     });
-    ui.bbox("Formats", |ui| {
+    ui.settings_section("Formats", |ui| {
         ui.note("Dates, times and numbers follow this computer’s region for now (its LANG). Date & Time sets the clock’s 12 or 24 hours.");
     });
 }

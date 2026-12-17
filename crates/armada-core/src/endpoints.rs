@@ -137,7 +137,7 @@ impl Supervisor {
 
 /// A line of at most `max` bytes from `reader`, its newline left off, read by `deadline`:
 /// none past it, at its end, or longer.
-fn read_line_by(reader: &mut BufReader<UnixStream>, max: usize, deadline: Instant) -> Option<Vec<u8>> {
+pub(crate) fn read_line_by(reader: &mut BufReader<UnixStream>, max: usize, deadline: Instant) -> Option<Vec<u8>> {
     use std::io::BufRead as _;
     let mut line = Vec::new();
     loop {
@@ -1672,7 +1672,7 @@ fn waits(request: &olo_armada_proto::Request) -> bool {
     match request {
         Request::Wait { peek, .. } => !peek,
         Request::Watch { timeout_secs, .. } => *timeout_secs > 0,
-        Request::JobWait { .. } | Request::SlotAcquire { .. } | Request::AgentHook { .. } => true,
+        Request::VaultSign { .. } | Request::JobWait { .. } | Request::SlotAcquire { .. } | Request::AgentHook { .. } => true,
         _ => false,
     }
 }
@@ -1728,6 +1728,19 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
             if !people && olo_armada_proto::is_full_id(revision) {
                 let caller = CallerContext { principal, ..Default::default() };
                 let _ = engine.mcp_pipe(caller, revision, reader, out);
+            }
+            return;
+        }
+        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::helm_preview::HELM_PREVIEW_HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+            if people && matches!(principal, Principal::Operator) && let Ok(user) = serde_json::from_str(header) {
+                // The first Watch may already be buffered behind the header.
+                engine.preview_socket(user, reader);
+            }
+            return;
+        }
+        if let Some(header) = trimmed.strip_prefix(olo_armada_proto::helm::HEADER).and_then(|rest| rest.strip_prefix(' ')) {
+            if people && matches!(principal, Principal::Operator) && reader.buffer().is_empty() {
+                engine.serve_helm(header, out);
             }
             return;
         }
@@ -1811,7 +1824,14 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
                 // taking nothing.)
                 // (Its pid and user too, which every kernel says: a hook's sender where the
                 // kernel gives no pidfd, before Linux 6.5.)
-                let asker = matches!(env.request, olo_armada_proto::Request::SlotAcquire { .. } | olo_armada_proto::Request::AgentHook { .. } | olo_armada_proto::Request::Wait { .. }).then(|| peer_pidfd(&out)).flatten();
+                let asker = match &env.request {
+                    olo_armada_proto::Request::VaultSign { .. } => {
+                        let Ok(socket) = out.try_clone() else { return };
+                        Some(olo_armada_proto::Asker(Arc::new(socket.into())))
+                    }
+                    olo_armada_proto::Request::SlotAcquire { .. } | olo_armada_proto::Request::AgentHook { .. } | olo_armada_proto::Request::Wait { .. } => peer_pidfd(&out),
+                    _ => None,
+                };
                 let cred = peer_cred(&out);
                 env.caller = CallerContext {
                     principal: principal.clone(),

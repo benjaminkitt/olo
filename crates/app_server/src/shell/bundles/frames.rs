@@ -24,6 +24,14 @@ struct Place {
     hidden: Option<u64>,
 }
 
+fn collect_member(groups: &mut Vec<(Place, Vec<WindowElement>)>, place: Place, w: &WindowElement) {
+    if let Some((_, mates)) = groups.iter_mut().find(|(p, _)| *p == place) {
+        mates.push(w.clone());
+    } else {
+        groups.push((place, vec![w.clone()]));
+    }
+}
+
 struct Stack {
     place: Place,
     frame: Frame,
@@ -56,6 +64,11 @@ impl std::fmt::Debug for Bundles {
 }
 
 impl Bundles {
+    /// Whether a tab is pressed or dragged (a hot corner waits).
+    pub(crate) fn tab_held(&self) -> bool {
+        self.bundle_drag.is_some()
+    }
+
     fn record(&self, window: u64) -> Option<&Record> {
         self.records.iter().find(|r| r.bundle.places.contains_key(&window))
     }
@@ -129,6 +142,15 @@ impl Bundles {
         Some(record.bundle.places.keys().copied().collect())
     }
 
+    pub(crate) fn hidden_selection(&self, id: u64) -> Option<u64> {
+        let record = self.record(id)?;
+        record.place.hidden?;
+        match record.bundle.target {
+            Target::Window(id) => Some(id),
+            Target::Bundle => None,
+        }
+    }
+
     fn reconcile(&mut self, stacks: Vec<Stack>) {
         self.dirty = false;
         self.restore_groups(&stacks);
@@ -138,7 +160,7 @@ impl Bundles {
                 owners[index].push(old);
             }
         }
-        for (Stack { place, frame }, mut sources) in stacks.into_iter().zip(owners) {
+        for (Stack { mut place, frame }, mut sources) in stacks.into_iter().zip(owners) {
             if sources.is_empty() {
                 continue;
             }
@@ -150,11 +172,17 @@ impl Bundles {
                 bundle.inside.extend(source.bundle.inside);
                 bundle.app_only |= source.bundle.app_only;
             }
+            let had_visible_window = bundle.minimized.len() < bundle.places.len();
             bundle.sync(&frame, &mut self.session);
             // The arriving front can itself be a member of a bundle
             // that joined this frame. It stays put away.
             if matches!(bundle.target, Target::Window(id) if bundle.contains(id)) {
                 bundle.target = Target::Bundle;
+            }
+            // Deskbar hides an app one window at a time. Once the last
+            // one goes, keep this stack apart exactly as Hide Group does.
+            if had_visible_window && bundle.count() > 0 && bundle.minimized.len() == bundle.places.len() {
+                place.hidden = Some(bundle.id);
             }
             self.records.push(Record { place, bundle, view });
         }
@@ -213,7 +241,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let stack = self.live_stack(w)?;
         self.bundles.hide(&stack)?;
         let mates = self.groups.mates(w);
-        self.minimize_stack(&mates);
+        self.minimize_stack(if mates.is_empty() { std::slice::from_ref(w) } else { &mates });
         Ok(())
     }
 
@@ -251,48 +279,76 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.bundles.returns.claimed.is_empty() {
             self.bundles.check_returned(&self.all_windows());
         }
-        let mut stacks = Vec::new();
-        for mates in self.groups.stacks() {
-            if !mates.iter().any(|w| self.bundles.knows(w.id())) {
-                continue;
+        // A bundle can have just one window left on screen. The tiler
+        // sees a lone window, but the panel still lists its parked mates.
+        let mut groups: Vec<_> = self.groups.stacks().filter_map(|mates| Some((self.bundle_place(mates.last()?)?, mates.to_vec()))).collect();
+        for w in self.space.elements().filter(|w| w.decoration().group.is_none() && self.bundles.knows(w.id()) && self.groupable(w)) {
+            if let Some(place) = self.bundle_place(w) {
+                collect_member(&mut groups, place, w);
             }
-            let front = mates.last().unwrap();
-            let Some(place) = self.bundle_place(front) else { continue };
-            stacks.push(self.known_stack(place, mates));
         }
-
-        // sync_groups sees only the workspaces on screen. The parked
-        // windows still have a display, a workspace and a grouping rule.
-        let mut away: Vec<(Place, Vec<WindowElement>)> = Vec::new();
         for w in self.parked.0.borrow().iter().filter(|w| w.alive() && self.groupable(w)) {
-            let hidden = self.bundles.hidden_group(w.id());
-            if w.meta().minimized.get() && hidden.is_none() {
+            if w.meta().minimized.get() && !self.bundles.knows(w.id()) {
                 continue;
             }
-            let Some(output) = self.display_of(w) else { continue };
-            let workspace = self.workspace_of(w);
-            let Some(key) = self.group_key_in(w, || self.mode_of(&output, workspace) == olo_protocol::WindowingMode::Focus) else { continue };
-            let place = Place { key, display: output.name(), workspace, hidden };
-            if let Some((_, group)) = away.iter_mut().find(|(p, _)| *p == place) {
-                group.push(w.clone());
-            } else {
-                away.push((place, vec![w.clone()]));
+            if let Some(place) = self.parked_bundle_place(w) {
+                collect_member(&mut groups, place, w);
             }
         }
-        for (place, mates) in away {
-            if mates.len() > 1 && mates.iter().any(|w| self.bundles.knows(w.id())) {
-                stacks.push(self.known_stack(place, &mates));
-            }
-        }
+        let known = |mates: &[WindowElement]| mates.len() > 1 && mates.iter().any(|w| self.bundles.knows(w.id()));
+        let stacks = groups.into_iter().filter(|(_, mates)| known(mates)).map(|(place, mates)| self.known_stack(place, &mates)).collect();
         self.bundles.reconcile(stacks);
         self.reveal_dialog_owners();
         self.refresh_bundle_focus();
     }
 
+    fn parked_bundle_place(&self, w: &WindowElement) -> Option<Place> {
+        let output = self.display_of(w)?;
+        let workspace = self.workspace_of(w);
+        let key = self.group_key_in(w, || self.mode_of(&output, workspace) == olo_protocol::WindowingMode::Focus)?;
+        Some(Place { key, display: output.name(), workspace, hidden: self.bundles.hidden_group(w.id()) })
+    }
+
+    // Recheck the parked windows when a menu or a click arrives. A window
+    // can move or close between the last group sync and the action.
+    pub(super) fn bundle_mates(&self, window: &WindowElement) -> Vec<WindowElement> {
+        let mut mates = self.groups.mates(window);
+        let Some(record) = self.bundles.record(window.id()) else { return mates };
+        if record.bundle.minimized.is_empty() || record.place.hidden.is_some() {
+            return mates;
+        }
+        if mates.is_empty() && self.space.element_location(window).is_some() {
+            mates.push(window.clone());
+        }
+        for w in self.parked.0.borrow().iter() {
+            if record.bundle.minimized.contains(&w.id()) && w.alive() && w.meta().minimized.get() && self.parked_bundle_place(w).as_ref() == Some(&record.place) {
+                mates.push(w.clone());
+            }
+        }
+        mates
+    }
+
     fn known_stack(&self, place: Place, mates: &[WindowElement]) -> Stack {
-        let front = mates.last().unwrap().id();
-        let tabs = groups::in_tab_order(mates).iter().map(|w| self.bundle_tab(w, place.hidden.is_some())).collect();
+        let front = mates.iter().rev().find(|w| !w.meta().minimized.get()).unwrap_or_else(|| mates.last().unwrap()).id();
+        let tabs = groups::in_tab_order(mates).iter().map(|w| self.bundle_tab(w, true)).collect();
         Stack { place, frame: Frame { tabs, front, hold: None } }
+    }
+
+    // Show Selected and Show All can expose several minimized windows.
+    // Bring them back without passing the keyboard through each one.
+    fn show_bundle_rows(&mut self, w: &WindowElement, selected: Option<&[u64]>) -> Option<Target> {
+        let b = &mut self.bundles.record_mut(w.id())?.bundle;
+        let restore: Vec<_> = b.minimized.intersection(&b.inside).filter(|id| selected.is_none_or(|ids| ids.contains(id))).copied().collect();
+        let target = match selected {
+            Some(ids) => b.show(ids)?,
+            None => b.show_all(&self.recent),
+        };
+        for id in restore {
+            if let Some(window) = self.window_by_id(id) {
+                self.unpark(&window);
+            }
+        }
+        Some(target)
     }
 
     fn reveal_dialog_owners(&mut self) {

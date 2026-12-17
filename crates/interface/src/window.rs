@@ -137,6 +137,7 @@ pub(crate) struct WindowCore {
     pub(crate) surface_id: Option<u32>,
     /// The display it's on, in points, if that's known.
     pub(crate) display: Option<Bounds<Pixels>>,
+    pub(crate) refresh_mhz: u32,
     pub(crate) dirty_views: Vec<ViewId>,
     pub(crate) paint_queue: Vec<NodeId>,
     /// Texts measured anew in the layout under way: drawn again.
@@ -237,6 +238,7 @@ pub(crate) struct WindowCore {
     /// The number of the input `mouse` came with (0: one the looper made
     /// itself, `click_at`).
     pub(crate) mouse_from: u64,
+    input_keycode: Option<u32>,
     /// Where the pointer last moved, kept by the stage: moves that
     /// mattered nowhere weren't sent (`pointer_at`).
     pub(crate) pointer: Arc<PointerPlace>,
@@ -258,6 +260,7 @@ pub(crate) struct WindowCore {
     /// What a button went down on, until it's let go.
     pub(crate) pressed: Vec<(NodeId, MouseDownEvent)>,
     pub(crate) focus: Option<NodeId>,
+    pub(crate) ime_surrounding: Option<Arc<crate::ImeSurrounding>>,
     /// A view to be given the keyboard once it's in the tree.
     pub(crate) pending_focus: Option<ViewId>,
     /// An element (by its focus handle) to be given it once it is.
@@ -268,6 +271,9 @@ pub(crate) struct WindowCore {
     /// An element to be given it once it's shown, if nothing has it
     /// then.
     pub(crate) fallback_focus: Option<u64>,
+    /// What the platform was last told takes typing where the keyboard
+    /// is, and what for (`tell_text_input`): None until told at all.
+    pub(crate) text_input_told: Option<Option<(crate::tree::NodeId, crate::TextPurpose)>>,
     /// Nodes that hear the pointer anywhere in the window.
     pub(crate) window_listeners: Vec<NodeId>,
     /// The window has the keyboard.
@@ -357,6 +363,9 @@ struct Listing {
 /// it (what holds it is hidden, or cut away whole): it shows nothing,
 /// whatever it draws next.
 const UNLISTED: u32 = u32::MAX - 1;
+/// The most bytes each side of the caret the input method is told
+/// (`WindowCx::set_ime_surrounding`): text-input-v3 takes 4,000 in all.
+const SURROUNDING: usize = 256;
 
 const EVERYWHERE: Bounds<ScaledPixels> = Bounds { origin: Point { x: ScaledPixels(-1.0e7), y: ScaledPixels(-1.0e7) }, size: Size { width: ScaledPixels(2.0e7), height: ScaledPixels(2.0e7) } };
 
@@ -590,6 +599,11 @@ pub(crate) fn open<V: View>(looper: &mut Looper, id: WindowId, params: WindowPar
     let mut core = Box::new(WindowCore::new(id, opened, title));
     core.shell = shell;
     core.offscreen = offscreen;
+    install(looper, core, building, build);
+    Ok(id)
+}
+
+fn install<V: View>(looper: &mut Looper, mut core: Box<WindowCore>, building: Instant, build: impl FnOnce(&mut Cx<V>) -> V) {
     {
         let mut cx = WindowCx { core: &mut core, looper };
         let root = cx.new_view(build);
@@ -608,12 +622,11 @@ pub(crate) fn open<V: View>(looper: &mut Looper, id: WindowId, params: WindowPar
         looper.set_state(Windows::default());
     }
     let windows = looper.state_mut::<Windows>().expect("set above");
-    windows.map.insert(id, core);
+    windows.map.insert(core.id, core);
     if !windows.hooked {
         windows.hooked = true;
         looper.on_idle(flush_all);
     }
-    Ok(id)
 }
 
 /// Does something with every window on a looper; `shown` alone, those
@@ -704,6 +717,7 @@ impl WindowCore {
             title,
             surface_id: opened.surface_id,
             display: opened.display,
+            refresh_mhz: opened.refresh_mhz,
             dirty_views: Vec::new(),
             paint_queue: Vec::new(),
             remeasured: Vec::new(),
@@ -742,6 +756,7 @@ impl WindowCore {
             guarding: Default::default(),
             mouse: Point::default(),
             mouse_from: 0,
+            input_keycode: None,
             pointer: opened.pointer,
             pointer_in: false,
             modifiers: Modifiers::default(),
@@ -751,10 +766,12 @@ impl WindowCore {
             drop_accept_sent: None,
             pressed: Vec::new(),
             focus: None,
+            ime_surrounding: None,
             pending_focus: None,
             pending_focus_handle: None,
             lost_focus: None,
             fallback_focus: None,
+            text_input_told: None,
             window_listeners: Vec::new(),
             active: false,
             closed: false,
@@ -1427,6 +1444,17 @@ impl Drop for WindowCore {
     }
 }
 
+/// The display has created a tip but its looper has yet to claim it.
+struct PendingTip(Option<WindowId>);
+
+impl Drop for PendingTip {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            close_surface(id);
+        }
+    }
+}
+
 /// The window's surface goes (sent to the display thread).
 fn close_surface(id: WindowId) {
     display().post(move |on| {
@@ -1441,14 +1469,16 @@ impl<'a> WindowCx<'a> {
     fn handle(&mut self, event: WindowEvent) {
         self.core.started.get_or_insert_with(Instant::now);
         match event {
-            WindowEvent::Input(input, number, command) => {
+            WindowEvent::Input(input, number, command, keycode) => {
                 self.core.answered = self.core.answered.max(number);
                 use crate::PlatformInput as I;
                 if matches!(input, I::MouseMove(_) | I::PointerArrived(_) | I::MouseDown(_) | I::MouseUp(_) | I::MouseExited(_) | I::ScrollWheel(_) | I::Pinch(_) | I::FileDrop(_)) {
                     self.core.mouse_from = number;
                 }
                 crate::platform::taking_input(command);
-                self.dispatch_input(input)
+                self.core.input_keycode = keycode;
+                self.dispatch_input(input);
+                self.core.input_keycode = None;
             }
             WindowEvent::Ime(ime) => self.dispatch_ime(ime),
             WindowEvent::Drawn(drawn) => self.offscreen_drawn(drawn),
@@ -1471,10 +1501,11 @@ impl<'a> WindowCx<'a> {
                 }
             }
             WindowEvent::Moved => {}
-            WindowEvent::Display(display) => {
+            WindowEvent::Display(display, refresh_mhz) => {
+                let changed = std::mem::replace(&mut self.core.refresh_mhz, refresh_mhz) != refresh_mhz;
                 // (On another display: the window's first view lays out by
                 // it, a kit's frame fitting the room there.)
-                if std::mem::replace(&mut self.core.display, display) != display
+                if (std::mem::replace(&mut self.core.display, display) != display || changed)
                     && let Some(root) = self.core.root_view
                 {
                     self.core.invalidate_view(root);
@@ -1902,6 +1933,9 @@ impl<'a> WindowCx<'a> {
                 self.focus_node(Some(node));
                 self.core.pending_focus = waiting;
             }
+            // (What takes typing, made again or turned off or on: the
+            // input method told.)
+            self.tell_text_input();
             bodies_done += bodies.elapsed();
             let core = &mut *self.core;
             // Where everything goes.
@@ -2059,12 +2093,20 @@ impl<'a> WindowCx<'a> {
         core.started = None;
         // Where other programs' pictures show now: where each was drawn,
         // moved as its node has been since (laid out elsewhere, scrolled).
+        // A view taken out of the tree keeps its node and its last drawing
+        // for when it is placed again, and a tab view keeps its other pages
+        // hidden. The pictures of both are left out, so the platform hides
+        // them, and their nodes stay listed to show them again later.
         let mut externals = Vec::new();
         if !core.with_externals.is_empty() {
             let nodes = std::mem::take(&mut core.with_externals);
             for id in nodes {
                 let Some(node) = core.nodes.get(id) else { continue };
                 let Some(notes) = node.notes.as_ref().filter(|n| !n.externals.is_empty()) else { continue };
+                if !core.is_shown(id) {
+                    core.with_externals.push(id);
+                    continue;
+                }
                 let shift = core.shift_at(id);
                 let moved = crate::point(node.bounds.origin.x - node.painted_at.x + shift.x, node.bounds.origin.y - node.painted_at.y + shift.y);
                 externals.extend(notes.externals.iter().map(|(key, b)| (*key, Bounds { origin: crate::point(b.origin.x + moved.x, b.origin.y + moved.y), size: b.size })));
@@ -2272,10 +2314,53 @@ impl<'a> WindowCx<'a> {
         self.core.window_listeners.iter().any(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.core.is_attached(*id))
     }
 
+    /// The evdev key number during a Wayland key event. Use it for a
+    /// physical key position such as a web page's KeyboardEvent.code.
+    /// Input method commits and synthetic kit events have no hardware key.
+    pub fn physical_keycode(&self) -> Option<u32> {
+        self.core.input_keycode
+    }
+
     /// Tells the input method where the text being typed is (its caret,
     /// in the window): its window opens beside it.
     pub fn set_ime_position(&mut self, bounds: Bounds<Pixels>) {
         self.on_display(move |window| window.update_ime_position(bounds));
+    }
+
+    /// Tells the input method the text around the caret of the element
+    /// with the keyboard, the caret's byte offset in it, and the other
+    /// end of the selection's (the caret's own when nothing is selected).
+    /// At most 256 bytes on each side of the caret are sent; a selection
+    /// reaching further ends where they do. A field for words calls this
+    /// as its caret moves, while it has the keyboard, so app_server's
+    /// accents can check that a held letter went in, and that nothing is
+    /// selected after it. A password field never calls it.
+    pub fn set_ime_surrounding(&mut self, text: &str, caret: usize, anchor: usize) {
+        let caret = caret.min(text.len());
+        let mut start = caret.saturating_sub(SURROUNDING);
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut end = caret.saturating_add(SURROUNDING).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.set_ime_surrounding_text(Some((&text[start..end], caret - start, anchor.clamp(start, end) - start)));
+    }
+
+    /// Offers the input method the text around the caret, excluding any
+    /// preedit. Cursor and anchor are byte offsets in this UTF-8 slice.
+    /// Wayland accepts at most 4000 bytes. Pass None for a protected field
+    /// or a view that cannot replace surrounding text. A change of focus
+    /// clears the offer.
+    pub fn set_ime_surrounding_text(&mut self, context: Option<(&str, usize, usize)>) {
+        let context = context.filter(|&(text, cursor, anchor)| text.len() <= 4000 && text.is_char_boundary(cursor) && text.is_char_boundary(anchor) && !text.contains('\0'));
+        if self.core.ime_surrounding.as_ref().map(|c| (c.text.as_str(), c.cursor, c.anchor)) == context {
+            return;
+        }
+        let next = context.map(|(text, cursor, anchor)| Arc::new(crate::ImeSurrounding { text: text.to_owned(), cursor, anchor }));
+        self.core.ime_surrounding = next.clone();
+        self.on_display(move |window| window.update_ime_surrounding(next));
     }
 
     // ---- Windows on this looper ----
@@ -2372,6 +2457,59 @@ impl<'a> WindowCx<'a> {
         let Some(done) = self.window_state::<OffscreenWait>().done.take() else { return };
         done(drawn, self);
         self.close_window();
+    }
+
+    /// Start a text tip without making its owner wait for a surface.
+    /// On this looper, `ready` gets the handle if the tip opened and
+    /// the owner is still shown.
+    /// It can decline the tip or give its current contents and size.
+    /// Returning None means the display is gone and no reply will come.
+    pub fn open_text_tip<V: View>(
+        &mut self,
+        anchor: Bounds<Pixels>,
+        place: crate::TipPlace,
+        initial: (f32, f32),
+        ready: impl FnOnce(&mut Looper, Option<LocalWindow<V>>) -> Option<(V, (f32, f32))> + Send + 'static,
+    ) -> Option<WindowId> {
+        let parent = self.core.id;
+        let id = display().next_window_id();
+        let kind = crate::WindowKind::Tip { parent, anchor, place, takes_pointer: false };
+        let mut params = crate::WindowSpec { kind, focus: false, ..crate::WindowSpec::new("", initial.0, initial.1) }.params();
+        params.opener = Some(parent);
+        let looper = self.looper.handle();
+        display()
+            .try_post(move |on| {
+                let link = WindowLink { looper: looper.clone(), id };
+                let opened = on.open_window(id, params, link).map(|window| (window, PendingTip(Some(id))));
+                // Queue the reply before the display dispatches the new
+                // window's events. A dropped reply must close its surface too.
+                looper.post(move |looper| {
+                    let owner = looper.state::<Windows>().and_then(|w| w.map.get(&parent)).is_some_and(|c| !c.closed && !c.state.hidden);
+                    let (opened, mut pending) = match opened {
+                        Ok(opened) if owner => opened,
+                        other => {
+                            if let Err(e) = other {
+                                tracing::warn!("could not open a tip: {e:#}");
+                            }
+                            ready(looper, None);
+                            return;
+                        }
+                    };
+                    let tip = LocalWindow { id, _view: std::marker::PhantomData };
+                    let Some((view, (w, h))) = ready(looper, Some(tip)) else { return };
+                    let building = Instant::now();
+                    let mut core = Box::new(WindowCore::new(id, opened, "".into()));
+                    pending.0 = None;
+                    core.owner = Some(parent);
+                    install(looper, core, building, |cx| {
+                        if (w, h) != initial {
+                            cx.resize_window(size(px(w), px(h)));
+                        }
+                        view
+                    });
+                });
+            })
+            .then_some(id)
     }
 
     pub fn open_window_here<V: View>(&mut self, spec: crate::WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V) -> Option<LocalWindow<V>> {
@@ -2618,7 +2756,7 @@ impl<'a> WindowCx<'a> {
             crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }),
             crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: 1 }),
         ] {
-            self.looper.defer(move |looper| deliver(looper, id, WindowEvent::Input(input, 0, false)));
+            self.looper.defer(move |looper| deliver(looper, id, WindowEvent::Input(input, 0, false, None)));
         }
     }
 
@@ -2775,6 +2913,19 @@ impl<'a> WindowCx<'a> {
         rx
     }
 
+    /// Where a window with no display was last told its external
+    /// pictures show (`Painter::place_external`), as a compositor would
+    /// be told: those not listed are hidden. Read on the display thread,
+    /// after what it was sent before.
+    #[doc(hidden)]
+    pub fn headless_externals(&self) -> std::sync::mpsc::Receiver<Vec<(u64, Bounds<Pixels>)>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.on_display(move |window| {
+            let _ = tx.send(window.placed_externals());
+        });
+        rx
+    }
+
     /// Shows `buffer` as the picture `key` (another program's memory on
     /// the GPU, an Agent Screen's frame), in place of the one before,
     /// where a drawing placed it (`Painter::place_external`), at once,
@@ -2783,6 +2934,12 @@ impl<'a> WindowCx<'a> {
     /// with it. None lets `key` go with its buffers.
     pub fn set_external_buffer(&self, key: u64, buffer: Option<crate::ExternalBuffer>) {
         self.on_display(move |window| window.set_external_buffer(key, buffer));
+    }
+
+    /// Show a checked bitmap or dma-buf where `Painter::place_external`
+    /// placed it. Use `set_external_buffer(key, None)` to retire the surface.
+    pub fn present_external(&self, key: u64, frame: crate::ExternalFrame) {
+        self.on_display(move |window| window.present_external(key, frame));
     }
 
     /// Stops a timer (`Cx::every`, `Cx::after_do`): it doesn't fire
@@ -3142,6 +3299,11 @@ impl<'a> WindowCx<'a> {
         self.core.display
     }
 
+    /// The refresh rate of this window's output, when the display reports one.
+    pub fn display_refresh_hz(&self) -> Option<f64> {
+        (self.core.refresh_mhz >= 10_000).then(|| f64::from(self.core.refresh_mhz) / 1000.)
+    }
+
     /// Whether the window is a surface of the desktop's own (a layer's,
     /// the lock screen's): it belongs to its display.
     pub fn is_shell_surface(&self) -> bool {
@@ -3374,4 +3536,45 @@ fn inset_across(b: Bounds<Pixels>, (left, right): (f32, f32)) -> Bounds<Pixels> 
     }
     let width = (b.size.width - px(left + right)).max(px(0.0));
     Bounds { origin: point(b.origin.x + px(left), b.origin.y), size: size(width, b.size.height) }
+}
+
+#[test]
+fn the_owner_can_close_before_a_tip_opens_even_if_its_looper_ends() {
+    use std::sync::mpsc;
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    struct Owner;
+    impl View for Owner {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> crate::Element {
+            crate::div()
+        }
+    }
+    crate::clock_tests::program();
+    for gone in [false, true] {
+        let mut looper = Looper::new("Shelf");
+        let parent = display().next_window_id();
+        open(&mut looper, parent, crate::WindowSpec::new("Shelf", 200., 100.).params(), "Shelf".into(), |_| Owner).unwrap();
+        let (release, wait) = mpsc::channel();
+        display().post(move |_| {
+            wait.recv_timeout(HANG_GUARD).expect("the owner can take input while the display is busy");
+        });
+        let tip = with_window(&mut looper, parent, |cx| {
+            let tip = cx.open_text_tip::<Owner>(Default::default(), crate::TipPlace::Below, (80., 36.), |_, tip| {
+                assert!(tip.is_none(), "a tip opened after its owner closed");
+                None
+            });
+            cx.close_window();
+            tip.unwrap()
+        })
+        .unwrap();
+        let mut owner = (!gone).then_some(looper);
+        release.send(()).unwrap();
+        // Drain creation, its reply (if the owner still has a looper),
+        // and the disposal of any surface the display made.
+        display().ask(|_| ()).unwrap();
+        if let Some(looper) = &mut owner {
+            looper.run_until_dry();
+        }
+        assert_eq!(display().ask(move |on| on.stage(tip).is_none()), Some(true));
+    }
 }

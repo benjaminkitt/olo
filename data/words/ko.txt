@@ -766,6 +766,9 @@ About {}
 About…
 정보…
 
+Above the Tray
+트레이 위
+
 Acceleration:
 가속:
 
@@ -2215,6 +2218,9 @@ At the Bottom
 At the Start
 맨 앞에
 
+At the Top
+맨 위
+
 At the start
 맨 앞에
 
@@ -2965,6 +2971,24 @@ Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
 카메라가 {}을(를) 열지 못했습니다.
 
+Camera key failed
+카메라 키 실패
+
+Camera not found
+카메라를 찾을 수 없음
+
+Camera off
+카메라 꺼짐
+
+Camera on
+카메라 켜짐
+
+Camera still off
+카메라가 아직 꺼져 있음
+
+Camera still on
+카메라가 아직 켜져 있음
+
 Can't make {}: {}
 {} 생성 실패: {}
 
@@ -3057,18 +3081,6 @@ Cap unwritten data in memory
 
 Caps Lock is another Control key
 Caps Lock을 Control 키로 사용
-
-Turn on another display before switching off {}.
-{}을(를) 끄기 전에 다른 디스플레이를 켜세요.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo가 {}을(를) 끄지 못했습니다. 디스플레이가 여전히 켜져 있습니다.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설정을 확인하세요.
-
-{} is switched off.
-{}이(가) 꺼져 있습니다.
 
 Capture Client Requests Again
 클라이언트 요청 다시 기록
@@ -3334,11 +3346,20 @@ Choose None
 Choose None of These {n}
 other: {n}개 모두 선택 해제
 
+Choose Problems
+문제 선택
+
+Choose Recommendations
+권장 사항 선택
+
 Choose SSH Key…
 SSH 키 선택…
 
 Choose Selected
 선택한 항목 선택
+
+Choose Suggestions
+제안 선택
 
 Choose These {n}
 other: 이 {n}개 선택
@@ -3621,6 +3642,9 @@ Click a ring to go into a folder, the middle to go back up; drag anything you do
 
 Click a shortcut to give it other keys.
 단축키를 클릭해 다른 키를 지정하세요.
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+작업 공간을 클릭하여 전환합니다. 창을 다른 작업 공간으로 끌어 이동합니다.
 
 Click an event to see it here; double-click it to change it.
 일정을 클릭하면 여기에 표시되고, 두 번 클릭하면 수정할 수 있습니다.
@@ -5068,6 +5092,9 @@ Deskbar는 창을 가리지 않는 오른쪽 위에서만 접을 수 있습니�
 Deskbar shows: {}
 Deskbar 표시: {}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar가 중지되었습니다. Olo가 다섯 번 다시 시작을 시도했습니다. 서비스에서 Deskbar를 선택하면 로그를 보거나 다시 시작할 수 있습니다.
+
 Deskbar:
 Deskbar:
 
@@ -5373,6 +5400,9 @@ Don’t Cancel
 
 Don’t Make It
 만들지 않음
+
+Don’t Save
+저장 안 함
 
 Don’t Trust
 신뢰하지 않음
@@ -6144,6 +6174,9 @@ Everything else's brightness
 
 Everything it needs looked for, in {}.
 {}에서 필요한 항목을 모두 확인했습니다.
+
+Exit Full Screen
+전체 화면 종료
 
 Exit code
 종료 코드
@@ -7483,6 +7516,9 @@ Hits
 Hold Fn (🌐) for F1 to F12.
 Fn(🌐)을 누른 채 F1~F12를 누르세요.
 
+Hold a letter for its accents
+글자를 길게 눌러 악센트 문자 보기
+
 Hold duration:
 누르는 시간:
 
@@ -7617,6 +7653,9 @@ TLS를 통한 IMAP은 포트 993을 씁니다.
 
 INI
 INI
+
+Leftovers
+남은 파일
 
 IP Address: {}
 IP 주소: {}
@@ -8017,6 +8056,9 @@ Install the Helper…
 Install the Rule
 규칙 설치
 
+Install the Service
+서비스 설치
+
 Install the Vault service again if it doesn’t start.
 금고 서비스가 시작되지 않으면 다시 설치하세요.
 
@@ -8395,8 +8437,23 @@ Next Camera
 No Camera
 카메라 없음
 
+No app can use it
+어떤 앱도 사용할 수 없음
+
+No built-in camera
+내장 카메라 없음
+
+Olo Doctor sets up this key
+Olo Doctor에서 이 키를 설정합니다
+
 Olo can’t verify the fan record
 Olo가 팬 기록을 확인할 수 없습니다
+
+Olo couldn’t confirm it’s the same camera
+Olo가 같은 카메라인지 확인하지 못했습니다
+
+Olo couldn’t read the cameras
+Olo가 카메라를 읽지 못했습니다
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo가 Chrome 선택을 저장하지 못했습니다. 다시 시도하거나 ‘Olo 자체 사본 다운로드’를 선택하세요.
@@ -8407,8 +8464,20 @@ Olo found no camera on this computer.
 Olo isn’t allowed to open {}.
 Olo에 {}을(를) 열 권한이 없습니다.
 
+Olo couldn’t turn off {}
+{}을(를) 끌 수 없음
+
+Olo couldn’t turn on {}
+{}을(를) 켤 수 없음
+
 Olo saved your choice but couldn’t start the installed Chrome.
 선택을 저장했지만 설치된 Chrome을 실행하지 못했습니다.
+
+Olo's camera key service is out of date
+Olo의 카메라 키 서비스가 오래되었습니다
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Olo의 카메라 서비스가 실행 중입니다(olo-camera.service). 카메라는 키를 눌러야만 다시 켜집니다.
 
 Olo’s fan curve
 Olo 팬 곡선
@@ -8476,6 +8545,15 @@ The camera stopped as the video started.
 The photo couldn’t be saved: {}
 사진을 저장하지 못했습니다: {}
 
+The camera key can turn the camera off
+카메라 키로 카메라를 끌 수 있음
+
+The camera key can't turn the camera off
+카메라 키로 카메라를 끌 수 없음
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+키보드의 카메라 키로 내장 카메라를 모든 프로그램에서 한 번에 끌 수 있습니다. 적외선 카메라도 함께 꺼지므로 얼굴 잠금 해제는 기다립니다. 키를 다시 눌러야만 다시 켜집니다. 어떤 프로그램도 키를 보내서 켤 수 없습니다. 전환은 커널이 하며 관리자만 허용할 수 있습니다. 이 수정은 olo-camera-key를 root로 실행하는 olo-camera.service를 설치합니다. 이 서비스는 키보드에서 직접 키를 읽습니다.
+
 The power modes can't set the fans
 전원 모드가 팬을 설정할 수 없음
 
@@ -8506,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 비디오를 시작하지 못했습니다: {}
 
+The workspace pager appears when Deskbar is in a corner.
+Deskbar를 모서리에 두면 작업 공간 목록이 표시됩니다.
+
 There isn’t enough USB bandwidth for {}.
 {}에 필요한 USB 대역폭이 부족합니다.
 
@@ -8517,6 +8598,12 @@ Timer:
 
 Video
 비디오
+
+Remove the partial files from {n} interrupted downloads.
+other: 중단된 다운로드 {n}개가 남긴 파일을 삭제합니다.
+
+Clean pacman’s package cache?
+pacman의 패키지 캐시를 정리할까요?
 
 Your account can’t read {}.
 사용자 계정에서 {}을(를) 읽을 수 없습니다.
@@ -8574,6 +8661,12 @@ the sound server stopped
 
 there was no microphone
 마이크가 없었습니다
+
+Update the Service
+서비스 업데이트
+
+{n} interrupted downloads
+other: 중단된 다운로드 {n}개
 
 {} from {} replaces {}, which is removed.
 {1}의 {0}이(가) {2}을(를) 대체하며, 대체되는 패키지는 제거됩니다.
@@ -10960,6 +11053,9 @@ Nice
 Night Mode
 야간 모드
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11107,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 선택한 할 일 없음
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-VPN이 없습니다. WireGuard 설정을 가져오거나 제공업체 앱에서 추가하세요.
+No VPNs
+VPN이 없습니다
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+WireGuard 설정을 가져오거나 제공업체 앱에서 추가하세요.
 
 No account
 계정 없음
@@ -12724,6 +12823,9 @@ Open Saved Group
 Open Screenshot
 스크린샷 열기
 
+Open Services
+서비스 열기
+
 Open Sign-In Page
 로그인 페이지 열기
 
@@ -12888,6 +12990,9 @@ Order:
 
 Original
 원본
+
+Orrery
+Orrery
 
 Other
 기타
@@ -13965,6 +14070,9 @@ Rain and ice pellets
 
 Rain and snow
 비, 눈
+
+Raise Limit…
+한도 높이기…
 
 Raise Soft Limit to Hard
 소프트 한도를 하드 한도까지 올리기
@@ -16216,6 +16324,9 @@ Show the phone’s other notifications
 Show the places a window can go
 창을 놓을 수 있는 자리 보이기
 
+Show the time
+시간 표시
+
 Show typing immediately
 입력 즉시 표시
 
@@ -16455,6 +16566,9 @@ Sleeping
 
 Sleet
 진눈깨비
+
+Slipstream
+Slipstream
 
 Slot {}
 슬롯 {}
@@ -21163,6 +21277,12 @@ Workspace 8
 Workspace 9
 작업 공간 9
 
+Workspace Pager
+작업 공간 목록
+
+Workspace {}
+작업 공간 {}
+
 Workspace:
 작업 공간:
 
@@ -21589,6 +21709,9 @@ other: 외 패널 {n}개
 and {} more
 외 {}개
 
+another action replaced the quit
+다른 작업이 종료를 대체했습니다.
+
 another program set the fans’ curves
 다른 프로그램이 팬 곡선을 설정함
 
@@ -21633,6 +21756,9 @@ at most {}
 
 at once
 즉시
+
+at the bottom
+맨 아래
 
 at {}
 {}에
@@ -22969,6 +23095,9 @@ under a minute
 under a second
 1초 미만
 
+under the tray
+트레이 아래
+
 unknown
 알 수 없음
 
@@ -24208,6 +24337,18 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {}은(는) 중지되었지만 파일은 모두 그대로 있습니다. 다시 시도하면 이어서 진행하고, 되돌리기를 누르면 {}을(를) 원래대로 다시 시작합니다.
 
+Turn on another display before switching off {}.
+{}을(를) 끄기 전에 다른 디스플레이를 켜세요.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo가 {}을(를) 끄지 못했습니다. 디스플레이가 여전히 켜져 있습니다.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설정을 확인하세요.
+
+{} is switched off.
+{}이(가) 꺼져 있습니다.
+
 {} is the host’s own address: it isn’t opened here.
 {}은(는) 호스트 자체의 주소입니다. 여기서는 열지 않습니다.
 
@@ -24807,6 +24948,9 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 
 {} wasn’t stopped: {}.
 {}을(를) 중지하지 못했습니다: {}.
+
+{} went while it was off
+{}이(가) 사라짐
 
 {} were not imported. “{}”: {}
 {}을(를) 가져오지 못했습니다. “{}”: {}
@@ -26259,6 +26403,9 @@ Doctor가 OpenSSH 설정을 복원하지 못했습니다. SSH를 다시 시작�
 
 OpenSSH prefers ML-KEM.
 OpenSSH는 ML-KEM을 우선 사용합니다.
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+이 컴퓨터의 OpenSSH는 이미 ML-KEM을 우선 사용하도록 설정되어 있습니다.
 
 Choose the system upgrades to apply now.
 지금 적용할 시스템 개선 사항을 선택하세요.
@@ -28030,6 +28177,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 다시 시도하세요. 압축 파일이 손상된 경우 다시 다운로드합니다.
 
+Another Olo installation is running.
+다른 Olo 설치가 진행 중입니다.
+
+Wait for it to finish, then try again.
+설치가 끝나면 다시 시도하세요.
+
 Make some room in your home folder, then try again.
 홈 폴더에 여유 공간을 확보하고 다시 시도하세요.
 
@@ -29680,11 +29833,11 @@ Let It Sleep
 The other graphics card's power management failed
 다른 그래픽 카드의 전원 관리에 실패했습니다
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Linux 기본 드라이버(nouveau)가 카드를 시작하지 못했습니다. 아직 지원하지 않는 새 카드입니다.
+The nouveau module is loaded but does not control this card.
+nouveau 모듈이 로드되었지만 이 카드를 제어하지 않습니다.
 
-No driver is installed for it.
-이 카드의 드라이버가 설치되어 있지 않습니다.
+Doctor could not check whether the driver package ({}) is installed.
+Doctor에서 드라이버 패키지({})가 설치되어 있는지 확인할 수 없습니다.
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo와 앱은 내장 그래픽을 사용하므로 일상적인 사용에는 문제가 없습니다. 하지만 NVIDIA 카드가 필요한 앱(게임, CUDA)은 이 카드를 찾지 못하며 카드의 포트에 연결한 디스플레이도 사용할 수 없습니다.
@@ -29695,8 +29848,11 @@ Olo와 앱은 다른 그래픽 카드를 사용하므로 일상적인 사용에�
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo와 앱은 {} 그래픽을 사용하므로 일상적인 사용에는 문제가 없습니다. 하지만 NVIDIA 카드가 필요한 앱(게임, CUDA)은 이 카드를 찾지 못하며 카드의 포트에 연결한 디스플레이도 사용할 수 없습니다.
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-NVIDIA 드라이버가 설치되어 있습니다. 다시 시작하면 이 커널에 맞게 드라이버를 빌드하고 시작합니다. 첫 부팅은 평소보다 몇 분 더 걸립니다.
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+NVIDIA 드라이버 패키지({})가 설치되어 있습니다. 컴퓨터를 다시 시작하세요. 카드가 여전히 작동하지 않으면 현재 커널용 NVIDIA 모듈이 빌드되고 로드되었는지 확인하세요.
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+보안 부팅이 켜져 있습니다. 커널이 모듈 서명에 사용된 키를 신뢰하는지 확인하세요.
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 수정하면 시스템 저장소에서 NVIDIA 드라이버({})와 커널 헤더를 설치하고 이 커널에 맞게 드라이버를 빌드합니다. 완료되면 다시 시작하세요. 서명 키 등록 요청이 표시되면 드라이버의 키를 등록하세요(보안 부팅).
@@ -29719,8 +29875,8 @@ NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 사용 중인 저장소에 NVIDIA 드라이버가 없습니다. Fedora에서 외부 NVIDIA 저장소를 켜거나 RPM Fusion 저장소를 추가하면 Olo Doctor가 설치할 수 있습니다.
 
-The NVIDIA graphics card has no working driver
-NVIDIA 그래픽 카드에 작동하는 드라이버가 없습니다
+No driver is active for the NVIDIA graphics card
+NVIDIA 그래픽 카드에 활성화된 드라이버가 없습니다
 
 Intel graphics decodes every video
 Intel 그래픽이 모든 동영상을 디코딩합니다
@@ -29905,20 +30061,26 @@ Linux가 오디오 칩 ({})을 감지했지만 이 컴퓨터의 배선 방식을
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 더 새로운 커널과 이 컴퓨터의 스피커 설정이 포함된 linux-firmware가 필요합니다. 업데이트가 나오면 Olo Doctor가 알려 줍니다.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-새 커널과 펌웨어({})로 해결될 수 있습니다. 운영체제 업데이트에서 전체 시스템을 업데이트한 뒤 새 커널을 쓰려면 재시작하세요.
+A kernel update may restore sound.
+커널을 업데이트하면 소리가 다시 날 수 있습니다.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-새 펌웨어({})로 해결될 수 있습니다. 운영체제 업데이트에서 전체 시스템을 업데이트하세요.
+A firmware update may restore sound.
+펌웨어를 업데이트하면 소리가 다시 날 수 있습니다.
+
+Kernel and firmware updates may restore sound.
+커널과 펌웨어를 업데이트하면 소리가 다시 날 수 있습니다.
+
+Update the whole system in OS Updates to install {}.
+{} 설치를 위해 운영체제 업데이트에서 시스템 전체를 업데이트하세요.
 
 Open OS Updates
 운영체제 업데이트 열기
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-새 커널과 펌웨어로 해결될 수 있습니다. 수정하면 {} 패키지를 설치합니다. 새 커널을 쓰려면 설치 후 재시작하세요.
+Olo Doctor will install {}.
+Olo Doctor가 {} 패키지를 설치합니다.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-새 펌웨어로 해결될 수 있습니다. 수정하면 {} 패키지를 설치합니다.
+Restart the computer to use the new kernel.
+새 커널을 사용하려면 컴퓨터를 다시 시작하세요.
 
 Install Driver Updates
 드라이버 업데이트 설치
@@ -30168,6 +30330,1071 @@ Workspaces and pages follow your fingers.
 
 Fingers to the right bring in the next workspace and go forward.
 손가락을 오른쪽으로 움직이면 다음 작업 공간이 나타나고 페이지는 앞으로 이동합니다.
+
+About Browser
+Browser 정보
+
+About Olo Desktop…
+Olo Desktop 정보…
+
+Add Bookmark
+북마크 추가
+
+Add Bookmark…
+북마크 추가…
+
+Add pages I visit to History
+방문하는 페이지를 기록에 추가
+
+Address Bar
+주소 표시줄
+
+Agent is working
+에이전트 작업 중
+
+All Tabs
+모든 탭
+
+All files
+모든 파일
+
+All sites
+모든 사이트
+
+Allow notifications from this site for this visit?
+이번 방문 중 이 사이트의 알림을 허용할까요?
+
+Allow this site to use your camera for this call?
+이번 통화에서 이 사이트가 카메라를 사용하도록 허용할까요?
+
+Allow this site to use your microphone for this call?
+이번 통화에서 이 사이트가 마이크를 사용하도록 허용할까요?
+
+Allowed
+허용됨
+
+Allowed once
+한 번 허용됨
+
+Ask to save or update passwords
+비밀번호를 저장하거나 업데이트할지 묻기
+
+Audio
+오디오
+
+Autofill
+자동 완성
+
+Autofill Card
+카드 정보 자동 완성
+
+Autofill Card ({})
+카드 정보 자동 완성({})
+
+Autofill with Passwords
+Passwords로 자동 완성
+
+Back to Tab
+탭으로 돌아가기
+
+Bing
+Bing
+
+Block
+차단
+
+Block on All Sites
+모든 사이트에서 차단
+
+Bluetooth is unavailable. Connect and touch your security key.
+Bluetooth를 사용할 수 없습니다. 보안 키를 연결한 다음 터치하세요.
+
+Bookmark
+북마크
+
+Bookmarks
+북마크
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser(비공개)
+
+Browser Task Manager
+Browser 작업 관리자
+
+Browser and Ladybird update together.
+Browser와 Ladybird는 함께 업데이트됩니다.
+
+Browser and services
+Browser 및 서비스
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser는 파일마다 저장할 위치를 묻습니다. 파일 패널은 다운로드 폴더에서 열립니다.
+
+Browser cancelled the request because the window was not visible.
+창이 보이지 않아 Browser가 요청을 취소했습니다.
+
+Browser cannot grant this permission.
+Browser에서 이 권한을 부여할 수 없습니다.
+
+Browser can’t save bookmarks, history or tabs.
+Browser에서 북마크, 방문 기록, 탭을 저장할 수 없습니다.
+
+Browser cleared this site’s data.
+Browser가 이 사이트의 데이터를 지웠습니다.
+
+Browser closed unexpectedly
+Browser가 예기치 않게 종료되었습니다
+
+Browser could not display the page bitmap.
+Browser에서 페이지 비트맵을 표시할 수 없습니다.
+
+Browser could not open the page.
+Browser에서 페이지를 열 수 없습니다.
+
+Browser couldn’t clear all site data.
+Browser가 일부 사이트 데이터를 지우지 못했습니다.
+
+Browser couldn’t open the selected files.
+Browser에서 선택한 파일을 열 수 없습니다.
+
+Browser couldn’t prepare a PDF of this page.
+Browser에서 이 페이지의 PDF를 만들 수 없습니다.
+
+Browser couldn’t read the document tree.
+Browser에서 문서 트리를 읽을 수 없습니다.
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser에서 Ladybird를 확인할 수 없습니다. Browser를 다시 설치한 후 다시 확인하세요.
+
+Browser couldn’t verify the site’s certificate.
+Browser가 사이트의 인증서를 확인할 수 없습니다.
+
+Browser doesn’t trust the issuer of this certificate.
+Browser가 이 인증서의 발급자를 신뢰하지 않습니다.
+
+Browser is using the camera and microphone. Click to stop both.
+Browser에서 카메라와 마이크를 사용 중입니다. 둘 다 중지하려면 클릭하세요.
+
+Browser is using the camera. Click to stop it.
+Browser에서 카메라를 사용 중입니다. 중지하려면 클릭하세요.
+
+Browser is using the microphone. Click to stop it.
+Browser에서 마이크를 사용 중입니다. 중지하려면 클릭하세요.
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+탭으로 돌아오면 Browser에서 페이지를 다시 불러옵니다. 메모리가 부족하면 절전 중인 탭의 메모리를 더 빨리 확보할 수 있습니다.
+
+Browser sends what you type to this provider only when you choose Search.
+검색을 선택할 때만 Browser에서 입력한 내용을 이 검색 제공업체로 보냅니다.
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+마지막 비공개 창을 닫으면 Browser에서 방문 기록을 지웁니다. 저장한 파일은 남습니다.
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser가 이 사이트와 삽입된 콘텐츠의 쿠키 및 저장된 데이터를 삭제합니다. 로그아웃될 수 있습니다.
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser에서 최근 페이지와 방문 기록 추천을 삭제합니다. 북마크는 남습니다.
+
+CPU (s)
+CPU(초)
+
+Camera and microphone in use
+카메라 및 마이크 사용 중
+
+Camera in use
+카메라 사용 중
+
+Cannot restore this page
+이 페이지를 복원할 수 없음
+
+Capturing media
+미디어 캡처 중
+
+Card
+카드
+
+Certificate error
+인증서 오류
+
+Choose Files
+파일 선택
+
+Choose Search to send these words to the search provider.
+입력한 단어를 검색 제공업체로 보내려면 검색을 선택하세요.
+
+Choose a passkey in Passwords to sign in.
+로그인하려면 Passwords에서 패스키를 선택하세요.
+
+Choose a saved passkey to use on this page.
+이 페이지에서 사용할 저장된 패스키를 선택하세요.
+
+Choose a username to fill.
+입력할 사용자 이름을 선택하세요.
+
+Choose a window or screen to share with this site.
+이 사이트와 공유할 창이나 화면을 선택하세요.
+
+Choose how to use a passkey.
+패스키를 사용할 방법을 선택하세요.
+
+Choose pages from 1 to {}.
+1~{} 범위에서 페이지를 선택하세요.
+
+Choose the account that needs a one-time code.
+일회용 코드가 필요한 계정을 선택하세요.
+
+Choose the account whose password you want to fill.
+비밀번호를 입력할 계정을 선택하세요.
+
+Choose the account you want to use.
+사용할 계정을 선택하세요.
+
+Choose up to {} files at a time.
+한 번에 파일을 최대 {}개까지 선택하세요.
+
+Clear Data
+데이터 지우기
+
+Clear Site Data…
+사이트 데이터 지우기…
+
+Clear browsing history?
+방문 기록을 지울까요?
+
+Clear site data?
+사이트 데이터를 지울까요?
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+차단을 해제하면 사이트에서 권한을 요청할 수 있습니다. 한 사이트의 권한을 변경하려면 Browser에서 사이트 권한을 여세요.
+
+Clipboard access
+클립보드 접근
+
+Close Find
+찾기 닫기
+
+Close another tab to free memory, then reload this page.
+다른 탭을 닫아 메모리를 확보한 후 이 페이지를 새로고침하세요.
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+“{}” 탭을 닫을까요? 저장하지 않은 작업을 잃을 수 있습니다. 같은 프로세스를 쓰는 다른 탭은 계속 열려 있습니다.
+
+Closing Browser now will stop unfinished downloads.
+지금 Browser를 닫으면 진행 중인 다운로드가 중지됩니다.
+
+Complete
+완료
+
+Compositor
+컴포지터
+
+Computed value
+계산된 값
+
+Connect and touch a security key to create the passkey.
+패스키를 만들려면 보안 키를 연결한 다음 터치하세요.
+
+Connect and touch your security key to sign in.
+로그인하려면 보안 키를 연결한 다음 터치하세요.
+
+Connecting to your phone…
+휴대전화에 연결 중…
+
+Console
+콘솔
+
+Content peak
+콘텐츠 최대 사용량
+
+Couldn’t change the paper size.
+용지 크기를 변경할 수 없습니다.
+
+Couldn’t open Passwords.
+Passwords를 열 수 없습니다.
+
+Couldn’t open the Save panel.
+저장 패널을 열 수 없습니다.
+
+Couldn’t print on {}. {}
+{}에서 인쇄할 수 없습니다. {}
+
+Couldn’t save the PDF. {}
+PDF를 저장할 수 없습니다. {}
+
+Couldn’t start printing this page.
+이 페이지의 인쇄를 시작할 수 없습니다.
+
+Create Passkey
+패스키 만들기
+
+Create a passkey for “{}”?
+“{}”의 패스키를 만들까요?
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · 연결 {} · 대기 {} · 수신 {}ms
+
+DOM
+DOM
+
+Default camera
+기본 카메라
+
+Default microphone
+기본 마이크
+
+Discarded
+메모리에서 해제됨
+
+Download complete
+다운로드 완료
+
+Download failed
+다운로드 실패
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+탭 복제
+
+Embedded in {}
+{}에 포함됨
+
+End Tab
+탭 종료
+
+End Tab…
+탭 종료…
+
+Engine adapter
+엔진 어댑터
+
+Enter an address or search
+주소 입력 또는 검색
+
+Enter the PIN for your security key.
+보안 키의 PIN을 입력하세요.
+
+Evaluate in this page
+이 페이지에서 실행
+
+Extra Line Spacing
+줄 간격 넓히기
+
+FPS
+FPS
+
+Fill Again
+다시 채우기
+
+Fill Code
+코드 채우기
+
+Fill Password
+비밀번호 채우기
+
+Fill Username
+사용자 이름 채우기
+
+Fill this field with the password you generated on this page?
+이 페이지에서 만든 비밀번호를 이 입력란에 채울까요?
+
+Find on this page
+이 페이지에서 찾기
+
+Finish on your phone.
+휴대전화에서 완료하세요.
+
+Free memory after 20 minutes in the background
+백그라운드에서 20분 후 메모리 확보
+
+From your last session
+지난 세션
+
+Generate Password
+비밀번호 생성
+
+Generate a 24-character password and fill this field?
+24자 비밀번호를 생성해 이 입력란에 채울까요?
+
+Get Code
+코드 받기
+
+HTTPS connection
+HTTPS 연결
+
+Handles
+핸들
+
+Hidden for {} min
+숨긴 지 {}분
+
+Hidden for {} s
+숨긴 지 {}초
+
+High resolution · 256 MiB
+고해상도 · 256 MiB
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+페이지가 이보다 많은 메모리를 쓰면 Browser가 페이지를 중지합니다. 페이지를 다시 불러올 수 있습니다. 최댓값을 선택해도 다른 앱이 쓸 메모리가 남습니다.
+
+Image decoder
+이미지 디코더
+
+Inactive Tabs
+비활성 탭
+
+Includes renderers shared with other tabs.
+다른 탭과 공유하는 렌더러도 포함합니다.
+
+Keep Awake
+절전 방지
+
+Large Text
+큰 글자
+
+Last hour
+지난 1시간
+
+Leave Page
+페이지 나가기
+
+Leave this page?
+이 페이지를 나갈까요?
+
+Limit per page
+페이지당 한도
+
+Loading…
+불러오는 중…
+
+Local matches
+기기 내 검색 결과
+
+Log
+로그
+
+Loop
+반복 재생
+
+Make the window larger to review this request.
+요청을 확인하려면 창을 더 크게 조절하세요.
+
+Measuring…
+측정 중…
+
+Media
+미디어
+
+Memory is low. Save your work before closing a tab.
+메모리가 부족합니다. 탭을 닫기 전에 작업을 저장하세요.
+
+Memory limit
+메모리 한도
+
+Memory pressure
+메모리 부하
+
+Message from this page
+이 페이지의 메시지
+
+Microphone
+마이크
+
+Microphone in use
+마이크 사용 중
+
+More Accounts…
+다른 계정…
+
+More Cards…
+다른 카드…
+
+Mute Tab
+탭 음소거
+
+New Private Window
+새 비공개 창
+
+No bookmarks yet.
+아직 북마크가 없습니다.
+
+No downloads yet.
+아직 다운로드한 파일이 없습니다.
+
+No matching passkey was found.
+일치하는 패스키가 없습니다.
+
+No recent pages.
+최근에 연 페이지가 없습니다.
+
+No renderer
+렌더러 없음
+
+No saved account has a one-time code for this site.
+이 사이트에 저장한 계정 중 일회용 코드가 있는 계정이 없습니다.
+
+Node
+노드
+
+Not Now
+나중에
+
+Notify me when a download finishes
+다운로드가 끝나면 알림
+
+Off for {}
+{}에서 꺼짐
+
+Offer saved logins and verification codes
+저장된 로그인 정보 및 인증 코드 제안
+
+On for {}
+{}에서 켜짐
+
+Open Link in New Tab
+새 탭에서 링크 열기
+
+Open Page
+페이지 열기
+
+Open Page…
+페이지 열기…
+
+Open Passwords
+Passwords 열기
+
+Open in Chrome
+Chrome에서 열기
+
+Open in Chrome…
+Chrome에서 열기…
+
+Open in Viewer…
+Viewer에서 열기…
+
+Open tab
+열린 탭
+
+Open tabs stay in your session. Private windows leave no history or session.
+열린 탭은 세션에 남습니다. 비공개 창은 방문 기록이나 세션에 남지 않습니다.
+
+Open this address in Chrome?
+이 주소를 Chrome에서 열까요?
+
+Other Device…
+다른 기기…
+
+Out of memory
+메모리 부족
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+PSS 확인 불가
+
+PSS · PSI
+PSS · PSI
+
+Page
+페이지
+
+Page Font
+페이지 글꼴
+
+Page did not respond
+페이지가 응답하지 않음
+
+Page is busy
+페이지 작업 중
+
+Page unavailable
+페이지를 열 수 없음
+
+Pages
+페이지
+
+Parent
+상위 항목
+
+Passwords couldn’t complete this request.
+Passwords에서 이 요청을 완료할 수 없습니다.
+
+Passwords couldn’t save this login.
+Passwords에서 이 로그인 정보를 저장할 수 없습니다.
+
+Passwords didn’t respond.
+Passwords가 응답하지 않았습니다.
+
+Passwords has no matching passkey for this site.
+Passwords에 이 사이트와 일치하는 패스키가 없습니다.
+
+Passwords has no saved login for this site.
+Passwords에 이 사이트의 로그인 정보가 저장되어 있지 않습니다.
+
+Passwords saved this login.
+Passwords에서 이 로그인 정보를 저장했습니다.
+
+Passwords…
+Passwords…
+
+Picture in Picture
+화면 속 화면
+
+Pin Tab
+탭 고정
+
+Playing audio
+오디오 재생 중
+
+Preparing pages…
+페이지 준비 중…
+
+Print Preview
+인쇄 미리 보기
+
+Print preview
+인쇄 미리 보기
+
+Privacy
+개인정보 보호
+
+Privacy Shield
+개인 정보 보호
+
+Privacy Shield is unavailable for this page.
+이 페이지에서는 개인 정보 보호 기능을 사용할 수 없습니다.
+
+Private
+비공개
+
+Private Window
+비공개 창
+
+Property
+속성
+
+Protected page
+보호된 페이지
+
+Put tabs to sleep after
+탭 절전 시작 시간
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+RSS는 공유 페이지를 프로세스마다 따로 계산합니다.
+
+Read the clipboard?
+클립보드를 읽을까요?
+
+Reading Style
+읽기 스타일
+
+Reading memory use…
+메모리 사용량 확인 중…
+
+Refresh to read this document.
+이 문서를 읽으려면 새로고침하세요.
+
+Reinstall Browser to restore the missing engine.
+누락된 엔진을 복원하려면 Browser를 다시 설치하세요.
+
+Reload Page
+페이지 새로고침
+
+Reload Without Cache
+캐시 없이 새로고침
+
+Reload on selection
+선택 시 새로고침
+
+Reload the page to see its requests.
+요청을 보려면 페이지를 새로고침하세요.
+
+Remove Bookmark
+북마크 삭제
+
+Renderer processes and page frames sent to the display.
+렌더러 프로세스와 화면에 전송한 페이지 프레임입니다.
+
+Replace the password for “{}” in “{}”?
+“{1}”에 있는 “{0}”의 비밀번호를 바꿀까요?
+
+Request from the frame at {}
+{} 프레임에서 보낸 요청
+
+Requested files
+요청한 파일
+
+Reset Permissions
+권한 재설정
+
+Reset Reading Style
+읽기 스타일 재설정
+
+Restore Session…
+세션 복원…
+
+Restore Windows
+창 복원
+
+Review Tabs…
+탭 검토…
+
+Run
+실행
+
+Running a worker
+워커 실행 중
+
+Sans Serif
+고딕체
+
+Save Download
+다운로드 저장
+
+Save Login
+로그인 정보 저장
+
+Save and Open in Viewer
+저장 후 Viewer에서 열기
+
+Save as PDF
+PDF로 저장
+
+Save as PDF…
+PDF로 저장…
+
+Save the login for “{}” in Passwords?
+“{}”의 로그인 정보를 Passwords에 저장할까요?
+
+Saved password
+저장된 비밀번호
+
+Saved the PDF.
+PDF를 저장했습니다.
+
+Saved the PDF. Viewer couldn’t open it. {}
+PDF를 저장했지만 Viewer에서 열 수 없습니다. {}
+
+Scan the code with your phone or touch your security key.
+휴대전화로 코드를 스캔하거나 보안 키를 터치하세요.
+
+Screen sharing
+화면 공유
+
+Search provider
+검색 제공업체
+
+Search {} for “{}”
+{}에서 “{}” 검색
+
+Select a printer.
+프린터를 선택하세요.
+
+Select an element in DOM.
+DOM에서 요소를 선택하세요.
+
+Selecting the tab will wake it.
+탭을 선택하면 절전 모드에서 깨어납니다.
+
+Sending the document…
+문서 전송 중…
+
+Sent job {} to {}.
+작업 {}을(를) {}에 보냈습니다.
+
+Serif
+명조체
+
+Set up Passwords on this computer first.
+먼저 이 컴퓨터에서 Passwords를 설정하세요.
+
+Share files with {}
+{}에 파일 공유
+
+Share your location until you stop or leave this page?
+공유를 중단하거나 이 페이지를 떠날 때까지 위치를 공유할까요?
+
+Shared bitmap
+공유 비트맵
+
+Sharing a screen
+화면 공유 중
+
+Sharing a window
+창 공유 중
+
+Sharing location. Click to stop.
+위치를 공유하고 있습니다. 중단하려면 클릭하세요.
+
+Show Bookmarks
+북마크 표시
+
+Show DOM
+DOM 표시
+
+Show Downloads when a transfer starts
+전송을 시작하면 다운로드 표시
+
+Show Suggestions
+제안 보기
+
+Show or Hide Controls
+컨트롤 표시 또는 숨기기
+
+Sign In with Passkey
+패스키로 로그인
+
+Sign In with Passkey ({})
+패스키로 로그인({})
+
+Site Permissions
+사이트 권한
+
+Sleep Tab
+탭 절전 모드
+
+Start Page
+시작 페이지
+
+Stop Capture
+캡처 중지
+
+Stop Downloads
+다운로드 중지
+
+Stop Looping
+반복 중지
+
+Stop Page
+페이지 중지
+
+Stop the downloads?
+다운로드를 중지할까요?
+
+Stopping the page will lose any unsaved changes.
+페이지를 중지하면 저장하지 않은 변경 사항을 잃게 됩니다.
+
+Subtitles
+자막
+
+Suggest tabs, bookmarks and history as I type
+입력할 때 탭, 북마크, 방문 기록 추천
+
+Tabs and Memory
+탭 및 메모리
+
+Tabs and memory
+탭 및 메모리
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+오디오를 재생하거나 카메라를 사용하는 탭, 저장하지 않은 변경 사항이 있는 탭은 절전 모드로 전환되지 않습니다. 탭 메뉴에서 절전 방지를 선택해도 됩니다.
+
+Task Manager
+작업 관리자
+
+Test device
+테스트 기기
+
+The certificate belongs to another site.
+다른 사이트의 인증서입니다.
+
+The certificate has expired.
+인증서가 만료되었습니다.
+
+The certificate is not valid yet.
+인증서의 유효 기간이 아직 시작되지 않았습니다.
+
+The code expires in {n} seconds.
+other: 코드가 {n}초 후 만료됩니다.
+
+The computer has blocked this device.
+컴퓨터에서 이 기기를 차단했습니다.
+
+The installed engine matches this Browser build.
+설치된 엔진이 이 Browser 버전과 일치합니다.
+
+The limit is {} per page until Browser restarts, then {}.
+페이지당 한도는 현재 {}이며 Browser를 다시 시작하면 {}로 바뀝니다.
+
+The limit is {} per page.
+페이지당 한도는 {}입니다.
+
+The page changed. Inspect it again.
+페이지가 변경되었습니다. 다시 검사하세요.
+
+The page hasn’t logged a message.
+페이지가 기록한 메시지가 없습니다.
+
+The page is not responding.
+페이지가 응답하지 않습니다.
+
+The page sent too many messages. Some are missing.
+페이지에서 보낸 메시지가 너무 많아 일부가 빠졌습니다.
+
+The phone already has a passkey for this account.
+휴대전화에 이 계정의 패스키가 이미 있습니다.
+
+The phone has no passkey for this site.
+휴대전화에 이 사이트의 패스키가 없습니다.
+
+The process showing this page stopped.
+이 페이지를 표시하던 프로세스가 중지되었습니다.
+
+The security key has blocked PIN entry.
+보안 키에서 PIN 입력을 차단했습니다.
+
+The security key has no passkey for this site.
+보안 키에 이 사이트의 패스키가 없습니다.
+
+The security key rejected that PIN. Try again.
+보안 키의 PIN이 올바르지 않습니다. 다시 입력하세요.
+
+These files are no longer downloading.
+이 파일의 다운로드가 끝났습니다.
+
+This computer allows {} per page, so that is the limit.
+이 컴퓨터에서 페이지마다 쓸 수 있는 최대 메모리인 {}로 한도를 설정합니다.
+
+This connection is not encrypted.
+이 연결은 암호화되지 않았습니다.
+
+This library needs a newer version of Browser.
+이 라이브러리를 사용하려면 더 최신 버전의 Browser가 필요합니다.
+
+This page ran out of memory.
+이 페이지의 메모리가 부족합니다.
+
+This phone cannot complete the request.
+이 휴대전화에서 요청을 완료할 수 없습니다.
+
+This reply is too large to display.
+응답이 너무 커서 표시할 수 없습니다.
+
+This security key already has a passkey for this account.
+이 보안 키에 이 계정의 패스키가 이미 있습니다.
+
+This security key cannot complete the request.
+이 보안 키에서 요청을 완료할 수 없습니다.
+
+This site wants to read the text you copied.
+이 사이트에서 복사한 텍스트를 읽으려 합니다.
+
+Transferring data
+데이터 전송 중
+
+Turn Off for This Site
+이 사이트에서 끄기
+
+Turn On for This Site
+이 사이트에서 켜기
+
+Turn on Bluetooth to use a phone, or touch your security key.
+휴대전화를 사용하려면 Bluetooth를 켜세요. 보안 키를 사용하려면 키를 터치하세요.
+
+Type an address above. Choose Search to send words to the web.
+위에 주소를 입력하세요. 입력한 단어를 웹으로 보내려면 검색을 선택하세요.
+
+Under 1 MiB
+1 MiB 미만
+
+Unlock Passwords to check whether you already saved this login.
+이 로그인 정보를 이미 저장했는지 확인하려면 Passwords의 잠금을 해제하세요.
+
+Unlock Passwords to see your accounts for this site.
+이 사이트의 계정을 보려면 Passwords의 잠금을 해제하세요.
+
+Unlock Passwords…
+Passwords 잠금 해제…
+
+Unsaved changes
+저장하지 않은 변경 사항
+
+Update Password
+비밀번호 업데이트
+
+Update the password for “{}”?
+“{}”의 비밀번호를 업데이트할까요?
+
+Use Code from Mail
+Mail의 코드 사용
+
+Use Code from Messages
+메시지의 코드 사용
+
+Use Privacy Shield
+개인 정보 보호 기능 사용
+
+Use Strong Password
+강력한 비밀번호 사용
+
+Use this field for your username on this site?
+이 사이트에서 이 입력란을 사용자 이름에 사용할까요?
+
+Using location
+위치 사용 중
+
+Video (Private)
+동영상(비공개)
+
+Video decoder
+동영상 디코더
+
+Viewer…
+Viewer…
+
+Visible
+표시 중
+
+Wait
+기다리기
+
+Waiting for the page
+페이지 대기 중
+
+Warning
+경고
+
+Web Inspector
+웹 검사기
+
+Whole browser
+브라우저 전체
+
+You may lose changes you made on this page.
+이 페이지에서 변경한 내용이 사라질 수 있습니다.
+
+You stopped this page.
+이 페이지를 중지했습니다.
+
+{n} nodes
+other: 노드 {n}개
+
+{n} requests blocked
+other: 요청 {n}개 차단
+
+{n} tabs
+other: 탭 {n}개
+
+{n} tabs. Select a tab to load its page.
+other: 탭 {n}개. 탭을 선택하면 페이지가 열립니다.
 
 MCPs & Skills
 MCP 및 스킬
@@ -30456,9 +31683,6 @@ Command shortcuts work in every keyboard profile.
 
 Replace Shortcut
 단축키 바꾸기
-
-another action replaced the quit
-다른 작업이 종료를 대체했습니다.
 
 Account Pool
 계정 풀
@@ -30753,3 +31977,2613 @@ other: 인계 {n}건 누락
 
 {} resumed in a fresh session with the saved transcript.
 {} 에이전트가 저장된 대화 기록을 사용해 새 세션에서 작업을 재개했습니다.
+
+Active Only
+활성만
+
+Add a host to see its projects in Helm.
+호스트를 추가하면 해당 프로젝트가 Helm에 표시됩니다.
+
+Age
+경과 시간
+
+Agent stopped
+에이전트 중지됨
+
+All Hosts
+모든 호스트
+
+All projects
+모든 프로젝트
+
+Approval
+승인
+
+Build slots: {} of {} in use
+빌드 슬롯 {1}개 중 {0}개 사용 중
+
+Checking hosts…
+호스트 확인 중…
+
+Choose a conversation
+대화 선택
+
+Choose a response
+응답 선택
+
+Content filter
+콘텐츠 필터
+
+Cut off
+연결 끊김
+
+{} cut off at logout
+{}개 로그아웃 시 끊김
+
+{} disconnected
+{}개 연결 끊김
+
+Decision
+결정
+
+Draining
+작업 마무리 중
+
+Exited with code {}
+코드 {}로 종료됨
+
+File sent
+파일 보냄
+
+Filter projects or agents…
+프로젝트 또는 에이전트 필터링…
+
+Helm
+Helm
+
+Host unreachable
+호스트에 연결할 수 없음
+
+Job failed
+작업 실패
+
+Job input
+작업 입력
+
+Last connected {}
+마지막 연결: {}
+
+Latest activity / Status Board
+최근 활동 / 상태 보드
+
+Lead status and focus
+리더 상태 및 작업
+
+Most urgent first
+긴급한 순서대로
+
+Needs You
+요청
+
+Needs You ({})
+요청({})
+
+Needs You Only
+요청만
+
+Needs you
+확인 필요
+
+No lead
+리더 없음
+
+No matching projects
+일치하는 프로젝트 없음
+
+No matching requests
+일치하는 요청 없음
+
+Nothing needs you
+처리할 요청이 없습니다
+
+Open Activity
+활동 열기
+
+Open Agent
+에이전트 열기
+
+Open Job
+작업 열기
+
+Open Pin
+핀 열기
+
+Open Status
+상태 열기
+
+Open a row to go to its lead
+행을 열면 프로젝트 리더로 이동합니다
+
+Pin review
+핀 검토
+
+Project / Host
+프로젝트 / 호스트
+
+Project / Lead
+프로젝트 / 리더
+
+Projects ({})
+프로젝트({})
+
+Quota reached
+할당량 소진
+
+Reason
+이유
+
+Renamed
+이름 변경됨
+
+Request
+요청
+
+Resets at {}
+{}에 초기화
+
+Review…
+검토…
+
+Sign in again to continue.
+다시 로그인하세요.
+
+Sign-in expired
+로그인 만료
+
+Starting
+시작 중
+
+Update on hold
+업데이트 보류
+
+Update required
+업데이트 필요
+
+Update this host to see its projects in Helm.
+이 호스트의 프로젝트를 Helm에서 보려면 호스트를 업데이트하세요.
+
+Update: {}
+업데이트: {}
+
+{} may be waiting for input
+{}에서 입력을 기다리고 있을 수 있습니다
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+작업 중 {} · 유휴 {} · 막힘 {} · 중지됨 {} · 실행 중인 작업 {}
+
+Tiles
+타일
+
+Preview unavailable
+미리보기를 사용할 수 없습니다
+
+Background Applications
+백그라운드 앱
+
+Background
+백그라운드
+
+No background apps
+백그라운드 앱 없음
+
+Open Home
+홈 열기
+
+Beside the tray
+트레이 옆
+
+Below the workspaces
+작업 공간 아래
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+위젯을 선택하고 “추가”를 클릭하세요. 변경하거나 제거하려면 목록에서 위젯을 선택하세요.
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+각 화면의 Deskbar는 현재 작업 공간을 펼쳐 둡니다. 다른 작업 공간 옆의 화살표를 누르면 해당 앱을 표시하거나 숨길 수 있습니다.
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+“백그라운드”에는 열린 창 없이 실행 중인 앱이 표시됩니다. 메뉴에서 앱을 선택하면 창이 열립니다. 위젯을 제거해도 앱은 계속 실행됩니다.
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+“백그라운드”에는 열린 창 없이 실행 중인 앱이 표시됩니다. 앱을 클릭하면 창이 열립니다. 위젯을 제거해도 앱은 계속 실행됩니다.
+
+Battery health
+배터리 상태
+
+Capacity
+용량
+
+Normal
+정상
+
+Service recommended
+점검 권장
+
+{}% of original capacity
+{}% 초기 용량 대비
+
+The battery lasts less time than when new.
+배터리 사용 시간이 새 배터리보다 짧습니다.
+
+Installed from
+설치 출처
+
+Release source:
+릴리스 출처:
+
+Official releases
+공식 릴리스
+
+Fork releases
+포크 릴리스
+
+Local folder
+로컬 폴더
+
+Choose a source
+출처 선택
+
+Release Source
+릴리스 출처
+
+Where should Olo look for updates?
+Olo가 어디에서 업데이트를 확인할까요?
+
+Olo releases from benmyles/olo on GitHub.
+GitHub의 benmyles/olo에서 Olo 릴리스를 받습니다.
+
+Follow another GitHub repository.
+다른 GitHub 저장소를 사용합니다.
+
+Only choose a repository you trust. Its owners will supply your updates.
+저장소 소유자가 업데이트를 제공합니다. 신뢰하는 저장소만 선택하세요.
+
+Use the programs in an Olo build folder.
+Olo 빌드 폴더의 프로그램을 사용합니다.
+
+Olo will stop checking GitHub.
+GitHub에서 업데이트 확인을 중지합니다.
+
+Olo will check the new source and ask before installing.
+Olo가 새 출처를 확인하고 설치하기 전에 묻습니다.
+
+Use Source
+이 출처 사용
+
+Choose a complete Olo build for this computer.
+이 컴퓨터용으로 완성된 Olo 빌드를 선택하세요.
+
+No releases for this computer.
+이 컴퓨터용 릴리스가 없습니다.
+
+Olo couldn’t check this repository.
+저장소를 확인하지 못했습니다.
+
+Olo can’t find a usable build in this folder.
+이 폴더에서 사용할 수 있는 빌드를 찾지 못했습니다.
+
+Olo will wait for this folder to return.
+폴더를 다시 사용할 수 있을 때까지 기다립니다.
+
+Olo couldn’t save the new source.
+새 출처를 저장하지 못했습니다.
+
+The update changed. Check again before installing.
+업데이트가 변경되었습니다. 설치하기 전에 다시 확인하세요.
+
+Olo couldn’t finish installing the build.
+빌드 설치를 완료하지 못했습니다.
+
+Choose a source to check for updates.
+업데이트를 확인할 출처를 선택하세요.
+
+Other Releases…
+다른 릴리스…
+
+Review & Install…
+검토 후 설치…
+
+Local build
+로컬 빌드
+
+This release from {} will replace your installation from {}.
+{}의 이 릴리스가 {}에서 설치한 Olo를 대체합니다.
+
+Install Olo
+Olo 설치
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+이 포크가 데스크톱과 향후 업데이트를 제공합니다. 소유자를 신뢰하는 경우에만 설치하세요.
+
+Go back to this release? Your settings will stay in place.
+이 릴리스로 돌아갈까요? 설정은 유지됩니다.
+
+Olo will reload in this session. Your settings will stay in place.
+이 세션에서 Olo를 다시 불러옵니다. 설정은 유지됩니다.
+
+Install & Reload
+설치 후 다시 불러오기
+
+Active projects only
+활성 프로젝트만
+
+Exit {}
+종료 코드 {}
+
+Find a project or host…
+프로젝트 또는 호스트 찾기…
+
+Grouped by job and result
+작업 및 결과별 그룹
+
+Job History
+작업 기록
+
+Job or run
+작업 또는 실행
+
+Latest activity
+최근 활동
+
+Lead
+리드
+
+Lead terminals
+리드 터미널
+
+Load earlier runs
+이전 실행 불러오기
+
+Loading runs…
+실행 불러오는 중…
+
+May need input
+입력이 필요할 수 있음
+
+No matching runs
+일치하는 실행 없음
+
+No runs yet
+아직 실행 기록 없음
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+구버전 호스트에서는 프로젝트당 최근 실행과 보관된 실행을 최대 200개씩 표시합니다.
+
+Open Project
+프로젝트 열기
+
+Project views
+프로젝트 보기
+
+Requested
+요청 시간
+
+Requests
+요청
+
+Review Requests
+요청 검토
+
+Run {}
+실행 {}
+
+Runs
+실행
+
+Show all {} runs…
+실행 {}개 모두 보기…
+
+Show available runs
+사용 가능한 실행 보기
+
+Signal {}
+신호 {}
+
+Some runs are unavailable.
+일부 실행을 불러올 수 없습니다.
+
+Switch project
+프로젝트 전환
+
+Unknown result
+알 수 없는 결과
+
+With open requests
+미처리 요청 있음
+
+{n} projects
+other: 프로젝트 {n}개
+
+{n} recent runs
+other: 최근 실행 {n}개
+
+{n} runs
+other: 실행 {n}개
+
+{n} runs loaded
+other: 실행 {n}개 불러옴
+
+{} failed
+{}개 실패
+
+{} on {}
+{}({})
+
+{} passed
+{}개 통과
+
+{}+
+{}+
+
+Auto Approve off
+자동 승인 꺼짐
+
+Auto Approve on
+자동 승인 켜짐
+
+Open Manage Hosts… to connect.
+호스트 관리…를 열어 연결하세요.
+
+Terminal locked
+터미널 잠김
+
+The replacement changed. Check for updates again.
+대체 패키지가 변경되었습니다. 업데이트를 다시 확인하세요.
+
+File conflicts stopped the update. Nothing changed.
+파일 충돌로 업데이트가 중단되었습니다. 변경된 내용이 없습니다.
+
+{} and {} both supply {}.
+{} 및 {} 모두에 {}이(가) 포함되어 있습니다.
+
+{} would overwrite {} on disk.
+{} 패키지가 디스크의 {}을(를) 덮어쓰려고 합니다.
+
+{} would overwrite {} from {}.
+{0} 패키지가 {2} 패키지의 {1}을(를) 덮어쓰려고 합니다.
+
+Only the first few details are shown.
+처음 몇 항목만 표시합니다.
+
+pacman couldn’t write the full log.
+pacman이 로그를 모두 기록하지 못했습니다.
+
+See pacman’s log for details.
+자세한 내용은 pacman 로그를 확인하세요.
+
+Hot Corners
+핫 코너
+
+Top left corner
+왼쪽 위 모서리
+
+Top right corner
+오른쪽 위 모서리
+
+Bottom left corner
+왼쪽 아래 모서리
+
+Bottom right corner
+오른쪽 아래 모서리
+
+App Overview
+응용 프로그램 개요
+
+Show Desktop
+데스크톱 보기
+
+Start Screen Saver
+화면 보호기 시작
+
+Don’t Start Screen Saver
+화면 보호기 시작 안 함
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+Shift 키를 누른 채 포인터를 바깥쪽 모서리로 옮기면 데스크탑 동작이 실행됩니다. 화면 보호기 모서리는 두 화면이 만나는 곳에서도 Shift 키 없이 작동합니다.
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+화면 보호기가 꺼져 있습니다. “화면 보호기 시작 안 함”으로 화면이 꺼지는 것을 막을 수 있습니다.
+
+Leads
+리드
+
+Leads: All ({})
+모든 리드 ({})
+
+Leads: {} of {}
+리드: {} / {}
+
+Filtered out
+필터로 숨김
+
+Space toggles a lead. Esc closes this menu.
+스페이스로 선택을 전환하고 Esc로 닫습니다.
+
+{n} selected leads are hidden by filters.
+other: 필터가 선택한 리드 {n}개를 숨겼습니다.
+
+No leads
+리드 없음
+
+No leads selected
+선택한 리드 없음
+
+Choose the projects you want to follow here.
+여기에서 볼 프로젝트를 선택하세요.
+
+Choose Leads…
+리드 선택…
+
+Filters hide the selected leads
+선택한 리드가 필터로 숨겨졌습니다
+
+Clear Filters
+필터 지우기
+
+Fixed grid
+고정 격자
+
+Go Live
+실시간 보기
+
+{} is stopped
+{} 중지됨
+
+Open the project to start its lead.
+프로젝트를 열어 리드를 시작하세요.
+
+{} to {} of {}
+{}~{} / {}
+
+Previous lead
+이전 리드
+
+Next lead
+다음 리드
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+작업 중 {} · 유휴 {} · 막힘 {} · 중지됨 {} · 실행 중인 작업 1개
+
+Goal…
+목표…
+
+Goal
+목표
+
+Clear Goal
+목표 지우기
+
+Set asks before replacing a goal. Replace confirms the change for you.
+“설정”은 목표를 바꾸기 전에 확인을 요청합니다. “바꾸기”는 변경을 자동으로 확인합니다.
+
+Setting a goal replaces the current one.
+새 목표를 설정하면 기존 목표를 대체합니다.
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+512바이트 이내로 한 줄만 입력하세요. 목표 명령어는 사용하지 마세요.
+
+Last request
+마지막 요청
+
+Replacement confirmed
+교체 확인됨
+
+Check the agent’s terminal.
+에이전트의 터미널을 확인하세요.
+
+The terminal shows an active goal.
+터미널에 진행 중인 목표가 표시됩니다.
+
+Add App…
+앱 추가…
+
+After:
+경과 시간:
+
+Alerts
+알림
+
+Always float
+항상 띄우기
+
+Always float {}
+{} 항상 띄우기
+
+App Rules
+앱 규칙
+
+Applies to standard and floating windows.
+표준 창과 떠 있는 창에 적용합니다.
+
+Apply immediately
+즉시 적용
+
+At screen edges
+화면 가장자리
+
+Auto-tiling
+자동 타일 배치
+
+Banners and Deskbar
+배너와 Deskbar
+
+Bell count colour:
+종 아이콘의 개수 색상:
+
+Between windows
+창 사이
+
+Choose Current workspace to remove only the workspace rule.
+작업 공간 규칙만 지우려면 “현재 작업 공간”을 선택하세요.
+
+Current workspace
+현재 작업 공간
+
+Drag inside windows:
+창 안에서 드래그:
+
+Dragging
+드래그
+
+Errors still appear unless you’re sharing or recording.
+화면 공유 또는 녹화 중이 아니면 오류는 계속 표시됩니다.
+
+Errors still appear.
+오류는 계속 표시됩니다.
+
+Fade over:
+사라지는 시간:
+
+Fade unread dots after viewing
+확인 후 읽지 않음 표시 흐리게 하기
+
+Find an app…
+앱 찾기…
+
+Keep only the latest matching notification
+같은 알림 중 최신 알림만 유지
+
+Layout
+배치
+
+Main windows:
+기본 창 수:
+
+Move read notifications to Cleared
+읽은 알림을 지운 알림으로 이동
+
+New windows
+새 창
+
+New windows:
+새 창:
+
+No app rules
+앱 규칙 없음
+
+No matching apps
+일치하는 앱 없음
+
+Olo keeps the last 200 until you clear them.
+지울 때까지 Olo가 최근 200개를 보관합니다.
+
+Olo matches the app, title and text.
+Olo가 앱, 제목, 내용을 비교합니다.
+
+Only errors show. Other notifications go to History.
+오류만 표시합니다. 다른 알림은 기록으로 이동합니다.
+
+Open on
+열 위치
+
+Open {} on
+{} 열 위치
+
+Placement & Dragging
+위치와 드래그
+
+Press a letter to place or swap. Escape puts the window back.
+문자 키로 배치하거나 맞바꿉니다. Esc를 누르면 창이 원위치로 돌아갑니다.
+
+Read notifications
+읽은 알림
+
+Remove Rule
+규칙 삭제
+
+Repeated notifications
+반복 알림
+
+Reset Floating
+띄우기 초기화
+
+Restore Mode Defaults
+모드 기본값 복원
+
+Show the placement guide when dragging a tab
+탭을 드래그할 때 배치 안내 표시
+
+Skip spacing for a single auto-tiled window
+자동 타일 배치된 창이 하나면 여백 없애기
+
+Spacing
+간격
+
+Unread notifications stay in the list.
+읽지 않은 알림은 목록에 남습니다.
+
+While sharing or recording the screen
+화면 공유 또는 녹화 중
+
+With the key held, left drag moves and right drag resizes.
+키를 누른 채 왼쪽 버튼으로 드래그하면 이동하고 오른쪽으로 드래그하면 크기를 바꿉니다.
+
+{} pt
+{} pt
+
+Silence banners and sounds
+배너와 소리 끄기
+
+Choose when to require a password.
+암호를 요구할 시점을 선택하세요.
+
+1 GB
+1 GB
+
+128 MB
+128 MB
+
+2 GB
+2 GB
+
+256 MB
+256 MB
+
+512 MB
+512 MB
+
+Agent Screens · {}, {}
+에이전트 화면 · {}, {}
+
+Answer questions about your mail
+메일에 대한 질문에 답변
+
+App secrets
+앱 비밀 정보
+
+Assistants
+어시스턴트
+
+Calendar shares events from the calendars you show.
+캘린더는 표시 중인 캘린더의 일정을 공유합니다.
+
+Delivery
+코드 전달
+
+DiskBackup agent setup · Claude Code, {}
+DiskBackup 에이전트 설정 · Claude Code, {}
+
+Displays and presence
+디스플레이 및 재실 감지
+
+Enrolled finger
+등록된 손가락
+
+Feature
+기능
+
+Fingerprints
+지문
+
+History…
+기록…
+
+Keep for:
+보관 기간:
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+로그인 후 앱과 관리자 권한 요청에 키를 사용할 수 있습니다. 로그인하거나 화면 잠금을 해제할 수는 없습니다.
+
+Look for one-time codes in
+일회용 코드를 찾을 위치
+
+Mail asks before it sends a reply or makes a change.
+메일은 답장을 보내거나 내용을 변경하기 전에 승인을 요청합니다.
+
+Mail shares stored account data and the open conversation.
+메일은 저장된 계정 데이터와 열려 있는 대화를 공유합니다.
+
+Model & Thinking…
+모델 및 사고…
+
+No fingerprints enrolled.
+등록된 지문이 없습니다.
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo가 아직 센서를 읽을 수 없습니다. Olo Doctor에서 필요한 구성 요소를 설치할 수 있습니다.
+
+Olo removes the oldest frames and actions first.
+Olo는 가장 오래된 프레임과 작업부터 삭제합니다.
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+일치하는 코드를 입력하면 Olo가 알리고 확실하지 않으면 확인을 요청합니다.
+
+Olo uses the Codex accounts in Token Pool order.
+Olo는 Token Pool 순서대로 Codex 계정을 사용합니다.
+
+Other tasks
+기타 작업
+
+Per screen:
+화면당:
+
+Replay and video history
+다시 보기 및 동영상 기록
+
+Requires an infrared camera.
+적외선 카메라가 필요합니다.
+
+Sign-in, screen lock and password prompts
+로그인, 화면 잠금 및 암호 요청
+
+Sync, clipboard and the op command
+동기화, 클립보드 및 op 명령
+
+Three touches type the key’s one-time code into the active app.
+세 번 터치하면 활성 앱에 키의 일회용 코드가 입력됩니다.
+
+Use for
+용도
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+로그인, 화면 잠금 해제 및 암호 요청에 적외선 카메라를 사용합니다.
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+날씨는 선택한 장소에 대한 시간별 예보의 모든 레이어를 공유합니다.
+
+What the assistant sees
+어시스턴트에 표시되는 정보
+
+Without automatic locking, anyone can use the computer while it’s on.
+자동 잠금을 끄면 컴퓨터가 켜져 있는 동안 누구나 사용할 수 있습니다.
+
+You approve new events and changes before Calendar saves them.
+새 일정과 변경 사항은 사용자가 승인한 후 캘린더에 저장됩니다.
+
+Left index finger
+왼손 검지
+
+Left little finger
+왼손 새끼손가락
+
+Left middle finger
+왼손 중지
+
+Left ring finger
+왼손 약지
+
+Left thumb
+왼손 엄지
+
+Right index finger
+오른손 검지
+
+Right little finger
+오른손 새끼손가락
+
+Right middle finger
+오른손 중지
+
+Right ring finger
+오른손 약지
+
+Right thumb
+오른손 엄지
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+설정 후 Armada가 에이전트 계정을 확인하고 선택한 프로그램마다 Olo 스킬을 추가합니다.
+
+Agent folder
+에이전트 폴더
+
+Agent folder:
+에이전트 폴더:
+
+Agent folder: {}
+에이전트 폴더: {}
+
+Allow account MCP servers and connectors
+계정의 MCP 서버 및 커넥터 허용
+
+Already installed
+이미 설치됨
+
+Another program is being installed.
+다른 프로그램을 설치하고 있습니다.
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity는 ~/.local/bin에 설치되며 자동으로 업데이트됩니다.
+
+Antigravity updates itself.
+Antigravity는 자동으로 업데이트됩니다.
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada가 버전을 확인하고 olo-agent-armada와 사용 가능한 경우 olo-screens를 최신으로 유지합니다. 로그인은 별도로 해야 합니다.
+
+Armada could not read or save the program settings.
+Armada가 프로그램 설정을 읽거나 저장하지 못했습니다.
+
+Ask for approval
+승인 요청
+
+Check quota for managed accounts
+관리 계정의 할당량 확인
+
+Check the executable in Customize.
+사용자화에서 실행 파일을 확인하세요.
+
+Check write access to the account’s home folder.
+계정 홈 폴더의 쓰기 권한을 확인하세요.
+
+Checking the version…
+버전 확인 중…
+
+Choose a Pi agent folder this account can read and write.
+이 계정이 읽고 쓸 수 있는 Pi 에이전트 폴더를 선택하세요.
+
+Choose a readable script on this host.
+이 호스트에서 읽을 수 있는 스크립트를 선택하세요.
+
+Choose an agent program.
+에이전트 프로그램을 선택하세요.
+
+Choose an executable on this host or reset the command.
+이 호스트의 실행 파일을 선택하거나 명령을 재설정하세요.
+
+Choose an unprivileged host account.
+특수 권한이 없는 호스트 계정을 선택하세요.
+
+Choose one script for the start command.
+시작 명령에 사용할 스크립트 하나를 선택하세요.
+
+Choose settings supported by this program.
+이 프로그램이 지원하는 설정을 선택하세요.
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code는 ~/.local/bin에 설치되며 셸 설정을 확인합니다.
+
+Close the quotation marks.
+따옴표를 닫으세요.
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex는 ~/.local/bin에 설치되며 이 폴더를 셸 프로필에 추가할 수 있습니다.
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex는 일부 요청만 검토에 제출합니다. 다른 명령은 바로 실행할 수 있습니다.
+
+Customize Agent Program
+에이전트 프로그램 사용자화
+
+Customize {}
+{} 사용자화
+
+Defaults for New Agents
+새 에이전트 기본값
+
+Detected on this host: {}
+이 호스트에서 감지됨: {}
+
+Environment
+환경
+
+Environment ({})
+환경 ({})
+
+Extra arguments
+추가 인수
+
+Extra arguments:
+추가 인수:
+
+Finish the account change before installing.
+계정 변경을 완료한 후 설치하세요.
+
+Install Agent Program
+에이전트 프로그램 설치
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Pi를 설치하기 전에 이 계정에 Node.js 22.19 이상과 npm을 설치하세요.
+
+Install curl, the interpreter and the required system tools on this host.
+이 호스트에 curl, 인터프리터 및 필요한 시스템 도구를 설치하세요.
+
+Install the release host service to set up agent programs.
+에이전트 프로그램을 설정하려면 정식 호스트 서비스를 설치하세요.
+
+Install {}
+{} 설치
+
+Install {} and Olo’s skills
+{} 및 Olo 스킬 설치
+
+Installation failed
+설치 실패
+
+Installation stopped.
+설치가 중지되었습니다.
+
+Installer command
+설치 명령
+
+Keep the arguments on one line.
+인수를 한 줄에 입력하세요.
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+자동으로 감지하려면 비워 두세요. 다음에 에이전트를 시작하거나 재개할 때 적용됩니다.
+
+Needs attention
+확인 필요
+
+No sandbox
+샌드박스 없음
+
+Only a verified host operator can manage agent programs.
+인증된 호스트 운영자만 에이전트 프로그램을 관리할 수 있습니다.
+
+Only enable this for agents that need your connected services.
+연결된 서비스가 필요한 에이전트에만 사용하세요.
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi가 묻지 않고 프로젝트 도구를 불러올 수 있습니다. 전체 권한은 별도 설정입니다.
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi는 ~/.pi/agent에 설치됩니다. Node.js 22.19 이상과 npm이 필요합니다.
+
+Program default
+프로그램 기본값
+
+Refresh the program list and review the change again.
+프로그램 목록을 새로 고치고 변경 사항을 다시 검토하세요.
+
+Refresh the program list.
+프로그램 목록을 새로 고치세요.
+
+Refresh the settings before saving.
+저장하기 전에 설정을 새로 고치세요.
+
+Reinstall Agent Program
+에이전트 프로그램 다시 설치
+
+Reinstall…
+다시 설치…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+지원하지 않는 인수를 제거하세요. 모델, 권한 및 세션은 Armada가 지정합니다.
+
+Reset to Default
+기본값으로 재설정
+
+Reset to Defaults
+모두 기본값으로 재설정
+
+Sandbox:
+샌드박스:
+
+Start command
+시작 명령
+
+Start command:
+시작 명령:
+
+Start command: {}
+시작 명령: {}
+
+Start in Auto mode
+자동 모드로 시작
+
+The download failed. Check the host’s connection and try again.
+다운로드하지 못했습니다. 호스트 연결을 확인하고 다시 시도하세요.
+
+The host could not start the installer.
+호스트에서 설치 프로그램을 시작하지 못했습니다.
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+호스트 서비스가 준비되었습니다. 공급자에서 {} 항목을 확인하거나 호스트를 다시 점검해 남은 단계를 재시도하세요.
+
+The installer failed. Check the account’s free space and permissions.
+설치하지 못했습니다. 계정의 여유 공간과 권한을 확인하세요.
+
+The program changed. Refresh and review it again.
+프로그램이 변경되었습니다. 새로 고친 후 다시 검토하세요.
+
+The program did not report its version. Check the executable in Customize.
+프로그램이 버전을 알리지 않았습니다. 사용자화에서 실행 파일을 확인하세요.
+
+The publisher’s current release replaces version {} for this account.
+이 계정의 버전 {}을 공급자의 현재 릴리스로 교체합니다.
+
+The service is stopping.
+서비스를 중지하고 있습니다.
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+이 호스트의 기존 계정에 즉시 적용됩니다. 이전 측정값은 오래된 것일 수 있습니다.
+
+This host cannot run the installer.
+이 호스트에서 설치 프로그램을 실행할 수 없습니다.
+
+Trust local project files
+로컬 프로젝트 파일 신뢰
+
+Try Again…
+다시 시도…
+
+Updating Olo’s skills…
+Olo 스킬 업데이트 중…
+
+Use literal arguments without shell commands or expansions.
+셸 명령이나 확장 없이 인수를 그대로 입력하세요.
+
+Use the Vault for secrets. Armada checks each name before saving.
+비밀 정보는 보관함에 저장하세요. Armada가 저장 전에 각 이름을 확인합니다.
+
+Use the automatic reviewer
+자동 검토 사용
+
+Use the host service to check this program.
+호스트 서비스로 이 프로그램을 확인하세요.
+
+Workspace write
+작업 공간 쓰기
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{}에서 {}의 Olo 스킬을 업데이트하지 못했습니다. 폴더 권한을 확인하세요.
+
+{} on {} for {}
+{} · 호스트 {} · 계정 {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} 계정에서 프로그램이 없을 때만 설치 프로그램을 실행합니다. Armada가 버전을 확인하고 스킬을 업데이트합니다.
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+보호되거나 중복된 변수를 제거하세요. 비밀 정보는 보관함에 저장하세요.
+
+Free 512 MB of memory on this host before installing Claude Code.
+Claude Code를 설치하기 전에 이 호스트에서 메모리 512MB를 확보하세요.
+
+Update status unavailable
+업데이트 상태를 알 수 없음
+
+No pins updating
+업데이트 중인 핀이 없습니다
+
+{n} pins updating
+other: 핀 {n}개 업데이트 중
+
+Collapse apps on other workspaces
+다른 작업 공간의 앱 접기
+
+Communication
+커뮤니케이션
+
+Deskbar widgets
+Deskbar 위젯
+
+Development
+개발
+
+Devices
+기기
+
+Don't fade when\nmouse is here
+마우스가 여기 있으면\n어둡게 안 함
+
+Fade now when\nmouse is here
+마우스가 여기 있으면\n바로 어둡게
+
+Files and media
+파일 및 미디어
+
+Find a setting…
+설정 찾기…
+
+Find a widget…
+위젯 찾기…
+
+Internet and location
+인터넷 및 위치
+
+Layout…
+레이아웃…
+
+Maintenance & security
+유지 관리 및 보안
+
+No matching settings
+일치하는 설정 없음
+
+No matching widgets
+일치하는 위젯 없음
+
+Open the same settings from an app’s Preferences menu.
+각 앱의 환경설정 메뉴에서도 같은 설정을 열 수 있습니다.
+
+Personal
+개인 설정
+
+Placement
+배치
+
+Position
+위치
+
+Press Return to open the selected setting. Escape clears the search.
+Return 키로 선택한 설정을 엽니다. Esc 키로 검색을 지웁니다.
+
+Remove all widgets from Deskbar?
+Deskbar에서 모든 위젯을 제거할까요?
+
+Reset Widgets…
+위젯 재설정…
+
+Settings matching “{}”
+“{}” 검색 결과
+
+Show a red dot for unread items
+읽지 않은 항목에 빨간 점 표시
+
+System tools
+시스템 도구
+
+Find an account…
+계정 찾기…
+
+Used by
+사용 앱
+
+No matching accounts
+일치하는 계정 없음
+
+No {} accounts
+{} 계정 없음
+
+Add an account to choose what Olo can use.
+계정을 추가하고 Olo에서 사용할 항목을 선택하세요.
+
+An agent sets up one Google Cloud project per account.
+에이전트가 계정마다 Google Cloud 프로젝트를 설정합니다.
+
+Use an app password with mail and calendar access.
+메일과 캘린더에 접근할 수 있는 앱 비밀번호를 사용하세요.
+
+Edits sync back to your CalDAV server.
+변경 사항을 CalDAV 서버와 동기화합니다.
+
+Mail sends through SMTP and receives through IMAP.
+메일은 SMTP로 보내고 IMAP으로 받습니다.
+
+Terminal shows pull requests from public repositories only.
+터미널에 공개 저장소의 풀 리퀘스트만 표시됩니다.
+
+Connect to see pull requests and checks for private repositories.
+연결하면 비공개 저장소의 풀 리퀘스트와 검사를 볼 수 있습니다.
+
+Olo stores the sign-in in your keyring.
+Olo가 로그인 정보를 키 모음에 저장합니다.
+
+Get an API ID and hash from API development tools at my.telegram.org.
+my.telegram.org의 “API development tools”에서 API ID와 해시를 받으세요.
+
+Olo notifications
+Olo 알림
+
+Notifications…
+알림…
+
+Banners, history and app overrides
+배너, 기록 및 앱별 설정
+
+Server Settings…
+서버 설정…
+
+Olo checks only the domain for server settings.
+Olo는 도메인만 사용해 서버 설정을 찾습니다.
+
+Olo contacts the mail servers when you choose Add Account.
+“계정 추가”를 선택하면 Olo가 메일 서버에 연결합니다.
+
+Use an app password if required. Olo saves it in the login keyring.
+필요하면 앱 비밀번호를 사용하세요. Olo가 로그인 키 모음에 저장합니다.
+
+Review both servers before Olo connects.
+Olo가 연결하기 전에 두 서버를 확인하세요.
+
+Choose what to save in the backup.
+백업에 저장할 항목을 선택하세요.
+
+Select all
+모두 선택
+
+Data
+데이터
+
+Protection
+보호
+
+sealed
+암호화됨
+
+sealed only
+암호화 필수
+
+Include passwords and sign-ins
+비밀번호 및 로그인 정보 포함
+
+Olo seals them with the password below.
+아래 비밀번호로 암호화합니다.
+
+Backup file
+백업 파일
+
+Choose a backup
+백업 선택
+
+You can review its contents before importing.
+가져오기 전에 내용을 검토할 수 있습니다.
+
+Olo saves your current data before replacing the items you choose.
+선택한 항목을 바꾸기 전에 Olo가 현재 데이터를 저장합니다.
+
+Index
+인덱스
+
+Space limit
+공간 한도
+
+Auto (5%)
+자동(5%)
+
+Auto ({})
+자동({})
+
+No age limit
+기간 제한 없음
+
+Include shared target files in the limit
+공유 대상 파일도 한도에 포함
+
+Unused entries
+미사용 항목
+
+Target folders
+대상 폴더
+
+Clean when idle
+미사용 시 정리
+
+Clean target folders whose project is gone
+삭제된 프로젝트의 대상 폴더 정리
+
+After a crash, kache may need to rebuild index.db.
+충돌 후 kache가 index.db를 다시 만들어야 할 수 있습니다.
+
+Compiles and tests
+컴파일 및 테스트
+
+Compiles at once
+동시 컴파일 수
+
+One per processor
+프로세서당 하나
+
+Slots per test
+테스트당 슬롯 수
+
+Test wait
+테스트 대기 시간
+
+A test runs without slots when its wait expires.
+대기 시간이 지나면 슬롯 없이 테스트를 실행합니다.
+
+Processor use
+프로세서 사용률
+
+Admit more work when there’s spare capacity
+여유가 있으면 작업 추가 허용
+
+Up to
+최대
+
+Only index.db changes. The store keeps copy-on-write.
+index.db만 변경됩니다. 저장소는 쓰기 시 복사를 유지합니다.
+
+This briefly restarts kache.
+kache가 잠시 재시작됩니다.
+
+Saved settings take effect when kache restarts.
+저장한 설정은 kache를 재시작하면 적용됩니다.
+
+Global
+전역
+
+Edit Skill
+스킬 편집
+
+Remove this skill from Armada and keep its source folder?
+원본 폴더를 유지하고 Armada에서 이 스킬을 제거할까요?
+
+Choose at least one project.
+프로젝트를 하나 이상 선택하세요.
+
+Select the projects for this shared entry.
+이 항목을 공유할 프로젝트를 선택하세요.
+
+The saved skill has changed. Import it again.
+저장된 스킬이 변경되었습니다. 다시 가져오세요.
+
+Choose programs that read skills.
+스킬을 읽는 프로그램을 선택하세요.
+
+Only imported skills can be changed here.
+여기에서는 가져온 스킬만 변경할 수 있습니다.
+
+Only a person can manage shared entries or sign in.
+사람만 공유 항목을 관리하거나 로그인할 수 있습니다.
+
+Operator Identity
+운영자 정보
+
+This identity appears in activity and audit logs on every host.
+모든 호스트의 활동 및 감사 로그에 이 정보가 표시됩니다.
+
+Find a host…
+호스트 찾기…
+
+Containers
+컨테이너
+
+More Actions
+기타 작업
+
+Podman is off. Agents can’t run containers here.
+Podman이 꺼져 있어 여기서는 에이전트가 컨테이너를 실행할 수 없습니다.
+
+Agent account
+에이전트 계정
+
+Run as:
+실행 계정:
+
+Use an account with administrator access.
+관리자 권한이 있는 계정을 사용하세요.
+
+Review the steps before making changes.
+변경하기 전에 단계를 검토하세요.
+
+Working folder:
+작업 폴더:
+
+Permissions
+권한
+
+Codex runs as the host account without a sandbox.
+Codex는 호스트 계정으로 샌드박스 없이 실행됩니다.
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+자동 모드는 Codex가 검토자에게 보낸 항목만 확인합니다. 전체 권한을 부여하면 이 확인을 건너뜁니다.
+
+{} gets these reminders each time it shortens its context.
+{} 에이전트는 컨텍스트를 줄일 때마다 이 알림을 받습니다.
+
+Add a reminder to keep an instruction across summaries.
+요약 후에도 지시를 유지하려면 알림을 추가하세요.
+
+An empty field uses the default message.
+비워 두면 기본 메시지를 사용합니다.
+
+Automatic answers
+자동 응답
+
+Automatically answer eligible prompts with Yes
+허용된 질문에 자동으로 예라고 응답
+
+Armada answers without a countdown.
+Armada가 카운트다운 없이 응답합니다.
+
+Press Stop or type in the terminal to answer a prompt yourself.
+직접 답하려면 중지를 누르거나 터미널에 입력하세요.
+
+Only the prompt identified by the hook can receive an answer.
+훅이 식별한 질문에만 응답할 수 있습니다.
+
+If a person must decide:
+사람이 결정해야 할 때:
+
+Answer No
+아니요로 응답
+
+The command won’t run. Only a person can choose Yes.
+명령을 실행하지 않습니다. 사람만 예를 선택할 수 있습니다.
+
+The command runs without asking. Only a person can choose Yes.
+묻지 않고 명령을 실행합니다. 사람만 예를 선택할 수 있습니다.
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code가 답을 기다립니다. 사람만 예를 선택할 수 있습니다.
+
+Changing these settings won’t restart {}.
+이 설정을 바꿔도 {} 에이전트가 다시 시작되지 않습니다.
+
+{} resumes the marked conversation at its next start.
+{} 에이전트는 다음 시작 시 표시된 대화를 재개합니다.
+
+Recorded conversation
+기록된 대화
+
+(this computer) or
+(이 컴퓨터) 또는
+
+Agent Screens on this host run through it.
+이 호스트의 에이전트 화면에서 사용합니다.
+
+Always matches this Olo.
+항상 이 Olo와 같은 버전입니다.
+
+An agent can say otherwise:
+에이전트가 선택 가능:
+
+Apply Selected…
+선택 항목 적용…
+
+Apply Suggested…
+권장 설정 적용…
+
+Ask to run commands on this computer
+이 컴퓨터에서 명령 실행 요청
+
+Both ways
+양방향
+
+Brush shell
+Brush 셸
+
+Component
+구성 요소
+
+Desktop commands
+데스크톱 명령
+
+Direction
+방향
+
+Fails
+실패할 때
+
+Finishes
+완료될 때
+
+Host Actions
+호스트 작업
+
+Host Settings…
+호스트 설정…
+
+Keeps working with this computer off. You can’t watch it from here.
+이 컴퓨터가 꺼져도 작동합니다. 여기서는 볼 수 없습니다.
+
+Last sync
+마지막 동기화
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+창마다 별도 세션을 씁니다. SSH는 기본적으로 연결당 10개를 허용합니다.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+xdg-open, notify-send, op 및 클립보드 명령을 여기서 실행합니다.
+
+Look at Screen
+화면 보기
+
+Needs my attention
+확인이 필요할 때
+
+No matching hosts
+일치하는 호스트 없음
+
+No screens yet. Agents on the host start them.
+아직 화면이 없습니다. 호스트의 에이전트가 시작합니다.
+
+Notify me when a background agent
+백그라운드 에이전트 알림
+
+Off in this host’s permissions.
+호스트 권한에서 꺼져 있습니다.
+
+On the host itself
+호스트에서
+
+Only allow this for hosts you trust as much as this computer.
+이 컴퓨터만큼 신뢰하는 호스트에만 허용하세요.
+
+Proposed change
+제안된 변경 사항
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+에이전트 화면용으로 호스트에 Olo와 Chrome을 설치합니다.
+
+Remove the desktop commands, skill and typing helper?
+데스크톱 명령, 스킬, 입력 도우미를 제거할까요?
+
+Rex checks what you type against the host’s reply.
+Rex가 입력 내용과 호스트의 응답을 비교합니다.
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex가 각 호스트에 도우미를 설치해 키 입력을 순서대로 보냅니다.
+
+Rex server limits
+Rex 서버 한도
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex는 차례가 끝나고 창이 조용해질 때까지 기다립니다. 직접 입력한 내용이 우선입니다.
+
+Runs from this computer over Rex (nothing installed on the host).
+여기서 Rex를 통해 실행합니다. 호스트에 설치하는 항목은 없습니다.
+
+Runs persistent sessions and shells on this host.
+이 호스트에서 세션과 셸을 유지합니다.
+
+Screens on this host
+이 호스트의 화면
+
+Sessions used in:
+세션 사용 기간:
+
+Set Up Account…
+계정 설정…
+
+Speeds up typing and powers remote files, sync and activity.
+입력 속도를 높이고 원격 파일, 동기화 및 활동을 지원합니다.
+
+Temporary files
+임시 파일
+
+Tweaks
+세부 설정
+
+Updates automatically when you connect.
+연결 시 자동으로 업데이트합니다.
+
+Updates only when you choose (needs root).
+직접 업데이트합니다(root 필요).
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+직접 업데이트합니다. 다운로드 600MB, 호스트에서 2.2GB.
+
+Where screens open by default
+화면을 열 기본 위치
+
+You can watch it and take over. Needs this computer on and connected.
+보고 제어할 수 있습니다. 이 컴퓨터를 켜고 연결해 두세요.
+
+in memory
+메모리에
+
+not installed
+설치 안 됨
+
+on disk
+디스크에
+
+{n} forwarded ports
+other: 전달된 포트 {n}개
+
+{} of {} settings to change
+{}개 변경(총 {}개)
+
+{} settings to change
+설정 {}개 변경
+
+{} tabs
+탭 {}개
+
+Find a command or key…
+명령 또는 키 찾기…
+
+Glow new windows
+새 창 강조 표시
+
+Mouse and touchpad
+마우스 및 터치패드
+
+Mute input
+입력 음소거
+
+Mute output
+출력 음소거
+
+Return edits the selected shortcut.
+Enter 키를 눌러 선택한 단축키를 편집합니다.
+
+Second key
+두 번째 키
+
+Startup
+시작 시
+
+This Mouse
+이 마우스
+
+Try the keys
+키 테스트
+
+Type a letter to choose an item. Esc hides the hints.
+문자를 입력해 항목을 선택합니다. Esc 키로 힌트를 숨깁니다.
+
+Window titles
+창 제목
+
+Train Again…
+다시 학습…
+
+No sound server is running.
+실행 중인 사운드 서버가 없습니다.
+
+Mouse defaults
+마우스 기본 설정
+
+Recommended for it: {}.
+이 기기 권장값: {}.
+
+{} characters
+{}자
+
+Choose On or Scheduled to adjust warmth.
+색 온도를 조절하려면 ‘켬’ 또는 ‘예약됨’을 선택하세요.
+
+Hold Fn for F1 to F12.
+Fn을 누른 채 F1부터 F12까지 사용하세요.
+
+Hold Fn to use the symbols on the keys.
+Fn을 누른 채 키에 표시된 기호의 기능을 사용하세요.
+
+Press the Globe key alone to show emoji
+지구본 키만 눌러 이모지 표시
+
+File Types
+파일 형식
+
+Find a file type or extension…
+파일 형식 또는 확장자 찾기…
+
+Default app
+기본 앱
+
+These choices apply wherever you open files and links.
+파일과 링크를 여는 모든 곳에 적용됩니다.
+
+No custom kinds
+사용자 지정 형식 없음
+
+Assigning an existing extension moves it to this kind.
+기존 확장자를 지정하면 이 형식으로 이동합니다.
+
+No Ethernet adapter
+이더넷 어댑터 없음
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+USB 또는 Thunderbolt 어댑터를 연결하면 설정이 표시됩니다.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+핫스팟을 시작하면 이 어댑터의 Wi-Fi 연결이 끊깁니다.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo는 WireGuard 키를 저장하고 연결 중에는 VPN의 DNS만 사용합니다.
+
+Olo uses the first connected service. New services go last.
+연결된 첫 번째 서비스를 사용합니다. 새 서비스는 맨 뒤에 추가됩니다.
+
+Restore Order
+순서 복원
+
+Local host names will appear here.
+로컬 호스트 이름이 여기에 표시됩니다.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+연결을 끊거나 다시 시작하면 제한이 사라집니다. 변경하려면 관리자 승인이 필요합니다.
+
+Power mode
+전원 모드
+
+Activity Monitor shows which processes the supervisor flags.
+활동 모니터에서 감독자가 표시한 프로세스를 볼 수 있습니다.
+
+Background programs
+백그라운드 프로그램
+
+Edit List…
+목록 편집…
+
+The nice value lasts until each program exits.
+각 프로그램이 종료될 때까지 nice 값이 유지됩니다.
+
+Condition:
+조건:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD는 대기 시간을 줄이지만 대규모 빌드 중에는 데스크톱이 느려질 수 있습니다.
+
+Reserved processors: {}
+예약된 프로세서: {}
+
+Turn this off if the pointer or keyboard stops responding.
+포인터나 키보드가 응답하지 않으면 끄세요.
+
+Changes affect the whole computer and require administrator approval.
+컴퓨터 전체에 적용되는 변경이므로 관리자 승인이 필요합니다.
+
+Connection Details…
+연결 세부 정보…
+
+Drive Details…
+드라이브 세부 정보…
+
+PDF documents
+PDF 문서
+
+Word documents
+Word 문서
+
+Spreadsheets
+스프레드시트
+
+Presentations
+프레젠테이션
+
+Pictures
+사진
+
+Movies
+동영상
+
+Archives
+압축 파일
+
+Folders
+폴더
+
+Web pages and links
+웹 페이지 및 링크
+
+Email links
+이메일 링크
+
+Enterprise
+기업용
+
+Secured, saved
+보안, 저장됨
+
+Secured
+보안
+
+Open, saved
+개방, 저장됨
+
+Received Bandwidth
+수신 대역폭
+
+Received Delay
+수신 지연
+
+Received Jitter
+수신 지터
+
+Received Loss
+수신 손실
+
+Sent Bandwidth
+송신 대역폭
+
+Sent Delay
+송신 지연
+
+Sent Jitter
+송신 지터
+
+Sent Loss
+송신 손실
+
+Unsecured
+개방
+
+Not managed
+관리되지 않음
+
+Waiting for a password…
+암호 대기 중…
+
+Getting an address…
+주소를 받는 중…
+
+Couldn't connect
+연결할 수 없음
+
+The password wasn't accepted.
+암호가 거부되었습니다.
+
+The network didn't answer.
+네트워크가 응답하지 않았습니다.
+
+No address was given out.
+주소가 할당되지 않았습니다.
+
+No adapter
+어댑터 없음
+
+Connected, no router
+연결됨, 라우터 없음
+
+sign-in needed
+로그인 필요
+
+Looking for AirPlay receivers…
+AirPlay 수신기 찾는 중…
+
+No AirPlay receivers answered on this network.
+이 네트워크에서 응답한 AirPlay 수신기가 없습니다.
+
+Above Normal
+보통 이상
+
+Address space
+주소 공간
+
+All I/O
+전체 입출력
+
+Asking for full access…
+전체 접근 요청 중…
+
+At the 99th percentile
+99백분위수
+
+Batch
+일괄 처리
+
+Battery charge
+배터리 잔량
+
+Battery power
+배터리 전력
+
+Below Normal
+보통 이하
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+빌드 등 백그라운드 작업의 우선순위를 낮춰 활성 앱과 Olo가 빠르게 응답하도록 합니다. 멈춘 프로세스와 메모리 누수, 과다 사용을 감시합니다.
+
+CPU frequency
+CPU 주파수
+
+CPU pressure
+CPU 부하 대기
+
+CPU usage
+CPU 사용률
+
+Cached memory
+캐시된 메모리
+
+Capture debug information
+디버그 정보 수집
+
+Cluster {}
+클러스터 {}
+
+Control group
+제어 그룹
+
+Copy Command Line
+명령줄 복사
+
+Copy Command Lines
+명령줄 복사
+
+Copy Process ID
+프로세스 ID 복사
+
+Copy Process IDs
+프로세스 ID 복사
+
+Core file size
+코어 파일 크기
+
+Core {}
+코어 {}
+
+Cores {} to {}
+코어 {}부터 {}까지
+
+Data size
+데이터 크기
+
+Decoder
+디코더
+
+Disk read
+디스크 읽기
+
+Disk write
+디스크 쓰기
+
+Drawing a frame, 95th percentile
+그리기 시간 95백분위수
+
+Dropped in the last minute
+지난 1분간 누락
+
+Each takes
+요청당
+
+Encoder
+인코더
+
+Errors
+오류
+
+Every program's
+모든 프로그램
+
+Every thermal sensor
+모든 온도 센서
+
+Failing
+고장 임박
+
+File locks
+파일 잠금
+
+File size
+파일 크기
+
+Finding
+발견 사항
+
+First to Go
+가장 먼저
+
+Frames a second
+초당 프레임
+
+Full in
+완충까지
+
+Good
+양호
+
+Highest
+가장 높음
+
+I/O pressure
+입출력 부하 대기
+
+I/O stalled (all)
+모두 입출력 대기 중
+
+Isolated
+격리됨
+
+Its environment can be seen with full access.
+전체 접근 권한이 있으면 환경을 볼 수 있습니다.
+
+Its memory each holds
+프로그램별 메모리
+
+Its memory each holds (other users' need full access)
+프로그램별 메모리(다른 사용자 정보는 전체 접근 권한 필요)
+
+Its open files can be seen with full access.
+전체 접근 권한이 있으면 열린 파일을 볼 수 있습니다.
+
+Its share
+비중
+
+Its share, of files
+파일 비중
+
+Its share, private
+전용 비중
+
+Kernel Tuning
+커널 매개변수
+
+Lasts
+남은 시간
+
+Leaves zombies
+좀비 프로세스를 남김
+
+Locked in memory
+메모리에 고정됨
+
+Locked memory
+고정 메모리
+
+Lowest
+가장 낮음
+
+May run on:
+허용된 CPU:
+
+Memory keeps growing
+메모리 사용량이 계속 증가함
+
+Memory on the GPU
+GPU 메모리
+
+Memory stalled (all)
+모두 메모리 대기 중
+
+Network Interface
+네트워크 인터페이스
+
+Network Interfaces
+네트워크 인터페이스
+
+Network receive
+네트워크 수신
+
+Network send
+네트워크 송신
+
+Nice priority
+nice 우선순위
+
+No compressed swap
+압축 스왑 없음
+
+None: a kernel thread
+없음(커널 스레드)
+
+Normally
+보통
+
+Not running
+실행 중 아님
+
+Nothing: it's asleep
+없음(절전 중)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+꺼져 있습니다. 켜면 빌드 등 백그라운드 작업의 우선순위를 낮춰 활성 앱과 Olo가 빠르게 응답하도록 합니다. 멈춘 프로세스와 메모리 누수, 과다 사용을 감시합니다.
+
+Open Files
+열린 파일
+
+Pending signals
+대기 중인 신호
+
+Private, changed
+전용, 변경됨
+
+Private, unchanged
+전용, 변경 없음
+
+Processors
+프로세서
+
+Programs of other users show no name without full access
+다른 사용자의 프로그램 이름을 보려면 전체 접근 권한이 필요합니다
+
+Reaching app_server, typically
+app_server까지 보통 걸리는 시간
+
+Read-only
+읽기 전용
+
+Real-time (first in, first out)
+실시간(FIFO)
+
+Real-time (round-robin)
+실시간(순환)
+
+Received and sent
+수신 및 송신
+
+Render
+렌더링
+
+Reports a second
+초당 보고 수
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+마우스를 움직일 때 일부 보고가 누락됩니다. USB 자동 절전(Olo의 udev 규칙으로 방지)으로 수신기가 멈췄거나 2.4 GHz 연결에서 패킷이 손실될 수 있습니다. 수신기를 가까이 옮기세요.
+
+Resident
+상주
+
+Resources
+리소스
+
+Scan-out
+화면 출력
+
+Scheduling
+스케줄링
+
+Seems stuck
+멈춘 것 같음
+
+Shared, changed
+공유, 변경됨
+
+Shared, unchanged
+공유, 변경 없음
+
+Show Program in Tracker
+Tracker에서 프로그램 보기
+
+Show Programs in Tracker
+Tracker에서 프로그램 보기
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+터치패드 보고를 처리하는 app_server 그리기 스레드가 바빠 일부 터치가 지연되었습니다.
+
+Sooner
+더 일찍
+
+Stack size
+스택 크기
+
+Swap in memory, compressed
+메모리 내 압축 스왑
+
+Swap space
+스왑 공간
+
+Swapped out
+스왑으로 이동됨
+
+System time
+시스템 시간
+
+Temperatures
+온도
+
+The mouse's reports arrive as they should
+마우스 보고가 정상적으로 도착합니다
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+감시 기능이 이 프로세스에서 문제를 발견하지 않았고 우선순위도 바꾸지 않았습니다.
+
+The supervisor is off
+감시 기능이 꺼져 있습니다
+
+Touch the pad to see how quickly its reports arrive
+터치패드를 만지면 지연 시간이 표시됩니다
+
+Touches reach app_server as they come
+터치가 app_server에 바로 전달됩니다
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+성능 설정이나 Deskbar 계기에서 켜면 백그라운드 작업의 우선순위를 낮추고 멈춘 프로세스와 메모리 누수, 과다 사용을 감시합니다.
+
+Urgent
+긴급
+
+Used memory
+사용 중인 메모리
+
+User time
+사용자 시간
+
+Waiting for I/O
+입출력 대기
+
+What each part draws
+부품별 전력 소비
+
+What it maps can be seen with full access.
+전체 접근 권한이 있으면 메모리 매핑을 볼 수 있습니다.
+
+Worn
+마모됨
+
+hard disk
+하드 디스크
+
+of {} · {} available
+전체 {} · 사용 가능 {}
+
+removable
+이동식
+
+resting
+휴식 중
+
+solid-state
+SSD
+
+still
+정지 상태
+
+unlimited
+무제한
+
+{n} findings
+other: {n}건 발견
+
+{n} processes
+other: {n}개 프로세스
+
+{} (1, 5 and 15 minutes)
+{}(1분, 5분, 15분)
+
+{} (read-only)
+{}(읽기 전용)
+
+{} driver
+{} 드라이버
+
+{} driver · asleep: nothing is using it
+{} 드라이버 · 사용하지 않아 절전 중
+
+{} holds
+{} 사용량
+
+{} hours, {} times
+{}시간, {}회
+
+{} read, {} written
+읽기 {}, 쓰기 {}
+
+{} urgent
+긴급 {}건
+
+{} voluntary, {} forced
+자발적 {}, 강제 {}
+
+{}% sure
+확신도 {}%
+
+{}: {} to {}, now {}
+{}: {}~{}, 현재 {}
+
+GPU Clock
+GPU 클럭
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server가 아직 화면 정보를 보내지 않았거나 이 세션에 자체 화면이 없습니다.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+프레임이 누락될 때마다 app_server가 전체 및 단계별 그리기 시간, 수직 귀선 이후 표시 지연과 다른 지연 원인을 기록합니다. Logs에서 “frames”로 필터링하세요. app_server를 다시 시작할 때까지 기록합니다.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+이 컴퓨터에서 명령을 학습한 작은 모델이 brush에 회색 제안을 표시할 수 있습니다. 입력한 내용, 폴더, 현재 셸의 이전 명령, 시간과 요일을 반영합니다. 환경설정 ▸ Terminal에서 켜세요.
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+켜져 있습니다. 다음 입력 시 brush가 olo-complete를 시작합니다.
+
+TCP's bytes, each second
+초당 TCP 바이트 수
+
+TCP's bytes, each second (other users' need full access)
+초당 TCP 바이트 수(다른 사용자 정보는 전체 접근 권한 필요)
+
+Cool: a little ahead of the heat
+시원하게(조금 일찍 냉각)
+
+Cooler: well ahead of the heat, and louder
+더 시원하게(훨씬 일찍 냉각하며 더 시끄러움)
+
+Coolest: at the first sign of work, the loudest
+가장 시원하게(부하가 생기면 즉시 냉각하며 가장 시끄러움)
+
+Auto: the firmware's own curve
+자동(펌웨어의 팬 곡선)
+
+realtime
+실시간
+
+{} idle
+{} 유휴 상태
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, 스케줄링 {}, 입출력 {}{}, 이유: {}
+
+and {} as a whole idle
+전체 {} 단위가 유휴 상태
+
+Full Access
+전체 접근 권한
+
+Asking for Full Access…
+전체 접근 요청 중…
+
+Force Quit
+강제 종료
+
+Hang Up (reload)
+연결 끊기(다시 불러오기)
+
+Quit and Dump Core
+코어 덤프를 남기고 종료
+
+Terminate
+종료
+
+Kill
+강제 종료
+
+User Signal 1
+사용자 신호 1
+
+User Signal 2
+사용자 신호 2
+
+bytes
+바이트
+
+locks
+잠금
+
+processes
+프로세스
+
+seconds
+초
+
+signals
+시그널
+
+Allow {} to sign this release?
+{} 에이전트가 이 릴리스에 서명하도록 허용할까요?
+
+Approve Once
+한 번 허용
+
+Approved one signature for {} on {} {}.
+{}의 {} {} 서명을 한 번 승인했습니다.
+
+Ask Before Signing
+서명 전 확인
+
+Declined the signing request from {} for {} {}.
+{}의 {} {} 서명 요청을 거절했습니다.
+
+Edit Vault Item
+금고 항목 편집
+
+Expires in {} · {}
+{} 후 만료 · {}
+
+Keep current sharing
+현재 공유 설정 유지
+
+Key Use
+키 용도
+
+Key Use:
+키 용도:
+
+Key fingerprint (SHA-256)
+키 지문 (SHA-256)
+
+Name, tag, vault, username or address
+이름, 태그, 금고, 사용자 이름 또는 주소
+
+No matching items
+일치하는 항목 없음
+
+Password or key:
+암호 또는 키:
+
+Release tag
+릴리스 태그
+
+Review Signing
+서명 요청 검토
+
+Review signing:
+서명 요청 검토:
+
+SSH if supported
+지원 시 SSH
+
+Search titles and tags
+제목과 태그 검색
+
+Sending answer…
+응답 전송 중…
+
+Separate tags with commas
+태그는 쉼표로 구분
+
+Sharing:
+공유:
+
+Sign extensions (RSA)
+확장 프로그램 서명 (RSA)
+
+Sign releases (Ed25519)
+릴리스 서명 (Ed25519)
+
+Sign releases (ML-DSA-87)
+릴리스 서명 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+서명하려면 에이전트의 현재 실행, 저장소, 릴리스 태그에 대한 별도 권한이 필요합니다.
+
+Signing digest (SHA-256)
+서명할 데이터의 해시 (SHA-256)
+
+Signing request
+서명 요청
+
+Stop sharing this item before changing Key Use.
+키 용도를 변경하기 전에 이 항목의 공유를 중지하세요.
+
+Tags
+태그
+
+The Vault changed. Open the item again.
+금고가 변경되었습니다. 항목을 다시 여세요.
+
+This signing request expired.
+이 서명 요청이 만료되었습니다.
+
+This signing request was answered or cancelled.
+이미 응답했거나 취소된 서명 요청입니다.
+
+{n} signing requests
+other: {n} 건의 서명 요청
+
+{} on {} · Run {}
+{} · 호스트 {} · 실행 {}
+
+{} wants to sign {} {}
+{} 에이전트가 {} {} 서명을 요청합니다
+
+Check Pi settings
+Pi 설정 확인
+
+Check Pi’s auth.json and models.json files.
+Pi의 auth.json 및 models.json 파일을 확인하세요.
+
+Use /login in Pi or set a provider API key.
+Pi에서 /login을 실행하거나 제공업체의 API 키를 설정하세요.
+
+Find Agents…
+에이전트 찾기…
+
+Focus Message
+메시지 입력란에 초점 맞추기
+
+Helm / Project
+Helm / 프로젝트
+
+Section 5
+섹션 5
+
+Section 6
+섹션 6
+
+Section 7
+섹션 7
+
+Section 8
+섹션 8
+
+Switch Project…
+프로젝트 전환…
+
+Status Views
+상태 보기

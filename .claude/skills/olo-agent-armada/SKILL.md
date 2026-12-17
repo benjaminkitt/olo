@@ -65,6 +65,18 @@ All 4 harnesses share:
 
 Every subcommand supports `--json`.
 
+Use `oa status --json` to check the Token Pool. In `data.data.token_pool`,
+`state: connected` means the pool answered. Check `on`, `claude`, `codex` and
+`proxy_port`. The desktop app (`hosted: false`) works without `olo-pool-host`.
+`host_pieces.pool.installed` checks only that separate host program. Older
+daemons omit `token_pool`, so their installation report alone cannot tell you
+whether the desktop pool is running.
+
+Claude Code and Codex can use the proxy through `HTTPS_PROXY` and Olo's
+certificate without `OLO_POOL_*` or a base URL override. An agent's
+`allow_token_pool` grants permission. Neither permission nor the switches
+prove which account served a request.
+
 ### Identity & Fork Safety
 Always ask the daemon for your live identity instead of trusting inherited env vars:
 ```bash
@@ -201,6 +213,18 @@ oa prune <TREE_ID> <HANDLE> [--yes]                        # A stopped agent and
                                                            # (asked at a terminal; refused while it or a job of its runs or waits;
                                                            # with --json nothing is asked: the list alone, and only --yes prunes)
 oa read <TREE_ID> <HANDLE> [--lines 80] [--raw]
+# Only people and the project lead can manage goals. A lead can target
+# other running agents in its project. Give one line of up to 512 bytes.
+# Claude Code and Antigravity replace the current goal on set or update.
+# Codex may ask before replacing a goal. Only update lets Armada confirm it.
+oa goal set <TREE_ID> <HANDLE> "Count pears in each basket"
+oa goal update <TREE_ID> <HANDLE> --file PATH
+oa goal clear <TREE_ID> <HANDLE>    # Codex and Claude Code only
+oa goal show <TREE_ID> <HANDLE>     # Reads the last request and visible status without typing
+# A queued request waits for an empty prompt in this run. Sent means the
+# terminal received the command. Check the terminal for the outcome.
+# Keep It Going waits while a request is pending or a goal is visibly active.
+# Pi and plain commands have no native goals. Armada never substitutes a message.
 oa verb <TREE_ID> <HANDLE> compact
 oa verb <TREE_ID> <HANDLE> set-effort <low|medium|high|xhigh|persistent|max|ultra>
 oa verb <TREE_ID> <HANDLE> context --json
@@ -605,6 +629,17 @@ your files to the people with `oa file send`.
 When the person asks for something they will look at again (a standup, a burn-down, a checklist,
 the state of a deploy), **pin it** instead of printing it: a pin stays in the app's Agent Pins tab,
 is drawn with the app's own controls, and you keep it current by setting its data.
+
+Before changing a pin that someone might answer, tell them what you’re preparing.
+The pin’s owner or project lead can run
+`oa pin updating <TREE_ID> decisions --note "Checking the release dates" --percent 40`.
+Both flags are optional. Use a whole percentage from 0 to 100 and one line of up to
+160 characters. Agent Pins shows the update above the board and pauses answers on
+that pin. People can keep typing. Refresh the report within five minutes if work
+continues. Upload pictures and files while the report is active. Publish the
+content with `oa pin set` or `oa pin data` to reopen answers, or run
+`oa pin updating <TREE_ID> decisions --clear` if you cancel. For a button someone
+already pressed, use `oa pin answer --working`.
 
 A pin is two pieces of JSON: a **view** (a tree of blocks, set once) and its **data** (set as often
 as you like). A string of the view reads the data with `{{path.to.value}}`: alone, it is the value
@@ -1027,6 +1062,9 @@ oa vault grant-signing TREE AGENT OWNER/REPO TAG [--item ITEM]  # a person grant
 oa vault revoke-signing TREE [--item ITEM]                      # a person ends those grants
 oa vault check-signing TREE ITEM ROLE OWNER/REPO TAG PIN   # check this run's grant and the public key fingerprint
 oa vault sign TREE ITEM ROLE OWNER/REPO TAG PIN            # read the CRX digest or release manifest on stdin
+# With Ask Before Signing, a person has up to 90 seconds to approve this signature in Vault.
+# check-signing never asks. Both commands need a grant for this run, repository and release tag.
+# If the person declines or the request expires or is cancelled, stop and tell your lead. Never answer it yourself.
 oa vault share <TREE_ID> <ITEM_ID>... --for 1h              # a person shares items for an hour; --off stops sharing
 
 # Providers (Token Pool on/off per harness + Direct Account Sign-In; auto-restarts & resumes live agents)
@@ -1043,8 +1081,9 @@ oa skill install [CLI...]                                  # none named: each ha
 oa skill show [olo-agent-armada|olo-screens]
 
 # At the user's request, the project's named lead can manage its servers
-# and skills. Other agents and forks cannot. Only people can use --host
-# in place of TREE, even before creating a project.
+# and skills confined to that project. Other agents and forks cannot.
+# Only people can select --global or repeat --project TREE to share an
+# entry. Each selected project supplies its own Vault fields.
 # Keep the account's connectors off. Give the server its own settings.
 oa mcp list TREE
 oa mcp add TREE linear --url https://issues.example/mcp --auth oauth --harnesses claude,codex
@@ -1061,20 +1100,22 @@ oa mcp test TREE notes
 oa mcp enable TREE notes --harnesses claude
 oa mcp disable TREE notes --harnesses codex
 oa mcp remove TREE notes
-# Check a local source in this project and every destination before writing.
+# Preview the local source. Armada stores imports outside the checkout.
 oa skill import TREE notes --from skills/notes --harnesses claude,codex --preview
 oa skill import TREE notes --from skills/notes --harnesses claude,codex
 oa skill list TREE
 oa skill show TREE notes
+oa skill assign TREE notes --harnesses claude,codex,pi
 oa skill update TREE notes --preview
 oa skill update TREE notes
 oa skill reload TREE notes
 oa skill remove TREE notes
 # Reload reports the installed revision and when each agent can use it.
-# It never restarts an agent. Allow for the next start. If a file differs,
-# show the user which copy changed and leave it alone.
+# It never restarts an agent. Repository and personal skills load through
+# the program itself and stay off this list. Manual Codex runs sharing
+# the account home can see the managed links without project filters.
 
-# Remote Host Token Pool Accounts (Claude / Codex / Pi)
+# Only people can inspect or change Token Pool accounts (Claude Code and Codex).
 oa pool status --json
 oa pool enable <ID>
 oa pool disable <ID>

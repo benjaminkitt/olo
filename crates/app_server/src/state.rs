@@ -307,6 +307,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub keymap: crate::keymap::Keymap,
     /// A tab's cut title, whole, under the pointer (`tabtip`).
     pub tab_tip: crate::tabtip::TabTip,
+    /// A letter held in a text field, and its accents showing (`accents`).
+    pub accents: crate::accents::Accents,
     /// The key held down that app_server repeats (`key_repeat`).
     pub key_repeat: crate::key_repeat::KeyRepeat,
     /// Text on its way into the focused field (`insert`).
@@ -316,6 +318,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Idle, caffeinated mode, brightness (see `power`).
     pub power: crate::power::Power,
     pub saver: crate::saver::Saver,
+    /// Buttons still down, including presses taken by Overview or Twitcher.
+    pub(crate) corner_buttons: Vec<u32>,
     /// The lock screen (see `lock`).
     pub lock: crate::lock::Lock,
     /// Approving requests without asking, for a while (see `approve`).
@@ -432,6 +436,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// go nowhere.
     pub twitch_buttons: Vec<u32>,
     pub settings: olo_protocol::Settings,
+    /// This run on the DRM backend is the first on settings saved before
+    /// Olo fitted new displays (`keep_displays_from_before`): every display
+    /// it sets up keeps the scale it has (`settle_scale`).
+    pub keeps_displays: bool,
     /// The person's command shortcuts, kept apart from `settings`
     /// (`desktop::load_commands`) so no app is ever told them.
     pub commands: Vec<olo_protocol::shortcuts::CommandShortcut>,
@@ -632,9 +640,10 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         if !self.keyboard_free_for_commands(target) {
             self.chord_let_go();
         }
-        let dh = &self.display_handle;
-
         let wl_surface = target.and_then(WaylandFocus::wl_surface);
+        // A letter's accents are its field's alone (`accents`).
+        self.accents_focus(wl_surface.as_deref());
+        let dh = &self.display_handle;
 
         let focus = wl_surface.and_then(|s| dh.get_client(s.id()).ok());
         // The program with the keyboard made realtime (its windows'
@@ -645,7 +654,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         // Text waiting for the keyboard to leave whoever asked (`insert`):
         // once smithay has moved it.
         if self.insert_waiting() {
-            self.handle.insert_idle(|state| state.insert_try());
+            self.handle.insert_idle(|state| state.insert_try(false));
         }
         if self.press_waiting() {
             self.handle.insert_idle(|state| state.press_try());
@@ -681,6 +690,10 @@ impl<BackendData: Backend> TabletSeatHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend> InputMethodHandler for AnvilState<BackendData> {
+    fn input_method_bound(&mut self) {
+        self.accents_dismiss();
+    }
+
     fn new_popup(&mut self, surface: PopupSurface) {
         if let Err(err) = self.popups.track_popup(PopupKind::from(surface)) {
             warn!("Failed to track popup: {}", err);
@@ -805,7 +818,19 @@ impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData>
 
 impl<BackendData: Backend> TextInputActivation for AnvilState<BackendData> {
     fn activated(&mut self, _content_type: Option<(ContentHint, ContentPurpose)>) {
+        // Two fields in one window can share the same text input object.
+        self.accents_dismiss();
         self.text_input_on();
+    }
+
+    fn text_input_updated(&mut self) {
+        self.accents_updated();
+    }
+
+    /// The field typed into is turned off (it lost the keyboard within its
+    /// window): a letter's accents for it go.
+    fn deactivated(&mut self) {
+        self.accents_dismiss();
     }
 }
 
@@ -1852,12 +1877,14 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             suppressed_keys: Vec::new(),
             keymap: Default::default(),
             tab_tip: Default::default(),
+            accents: Default::default(),
             key_repeat: Default::default(),
             inserting: Default::default(),
             screen_fill: Default::default(),
             pressing: Default::default(),
             power: crate::power::Power::new(BackendData::IS_SESSION),
             saver: Default::default(),
+            corner_buttons: Vec::new(),
             lock,
             auto_approve: None,
             approving: None,
@@ -1926,6 +1953,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 crate::realtime::keep_core(settings.keep_core);
                 settings
             },
+            keeps_displays: false,
             cursor_worker: None,
             ipc: Default::default(),
             timings: Default::default(),
@@ -2042,6 +2070,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 state.listen_to_sensors();
             }
         }
+        state.follow_camera_service();
         state.listen_to_keyboard_light();
         if let Some(presence) = state.power.presence_rx.take() {
             let _ = state.handle.insert_source(presence, |event, _, state| {
@@ -2184,6 +2213,27 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         if let Some(surface) = self.lock.surface_for(output) {
             smithay::desktop::utils::send_frames_surface_tree(surface, output, time, throttle, |_, _| Some(output.clone()));
+        }
+        // Headless draws the pointer and drag icon separately for captures.
+        // Without a scanout output, an animation would get its first frame
+        // and then only one a second. Use the display under the pointer.
+        let send_at_pointer = |surface: &WlSurface, visible: bool| {
+            smithay::desktop::utils::send_frames_surface_tree(surface, output, time, throttle, |s, states| {
+                surface_primary_scanout_output(s, states).or_else(|| {
+                    if !visible || self.lock.locked() {
+                        return None;
+                    }
+                    let area = self.space.output_geometry(output)?;
+                    area.to_f64().contains(self.pointer.current_location()).then(|| output.clone())
+                })
+            });
+        };
+        if let CursorImageStatus::Surface(ref surface) = self.cursor_status {
+            let visible = !self.touch_hides_pointer && !matches!(crate::saver::shown_cursor(&self.saver, &self.cursor_status), CursorImageStatus::Hidden);
+            send_at_pointer(surface, visible);
+        }
+        if let Some(icon) = &self.dnd_icon {
+            send_at_pointer(&icon.surface, true);
         }
         self.overview_frames(output, time);
         // Windows parked on it that a share shows live (a workspace shown

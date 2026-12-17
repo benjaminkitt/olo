@@ -21,6 +21,7 @@ mod test_dir;
 pub mod airplay;
 pub mod airpods;
 pub mod app_keys;
+pub mod browser;
 pub mod calendar;
 pub mod color;
 pub mod deskbar;
@@ -158,11 +159,9 @@ pub enum Request {
         keys: Vec<(String, String)>,
     },
     ListWindows,
-    /// This connection's program is one of Olo's apps that runs on with
-    /// no windows (`olo_kit::stay_resident`), and is listed while the
-    /// connection is open: Deskbar shows it with or without windows, as
-    /// BeOS's Deskbar showed every application that wasn't a background
-    /// one. `app_id` is its id (`olo.mail`). The connection then takes
+    /// A resident app joins the roster for the life of this connection.
+    /// Deskbar’s Background Applications widget can list it when it has
+    /// no windows. `app_id` is its id (`olo.mail`). The connection takes
     /// [`Event::QuitRequested`] ([`Request::QuitApp`]). When it closes,
     /// the program leaves the list, however the program ended.
     Announce {
@@ -326,6 +325,14 @@ pub enum Request {
     /// What Undo and Redo Window Arrangement would take back or put again,
     /// by name (Deskbar's menu): `Reply::ArrangementUndo`.
     ArrangementUndo,
+    /// Act on one Deskbar map while its display and revision still match.
+    PagerAction {
+        widget: u32,
+        output: String,
+        revision: u64,
+        index: u32,
+        window: Option<WindowId>,
+    },
     /// Show workspace `index` on a display (`output`, a connector; else
     /// the active one). Every display has its own workspaces, and
     /// switching one leaves the others as they are.
@@ -404,6 +411,12 @@ pub enum Request {
     /// The keyboard hints showing now (Preferences ▸ Keyboard): each
     /// letter, where it is and what it picks.
     Hints,
+    /// The accents showing now for a letter held in a text field
+    /// (app_server's `accents`): the letter, its accents in order, the
+    /// one chosen and where the panel is. Keys pick from it as a
+    /// person's do (`Request::Synthetic`): 1 to 9 pick at once, ← and →
+    /// choose and Return picks, Esc keeps the letter.
+    Accents,
     /// The overview (⌃↑): with `show`, open it (true) or leave it
     /// (false, everything as it was); answers what it shows. With `app`
     /// (an `app_id`, as [`Request::ListWindows`] gives it) and `show:
@@ -1207,6 +1220,11 @@ pub enum Reply {
     Hints {
         hints: Vec<HintInfo>,
     },
+    /// [`Request::Accents`]'s answer: none while no letter's accents
+    /// show.
+    Accents {
+        accents: Option<AccentsInfo>,
+    },
     /// [`Request::Overview`]'s answer.
     Overview {
         overview: OverviewInfo,
@@ -1480,6 +1498,8 @@ pub enum EventKind {
     /// [`Event::WindowsChanged`]: every window, whenever anything about
     /// any of them changes (a title too).
     Windows,
+    /// Window positions on all workspaces, including parked windows.
+    WorkspaceMap,
     /// [`Event::WindowsChanged`] with only the connection's own process's
     /// windows, and only when where they are changes (workspace, display,
     /// hidden, behind another in its group): not their titles or sizes.
@@ -1515,6 +1535,9 @@ pub enum EventKind {
     /// [`Event::AppsChanged`]: only by name (Deskbar's), so a program
     /// from before it, subscribed to all, never meets it.
     Apps,
+    /// [`Event::Accents`]: only by name, so a program from before it,
+    /// subscribed to all, never meets it.
+    Accents,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1523,6 +1546,12 @@ pub enum EventKind {
 pub enum Event {
     WindowsChanged {
         windows: Vec<WindowInfo>,
+    },
+    WorkspaceMapChanged {
+        output: String,
+        /// Zero retires the map, including any drag started on it.
+        revision: u64,
+        windows: Vec<WorkspaceMapWindow>,
     },
     /// A display switched workspace, another display became the active
     /// one, or the count changed: as [`Reply::Workspaces`].
@@ -1564,6 +1593,12 @@ pub enum Event {
     /// the group waits no more (None: picked from, or let go of).
     Chord {
         first: Option<String>,
+    },
+    /// A held letter's accents came up, the one chosen among them
+    /// changed, or they went (None: one was picked, or the panel was
+    /// closed).
+    Accents {
+        accents: Option<AccentsInfo>,
     },
     /// Where windows go on the displays changed (Deskbar folded away or
     /// came back, a display came, went or was set another way): each
@@ -1631,6 +1666,7 @@ impl Event {
     pub fn kind(&self) -> Option<EventKind> {
         Some(match self {
             Event::WindowsChanged { .. } => EventKind::Windows,
+            Event::WorkspaceMapChanged { .. } => EventKind::WorkspaceMap,
             Event::WorkspaceChanged { .. } => EventKind::Workspace,
             Event::SettingsChanged { .. } => EventKind::Settings,
             Event::OutputsChanged { .. } => EventKind::Outputs,
@@ -1642,6 +1678,7 @@ impl Event {
             Event::InputDevicesChanged { .. } => EventKind::InputDevices,
             Event::PowerButton { .. } => EventKind::PowerButton,
             Event::Chord { .. } => EventKind::Chord,
+            Event::Accents { .. } => EventKind::Accents,
             Event::UsableAreasChanged { .. } => EventKind::UsableAreas,
             Event::AppsChanged { .. } => EventKind::Apps,
             Event::KeyGrab { .. } | Event::QuitRequested => return None,
@@ -1887,6 +1924,15 @@ pub struct Frame {
     pub height: i32,
 }
 
+/// A window's place for a workspace map, in global logical pixels.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceMapWindow {
+    pub id: WindowId,
+    pub workspace: u32,
+    pub frame: Frame,
+    pub all_workspaces: bool,
+}
+
 /// What hides a window from a person: the `hidden` enum of Olo's
 /// Wayland protocol `olo_surface_sight_v1`
 /// (crates/interface/protocols/olo-surface-sight-v1.xml), in its order.
@@ -2061,7 +2107,8 @@ pub struct OutputInfo {
     pub off: bool,
     /// Dark whatever it's set to: the built-in panel turned down to the
     /// bottom of its brightness. In the desktop still, but nothing on it
-    /// can be seen (the lock screen's password box goes elsewhere).
+    /// can be seen (the lock screen's password box goes elsewhere:
+    /// [`password_displays`]).
     #[serde(default)]
     pub dark: bool,
     /// Its brightness, 0–1, when it can be set from here.
@@ -2130,6 +2177,19 @@ pub fn display_number(outputs: &[OutputInfo], output: &str) -> Option<i32> {
     let this = shown.iter().position(|o| o.name == output)?;
     let main = shown.iter().position(|o| o.main).unwrap_or(0);
     Some(this as i32 - main as i32)
+}
+
+/// The displays a lock or login screen asks for the password on, best
+/// first: the main display, then the rest in `outputs`' order, every
+/// display that can be seen before any that is `dark`. Displays out of
+/// the desktop (switched off or mirroring another) aren't listed. The
+/// screen puts its password box on the first of these it has a window
+/// on. For the lock screen, app_server gives that window the keyboard
+/// by the same order.
+pub fn password_displays(outputs: &[OutputInfo]) -> Vec<String> {
+    let mut shown: Vec<&OutputInfo> = outputs.iter().filter(|o| o.in_desktop()).collect();
+    shown.sort_by_key(|o| (o.dark, !o.main));
+    shown.into_iter().map(|o| o.name.clone()).collect()
 }
 
 /// A display's number as shown, "0", "−1" (a minus sign, not a hyphen).
@@ -2331,6 +2391,12 @@ pub struct Settings {
     pub display: DisplaySettings,
     pub power: PowerSettings,
     pub screen_saver: ScreenSaverSettings,
+    /// What each corner of the screen does when the pointer comes into it
+    /// with Shift held (Preferences ▸ Hot Corners). An older client omits
+    /// them when it saves an unrelated setting, and app_server keeps the
+    /// ones it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hot_corners: Option<HotCorners>,
     pub clock: ClockSettings,
     /// Before keyboard profiles: app_server's shortcuts changed from
     /// their defaults (read once, into `keyboard.profile`: [`Settings::migrate`]).
@@ -2341,6 +2407,9 @@ pub struct Settings {
     /// Olo's Google Chrome (Preferences ▸ Google Chrome).
     #[serde(default = "ChromeSettings::deserialized_omitted")]
     pub chrome: ChromeSettings,
+    /// Browser's own choices. Default Apps decides where links open.
+    #[serde(default = "browser::BrowserSettings::omitted")]
+    pub browser: browser::BrowserSettings,
     /// OS Updates checks in the background unless turned off. An older
     /// client omits the choice when it saves an unrelated setting.
     #[serde(default)]
@@ -2888,6 +2957,56 @@ impl Settings {
     /// looked at: nothing where it doesn't fade.
     pub fn unread_dot_fade(&self) -> std::time::Duration {
         if self.unread_dot_fades { std::time::Duration::from_secs(u64::from(self.unread_dot_fade_seconds.clamp(1, 120))) } else { std::time::Duration::ZERO }
+    }
+
+    /// The hot corners' actions (none set in settings from before them).
+    pub fn hot_corners(&self) -> HotCorners {
+        self.hot_corners.clone().unwrap_or_default()
+    }
+
+    /// Older clients know only the screen saver's two corners. When
+    /// they claim a corner, discard any action it would otherwise hide.
+    pub fn reconcile_saver_corners(&mut self) {
+        let saver = &self.screen_saver;
+        if let Some(hot) = &mut self.hot_corners {
+            for corner in [saver.fade_now, saver.never_fade].into_iter().flatten() {
+                hot.set(corner, None);
+            }
+        }
+    }
+
+    /// What `corner` is used for, if anything.
+    pub fn corner_use(&self, corner: Corner) -> Option<CornerUse> {
+        let saver = &self.screen_saver;
+        if saver.fade_now == Some(corner) {
+            Some(CornerUse::StartScreenSaver)
+        } else if saver.never_fade == Some(corner) {
+            Some(CornerUse::NoScreenSaver)
+        } else {
+            self.hot_corners.as_ref()?.get(corner).map(CornerUse::Action)
+        }
+    }
+
+    /// `corner` used for `to` alone: what it held before is let go. The
+    /// screen saver has one corner of each kind, so one it starts in
+    /// moves here from where it was.
+    pub fn set_corner_use(&mut self, corner: Corner, to: Option<CornerUse>) {
+        let mut hot = self.hot_corners();
+        hot.set(corner, None);
+        let saver = &mut self.screen_saver;
+        if saver.fade_now == Some(corner) {
+            saver.fade_now = None;
+        }
+        if saver.never_fade == Some(corner) {
+            saver.never_fade = None;
+        }
+        match to {
+            Some(CornerUse::Action(action)) => hot.set(corner, Some(action)),
+            Some(CornerUse::StartScreenSaver) => saver.fade_now = Some(corner),
+            Some(CornerUse::NoScreenSaver) => saver.never_fade = Some(corner),
+            None => {}
+        }
+        self.hot_corners = Some(hot);
     }
 }
 
@@ -3509,13 +3628,142 @@ pub struct ScreenSaverSettings {
     pub fade_now: Option<Corner>,
     /// Pointer in this corner: never start.
     pub never_fade: Option<Corner>,
+    /// Show the date and time on top, whichever module is selected.
+    pub show_time: bool,
     /// Each module's own settings.
     pub options: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
+impl ScreenSaverSettings {
+    /// Preferences and the full-screen program start with the same
+    /// options. The clock follows the person from one module to the next.
+    pub fn module_options(&self) -> std::collections::BTreeMap<String, String> {
+        let mut options = self.options.get(&self.module).cloned().unwrap_or_default();
+        options.insert("clock".into(), self.show_time.to_string());
+        options
+    }
+}
+
 impl Default for ScreenSaverSettings {
     fn default() -> Self {
-        ScreenSaverSettings { enabled: true, module: "SuperString".into(), run_minutes: 5, lock: false, lock_minutes: 5, fade_now: None, never_fade: None, options: Default::default() }
+        ScreenSaverSettings { enabled: true, module: "Night Shift".into(), run_minutes: 5, lock: false, lock_minutes: 5, fade_now: None, never_fade: None, show_time: false, options: Default::default() }
+    }
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+}
+
+/// A desktop action a hot corner runs (Preferences ▸ Hot Corners), the
+/// same one its keys run. Only actions that don't need a window: the
+/// pointer in a corner isn't over the window they would act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CornerAction {
+    /// Every display's workspaces and windows (`Shortcut::Overview`).
+    Overview,
+    /// The focused app's windows on every workspace
+    /// (`Shortcut::AppOverview`).
+    AppOverview,
+    /// Every window on the workspace hidden, or back (`Shortcut::ShowDesktop`).
+    ShowDesktop,
+}
+
+impl CornerAction {
+    /// The shortcut app_server runs for it.
+    pub fn shortcut(self) -> shortcuts::Shortcut {
+        match self {
+            CornerAction::Overview => shortcuts::Shortcut::Overview,
+            CornerAction::AppOverview => shortcuts::Shortcut::AppOverview,
+            CornerAction::ShowDesktop => shortcuts::Shortcut::ShowDesktop,
+        }
+    }
+
+    /// Its name in a corner's menu.
+    pub fn title(self) -> &'static str {
+        match self {
+            CornerAction::Overview => "Overview",
+            CornerAction::AppOverview => "App Overview",
+            CornerAction::ShowDesktop => "Show Desktop",
+        }
+    }
+}
+
+/// Reads a corner's action, or none for one this build doesn't know: an
+/// older Olo reading settings a newer one wrote must keep every other
+/// setting (`load_settings` drops a file it can't read).
+fn corner_action<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<CornerAction>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
+}
+
+/// Hot corners: the action each corner of the screen runs when the
+/// pointer comes into it with Shift held (app_server's hot_corners.rs).
+/// Only the desktop's outer corners count, where the pointer stops, and
+/// none where two displays meet. A corner holds one thing: the screen saver's
+/// corners (`ScreenSaverSettings::fade_now`, `never_fade`) are another
+/// use of it ([`Settings::set_corner_use`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotCorners {
+    #[serde(deserialize_with = "corner_action", skip_serializing_if = "Option::is_none")]
+    pub top_left: Option<CornerAction>,
+    #[serde(deserialize_with = "corner_action", skip_serializing_if = "Option::is_none")]
+    pub top_right: Option<CornerAction>,
+    #[serde(deserialize_with = "corner_action", skip_serializing_if = "Option::is_none")]
+    pub bottom_left: Option<CornerAction>,
+    #[serde(deserialize_with = "corner_action", skip_serializing_if = "Option::is_none")]
+    pub bottom_right: Option<CornerAction>,
+}
+
+impl HotCorners {
+    pub fn get(&self, corner: Corner) -> Option<CornerAction> {
+        match corner {
+            Corner::TopLeft => self.top_left,
+            Corner::TopRight => self.top_right,
+            Corner::BottomLeft => self.bottom_left,
+            Corner::BottomRight => self.bottom_right,
+        }
+    }
+
+    pub fn set(&mut self, corner: Corner, action: Option<CornerAction>) {
+        let slot = match corner {
+            Corner::TopLeft => &mut self.top_left,
+            Corner::TopRight => &mut self.top_right,
+            Corner::BottomLeft => &mut self.bottom_left,
+            Corner::BottomRight => &mut self.bottom_right,
+        };
+        *slot = action;
+    }
+
+    /// Whether any corner runs an action.
+    pub fn any(&self) -> bool {
+        Corner::ALL.into_iter().any(|c| self.get(c).is_some())
+    }
+}
+
+/// What a corner of the screen is used for: one of the hot corners'
+/// actions, or one of the screen saver's two corners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CornerUse {
+    Action(CornerAction),
+    /// Start the screen saver (`ScreenSaverSettings::fade_now`).
+    StartScreenSaver,
+    /// Hold the screen saver off (`ScreenSaverSettings::never_fade`).
+    NoScreenSaver,
+}
+
+impl CornerUse {
+    /// Every use, in the order a corner's menu lists them.
+    pub const ALL: [CornerUse; 5] =
+        [CornerUse::Action(CornerAction::Overview), CornerUse::Action(CornerAction::AppOverview), CornerUse::Action(CornerAction::ShowDesktop), CornerUse::StartScreenSaver, CornerUse::NoScreenSaver];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            CornerUse::Action(a) => a.title(),
+            CornerUse::StartScreenSaver => "Start Screen Saver",
+            CornerUse::NoScreenSaver => "Don’t Start Screen Saver",
+        }
     }
 }
 
@@ -3686,6 +3934,13 @@ pub struct DisplaySettings {
     /// `OLO_KEEP_MODES=1` in app_server's environment does the same.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keep_modes: bool,
+    /// A display app_server sets up for the first time starts at the scale
+    /// its size calls for ([`DisplaySettings::scale_when_new`]). Settings
+    /// saved before Olo did that read false here: app_server's first run
+    /// on them keeps the displays it sets up at the scale they have, and
+    /// saves true.
+    #[serde(default)]
+    pub fits_new: bool,
 }
 
 /// A GPU, as `Request::Gpus` tells of it.
@@ -3735,7 +3990,7 @@ pub fn is_connector_key(key: &str) -> bool {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        DisplaySettings { scale: 2.0, main: None, outputs: Default::default(), keep_modes: false }
+        DisplaySettings { scale: 2.0, main: None, outputs: Default::default(), keep_modes: false, fits_new: true }
     }
 }
 
@@ -3771,6 +4026,45 @@ impl DisplaySettings {
         self.config(key, connector).and_then(|c| c.scale).unwrap_or(self.scale).clamp(0.5, 4.0)
     }
 
+    /// The scale for a display that app_server hasn't set up before:
+    /// `fitted`, the scale its size calls for ([`fitted_scale`]), when it
+    /// differs from `scale`. app_server writes it into the display's entry,
+    /// so the display keeps it, and everything that reads [`Self::scale_for`]
+    /// gets it: Preferences, the boot splash and agents. None, and the
+    /// display gets `scale` as before, when any of these holds:
+    /// - the display has an entry, so Olo has used it before;
+    /// - `scale` was set by hand;
+    /// - the settings are from before Olo fitted new displays (`fits_new`).
+    pub fn scale_when_new(&self, key: &str, connector: &str, fitted: Option<f64>) -> Option<f64> {
+        let new = self.fits_new && self.config(key, connector).is_none() && self.scale == DisplaySettings::default().scale;
+        fitted.filter(|f| new && (f - self.scale).abs() > 0.01)
+    }
+}
+
+/// The scale a display's size calls for, from its native mode in pixels
+/// and its picture's size in millimetres (its EDID's).
+///
+/// It is the larger of 1× and about 110 points an inch, to the nearest
+/// quarter, and no more than 2×. It also leaves room for at least
+/// 1280 × 800 points, the smallest screen Olo lays windows out for.
+/// A ThinkPad T460s's 14" 1920 × 1080 panel (309 × 174 mm) gets 1.25×,
+/// 1536 × 864 points. At Olo's default of 2× it had 960 × 540.
+/// None where the size isn't known (0 mm) or doesn't match the mode's
+/// shape (a projector's or a TV's made-up size).
+pub fn fitted_scale(pixels: (i32, i32), millimetres: (i32, i32)) -> Option<f64> {
+    let (w, h) = (f64::from(pixels.0), f64::from(pixels.1));
+    let (mm_w, mm_h) = (f64::from(millimetres.0), f64::from(millimetres.1));
+    if w <= 0.0 || h <= 0.0 || mm_w <= 0.0 || mm_h <= 0.0 || ((w / h) / (mm_w / mm_h) - 1.0).abs() > 0.1 {
+        return None;
+    }
+    let ppi = w / (mm_w / 25.4);
+    let by_size = ((ppi / 110.0) * 4.0).round() / 4.0;
+    let (long, short) = (w.max(h), w.min(h));
+    let by_room = [2.0, 1.75, 1.5, 1.25].into_iter().find(|s| long / s >= 1280.0 && short / s >= 800.0).unwrap_or(1.0);
+    Some(by_size.clamp(1.0, 2.0).min(by_room))
+}
+
+impl DisplaySettings {
     /// The brightness kept for a display (full when none was).
     pub fn brightness_for(&self, key: &str, connector: &str) -> f32 {
         self.config(key, connector).and_then(|c| c.brightness).unwrap_or(1.0).clamp(0.0, 1.0)
@@ -4218,6 +4512,14 @@ pub struct KeyboardSettings {
     /// Num Lock is on when Olo starts (and is set so when this
     /// changes); the Num Lock key still toggles it.
     pub num_lock: bool,
+    /// A letter held in a text field shows its accents to pick from
+    /// (app_server's `accents`), as macOS does. `None` follows the
+    /// profile: on for the Mac profile, off for Windows and BeOS.
+    /// Picking a profile of another platform sets it to that platform's
+    /// (`pick_profile`). An older client omits this field, so app_server
+    /// keeps the current value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accents: Option<bool>,
     /// Before keyboard profiles (read once, into `profile`): ⌘ was the
     /// command key, Caps Lock a Ctrl, a tap of ⌘ the palette.
     #[serde(skip_serializing)]
@@ -4383,6 +4685,19 @@ pub struct OverviewWindow {
     pub chosen: bool,
 }
 
+/// A held letter's accents, as app_server shows them over its text
+/// field: the letter typed, what can take its place (in the panel's
+/// order: the key 1 picks the first), the one chosen with ← and → (None
+/// before either is pressed), and the panel (global logical pixels).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccentsInfo {
+    pub letter: String,
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub chosen: Option<usize>,
+    pub frame: Frame,
+}
+
 /// One keyboard hint: the letters that pick it, where it is (global
 /// logical pixels), and what it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4426,11 +4741,13 @@ impl Default for Settings {
             display: DisplaySettings::default(),
             power: PowerSettings::default(),
             screen_saver: ScreenSaverSettings::default(),
+            hot_corners: Some(HotCorners::default()),
             clock: ClockSettings::default(),
             shortcuts: None,
             tiling: TilingSettings::default(),
             tracker: TrackerSettings::default(),
             chrome: ChromeSettings::default(),
+            browser: browser::BrowserSettings::default(),
             check_for_system_updates: Some(true),
             camera: CameraSettings::default(),
             rex: RexSettings::default(),
@@ -4520,6 +4837,18 @@ impl KeyboardSettings {
     pub fn asus_display_key(&self) -> bool {
         self.asus_display_key.unwrap_or(false)
     }
+
+    /// Whether holding a letter shows its accents: the person's choice,
+    /// else the profile's platform's (on for the Mac's).
+    pub fn accents(&self) -> bool {
+        self.accents.unwrap_or_else(|| Self::accents_for(self.profile.platform))
+    }
+
+    /// Whether holding a letter shows its accents to begin with, under a
+    /// profile of `platform`'s.
+    pub fn accents_for(platform: Platform) -> bool {
+        platform == Platform::Mac
+    }
 }
 
 impl Default for KeyboardSettings {
@@ -4537,6 +4866,7 @@ impl Default for KeyboardSettings {
             asus_display_key: None,
             globe_emoji: true,
             num_lock: true,
+            accents: None,
             command_key: None,
             caps_lock_control: None,
             find_on_command_tap: None,
@@ -4620,6 +4950,10 @@ impl KeyboardSettings {
     pub fn pick_profile(&mut self, name: &str) -> bool {
         match self.choices().into_iter().find(|p| p.name == name) {
             Some(p) => {
+                // (Another platform's keys: its own default for accents.)
+                if p.platform != self.profile.platform {
+                    self.accents = Some(Self::accents_for(p.platform));
+                }
                 self.profile = p;
                 true
             }
@@ -5176,6 +5510,92 @@ mod tests {
         assert_eq!(s.workspace_count, 8);
         assert!(s.touchpad.tap_to_click);
         assert_eq!(s.display.scale_for("eDP-1", "eDP-1"), 2.0);
+    }
+
+    /// A display Olo hasn't used starts at the scale its size calls for,
+    /// from its native mode and its EDID's size. Before, every display got
+    /// 2×, and a 1080p panel had 960 × 540 points. The sizes are real
+    /// displays' EDIDs (crates/system/tests/edid, and a T460s's own).
+    /// Displays used before keep their scale, and so do settings from
+    /// before Olo fitted displays.
+    #[test]
+    fn a_new_display_starts_at_the_scale_its_size_calls_for() {
+        // A ThinkPad T460s's 14" panel (LP140WF6-SPB4): 1536 × 864 points.
+        assert_eq!(fitted_scale((1920, 1080), (309, 174)), Some(1.25));
+        // Dell S2425HS, a 24" 1080p monitor: 1×.
+        assert_eq!(fitted_scale((1920, 1080), (527, 296)), Some(1.0));
+        // A ThinkPad P1 Gen 9's 16" OLED and Apple's Studio Display stay
+        // at 2×.
+        assert_eq!(fitted_scale((3840, 2400), (340, 220)), Some(2.0));
+        assert_eq!(fitted_scale((5120, 2880), (595, 335)), Some(2.0));
+        // No size, or one that isn't the picture's shape: no say.
+        assert_eq!(fitted_scale((1920, 1080), (0, 0)), None);
+        assert_eq!(fitted_scale((1920, 1080), (160, 160)), None);
+
+        // Settings made since Olo fits displays (none saved yet, or saved
+        // since): a display Olo hasn't used is fitted.
+        let fresh: Settings = serde_json::from_str(&serde_json::to_string(&Settings::default()).unwrap()).unwrap();
+        let mut d = fresh.display;
+        assert_eq!(d.scale_when_new("LGD", "eDP-1", Some(1.25)), Some(1.25), "a new display is fitted");
+        assert_eq!(d.scale_when_new("LGD", "eDP-1", Some(2.0)), None, "nothing to keep where the fit is the default");
+        assert_eq!(d.scale_when_new("LGD", "eDP-1", None), None, "the default where the size isn't known");
+        // (app_server keeps it in the display's entry.)
+        d.config_mut("LGD", "eDP-1").scale = Some(1.25);
+        assert_eq!(d.scale_for("LGD", "eDP-1"), 1.25);
+        // An entry of any kind means Olo has used the display: its scale
+        // stays the default.
+        d.config_mut("DEL", "DP-1").brightness = Some(0.5);
+        assert_eq!(d.scale_when_new("DEL", "DP-1", Some(1.0)), None, "a display used before keeps its scale");
+        let by_hand = DisplaySettings { scale: 1.5, ..Default::default() };
+        assert_eq!(by_hand.scale_when_new("LGD", "eDP-1", Some(1.25)), None, "a scale set by hand for all wins");
+        // Settings saved before Olo fitted displays: no display is new to
+        // them until app_server has run on them once.
+        let old: Settings = serde_json::from_str(r#"{"display":{"scale":2.0,"main":null,"outputs":{}}}"#).unwrap();
+        assert!(!old.display.fits_new);
+        assert_eq!(old.display.scale_when_new("LGD", "eDP-1", Some(1.25)), None, "a display from before keeps its scale");
+    }
+
+    #[test]
+    fn the_clock_follows_the_saver_and_its_own_settings_stay_put() {
+        let old = r#"{"module":"SuperString","options":{"SuperString":{"fade":"true"}}}"#;
+        let mut saver: ScreenSaverSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(saver.module, "SuperString");
+        assert_eq!(saver.module_options()["clock"], "false");
+        saver.show_time = true;
+        saver.module = "Blackness".into();
+        let mut back: ScreenSaverSettings = serde_json::from_str(&serde_json::to_string(&saver).unwrap()).unwrap();
+        assert_eq!(back.module_options(), [("clock".into(), "true".into())].into());
+        back.module = "SuperString".into();
+        assert_eq!(back.module_options()["fade"], "true");
+        assert_eq!(back.module_options()["clock"], "true");
+        assert_eq!(back.options["SuperString"].len(), 1);
+    }
+
+    /// Settings a newer Olo wrote, with a corner action this one doesn't
+    /// know, are read whole: that corner does nothing, the rest stays.
+    #[test]
+    fn a_corner_action_from_a_newer_olo_leaves_the_settings_readable() {
+        let s: Settings = serde_json::from_str(r#"{"workspace_count":6,"hot_corners":{"top_left":"lock","top_right":"overview"}}"#).unwrap();
+        assert_eq!(s.workspace_count, 6);
+        assert_eq!(s.corner_use(Corner::TopLeft), None);
+        assert_eq!(s.corner_use(Corner::TopRight), Some(CornerUse::Action(CornerAction::Overview)));
+    }
+
+    /// A corner holds one thing, whichever pane sets it: an action takes
+    /// over a screen saver corner, and the screen saver's corner moves to
+    /// where it's chosen.
+    #[test]
+    fn a_corner_holds_one_thing() {
+        let mut s = Settings::default();
+        s.set_corner_use(Corner::TopLeft, Some(CornerUse::StartScreenSaver));
+        s.set_corner_use(Corner::BottomLeft, Some(CornerUse::Action(CornerAction::ShowDesktop)));
+        s.set_corner_use(Corner::BottomLeft, Some(CornerUse::StartScreenSaver));
+        assert_eq!((s.corner_use(Corner::TopLeft), s.screen_saver.fade_now), (None, Some(Corner::BottomLeft)));
+        assert_eq!(s.hot_corners().bottom_left, None);
+        s.set_corner_use(Corner::BottomLeft, Some(CornerUse::Action(CornerAction::Overview)));
+        assert_eq!(s.screen_saver.fade_now, None);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(Corner::ALL.map(|c| back.corner_use(c)), [None, None, Some(CornerUse::Action(CornerAction::Overview)), None]);
     }
 
     #[test]

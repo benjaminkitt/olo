@@ -134,7 +134,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             return KeyAction::None;
         }
-        // An ASUS laptop's own keyboard: its display and ASUS keys
+        // An ASUS laptop's own keyboard: its display, camera and ASUS keys
         // (asus_keys.rs).
         let pressed = evt.state() == KeyState::Pressed;
         let swap = &self.settings.keyboard.swap_alt_super;
@@ -161,6 +161,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 if !self.lock.locked() {
                     self.spawn_program("olo-preferences", &["power"]);
                 }
+                return KeyAction::None;
+            }
+            crate::asus_keys::Route::Camera => {
+                self.camera_key();
                 return KeyAction::None;
             }
         };
@@ -303,7 +307,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.media_key(key, pressed) {
             return KeyAction::None;
         }
-        if self.rescue.is_none() && !self.lock.locked() && (self.hints_key(key, pressed) || self.overview_key(key, pressed)) {
+        if self.rescue.is_none() && !self.lock.locked() && (self.accents_key(key, pressed) || self.hints_key(key, pressed) || self.overview_key(key, pressed)) {
             return KeyAction::None;
         }
         let mut opts = crate::keymap::Options::from(&self.settings.keyboard);
@@ -330,6 +334,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         for out in outs {
             match out {
                 crate::keymap::Out::Key(k, p) => {
+                    // A held letter's release: its program heard it let
+                    // up as its accents came (`accents`).
+                    if !p && self.accents_letter_released(k) {
+                        continue;
+                    }
                     let state = if p { KeyState::Pressed } else { KeyState::Released };
                     match self.client_key((k + 8).into(), state, time) {
                         KeyAction::None => {}
@@ -882,6 +891,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    /// A held key let up for the program with the keyboard, before the
+    /// person lets it go (`accents`: its repeat stops as a letter's
+    /// accents come up).
+    pub(crate) fn client_key_release(&mut self, keycode: smithay::input::keyboard::Keycode) {
+        let _ = self.client_key(keycode, KeyState::Released, InputTime::now());
+    }
+
     fn client_key(&mut self, keycode: smithay::input::keyboard::Keycode, state: KeyState, time: InputTime) -> KeyAction {
         debug!(?keycode, ?state, "key");
         let serial = SCOUNTER.next_serial();
@@ -950,6 +966,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (A key that changes nothing by itself isn't followed to the
         // display: `felt`.)
         let mut alone = false;
+        // What a press typed, where it went on to the program (`accents`).
+        let mut typed = None;
         let action = keyboard
             .input(self, keycode, state, serial, time, |_, modifiers, handle| {
                 let keysym = handle.modified_sym();
@@ -973,6 +991,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
                         if action.is_some() {
                             suppressed_keys.push(keysym);
+                        } else {
+                            typed = Some((keysym, *modifiers));
                         }
 
                         action.map(FilterResult::Intercept).unwrap_or(FilterResult::Forward)
@@ -992,6 +1012,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             .unwrap_or(KeyAction::None);
 
         self.suppressed_keys = suppressed_keys;
+        // A letter held in a text field shows its accents (`accents`).
+        self.accents_typed(keycode, state, typed);
         // Handed to the program with the keyboard: followed to the display.
         if state == KeyState::Pressed
             && matches!(action, KeyAction::None)
@@ -1026,6 +1048,18 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.felt.pressed(what, client.id(), || app, to_here, now);
     }
 
+    pub(crate) fn absolute_mouse_motion(&mut self, location: Point<f64, Logical>, time: InputTime) {
+        let action = self.entering_hot_corner(location);
+        let pointer = self.pointer.clone();
+        let under = self.surface_under(location);
+        pointer.motion(self, under, &MotionEvent { location, serial: SCOUNTER.next_serial(), time });
+        pointer.frame(self);
+        self.overview_pointer();
+        self.twitch_pointer();
+        self.spring_pointer();
+        self.finish_hot_corner(action);
+    }
+
     fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
         self.pointer_button(evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time());
     }
@@ -1034,10 +1068,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// finger on the touch screen being the pointer.
     fn pointer_button(&mut self, button: u32, state: wl_pointer::ButtonState, time: InputTime) {
         self.stop_glide();
-        // (A group of shortcuts waiting for its second chord is let go
-        // of: the hand went elsewhere.)
+        // Escape can end a grab before the physical release. Overview and
+        // Twitcher can take either event before it reaches the seat.
         if state == wl_pointer::ButtonState::Pressed {
+            if !self.corner_buttons.contains(&button) {
+                self.corner_buttons.push(button);
+            }
             self.chord_let_go();
+        } else {
+            self.corner_buttons.retain(|&held| held != button);
         }
         let serial = SCOUNTER.next_serial();
         // (A workspace sliding or the Overview held by a swipe goes back as
@@ -1046,7 +1085,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.swipe_gives_way();
         }
 
-        if self.overview_button(button, state == wl_pointer::ButtonState::Pressed) || self.twitch_button(button, state == wl_pointer::ButtonState::Pressed) {
+        if self.accents_button(button, state == wl_pointer::ButtonState::Pressed)
+            || self.overview_button(button, state == wl_pointer::ButtonState::Pressed)
+            || self.twitch_button(button, state == wl_pointer::ButtonState::Pressed)
+        {
             return;
         }
 
@@ -1417,6 +1459,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn on_pointer_axis<B: InputBackend>(&mut self, evt: B::PointerAxisEvent) {
+        // A held letter's accents go: the field may scroll from under them.
+        self.accents_dismiss();
         // Nothing under the overview scrolls.
         if self.overview.as_ref().is_some_and(|o| !o.leaving()) {
             return;
@@ -1682,7 +1726,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
 
         let under = self.surface_under(touch_location);
-        if !self.takes_touch(&under) {
+        // (A held letter's accents: a finger on them works the pointer, so
+        // it picks as a click does, `accents_button`.)
+        if !self.takes_touch(&under) || self.accents_under(touch_location) {
             // The seat has one pointer. Another panel can deliver
             // native touch while it is held, but cannot move it.
             if self.touch_pointer.is_some() {
@@ -1706,6 +1752,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let Some(handle) = self.seat.get_touch() else {
             return;
         };
+        // A touch elsewhere puts them away, as a click does.
+        self.accents_dismiss();
         self.touch_screens.begin(source, raw, touch_slot, output, Route::Native);
         let serial = SCOUNTER.next_serial();
         self.update_keyboard_focus(touch_location, serial);
@@ -1956,7 +2004,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             && let Some((_, vendor)) = device.usb_id()
             && self.asus_rows.add(device.id(), &device.name(), vendor)
         {
-            info!(name = device.name(), "an ASUS laptop's keyboard: its display and ASUS keys are Olo's");
+            info!(name = device.name(), "an ASUS laptop's keyboard: its display, camera and ASUS keys are Olo's");
         }
         let dh = &self.display_handle;
         if device.has_capability(DeviceCapability::TabletTool) {
@@ -2080,16 +2128,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let output_geo = self.space.output_geometry(output).unwrap();
 
         let pos = evt.position_transformed(output_geo.size) + output_geo.loc.to_f64();
-        let serial = SCOUNTER.next_serial();
-
-        let pointer = self.pointer.clone();
-        let under = self.surface_under(pos);
         self.pointer_track.note(std::time::Duration::from_micros(evt.time().micros()), pos);
-        pointer.motion(self, under, &MotionEvent { location: pos, serial, time: evt.time() });
-        pointer.frame(self);
-        self.overview_pointer();
-        self.twitch_pointer();
-        self.spring_pointer();
+        self.absolute_mouse_motion(pos, evt.time());
     }
 
     /// Input injected over IPC by UI tests.
@@ -2308,6 +2348,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 }
             }
             S::Wheel { dx, dy } => {
+                if dx != 0 || dy != 0 {
+                    self.accents_dismiss();
+                }
                 // As libinput reports a wheel: 15° and 120 a notch.
                 self.repoint();
                 self.stop_glide();
@@ -2378,6 +2421,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     self.pacer.lifted(now);
                 } else {
                     self.repoint();
+                    self.accents_dismiss();
                     let out = self.pacer.fingers(now, dx, dy);
                     self.send_paced(out);
                 }
@@ -2688,6 +2732,7 @@ impl AnvilState<UdevData> {
         // this motion (a window just entered gets the pointer with this
         // motion, not the next).
         self.pointer_track.note(std::time::Duration::from_micros(evt.time().micros()), pointer_location);
+        let action = self.entering_hot_corner(pointer_location);
         pointer.motion(self, new_under.clone(), &MotionEvent { location: pointer_location, serial, time: evt.time() });
         pointer.frame(self);
         self.overview_pointer();
@@ -2707,12 +2752,12 @@ impl AnvilState<UdevData> {
                 _ => {}
             });
         }
+        self.finish_hot_corner(action);
     }
 
     fn on_pointer_move_absolute<B: InputBackend>(&mut self, _dh: &DisplayHandle, evt: B::PointerMotionAbsoluteEvent) {
         self.touch_hides_pointer = false;
         self.pointer_moved();
-        let serial = SCOUNTER.next_serial();
 
         // An absolute device (a tablet, a VM's pointer) spans every screen.
         let Some(all) = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).reduce(|a, b| a.merge(b)) else {
@@ -2723,14 +2768,7 @@ impl AnvilState<UdevData> {
         // clamp to screen limits
         pointer_location = self.clamp_coords(pointer_location);
 
-        let pointer = self.pointer.clone();
-        let under = self.surface_under(pointer_location);
-
-        pointer.motion(self, under, &MotionEvent { location: pointer_location, serial, time: evt.time() });
-        pointer.frame(self);
-        self.overview_pointer();
-        self.twitch_pointer();
-        self.spring_pointer();
+        self.absolute_mouse_motion(pointer_location, evt.time());
     }
 
     fn on_tablet_tool_axis<B: InputBackend>(&mut self, evt: B::TabletToolAxisEvent) {

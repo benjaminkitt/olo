@@ -69,6 +69,27 @@ pub fn own() -> Option<String> {
     parse(&fs::read_to_string("/proc/self/cgroup").ok()?).map(str::to_owned)
 }
 
+/// The directory for this process on the unified hierarchy.
+pub fn own_directory() -> Option<PathBuf> {
+    let path = own()?;
+    let relative = Path::new(&path).strip_prefix("/").ok()?;
+    relative.components().all(|c| matches!(c, std::path::Component::Normal(_))).then(|| Path::new(MOUNT).join(relative))
+}
+
+/// Installed RAM in bytes, limited by the tightest memory controller
+/// from this process up to the root. Read these files off the UI thread.
+pub fn memory_ceiling(directory: Option<&Path>) -> u64 {
+    let mut total = crate::background::Memory::now().map_or(4 << 30, |m| m.total);
+    for ancestor in directory.into_iter().flat_map(Path::ancestors).take_while(|dir| dir.starts_with(MOUNT)) {
+        for key in ["memory.max", "memory.high"] {
+            if let Some(bytes) = fs::read_to_string(ancestor.join(key)).ok().and_then(|s| s.trim().parse::<u64>().ok()) {
+                total = total.min(bytes);
+            }
+        }
+    }
+    total
+}
+
 fn parse(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.strip_prefix("0::")).map(str::trim).filter(|p| p.starts_with('/'))
 }

@@ -107,8 +107,11 @@ fn program(role: &str) {
         // intended for the new image.
         io::stderr().write_all(b"Y").unwrap();
         if take() == b'E' {
+            // The new agent has to arm its watch before the old supervisor
+            // can answer. Knowing the name must not establish a connection.
+            let watch = retained::repair_path();
             assert!(retained::reconnect().is_err());
-            io::stderr().write_all(b"Y").unwrap();
+            io::stderr().write_all(if watch.is_ok() { b"Y" } else { b"N" }).unwrap();
             take();
         }
         retained::reconnect().ok()
@@ -176,8 +179,18 @@ fn supervised(case: &str) {
         state["reloading"] = false.into();
         signal(&mut app, b'C');
         assert!(offered(&mut app), "agent did not exec");
+        // Make /proc/<parent>/exe unreadable to this disposable child
+        // until the supervisor upgrades. No capability is needed.
+        // SAFETY: these calls affect only this fixture's supervisor.
+        let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+        assert!(matches!(dumpable, 0 | 1));
+        // SAFETY: as above.
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
         signal(&mut app, b'E');
-        assert!(offered(&mut app));
+        let watching = offered(&mut app);
+        // SAFETY: restore the fixture's original setting.
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, dumpable, 0, 0, 0) }, 0);
+        assert!(watching, "the upgraded agent gave up before the supervisor could offer repair");
         let mut session = crate::Session::resume(serde_json::from_value(state).unwrap(), record);
         assert_eq!(session.server.pid, old.id() as i32);
         signal(&mut app, b'R');
@@ -272,7 +285,9 @@ fn a_retained_passwords_can_check_again_after_upgrade() {
         let home = dir.path().join(case);
         fs::create_dir(&home).unwrap();
         fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
-        let status = Command::new(&installed)
+        // Another test may have forked while the copy was open for writing.
+        let mut command = Command::new(&installed);
+        command
             .current_dir(&home)
             .env_clear()
             .env("HOME", &home)
@@ -283,9 +298,8 @@ fn a_retained_passwords_can_check_again_after_upgrade() {
             .env("OLO_REALTIME", "0")
             .env("OLO_NO_WAYLAND_PROXY", "1")
             .env(CASE, case)
-            .args(["--exact", TEST, "--nocapture"])
-            .status()
-            .unwrap();
+            .args(["--exact", TEST, "--nocapture"]);
+        let status = crate::spawn_just_copied(&mut command).wait().unwrap();
         assert!(status.success(), "{case}");
     }
 }

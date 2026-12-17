@@ -8,6 +8,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub(crate) mod pager;
+
 use olo_protocol::shortcuts::CommandShortcut;
 use olo_protocol::{Event, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
 use olo_theme::ThemeMode;
@@ -488,14 +490,16 @@ pub fn load_commands() -> Vec<CommandShortcut> {
 /// `commands` written to `commands_path`, through a temporary file of
 /// this process's own in the same folder, renamed into place.
 pub(crate) fn save_commands(commands: &[CommandShortcut]) -> std::io::Result<()> {
+    write_private_file(commands_path(), serde_json::to_vec_pretty(commands)?)
+}
+
+fn write_private_file(path: PathBuf, bytes: Vec<u8>) -> std::io::Result<()> {
     static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = commands_path();
     let dir = path.parent().map(PathBuf::from).unwrap_or_default();
     std::fs::create_dir_all(&dir)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let bytes = serde_json::to_vec_pretty(commands)?;
     for _ in 0..32 {
         let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp) {
@@ -604,6 +608,48 @@ pub(crate) fn session_env(wayland_display: Option<&str>) -> Vec<(std::ffi::OsStr
     env
 }
 
+fn pager_path() -> PathBuf {
+    config_path().with_extension("widgets.json")
+}
+
+// An unknown version stays on disk, including through an unrelated save.
+fn read_pagers() -> Option<olo_protocol::deskbar::Pagers> {
+    if std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) || greeter_session() {
+        return None;
+    }
+    match std::fs::read(pager_path()) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(layout) => Some(layout),
+            Err(error) => {
+                warn!(%error, "leaving an unreadable Deskbar widget file alone");
+                None
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(olo_protocol::deskbar::Pagers { version: 1, entries: Vec::new() }),
+        Err(error) => {
+            warn!(%error, "could not load Deskbar widgets");
+            None
+        }
+    }
+}
+
+fn write_pagers(next: &olo_protocol::deskbar::Pagers) -> std::io::Result<()> {
+    let path = pager_path();
+    let mut saved = match std::fs::read(&path) {
+        Ok(bytes) => {
+            let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
+            if saved["version"] != 1 {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            saved
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({"version": 1}),
+        Err(error) => return Err(error),
+    };
+    saved["entries"] = serde_json::to_value(&next.entries)?;
+    write_private_file(path, serde_json::to_vec_pretty(&saved)?)
+}
+
 pub fn load_settings() -> Settings {
     let mut settings = match std::fs::read_to_string(config_path()) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
@@ -612,6 +658,7 @@ pub fn load_settings() -> Settings {
         }),
         Err(_) => Settings::default(),
     };
+    settings.deskbar.put_pagers(read_pagers());
     normalize_loaded_settings(&mut settings);
     settings
 }
@@ -622,8 +669,11 @@ fn pointer_theme_id(id: &str) -> &str {
 
 fn normalize_loaded_settings(settings: &mut Settings) {
     settings.security.never_lock_by_itself.get_or_insert(false);
+    settings.browser.page_limit_mib.get_or_insert(0);
     settings.terminal.tint_chosen_tab.get_or_insert(true);
     settings.check_for_system_updates.get_or_insert(true);
+    settings.hot_corners.get_or_insert_with(Default::default);
+    settings.reconcile_saver_corners();
     adopt_old_app_ids(settings);
     settings.tiling.upgrade();
     settings.migrate();
@@ -632,7 +682,9 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // explicit Spot so Preferences' Revert resets cleanly back to TopRight,
     // and clear `folded` anywhere except TopRight.
     settings.deskbar.place = Some(settings.deskbar.spot());
+    settings.deskbar.running_group_omitted.0 = false;
     settings.deskbar.normalize_folded();
+    settings.deskbar.normalize_widgets();
     // A file from before the pointer could be chosen: Olo's own, said, so
     // that Preferences' Revert resets to it.
     settings.appearance.pointer = Some(pointer_theme_id(settings.appearance.pointer()).to_owned());
@@ -682,8 +734,32 @@ fn write_settings(path: &std::path::Path, settings: &Settings) -> std::io::Resul
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(settings)?)?;
+    // Old readers must see only measures they can decode.
+    let mut disk = settings.clone();
+    disk.deskbar.pagers_omitted.0 = true;
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&disk)?)?;
     std::fs::rename(&tmp, path)
+}
+
+/// `AnvilState::settle_scale` on the settings alone (udev.rs holds the
+/// GPU's device as it sets a display up): `live`, and in Rescue the
+/// person's own. The scale goes into the person's settings, and in Rescue
+/// into its live ones too, so Rescue shows the display at it. True when
+/// they changed and need saving and telling (`settings_changed`).
+pub(crate) fn settle_scale(live: &mut Settings, rescue: Option<&mut crate::rescue::Rescue>, keep: bool, key: &str, name: &str, fitted: Option<f64>) -> bool {
+    let in_rescue = rescue.is_some();
+    let person = match rescue {
+        Some(r) => &mut r.real,
+        None => &mut *live,
+    };
+    let Some(fit) = person.display.scale_when_new(key, name, fitted) else { return false };
+    let scale = if keep { person.display.scale } else { fit };
+    person.display.config_mut(key, name).scale = Some(scale);
+    if in_rescue {
+        live.display.config_mut(key, name).scale = Some(scale);
+    }
+    info!(display = key, scale, kept = keep, "first scale for a display");
+    true
 }
 
 /// A display's saved entry with what `config` sets.
@@ -829,6 +905,18 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
         settings.chrome.use_installed = current.chrome.use_installed;
         settings.chrome.omitted.0 = false;
     }
+    // The hot corners, from a client built before them.
+    if settings.hot_corners.is_none() {
+        settings.hot_corners = current.hot_corners.clone();
+    }
+    settings.reconcile_saver_corners();
+    if settings.browser.omitted.0 {
+        settings.browser = current.browser;
+        settings.browser.omitted.0 = false;
+    }
+    if settings.browser.page_limit_mib.is_none() {
+        settings.browser.page_limit_mib = current.browser.page_limit_mib;
+    }
     // The key that drags windows from anywhere, from a client built before it.
     if settings.keyboard.drag_windows.is_none() {
         settings.keyboard.drag_windows = current.keyboard.drag_windows;
@@ -837,6 +925,10 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     // Preferences pane saving the whole settings must not turn it off.
     if settings.keyboard.asus_display_key.is_none() {
         settings.keyboard.asus_display_key = current.keyboard.asus_display_key;
+    }
+    // Accents, from a client built before them: kept as chosen.
+    if settings.keyboard.accents.is_none() {
+        settings.keyboard.accents = current.keyboard.accents;
     }
     // The pointer's theme, from a client built before it could be chosen.
     let pointer = settings.appearance.pointer.as_deref().unwrap_or_else(|| current.appearance.pointer());
@@ -858,6 +950,10 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     // Deskbar folds only at TopRight: moving a folded Deskbar elsewhere
     // unfolds it and saved state never keeps `folded = true` off TopRight.
     settings.deskbar.normalize_folded();
+    if settings.deskbar.pagers_omitted.0 || current.deskbar.pagers_omitted.0 {
+        settings.deskbar.put_pagers(current.deskbar.pagers());
+    }
+    settings.deskbar.normalize_widgets();
     if settings.rex.notify_minded_subagents_omitted.0 {
         settings.rex.notify_minded_subagents = current.rex.notify_minded_subagents;
         settings.rex.notify_minded_subagents_omitted.0 = false;
@@ -1014,6 +1110,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         if self.space.element_location(w).is_some() {
             return self.window_output(w);
         }
+        self.parked_display(w)
+    }
+
+    fn parked_display(&self, w: &WindowElement) -> Option<Output> {
         let parked_on = w.meta().parked_on.borrow().clone();
         if let Some(o) = parked_on.and_then(|name| self.space.outputs().find(|o| o.name() == name).cloned()) {
             return Some(o);
@@ -1153,6 +1253,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub fn window_infos(&self) -> Vec<WindowInfo> {
+        self.collect_window_infos(&mut [])
+    }
+
+    fn collect_window_infos(&self, maps: &mut [pager::Map]) -> Vec<WindowInfo> {
         let focused = self.seat.get_keyboard().and_then(|k| k.current_focus()).and_then(|f| f.wl_surface().map(|s| s.into_owned()));
         let mains = self.main_windows();
         let pinned = self.pinned_mains();
@@ -1165,6 +1269,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let pid = client.as_ref().and_then(|c| crate::state::client_pid(c, &self.display_handle));
                 let kept = olo_xdg::apps::our_app(&w.app_id()).is_some() || client.and_then(|c| c.get_data::<crate::state::ClientState>().map(|s| s.proxied)).unwrap_or(false);
                 let meta = w.meta();
+                let at = self.space.element_location(&w);
+                let display = if at.is_some() { self.window_output(&w) } else { self.parked_display(&w) };
+                let shown = || display.as_ref().map_or(0, |o| self.showing(o));
+                let workspace = if at.is_some() { shown() } else { meta.workspace.get().unwrap_or_else(shown) };
+                if !maps.is_empty() {
+                    self.map_window(maps, &w, display.as_ref(), workspace, at);
+                }
                 let place = self.groups.place(&w);
                 let label = meta.window_name.borrow();
                 WindowInfo {
@@ -1174,7 +1285,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     name: label.as_ref().and_then(|l| l.name.clone()),
                     emoji: label.as_ref().and_then(|l| l.emoji.clone()),
                     pid,
-                    workspace: self.workspace_of(&w),
+                    workspace,
                     minimized: meta.minimized.get(),
                     focused: focused.is_some() && w.wl_surface().map(|s| s.into_owned()) == focused,
                     chosen: self.twitch.as_ref().is_some_and(|t| t.rows.get(t.row).and_then(|r| r.1.get(t.index)) == Some(&meta.id)),
@@ -1206,7 +1317,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     main: mains.contains(&meta.id),
                     main_pinned: pinned.contains(&meta.id),
                     locked_slot: locked_slots.get(&meta.id).copied(),
-                    output: self.display_of(&w).map(|o| o.name()),
+                    output: display.map(|o| o.name()),
                     tab: place.map(|(_, t)| t),
                     behind: self.behind_in_group(&w),
                     frame: None,
@@ -1328,7 +1439,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.told_active = active;
             self.tell_workspaces();
         }
-        let infos = self.window_infos();
+        let mut maps = self.begin_maps();
+        let infos = self.collect_window_infos(&mut maps);
         crate::render::part("tick: window infos", t);
         for (name, took) in crate::render::take_parts() {
             self.timings.add(name, took);
@@ -1343,6 +1455,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.last_window_infos = infos.clone();
             self.ipc.broadcast(Event::WindowsChanged { windows: infos });
         }
+        self.finish_maps(maps);
         self.sight_tick();
     }
 
@@ -1439,7 +1552,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    fn unpark(&mut self, window: &WindowElement) {
+    pub(crate) fn unpark(&mut self, window: &WindowElement) {
         if self.twitch.is_none() {
             self.unhide_stack(window);
         }
@@ -1690,6 +1803,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         let mut ranked: Vec<_> =
             windows.iter().map(|w| ((!w.meta().pip.get(), !w.decoration().behind, std::cmp::Reverse(self.recency(w.id())), stack.iter().position(|id| *id == w.id())), w.clone())).collect();
         ranked.sort_by(|a, b| a.0.cmp(&b.0));
+        // Parking can change which tab was last visible. When the app
+        // comes back as a whole, give its selected document the keyboard.
+        if let Some((_, w)) = ranked.last()
+            && let Some(id) = self.bundles.hidden_selection(w.id())
+            && let Some(index) = ranked.iter().position(|(_, w)| w.id() == id)
+        {
+            let last = ranked.len() - 1;
+            ranked.swap(index, last);
+        }
         let Some((_, front)) = ranked.pop() else { return false };
         if !self.shows(&front)
             && let Some(o) = self.display_of(&front)
@@ -2767,7 +2889,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     // ---- outputs -------------------------------------------------------
 
     pub fn output_infos(&self) -> Vec<OutputInfo> {
-        let main = self.main_output();
+        let main = self.told_main_output();
         let sensors_panel = self.sensor_panel();
         let mut infos: Vec<OutputInfo> = self
             .space
@@ -2854,11 +2976,6 @@ impl<B: Backend + 'static> AnvilState<B> {
                     info.sdr_nits = n;
                 }
             }
-            if d.main.is_some() {
-                for info in &mut infos {
-                    info.main = d.is_main(&info.key, &info.name);
-                }
-            }
         }
         // Numbered from the main display, once all are known.
         for i in 0..infos.len() {
@@ -2924,6 +3041,35 @@ impl<B: Backend + 'static> AnvilState<B> {
             || self.space.elements().any(|w| w.meta().unread.get().is_some_and(|u| u.fading.is_some()) && w.meta().unread_strength() > 0.0)
     }
 
+    /// A display that the DRM backend sets up, with `fitted`, the scale
+    /// its size calls for. A display Olo hasn't used before gets that
+    /// scale for good (`DisplaySettings::scale_when_new`): it is written
+    /// into the display's entry in the person's settings, in Rescue too,
+    /// and saved. On the first run on settings from before Olo fitted
+    /// displays (`keeps_displays`), the entry gets the scale the display
+    /// has, so no display used before changes size. (udev.rs does the same
+    /// through `desktop::settle_scale`, as it holds the GPU's device.)
+    pub fn settle_scale(&mut self, key: &str, name: &str, fitted: Option<f64>) {
+        if settle_scale(&mut self.settings, self.rescue.as_mut(), self.keeps_displays, key, name, fitted) {
+            self.settings_changed();
+        }
+    }
+
+    /// The DRM backend's start, before it sets up a display. Settings
+    /// saved before Olo fitted new displays don't have `fits_new`, so the
+    /// displays this run sets up are ones used before: they keep their
+    /// scale (`keeps_displays`). `fits_new` is saved at once, so the next
+    /// run fits only displays it hasn't seen. Headless and nested runs
+    /// never see the person's displays, so they leave the settings as
+    /// they are.
+    pub fn keep_displays_from_before(&mut self) {
+        if !self.settings.display.fits_new {
+            self.keeps_displays = true;
+            self.settings.display.fits_new = true;
+            save_settings(&self.settings);
+        }
+    }
+
     /// Apply the configured scale and rotation to an output.
     pub fn apply_output_settings(&self, output: &Output) {
         let (key, name) = (display_key(output), output.name());
@@ -2970,6 +3116,18 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.outputs().find(|o| display.is_main(&display_key(o), &o.name())).or_else(|| self.space.outputs().next()).cloned()
     }
 
+    /// The display clients are told is the main one (`OutputInfo::main`):
+    /// `main_output`, but in Rescue the person's own choice where they
+    /// made one (Rescue's safe settings make the built-in display main on
+    /// screen). The lock screen puts its password box by this, and
+    /// `lock_target` gives the keyboard by it too.
+    pub fn told_main_output(&self) -> Option<Output> {
+        match self.rescue.as_ref().map(|r| &r.real.display).filter(|d| d.main.is_some()) {
+            Some(d) => self.space.outputs().chain(self.mirrors.iter()).find(|o| d.is_main(&display_key(o), &o.name())).cloned(),
+            None => self.main_output(),
+        }
+    }
+
     /// Take screens set to mirror another out of the desktop (they draw
     /// their source's picture), and put back ones that no longer do or
     /// whose source is gone. A screen can't mirror a mirror, so one
@@ -2980,6 +3138,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     fn apply_mirroring_after(&mut self, cleared: Option<&Output>) {
         if self.remap_mirrors(cleared) {
+            self.accents_dismiss();
             self.follow_main_output();
             self.windows_back_home();
             self.lock_outputs_changed();
@@ -3311,6 +3470,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// displays placed again, tiled and zoomed windows fitted to its new
     /// size and the rest kept in reach on it, and everyone told.
     pub fn outputs_resized(&mut self) {
+        self.accents_dismiss();
         let pointer = self.pointer.current_location();
         fixup_positions(&mut self.space, &self.settings.display, pointer);
         self.rehome_windows();
@@ -3367,6 +3527,48 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     // ---- settings ------------------------------------------------------
 
+    /// Keep the ordering of SetSettings replies. Only a pager edit needs
+    /// the companion file. Its write finishes before the new menu appears.
+    pub(crate) fn save_pager_edit(&mut self, settings: Settings, conn: &std::rc::Rc<crate::ipc::Conn>) -> Option<olo_protocol::Reply> {
+        use olo_protocol::Reply;
+        use smithay::reexports::calloop::channel;
+        let failed = || Reply::Error { message: "Could not save Deskbar widgets.".into() };
+        if self.ipc.saving_pagers {
+            return Some(failed());
+        }
+        let current = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+        let Some(next) = settings.deskbar.pagers().filter(|p| !current.deskbar.pagers_omitted.0 && Some(p) != current.deskbar.pagers().as_ref()) else {
+            self.set_settings(settings);
+            return Some(Reply::Ok);
+        };
+        let (tx, rx) = channel::channel();
+        let mut pending = Some((settings, conn.clone()));
+        let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
+            let Some((settings, conn)) = pending.take() else { return };
+            state.ipc.saving_pagers = false;
+            if let channel::Event::Msg(Ok(())) = event {
+                state.set_settings(settings);
+                conn.send(&Reply::Ok);
+            } else {
+                conn.send(&failed());
+            }
+        }) else {
+            return Some(failed());
+        };
+        if std::thread::Builder::new()
+            .name("save-pagers".into())
+            .spawn(move || {
+                let _ = tx.send(write_pagers(&next));
+            })
+            .is_err()
+        {
+            self.handle.remove(listener);
+            return Some(failed());
+        }
+        self.ipc.saving_pagers = true;
+        None
+    }
+
     pub(crate) fn set_chrome_choice(&mut self, use_installed: bool) -> std::io::Result<()> {
         let settings = self.rescue.as_mut().map_or(&mut self.settings, |r| &mut r.real);
         let mut updated = settings.clone();
@@ -3388,6 +3590,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         let own = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
         keep_omitted_rex_settings(&mut settings, own);
         keep_sensor_choices(&mut settings, own);
+        // (Whether new displays are fitted is app_server's to say: a
+        // client from before reads none and would send false.)
+        settings.display.fits_new = own.display.fits_new;
         settings.tiling.modes = own.tiling.modes.clone();
         settings.tiling.main_places = own.tiling.main_places.clone();
         settings.tiling.layouts = own.tiling.layouts.clone();
@@ -3500,6 +3705,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.switch_workspace_on(o, last);
         }
         if scale_changed {
+            self.accents_dismiss();
             for o in self.space.outputs().cloned().collect::<Vec<_>>() {
                 self.apply_output_settings(&o);
             }
@@ -3661,6 +3867,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             keyboard.advertise_modifier_state(self);
             self.backend_data.update_led_state(keyboard.led_state());
         }
+        // The layout's accents, and app_server as the input method while
+        // they may show (`accents`).
+        self.accents_settings_changed();
         self.apply_pointer_settings();
     }
 
@@ -3940,6 +4149,40 @@ mod settings_tests {
         assert_eq!(set(off), olo_protocol::DragKey::Off);
     }
 
+    #[test]
+    fn hot_corners_survive_a_client_that_predates_them() {
+        use olo_protocol::{Corner, CornerAction, CornerUse};
+        let mut current = Settings::default();
+        current.set_corner_use(Corner::BottomLeft, Some(CornerUse::Action(CornerAction::AppOverview)));
+        let set = |wire: serde_json::Value| {
+            let olo_protocol::Request::SetSettings { settings: mut s } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": wire })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut s, &current);
+            s
+        };
+        // An older Preferences changing the workspaces sends its settings without them: the corner stays.
+        let mut old = serde_json::to_value(&current).unwrap();
+        old.as_object_mut().unwrap().remove("hot_corners");
+        old["workspace_count"] = serde_json::json!(6);
+        assert_eq!(set(old.clone()).corner_use(Corner::BottomLeft), Some(CornerUse::Action(CornerAction::AppOverview)));
+        // An old Screen Saver pane takes over the corner. Clearing it
+        // must not bring back a hidden action, even after a restart.
+        let mut loaded = current.clone();
+        loaded.screen_saver.fade_now = Some(Corner::BottomLeft);
+        old["screen_saver"] = serde_json::to_value(&loaded.screen_saver).unwrap();
+        normalize_loaded_settings(&mut loaded);
+        for mut settings in [set(old), loaded] {
+            assert_eq!(settings.corner_use(Corner::BottomLeft), Some(CornerUse::StartScreenSaver));
+            settings.screen_saver.fade_now = None;
+            assert_eq!(settings.corner_use(Corner::BottomLeft), None);
+        }
+        // A newer one clearing it: cleared.
+        let mut cleared = serde_json::to_value(&current).unwrap();
+        cleared["hot_corners"] = serde_json::json!({});
+        assert_eq!(set(cleared).corner_use(Corner::BottomLeft), None);
+    }
+
     /// An app that saves all its settings can't add,
     /// change or remove the person's commands, and never reads them.
     #[cfg(feature = "udev")]
@@ -4126,6 +4369,48 @@ mod settings_tests {
         });
     }
 
+    /// Olo gives a display it hasn't used the scale its size calls for,
+    /// and leaves the displays used before as they were. A headless or
+    /// nested app_server leaves settings from before as they are. The
+    /// first one on the DRM backend keeps the display it sets up at 2×,
+    /// and an older Preferences doesn't turn fitting off. The next run
+    /// fits a display it hasn't seen and keeps the first at 2×. In Rescue
+    /// the scale goes to the person's own settings, and Rescue shows the
+    /// display at it.
+    #[cfg(feature = "udev")]
+    #[test]
+    fn only_a_new_display_is_fitted_to_its_size() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("desktop::settings_tests::only_a_new_display_is_fitted_to_its_size", || {
+            let (used, new, later) = ("LGD Panel 1", "DEL Monitor 2", "AOC Monitor 3");
+            std::fs::create_dir_all(config_path().parent().unwrap()).unwrap();
+            std::fs::write(config_path(), r#"{"display":{"scale":2.0,"main":null,"outputs":{}}}"#).unwrap();
+            let mut rig = Rig::start();
+            assert!(!rig.state.keeps_displays && !load_settings().display.fits_new, "a start that isn't the DRM backend's leaves settings from before as they are");
+            // (The DRM backend's start, before it sets up a display.)
+            rig.state.keep_displays_from_before();
+            rig.state.settle_scale(used, "eDP-1", Some(1.25));
+            assert_eq!(rig.state.settings.display.scale_for(used, "eDP-1"), 2.0, "a display used before keeps its scale");
+            // Preferences from before: its copy has no `fits_new`.
+            rig.state.set_settings(serde_json::from_str(r#"{"display":{"scale":2.0,"main":null,"outputs":{"LGD Panel 1":{"scale":2.0}}}}"#).unwrap());
+            drop(rig);
+
+            let mut rig = Rig::start();
+            rig.state.keep_displays_from_before();
+            rig.state.settle_scale(used, "eDP-1", Some(1.25));
+            rig.state.settle_scale(new, "DP-1", Some(1.0));
+            assert_eq!(rig.state.settings.display.scale_for(used, "eDP-1"), 2.0, "still kept on the next run");
+            assert_eq!(rig.state.settings.display.scale_for(new, "DP-1"), 1.0, "a new display is fitted");
+            assert_eq!(load_settings().display.scale_for(new, "DP-1"), 1.0, "and keeps that scale");
+            rig.state.enter_rescue();
+            rig.state.settle_scale(later, "DP-2", Some(1.5));
+            assert_eq!(rig.state.rescue.as_ref().unwrap().real.display.scale_for(later, "DP-2"), 1.5);
+            assert_eq!(load_settings().display.scale_for(later, "DP-2"), 1.5, "saved in the person's settings");
+            assert_eq!(rig.state.settings.display.scale_for(later, "DP-2"), 1.5, "and Rescue shows the display at it");
+            rig.state.leave_rescue();
+        });
+    }
+
     #[test]
     fn an_older_client_cannot_restart_automatic_system_update_checks() {
         let old = serde_json::json!({"language": "de"});
@@ -4141,6 +4426,22 @@ mod settings_tests {
             keep_omitted_rex_settings(&mut next, &current);
             assert_eq!(serde_json::to_value(&next).unwrap()["check_for_system_updates"], expected);
             current = next;
+        }
+    }
+
+    #[test]
+    fn changing_language_in_an_older_client_keeps_blocked_browser_devices() {
+        let mut current = Settings::default();
+        current.browser.blocks.camera = true;
+        current.browser.blocks.microphone = true;
+        current.browser.visits = false;
+        for (changes, expected) in [(serde_json::json!({"language":"de"}), current.browser), (serde_json::json!({"browser":{}}), Default::default())] {
+            let request = serde_json::json!({"type":"set_settings", "settings":changes});
+            let olo_protocol::Request::SetSettings { settings: mut next } = serde_json::from_value(request).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut next, &current);
+            assert_eq!(next.browser, expected);
         }
     }
 
@@ -4226,6 +4527,22 @@ mod settings_tests {
         let mut defaults = Settings::default();
         keep_omitted_rex_settings(&mut defaults, &current);
         assert!(!defaults.rex.notify_minded_subagents);
+    }
+
+    #[test]
+    fn saving_an_old_browser_panel_preserves_the_page_limit_but_automatic_resets_it() {
+        let mut current = Settings::default();
+        current.browser.page_limit_mib = Some(2048);
+        let mut wire = serde_json::to_value(&current).unwrap();
+        wire["browser"].as_object_mut().unwrap().remove("page_limit_mib");
+        let mut old: Settings = serde_json::from_value(wire).unwrap();
+        old.browser.visits = false;
+        keep_omitted_rex_settings(&mut old, &current);
+        assert_eq!(old.browser.page_limit_mib, Some(2048));
+        assert!(!old.browser.visits);
+        let mut reset = Settings::default();
+        keep_omitted_rex_settings(&mut reset, &current);
+        assert_eq!(reset.browser.page_limit_mib, Some(0));
     }
 
     /// An older client's whole-settings save has no `running_group`:

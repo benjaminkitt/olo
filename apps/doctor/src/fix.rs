@@ -42,6 +42,16 @@ pub enum Step {
         to: PathBuf,
         mode: u32,
     },
+    /// Copy a program that root will run: read once, and the bytes read are
+    /// checked (an ELF file saying `says` that nobody but its owner can
+    /// change) and are the bytes written, so a file swapped after Doctor
+    /// looked at it isn't what gets installed.
+    InstallProgram {
+        from: PathBuf,
+        to: PathBuf,
+        mode: u32,
+        says: String,
+    },
     /// Have NetworkManager read its configuration again.
     NetworkManagerReload,
     /// Have the session bus read its configuration again (a user's D-Bus
@@ -321,7 +331,7 @@ impl Step {
             Step::SetCompositorGrant { uid, enabled: true } => format!("Giving account {uid}'s window server the permission to set priorities, from its next login"),
             Step::SetCompositorGrant { uid, enabled: false } => format!("Taking the permission to set priorities back from account {uid}'s window server, from its next login"),
             Step::WriteFile { path, .. } => format!("Writing {}", path.display()),
-            Step::CopyFile { to, .. } => format!("Installing {}", to.display()),
+            Step::CopyFile { to, .. } | Step::InstallProgram { to, .. } => format!("Installing {}", to.display()),
             Step::NetworkManagerReload => "Reloading NetworkManager's settings".into(),
             Step::SessionBusReload => "Reloading the session bus's settings".into(),
             Step::SetSessionEnvironment { vars } => format!("Setting {} for the session", vars.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")),
@@ -486,6 +496,7 @@ impl Step {
             Step::SetCompositorGrant { uid, enabled } => olo_system::caps::set_choice(Path::new("/"), 0, *uid, *enabled).map_err(failed),
             Step::WriteFile { path, content, mode } => write_file(path, content, *mode).map_err(failed),
             Step::CopyFile { from, to, mode } => std::fs::read(from).and_then(|bytes| write_bytes(to, &bytes, *mode)).map_err(failed),
+            Step::InstallProgram { from, to, mode, says } => install_program(from, to, *mode, says).map_err(failed),
             Step::NetworkManagerReload => olo_system::network::reload().map_err(|e| format!("{}: {e}", self.describe())),
             Step::SessionBusReload => olo_system::env::reload_session_bus().map_err(|e| format!("{}: {e}", self.describe())),
             Step::SetSessionEnvironment { vars } => {
@@ -723,7 +734,7 @@ impl Step {
                 Some(back) => Inverse::restore(back),
                 None => cant(&format!("What {} held couldn't be kept.", path.display())),
             },
-            Step::CopyFile { to, .. } | Step::InstallRelease { to, .. } => match put_back(to) {
+            Step::CopyFile { to, .. } | Step::InstallProgram { to, .. } | Step::InstallRelease { to, .. } => match put_back(to) {
                 Some(back) => Inverse::restore(back),
                 None => cant(&format!("What {} held couldn't be kept.", to.display())),
             },
@@ -1686,6 +1697,25 @@ fn write_file(path: &Path, content: &str, mode: u32) -> std::io::Result<()> {
     write_bytes(path, content.as_bytes(), mode)
 }
 
+/// Installs a program root will run (`Step::InstallProgram`): the file is
+/// opened once, its type and mode read from that descriptor and its bytes
+/// from it, and the bytes checked are the bytes written.
+fn install_program(from: &Path, to: &Path, mode: u32, says: &str) -> std::io::Result<()> {
+    use std::{io::Read as _, os::unix::fs::PermissionsExt as _};
+    let refuse = |why: &str| Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} isn't the program Olo installs here: {why}", from.display())));
+    let file = std::fs::File::open(from)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.permissions().mode() & 0o022 != 0 {
+        return refuse("it isn't a file only its owner can change");
+    }
+    let mut bytes = Vec::new();
+    file.take(256 << 20).read_to_end(&mut bytes)?;
+    if !bytes.starts_with(b"\x7fELF") || !bytes.windows(says.len()).any(|w| w == says.as_bytes()) {
+        return refuse("it isn't an Olo program of that name");
+    }
+    write_bytes(to, &bytes, mode)
+}
+
 fn write_bytes(path: &Path, content: &[u8], mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     if let Some(dir) = path.parent() {
@@ -2063,6 +2093,34 @@ mod tests {
     }
     use super::*;
 
+    /// A program root will run is installed only if it's an ELF file saying
+    /// what Olo's does that nobody but its owner can change, and what's
+    /// written is what was checked: a script, a file others can write, or
+    /// another program is refused, and nothing is left in its place.
+    #[test]
+    fn a_program_is_installed_only_if_it_is_olos() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::test_dir::new("doctor-install-program-");
+        let (from, to) = (dir.path().join("from"), dir.path().join("libexec/olo-thing"));
+        let step = || Step::InstallProgram { from: from.clone(), to: to.clone(), mode: 0o755, says: "usage: olo-thing".into() };
+        let put = |bytes: &[u8], mode: u32| {
+            let _ = std::fs::remove_file(&from);
+            std::fs::write(&from, bytes).unwrap();
+            std::fs::set_permissions(&from, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for (bytes, mode) in [(&b"#!/bin/sh\nusage: olo-thing"[..], 0o755), (&b"\x7fELF another program"[..], 0o755), (&b"\x7fELF usage: olo-thing"[..], 0o775), (&b"\x7fELF usage: olo-thing"[..], 0o757)] {
+            put(bytes, mode);
+            assert!(step().run().is_err(), "{bytes:?} at {mode:o}");
+            assert!(!to.exists());
+        }
+        std::fs::remove_file(&from).unwrap();
+        assert!(step().run().is_err(), "a file that isn't there");
+        put(b"\x7fELF usage: olo-thing", 0o755);
+        step().run().unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"\x7fELF usage: olo-thing");
+        assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+
     /// The kernel's list of swap areas read: each one's name (a space in
     /// it as the kernel writes it) and size; none in an empty list.
     #[test]
@@ -2132,8 +2190,8 @@ mod tests {
         assert_eq!(Step::RemakeZramSwap { device: "zram0".into() }.describe(), "Making the swap on /dev/zram0 again at its new size");
     }
 
-    /// The account's processes are found by who owns them; and letting
-    /// them lock memory is root's to do (this test isn't: refused, said).
+    /// Doctor lists the account’s processes and reports a refusal when
+    /// the kernel won’t raise the memory limit.
     #[test]
     fn an_accounts_processes_let_lock_memory() {
         use std::os::unix::fs::MetadataExt as _;
@@ -2141,16 +2199,19 @@ mod tests {
         let mine = processes_of(Path::new("/proc"), me);
         assert!(mine.contains(&(std::process::id() as i32)));
         assert!(mine.windows(2).all(|w| w[0] < w[1]));
-        // (pid 1 is root's.)
-        assert_eq!(mine.contains(&1), me == 0);
+        // In a private PID namespace the test account may own process 1.
+        let owns_init = std::fs::metadata("/proc/1").is_ok_and(|m| m.uid() == me);
+        assert_eq!(mine.contains(&1), owns_init);
         if me != 0 {
             let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             // SAFETY: getrlimit writes `limit`.
-            unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) };
-            // (Already without limit, as in a session it was given to:
-            // nothing to refuse.)
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) }, 0);
             if limit.rlim_max != libc::RLIM_INFINITY {
-                assert_eq!(let_lock_memory(Path::new("/proc"), me), Err("Operation not permitted (os error 1)".into()));
+                // Only ask about this process. Other programs on the same
+                // account can have different limits.
+                let scratch = crate::test_dir::new("doctor-lock-");
+                std::fs::create_dir(scratch.path().join(std::process::id().to_string())).unwrap();
+                assert_eq!(let_lock_memory(scratch.path(), me), Err(std::io::Error::from_raw_os_error(libc::EPERM).to_string()));
             }
         }
         assert_eq!(Step::LetSessionLockMemory { uid: 1000 }.describe(), "Letting the programs running now keep their memory in RAM");

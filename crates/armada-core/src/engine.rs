@@ -32,6 +32,8 @@ mod account_login;
 #[path = "account_mode.rs"]
 #[cfg_attr(not(test), allow(dead_code, reason = "The operator request comes with the provider protocol."))]
 mod account_mode;
+#[path = "programs.rs"]
+mod programs;
 #[path = "provider_accounts.rs"]
 mod provider_accounts;
 #[path = "quota/check.rs"]
@@ -45,6 +47,11 @@ pub(crate) mod access;
 mod auto_answer;
 #[path = "activity.rs"]
 pub mod activity;
+#[path = "helm.rs"]
+mod helm;
+#[cfg(test)]
+#[path = "helm_tests.rs"]
+mod helm_tests;
 #[path = "codex_choice.rs"]
 mod codex_choice;
 #[path = "codex_effort.rs"]
@@ -71,6 +78,8 @@ pub mod hooks;
 pub mod deliver;
 #[path = "keep_going.rs"]
 mod keep_going;
+#[path = "native_goal.rs"]
+mod native_goal;
 #[path = "pin_draw.rs"]
 mod pin_draw;
 #[path = "pin_kind.rs"]
@@ -118,10 +127,34 @@ use crate::vault_store::{FieldUse, VaultAccess};
 
 pub(crate) const PUSH_QUEUE_CAP: usize = 512;
 
+pub(crate) enum PushSink {
+    Stream(presence::Sender),
+    Helm(helm::Watch),
+    Preview(crate::helm_preview::PreviewWake),
+}
+
+impl PushSink {
+    fn deliver(&self, push: &ServerPush) -> bool {
+        match self {
+            Self::Stream(tx) => tx.try_send(push.clone()).is_ok(),
+            Self::Preview(wake) => {
+                if matches!(push, ServerPush::TreesUpdated(_) | ServerPush::AgentUpdated(_) | ServerPush::AgentRemoved { .. } | ServerPush::PtyExited { .. }) {
+                    wake.changed();
+                }
+                true
+            }
+            Self::Helm(watch) => {
+                watch.pushed(push);
+                true
+            }
+        }
+    }
+}
+
 /// One push subscriber in [`PushSubs`].
 pub(crate) struct PushSub {
     pub(crate) id: u64,
-    pub(crate) tx: mpsc::SyncSender<ServerPush>,
+    pub(crate) tx: PushSink,
     /// Presence channel id when this subscriber belongs to a presence channel (None for raw
     /// `SUBSCRIBE_PUSH`).
     pub(crate) present: Option<u64>,
@@ -151,7 +184,7 @@ pub(crate) fn send_push_subs(subs: &PushSubs, push: &ServerPush, include: impl F
             if !include(sub) {
                 return true;
             }
-            if sub.tx.try_send(push.clone()).is_ok() {
+            if sub.tx.deliver(push) {
                 true
             } else {
                 if let Some(conn) = sub.present {
@@ -358,6 +391,7 @@ pub struct ArmadaEngine {
     /// and state folder it was given): only it writes Olo's skills into the home
     /// ([`crate::skills`]).
     skills_written: bool,
+    programs: programs::Programs,
     pub user_name: String,
     started_at: Instant,
     monitor_heartbeat_ms: AtomicI64,
@@ -365,6 +399,7 @@ pub struct ArmadaEngine {
     monitor_at_rest: std::sync::atomic::AtomicBool,
     monitor_thread: std::sync::OnceLock<std::thread::Thread>,
     push_subs: PushSubs,
+    helm_epoch: String,
     ports: ports::Ports,
     /// Who is here: each person's apps' presence channels (`presence`).
     people: presence::People,
@@ -649,6 +684,7 @@ struct RunMarks {
     codex_asked: Option<(PathBuf, String)>,
     /// Antigravity feedback-survey dismissal latch for this run ([`ArmadaEngine::agy_survey_look`]).
     survey: AgySurvey,
+    goal: Option<Box<native_goal::Goal>>,
     /// Consecutive watch-loop delivery tries holding kept messages behind an unrecognized screen.
     unknown_screen_tries: u32,
     /// Whether the current unknown-screen stall has already been raised once.
@@ -707,6 +743,7 @@ impl RunMarks {
             record_news: false,
             codex_asked: None,
             survey: AgySurvey::None,
+            goal: None,
             unknown_screen_tries: 0,
             unknown_screen_told: false,
             unknown_screen_seq: None,
@@ -941,6 +978,7 @@ enum Delivering {
 pub(crate) enum RunWork {
     Drain,
     Effort,
+    Goal,
     Start,
     Stop,
     /// A restart (`spawn_rolling_restart`) or a tree's restore swapping its account: its
@@ -959,6 +997,7 @@ impl RunWork {
     fn said(self) -> &'static str {
         match self {
             RunWork::Drain => "a pause, drain or restore",
+            RunWork::Goal => "a goal request",
             RunWork::Effort => "a change of effort",
             RunWork::Start => "its start",
             RunWork::Stop => "another stop",
@@ -1323,12 +1362,14 @@ impl ArmadaEngine {
             socket_path,
             home_dir,
             skills_written,
+            programs: Default::default(),
             user_name,
             started_at: Instant::now(),
             monitor_heartbeat_ms: AtomicI64::new(now_ms()),
             monitor_at_rest: std::sync::atomic::AtomicBool::new(false),
             monitor_thread: std::sync::OnceLock::new(),
             push_subs,
+            helm_epoch: new_id(),
             ports: ports::Ports::default(),
             people,
             last_provider_start: Mutex::new(HashMap::new()),
@@ -1437,6 +1478,9 @@ impl ArmadaEngine {
             engine.jobs.terminal_events(engine.forwarder("jobs", Arc::downgrade(&engine), true));
         }
         engine.agy_auth.engine.set(Arc::downgrade(&engine)).unwrap();
+        if let Err((_, why)) = engine.migrate_skills() {
+            tracing::warn!(%why, "could not migrate all imported skills");
+        }
         engine.account_holds();
         engine.vault_became_shared_once();
         engine.settle_old_terminals(true);
@@ -1545,6 +1589,7 @@ impl ArmadaEngine {
                         Some(PtyEvent::Resized { pty_id, tree_id, handle, seq, cols, rows }) => send(ServerPush::PtyResized { tree_id, handle, pty_id, seq, cols, rows }),
                         Some(PtyEvent::Exited { pty_id, tree_id, handle, code }) => {
                             if !is_job && let Some(engine) = engine_weak.upgrade() {
+                                engine.end_pin_updates(&tree_id, &handle);
                                 engine.account_terminal_ended(&pty_id, code);
                             }
                             // (Its copy went with it: nothing more is offered of it.)
@@ -1922,7 +1967,7 @@ impl ArmadaEngine {
     fn push_stream(&self) -> (u64, mpsc::Receiver<ServerPush>) {
         let (tx, rx) = mpsc::sync_channel(PUSH_QUEUE_CAP);
         let id = push_sub_id();
-        self.push_subs.lock().unwrap_or_else(|e| e.into_inner()).push(PushSub { id, tx, present: None, scoped_pty: false, on_full: None });
+        self.push_subs.lock().unwrap_or_else(|e| e.into_inner()).push(PushSub { id, tx: PushSink::Stream(tx.into()), present: None, scoped_pty: false, on_full: None });
         (id, rx)
     }
 
@@ -1972,6 +2017,11 @@ impl ArmadaEngine {
     }
 
     pub(crate) fn broadcast(&self, push: ServerPush) {
+        match &push {
+            ServerPush::AgentUpdated(a) if !a.state.is_live() => self.end_pin_updates(&a.tree_id, &a.handle),
+            ServerPush::AgentRemoved { tree_id, handle, .. } => self.end_pin_updates(tree_id, handle),
+            _ => {}
+        }
         let evicted = send_push_subs(&self.push_subs, &push, |_| true);
         if !evicted.is_empty() {
             self.evict_present(&evicted);
@@ -3146,6 +3196,7 @@ impl ArmadaEngine {
                         // terminal (see `deliver_message`).
                         // (Out of quota too: a person's message is given there, and the rest
                         // once its reset passes: `type_kept`.)
+                        let goal_holds = eng.goal_look(&key, &stored, &sess, &next_state, &bottom, survey_holds);
                         let mut codex_clean_end_noted = false;
                         let mut note_codex_clean_end = |next: &AgentState| {
                             if !codex_clean_end_noted
@@ -3188,7 +3239,7 @@ impl ArmadaEngine {
                                 // Record a clean Codex turn end BEFORE `type_kept` can immediately
                                 // start the next turn for a queued follow-up message on this tick.
                                 note_codex_clean_end(&next_state);
-                                if !kept().is_empty() {
+                                if !goal_holds && !kept().is_empty() {
                                     let (screen, unfaint) = now_read();
                                     let why = eng.type_kept(&stored, &next_state, &sess, &screen, &unfaint);
                                     // Sending a message does not prove the account has quota again.
@@ -3231,6 +3282,7 @@ impl ArmadaEngine {
                         // then it rests, told once (`keep_going`).
                         if !survey_holds
                             && stored.manifest.policy.keep_going
+                            && !goal_holds && !native_goal::active(cli, &bottom)
                             && !stored.lineage.read_only_fork
                             && matches!(next_state, AgentState::Idle)
                             && stored.wait_state == WaitState::Working
@@ -3745,7 +3797,7 @@ impl ArmadaEngine {
         let pty_id = live.as_ref().map(|s| s.pty_id.clone());
         let pid = live.as_ref().filter(|s| s.is_alive()).map(|s| s.pid);
         let mut view = self.db.to_agent_view(stored, pty_id, pid);
-        view.account_hold = self.account_hold(view.cli);
+        view.account_hold = self.account_hold(view.cli).filter(|h| self.report_hold(h));
         if pid.is_some() && view.cli == CliKind::Codex {
             view.lineage.codex_footer = self.with_run(&(view.tree_id.clone(), view.handle.clone()), |run| run.codex_wait.footer.clone());
             if let Some(saved) = view.effort {
@@ -3818,6 +3870,7 @@ impl ArmadaEngine {
                 | Request::Wait { .. }
                 | Request::Last { .. }
                 | Request::JobList { .. }
+                | Request::JobHistory { .. }
                 | Request::JobWait { .. }
                 | Request::JobShow { .. }
                 | Request::SlotList
@@ -3885,6 +3938,7 @@ impl ArmadaEngine {
         // What the listener knows of the socket stays: who, and the wire it reads.)
         if !matches!(env.caller.principal, olo_armada_proto::Principal::Operator) {
             env.caller = CallerContext {
+                include_token_pool: env.caller.include_token_pool,
                 principal: std::mem::take(&mut env.caller.principal),
                 wire: env.caller.wire,
                 asker: env.caller.asker.take(),
@@ -3929,7 +3983,16 @@ impl ArmadaEngine {
             match request {
                 req @ (Request::AgentHarnessPreview { .. } | Request::AgentHarnessChange { .. }) => self.harness_request(&env.caller, req),
                 req @ (Request::DeliveryList { .. } | Request::DeliveryRemove { .. } | Request::PastedList { .. } | Request::PastedRemove { .. }) => files::request(self, &env.caller, req),
-                req @ (Request::ActivityList { .. } | Request::ActivityMark { .. } | Request::ActivityDetail { .. }) => activity::request(self, &who, &env.caller, req),
+                req @ Request::ActivityMark { .. } => {
+                    let Request::ActivityMark { ref tree_id, .. } = req else { unreachable!() };
+                    let tree = tree_id.clone();
+                    let result = activity::request(self, &who, &env.caller, req);
+                    if result.is_ok() {
+                        self.helm_changed(Some(&tree));
+                    }
+                    result
+                }
+                req @ (Request::ActivityList { .. } | Request::ActivityDetail { .. }) => activity::request(self, &who, &env.caller, req),
                 request => self.dispatch(&env.caller, request),
             }
         })();
@@ -3947,6 +4010,9 @@ impl ArmadaEngine {
         }
         match done {
             Ok(mut data) => {
+                if let ResponseData::Pins(pins) = &mut data {
+                    self.show_pin_updates(pins);
+                }
                 self.narrow(&who, &mut data);
                 RpcReply::ok(id, data)
             }
@@ -3958,6 +4024,9 @@ impl ArmadaEngine {
     /// the account's own too, a person's to see. (Kept out of `dispatch`'s frame.)
     fn daemon_status_for(&self, caller: &CallerContext) -> DaemonStatus {
         let mut status = self.daemon_status();
+        if caller.include_token_pool {
+            status.token_pool = Some(self.pool_for_requests().switches());
+        }
         if matches!(caller.principal, olo_armada_proto::Principal::Operator) {
             status.path_limits_unkept = self.path_limits_unkept();
             status.old_ssh_folders = self.old_ssh_folders();
@@ -3997,6 +4066,14 @@ impl ArmadaEngine {
         // Authorization already applied the kind before checking an agent’s request.
         if matches!(caller.principal, olo_armada_proto::Principal::Operator) {
             self.with_kind(&mut manifest);
+        }
+        if manifest.cli != CliKind::Command && !manifest.policy.program_choices && matches!(self.db.get_agent(&manifest.tree_id, &manifest.handle), Err(crate::db::DbError::NotFound(_))) {
+            let mut settings = self.program_settings(manifest.cli)?;
+            if self.resolve_caller_agent(caller)?.is_some() {
+                settings.account_mcp = false;
+                settings.trust_project = false;
+            }
+            settings.seed(&mut manifest);
         }
         // (Its kind's template may name one.)
         settle_model(&mut manifest.model)?;
@@ -4142,6 +4219,10 @@ impl ArmadaEngine {
                 Ok(ResponseData::Job(rec))
             }
 
+            Request::JobHistory { tree_id, before } => {
+                self.who(caller)?;
+                Ok(ResponseData::JobHistory(self.db.job_history(&tree_id, before).map_err(dbe)?))
+            }
             Request::JobList { tree_id, listed } => {
                 let who = self.who(caller)?;
                 Ok(ResponseData::Jobs(self.db.list_jobs(&tree_id, listed).map_err(dbe)?.into_iter().map(|j| { let may = self.may_read_job(&who, &j); crate::jobs::job_as_seen(j, may) }).collect()))
@@ -5015,6 +5096,7 @@ impl ArmadaEngine {
                 self.require_lead_or_operator(None, caller, "daemon_hold")?;
                 self.db.set_meta("upgrade_hold_until", until_epoch_ms.map(|v| v.to_string()).as_deref()).map_err(dbe)?;
                 self.db.set_meta("upgrade_hold_reason", reason.as_deref()).map_err(dbe)?;
+                self.helm_changed(None);
                 let _ = self.db.record_audit(caller.user.as_ref(), "daemon_hold", "daemon", serde_json::json!({ "until": until_epoch_ms, "reason": reason }));
                 Ok(ResponseData::DaemonStatus(self.daemon_status()))
             }
@@ -5511,6 +5593,7 @@ impl ArmadaEngine {
             }
 
             // --- Honest Unified Verbs ---
+            Request::VerbGoal { tree_id, handle, expected_pty, action } => self.native_goal(caller, tree_id, handle, expected_pty, action),
             Request::VerbCompact { tree_id, handle } => {
                 let ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
                 let Some(cmd) = compact_command(ag.manifest.cli) else {
@@ -5590,8 +5673,12 @@ impl ArmadaEngine {
                 }))
             }
 
-            Request::Mcp { tree_id, scope, change } => self.mcp(caller, &tree_id, scope, change),
-            Request::Skill { tree_id, scope, change } => self.skill(caller, &tree_id, scope, change),
+            Request::Manage { tree_id, scope, selection, change } => match change {
+                olo_armada_proto::integrations::Change::Server(change) => self.mcp(caller, &tree_id, scope, change, Some(selection)),
+                olo_armada_proto::integrations::Change::Skill(change) => self.skill(caller, &tree_id, scope, change, Some(selection)),
+            },
+            Request::Mcp { tree_id, scope, change } => self.mcp(caller, &tree_id, scope, change, None),
+            Request::Skill { tree_id, scope, change } => self.skill(caller, &tree_id, scope, change, None),
             Request::Port { tree_id, change } => self.port_command(caller, tree_id, change),
             Request::AnswerCurrent(answer) => self.answer_current(caller, answer),
             Request::AppPort { ticket, change } => self.app_port(caller, ticket, change),
@@ -5673,6 +5760,7 @@ impl ArmadaEngine {
             // (Their own method, out of this one's frame.)
             req @ (Request::JobRun { .. }
             | Request::JobList { .. }
+            | Request::JobHistory { .. }
             | Request::JobArchive { .. }
             | Request::JobArchiveEnded { .. }
             | Request::JobCancel { .. }
@@ -5691,6 +5779,7 @@ impl ArmadaEngine {
             req @ (Request::PinList { .. }
             | Request::PinSet { .. }
             | Request::PinPlace { .. }
+            | Request::PinUpdating { .. }
             | Request::PinData { .. }
             | Request::PinRemove { .. }
             | Request::PinAction { .. }
@@ -5989,7 +6078,13 @@ impl ArmadaEngine {
 
             // --- Per-Harness Provider Pool Mode & Direct Sign-In (`claude`, `codex`, `agy`, `pi`) ---
             Request::ProviderAccounts(command) => self.provider_accounts(caller, command),
-            Request::ProviderList => Ok(ResponseData::Providers(self.provider_configs())),
+            Request::AgentProgram(request) => self.agent_program(caller, *request),
+            Request::ProviderList => {
+                if self.skills_written && caller.principal == olo_armada_proto::Principal::Operator {
+                    self.discover_programs();
+                }
+                Ok(ResponseData::Providers(self.provider_configs()))
+            }
 
             Request::ProviderSetPoolEnabled { cli, enabled } => {
                 self.require_lead_or_operator(None, caller, "provider_set_pool")?;
@@ -6056,6 +6151,10 @@ impl ArmadaEngine {
             | Request::VaultSign { .. }
             | Request::VaultPublicKey { .. }
             | Request::VaultReserve { .. }
+            | Request::VaultPut { .. }
+            | Request::VaultEdit { .. }
+            | Request::VaultPending
+            | Request::VaultAnswer { .. }
             | Request::VaultShare { .. }
             | Request::VaultGrant { .. }
             | Request::VaultRevoke { .. }
@@ -6074,8 +6173,33 @@ impl ArmadaEngine {
         let dbe = |e: crate::db::DbError| e.refusal();
         // (A pin read and written again under one hold: `pin_writes`, let go before anything
         // waits: a set's look.)
-        let _writing = matches!(req, Request::PinSet { .. } | Request::PinPlace { .. } | Request::PinData { .. } | Request::PinRemove { .. } | Request::PinFold { .. }).then(|| self.pin_writes.lock().unwrap_or_else(|e| e.into_inner()));
+        let _writing = matches!(req, Request::PinSet { .. } | Request::PinPlace { .. } | Request::PinUpdating { .. } | Request::PinData { .. } | Request::PinRemove { .. } | Request::PinFold { .. })
+            .then(|| self.pin_writes.lock().unwrap_or_else(|e| e.into_inner()));
         match req {
+            Request::PinUpdating { tree_id, name, percent, note, clear } => {
+                let Some(pin) = self.db.get_pin(&tree_id, &name).map_err(dbe)? else {
+                    return Err(("no_such_pin".into(), format!("project `{tree_id}` has no pin `{name}`")));
+                };
+                let asking = self.resolve_caller_agent(caller)?;
+                let Some(agent) = &asking else {
+                    return Err(("pin_forbidden".into(), "Only an agent can report a pin update.".into()));
+                };
+                if !agent.state.is_live() || agent.manifest.tree_id != tree_id || (agent.manifest.handle != pin.owner && !self.is_tree_lead_or_operator(&tree_id, asking.as_ref())) {
+                    return Err(("pin_forbidden".into(), format!("Only {} or the project lead can report work on this pin while running.", pin.owner)));
+                }
+                if clear {
+                    if percent.is_some() || note.is_some() {
+                        return Err(("invalid_request".into(), "Use --clear alone.".into()));
+                    }
+                    self.clear_pin_update(&tree_id, &name);
+                } else {
+                    if percent.is_some_and(|n| n > 100) || note.as_ref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 160 || n.chars().any(char::is_control)) {
+                        return Err(("invalid_request".into(), "Use a percentage from 0 to 100 and a single line of up to 160 characters for the note.".into()));
+                    }
+                    self.report_pin_update(&pin, olo_armada_proto::PinUpdate { by: agent.manifest.handle.clone(), note, percent });
+                }
+                Ok(ResponseData::Ok)
+            }
             Request::PinList { tree_id } => Ok(ResponseData::Pins(self.sources_as_they_are(self.db.list_pins(&tree_id).map_err(dbe)?))),
 
             Request::PinSet { tree_id, name, title, view, data, owner, wide, pictures, look, kind } => {
@@ -6118,6 +6242,7 @@ impl ArmadaEngine {
                 let now = now_ms();
                 let existed = self.db.get_pin(&tree_id, &name).map_err(dbe)?;
                 let was = existed.clone();
+                let published = title.is_some() || view.is_some() || data.is_some() || kind.is_some() || pictures.is_some();
                 let view_given = view.is_some();
                 // (The pin given to another owner: its source, the former owner's command, as
                 // it was: (from, to).)
@@ -6188,6 +6313,7 @@ impl ArmadaEngine {
                             }
                         };
                         olo_armada_proto::PinInfo {
+                            updating: None,
                             tree_id: tree_id.clone(),
                             title: title.unwrap_or_else(|| name.clone()),
                             name: name.clone(),
@@ -6254,6 +6380,9 @@ impl ArmadaEngine {
                 let by = self.actor_of(caller, asking.as_ref());
                 let told = self.pin_waits_told(&tree_id, &mut pin, &by);
                 self.db.save_pin(&pin).map_err(dbe)?;
+                if published || was.as_ref().is_some_and(|old| old.owner != pin.owner) {
+                    self.clear_pin_update(&tree_id, &name);
+                }
                 // (Its files too: no set takes one. A file is the pin's, whoever owns it now.)
                 let named = files::pin_items(&pin);
                 let gone: Vec<String> = before.into_iter().filter(|id| !named.contains(id)).collect();
@@ -6474,6 +6603,7 @@ impl ArmadaEngine {
                 let by = self.actor_of(caller, asking.as_ref());
                 let told = self.pin_waits_told(&tree_id, &mut pin, &by);
                 self.db.save_pin(&pin).map_err(dbe)?;
+                self.clear_pin_update(&tree_id, &name);
                 self.pin_changed(&tree_id, &name, &pin.title, by.clone());
                 if let Some(ask) = told {
                     self.pin_asked(&tree_id, &by, &name, &pin.title, &ask);
@@ -6499,6 +6629,7 @@ impl ArmadaEngine {
                     return Err(("pin_forbidden".into(), format!("pin `{name}` is {}'s", pin.owner)));
                 }
                 self.db.remove_pin(&tree_id, &name).map_err(dbe)?;
+                self.clear_pin_update(&tree_id, &name);
                 if let Some(pin) = &there {
                     self.pin_told(&tree_id, &name, &pin.title, EventKind::PinRemoved, &self.actor_of(caller, asking.as_ref()));
                 }
@@ -6523,6 +6654,7 @@ impl ArmadaEngine {
                 let Some(pin) = self.db.get_pin(&tree_id, &name).map_err(dbe)? else {
                     return Err(("no_such_pin".into(), format!("project `{tree_id}` has no pin `{name}`")));
                 };
+                self.check_pin_ready(&tree_id, &name)?;
                 let action: String = action.chars().filter(|c| !c.is_control()).take(120).collect();
                 let envelope = self.verified_envelope(
                     caller,
@@ -6561,6 +6693,10 @@ impl ArmadaEngine {
                     let Some(mut now) = self.db.get_pin(&tree_id, &name).map_err(dbe)? else {
                         return Err(("no_such_pin".into(), format!("project `{tree_id}` has no pin `{name}`")));
                     };
+                    self.check_pin_ready(&tree_id, &name)?;
+                    if now.owner != pin.owner || now.updated_at != pin.updated_at || now.data_updated_at != pin.data_updated_at {
+                        return Err(("pin_changed".into(), "The pin changed. Check it before sending your answer.".into()));
+                    }
                     let row: Option<String> = values.get("row").and_then(|v| v.as_str()).map(|r| r.chars().filter(|c| !c.is_control()).take(120).collect());
                     now.presses.push(olo_armada_proto::PinPress {
                         id: pressed.clone(),
@@ -7610,10 +7746,12 @@ impl ArmadaEngine {
         if self.db.start_blocked(&stored) {
             return Err(refused("Account Pool has paused starts for this agent.".into()));
         }
-        let managed = self.managed_launch(stored.manifest.cli);
+        let route = self.start_route(stored.manifest.cli).map_err(refused)?;
         let mut reservation = None;
         let mut cancel = None;
-        let (_admitted, store) = if managed {
+        let (_admitted, store) = if let account_holds::StartRoute::Ordinary(lock) = route {
+            (lock, self.store_of(&stored.manifest))
+        } else {
             if account.is_some() {
                 return Err(refused("A Token Pool restore cannot change a managed account.".into()));
             }
@@ -7628,10 +7766,8 @@ impl ArmadaEngine {
             cancel = Some(stop);
             reservation = Some(start);
             (None, store)
-        } else {
-            let lock = self.admit_program(stored.manifest.cli).map_err(refused)?;
-            (lock, self.store_of(&stored.manifest))
         };
+        let managed = reservation.is_some();
         // The last run may have ended without an explicit stop. Retire its
         // request before the new run can ask for messages on its socket.
         self.db.retire_drain_notice(tree_id, handle).map_err(dbe)?;
@@ -7831,7 +7967,7 @@ impl ArmadaEngine {
         // doesn't have is said so, in words, and nothing starts (it started, exited 1 and
         // left "bwrap: execvp claude: No such file or directory" in a dead terminal).
         if stored.manifest.cli != CliKind::Command {
-            let Some(program) = self.agy_auth.find_cli_binary(stored.manifest.cli) else {
+            let Some((program, prefix)) = self.program_command(stored.manifest.cli) else {
                 let name = crate::agy_auth::cli_display_name(stored.manifest.cli);
                 return Err((
                     "cli_missing".into(),
@@ -7844,6 +7980,7 @@ impl ArmadaEngine {
             };
             if let Some(first) = argv.first_mut() {
                 *first = program.to_string_lossy().into_owned();
+                argv.splice(1..1, prefix);
             }
         }
         let mut env: BTreeMap<String, String> = stored.manifest.env.clone();
@@ -7853,20 +7990,9 @@ impl ArmadaEngine {
         for k in &stored.manifest.env_strip {
             env.remove(k);
         }
-        // (What it runs finds the account's own programs too: a service's PATH has none of
-        // the folders they install themselves in.)
         env.entry("PATH".into()).or_insert_with(|| {
-            let daemons = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
-            let mut dirs: Vec<String> =
-                crate::agy_auth::account_bin_dirs(&self.home_dir).iter().map(|d| d.to_string_lossy().into_owned()).filter(|d| !daemons.split(':').any(|have| have == d)).collect();
-            dirs.push(daemons);
-            // (And Olo's, once Agent Screens are set up here: `olo-screen`, which an agent
-            // drives its screen with, and what it runs on one. Last: nothing of the
-            // host's own is shadowed.)
-            if let Some(olo) = self.screens.bin_dir() {
-                dirs.push(olo.to_string_lossy().into_owned());
-            }
-            dirs.join(":")
+            let program = argv.first().filter(|_| stored.manifest.cli != CliKind::Command).map(std::path::Path::new);
+            crate::account_path::path(&self.home_dir, program, self.screens.bin_dir())
         });
         // (Its own sockets: the daemon's for it, which is how the daemon knows it, and its
         // SSH agent.)
@@ -7996,7 +8122,7 @@ impl ArmadaEngine {
             return Err(("start_failed".into(), why));
         }
 
-        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv) {
+        if let Err(reason) = self.managed_servers(&stored, &ep.daemon_socket(), &mut argv).and_then(|_| self.managed_skills(&stored, &store.codex, rules_folder.as_deref(), &mut argv)) {
             self.endpoints.retire_run(tree_id, handle, ep.spawn);
             return Err(reason);
         }
@@ -8884,7 +9010,7 @@ impl ArmadaEngine {
         let rel = self.host_sync.release();
         DaemonStatus {
             account_pool_revision: Some(olo_armada_proto::ACCOUNT_POOL_REVISION),
-            account_holds: self.account_holds(),
+            account_holds: self.account_holds().into_iter().filter(|h| self.report_hold(h)).collect(),
             wire: olo_armada_proto::WIRE_LEVEL,
             version: env!("CARGO_PKG_VERSION").into(),
             protocol_version: PROTOCOL_VERSION,
@@ -8904,6 +9030,9 @@ impl ArmadaEngine {
             monitor_heartbeat_ms: self.monitor_heartbeat_ms.load(Ordering::Relaxed),
             monitor_at_rest: self.monitor_at_rest.load(Ordering::Relaxed),
             ordered_views: true,
+            helm: olo_armada_proto::helm::VERSION,
+            helm_preview: olo_armada_proto::helm_preview::VERSION,
+            vault_pending: true,
             change_harness: true,
             files: true,
             projects: true,
@@ -8921,6 +9050,7 @@ impl ArmadaEngine {
             message_files: true,
             sent_about: true,
             message_history: true,
+            native_goals: true,
             waits_held: Some(self.waits.held() as u32),
             sockets_in_logins,
             lingers: crate::screens::account_lingers(),
@@ -8941,6 +9071,7 @@ impl ArmadaEngine {
             release_version: rel.version,
             release_repo: rel.repo,
             host_pieces: self.host_sync.snapshot(),
+            token_pool: None,
         }
     }
 
@@ -8961,16 +9092,18 @@ impl ArmadaEngine {
             .map(|cli| {
                 let st = self.agy_auth.status_for(cli);
                 let supports_pool = crate::pool::provider_of(cli).is_some();
+                let program = self.program_status_info(cli);
                 ProviderConfigInfo {
                     cli,
                     display_name: crate::agy_auth::cli_display_name(cli).into(),
                     supports_pool,
                     use_token_pool: supports_pool && self.provider_pool_enabled(cli),
-                    cli_available: st.cli_available,
+                    cli_available: st.cli_available && program.as_ref().is_none_or(|p| p.issue.is_none()),
                     direct_signed_in: st.signed_in,
                     direct_email: st.email,
                     direct_detail: st.detail,
                     quota_issue: None,
+                    program,
                     skills: self.account_skills(cli).map(|(folder, skills)| crate::skills::stand(&folder, &skills)),
                 }
             })
@@ -10139,6 +10272,7 @@ impl ArmadaEngine {
             Request::SendKey { tree_id, handle, .. } | Request::AnswerQuestion { tree_id, handle, .. } | Request::SlowMenuAction { tree_id, handle, .. } | Request::VerbCompact { tree_id, handle } => {
                 self.refuse_agent_at_persons_dialog(caller, tree_id, handle)
             }
+            Request::VerbGoal { tree_id, handle, action, .. } if !matches!(action, olo_armada_proto::GoalAction::Show) => self.refuse_agent_at_persons_dialog(caller, tree_id, handle),
             Request::VerbSetEffort { tree_id, handle, effort } => self
                 .refuse_agent_at_persons_dialog(caller, tree_id, handle)
                 .map_err(|(code, why)| (code, format!("{why} Use `oa assist {tree_id} {handle} --effort {}` for the next start.", effort.as_str()))),
@@ -10364,11 +10498,13 @@ pub(crate) mod tests {
     mod provider_accounts;
     #[path = "codex_wait_tests.rs"]
     mod codex_wait_tests;
+    mod goals;
     #[path = "codex_filter_handover_tests.rs"]
     mod codex_filter_handover_tests;
     #[path = "codex_restart_resume_tests.rs"]
     mod codex_restart_resume_tests;
     mod tree_restore;
+    mod account_path;
     use super::*;
     use olo_armada_proto::{AuthLevel, BoardSection, CliKind, Effort, InboxKind, PresenceEntry, TreeManifest, UserIdentity, UserProfile, WaitState};
 
@@ -11044,11 +11180,15 @@ for i in range(0, len(args), 2):
         }
 
         fn open_version(eng: &Arc<ArmadaEngine>, user: &UserIdentity, via: Option<olo_armada_proto::presence::PresenceVia>, replaces: Option<u64>, draws: Vec<String>, scoped_pty: bool, quick: u8) -> Present {
+            let header = olo_armada_proto::presence::Presenting { quick, ports: Default::default(), wire: 0, user: Some(user.clone()), via, replaces, draws, scoped_pty };
+            let (stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
+            Self::over(eng, header, stream, served)
+        }
+
+        fn over(eng: &Arc<ArmadaEngine>, header: olo_armada_proto::presence::Presenting, mut stream: std::os::unix::net::UnixStream, served: std::os::unix::net::UnixStream) -> Present {
             use std::io::Write as _;
-            let (mut stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let served = Serving::start(eng, served, olo_armada_proto::Principal::Operator, true);
-            let header = olo_armada_proto::presence::Presenting { quick, ports: Default::default(), wire: 0, user: Some(user.clone()), via, replaces, draws, scoped_pty };
             stream.write_all(format!("PRESENT {}\n", serde_json::to_string(&header).unwrap()).as_bytes()).unwrap();
             let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
             let conn = match next_push(&mut reader) {
@@ -16976,21 +17116,9 @@ for i in range(0, len(args), 2):
         refused_again("its turn's end");
         assert_eq!(hook(&eng, serde_json::json!({ "hook_event_name": "Stop" })), None, "a stop held with nothing kept");
         eng.request_answered(true);
-        let waiting = {
-            let (theirs, caller) = (eng.clone(), agent_caller(&eng, "site", "b-1"));
-            std::thread::spawn(move || {
-                let reply = theirs.handle(RpcEnvelope { id: 5, caller, request: Request::AgentHookWait { harness: CliKind::Claude } });
-                theirs.request_answered(true);
-                matches!(reply.data, Some(ResponseData::HookAnswer { stdout: Some(_) }))
-            })
-        };
-        let until = Instant::now() + Duration::from_secs(5);
-        while eng.endpoints.get("site", "b-1").is_none_or(|ep| ep.waiter.lock().unwrap().is_none()) {
-            assert!(Instant::now() < until, "its waiting hook never held");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let waiting = waiting_hook(&eng, agent_caller(&eng, "site", "b-1"));
         assert_eq!(send_to(&eng, "b-1", "waking it").via, Some(olo_armada_proto::DeliveryRoad::IdleWake));
-        assert!(waiting.join().unwrap(), "its waiting hook wasn't given the message");
+        assert!(waiting.join().unwrap().is_some(), "its waiting hook wasn't given the message");
         refused_again("its waiting hook");
         send_to(&eng, "b-1", "with the fixed line");
         assert!(hook(&eng, serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": deliver::FIXED_LINE })).is_some(), "not given with the fixed line");
@@ -18812,7 +18940,7 @@ exec cat"#;
                 let output = child.wait_with_output().unwrap();
                 let log = String::from_utf8_lossy(&output.stdout);
                 if !output.status.success() || !log.contains("1 passed") { failures.push(format!("{host}: {log}")); }
-                if matches!(*host, "manual" | "operator" | "private" | "linked" | "switch" | "lost" | "auth" | "early" | "auth-exit" | "exit") {
+                if matches!(*host, "late" | "manual" | "operator" | "private" | "linked" | "switch" | "lost" | "auth" | "early" | "auth-exit" | "exit") {
                     proxy.set_nonblocking(true).unwrap();
                     assert!(matches!(proxy.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
                 }
@@ -18843,6 +18971,7 @@ exec cat"#;
         let id = "000000000000000a";
         let mode = std::env::var("OLO_TEST_POOL_HOST").unwrap();
         let switch = matches!(mode.as_str(),"switch" | "lost" | "auth" | "early" | "auth-exit" | "exit" | "manual");
+        let late = root.join("ownership-changed");
         let mut published = None;
         let next_id = "000000000000000b";
         let next = pool.join("managed").join(name).join(format!("5-{next_id}"));
@@ -18861,6 +18990,7 @@ exec cat"#;
                 let request: serde_json::Value = serde_json::from_str(&line).unwrap();
                 let answer = match request["do"].as_str().unwrap() {
                     "watch" => { watches.push(stream); continue }
+                    "view" if mode == "late" && !late.exists() => serde_json::json!({"version":3,"account_pool_revision":1}),
                     "view" => serde_json::json!({"version":3,"account_pool_revision":1,"account_pool":{"revision":1,"held":{(name):"managed"}}}),
                     "native_directory" => {
                         assert_eq!(request["provider"], name);
@@ -18935,7 +19065,7 @@ exec cat"#;
     #[test]
     #[ignore = "live: private account host and a stand-in Claude terminal"]
     fn a_managed_start_keeps_its_writer_through_the_first_prompt() {
-        let Some(root) = isolated_pool("a_managed_start_keeps_its_writer_through_the_first_prompt", &["private"]) else { return };
+        let Some(root) = isolated_pool("a_managed_start_keeps_its_writer_through_the_first_prompt", &["late"]) else { return };
         let cli = CliKind::Claude;
         let (eng, managed, final_save) = managed_engine(&root, cli);
         let fake = write_fake_script(&root, "claude", r#"#!/bin/sh
@@ -18953,9 +19083,9 @@ read -r later
         let caller = CallerContext::operator();
         let manifest = AgentManifest::minimal("t", "kim", cli, root.to_string_lossy());
         let upsert = || ask(&eng, &caller, Request::AgentUpsert { manifest: manifest.clone(), start_now: true });
-        assert!(!upsert().ok, "a preview daemon started a managed program");
-        assert!(eng.ownership.programs.get().is_none());
-        eng.ownership.fixture.set(()).unwrap();
+        // The host has committed the mode, but Watch has not notified this daemon.
+        assert!(eng.account_hold(cli).is_none());
+        std::fs::write(root.join("ownership-changed"), b"").unwrap();
         let reply = upsert();
         assert!(reply.ok, "{:?}", reply.error);
         let session = eng.ptys.get("t", "kim").unwrap();
@@ -19026,7 +19156,6 @@ read -r later
     fn exercise_pause(eng: Arc<ArmadaEngine>, dir: PathBuf, managed: PathBuf, saved: mpsc::Receiver<serde_json::Value>) {
         use crate::db::quota::{Account, Clock, Display, Period, Sample, Source};
         let cli = CliKind::Claude;
-        eng.ownership.fixture.set(()).unwrap();
         eng.agy_auth.override_cli(cli, write_fake_script(&dir, "claude", r#"#!/bin/sh
 while read -r line; do
     case "$line" in
@@ -19036,7 +19165,15 @@ while read -r line; do
 done
 "#));
         let caller = CallerContext::operator();
-        let manifest = AgentManifest::minimal("t", "kim", cli, dir.to_string_lossy());
+        let mode = std::env::var("OLO_TEST_POOL_HOST").unwrap();
+        let mut manifest = AgentManifest::minimal("t", "kim", cli, dir.to_string_lossy());
+        if mode == "switch" {
+            eng.agy_auth.override_cli(CliKind::Pi, write_fake_script(&dir, "pi", "#!/bin/sh\nexec /bin/cat\n"));
+            let lead = AgentManifest::minimal("t", "lead", CliKind::Pi, dir.to_string_lossy());
+            let reply = ask(&eng, &caller, Request::AgentUpsert { manifest: lead, start_now: true });
+            assert!(reply.ok, "{:?}", reply.error);
+            manifest.parent_handle = Some("lead".into());
+        }
         let reply = ask(&eng, &caller, Request::AgentUpsert { manifest, start_now: true });
         assert!(reply.ok, "{:?}", reply.error);
         let pty = eng.ptys.get("t", "kim").unwrap();
@@ -19059,12 +19196,20 @@ done
             eng.turn_clock(1);
             let now = eng.clock_ms();
             let sample = Sample { period: Period::Week, source: Source::Native, bucket: "account".into(), remaining,
-                observed: now, reset: None, spawn: 0 };
+                observed: now, reset: (mode == "switch").then_some(now + 1_800_000), spawn: 0 };
             eng.account_samples(&binding, vec![sample]).unwrap();
             until("the worker saved the reading", 30, &|| matches!(account.display(&eng.db,
                 Clock { now, since: now - 60_000 }, Some(&["account"])).unwrap(),
                 Display::Current(s) if s.remaining == remaining));
         };
+        if mode == "switch" {
+            for (handle, parent) in [("api", "kim"), ("qa", "api")] {
+                let mut manifest = AgentManifest::minimal("t", handle, CliKind::Pi, dir.to_string_lossy());
+                manifest.parent_handle = Some(parent.into());
+                let reply = ask(&eng, &caller, Request::AgentUpsert { manifest, start_now: true });
+                assert!(reply.ok, "{:?}", reply.error);
+            }
+        }
         reading(5.01);
         eng.before_restart(&agent).unwrap();
         // Kim's queued job must be withdrawn without freeing the other holder.
@@ -19121,7 +19266,6 @@ done
         assert!(eng.db.list_undelivered_inbox("t", "kim").unwrap().iter().all(|item| item.body != "Please keep this."));
         eng.turn_clock(120_000);
         assert_eq!(eng.account_stop_offer(cli).unwrap().missing, 1);
-        let mode = std::env::var("OLO_TEST_POOL_HOST").unwrap();
         let replacement = matches!(mode.as_str(), "switch" | "lost" | "auth" | "early" | "auth-exit" | "exit" | "manual");
         if replacement {
             eng.start_hold.hold(("t".into(), "kim".into()));
@@ -19157,7 +19301,17 @@ done
                 assert!(!again(&offer.operation).ok);
                 assert!(again(id).ok, "retry must finish the same save before switching");
             } else {
-                reading(1.);
+                if mode == "switch" {
+                    let now = eng.clock_ms();
+                    let standby = Account { id: "000000000000000b", ..account };
+                    standby.observe(&eng.db, Clock { now, since: now - 60_000 }, &["account"], vec![Sample {
+                        period: Period::Week, source: Source::Native, bucket: "account".into(), remaining: 0.,
+                        observed: now, reset: Some(now + 900_000), spawn: 0,
+                    }], false).unwrap();
+                    reading(0.);
+                } else {
+                    reading(1.);
+                }
             }
         }
         saved.recv_timeout(Duration::from_secs(75)).unwrap();
@@ -19198,6 +19352,23 @@ done
         if replacement {
             use crate::db::handoff::Change;
             let journal = || Change::resume_saved(&eng.db, cli).ok().flatten();
+            let mut waiting = String::new();
+            if mode == "switch" {
+                until("the subtree deadline", 30, &|| journal().is_some_and(|c| c.stop_due().is_some()));
+                let change = journal().unwrap();
+                let wake = change.expected_reset().unwrap();
+                let minutes = wake.div_euclid(60_000).rem_euclid(1440);
+                waiting = format!("kim is still waiting for quota. Quota is expected back at {:02}:{:02} UTC.", minutes / 60, minutes % 60);
+                let deadline = change.stop_due().unwrap();
+                assert!(deadline < wake);
+                eng.turn_clock(deadline - eng.clock_ms());
+                eng.account_roster_changed();
+                until("both descendants stopped", 30, &|| journal().is_some_and(|c| c.stop_due().is_none()));
+                assert!(eng.ptys.get("t", "api").is_none() && eng.ptys.get("t", "qa").is_none());
+                // A roster event after the reset must recover a missed wake.
+                eng.turn_clock(wake + 1 - eng.clock_ms());
+                eng.account_roster_changed();
+            }
             if mode == "lost" {
                 until("the host published the replacement",30,&|| eng.pool.roster(cli).is_ok_and(|r|r.generation==5));
                 until("the worker recorded a retry or a fault",30,&|| journal().is_some_and(|c|c.progress().is_some_and(|p|p.wake.is_some()))
@@ -19227,16 +19398,56 @@ done
             until("the return reservation",30,&||journal().is_some_and(|c|c.returning(&agent.agent_id).is_some_and(|r|r.spawn==Some(first.run))));
             let source = journal().unwrap().owner().into();
             if mode=="switch" {
-                eng.db.update_agent_if("t","kim",|a| {
-                    a.lineage.conversation_id.get_or_insert_with(|| "new".into());
-                    a.lineage.fresh_unconfirmed=true;
-                    true
-                }).unwrap();
-                let staged = eng.db.get_agent("t", "kim").unwrap();
-                assert!(staged.lineage.fresh_unconfirmed);
+                let fresh_id = current.lineage.conversation_id.as_deref().unwrap();
+                assert!(current.lineage.fresh_unconfirmed);
                 assert!(first.is_alive());
                 eng.return_one(&source).expect("a new conversation can precede its first record");
                 assert!(!journal().unwrap().returning(&agent.agent_id).unwrap().done);
+
+                // Confirm delivery separately from the first record. Neither
+                // an unconfirmed ID nor a prompt alone can finish the switch.
+                let taken = eng.db.take_kept("t", "kim", olo_armada_proto::DeliveryRoad::Typed, |_| true).unwrap();
+                assert_eq!(taken.first().unwrap().id, inbox[0].id);
+                eng.db.confirm_given(std::slice::from_ref(&inbox[0].id)).unwrap();
+                eng.return_one(&source).unwrap();
+                assert!(!journal().unwrap().returning(&agent.agent_id).unwrap().done);
+                let fresh = managed.with_file_name("5-000000000000000b")
+                    .join(path.strip_prefix(&managed).unwrap()).with_file_name(format!("{fresh_id}.jsonl"));
+                std::fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+                let mut record = line.clone();
+                record["sessionId"] = serde_json::json!(fresh_id);
+                record["message"]["content"] = serde_json::json!(inbox[0].body);
+                std::fs::write(&fresh, format!("{record}\n")).unwrap();
+                let (resumed, changed) = eng.db.update_agent_if("t", "kim", |a| {
+                    a.lineage.transcript_path = Some(fresh.to_string_lossy().into_owned());
+                    a.lineage.fresh_unconfirmed = false;
+                    true
+                }).unwrap();
+                assert!(changed);
+                eng.account_conversation(&resumed);
+                eng.account_returned(cli);
+                until("one confirmed fresh session", 30, &|| Change::resume_saved(&eng.db, cli).unwrap().is_none());
+                assert_eq!(eng.ptys.get("t", "kim").unwrap().run, first.run);
+                assert!(eng.before_restart(&resumed).is_ok());
+                let api = eng.ptys.get("t", "api").unwrap();
+                let qa = eng.ptys.get("t", "qa").unwrap();
+                assert!(first.run < api.run && api.run < qa.run);
+                assert!(api.is_alive() && qa.is_alive());
+                let news = || eng.db.list_inbox("t", "lead", false).unwrap().into_iter().map(|m| m.body).collect::<Vec<_>>();
+                until("the lead heard about the return", 30, &|| news().len() >= 4);
+                let mut messages = news();
+                messages.sort();
+                assert_eq!(messages, [
+                    "Armada asked kim to write a handoff and pause work.",
+                    "kim is out of quota. Armada will automatically restart it when quota returns.",
+                    waiting.as_str(),
+                    "kim is working again.",
+                ]);
+                for handle in ["qa", "api", "lead"] {
+                    assert!(ask(&eng, &caller, Request::AgentStop {
+                        tree_id: "t".into(), handle: handle.into(), tree_subtree: false,
+                    }).ok);
+                }
             }
             if matches!(mode.as_str(), "auth" | "auth-exit" | "exit") {
                 // Force the monitor to finish its observations before the
@@ -19298,7 +19509,6 @@ done
         let Some(dir) = isolated_pool("managed_readings_follow_the_run_from_the_helper_to_the_record", &["private", "linked"]) else { return };
         let cli = CliKind::Claude;
         let (eng, managed, saved) = managed_engine(&dir, cli);
-        eng.ownership.fixture.set(()).unwrap();
         let consent = status::Trusted::new(&managed, "studio");
         consent.remember(&eng.db, cli, &managed, 2).unwrap();
         std::fs::write(managed.join("settings.json"), r#"{"statusLine":{"type":"command","command":"studio"}}"#).unwrap();
@@ -19966,6 +20176,24 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The hook publishes its slot before checking the inbox. If we send during that
+    /// check, the hook can take the message itself and the sender gets no write receipt.
+    fn waiting_hook(eng: &Arc<ArmadaEngine>, caller: CallerContext) -> std::thread::JoinHandle<Option<String>> {
+        let waits = eng.clock_waits(deliver::HOOK_WAIT);
+        let theirs = eng.clone();
+        let held = std::thread::spawn(move || {
+            let reply = theirs.handle(RpcEnvelope { id: 5, caller, request: Request::AgentHookWait { harness: CliKind::Claude } });
+            theirs.request_answered(true);
+            match reply.data {
+                Some(ResponseData::HookAnswer { stdout }) => stdout,
+                other => panic!("{other:?} {:?}", reply.error),
+            }
+        });
+        until("hook waiting for a new message", 30, &|| eng.clock_waits(deliver::HOOK_WAIT) > waits);
+        assert!(eng.endpoints.get("site", "b-1").unwrap().waiter.lock().unwrap().is_some());
+        held
+    }
+
     /// Claude Code's waiting hook is held while its run isn't at rest, and given what is kept
     /// the moment it is (its session begun, a turn's end let go), or the moment something is
     /// sent while it is: that send's receipt says "delivered", by the idle wake; so too after
@@ -19977,25 +20205,7 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         let (eng, dir) = test_engine();
         with_fake_claude(&eng, &dir, "exec cat", Default::default(), Vec::new());
         let caller = agent_caller(&eng, "site", "b-1");
-        let wait = || {
-            let (theirs, caller) = (eng.clone(), caller.clone());
-            let held = std::thread::spawn(move || {
-                let reply = theirs.handle(RpcEnvelope { id: 5, caller, request: Request::AgentHookWait { harness: CliKind::Claude } });
-                // (As its connection does once it has written the answer.)
-                theirs.request_answered(true);
-                match reply.data {
-                    Some(ResponseData::HookAnswer { stdout }) => stdout,
-                    other => panic!("{other:?} {:?}", reply.error),
-                }
-            });
-            // (Held before anything else is asked: 30 s is only a busy computer's.)
-            let until = Instant::now() + Duration::from_secs(30);
-            while eng.endpoints.get("site", "b-1").is_none_or(|ep| ep.waiter.lock().unwrap().is_none()) {
-                assert!(Instant::now() < until, "never held");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            held
-        };
+        let wait = || waiting_hook(&eng, caller.clone());
         let first = wait();
         send_to(&eng, "b-1", "while it works");
         std::thread::sleep(Duration::from_millis(300));
@@ -22503,6 +22713,40 @@ exec cat > "$PWD/keys""#;
         std::fs::rename(&part, work.join(format!("show{n}"))).unwrap();
     }
 
+    /// Wait for the hook's request before drawing its box. If the watch sees the box
+    /// first, it can leave the command for a person. Once drawn, wait for the same
+    /// request over that box before advancing the clock or stopping the countdown.
+    fn bash_countdown(eng: &ArmadaEngine, command: &str, request: Option<u64>) -> olo_armada_proto::AutoAnswer {
+        let end = Instant::now() + Duration::from_secs(30);
+        let words = format!("Bash: {command}");
+        loop {
+            let view = eng.view_of(&eng.db.get_agent("site", "b-1").unwrap());
+            if let Some(count) = &view.auto_answer
+                && count.words == words
+                && count.request.is_some()
+            {
+                let ready = match (&view.state, request) {
+                    (_, None) => count.approval_id.is_empty(),
+                    (AgentState::WaitingApproval(b), Some(_)) => {
+                        count.request == request && !count.approval_id.is_empty() && count.approval_id == b.approval_id && b.command.as_deref() == Some(command)
+                    }
+                    _ => false,
+                };
+                if ready {
+                    return count.clone();
+                }
+            }
+            assert!(Instant::now() < end, "{command} countdown for {request:?}: {:?}, {:?}", view.state, view.auto_answer);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn held_bash(eng: &Arc<ArmadaEngine>, command: &str) -> (std::thread::JoinHandle<Option<String>>, olo_armada_proto::AutoAnswer) {
+        let (theirs, report) = (eng.clone(), bash_asked(command));
+        let answer = std::thread::spawn(move || hook(&theirs, report));
+        (answer, bash_countdown(eng, command, None))
+    }
+
     /// Auto Approve's countdown on its hook's road: Claude Code's `PermissionRequest` hook is
     /// held until the countdown ends (10 s as it comes), the countdown shown from the hold by
     /// the request's own words, box or none, then over the box it shows; then answered allow,
@@ -22518,24 +22762,9 @@ exec cat > "$PWD/keys""#;
         let work = with_fake_claude(&eng, &dir, SHOWS, olo_armada_proto::AgentPolicy { auto_approve: true, ..Default::default() }, Vec::new());
         let started = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() });
         assert!(started.ok, "{:?}", started.error);
-        let held = |command: &str| {
-            let (eng, report) = (eng.clone(), bash_asked(command));
-            std::thread::spawn(move || hook(&eng, report))
-        };
         let view = || eng.view_of(&eng.db.get_agent("site", "b-1").unwrap());
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         let raised = || events_of(&eng, EventKind::ApprovalNeeded).len();
-        let counting = |command: &str| {
-            until(command, 30, &|| {
-                matches!(&view().state, AgentState::WaitingApproval(b) if b.command.as_deref().is_some_and(|c| c.contains(command))) && view().auto_answer.is_some_and(|a| !a.approval_id.is_empty())
-            });
-            view().auto_answer.unwrap()
-        };
-        // (A request held that no box is read as: shown by its words.)
-        let shown_held = |command: &str| {
-            until(command, 30, &|| view().auto_answer.is_some_and(|a| a.approval_id.is_empty() && a.request.is_some() && a.words == format!("Bash: {command}")));
-            view().auto_answer.unwrap()
-        };
         let stop = |caller: &CallerContext, count: &olo_armada_proto::AutoAnswer| {
             ask(&eng, caller, Request::AgentAutoAnswerHold { tree_id: "site".into(), handle: "b-1".into(), approval_id: count.approval_id.clone(), request: count.request })
         };
@@ -22544,11 +22773,10 @@ exec cat > "$PWD/keys""#;
             assert!(typed.ok, "{:?}", typed.error);
         };
 
-        let first = held("make deploy-everything");
-        shown_held("make deploy-everything");
+        let (first, held) = held_bash(&eng, "make deploy-everything");
         assert!(!view().state.on_box());
         show(&work, 0, &bash_box("make deploy-everything"));
-        let count = counting("make deploy-everything");
+        let count = bash_countdown(&eng, "make deploy-everything", held.request);
         assert!(count.yes && (5_000..=10_000).contains(&count.left_ms), "{count:?}");
         std::thread::sleep(Duration::from_secs(1));
         assert!(!first.is_finished(), "answered before its countdown ended");
@@ -22561,9 +22789,9 @@ exec cat > "$PWD/keys""#;
         assert_eq!(raised(), 0, "a box Auto Approve answered was raised");
 
         // Stop: a person's alone; the box then raised.
-        let second = held("make deploy-again");
+        let (second, held) = held_bash(&eng, "make deploy-again");
         show(&work, 2, &bash_box("make deploy-again"));
-        let count = counting("make deploy-again");
+        let count = bash_countdown(&eng, "make deploy-again", held.request);
         let by_lead = stop(&agent_caller(&eng, "site", "lead"), &count);
         assert!(!by_lead.ok && by_lead.error.as_ref().is_some_and(|e| e.contains("a person’s")), "{by_lead:?}");
         assert_eq!(raised(), 0);
@@ -22575,11 +22803,12 @@ exec cat > "$PWD/keys""#;
         std::thread::sleep(Duration::from_secs(2));
         assert!(view().state.on_box() && keys().is_empty(), "a stopped box was answered: {:?}", keys());
         show(&work, 3, CLAUDE_IDLE);
+        until("stopped box gone", 30, &|| !view().state.on_box());
 
         // A person's keys in its terminal stop it too.
-        let third = held("make deploy-third");
+        let (third, held) = held_bash(&eng, "make deploy-third");
         show(&work, 4, &bash_box("make deploy-third"));
-        counting("make deploy-third");
+        bash_countdown(&eng, "make deploy-third", held.request);
         type_x();
         assert_eq!(third.join().unwrap(), None, "the hook answered over a person's keys");
         assert!(view().auto_answer.is_none());
@@ -22588,12 +22817,10 @@ exec cat > "$PWD/keys""#;
         until("idle", 30, &|| !view().state.on_box());
 
         // A request held that no box is read as: stopped by its name, or by a key.
-        let fourth = held("make deploy-fourth");
-        let count = shown_held("make deploy-fourth");
+        let (fourth, count) = held_bash(&eng, "make deploy-fourth");
         assert!(stop(&person("zoe"), &count).ok);
         assert_eq!(fourth.join().unwrap(), None, "a request stopped by its name was allowed");
-        let fifth = held("make deploy-fifth");
-        shown_held("make deploy-fifth");
+        let (fifth, _) = held_bash(&eng, "make deploy-fifth");
         type_x();
         assert_eq!(fifth.join().unwrap(), None, "a request held over a person's key was allowed");
         assert!(view().auto_answer.is_none());
@@ -25107,10 +25334,9 @@ exec cat > "$PWD/keys""#;
         // (Allowed by its hook as its countdown ends; its box, its mark on answer `mark`,
         // then stays, past the moment a box allowed is going: one Claude Code keeps.)
         let kept = |n: usize, command: &str, mark: usize| {
-            let (eng2, report) = (eng.clone(), bash_asked(command));
-            let answered = std::thread::spawn(move || hook(&eng2, report));
+            let (answered, held) = held_bash(&eng, command);
             show(&work, n, &bash_box_at(command, mark));
-            until("its countdown", 30, &|| view().auto_answer.is_some());
+            bash_countdown(&eng, command, held.request);
             eng.turn_clock(10_000);
             assert!(answered.join().unwrap().is_some(), "its hook didn't allow it");
             eng.turn_clock(2_000);
@@ -25923,7 +26149,9 @@ buf = ""
 
 def draw():
     sys.stdout.write("\033[2J\033[H")
-    if state == "survey":
+    if state == "survey" and os.path.exists(p("survey")):
+        sys.stdout.write(open(p("survey")).read().replace("\n", "\r\n") + "\r\n")
+    elif state == "survey":
         sys.stdout.write(
             "● Done.\r\n" + survey_lines +
             "? for shortcuts                                 auto · Gemini 4 Neon · xhigh\r\n"
@@ -25992,6 +26220,8 @@ while True:
     if not chunk:
         break
     if state == "survey":
+        with open(p("raw"), "ab") as f:
+            f.write(chunk)
         for b in chunk:
             if b == ord("0"):
                 log("keys", "key:0")
@@ -26125,6 +26355,57 @@ while True:
 
         drop(eng);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_survey_after_a_closed_turn_gets_only_zero_each_time() {
+        let (eng, dir) = test_engine();
+        project(&eng, "site");
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        eng.agy_auth.override_cli(CliKind::Antigravity, write_fake_script(&dir, "fake-agy", FAKE_AGY_SURVEY));
+        let mut lead = AgentManifest::minimal("site", "lead", CliKind::Claude, work.to_string_lossy());
+        lead.role = Some("lead".into());
+        lead.policy.allow_token_pool = false;
+        let mut ag = AgentManifest::minimal("site", "ag", CliKind::Antigravity, work.to_string_lossy());
+        ag.parent_handle = Some("lead".into());
+        ag.policy.allow_token_pool = false;
+        for manifest in [lead, ag] {
+            assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+        }
+
+        let rule = "─".repeat(60);
+        let history = format!("{rule}\n> [Message from sam, a person, through Olo Agent Armada]\nCheck the build.\n{rule}");
+        let turn = format!("{history}\n○ Thought for 2s\n• Ran the checks\n• Running the build\nThe checks passed.");
+        let survey = "How's the CLI experience so far? Help us improve:\n[1] Good  [2] Fine  [3] Bad  [0] Skip";
+        let screens = [
+            format!("{turn}\n{survey}\n{rule}\n? for shortcuts   auto · Gemini 4 Neon · xhigh · 1 task(s) · /tasks"),
+            format!("{turn}\n{rule}\n{survey}\n{rule}\nesc to cancel   auto · Gemini 4 Neon · xhigh"),
+            format!("{turn}\n{survey}\n? for shortcuts"),
+        ];
+        std::fs::write(work.join("ag-mode"), "skip").unwrap();
+        for (i, screen) in screens.iter().enumerate() {
+            std::fs::write(work.join("ag-survey"), screen).unwrap();
+            let message = format!("continue turn {i}");
+            if i == 0 {
+                assert_eq!(send_from_lead(&eng, "ag", &message).status, DeliveryStatus::StoredInInbox);
+                assert!(ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: "ag".into() }).ok);
+            } else {
+                // The next survey arrives with no waiting mail.
+                std::fs::write(work.join("ag-again"), "").unwrap();
+            }
+            let raw = || std::fs::read(work.join("ag-raw")).unwrap_or_default();
+            until("survey received a key", 15, &|| raw().len() > i);
+            assert_eq!(raw(), b"0".repeat(i + 1));
+            if i != 0 {
+                send_from_lead(&eng, "ag", &message);
+            }
+            // A real prompt and delivery separate showings in the same PTY.
+            let typed = || std::fs::read_to_string(work.join("ag-typed")).unwrap_or_default();
+            until("mail arrived after Skip", 15, &|| kept_ids(&eng, "ag").is_empty() && typed().contains(&message));
+            assert_eq!(typed().lines().count(), i + 1, "unexpected Enter");
+            assert_eq!(raw(), b"0".repeat(i + 1));
+        }
     }
 
     /// An Antigravity answer quoting the exact survey lines above its live prompt is never
@@ -26824,6 +27105,37 @@ while True:
         scoped.close();
         drop(eng);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_redraw_in_small_writes_keeps_the_viewer_connected() {
+        let (eng, _dir) = test_engine();
+        let (stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
+        socket2::SockRef::from(&served).set_send_buffer_size(8192).unwrap();
+        let header = olo_armada_proto::presence::Presenting { user: person("dana").user, scoped_pty: true, ..Default::default() };
+        let mut app = Present::over(&eng, header, stream, served);
+        eng.agent_viewers.lock().unwrap().attach(app.conn, ("t".into(), "panel".into()), Some(1), None);
+        let row = |seq| format!("Row {seq:06}\r\n").into_bytes();
+        // Let the host finish each redraw before the viewer reads anything.
+        // Each one has far more writes than the socket can accept.
+        for first in [1, 1602, 3203] {
+            eng.to_agent_viewers(ServerPush::PtyResized { tree_id: "t".into(), handle: "panel".into(), pty_id: "p".into(), seq: first, cols: 120, rows: 40 });
+            for seq in first + 1..=first + 1600 {
+                eng.to_agent_viewers(ServerPush::PtyOutput { tree_id: "t".into(), handle: "panel".into(), pty_id: Some("p".into()), seq: Some(seq), bytes: row(seq) });
+            }
+            assert_eq!(eng.agent_viewers_of("t", "panel"), vec![app.conn], "a short redraw closed the channel");
+            for expected in first..=first + 1600 {
+                loop {
+                    match next_push(&mut app.reader).expect("the same channel still carries the terminal") {
+                        ServerPush::PtyResized { seq, .. } => assert_eq!((seq, expected), (first, first)),
+                        ServerPush::PtyOutput { seq, bytes, .. } => assert_eq!((seq, bytes), (Some(expected), row(expected))),
+                        _ => continue,
+                    }
+                    break;
+                }
+            }
+        }
+        app.close();
     }
 
     /// When a viewed agent floods past `PUSH_QUEUE_CAP` and a slow presence channel stops

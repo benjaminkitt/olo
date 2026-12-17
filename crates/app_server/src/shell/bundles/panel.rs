@@ -331,6 +331,7 @@ impl Layout {
             label(image, first(h), one, p.panel_text, font, false, false);
             label(image, second(h), two, p.panel_text, font, false, false);
         }
+        let minimized = data.rows.iter().any(|row| row.minimized);
         for (&(id, at, check), row) in self.rows.iter().zip(data.rows.iter().skip(self.first)) {
             let selected = data.edit.is_none() && matches!(data.focus, Some(Hit::Row(n) | Hit::Check(n)) if n == id);
             let (ink, bg) = if selected {
@@ -359,6 +360,13 @@ impl Layout {
             if !self.narrow {
                 who.x += icon_px + gap;
                 who.w -= icon_px + gap;
+            }
+            if minimized && caption.w >= px(9.) + gap {
+                if row.minimized {
+                    Area { w: px(9.), ..caption }.diamond(image, self.scale, ink);
+                }
+                caption.x += px(9.) + gap;
+                caption.w -= px(9.) + gap;
             }
             if caption.w >= row.mark.advance(self.scale) {
                 let gap = row.mark.draw(image, caption.x, caption.y as f32 + caption.h as f32 / 2., self.scale, ink);
@@ -507,8 +515,33 @@ mod tests {
     const SCALES: [f64; 5] = [1., 1.25, 1.5, 1.75, 2.];
 
     fn terminals() -> Panel {
-        let rows = (1..=32).map(|id| Row { id, mark: Default::default(), app_id: "olo.terminal".into(), app: "Terminal".into(), name: format!("Amber {id}") }).collect();
+        let rows = (1..=32).map(|id| Row { id, minimized: false, mark: Default::default(), app_id: "olo.terminal".into(), app: "Terminal".into(), name: format!("Amber {id}") }).collect();
         Panel { name: "Terminal 3".into(), rows, total: 32, checked: vec![6, 9], first: 5, focus: Some(Hit::Row(9)), ..Default::default() }
+    }
+
+    // The bundle panel paints its own scrollbar, outside the Kit.
+    #[test]
+    fn a_short_bundle_thumb_has_both_ridges() {
+        let panel = terminals();
+        for s in SCALES {
+            let w = (350. * s).round() as i32;
+            let h = (215. * s).round() as i32;
+            let layout = panel.layout(w, h, s);
+            let t = layout.thumb;
+            let length = (t.h as f64 / s) as f32;
+            assert!((12.0..=20.0).contains(&length));
+            for p in [Palette::light(), Palette::dark()] {
+                let mut image = Pixmap::new(w as u32, h as u32).unwrap();
+                layout.scrollbar(&mut image, &p);
+                let (shadow, light) = p.scroll_thumb_at(length, false).grip;
+                let at = |y: i32| {
+                    let i = ((t.y + y) * w + t.x + t.w / 2) as usize * 4;
+                    &image.data()[i..i + 4]
+                };
+                let ridges: Vec<_> = (1..t.h).filter(|&y| at(y - 1) == shadow && at(y) == light).collect();
+                assert_eq!(ridges, [-1.5, 1.5].map(|offset| (t.h as f64 / 2. + offset * s).round() as i32));
+            }
+        }
     }
 
     #[test]

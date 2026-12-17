@@ -305,13 +305,13 @@ olo_kit::run("olo.myapp", |app| {            // the main thread: the app's loope
 - `run(app_id, build)` starts the display thread, runs `build` on the
   app's looper and then that looper until the program ends (when its
   last window closes, unless `stay_resident()` or `background_app()`;
-  or `quit()`). An app that calls `stay_resident()` keeps its row in
-  Deskbar with no windows, as BeOS's Deskbar listed every running
-  application; `background_app()` keeps a service off that list, as
-  `B_BACKGROUND_APP` did. `on_quit_requested(app, f)` is what Deskbar's
-  Quit runs on the app's looper. The row is withdrawn when the looper
-  ends, even if the process lingers to hold the clipboard, and a window
-  that refused to close keeps it.
+  or `quit()`). A resident app with no windows appears in Deskbar’s
+  optional Background Applications widget. A service that calls
+  `background_app()` stays off that list. Its open windows still appear
+  with their workspace. `on_quit_requested(app, f)` handles Deskbar’s
+  Quit on the app’s looper. An app that refuses to close stays listed.
+  Once the looper ends, the entry disappears even if the process stays
+  alive to hold the clipboard.
 - `open_window(options, build)` opens a window on **a looper of its
   own**: `build` runs there and makes its view. It returns a
   `WindowHandle<V>`, which any thread can use: `update(|v, cx| ..)`,
@@ -663,7 +663,10 @@ doing, and its content isn't drawn again to move.
   whole in a tip, and agents read it whole.
 - Typing goes to the view with the keyboard through `TextInput`; you
   will almost never implement it: use `text_field` (a line or a few)
-  and `olo_kit::editor` (a document).
+  and `olo_kit::editor` (a document). A view that does implement it
+  says what it takes typing for with `.text_purpose(TextPurpose::…)`
+  beside its `.on_text_input(…)`: a terminal says `Terminal`, so a held
+  key repeats there and no accents come up.
 
 ### Time
 
@@ -933,6 +936,23 @@ An Open panel can confirm files and folders together with
 enters a folder. The confirmation button sends the selected paths to
 the caller. Use `file_panel::show_here` to open it over the window that
 asked for it.
+
+In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
+or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
+1 through 8 follow the sidebar, with the selected agent on 4. When the
+file manager is in front, 1 through 4 change folder views. In Helm,
+1 through 5 select Overview, Needs You, Job History, Table and Tiles.
+Press P to switch projects. The View and Go menus show the keys for
+the current window.
+
+With the same modifier, E focuses Message, U attaches a file and J
+opens a request for review without answering it. L locks the visible
+agent or job terminal. Press it again to ask to unlock the terminal.
+Cancel is the default. Plain Ctrl+L still goes to the terminal program.
+
+To jump to List, Board, Fleet, Jobs or Ports in Status, press 1 through
+5 with Option+Command on Mac, Ctrl+Alt on Windows or Alt+Opt on BeOS.
+The View ▸ Status Views menu shows these shortcuts.
 
 Armada’s **Change Harness or Model…** opens a sheet from the Agent menu
 or the agent’s row menu. It reads the host’s preview on a worker and

@@ -357,6 +357,9 @@ impl ArmadaEngine {
             }
             manifest.policy.allow_token_pool = false;
         }
+        if manifest.policy.trust_project && !before.is_some_and(|old| old.policy.trust_project) {
+            return Err(refuse("Only a person can approve Pi project files."));
+        }
         if manifest.policy.account_mcp && !before.is_some_and(|old| old.policy.account_mcp) {
             if from_tree {
                 return Err(refuse("Ask a person to turn on account connectors. You can leave them off."));
@@ -411,6 +414,15 @@ impl ArmadaEngine {
             Request::TreeUp { tree_id, .. } => own(tree_id).and(lead_only("start the whole project")),
             Request::TreeDrain { selector, .. } | Request::TreeRestore { selector, .. } => own(&selector.tree_id).and(lead_only("drain or restore the project")),
 
+            Request::Manage { tree_id, scope, selection, change } => {
+                use olo_armada_proto::integrations::{Change, Mcp, Scope, Selection};
+                self.require_project_owner(me, tree_id)?;
+                if *scope != Scope::Project || !matches!(selection, Selection::Projects(ids) if ids.as_slice() == [tree_id.as_str()])
+                    || matches!(change, Change::Server(Mcp::SignIn { .. } | Mcp::Finish { .. } | Mcp::Cancel { .. })) {
+                    return Err(refuse("Only a person can manage shared entries or sign in."));
+                }
+                Ok(())
+            }
             Request::Mcp { scope, tree_id, change } => {
                 use olo_armada_proto::integrations::{Mcp, Scope};
                 self.require_project_owner(me, tree_id)?;
@@ -561,6 +573,14 @@ impl ArmadaEngine {
             | Request::AnswerQuestion { tree_id, handle: h, .. }
             | Request::SlowMenuAction { tree_id, handle: h, .. }
             | Request::SendKey { tree_id, handle: h, .. } => own(tree_id).and(on_other(h)).and(no_terminal(tree_id, h)),
+            Request::VerbGoal { tree_id, handle: h, .. } => {
+                own(tree_id)?;
+                lead_only("manage goals")?;
+                if me.lineage.is_fork || h == &handle {
+                    return Err(refuse("Only the project lead can set goals for other agents."));
+                }
+                no_terminal(tree_id, h)
+            }
             Request::VerbCompact { tree_id, handle: h } | Request::VerbSetEffort { tree_id, handle: h, .. } | Request::VerbContext { tree_id, handle: h } => {
                 own(tree_id).and(on(h)).and(no_terminal(tree_id, h))
             }
@@ -602,7 +622,7 @@ impl ArmadaEngine {
                 lead_only("manage port forwards")
             }
             Request::AppPort { .. } => Err(refuse("Only a connected app can report a local port.")),
-            Request::JobList { tree_id, .. } => own(tree_id),
+            Request::JobList { tree_id, .. } | Request::JobHistory { tree_id, .. } => own(tree_id),
             // (Archived and put back by cancel's rule: its own jobs, those of the agents below
             // it, and, the lead, any of its project's. All or none: one not its own refuses
             // the lot.)
@@ -664,6 +684,7 @@ impl ArmadaEngine {
             Request::PinList { tree_id }
             | Request::PinSet { tree_id, .. }
             | Request::PinPlace { tree_id, .. }
+            | Request::PinUpdating { tree_id, .. }
             | Request::PinData { tree_id, .. }
             | Request::PinRemove { tree_id, .. }
             | Request::PinFold { tree_id, .. }
@@ -738,6 +759,10 @@ impl ArmadaEngine {
             | Request::VaultSigningGrant { .. }
             | Request::VaultPublicKey { .. }
             | Request::VaultReserve { .. }
+            | Request::VaultPut { .. }
+            | Request::VaultEdit { .. }
+            | Request::VaultPending
+            | Request::VaultAnswer { .. }
             | Request::VaultActivate
             | Request::VaultImportPrivate(_)
             | Request::VaultRemoveMany { .. }
@@ -762,6 +787,7 @@ impl ArmadaEngine {
             | Request::PoolAccountUpsert { .. }
             | Request::PoolAccountSetEnabled { .. }
             | Request::PoolAccountRemove { .. }
+            | Request::AgentProgram(_)
             | Request::ProviderList
             | Request::ProviderAccounts(_)
             | Request::ProviderSetPoolEnabled { .. }

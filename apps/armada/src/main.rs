@@ -37,7 +37,9 @@ mod keyboard;
 mod keys_channel;
 mod launch_lead_dialog;
 mod change_harness_dialog;
+mod goal_dialog;
 mod message_row;
+mod helm;
 mod navigation;
 mod people;
 mod pin_draw;
@@ -45,12 +47,14 @@ mod pin_pictures;
 mod pins;
 mod ports;
 mod ports_view;
+mod program_dialog;
 mod provider_login_dialog;
 mod account_dialog;
 mod provider_accounts;
 mod private_login;
 mod providers;
 mod project_dialog;
+mod project_picker;
 mod projects;
 mod pushed;
 mod quick_answers;
@@ -60,6 +64,8 @@ mod saving;
 mod screens_host;
 mod screens_tab;
 mod settings_notice;
+mod shell;
+mod shortcuts;
 mod sidebar_filter;
 #[cfg(test)]
 mod table_sorts;
@@ -76,6 +82,8 @@ mod transport;
 mod update_bar;
 mod vault_add_dialog;
 mod vault_import_dialog;
+mod vault_key;
+mod vault_signing;
 mod vault_tab;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -90,8 +98,8 @@ use olo_kit::{
     Bounds, Child, Cx, Element, FontWeight, Hsla, InteractiveElement as _, IntoElement, Menu, MenuBar, MouseButton, Painter, ParentElement as _, PathBuilder, Pixels, SharedString, Styled as _, View,
     WindowOptions, canvas, div, fill, icons, metrics as m, open_window, point, px, size, style, theme,
     widgets::{
-        ArrowButton, Button, Cell, CheckBox, Column, ColumnListView, Front, Light, ListModel, MenuField, Panes, SidePane, SortKey, StringView, TabView, TextControl, TextField, TextFieldEvent,
-        button_row, divider_for, level_bar, light, side_divider_within,
+        ArrowButton, Button, Cell, CheckBox, Column, ColumnListView, Front, Light, ListModel, MenuField, Panes, SidePane, SortKey, StringView, TextControl, TextField, TextFieldEvent, button_row,
+        divider_for, level_bar, side_divider_within,
     },
 };
 use olo_theme::{Rgba, ThemeMode};
@@ -134,7 +142,7 @@ const MIN_WIDTH: f32 = 346.0;
 /// foot, B4), with room for the rounding of other scales. A horizontal third of the
 /// smallest screen holds it.
 const MIN_HEIGHT: f32 = 230.0;
-const SIDEBAR_DEFAULT: f32 = 256.0;
+const SIDEBAR_DEFAULT: f32 = 244.0;
 const SIDEBAR_MIN: f32 = 204.0;
 const REST_MIN: f32 = 470.0;
 const GUTTER: f32 = 20.0;
@@ -178,6 +186,8 @@ const FILES_LINGER: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct SavedWindowState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manage_hosts: Option<host_dialog::Draft>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     navigation: Option<navigation::Saved>,
     host_id: Option<String>,
@@ -319,6 +329,8 @@ enum AttachAnswer {
     /// Its program in the middle of writing a sequence past the host's wait: asked again
     /// when it next writes.
     Refused,
+    /// The host has withdrawn access to the terminal.
+    Denied(String),
     /// No terminal to show: what is said in its place.
     Said(String),
     /// No answer at all, or a fault said on the status line.
@@ -334,6 +346,7 @@ struct ProjectStart {
 
 #[derive(Clone)]
 enum Msg {
+    Helm(helm::Message),
     Go(isize),
     ResumeVisit(u64, bool),
     VisitReady(u64, std::sync::Weak<ArmadaConn>, Result<Option<Box<navigation::Loaded>>, ()>),
@@ -359,8 +372,7 @@ enum Msg {
     TreeStep(bool),
     /// The project shown's agent of this handle, shown (Show Lead).
     ShowAgent(String),
-    /// An agent's row pressed, or opened (Return, a double click): its terminal takes the
-    /// keyboard. (The arrow keys walking the tree select without either.)
+    /// Activate the selected row and give its page the keyboard. Arrow keys stay in the tree.
     AgentRowChosen,
     SelectTab(usize),
     PaneMoved,
@@ -564,6 +576,10 @@ enum Msg {
     Arrival(olo_kit_base::notify::NoteEvent),
     /// The selection of the Vault tab's table changed.
     VaultPicked,
+    VaultFilter,
+    VaultEdit,
+    VaultApply(u64, Box<VaultItemSummary>, olo_armada_proto::VaultOptions),
+    Signing(vault_signing::Message),
     Integrations(integrations_tab::Action),
     VaultSetUp,
     VaultSetUpWith(String, elevation::Credentials),
@@ -632,6 +648,7 @@ struct ConnectedPayload {
     daemon_behind: bool,
     profile: UserProfile,
     snapshot: FullSnapshot,
+    pending: Option<vault_signing::Initial>,
     /// Its pushes, heard from before `snapshot` was asked: applied after it.
     hearing: transport::Hearing,
 }
@@ -730,6 +747,9 @@ struct ArmadaApp {
     /// permission): the keys channel is opened only while the entry is still that.
     connected_host: Option<crate::config::HostEntry>,
     navigation: navigation::Navigation,
+    helm: helm::Helm,
+    picker: project_picker::Picker,
+    new_project_host: Option<String>,
     connections: connections::Connections,
     /// Identifies the current visit, including a return to the same host.
     connect_generation: u64,
@@ -778,8 +798,6 @@ struct ArmadaApp {
     resizing: Option<u64>,
     resize_asks: u64,
     resize_wanted: Option<(u16, u16)>,
-    /// How many lines the message bar under the agent's terminal took when last drawn.
-    pub(crate) message_lines: usize,
     /// Actions asked of the host and not yet answered; whether one has waited long enough
     /// ([`WAIT_SAID_AFTER`]) for the status line to say so, and the timer that says it.
     /// (A press the host didn't answer showed nothing for the thirty seconds its call
@@ -857,13 +875,11 @@ struct ArmadaApp {
 
     tab: MainTab,
     side_pane: SidePane,
-    /// The window is too narrow for its tabs' names whole: they are a pop-up over the
-    /// page (`body`), with the way back to the agents beside it.
+    /// The page is drawn without a surrounding tab panel.
     pub(crate) tabs_folded: bool,
-    /// The tabs' form, and what it was taken at (the room, the long and short names' own
-    /// measure with no counts): while those stay, it only gets shorter.
-    tabs_form: ((f32, f32, f32), TabsForm),
     agent_list: ListModel,
+    // Wait until the tree includes the new row before scrolling to it.
+    reveal_side_selection: bool,
     /// The side list's rows as they were last built (after stopped-row hiding, filtering,
     /// and folding), in the order the person sees: the list's rows, selection, presses, and
     /// keyboard navigation all refer to these, never to an undrawn order.
@@ -884,6 +900,7 @@ struct ArmadaApp {
     sidebar_search: Child<olo_kit::search::SearchField>,
     /// Whether the sidebar search field was drawn on the last frame (for `edit_field`).
     sidebar_search_drawn: bool,
+    sidebar_find_requested: bool,
     /// Active sidebar search query text.
     sidebar_query: String,
     /// Whether stopped rows (agents/terminals with `!state.is_live()`) show in the sidebar.
@@ -898,6 +915,7 @@ struct ArmadaApp {
     /// Whether the file managers show hidden files (View ▸ Show Hidden Files of each).
     hidden_files: bool,
     program_list: ListModel,
+    program_editor: Option<(std::sync::Weak<ArmadaConn>, olo_kit::WindowHandle<program_dialog::ProgramDialog>)>,
     pool_account_list: ListModel,
     pool_pane: PoolPane,
     skills_pane: crate::providers::SkillsPane,
@@ -914,6 +932,7 @@ struct ArmadaApp {
     /// How the person sorted each table of the window's (by its list's id): its column's
     /// English title, and ascending ([`ArmadaApp::sorted`]).
     table_sorts: std::collections::BTreeMap<String, (String, bool)>,
+    signing: vault_signing::Signing,
     vault_pane: crate::vault_tab::VaultPane,
     integrations: integrations_tab::Pane,
     vault_setting_up: Option<String>,
@@ -1050,6 +1069,7 @@ impl ArmadaApp {
     /// its settings and Activity's places in `files`.
     fn with_files(saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, cx: &mut Cx<Self>) -> Self {
         let Settings { config, unread: settings_unread } = settings;
+        let (helm_tiles, active_only) = (config.helm_tiles, config.helm_active_only);
         let typing_conn = TypingSlot::new();
         let typing_lost = cx.messenger();
         let pty_tx = pty_writer(typing_conn.clone(), move |told| {
@@ -1159,6 +1179,9 @@ impl ArmadaApp {
             messenger: cx.messenger(),
             connected_host_id: None,
             connected_host: None,
+            helm: helm::Helm::new(helm_tiles, active_only, cx),
+            picker: project_picker::Picker::new(cx),
+            new_project_host: None,
             navigation: navigation::Navigation::new(saved.as_ref().filter(|_| settings_unread.is_none()).and_then(|s| s.navigation.clone())),
             connections: Default::default(),
             connect_generation: 0,
@@ -1182,7 +1205,6 @@ impl ArmadaApp {
             resizing: None,
             resize_asks: 0,
             resize_wanted: None,
-            message_lines: 1,
             actions_out: 0,
             waiting_said: false,
             waiting_timer: None,
@@ -1225,8 +1247,9 @@ impl ArmadaApp {
             tab: saved_tab,
             side_pane,
             tabs_folded: false,
-            tabs_form: ((0.0, 0.0, 0.0), TabsForm::Long),
+
             agent_list: ListModel::new(false),
+            reveal_side_selection: false,
             side_rows: Vec::new(),
             side_inputs: Vec::new(),
             side_list_left: std::cell::Cell::new(0.0),
@@ -1236,6 +1259,7 @@ impl ArmadaApp {
             side_foldable_closed: 0,
             sidebar_search,
             sidebar_search_drawn: false,
+            sidebar_find_requested: false,
             sidebar_query,
             sidebar_show_stopped,
             sidebar_folds,
@@ -1244,6 +1268,7 @@ impl ArmadaApp {
             selected_files: None,
             hidden_files: saved.as_ref().is_some_and(|s| s.hidden_files),
             program_list: ListModel::new(false),
+            program_editor: None,
             pool_account_list: ListModel::new(false),
             pool_pane: PoolPane::default(),
             skills_pane: crate::providers::SkillsPane::default(),
@@ -1255,7 +1280,8 @@ impl ArmadaApp {
             accounts: Default::default(),
             jobs_pane: crate::jobs_view::JobsPane::new(saved.as_ref().and_then(|s| s.jobs.as_ref()), jobs_look, cx),
             table_sorts: saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| !id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default(),
-            vault_pane: Default::default(),
+            signing: Default::default(),
+            vault_pane: crate::vault_tab::VaultPane::new(cx),
             integrations: integrations_tab::Pane::new(saved.as_ref().map(|s| s.integrations.clone()).unwrap_or_default(), cx),
             pins: Vec::new(),
             pins_pane: crate::pins::PinsPane::sorted(
@@ -1382,7 +1408,12 @@ impl ArmadaApp {
         // the layout lint, which looks at the windows an app starts with and can't press its
         // way to one: Manage Hosts' row of buttons ran out of its window for a release,
         // unseen.)
-        if let Some(dialog) = cli_args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].as_str()) {
+        if let Some(draft) = saved.as_ref().and_then(|s| s.manage_hosts.clone()) {
+            app.message(Msg::OpenManageHosts, cx);
+            if let Some(dialog) = &app.hosts_dialog {
+                dialog.update(move |d, cx| d.restore(draft, cx));
+            }
+        } else if let Some(dialog) = cli_args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].as_str()) {
             let open = match dialog {
                 "hosts" => Some(Msg::OpenManageHosts),
                 "setup" => Some(Msg::OpenSetupWizard(false)),
@@ -1447,6 +1478,7 @@ impl ArmadaApp {
             }
         }
 
+        app.restore_helm(cx);
         let valid = |id: &String| app.config.hosts.iter().any(|host| host.id == *id);
         let target_host = saved.and_then(|s| s.host_id).filter(valid).or_else(|| app.config.active_host_id.clone().filter(valid)).or_else(|| app.config.hosts.first().map(|h| h.id.clone()));
         if let Some(hid) = target_host {
@@ -1651,6 +1683,12 @@ impl ArmadaApp {
         if let Some(field) = shown.into_iter().find(|field| field.is_focused(cx)) {
             return Some(EditTarget::Field(field));
         }
+        if self.picker.open && self.picker.search.read(cx).is_focused(cx) {
+            return Some(EditTarget::Search(&self.picker.search));
+        }
+        if self.helm.active && self.helm.search.read(cx).is_focused(cx) {
+            return Some(EditTarget::Search(&self.helm.search));
+        }
         if self.sidebar_search_drawn && self.sidebar_search.read(cx).is_focused(cx) {
             return Some(EditTarget::Search(&self.sidebar_search));
         }
@@ -1665,22 +1703,21 @@ impl ArmadaApp {
 
     /// Whether any search field in the window (sidebar, Jobs, or Agent Screens) holds focus.
     pub(crate) fn any_search_focused(&self, cx: &Cx<Self>) -> bool {
-        self.sidebar_search.read(cx).is_focused(cx) || self.jobs_pane.search_focused(cx) || self.screens_pane.search_focused(cx)
+        self.picker.open
+            || (self.helm.active && self.helm.search.read(cx).is_focused(cx))
+            || self.sidebar_search.read(cx).is_focused(cx)
+            || self.jobs_pane.search_focused(cx)
+            || self.screens_pane.search_focused(cx)
     }
 
     /// Which tab's message bar is shown and eligible for Edit ▸ Earlier/Later Message right now.
     /// None while disconnected, viewing a shell or file manager, on tabs without a bar, when a
     /// bar gave way in a short tab, or while another text field (a pin's own input or search) has focus.
     pub(crate) fn active_message_bar(&self, cx: &Cx<Self>) -> Option<message_row::MessageFrom> {
-        if self.is_disconnected() || self.any_search_focused(cx) {
+        if self.any_search_focused(cx) || self.tab == MainTab::Pins && self.pins_pane.fields().any(|f| f.is_focused(cx)) {
             return None;
         }
-        match self.tab {
-            MainTab::Agent if self.shown_file_manager().is_none() && self.current_agent().is_some_and(|a| a.cli != CliKind::Command) => Some(message_row::MessageFrom::Agent),
-            MainTab::Board if self.status_bar_drawn => Some(message_row::MessageFrom::Status),
-            MainTab::Pins if self.pins_bar_drawn && !self.pins_pane.fields().any(|f| f.is_focused(cx)) => Some(message_row::MessageFrom::Pins),
-            _ => None,
-        }
+        self.visible_bar()
     }
 
     /// A focused read-only preview/reader [`olo_kit::widgets::TextView`] on the active tab:
@@ -1925,6 +1962,7 @@ impl ArmadaApp {
         self.board = back.board;
         self.selected_board_entries.clear();
         self.jobs = back.jobs;
+        self.clear_vault_filter(cx);
         self.vault = back.vault;
         self.selected_vault_items = back.selected_vault_items;
         self.vault_changed();
@@ -2248,6 +2286,10 @@ impl ArmadaApp {
         if self.active_tree.is_some() && std::mem::take(&mut self.open_vault_add) {
             cx.messenger().send(Msg::OpenVaultAddDialog);
         }
+        if self.new_project_host.is_some() && self.new_project_host == self.connected_host_id {
+            self.new_project_host = None;
+            self.message(Msg::OpenNewProject, cx);
+        }
         if let Some(open) = self.open_after.take_if(|open| matches!(open, Msg::OpenNewProject | Msg::NewFileManager) || self.active_tree.is_some()) {
             cx.messenger().send(open);
         }
@@ -2526,6 +2568,7 @@ impl ArmadaApp {
                 }
             }
         }
+        self.reveal_side_selection |= self.selected_files.is_some() || self.selected_agent.as_ref() != Some(&handle);
         self.selected_files = None;
         self.selected_agent = Some(handle);
     }
@@ -2592,24 +2635,36 @@ impl ArmadaApp {
             });
             return;
         };
-        let lock = self.terminal_lock(&agent);
         // (Another agent's: its copy emptied while its own is asked for, never this one's
         // output written over the last one's screen.)
-        let another = self.term_sync.show(Some((agent.tree_id.clone(), agent.handle.clone())));
+        let another = self.term_sync.show_agent(self.host_key(), self.conn.as_deref(), &agent);
         if another {
             self.detach_agent_pty();
             self.resize_wanted = None;
         }
+        let lock = self.terminal_lock(&agent);
         self.terminal.update(cx, |t, cx| {
-            t.set_lock(lock, cx);
+            if !self.term_sync.denied() {
+                t.set_lock(lock, cx);
+            }
             if another {
                 t.set_waiting(None, cx);
                 t.empty(cx);
             }
         });
-        if let Some(n) = self.term_sync.ask() {
+        let Some(n) = self.term_sync.ask() else { return };
+        if !another {
             self.attach(n, &agent, cx);
+            return;
         }
+        // The shared terminal still has the previous pane's grid. Let the
+        // message bar take or give back its rows before the host resizes.
+        let attach = cx.listener(move |app, agent, cx| {
+            if app.term_sync.asking(n) {
+                app.attach(n, agent, cx);
+            }
+        });
+        cx.after_flush(move |cx| attach(&agent, cx));
     }
 
     /// Ask `n` for `agent`'s terminal (attach), on a worker: its answer comes as
@@ -2637,6 +2692,8 @@ impl ArmadaApp {
         let from_conn = Arc::downgrade(&conn);
         let from = from_conn.clone();
         self.quick_attaching(agent, view_seq);
+        let decode = self.term_sync.decoder();
+        let grid = self.terminal.read(cx).copy_size();
         // (The host's terminal is made the size of this view; before the view has been
         // laid out, or while rows of it are lent to an alert, it is left as it is, and the
         // view says its size once the snapshot is in.)
@@ -2658,8 +2715,9 @@ impl ArmadaApp {
                     messenger.send(Msg::CallTrouble(from_conn, trouble));
                     AttachAnswer::Failed
                 }
-                Ok(Ok(ResponseData::PtyAttached { snapshot, pty_id, seq, .. })) => AttachAnswer::Snapshot { pty_id, seq, bytes: snapshot },
+                Ok(Ok(ResponseData::PtyAttached { snapshot, pty_id, seq, .. })) => decode.answer(pty_id, seq, snapshot, grid),
                 Ok(Ok(_)) => AttachAnswer::Failed,
+                Ok(Err((code, why))) if matches!(code.as_str(), "forbidden" | "denied" | "unauthorized" | "no_channel") => AttachAnswer::Denied(why),
                 // (One that has never run, or whose terminal went with a restart of its
                 // host, has no screen to show: said where its screen would be. It was
                 // the daemon's "agent `big/w1` has no live PTY", in red in the status
@@ -2687,9 +2745,13 @@ impl ArmadaApp {
                     cx.invalidate();
                     // (One whose program has ended, kept to show why: no cursor, which
                     // said it could be typed in.)
-                    let ended = self.current_agent().is_some_and(|a| !a.state.is_live());
+                    let ended = self.current_agent_ref().is_some_and(|a| !a.state.is_live());
+                    let ready = self.term_sync.take_ready();
+                    let run = self.term_sync.numbered_pty();
                     self.terminal.update(cx, |t, cx| {
-                        if numbered {
+                        if let Some(term) = ready {
+                            t.install_agent(term, run, cx);
+                        } else if numbered {
                             t.load_host(&bytes, cx);
                         } else {
                             t.load_content(&bytes, cx);
@@ -2710,7 +2772,11 @@ impl ArmadaApp {
             }
         }
         // (Refused, the pane says when it is shown, quietly, over the empty screen.)
-        let waiting = self.current_agent().filter(|_| self.term_sync.refused()).map(|a| olo_kit::tr!("{}’s screen is shown when its program next writes.", a.handle));
+        let waiting = if self.term_sync.refused() {
+            self.current_agent_ref().map(|a| olo_kit::tr!("{}’s screen is shown when its program next writes.", a.handle))
+        } else {
+            None
+        };
         self.terminal.update(cx, |t, cx| t.set_waiting(waiting, cx));
     }
 
@@ -2858,6 +2924,16 @@ impl ArmadaApp {
         }
     }
 
+    fn can_set_goal(&self, agent: &AgentView) -> bool {
+        self.conn.is_some()
+            && self.status.as_ref().is_some_and(|s| s.native_goals)
+            && agent.state.is_live()
+            && agent.has_pty
+            && agent.pty_id.is_some()
+            && !agent.lineage.read_only_fork
+            && olo_armada_proto::GoalAction::supports(agent.cli)
+    }
+
     /// The Agent menu's items for the agent shown, the menu bar's and an agent's row's own.
     fn agent_menu(&self) -> Menu {
         let cur = self.current_agent();
@@ -2889,7 +2965,16 @@ impl ArmadaApp {
             function_keys = function_keys.submenu(modified);
         }
         send_key = send_key.separator().submenu(function_keys);
-        let menu = Menu::new("Agent")
+        let mut menu = Menu::new("Agent");
+        if let Some(agent) = &cur {
+            let facts = self.facts(agent);
+            if !facts.is_empty() {
+                menu = menu.note(facts.join(" · "));
+            }
+        }
+        let menu = menu
+            .item(if self.quick.action(0).is_some() { "Answer…" } else { "Review Request…" }, "request.review")
+            .enabled(self.can_review_request())
             .item("Focus Request", "agent.focus_request")
             .enabled(self.tab == MainTab::Agent && cur.as_ref().is_some_and(|a| matches!(a.state, AgentState::WaitingApproval(_))))
             .item("Interrupt", "agent.interrupt")
@@ -2904,6 +2989,8 @@ impl ArmadaApp {
             .separator();
         let menu = agent_head::settings_menu(menu, cur.as_ref())
             .separator()
+            .item("Goal…", "agent.goal")
+            .enabled(cur.as_ref().is_some_and(|agent| self.can_set_goal(agent)))
             .item("Compact Context", "agent.compact")
             .enabled(has_agent)
             .submenu(effort_sub)
@@ -3019,6 +3106,9 @@ impl ArmadaApp {
     // ---- Menu Bar ----------------------------------------------------------
 
     fn menus(&mut self, cx: &mut Cx<Self>) -> Vec<Menu> {
+        if self.helm.active {
+            return self.helm_menus(cx);
+        }
         let cur = self.current_agent();
         let has_agent = cur.is_some();
         let is_ro_fork = cur.as_ref().is_some_and(|a| a.lineage.read_only_fork);
@@ -3098,7 +3188,13 @@ impl ArmadaApp {
             .item("Find…", "edit.find")
             .key("f")
             .enabled(!self.is_disconnected() && !self.connecting)
+            .item("Find Agents…", "edit.agents")
+            .enabled(!self.is_disconnected() && !self.connecting)
             .separator()
+            .item("Focus Message", "message.focus")
+            .enabled(self.visible_bar().is_some())
+            .item("Attach…", "message.attach")
+            .enabled(self.attach_target(cx).is_some())
             .item("Earlier Message", "message.earlier")
             .shortcut(olo_kit_base::keys::Shortcut { key: olo_kit::keys::evdev("up"), shift: false, command: false, alt: true })
             .enabled(earlier_msg)
@@ -3136,28 +3232,9 @@ impl ArmadaApp {
             Some(split) => (if !split.collapsed() && !split.gave_way() { "Hide Preview" } else { "Show Preview" }, !split.gave_way()),
             None => ("Show Preview", false),
         };
-        let mut view_menu = Menu::new("View")
-            .item(sidebar_label, "sidebar")
-            .key("s")
-            .item(preview_label, "preview")
-            .enabled(preview_enabled)
-            .separator()
-            .item("Agent", "tab.agent")
-            .checked(self.tab == MainTab::Agent)
-            .item("Status", "tab.board")
-            .checked(self.tab == MainTab::Board)
-            .item("Agent Pins", "tab.pins")
-            .checked(self.tab == MainTab::Pins)
-            .item("Vault", "tab.vault")
-            .checked(self.tab == MainTab::Vault)
-            .item("MCPs & Skills", "tab.integrations")
-            .checked(self.tab == MainTab::Integrations)
-            .item("Providers", "tab.pool")
-            .checked(self.tab == MainTab::TokenPool)
-            .item("Agent Screens", "tab.screens")
-            .checked(self.tab == MainTab::Screens)
-            .item("Activity", "tab.activity")
-            .checked(self.tab == MainTab::Activity)
+        let mut view_menu = Menu::new("View").item(sidebar_label, "sidebar").key("s").item(preview_label, "preview").enabled(preview_enabled).separator();
+        view_menu = self
+            .sections(view_menu, files_shown)
             .separator()
             .item("Collapse All", "tree.fold-all")
             .enabled(!self.is_disconnected() && self.side_foldable_open > 0)
@@ -3232,10 +3309,16 @@ impl ArmadaApp {
                 .item("Close File Manager", "files.close")
         });
         let mut all = vec![armada_menu, edit_menu];
+        if jobs_shown {
+            let job = Menu::new("Job");
+            let job = if self.job_lock_visible() { self.jobs_pane.output_lock.borrow().menu_item(job, "job.toggle_lock") } else { job.item("Unlock Terminal…", "job.toggle_lock").enabled(false) };
+            all.push(job.keyed_as("terminal.lock"));
+        }
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
-        all.extend(screens_shown.then(|| self.screens_menu(Menu::new("Screen"))));
-        all.extend([tree_menu, agent_menu, view_menu, olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1))]);
+        all.extend(screens_shown.then(|| self.screen_controls(cx)));
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").item("Helm", "helm");
+        all.extend([tree_menu, agent_menu, view_menu, go.keyed_as("mode.switch")]);
         all
     }
 
@@ -3277,65 +3360,38 @@ impl ArmadaApp {
         self.restore_anchor(cx);
 
         self.sidebar_search.update(cx, |s, cx| s.set_facets(facets.clone(), cx));
-        let host_labels: Vec<SharedString> = self.config.hosts.iter().map(|h| SharedString::from(h.shown_label())).collect();
-        let host_idx = self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().position(|h| h.id == id)).unwrap_or(0);
-
-        let conn_light = if self.conn.is_some() {
-            Light::On
-        } else if self.connecting {
-            Light::Waiting
-        } else if self.connection_error.is_some() {
-            Light::Down
-        } else {
-            Light::Off
-        };
-
-        let host_bar = div()
+        let (edge, gap) = Self::sidebar_spacing(tight_v, height);
+        let available = f32::from(cx.viewport_size().height) - olo_kit::menu::BAR_HEIGHT - if self.standalone_csd { CSD_BAR_HEIGHT } else { 0. };
+        let header = shell::header_height(available);
+        let mut col = div()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(m::TIGHT))
-            .w_full()
-            .child(light(conn_light))
-            .child(div().flex_1().min_w_0().child(MenuField::new("host-picker", host_labels, host_idx).width((width - 96.0).max(96.0)).on_change(cx.msg_with(|i: &usize| Msg::SelectHost(*i)))))
-            .child(Button::new("Hosts…").height(m::CONTROL_HEIGHT).on_click(cx.msg(Msg::OpenManageHosts)));
-
-        // (Who this app acts as on the host; how the host knows them, once it has said.)
-        let me = self.presence.iter().find(|p| p.handle == self.config.user.handle);
-        let user_summary = match me {
-            Some(me) => format!("{} ({})", me.handle, me.auth_level.label()),
-            None => self.config.user.handle.clone(),
-        };
-
-        // (Its rows closer in a short window, as its edges are: a horizontal third at 2×, 226
-        // points, with the host's two warnings and the project picker, left the agents' list
-        // less than two rows. As the tree picker, shown wherever a host had trees, did on any
-        // host with agents.)
-        let (edge, gap) = Self::sidebar_spacing(tight_v);
-        let mut col = div().flex().flex_col().gap(px(gap)).px(px(m::SPACING)).pt(px(edge)).pb(px(edge + foot)).size_full()
-            .children(self.navigation.in_sidebar.then(|| self.arrows(cx)))
-            .child(host_bar);
-        // (Who the app acts as on the host is said in the window's status line: a lone
-        // name under the host's pop-up was a row of the agents' list, unexplained.)
-        let _ = user_summary;
+            .flex_col()
+            .gap(px(gap))
+            .px(px(m::SPACING))
+            .pb(px(edge + foot))
+            .size_full()
+            .relative()
+            .bg(shell::ground())
+            .child(shell::backdrop(header));
+        let mut notices = Vec::new();
         // (A daemon older than `bridge` first: a warning, in its ink, with what it shows
         // every account there said under it in secondary ink, the same Update… on its row.)
         if self.person_on_command_line && self.conn.is_some() {
             let p = theme::palette();
-            col = col.child(
+            notices.push(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(m::TIGHT))
                     .w_full()
                     .child(Self::update_row(olo_kit::tr!("Daemon out of date"), Some(warning_ink_on(p.panel_background, &p)), width, cx))
-                    .child(Self::command_line_notice().lines(Self::notice_lines(width))),
+                    .child(Self::command_line_notice().lines(Self::notice_lines(width))).into_element(),
             );
         }
         // (Each agent and kind whose stored manifest still names folders to keep it from or
         // to, which no build since ARMADA-HOST-15 keeps: named till they are taken out.)
         if let Some(named) = self.status.as_ref().map(|s| &s.path_limits_unkept).filter(|n| !n.is_empty() && self.conn.is_some()) {
-            col = col.child(
+            notices.push(
                 div()
                     .flex()
                     .flex_row()
@@ -3350,12 +3406,16 @@ impl ArmadaApp {
                             .small()
                             .tip("Olo Agent Armada doesn’t sandbox agents: these folder limits (path_acl) aren’t kept. Takes them out of these manifests and kinds; nothing is restarted.")
                             .on_click(cx.msg(Msg::RemovePathLimits)),
-                    ),
+                    ).into_element(),
             );
         }
 
         // (How tall the host's warnings are as set: the tools at the foot fit beside them or not.)
         let mut warned_h = 0.0;
+        // Find can request focus before the field has been laid out.
+        let find = std::mem::take(&mut self.sidebar_find_requested);
+        let stopped_in_filter = tight_v && self.side_hidden_stopped > 0 && !self.side_rows.is_empty();
+        let filter_in_use = find || query_active || self.sidebar_show_stopped || self.sidebar_search.read(cx).is_focused(cx);
         // (Where agents' sockets will be lost when the account's last login ends, with the
         // line to run; and agents cut off: said beforehand. `oa status` says the same in
         // English, `DaemonStatus::sockets_said`.)
@@ -3389,11 +3449,9 @@ impl ArmadaApp {
                     "{n} agents are cut off from the daemon: their sockets were removed and couldn’t be made again. Start them again.",
                 ));
             }
-            // (In full where the agents' list keeps three rows beside them; in a shorter
-            // sidebar (a horizontal third, a half of a small screen) each is a line cut where
-            // a word ends, its whole in a tip and to agents: in full, a third at 1.5× left
-            // the list 10 points and at 2× none, HOST-19's pictures.)
-            let others = self.sidebar_fixed_h(tight_v, foot, width, true) + SIDEBAR_LIST_LEAST;
+            // Keep the full explanation in the tip and the agent tree
+            // when a wrapped warning would crowd out the list.
+            let others = self.sidebar_fixed_h(tight_v, foot, width, height, true) + SIDEBAR_LIST_LEAST;
             let wide = (width - 2.0 * m::SPACING).max(1.0);
             let font = style::ui_font(FontWeight::NORMAL);
             let wrapped: f32 = said
@@ -3402,13 +3460,45 @@ impl ArmadaApp {
                 .map(|t| (style::text_width_app(t, style::SMALL_SIZE, &font) * 1.1 / wide).ceil() * style::SMALL_SIZE * style::LINE_HEIGHT + gap)
                 .sum();
             let in_full = others + wrapped <= height;
-            warned_h = if in_full { wrapped } else { said.len() as f32 * (m::LABEL_ROW + m::STACK) };
-            for said in said {
-                let line = StringView::new(said).small(true).color(warning_ink_on(p.panel_background, &p));
-                col = col.child(if in_full { line.wrap(true) } else { line.cut_words(true).height(m::LABEL_ROW) });
+            let ink = warning_ink_on(p.panel_background, &p);
+            if in_full {
+                warned_h = wrapped;
+                notices.extend(said.into_iter().map(|text| StringView::new(text).small(true).color(ink).wrap(true).into_element()));
+            } else {
+                if sudo.is_some() {
+                    notices.push(StringView::new(said.remove(0)).small(true).color(ink).cut_words(true).height(m::LABEL_ROW).into_element());
+                    warned_h += m::LABEL_ROW + gap;
+                }
+                if !said.is_empty() {
+                    let mut captions = Vec::new();
+                    if st.sockets_in_logins > 0 && st.lingers == Some(false) {
+                        captions.push(olo_kit::tr!("{} cut off at logout", st.sockets_in_logins));
+                    }
+                    if st.cut_off > 0 {
+                        captions.push(olo_kit::tr!("{} disconnected", st.cut_off));
+                    }
+                    let across = tight_v && (filter_in_use || stopped_in_filter) && captions.len() == 2;
+                    warned_h += (if across { 1. } else { captions.len() as f32 }) * (m::LABEL_ROW + gap);
+                    let mut group = div().flex().gap(px(gap)).w_full().flex_shrink_0();
+                    if !across {
+                        group = group.flex_col();
+                    }
+                    for (i, (caption, text)) in captions.into_iter().zip(said).enumerate() {
+                        let key = style::key(("socket-warning", &caption, &text));
+                        let line = canvas(move |g, b| {
+                            let font = style::ui_font(FontWeight::NORMAL);
+                            let shown = style::fit(g, caption.clone().into(), style::SMALL_SIZE, &font, b.size.width);
+                            style::label(g, b.left(), b.center().y, style::Align::Left, shown, style::SMALL_SIZE, font, ink);
+                            g.note_cut(text.clone().into(), b);
+                            g.agent(olo_kit::agent::Node { role: "Label", name: Some(text.clone().into()), bounds: b, enabled: true, ..Default::default() });
+                        }).paint_key(key).h(px(m::LABEL_ROW));
+                        group = group.child(if across && i == 0 { line.w(px((wide - gap) * 0.56)) } else if across { line.flex_1() } else { line.w_full() });
+                    }
+                    notices.push(group.into_element());
+                }
             }
             if sudo.is_some() {
-                col = col.child(
+                notices.push(
                     div()
                         .flex()
                         .flex_row()
@@ -3416,57 +3506,88 @@ impl ArmadaApp {
                         .gap(px(m::TIGHT))
                         .w_full()
                         .child(Button::new("Keep It").small().id("keep-agents-sudo").on_click(cx.msg(Msg::KeepAgentsSudo)))
-                        .child(Button::new("Take Back…").small().id("take-back-agents-sudo").on_click(cx.msg(Msg::TakeBackAgentsSudo))),
+                        .child(Button::new("Take Back…").small().id("take-back-agents-sudo").on_click(cx.msg(Msg::TakeBackAgentsSudo))).into_element(),
                 );
             }
         }
 
-        // (The host's projects, and how to make one: every agent and terminal is in one.
-        // Its menu says how many of each one's agents run, and ends with the project's own
-        // commands, as the Project menu has them. Who else is in the project shown, beside
-        // it: in what room the picker leaves past its least, its label and 120 points,
-        // giving way before it.)
+        // Count the agents the waiting filter will find. A matching child can
+        // already have brought a waiting parent into the filtered list.
+        let mut waiting = HashSet::new();
+        if query_active {
+            waiting.extend(self.agents.iter().filter(|a| a.needs_someone()).map(|a| a.handle.as_str()));
+        }
+        let pending = waiting.len();
+        if pending > 0 {
+            for handle in self.side_rows.iter().filter_map(|r| r.key.as_agent()) {
+                waiting.remove(handle);
+            }
+        }
+        let hidden = !waiting.is_empty();
+        let budget = height - self.sidebar_fixed_h(tight_v, foot, width, height, true) - warned_h - SIDEBAR_LIST_LEAST;
+        // The fixed height includes the picker and one project menu.
+        let base = header - edge;
+        let tabs = 8. * shell::ROW + gap + 2. - m::CONTROL_HEIGHT;
+        let full = budget >= base + shell::picker_gap(header) + tabs;
+        // In a horizontal third, put the two project controls on one line
+        // if the host warnings would cut into the second agent row.
+        let row = m::CONTROL_HEIGHT + gap;
+        let fold_strip = stopped_in_filter && warned_h > 0. && budget < base;
+        let spare = budget - base - shell::picker_gap(header) + if filter_in_use || fold_strip { 0. } else { row };
+        let paired = tight_v && warned_h > 0. && spare < -40.;
+        let w = width - 2. * m::SPACING;
+        let menu_width = if paired { ((w - m::TIGHT) / 2.).floor().min(w - m::TIGHT - 100.) } else { w };
+        let (sections, tools) = self.project_sections(width, full, menu_width, cx);
+        let mut local = if full { tabs } else if tools.is_some() { shell::ROW + gap } else { 0. };
+        if hidden {
+            local += shell::ROW + if tools.is_none() { gap } else { 0. };
+        }
+        let nav_extra = base + local + shell::picker_gap(header);
+        let nav = div().flex().flex_col().flex_shrink_0().w_full()
+            .child(self.mode_header(width, header, false, cx))
+            .child(div().h(px(shell::picker_gap(header))));
+        if paired {
+            let picker = self.project_bar(w - menu_width - m::TIGHT, cx);
+            let project = div().flex().items_center().gap(px(m::TIGHT)).child(picker).child(sections);
+            col = col.child(nav.child(project)).children(notices);
+        } else {
+            col = col.child(nav.child(self.project_bar(w, cx))).children(notices).child(sections);
+        }
+        let room = budget - nav_extra;
+        let new_fits = room >= m::CONTROL_HEIGHT + gap;
+        if new_fits {
+            let menu = side_new_menu(menus);
+            let can = menu.items.iter().any(|item| matches!(item,olo_kit::menu::MenuItem::Action(a) if a.enabled));
+            let view = cx.view_ref();
+            let mut header = div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(m::TIGHT))
+                .flex_shrink_0()
+                .h(px(m::CONTROL_HEIGHT))
+                .child(StringView::new("Agents").bold(true).height(HEAD_ROW))
+                .child(StringView::new(self.agents.len().to_string()).dim(true).height(HEAD_ROW));
+            let people = self.active_tree.as_deref().map(|t| self.people.in_tree(t).to_vec()).unwrap_or_default();
+            if !people.is_empty() && width >= 240. {
+                header = header.child(people_marks(people, olo_kit::person::MARK_ROW, style::Align::Left, Some(42.)));
+            }
+            col = col.child(header.child(div().flex_1()).child(Button::new("New").id("side-new").menu().enabled(can).on_click(move |_: &olo_kit::ClickEvent, wcx| {
+                let b = wcx.listener_bounds();
+                olo_kit::menu::popup(wcx, menu.clone(), b, olo_kit::Corner::BottomLeft, move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())));
+            })));
+        }
         let mut filter_shown = false;
         if !self.is_disconnected() && !self.connecting {
-            let shown: Vec<&TreeSummary> = self.shown_projects().collect();
-            let labels: Vec<SharedString> = shown.iter().map(|t| SharedString::from(projects::name(t).to_owned())).collect();
-            let details = shown.iter().map(|t| Some(projects::running(t))).collect();
-            let idx = self.active_tree.as_deref().and_then(|id| shown.iter().position(|t| t.tree_id == id)).unwrap_or(0);
-            let view = cx.view_ref();
-            let picker_w = (width - 2.0 * m::SPACING).max(120.0);
-            let in_tree = self.active_tree.as_deref().map(|t| self.people.in_tree(t).to_vec()).unwrap_or_default();
-            let least = olo_kit::widgets::divider_for(&["Project:"]) + 120.0;
-            let fit = olo_kit::person::stack_fit(in_tree.len(), olo_kit::person::MARK_ROW, picker_w - least - m::TIGHT);
-            let marks_w = if fit.is_empty() { 0.0 } else { olo_kit::person::stack_width(fit, olo_kit::person::MARK_ROW) };
-            let mut picker = MenuField::new("project-picker", labels, idx)
-                .label("Project:")
-                .width(if fit.is_empty() { picker_w } else { picker_w - marks_w - m::TIGHT })
-                .details(details)
-                .actions(self.project_actions(), move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())))
-                .empty("No Project")
-                .on_change(cx.msg_with(|i: &usize| Msg::SelectTree(*i)));
-            if let Some(project) = self.shown_project() {
-                picker = picker.tip(projects::tip(project, self.host_home_ref()));
-            }
-            // (The other projects that need the person, closed: their count in amber, as a
-            // tab's; their names in the menu, each row saying how many.)
-            if let Some((count, tip)) = projects::others_need(shown.iter().copied(), shown.get(idx).map(|t| t.tree_id.as_str())) {
-                picker = picker.mark(count, olo_kit::widgets::WARNING_AMBER, tip);
-            }
-            col = col.child(if fit.is_empty() {
-                picker.into_element()
-            } else {
-                div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().child(picker).child(people_marks(in_tree, olo_kit::person::MARK_ROW, style::Align::Left, Some(marks_w))).into_element()
-            });
             let can_filter = self.shown_project().is_some() || !self.agents.is_empty() || self.project_file_managers().next().is_some();
             // (In a very short tile with host warnings above, fold an idle filter row away
             // so the agents' list keeps at least two rows; Edit ▸ Find… or any active query
             // / Show Stopped brings it right back.)
-            let filter_in_use = query_active || self.sidebar_show_stopped || self.sidebar_search.read(cx).is_focused(cx);
-            let list_least = if tight_v { 2.0 * 40.0 + 4.0 } else { SIDEBAR_LIST_LEAST };
-            let filter_fits = warned_h == 0.0 || self.sidebar_fixed_h(tight_v, foot, width, false) + warned_h + m::CONTROL_HEIGHT + gap + list_least <= height;
-            if can_filter && (filter_in_use || filter_fits) {
+            let list_least = if tight_v { 2.0 * 40.0 + 4.0 + m::TIGHT } else { SIDEBAR_LIST_LEAST };
+            let filter_fits = warned_h == 0.0 || self.sidebar_fixed_h(tight_v, foot, width, height, false) + nav_extra + warned_h + m::CONTROL_HEIGHT + gap + list_least <= height;
+            if can_filter && (filter_in_use || fold_strip || filter_fits) {
                 filter_shown = true;
+
                 let (v_toggle, v_query, v_down) = (cx.view_ref(), cx.view_ref(), cx.view_ref());
                 let show_stopped = self.sidebar_show_stopped;
                 let agent_list = self.agent_list.clone();
@@ -3668,10 +3789,7 @@ impl ArmadaApp {
             if self.shown_project().is_none() { "No projects yet." } else { "No agents in this project." }
         })
         .on_select(cx.msg(Msg::SelectAgentRow))
-        // (A click on a parent's disclosure latch toggles folding without moving selection or
-        // taking keyboard focus from the agent's terminal; Option-click folds or expands the
-        // entire subtree below it. Any other press returns the keyboard to the terminal after
-        // the list took it, leaving the row to be selected.)
+        // The latch folds a branch without opening its row. Option-click includes descendants.
         .on_press(cx.asks(|this: &mut Self, &(row, pos): &(usize, olo_kit::Point<Pixels>), cx| {
             if let Some(meta) = this.side_rows.get(row)
                 && meta.has_children
@@ -3685,13 +3803,12 @@ impl ArmadaApp {
                 }
                 return true;
             }
-            if let Some(RowKey::Screen(id)) = this.side_rows.get(row).map(|meta| &meta.key) {
-                if this.agent_list.state().single() == Some(row) && !cx.modifiers().modified() {
-                    let id = id.clone();
-                    this.open_tree_screen(&id, cx);
-                    return true;
-                }
-            } else {
+            // Other pages keep the selection. Pressing it again won't fire on_select.
+            if this.agent_list.state().single() == Some(row) && !cx.modifiers().modified() {
+                this.message(Msg::AgentRowChosen, cx);
+                return true;
+            }
+            if !matches!(this.side_rows.get(row).map(|meta| &meta.key), Some(RowKey::Screen(_))) {
                 this.give_agent_keyboard(cx);
             }
             false
@@ -3700,30 +3817,31 @@ impl ArmadaApp {
         .on_context(cx.msg_with(|(row, at): &(usize, olo_kit::Point<Pixels>)| Msg::AgentRowContext(*row, *at)))
         .on_context_past_rows(cx.msg_with(|at: &olo_kit::Point<Pixels>| Msg::SideListContext(*at)));
 
-        // (Right under the list's well, at its inset: New ▾, what makes a row, its menu the
-        // menu bar's own commands (`side_new_menu`). Three icons there with no words, in a
-        // corner of their own, read as nothing to press: Ben, 2026-12-10, "we need some
-        // other kind of widget here for this that's actually intuitive". Dimmed, never
-        // hidden, where nothing can be made (no host). Folded away where the agents' list
-        // wouldn't keep its three rows beside it, the host's warnings set first: a
-        // horizontal third at 2× left the list 55 points, HOST-19's test.)
-        // (In a short window nothing is under the list, no status line, and New keeps the
-        // window's inset under it, as the page does folded there: the column's edge alone
-        // set its word 11.5 points over the window's foot in a horizontal third at 2×,
-        // where the layout lint asks 12.)
         let under = if tight_v { (m::WINDOW_INSET - edge - foot).max(0.0) } else { 0.0 };
-        let new_fits = self.sidebar_fixed_h(tight_v, foot, width, filter_shown) + warned_h + SIDEBAR_LIST_LEAST + m::CONTROL_HEIGHT + gap + under <= height;
-        let new = new_fits.then(|| {
-            let menu = side_new_menu(menus);
-            let can = menu.items.iter().any(|item| matches!(item, olo_kit::menu::MenuItem::Action(a) if a.enabled));
-            let view = cx.view_ref();
-            div().w_full().flex_shrink_0().flex().flex_row().pb(px(under)).child(Button::new("New").id("side-new").menu().enabled(can).on_click(move |_: &olo_kit::ClickEvent, wcx| {
-                let b = wcx.listener_bounds();
-                olo_kit::menu::popup(wcx, menu.clone(), b, olo_kit::Corner::BottomLeft, move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())));
-            }))
+        if std::mem::take(&mut self.reveal_side_selection)
+            && let Some(row) = self.agent_list.state().single()
+        {
+            self.agent_list.reveal(cx, row);
+        }
+        let extra = if new_fits { m::CONTROL_HEIGHT + gap } else { 0. };
+        let shortcuts = full && room > extra + 2. * shell::ROW;
+        let new = (hidden || tools.is_some()).then(|| {
+            let mut group = div().w_full().flex().flex_col().flex_shrink_0();
+            let w = width - 2. * m::SPACING;
+            if hidden {
+                group = group
+                    .child(shell::Destination { title: "Waiting on you", icon: "requests", badge: shell::amber(pending), tip: None, selected: None, action: Msg::SidebarFiltered("state:waiting".into()) }.row(w, cx));
+            }
+            if shortcuts && self.conn.is_some() {
+                if self.shown_project().is_some() {
+                    group = group.child(shell::Destination { title: "New Terminal", icon: "terminal", badge: None, tip: None, selected: None, action: Msg::NewTerminal(None) }.row(w, cx));
+                }
+                group = group.child(shell::Destination { title: "New File Manager", icon: "tracker", badge: None, tip: None, selected: None, action: Msg::NewFileManager }.row(w, cx));
+            }
+            group.children(tools)
         });
         if self.is_disconnected() {
-            let empty_sidebar = armada_empty_well("agent-armada", "Not Connected", "Set up this host or open Hosts… above to connect.", width < 220.0);
+            let empty_sidebar = armada_empty_well("agent-armada", "Not Connected", "Open Manage Hosts… to connect.", tight_v || width < 220.0);
             return col.child(div().flex_1().min_h_0().w_full().child(empty_sidebar)).children(new).into_element();
         }
         // (The project chosen, or the host, while it is read: its own state, with the ring.)
@@ -3762,6 +3880,10 @@ impl ArmadaApp {
             .on_key_down(move |e: &olo_kit::KeyDownEvent, wcx| {
                 if !e.keystroke.modifiers.modified() {
                     match e.keystroke.key.as_str() {
+                        "space" => {
+                            tree_view.send(wcx, Msg::AgentRowChosen);
+                            wcx.stop_propagation();
+                        }
                         "right" => {
                             tree_view.send(wcx, Msg::TreeStep(true));
                             wcx.stop_propagation();
@@ -3777,7 +3899,7 @@ impl ArmadaApp {
             .child(list);
 
         let strip_under = if new.is_none() { under } else { 0.0 };
-        let hidden_strip = (self.side_hidden_stopped > 0).then(|| {
+        let hidden_strip = (self.side_hidden_stopped > 0 && !(fold_strip && filter_shown)).then(|| {
             let strip = crate::sidebar_filter::stopped_hidden_strip(self.side_hidden_stopped, cx.msg(Msg::SidebarShowStopped(true)));
             if strip_under > 0.0 {
                 div().w_full().flex_shrink_0().pb(px(strip_under)).child(strip).into_element()
@@ -3814,12 +3936,10 @@ impl ArmadaApp {
 
     /// What the sidebar's column takes but its list, the host's warnings and New ▾ at its
     /// foot: its edges, the host's bar and what is set under it, each with its gap.
-    fn sidebar_fixed_h(&self, tight_v: bool, foot: f32, width: f32, with_filter: bool) -> f32 {
-        let (edge, gap) = Self::sidebar_spacing(tight_v);
+    fn sidebar_fixed_h(&self, tight_v: bool, foot: f32, width: f32, height: f32, with_filter: bool) -> f32 {
+        let (edge, gap) = Self::sidebar_spacing(tight_v, height);
         let mut h = 2.0 * edge + foot + m::CONTROL_HEIGHT + gap;
-        if self.navigation.in_sidebar {
-            h += m::CONTROL_HEIGHT + gap;
-        }
+        h += m::CONTROL_HEIGHT + gap;
         // (The sudo line's two buttons, under the host's warnings.)
         if self.conn.is_some() && self.status.is_some() && self.agents_sudo_said().is_some() {
             h += olo_kit::widgets::SMALL_BUTTON_HEIGHT + gap;
@@ -3832,7 +3952,6 @@ impl ArmadaApp {
         }
         // (The project picker, shown with no project too, plus the filter row and stopped-hidden strip.)
         if !self.is_disconnected() && !self.connecting {
-            h += m::CONTROL_HEIGHT + gap;
             if with_filter && (self.shown_project().is_some() || !self.agents.is_empty() || self.project_file_managers().next().is_some()) {
                 h += m::CONTROL_HEIGHT + gap;
             }
@@ -3918,8 +4037,8 @@ impl ArmadaApp {
 
     /// The sidebar column's edges above and below, and the gap between its rows: closer in
     /// a short window.
-    fn sidebar_spacing(tight_v: bool) -> (f32, f32) {
-        if tight_v { (4.0, m::TIGHT) } else { (m::SPACING, m::STACK) }
+    fn sidebar_spacing(tight_v: bool, height: f32) -> (f32, f32) {
+        if tight_v { (4.0, m::TIGHT) } else if height < 460. { (m::SPACING, m::TIGHT) } else { (m::SPACING, m::STACK) }
     }
 
     // ---- Tab 0: Agent Workspace -------------------------------------------
@@ -4126,7 +4245,9 @@ impl ArmadaApp {
                 if box_standing || busy || cards_compact {
                     let button = agent_head::refusals(refused, cx);
                     let call = refused.last().map(olo_armada_proto::RefusedCall::first_line).unwrap_or_default();
-                    col = col.child(div().flex().flex_row().gap(px(m::SPACING)).items_center().w_full().child(button)
+                    // Line up with Section when the agent tree folds away.
+                    let inset = if self.tabs_folded { m::WINDOW_INSET - m::SPACING } else { 0. };
+                    col = col.child(div().flex().flex_row().gap(px(m::SPACING)).items_center().w_full().pl(px(inset)).child(button)
                         .child(div().flex_1().min_w_0().child(StringView::new(call).mono(true).small(true).dim(true).cut(true).beside(style::PLAIN_SIZE).height(HEAD_ROW))));
                 } else if let Some(refusal) = self.refusal(&agent) {
                     col = col.child(refusal.card());
@@ -4205,18 +4326,17 @@ impl ArmadaApp {
         // just always show the send message bar"); a shell is a person's terminal, and
         // takes no messages.
         if is_shell {
-            self.terminal.update(cx, |t, _| t.set_lent(has_alert));
+            self.terminal.update(cx, |t, _| t.set_lent(has_alert, 0.0));
             return col.into_element();
         }
         // (Two-fifths of the tab at most, so the terminal stays the larger: five lines in a
         // horizontal third ran Send past the tab's foot. Short, as the cards fold to a line,
         // it says nothing over itself: what auto mode refused is said on the card's line.)
-        let bar = self.build_message_row(cx, message_row::MessageFrom::Agent, avail_w - self.page_insets(), avail_h * 0.4, avail_h < 280.0).0;
-        // (What stands over or under the terminal for a while, an alert or a message of
-        // more than a line being written, takes rows of its pane and none of the host's
-        // terminal: `TerminalView::set_lent`.)
-        let lent = has_alert || self.message_lines > 1;
-        self.terminal.update(cx, |t, _| t.set_lent(lent));
+        let (bar, height) = self.build_message_row(cx, message_row::MessageFrom::Agent, avail_w - self.page_insets(), avail_h * 0.4, avail_h < 280.0);
+        // A draft borrows the space above the first line from this pane.
+        // Resizing the PTY for it would redraw every window watching it.
+        let extra = (height - m::CONTROL_HEIGHT).max(0.0);
+        self.terminal.update(cx, |t, _| t.set_lent(has_alert, extra));
         col.child(bar).into_element()
     }
 
@@ -4584,7 +4704,7 @@ impl View for ArmadaApp {
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
         // (Activity or Agent Pins in front in the window the person comes to: what it
         // shows is seen.)
-        if active {
+        if active && !self.helm.active {
             self.activity_looked(cx);
             self.pins_looked(cx);
         }
@@ -4593,6 +4713,7 @@ impl View for ArmadaApp {
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
         self.note_place(cx, true);
         let saved = SavedWindowState {
+            manage_hosts: None,
             navigation: if self.settings_unread.is_none() { self.navigation.saved() } else { None },
             host_id: self.config.active_host_id.clone(),
             // (The project shown, of the host it was shown on: none while another is being
@@ -4638,6 +4759,8 @@ impl View for ArmadaApp {
             return true;
         }
         match command {
+            "helm" => self.message(Msg::Helm(helm::Message::Switch(true)), cx),
+            "project" => self.message(Msg::Helm(helm::Message::Switch(false)), cx),
             "back" => self.message(Msg::Go(-1), cx),
             "forward" => self.message(Msg::Go(1), cx),
             "host.manage" | "host.edit" => self.message(Msg::OpenManageHosts, cx),
@@ -4648,6 +4771,7 @@ impl View for ArmadaApp {
             "vault.add" => self.message(Msg::OpenVaultAddDialog, cx),
             "vault.import" => self.message(Msg::OpenVaultImportDialog, cx),
             "lead.launch" => self.message(Msg::OpenLaunchLeadDialog(None), cx),
+            "project.new" if self.helm.active => self.helm_message(helm::Message::NewProject, cx),
             "project.new" => self.message(Msg::OpenNewProject, cx),
             "project.rename" => self.message(Msg::OpenRenameProject, cx),
             "project.folder" => self.message(Msg::ChooseProjectFolder, cx),
@@ -4661,6 +4785,7 @@ impl View for ArmadaApp {
             }
             // (The Files menu's: the shown file manager's own commands, and Edit's while it is
             // shown, its Navigator's field taking Copy and Paste while its location is edited.)
+            "files:open" if self.helm.active => self.helm_open(false, cx),
             forwarded if forwarded.starts_with("files:") => {
                 let command = forwarded.trim_start_matches("files:").to_owned();
                 if let Some(fm) = self.shown_file_manager() {
@@ -4709,6 +4834,11 @@ impl View for ArmadaApp {
             "terminal.copy" => self.terminal.update(cx, |t, cx| t.copy(cx)),
             "terminal.paste" => self.terminal.update(cx, |t, cx| t.paste(cx)),
             "terminal.select_all" => self.terminal.update(cx, |t, cx| t.select_all(cx)),
+            "edit.find" if self.picker.open => self.picker.search.update(cx, |s, cx| s.focus(cx)),
+            "edit.find" if self.helm.active => {
+                self.helm_message(helm::Message::Sidebar(true), cx);
+                self.helm.search.update(cx, |s, cx| s.focus(cx));
+            }
             "edit.find" => {
                 if self.is_disconnected() || self.connecting {
                     return true;
@@ -4717,14 +4847,10 @@ impl View for ArmadaApp {
                     self.jobs_pane.focus_search(cx);
                 } else if self.tab == MainTab::Screens && self.screens_ready() && self.screens_pane.has_any_screens() {
                     self.screens_pane.focus_search(cx);
+                } else if self.tab == MainTab::Integrations && self.integrations.filter_drawn {
+                    self.integrations.filter.focus(cx);
                 } else {
-                    if self.side_pane.collapsed() {
-                        self.side_pane.toggle();
-                    }
-                    self.side_pane.show_pane();
-                    self.sidebar_search_drawn = true;
-                    self.sidebar_search.update(cx, |s, cx| s.focus(cx));
-                    cx.invalidate();
+                    self.find_agents(cx);
                 }
             }
             "tree.fold-all" => self.message(Msg::FoldAll(true), cx),
@@ -4749,6 +4875,7 @@ impl View for ArmadaApp {
                 }
             }
             "close" | "quit" => cx.close_window(),
+            "sidebar" if self.helm.active => self.helm_message(helm::Message::Sidebar(!self.helm.sidebar), cx),
             "sidebar" => {
                 self.side_pane.toggle();
                 self.persist_profile();
@@ -4762,18 +4889,10 @@ impl View for ArmadaApp {
                     cx.invalidate();
                 }
             }
-            "tab.agent" => self.message(Msg::SelectTab(0), cx),
-            "tab.board" => self.message(Msg::SelectTab(MainTab::Board.index()), cx),
-            "tab.pins" => self.message(Msg::SelectTab(MainTab::Pins.index()), cx),
             "pins.fold-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(true))), cx),
             "pins.open-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(false))), cx),
-            "tab.vault" => self.message(Msg::SelectTab(MainTab::Vault.index()), cx),
-            "tab.integrations" => self.message(Msg::SelectTab(MainTab::Integrations.index()), cx),
             "integrations.servers" | "integrations.skills" => self.message(Msg::Integrations(integrations_tab::Action::View(command == "integrations.skills")), cx),
-            "tab.pool" => self.message(Msg::SelectTab(MainTab::TokenPool.index()), cx),
-            "tab.screens" => self.message(Msg::SelectTab(MainTab::Screens.index()), cx),
-            "screens.stop" | "screens.delete" | "screens.take-control" => self.screens_menu_command(command, cx),
-            "tab.activity" => self.message(Msg::SelectTab(MainTab::Activity.index()), cx),
+            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" => self.screens_menu_command(command, cx),
             "term.bigger" => self.message(Msg::TerminalLook(TerminalLook::Bigger), cx),
             "term.smaller" => self.message(Msg::TerminalLook(TerminalLook::Smaller), cx),
             "term.default-size" => self.message(Msg::TerminalLook(TerminalLook::DefaultSize), cx),
@@ -4818,6 +4937,11 @@ impl View for ArmadaApp {
             "agent.start" => self.message(Msg::StartAgent, cx),
             "agent.stop" => self.message(Msg::StopAgent, cx),
             "agent.fork" => self.message(Msg::ForkAgent, cx),
+            "agent.goal" => {
+                if let (Some(agent), Some(conn)) = (self.current_agent().filter(|a| self.can_set_goal(a)), self.conn.clone()) {
+                    goal_dialog::GoalDialog::open(conn, agent);
+                }
+            }
             "agent.compact" => self.message(Msg::CompactAgent, cx),
             "agent.remove_pasted" => self.message(Msg::Files(crate::transfers::FilesMsg::RemovePasted), cx),
             "agent.remove" => self.message(Msg::Remove(crate::remove_agent::RemoveMsg::Asked), cx),
@@ -4831,7 +4955,11 @@ impl View for ArmadaApp {
                 let said = send_keys(self.current_agent().map(|a| a.cli)).into_iter().find(|(_, k)| *k == key).map_or_else(|| key.clone(), |(label, _)| olo_kit::words::tr(label).to_owned());
                 self.message(Msg::SendKey(key, said), cx);
             }
-            "agent.toggle_lock" => self.message(Msg::ToggleTerminalLock, cx),
+            "agent.toggle_lock" => {
+                if self.agent_lock_visible() {
+                    self.message(Msg::ToggleTerminalLock, cx);
+                }
+            }
             "agent.elevation_end" => self.message(Msg::ElevationEnd, cx),
             command if command.starts_with("agent.elevate.") => {
                 if let Ok(minutes) = command["agent.elevate.".len()..].parse() {
@@ -4866,13 +4994,18 @@ impl View for ArmadaApp {
             "effort.persistent" => self.message(Msg::SetEffort(Effort::Persistent), cx),
             "effort.ultra" => self.message(Msg::SetEffort(Effort::Ultra), cx),
             "effort.max" => self.message(Msg::SetEffort(Effort::Max), cx),
-            _ => return false,
+            _ if self.helm.active => return self.helm_shortcut(command, cx),
+            _ => return self.project_shortcut(command, cx),
         }
         true
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         self.note_place(cx, false);
+        if self.helm.active {
+            return self.helm_body(cx);
+        }
+        self.helm.deck.hide(cx);
         self.refresh_details();
         let win_w = f32::from(cx.viewport_size().width).max(MIN_WIDTH);
         let win_h = f32::from(cx.viewport_size().height).max(MIN_HEIGHT);
@@ -4880,68 +5013,23 @@ impl View for ArmadaApp {
         // terminals to the keyboard, `app_keys::OLO_TERMINALS`.)
         let menus = self.menus(cx);
         // (Each tab's count, and what it counts in words: `badges`, one rule for all.)
-        let (tab_badges, badge_tips) = self.tab_badges();
 
         let panes = self.side_pane.panes(win_w, REST_MIN);
-        let rest_w = match panes {
-            Panes::Both(sw) => (win_w - sw - 2.0 * m::WINDOW_INSET - 8.0).max(260.0),
-            _ => (win_w - 2.0 * m::WINDOW_INSET - 8.0).max(260.0),
-        };
+        let side = if let Panes::Both(sw) = panes { sw } else { 0. };
+        // Preserve the same usable page width when the sidebar gives way.
+        let gutter = if self.tab == MainTab::Agent { m::SPACING } else { m::WINDOW_INSET };
+        let page_width = win_w - side - 2. * gutter;
 
-        // (The tabs' form, from what fits their view's own width, the workspace's less its
-        // sides: the long names where each shows whole beside its count, else the short
-        // ones, else a pop-up over the page, which names where the window is and has the
-        // others. Never a name cut: guessed at 500 and 760 points, the short names with
-        // two counts were cut at 1.5× in a vertical third, "Provi…", "Activ…", found-3.
-        // The kit's measure is in whole points, the same at every scale, kept by all it
-        // depends on (the names, their counts, the language): a width it fits by less than
-        // a point is one form, not two by turns.)
-        let tabs_w = match panes {
-            Panes::Both(sw) => win_w - sw,
-            _ => win_w,
-        } - 2.0 * m::SPACING;
-        let room = (tabs_w + 0.001).floor();
-        let tab_view = |names: [&'static str; 8]| TabView::new("armada-tabs", names.map(SharedString::from).to_vec(), self.tab.index()).badges(tab_badges.clone());
-        // (At one room the form only gets shorter: a count that comes and needs the room
-        // shortens the names, or folds them, at once; one that goes (most often by the
-        // person's own click on its tab, which clears its count) lengthens them only when
-        // the room changes. Lengthened in place, every tab was renamed and moved under the
-        // pointer: in Russian, Закрепы chosen after Активность became Закрепы агентов and
-        // Экраны moved 26 points, found-6 c.)
-        // (Kept by the names' own measure with no counts as well as by the room: a language
-        // or a look changed while the app runs measures them anew, and every form is tried
-        // again. A count never changes `room`, the window's width less the agents' list's.)
-        let bare = |names: [&'static str; 8]| TabView::new("armada-tabs", names.map(SharedString::from).to_vec(), self.tab.index()).whole_width();
-        let taken_at = (room, bare(LONG_TABS), bare(SHORT_TABS));
-        let least = match self.tabs_form {
-            (at, form) if at == taken_at => form,
-            _ => TabsForm::Long,
-        };
-        let long = (least == TabsForm::Long).then(|| tab_view(LONG_TABS)).filter(|t| t.whole_width() <= room).map(|t| (TabsForm::Long, t));
-        let short = || (least != TabsForm::Folded).then(|| tab_view(SHORT_TABS)).filter(|t| t.whole_width() <= room).map(|t| (TabsForm::Short, t));
-        let tabs = long.or_else(short);
-        self.tabs_form = (taken_at, tabs.as_ref().map_or(TabsForm::Folded, |(form, _)| *form));
-        let tabs = tabs.map(|(_, t)| t);
-        let folded = tabs.is_none();
+        let sidebar = !matches!(panes, Panes::Rest);
+        let folded = !sidebar;
         self.tabs_folded = folded;
-        // (The notice that the settings didn't read or save: across the window under its menu
-        // bar, what is laid out under it having the window less its height; or, in a short
-        // window, in the menu bar's line right of its titles, and its whole, where shown,
-        // over the page.)
+        let room = page_width;
         let titles_end = crate::settings_notice::titles_end(&menus);
         let raw_h = f32::from(cx.viewport_size().height);
-        // Keep the tab strip at its measured width. A short sidebar needs
-        // the arrows' row for the list, especially under host warnings.
-        let sidebar = !matches!(panes, Panes::Rest);
         let arrows_x = titles_end + m::SPACING;
-        let arrows_end = arrows_x + 2.0 * m::CONTROL_HEIGHT;
-        // Budget for the arrows, host, project and filter rows, both
-        // one-line warnings and three agent rows between the two bars.
-        let sidebar_min = 2.0 * m::SPACING + 4.0 * (m::CONTROL_HEIGHT + m::STACK) + 2.0 * (m::LABEL_ROW + m::STACK) + SIDEBAR_LIST_LEAST;
-        let short_sidebar = win_h - olo_kit::menu::BAR_HEIGHT - 22.0 < sidebar_min + if folded { m::SECTION - m::SPACING } else { 0.0 };
-        let in_bar = self.settings_unread.is_none() && arrows_end <= win_w - m::WINDOW_INSET && if sidebar { short_sidebar } else { !folded };
-        self.navigation.in_sidebar = sidebar && !in_bar && self.settings_unread.is_none();
-        let titles_end = if in_bar { arrows_end } else { titles_end };
+        let arrows_w = 2. * m::CONTROL_HEIGHT;
+        let in_bar = !sidebar && self.host_update_banner().is_none() && self.settings_unread.is_none() && arrows_x + arrows_w <= win_w - m::WINDOW_INSET;
+        let titles_end = if in_bar { arrows_x + arrows_w } else { titles_end };
         let notice = self.settings_notice(win_w, raw_h, titles_end, cx);
         let (notice_under, notice_line, notice_whole) = match notice {
             Some(crate::settings_notice::Notice::Under(under, h)) => (Some((under, h)), None, None),
@@ -4970,25 +5058,29 @@ impl View for ArmadaApp {
         // (And folded with no status line, at the window's least heights, the window's inset
         // under it: its room round the tabs alone left the Providers tab's controls 4 points
         // over the window's foot at 346 × 230, 2026-12-09.)
-        let foot = match (folded, show_status_bar) {
-            (true, true) => m::SECTION - m::SPACING,
-            (true, false) => m::WINDOW_INSET - 4.0,
-            (false, _) => 0.0,
+        let foot = if folded {
+            if show_status_bar { m::SECTION - m::SPACING } else { m::WINDOW_INSET - 4. }
+        } else if self.tab == MainTab::Agent {
+            if tight_v { m::WINDOW_INSET - 4. } else { 0. }
+        } else {
+            m::WINDOW_INSET
         };
         // (Over the page: the menu bar, the status line, the room round the tabs, and the
         // tabs' strip with their panel's insets; folded, the pop-up's row in their place.)
-        let chrome_h = olo_kit::menu::BAR_HEIGHT + if show_status_bar { 22.0 } else { 0.0 } + 2.0 * if tight_v { 4.0 } else { m::SPACING } + if folded { m::CONTROL_HEIGHT + m::STACK } else { olo_kit::widgets::TAB_HEIGHT + 2.0 * m::WINDOW_INSET } + foot;
+        let chrome_h =
+            olo_kit::menu::BAR_HEIGHT + if show_status_bar { 22.0 } else { 0.0 } + 2.0 * if tight_v { 4.0 } else { m::SPACING } + if folded { m::CONTROL_HEIGHT + m::STACK } else { 0. } + foot;
         // When the settings notice takes the menu bar, Update needs a row of its
         // own. A horizontal third then leaves the page less than 120 points.
         let tab_h = (win_h - chrome_h).max(0.0);
         // (A page is told its tab view's width, of which the panel's insets take
         // [`PAGE_INSETS`]; with no panel it has those too.)
-        let rest_w = if folded { rest_w + PAGE_INSETS } else { rest_w };
+        let rest_w = page_width + self.page_insets();
         // (A job's output is read while it is shown, and no longer: Status ▸ Jobs lets it go
         // as another of its views is shown, here as another tab is, or none.)
         if self.tab != MainTab::Board || self.is_disconnected() {
             self.jobs_pane.let_go();
         }
+        self.jobs_pane.output_drawn = false;
         let active_page = if self.is_disconnected() {
             self.build_disconnected_alert(cx, rest_w - self.page_insets(), tab_h)
         } else {
@@ -5005,29 +5097,22 @@ impl View for ArmadaApp {
         };
 
         let edge = if tight_v { 4.0 } else { m::SPACING };
-        let right_workspace = div().flex_1().min_w_0().h_full().px(px(m::SPACING)).pt(px(edge)).pb(px(edge + foot));
-        let right_workspace = if let Some(tabs) = tabs {
-            right_workspace.child(tabs.on_select(cx.msg_with(|i: &usize| Msg::SelectTab(*i))).badge_tips(badge_tips).child(active_page))
+        let right_workspace = div().flex_1().min_w_0().h_full().px(px(gutter)).pt(px(edge)).pb(px(edge + foot));
+        let right_workspace = if sidebar {
+            right_workspace.child(active_page)
         } else {
-            // (What needs the person is said in the pop-up too: "Providers (3)".)
-            let names: Vec<SharedString> = LONG_TABS
-                .iter()
-                .zip(&tab_badges)
-                .map(|(name, badge)| match badge {
-                    Some((count, _)) => SharedString::from(format!("{} ({count})", olo_kit::words::tr(name))),
-                    None => SharedString::from(*name),
-                })
-                .collect();
-            let mut head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0();
-            if !sidebar && self.settings_unread.is_none() {
+            let (tab_badges, _) = self.tab_badges();
+            let section = self.section_menu("armada-section", "Section", &tab_badges, cx);
+            // Keep Section on the left, clear of a dialog over the project.
+            let in_head = !in_bar && self.settings_unread.is_none();
+            let inset = m::WINDOW_INSET - gutter;
+            let space = room - 2. * inset - section.natural_width() - if in_head { arrows_w + m::TIGHT } else { 0.0 };
+            let mut head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().px(px(inset)).flex_shrink_0().child(section);
+            if in_head {
                 head = head.child(self.arrows(cx));
             }
-            let section = MenuField::new("armada-section", names, self.tab.index()).name("Section").on_change(cx.msg_with(|i: &usize| Msg::SelectTab(*i)));
-            // The folded Agent header keeps Actions at the window inset.
-            let inset = if self.tab == MainTab::Agent { m::WINDOW_INSET - m::SPACING } else { 0.0 };
-            let space = room - inset - section.natural_width() - 2.0 * (m::CONTROL_HEIGHT + m::TIGHT);
-            head = head.pr(px(inset)).child(section);
             if self.side_pane.alone() {
+                let end = div().flex_1().min_w(px(m::CONTROL_HEIGHT)).flex().justify_end();
                 let (label, action) = if self.tab == MainTab::Screens && self.screens_pane.compact_back_in_section {
                     ("Show Screens", Msg::Screens(crate::screens_tab::ScreensMsg::ShowList))
                 } else {
@@ -5037,13 +5122,14 @@ impl View for ArmadaApp {
                 if self.tab == MainTab::Agent {
                     // Leave a gap past the terminal lock to the left of Actions.
                     use olo_kit::widgets::{LOCK_BUTTON_WIDTH, MENU_MARK_ROOM, button_width};
-                    button = button.min_width(button_width("Actions", true) + MENU_MARK_ROOM + LOCK_BUTTON_WIDTH + 2.0 * m::TIGHT);
+                    button = button.min_width(button_width("Agent", true) + MENU_MARK_ROOM + LOCK_BUTTON_WIDTH + 2.0 * m::TIGHT);
                 }
-                head = head.child(div().flex_1()).child(if button.natural_width() + m::TIGHT <= space {
+                let show = if button.natural_width() + m::TIGHT <= space {
                     button.on_click(cx.msg(action)).into_element()
                 } else {
                     ArrowButton::back(label).on_click(cx.msg(action)).into_element()
-                });
+                };
+                head = head.child(end.child(show));
             }
             right_workspace.flex().flex_col().gap(px(m::STACK)).child(head).child(div().flex_1().min_h_0().w_full().child(active_page))
         };
@@ -5052,11 +5138,42 @@ impl View for ArmadaApp {
         self.sidebar_search_drawn = false;
         let main_row: Element = match panes {
             Panes::Both(sw) => {
-                let sidebar = div().w(px(sw)).flex_shrink_0().h_full().child(self.build_sidebar(cx, sw, main_h, tight_v, foot, &tool_menus));
+                let sidebar = div().w(px(sw)).flex_shrink_0().h_full().child(self.build_sidebar(
+                    cx,
+                    sw,
+                    main_h,
+                    tight_v,
+                    if tight_v && self.conn.is_some() && !self.is_disconnected() {
+                        0.
+                    } else if tight_v {
+                        m::WINDOW_INSET - 4.
+                    } else {
+                        0.
+                    },
+                    &tool_menus,
+                ));
                 let divider = side_divider_within(&self.side_pane, sw, "Agents Sidebar", cx.msg(Msg::PaneMoved));
                 div().relative().flex_1().min_h_0().w_full().flex().flex_row().child(sidebar).child(right_workspace).child(divider).into_element()
             }
-            Panes::Pane => div().flex_1().min_h_0().w_full().child(self.build_sidebar(cx, win_w, main_h, tight_v, foot, &tool_menus)).into_element(),
+            Panes::Pane => div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(self.build_sidebar(
+                    cx,
+                    win_w,
+                    main_h,
+                    tight_v,
+                    if tight_v && self.conn.is_some() && !self.is_disconnected() {
+                        0.
+                    } else if tight_v {
+                        m::WINDOW_INSET - 4.
+                    } else {
+                        0.
+                    },
+                    &tool_menus,
+                ))
+                .into_element(),
             Panes::Rest => div().flex_1().min_h_0().w_full().flex().flex_row().child(right_workspace).into_element(),
         };
 
@@ -5108,22 +5225,37 @@ impl View for ArmadaApp {
             let shadow = canvas(|g, b| style::soft_shadow(g, b, &theme::palette())).paint_key(style::key("settings-notice-shadow")).absolute().inset_0();
             div().absolute().top(px(below_bar)).left(px(m::SPACING)).right(px(m::SPACING)).child(shadow).child(whole)
         }));
-        root.track_focus(&self.navigation.fallback).capture_key_down(cx.listener(Self::capture_navigation))
+        root.children(self.project_popup(cx))
+            .track_focus(&self.navigation.fallback)
+            .capture_key_down(cx.listener(Self::capture_navigation))
             .on_mouse_down(MouseButton::Navigate(olo_kit::NavigationDirection::Back), cx.listener(Self::navigate_mouse))
             .on_mouse_down(MouseButton::Navigate(olo_kit::NavigationDirection::Forward), cx.listener(Self::navigate_mouse))
             .into_element()
     }
 
+    fn window_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        if !shown {
+            self.helm.deck.hide(cx);
+        } else if self.helm.active {
+            cx.invalidate();
+        }
+    }
+
     fn window_closing(&mut self, cx: &mut Cx<Self>) {
+        self.helm.deck.hide(cx);
         self.close_hosts(cx);
     }
 
     fn message(&mut self, msg: Msg, cx: &mut Cx<Self>) {
+        if let Msg::Helm(action) = msg {
+            self.helm_message(action, cx);
+            return;
+        }
         if let Msg::HostPush(id, generation, push) = msg {
             self.host_push(&id, generation, push, cx);
             return;
         }
-        if matches!(msg, Msg::SelectHost(_) | Msg::SelectTree(_) | Msg::SelectAgentRow | Msg::ShowAgent(_) | Msg::SelectTab(_) | Msg::Board(board::BoardMsg::View(_)) | Msg::Activity(activity_tab::ActivityMsg::Picked | activity_tab::ActivityMsg::Opened(_)) | Msg::Jobs(jobs_view::JobsMsg::Selected)) {
+        if matches!(msg, Msg::SelectHost(_) | Msg::SelectTree(_) | Msg::SelectAgentRow | Msg::AgentRowChosen | Msg::ShowAgent(_) | Msg::SelectTab(_) | Msg::Board(board::BoardMsg::View(_)) | Msg::Activity(activity_tab::ActivityMsg::Picked | activity_tab::ActivityMsg::Opened(_)) | Msg::Jobs(jobs_view::JobsMsg::Selected)) {
             self.navigation.cancel_visit();
             self.note_place(cx, true);
         }
@@ -5131,6 +5263,11 @@ impl View for ArmadaApp {
         self.handle(msg, cx);
         self.sync_integrations(cx);
         self.check_question(cx);
+        if self.program_editor.as_ref().is_some_and(|(from, _)| !self.still_connected_by(from))
+            && let Some((_, window)) = self.program_editor.take()
+        {
+            window.close();
+        }
         if self.starting_project.as_ref().is_some_and(|(q, _)| !self.still_connected_by(&q.from))
             && let Some((_, alert)) = self.starting_project.take()
         {
@@ -5241,7 +5378,7 @@ impl ArmadaApp {
             states: self.connections.states(),
             // (Agents there can't run containers: the account's podman service isn't on, as
             // its daemon says; a daemon from before says nothing.)
-            containers_off: self.conn.is_some() && self.status.as_ref().and_then(|st| st.containers.as_ref()).is_some_and(|c| !c.on),
+            containers: self.status.as_ref().and_then(|st| st.containers.as_ref()).map(|c| c.on),
             settings_held: self.settings_unread.is_some(),
         }
     }
@@ -5270,6 +5407,7 @@ impl ArmadaApp {
             self.pushed.heard(push, self.active_tree.as_deref());
         }
         match msg {
+            Msg::Helm(action) => self.helm_message(action, cx),
             Msg::Go(by) => self.go(by, cx),
             Msg::ResumeVisit(serial, ok) => self.resume_visit(serial, ok, cx),
             Msg::VisitReady(serial, from, r) => self.visit_ready(serial, from, r, cx),
@@ -5296,13 +5434,15 @@ impl ArmadaApp {
                     Some(RowKey::Screen(id)) => self.open_tree_screen(&id, cx),
                     Some(RowKey::Files(id)) => self.show_file_manager(id, cx),
                     Some(RowKey::Agent(handle)) => {
-                        if self.tab == MainTab::Screens {
+                        if self.tab != MainTab::Agent {
                             self.handle(Msg::SelectTab(MainTab::Agent.index()), cx);
                         }
-                        self.selected_files = None;
-                        self.selected_agent = Some(handle);
                         self.side_pane.show_rest();
-                        self.sync_terminal_for_selected(cx);
+                        if self.selected_files.is_some() || self.selected_agent.as_ref() != Some(&handle) {
+                            self.selected_files = None;
+                            self.selected_agent = Some(handle);
+                            self.sync_terminal_for_selected(cx);
+                        }
                         // (The arrow keys keep the keyboard in the tree; where the window shows
                         // one pane at a time the tree gives way to the terminal, which takes it.)
                         self.terminal.update(cx, |t, cx| t.take_keyboard_if_none(cx));
@@ -5314,17 +5454,20 @@ impl ArmadaApp {
             Msg::SidebarSearched => {
                 let text = self.sidebar_search.read(cx).text(cx).to_owned();
                 if self.sidebar_query != text {
+                    self.reveal_side_selection = true;
                     self.sidebar_query = text;
                     cx.invalidate();
                 }
             }
             Msg::SidebarFiltered(text) => {
+                self.reveal_side_selection |= self.sidebar_query != text;
                 self.sidebar_query = text.clone();
                 self.sidebar_search.update(cx, |s, cx| s.set_text(text, cx));
                 cx.invalidate();
             }
             Msg::SidebarShowStopped(on) => {
                 if self.sidebar_show_stopped != on {
+                    self.reveal_side_selection = true;
                     self.sidebar_show_stopped = on;
                     cx.invalidate();
                 }
@@ -5435,6 +5578,7 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::SelectTab(i) => {
+                self.side_pane.show_rest();
                 let was = std::mem::replace(&mut self.tab, MainTab::from_index(i));
                 if was == MainTab::Activity && self.tab != MainTab::Activity {
                     self.activity_left();
@@ -5470,7 +5614,6 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::AgentRowChosen => {
-                // (Return or a double click: the row chosen, as a press chose it.)
                 self.handle(Msg::SelectAgentRow, cx);
                 if self.tab == MainTab::Agent {
                     self.give_agent_keyboard(cx);
@@ -5746,6 +5889,7 @@ impl ArmadaApp {
                 let messenger = cx.messenger();
                 let from = Arc::downgrade(&conn);
                 LaunchLeadDialog::open(
+                    self.providers.iter().filter_map(|p| p.program.as_ref().map(|s| s.target.clone())).collect(),
                     conn,
                     self.connection_name(),
                     project,
@@ -5967,6 +6111,7 @@ impl ArmadaApp {
                 }
                 let said = crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported);
                 self.say(said, false, cx);
+                self.clear_vault_filter(cx);
                 self.selected_vault_items = vec![item.item_id.clone()];
                 self.vault.items.retain(|i| i.item_id != item.item_id);
                 self.vault.items.push(item);
@@ -6064,32 +6209,50 @@ impl ArmadaApp {
                 self.quick.finished(number, current, status);
                 cx.invalidate();
             }
-            Msg::Attached(from, _, _, _, _) if !self.still_connected_by(&from) => {}
+            Msg::Attached(from, n, _, _, _) if !self.still_connected_by(&from) || !self.term_sync.asking(n) => {}
             Msg::Attached(_, n, tree, handle, answer) => {
                 let answer = match answer {
-                    AttachAnswer::Snapshot { pty_id, seq, bytes } => {
-                        // (The terminal shown is this one: what is typed in it is for it.)
-                        if let Some(agent) = self.agents.iter_mut().find(|a| a.tree_id == tree && a.handle == handle)
-                            && agent.pty_id.as_ref() != Some(&pty_id)
-                        {
-                            agent.pty_id = Some(pty_id.clone());
-                            // A changed terminal retires the request's text view.
-                            // Redraw the card that owns it along with the terminal.
-                            cx.invalidate();
-                        }
-                        term_sync::Answer::Snapshot { pty_id, seq, bytes }
+                    AttachAnswer::Snapshot { pty_id, seq, bytes } => term_sync::Answer::Snapshot { pty_id, seq, bytes },
+                    AttachAnswer::Denied(why) => {
+                        self.term_sync.deny();
+                        self.detach_agent_pty();
+                        self.resizing = None;
+                        self.resize_wanted = None;
+                        self.unlocked_terminals.remove(&self.agent_key(&tree, &handle));
+                        self.say(why.clone(), true, cx);
+                        self.terminal.update(cx, |t, cx| {
+                            t.set_lock(Lock::Ended { why, was_live: true }, cx);
+                            t.set_waiting(None, cx);
+                            t.empty(cx);
+                        });
+                        cx.invalidate();
+                        return;
                     }
                     AttachAnswer::Refused => term_sync::Answer::Refused,
                     AttachAnswer::Said(words) => {
-                        if self.term_sync.asking(n) {
-                            self.terminal.update(cx, |t, cx| t.load_content(words.as_bytes(), cx));
-                        }
+                        self.term_sync.notice();
+                        self.terminal.update(cx, |t, cx| t.load_content(words.as_bytes(), cx));
                         term_sync::Answer::Failed
                     }
                     AttachAnswer::Failed => term_sync::Answer::Failed,
                 };
+                let numbered = matches!(answer, term_sync::Answer::Snapshot { seq: Some(_), .. });
+                let denied = self.term_sync.denied();
                 let dos = self.term_sync.answered(n, answer);
-                if dos.iter().any(|d| matches!(d, term_sync::Do::Load { numbered: true, .. })) {
+                if denied && !self.term_sync.denied() && let Some(agent) = self.current_agent_ref() {
+                    let lock = self.terminal_lock(agent);
+                    self.terminal.update(cx, |t, cx| t.set_lock(lock, cx));
+                }
+                // Only a complete copy can change the target of typed input.
+                if matches!(dos.first(), Some(term_sync::Do::Load { .. }))
+                    && let Some(pty) = self.term_sync.attached_pty()
+                    && let Some(agent) = self.agents.iter_mut().find(|a| a.tree_id == tree && a.handle == handle)
+                    && agent.pty_id.as_deref() != Some(pty)
+                {
+                    agent.pty_id = Some(pty.to_owned());
+                    cx.invalidate();
+                }
+                if numbered && self.term_sync.numbered_pty().is_some() {
                     self.quick.numbered(n);
                 }
                 self.apply_term(dos, cx);
@@ -6404,7 +6567,8 @@ impl ArmadaApp {
                         // (So is one whose start waited for Codex, as it runs: live all along.)
                         let waited = existing.start_waits.is_some();
                         let ran = waited && view.start_waits.is_none() && view.state.is_live();
-                        let started_shown = (was_live == Some(false) || ran)
+                        let new_pty = view.pty_id.is_some() && existing.pty_id != view.pty_id;
+                        let started_shown = (was_live == Some(false) || ran || new_pty)
                             && view.state.is_live()
                             && self.selected_agent.as_deref() == Some(view.handle.as_str())
                             && self.active_tree.as_deref() == Some(view.tree_id.as_str());
@@ -6415,6 +6579,10 @@ impl ArmadaApp {
                         *existing = view;
                         // (One stopped while its start waited had no terminal: said so again.)
                         if started_shown || (ended_shown && waited) {
+                            // An older host may give no PTY ID for the new run.
+                            if started_shown {
+                                self.term_sync.show(None);
+                            }
                             self.sync_terminal_for_selected(cx);
                         } else if ended_shown {
                             self.terminal.update(cx, |t, cx| t.write_vt(b"\x1b[?25l", cx));
@@ -6539,6 +6707,7 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             },
+            Msg::PtyBytes(..) | Msg::PtyKey(..) | Msg::PtyResized(..) | Msg::PtyColors { .. } | Msg::Terminal(_) if self.term_sync.denied() => {}
             Msg::PtyBytes(bytes, typed) => {
                 // (Keys typed, which are numbered: a mouse's report or the wheel's arrows,
                 // numbered 0, are no one typing.)
@@ -6546,14 +6715,14 @@ impl ArmadaApp {
                     self.typed(olo_armada_proto::presence::TypingInto::Terminal, cx);
                 }
                 if let Some(agent) = self.current_agent() {
-                    let _ = self.pty_tx.send(PtyWrite { tree_id: agent.tree_id, handle: agent.handle, bytes, typed, pty_id: agent.pty_id, host: self.host_key(), keys: Vec::new() });
+                    let _ = self.pty_tx.send(PtyWrite { tree_id: agent.tree_id, handle: agent.handle, bytes, typed, pty_id: agent.pty_id, host: self.host_key(), revoked: Some(self.term_sync.input()), keys: Vec::new() });
                 }
             }
             // (In order with what is typed, by the one writer: its key named beside its
             // bytes, for the host's terminal to put as its program asked.)
             Msg::PtyKey(bytes, key, typed) => {
                 if let Some(agent) = self.current_agent() {
-                    let _ = self.pty_tx.send(PtyWrite { tree_id: agent.tree_id, handle: agent.handle, bytes, typed, pty_id: agent.pty_id, host: self.host_key(), keys: vec![key] });
+                    let _ = self.pty_tx.send(PtyWrite { tree_id: agent.tree_id, handle: agent.handle, bytes, typed, pty_id: agent.pty_id, host: self.host_key(), revoked: Some(self.term_sync.input()), keys: vec![key] });
                 }
             }
             Msg::PtyCopied { tree_id, handle, pty_id, text } => self.program_copied(&tree_id, &handle, &pty_id, text, cx),
@@ -6835,6 +7004,10 @@ impl ArmadaApp {
             Msg::ArrivalsDue => self.arrivals_due(cx),
             Msg::Arrival(event) => self.arrival_event(event, cx),
             Msg::VaultPicked => self.vault_picked(cx),
+            Msg::VaultFilter => self.vault_filter(cx),
+            Msg::VaultEdit => self.edit_vault(cx),
+            Msg::VaultApply(generation, item, options) => self.apply_vault(generation, *item, options, cx),
+            Msg::Signing(message) => self.signing_message(message, cx),
             Msg::Integrations(action) => self.integrations_action(action, cx),
             Msg::VaultSetUp => self.vault_set_up(cx),
             Msg::VaultSetUpWith(host, keys) if self.host_key() == host => self.run_vault_setup(Some(keys), cx),
@@ -7441,6 +7614,8 @@ struct PtyWrite {
     /// The keys pressed among `bytes` (their spans in them), for the host's terminal to put
     /// as its program asked to be told them.
     keys: Vec<olo_armada_proto::PtyKey>,
+    /// Shared with the selected agent until the host denies access.
+    revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// What the writer says of what was typed, for the terminal's predictions (a letter is
@@ -7535,6 +7710,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         typed: u64,
         host: String,
         request: Request,
+        revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
         started: Instant,
     }
 
@@ -7546,6 +7722,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         typed: u64,
         host: String,
         request: Request,
+        revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
         started: Instant,
         sent_at: Instant,
         opening: bool,
@@ -7586,6 +7763,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                     typed: item.typed,
                     host: item.host,
                     request: item.request,
+                    revoked: item.revoked,
                     started: item.started,
                 });
             }
@@ -7648,6 +7826,9 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                 *srtt = conn.round_trip();
             }
 
+            while pending.front().is_some_and(|item| item.revoked.as_ref().is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))) {
+                pending.pop_front();
+            }
             while pending.front().is_some_and(|item| item.host != host) {
                 let dropped = pending.pop_front().unwrap();
                 while pending.front().is_some_and(|item| item.host == dropped.host) {
@@ -7691,6 +7872,9 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
             }
 
             while let Some(item) = pending.pop_front() {
+                if item.revoked.as_ref().is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+                    continue;
+                }
                 if item.host != host {
                     told(TypingTold::Lost(item.host));
                     continue;
@@ -7710,6 +7894,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                             typed: item.typed,
                             host: item.host,
                             request: item.request,
+                            revoked: item.revoked,
                             started: item.started,
                             sent_at: Instant::now(),
                             opening,
@@ -7778,7 +7963,12 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                 Some(WriterEvent::Input(mut write)) => {
                     while let Ok(next) = ev_rx.try_recv() {
                         match next {
-                            WriterEvent::Input(more) if more.tree_id == write.tree_id && more.handle == write.handle && more.pty_id == write.pty_id && more.host == write.host => {
+                            WriterEvent::Input(more) if more.tree_id == write.tree_id && more.handle == write.handle && more.pty_id == write.pty_id && more.host == write.host
+                                && match (&more.revoked, &write.revoked) {
+                                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                                    (None, None) => true,
+                                    _ => false,
+                                } => {
                                 let shift = write.bytes.len() as u32;
                                 write.keys.extend(more.keys.into_iter().map(|k| olo_armada_proto::PtyKey { at: k.at + shift, ..k }));
                                 write.bytes.extend_from_slice(&more.bytes);
@@ -7796,7 +7986,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                     if typed > 0 {
                         told(TypingTold::Went(host.clone(), of_tree.clone(), of_handle.clone(), typed));
                     }
-                    pending.push_back(PendingWrite { seq, tree_id: of_tree, handle: of_handle, typed, host, request, started: Instant::now() });
+                    pending.push_back(PendingWrite { seq, tree_id: of_tree, handle: of_handle, typed, host, request, revoked: write.revoked, started: Instant::now() });
                     flush(&mut pipe, &mut pipe_id, &mut srtt, &mut last_progress, &mut in_flight, &mut pending, &mut retry_at, &mut consecutive_breaks);
                 }
                 Some(WriterEvent::Reply(from_pipe, reply)) => {
@@ -8230,16 +8420,6 @@ pub(crate) const PAGE_INSETS: f32 = 16.0;
 
 /// The tabs' names in full, and as they are where those don't fit (`body`).
 const LONG_TABS: [&str; 8] = ["Agent", "Status", "Agent Pins", "Vault", "MCPs & Skills", "Providers", "Agent Screens", "Activity"];
-const SHORT_TABS: [&str; 8] = ["Agent", "Status", "Pins", "Vault", "MCPs & Skills", "Providers", "Screens", "Activity"];
-
-/// The tabs' form: their long names, their short ones, or a pop-up over the page.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum TabsForm {
-    Long,
-    Short,
-    Folded,
-}
-
 /// Centre the name, activity and small buttons in the same box. Different
 /// heights can put their baselines a pixel apart at 1.75×.
 const HEAD_ROW: f32 = olo_kit::widgets::SMALL_BUTTON_HEIGHT;
@@ -8740,10 +8920,26 @@ fn fetch_snapshot_until(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, 
         Ok(ResponseData::PoolStatus(p)) => p,
         _ => PoolStatus::default(),
     };
-    let providers = match call(Request::ProviderList) {
+    let mut providers = match call(Request::ProviderList) {
         Ok(ResponseData::Providers(p)) => p,
         _ => Vec::new(),
     };
+    // Keep a pending row blocked if the host cannot confirm its operation after reconnect.
+    for program in &mut providers {
+        if let Some(status) = &mut program.program
+            && let Some(op) = status.operation.as_ref().filter(|op| op.step.active())
+        {
+            use olo_armada_proto::programs::{Action, Request as ProgramRequest};
+            let query = ProgramRequest { target: status.target.clone(), action: Action::Status(op.id.clone()) };
+            if let Ok(ResponseData::AgentProgram(reply)) = call(Request::AgentProgram(Box::new(query)))
+                && reply.status.target.host == status.target.host
+                && reply.status.target.cli == program.cli
+                && reply.status.operation.as_ref().is_some_and(|new| new.id == op.id)
+            {
+                *status = reply.status;
+            }
+        }
+    }
     let agy_auth = match call(Request::AgyAuthStatus) {
         Ok(ResponseData::AgyAuthStatus(a)) => a,
         _ => AgyAuthStatus::default(),
@@ -9141,6 +9337,14 @@ fn main() {
         None
     };
 
+    olo_kit::on_upgrade(|windows| {
+        if windows.len() == 1 {
+            return windows.into_iter().next();
+        }
+        let mut main = windows.iter().find_map(|s| serde_json::from_str::<SavedWindowState>(s).ok())?;
+        main.manage_hosts = windows.iter().find_map(|s| serde_json::from_str(s).ok());
+        serde_json::to_string(&main).ok()
+    });
     let restored: Option<SavedWindowState> = olo_kit::restored_state().and_then(|s| serde_json::from_str(&s).ok());
 
     olo_kit::run(APP_ID, move |_app| {
@@ -9847,7 +10051,7 @@ mod tree_rows {
                 cx.invalidate();
             });
             let nodes = olo_kit::lint::nodes(&window);
-            let field = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Project")).expect("the project picker").clone();
+            let field = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Switch project")).expect("the project picker").clone();
             let inside = |n: &&olo_kit_base::commands::UiNode| n.x >= field.x && n.x + n.width <= field.x + field.width && n.y >= field.y && n.y + n.height <= field.y + field.height;
             nodes.iter().filter(|n| n.role == "Status").find(inside).map(|n| (n.value.clone().unwrap_or_default(), n.name.clone().unwrap_or_default()))
         };
@@ -10337,115 +10541,8 @@ mod tree_rows {
         advanced.close();
     }
 
-    /// At one room the tabs' names only get shorter: a count that comes and needs the room
-    /// shortens them, or folds them into the pop-up, at once; one that goes (the Pins tab
-    /// chosen, which clears its count) leaves them as they are until the room changes, and
-    /// then the longer names come back. (Fault: choosing a tab whose count had shortened the
-    /// names renamed every tab and moved them under the pointer: in Russian at 1060 points,
-    /// Закрепы chosen after Активность became "Закрепы агентов" and Экраны moved 26 points,
-    /// found-6 c.)
-    #[test]
-    fn the_tabs_names_lengthen_only_when_their_room_changes() {
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        enum Form {
-            PopUp,
-            Short,
-            Long,
-        }
-        let _lint = olo_kit::lint::Lint::new();
-        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
-        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1200.0, 800.0), move |cx| ArmadaApp::with_config(None, config, cx));
-        // (A pin added that the person hasn't seen: the Pins tab's count, gone once the tab is
-        // chosen.)
-        fn unseen_pin(app: &mut ArmadaApp, on: bool) {
-            app.activity.pins_new = if on { vec![olo_armada_proto::activity::PinNew { name: "plan".into(), added: true, seqs: vec![1] }] } else { Vec::new() };
-        }
-        // (How wide the tab view must be for each form's names, without the pin's count and
-        // with it: the kit's own measure, as `body` chooses by.)
-        let [long, long_counted, short, short_counted] = ask(&window, |app, cx| {
-            app.connecting = true;
-            app.tab = MainTab::Vault;
-            app.side_pane.set_collapsed(true);
-            cx.invalidate();
-            let mut whole = |names: [&'static str; 8], counted: bool| {
-                unseen_pin(app, counted);
-                TabView::new("armada-tabs", names.map(SharedString::from).to_vec(), app.tab.index()).badges(app.tab_badges().0).whole_width()
-            };
-            let measures = [whole(LONG_TABS, false), whole(LONG_TABS, true), whole(SHORT_TABS, false), whole(SHORT_TABS, true)];
-            unseen_pin(app, false);
-            measures
-        });
-        assert!(
-            short < short_counted && short_counted <= long && long < long_counted,
-            "no room where the pin's count shortens each form: long {long}, with it {long_counted}; short {short}, with it {short_counted}"
-        );
-        // (With the list put away, the tabs' room is the window's width less its sides.)
-        let at = |room: f32| {
-            let width = room + 2.0 * m::SPACING;
-            let until = std::time::Instant::now() + WAIT;
-            while !ask(&window, move |_, cx| {
-                cx.resize_window(olo_kit::size(px(width), px(800.0)));
-                cx.invalidate();
-                (f32::from(cx.viewport_size().width) - width).abs() < 0.01
-            }) {
-                assert!(std::time::Instant::now() < until, "the window never took {width}");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
-        let pin = |on: bool| {
-            ask(&window, move |app, cx| {
-                unseen_pin(app, on);
-                cx.invalidate();
-            })
-        };
-        let choose = |tab: MainTab| ask(&window, move |app, cx| app.handle(Msg::SelectTab(tab.index()), cx));
-        // (The form drawn, and the Pins tab's count where it shows one.)
-        let drawn = || -> (Form, Option<String>) {
-            ask(&window, |_, _| ());
-            let tabs: Vec<olo_kit_base::commands::UiNode> = olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "Tab").collect();
-            let pins = tabs.iter().find(|t| matches!(t.name.as_deref(), Some("Pins" | "Agent Pins"))).and_then(|t| t.value.clone());
-            let form = if tabs.is_empty() {
-                Form::PopUp
-            } else if tabs.iter().any(|t| t.name.as_deref() == Some("Agent Pins")) {
-                Form::Long
-            } else {
-                Form::Short
-            };
-            (form, pins)
-        };
-        // (Room for the long names alone: the pin's count comes and they shorten at once; the
-        // Pins tab chosen clears it, and they stay short; a point more room, and they are
-        // long again.)
-        at(long);
-        assert_eq!(drawn().0, Form::Long, "at {long}, with no count");
-        pin(true);
-        assert_eq!(drawn().0, Form::Short, "at {long}, the pin's count came");
-        choose(MainTab::Pins);
-        assert_eq!(drawn(), (Form::Short, None), "at {long}, the Pins tab chosen: its count gone, the names lengthened in place");
-        at(long + 1.0);
-        assert_eq!(drawn().0, Form::Long, "a point wider, the long names never came back");
-        // (Room for the short names alone: the count comes and they fold at once, and stay
-        // folded once it goes, till the room changes. The pin seen first: the Pins tab left,
-        // a pin still unseen counts again.)
-        choose(MainTab::Vault);
-        pin(false);
-        at(short);
-        assert_eq!(drawn().0, Form::Short, "at {short}, with no count");
-        pin(true);
-        assert_eq!(drawn().0, Form::PopUp, "at {short}, the pin's count came");
-        choose(MainTab::Pins);
-        assert_eq!(drawn().0, Form::PopUp, "at {short}, the Pins tab chosen: the pop-up gave way to the names in place");
-        at(short + 1.0);
-        assert_eq!(drawn().0, Form::Short, "a point wider, the short names never came back");
-        window.close();
-    }
-
-    /// The tabs, with their counts, show each name whole at every width and scale, the
-    /// agents' list beside them or put away: their long names where those fit, their short
-    /// ones where those do, else the pop-up, in that order as their room narrows; and a
-    /// count grown from 36 to 136 takes the form that fits at once. (Fault: the form was guessed at 500 and 760 points, and at 1.5× in
-    /// a vertical third, 550 points, with counts, "Provi…" and "Activ…" were cut: builder-2,
-    /// found-3.)
+    /// Pin and activity counts change without moving the next destination
+    /// under the pointer. A narrow window keeps Section on the same edge.
     #[test]
     fn the_tabs_show_each_name_whole_at_every_width_and_count() {
         let _lint = olo_kit::lint::Lint::new();
@@ -10507,6 +10604,18 @@ mod tree_rows {
             })
         };
         for scale in [1.0f32, 1.5, 2.0] {
+            // In a vertical third, choosing Status moved the middle of Section
+            // under the Launch Lead dialog, hiding the way back to Agent.
+            for width in [MIN_WIDTH, 407.0] {
+                let section = |tab| {
+                    ask(&window, move |app, _| app.tab = tab);
+                    at(width, scale, 36);
+                    let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Section")).unwrap();
+                    (field.x, field.width)
+                };
+                assert_eq!(section(MainTab::Agent), section(MainTab::Board), "Section moved at {width}, {scale}×");
+            }
+            ask(&window, |app, _| app.tab = MainTab::Vault);
             // (A vertical third of 1650 points, where they were cut; and every width with the
             // agents' list beside the tabs where there is room for it, each name whole.)
             at(550.0, scale, 36);
@@ -10515,24 +10624,13 @@ mod tree_rows {
                 at(width, scale, 36);
                 at(width, scale, 136);
             }
-            // (With the list put away the tabs' room follows the window's width, and their
-            // form with it, never narrower as it widens. With the list it comes in beside
-            // them at 700 points or so and takes their room: a narrower form there is right.)
+            let positions = |n| {
+                assert_eq!(at(1200., scale, n), Form::Long);
+                olo_kit::lint::nodes(&window).into_iter().filter(|n| n.role == "Tab").map(|n| (n.name, n.x, n.y)).collect::<Vec<_>>()
+            };
+            assert_eq!(positions(0), positions(136));
             list_away(true);
-            let (mut was, mut was_more, mut moved) = (Form::PopUp, Form::PopUp, false);
-            // (Finer than a figure's width at 1.5×, where 36 and 136 must part somewhere.)
-            let step = if scale == 1.5 { 4 } else { 40 };
-            for width in (420..=1200).step_by(step).map(|w| w as f32) {
-                let (few, more) = (at(width, scale, 36), at(width, scale, 136));
-                assert!(few >= was && more >= was_more, "{scale}×: wider, at {width}, the tabs took a narrower form ({was:?} to {few:?}, {was_more:?} to {more:?})");
-                assert!(more <= few, "{scale}× at {width}: 136 took a wider form than 36");
-                moved |= more != few;
-                (was, was_more) = (few, more);
-            }
-            assert_eq!(was, Form::Long, "{scale}×: never the long names, at 1200");
-            if scale == 1.5 {
-                assert!(moved, "a count of 136 never took another form than 36 did");
-            }
+            assert_eq!(at(1200., scale, 36), Form::PopUp);
             list_away(false);
         }
         window.close();
@@ -10669,13 +10767,15 @@ mod tree_rows {
             });
             rx.recv_timeout(Duration::from_secs(10)).expect("the window's looper answers")
         };
-        let picker = |window: &WindowHandle<ArmadaApp>| olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox").and_then(|n| n.value).unwrap_or_default();
+        let picker = |window: &WindowHandle<ArmadaApp>| {
+            olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Switch project"))).and_then(|n| n.value).unwrap_or_default()
+        };
         let said = drawn(&window);
         // (The board's line drawn in parts, each with the "·" before or after it.)
-        for words in ["2 Entscheidungen für Sie", "1 blockiert", "Hosts …"] {
+        for words in ["2 Entscheidungen für Sie", "1 blockiert"] {
             assert!(said.iter().any(|s| s.trim_matches(|c| c == '·' || c == ' ') == words), "“{words}” isn't drawn: {said:?}");
         }
-        assert_eq!(picker(&window), "Dieser Computer", "the host pop-up names this computer in German");
+        assert_eq!(picker(&window), "website auf Dieser Computer", "the host pop-up names this computer in German");
         ask(&window, |app, cx| {
             app.waiting_said = true;
             cx.invalidate();
@@ -10724,17 +10824,18 @@ mod tree_rows {
             app.waiting_said = true;
             cx.invalidate();
         });
-        assert_eq!(picker(&window), "This Computer", "a far host's own name is shown as written");
+        assert_eq!(picker(&window), "website auf This Computer", "a far host's own name is shown as written");
         let lines = drawn(&window);
         assert!(lines.iter().any(|line| line == "Warten auf This Computer …"), "{lines:?}");
-        // Both menus stay inside the window when the sidebar or the tabs fold.
+        // The lock stays clear of Agent when the sidebar folds.
         ask(&window, |app, cx| {
             app.waiting_said = false;
             app.tab = MainTab::Agent;
+            app.sync_terminal_for_selected(cx);
             cx.invalidate();
         });
-        let settings = olo_kit::words::tr("Settings");
-        let actions = olo_kit::words::tr("Actions");
+        let lock = olo_kit::words::tr("Unlock Terminal…");
+        let actions = olo_kit::words::tr("Agent");
         let mut shown = 0;
         for width in (560..=1060u32).step_by(2) {
             let width = width as f32;
@@ -10747,14 +10848,14 @@ mod tree_rows {
             ask(&window, |_, _| ());
             let nodes = olo_kit::lint::nodes(&window);
             let button = |word: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(word));
-            let last = button(actions).expect("the Actions menu");
+            let last = button(actions).expect("the Agent menu");
             assert!(last.x + last.width <= width - m::WINDOW_INSET, "{width}: {actions} reaches into the window inset");
-            if let Some(first) = button(settings) {
+            if let Some(first) = button(lock) {
                 shown += 1;
-                assert!(first.x + first.width <= last.x - m::TIGHT, "{width}: the two menus crowd each other");
+                assert!(first.x + first.width <= last.x - m::TIGHT, "{width}: the lock crowds Agent");
             }
         }
-        assert!(shown > 0, "{settings} never shown");
+        assert!(shown > 0, "{lock} never shown");
         window.close();
 
         // Manage Hosts: the name shown, in German for this computer and as written for the
@@ -10763,7 +10864,7 @@ mod tree_rows {
             let (tx, rx) = mpsc::channel::<Vec<HostEntry>>();
             let tx = std::sync::Mutex::new(tx);
             let states = [(id.into(), host_dialog::HostState::Connected)].into();
-            let connection = crate::host_dialog::HostsConnection { active_host_id: Some(id.into()), connected_host_id: Some(id.into()), states, containers_off: false, settings_held: false };
+            let connection = crate::host_dialog::HostsConnection { active_host_id: Some(id.into()), connected_host_id: Some(id.into()), states, containers: None, settings_held: false };
             let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "dana".into() };
             let dialog = crate::host_dialog::ManageHostsDialog::open(hosts.clone(), connection, user, Arc::new(move |hosts, _, _, _| {
                 let _ = tx.lock().unwrap().send(hosts);
@@ -10773,8 +10874,8 @@ mod tree_rows {
             ask(&dialog, |_, _| ());
             let nodes = olo_kit::lint::nodes(&dialog);
             let room = nodes.iter().find(|n| n.role == "Window").map(|n| n.width).unwrap_or_default() - m::WINDOW_INSET - m::BOX_INSET;
-            let last = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Reconnect"))).map(|n| n.x + n.width);
-            assert!(last.is_some_and(|right| right <= room + 0.01), "{id}: Reconnect ends at {last:?}, past the box's room, {room}");
+            let last = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("More Actions"))).map(|n| n.x + n.width);
+            assert!(last.is_some_and(|right| right <= room + 0.01), "{id}: More Actions ends at {last:?}, past the box's room, {room}");
             ask(&dialog, |d, cx| d.message(crate::host_dialog::ManageHostsMsg::StartEdit, cx));
             ask(&dialog, |_, _| ());
             let values: Vec<String> = olo_kit::lint::nodes(&dialog).into_iter().filter(|n| n.role == "TextInput").filter_map(|n| n.value).collect();
@@ -10851,15 +10952,19 @@ mod tree_rows {
             assert!(said.iter().any(|s| how(s, words)), "“{words}” isn't shown: {said:?}");
         };
         let whole = |s: &str, words: &str| s == words;
-        let within = |s: &str, words: &str| s.contains(words);
+
         // (The board list: its section, Up Next, is a cell it paints.)
         shows(&window, "Als Nächstes", whole);
-        // (The agent's head: model, effort, session and context, each in German.)
+        // Agent keeps the effort label in the menu, even in a narrow window.
         ask(&window, |app, cx| {
             app.tab = MainTab::Agent;
             cx.invalidate();
         });
-        shows(&window, "Standardaufwand", within);
+        assert!(ask(&window, |app, _| app
+            .agent_menu()
+            .items
+            .iter()
+            .any(|entry| matches!(entry,olo_kit::menu::MenuItem::Action(note) if note.informational && note.label.contains("Standardaufwand")))));
         // (The programs' table, before the host has said anything of them.)
         ask(&window, |app, cx| {
             app.tab = MainTab::TokenPool;
@@ -10878,6 +10983,7 @@ mod tree_rows {
                 direct_signed_in: false,
                 direct_email: None,
                 direct_detail: None,
+                program: None,
                 quota_issue: None,
                 skills: None,
             }];
@@ -10898,6 +11004,7 @@ mod tree_rows {
                 username: Some("qa@example.com".into()),
                 source_op_ref: None,
                 field_keys: Vec::new(),
+                tags: Vec::new(), key_use: None, ask_before_signing: None,
                 created_by: "dana".into(),
                 created_at: 1,
                 updated_at: 1,
@@ -10943,12 +11050,12 @@ mod tree_rows {
             containers_declined: false,
         };
         let states = [(here.id.clone(), host_dialog::HostState::Disconnected)].into();
-        let connection = crate::host_dialog::HostsConnection { active_host_id: None, connected_host_id: None, states, containers_off: false, settings_held: false };
+        let connection = crate::host_dialog::HostsConnection { active_host_id: None, connected_host_id: None, states, containers: None, settings_held: false };
         let user = LocalUserConfig { handle: "dana".into(), email: String::new(), display_name: "Dana".into() };
         let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
         ask(&dialog, |_, _| ());
         shows_in(&dialog, "Getrennt");
-        shows_in(&dialog, "local · Lokaler Unix-Socket");
+        shows_in(&dialog, "Lokaler Socket");
         dialog.close();
         fn shows_in<V: View>(window: &WindowHandle<V>, words: &str) {
             let said = seen(window);
@@ -11023,13 +11130,13 @@ mod tree_rows {
             active_host_id: Some("here".into()),
             connected_host_id: None,
             states: std::collections::HashMap::from([("here".into(), host_dialog::HostState::Unreachable(failed))]),
-            containers_off: false,
+            containers: None,
             settings_held: false,
         };
         let dialog = crate::host_dialog::ManageHostsDialog::open(vec![here], connection, user, Arc::new(|_, _, _, _| {}));
         ask(&dialog, |_, _| ());
         let said = read(olo_kit::lint::nodes(&dialog));
-        assert!(said.iter().any(|s| s.contains(&format!("local — {shown}"))), "the row isn't in German: {said:?}");
+        assert!(said.iter().any(|s| s.contains(&shown)), "the row isn't in German: {said:?}");
         dialog.close();
     }
 
@@ -11165,7 +11272,7 @@ mod tree_rows {
         now(vec![agent("a", AgentState::WaitingApproval(serde_json::from_value(asked).unwrap()))]);
         assert!(!shows(bar), "the bar's line for an agent at an ordinary box");
 
-        // In a quarter the tree folds away and the refusal sits directly under Show Agents.
+        // In a quarter the tree folds away and Refusals sits under Section.
         now(vec![refused(agent("a", AgentState::Working))]);
         let quarter = olo_kit::size(px(618.0), px(357.0));
         ask(&window, move |app, cx| {
@@ -11179,7 +11286,10 @@ mod tree_rows {
         let nodes = olo_kit::lint::nodes(&window);
         let button = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("missing {name}"));
         let back = button("Show Agents");
-        let gap = button("Refusals (1)…").y - (back.y + back.height);
+        let refusals = button("Refusals (1)…");
+        let section = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Section")).unwrap();
+        assert!((section.x - refusals.x).abs() < 1., "Section and Refusals start at different insets");
+        let gap = refusals.y - (back.y + back.height);
         assert!(gap >= m::TIGHT, "Show Agents and Refusals are {gap} pt apart");
         window.close();
     }
@@ -11260,7 +11370,7 @@ mod tree_rows {
         let _lint = olo_kit::lint::Lint::new();
         let linger = "2 agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: loginctl enable-linger \"$(id -un)\" (or start them again: a new run’s sockets are in the daemon’s own folder).";
         let cut = "1 agent is cut off from the daemon: its sockets were removed and couldn’t be made again. Start it again.";
-        for (height, least_rows) in [(226.0, 2.0), (340.0, 3.0), (680.0, 3.0)] {
+        for (height, least_rows) in [(225.0, 2.0), (226.0, 2.0), (227.0, 2.0), (230.0, 2.0), (340.0, 3.0), (680.0, 3.0)] {
             let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
             let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, height), move |cx| ArmadaApp::with_config(None, config, cx));
             // (A connection the app has: never called here.)
@@ -11289,6 +11399,27 @@ mod tree_rows {
             let (Some(up), Some(down)) = (at("Scroll Up"), at("Scroll Down")) else { panic!("{height} tall: the agents' list has no scroll bar for its 12 rows") };
             let list = down.y + down.height - up.y;
             assert!(list >= least_rows * 40.0, "{height} tall: the agents' list is {list} points, less than {least_rows} rows");
+            if height == 230. {
+                ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+                ask(&window, |_, _| ());
+                assert!(ask(&window, |app, cx| app.sidebar_search.read(cx).is_focused(cx)));
+                ask(&window, |app, cx| {
+                    // The list draws two rows. Put the stopped child under the first match.
+                    let mut stopped = agent("a-stopped", AgentState::Stopped);
+                    stopped.parent_handle = Some("a0".into());
+                    app.agents.push(stopped);
+                    app.message(Msg::SidebarFiltered("a".into()), cx);
+                });
+                for shown in [true, false] {
+                    ask(&window, move |app, cx| app.message(Msg::SidebarShowStopped(shown), cx));
+                    ask(&window, |_, _| ());
+                    let nodes = olo_kit::lint::nodes(&window);
+                    let at = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap();
+                    assert!(at("Scroll Down").y + at("Scroll Down").height - at("Scroll Up").y >= 80.);
+                    assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Filter")));
+                    assert_eq!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("a-stopped"))), shown);
+                }
+            }
             window.close();
         }
     }
@@ -11313,6 +11444,7 @@ mod tree_rows {
             direct_signed_in: true,
             direct_email: Some(format!("{of}@example.com")),
             direct_detail: None,
+            program: None,
             quota_issue: None,
             skills: Some(olo_armada_proto::SkillsStand::NotInstalled),
         };
@@ -11321,8 +11453,17 @@ mod tree_rows {
             let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
             let host = serde_json::from_value(serde_json::json!({ "id": id, "label": id, "address": "local" })).unwrap();
             let snapshot = FullSnapshot { providers: vec![codex(id)], ..Default::default() };
-            let payload =
-                ConnectedPayload { host_id: id.into(), host, conn, status: ordered_status(), daemon_behind: false, profile: Default::default(), snapshot, hearing: transport::Hearing::none() };
+            let payload = ConnectedPayload {
+                host_id: id.into(),
+                host,
+                conn,
+                status: ordered_status(),
+                daemon_behind: false,
+                profile: Default::default(),
+                snapshot,
+                pending: None,
+                hearing: transport::Hearing::none(),
+            };
             app.show_connected(payload, Vec::new(), cx);
         };
         let seen = ask(&window, move |app, cx| {
@@ -11817,7 +11958,7 @@ mod tree_rows {
                     let (drawn, cut) = drawn_at(&window, scale);
                     let at = format!("{code}, {scale}×, {width:?}");
                     let nodes = olo_kit::lint::nodes(&window);
-                    let (said_h, sidebar, gap) = ask(&window, |app, _| (app.update_said_h(app.side_pane.width()), app.side_pane.width(), ArmadaApp::sidebar_spacing(SIDEBAR_WINDOW.1 < TIGHT_WINDOW_H).1));
+                    let (said_h, sidebar, gap) = ask(&window, |app, _| (app.update_said_h(app.side_pane.width()), app.side_pane.width(), ArmadaApp::sidebar_spacing(SIDEBAR_WINDOW.1 < TIGHT_WINDOW_H, SIDEBAR_WINDOW.1).1));
                     if !older {
                         // `daemon_behind` lives in the top-level Update bar across the window,
                         // never duplicated in the sidebar.
@@ -11840,12 +11981,11 @@ mod tree_rows {
                     // (Beside it, on its baseline to the device pixel; else under it.)
                     let under = (olo_kit::widgets::SMALL_BUTTON_HEIGHT * scale) as i32;
                     assert!(u[0] == l[0] || u[0] >= l[0] + under, "{at}: “{line}” and its button's label apart by {} device pixels: {drawn:?}", u[0] - l[0]);
-                    // (What the sidebar counts for them, which its warnings and tools are
-                    // fitted by, is the height they're drawn: from under the host's row,
-                    // whose Hosts… is as tall as it, to the next row's top (the project's
-                    // pop-up), less the gap above and under them.)
-                    let named_in_sidebar = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.x < sidebar && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{at}: no sidebar button {name}: {nodes:?}"));
-                    let (hosts, button) = (named_in_sidebar(olo_kit::words::tr("Hosts…")), named_in_sidebar(update));
+                    // Measure the notice between the picker and the next row.
+                    let named_in_sidebar = |name: &str| {
+                        nodes.iter().find(|n| n.role == "Button" && n.x < sidebar && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{at}: no sidebar button {name}: {nodes:?}"))
+                    };
+                    let (hosts, button) = (named_in_sidebar(olo_kit::words::tr("Switch project")), named_in_sidebar(update));
                     let theirs = |n: &olo_kit::commands::UiNode| n.id == button.id || n.name.as_deref().is_some_and(|name| name == line || name == notice);
                     let next = nodes.iter().filter(|n| n.x < sidebar && n.y >= button.y + button.height - 0.5 && !theirs(n)).map(|n| n.y).fold(f32::MAX, f32::min);
                     let tall = next - (hosts.y + hosts.height) - 2.0 * gap;
@@ -11911,7 +12051,7 @@ mod tree_rows {
     }
 
     #[test]
-    fn show_stopped_and_dismiss_item_share_a_baseline_when_status_folds() {
+    fn the_stopped_count_and_show_share_a_baseline_beside_status() {
         let _lint = olo_kit::lint::Lint::new();
         let window = sidebar_with_a_host();
         ask(&window, |app, cx| {
@@ -11923,15 +12063,16 @@ mod tree_rows {
             app.side_pane = SidePane::new(380.0, SIDEBAR_MIN);
             cx.invalidate();
         });
-        let (_, folded) = crate::projects::test_host::drawn_at(&window, 880.0, |_| true);
-        assert!(folded);
+        // The roster and its Show button now sit above Tools.
+        let (_, folded) = crate::projects::test_host::drawn_at(&window, 940.0, |_| true);
+        assert!(!folded);
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
             let (lines, _) = drawn_at(&window, scale);
             let baseline = |name: &str| {
                 let (_, y, _) = lines.iter().find(|(text, ..)| text == name).unwrap_or_else(|| panic!("{scale}×: missing {name} in {lines:?}"));
                 (y * scale).round() as i32
             };
-            assert_eq!(baseline("Show"), baseline("Dismiss Item"), "{scale}×");
+            assert_eq!(baseline("Dismiss Item"), baseline("Refresh"), "{scale}×");
             assert_eq!(baseline("Show"), baseline("1 stopped, hidden"), "{scale}×");
         }
         window.close();
@@ -12094,13 +12235,17 @@ mod tree_rows {
                     // (The page's foot: the window's, less the status line where there is one,
                     // the room round the tabs and their panel's inset.)
                     let tight = height < TIGHT_WINDOW_H;
-                    let foot = height - if tight { 0.0 } else { 22.0 } - if tight { 4.0 } else { m::SPACING } - m::WINDOW_INSET;
+                    let foot = height - if height >= 270. { 22.0 } else { 0.0 } - if tight { m::WINDOW_INSET } else { m::SPACING };
                     looked += 1;
-                    if (send.y + send.height - foot).abs() > 0.75 || named("Actions").is_none() || named("Unlock Terminal…").is_some() == fork || (fork && named("Make It the Lead").is_none()) {
+                    if (send.y + send.height - foot).abs() > 0.75 || named("Agent").is_none() || named("Unlock Terminal…").is_some() == fork || (fork && named("Make It the Lead").is_none()) {
                         let terminal = nodes.iter().find(|n| n.role == "Terminal").map_or(0.0, |n| n.height);
                         let refusal = nodes.iter().any(|n| n.name.as_deref().is_some_and(|t| t.contains("refused") || t.starts_with("Refusals (")));
-                        let head = named("Actions").is_some();
-                        wrong.push(format!("{scale}× {height} tall, {what}: Send's foot {:+.1} from the page's; head {head}, fork {}, refusal {refusal}, terminal {terminal:.1}", send.y + send.height - foot, named("Make It the Lead").is_some()));
+                        let head = named("Agent").is_some();
+                        wrong.push(format!(
+                            "{scale}× {height} tall, {what}: Send's foot {:+.1} from the page's; head {head}, fork {}, refusal {refusal}, terminal {terminal:.1}",
+                            send.y + send.height - foot,
+                            named("Make It the Lead").is_some()
+                        ));
                     }
                 }
                 window.close();
@@ -12110,13 +12255,13 @@ mod tree_rows {
     }
 
     fn open_settings(window: &WindowHandle<ArmadaApp>) -> Menu {
-        let node = olo_kit::lint::nodes(window).into_iter().find(|n| n.name.as_deref() == Some("Settings") && n.role == "Button").expect("Settings over the terminal");
+        let node = olo_kit::lint::nodes(window).into_iter().find(|n| n.name.as_deref() == Some("Agent") && n.role == "Button").expect("Agent over the terminal");
         let at = olo_kit::point(px(node.x + node.width / 2.0), px(node.y + node.height / 2.0));
         ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display took the move");
         for down in [true, false] {
             ask(window, move |_, cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(WAIT).expect("the display took the click");
         }
-        ask(window, |_, cx| olo_kit::menu::shown(cx)).expect("Settings opened its menu")
+        ask(window, |_, cx| olo_kit::menu::shown(cx)).expect("Agent opened its menu")
     }
 
     #[test]
@@ -12214,6 +12359,9 @@ mod tree_rows {
             app.agents = vec![sam, agent("ana", AgentState::Working)];
             app.choose_agent("sam".into());
             app.sync_terminal_for_selected(cx);
+            assert!(!app.agent_lock_visible());
+            let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: Vec::new() };
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
             assert!(app.command("agent.toggle_lock", cx));
         });
         ask(&window, |app, cx| {
@@ -12227,6 +12375,9 @@ mod tree_rows {
         ask(&window, |app, cx| {
             assert!(app.terminal.read(cx).is_locked(), "a late answer unlocked the terminal");
             assert!(app.unlocked_terminals.is_empty());
+            assert!(!app.agent_lock_visible());
+            let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: Vec::new() };
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
             assert!(app.command("agent.toggle_lock", cx));
         });
         ask(&window, |app, cx| {
@@ -12266,8 +12417,8 @@ mod tree_rows {
         });
         let nodes = olo_kit::lint::nodes(&window);
         let button = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name));
-        let actions = button("Actions").expect("the Actions menu");
-        let lock = button("Unlock Terminal…").expect("a lock beside Actions");
+        let actions = button("Agent").expect("the Agent menu");
+        let lock = button("Unlock Terminal…").expect("a lock beside Agent");
         assert!(lock.enabled && lock.x + lock.width <= actions.x);
         let at = point(px(lock.x + lock.width / 2.0), px(lock.y + lock.height / 2.0));
         let click = |down| {
@@ -12461,6 +12612,35 @@ mod tree_rows {
                 assert_eq!((handle.as_str(), generation), ("sam", 8));
                 break;
             }
+        }
+        window.close();
+    }
+
+    #[test]
+    fn a_long_agent_name_leaves_room_for_auto_approve_and_the_terminal_lock() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("long-name");
+        let sock = dir.join("d.sock");
+        let mut lead = agent("language-documentation-maintainer", AgentState::Working);
+        lead.cli = CliKind::Codex;
+        lead.auto_approve = true;
+        lead.full_permissions = true;
+        lead.has_pty = true;
+        let _asked = agent_host(&sock, Arc::new(std::sync::Mutex::new(Some(vec![lead.clone()]))));
+        let window = files_window();
+        connect_files(&window, "studio", sock, false);
+        ask(&window, move |app, cx| {
+            cx.resize_window(olo_kit::size(px(960.), px(440.)));
+            app.active_tree = Some("t".into());
+            app.agents = vec![lead.clone()];
+            app.choose_agent(lead.handle);
+            app.sync_terminal_for_selected(cx);
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        let labels: Vec<_> = olo_kit::lint::nodes(&window).into_iter().filter_map(|n| n.name).collect();
+        for state in ["Full Permissions", "Auto Approve on", "Terminal locked"] {
+            assert!(labels.iter().any(|s| s == state), "missing {state} in {labels:?}");
         }
         window.close();
     }
@@ -12686,14 +12866,14 @@ mod tree_rows {
             let until = std::time::Instant::now() + WAIT;
             let nodes = loop {
                 let nodes = olo_kit::lint::nodes(&advanced);
-                if nodes.iter().any(|n| n.role == "CheckBox" && n.name.as_deref() == Some("Auto Approve a’s boxes")) {
+                if nodes.iter().any(|n| n.role == "CheckBox" && n.name.as_deref() == Some("Automatically answer eligible prompts with Yes")) {
                     break nodes;
                 }
                 assert!(std::time::Instant::now() < until, "{cli:?}: its Auto Approve pane never shown: {:?}", nodes.into_iter().map(|n| (n.role, n.name)).collect::<Vec<_>>());
                 std::thread::sleep(Duration::from_millis(20));
             };
             let enabled = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).map(|n| n.enabled);
-            assert_eq!(enabled("CheckBox", "Auto Approve a’s boxes"), Some(answers), "{cli:?}: Advanced's box");
+            assert_eq!(enabled("CheckBox", "Automatically answer eligible prompts with Yes"), Some(answers), "{cli:?}: Advanced's box");
             assert_eq!(enabled("ComboBox", "Answer after"), Some(answers), "{cli:?}: its countdown");
             assert_eq!(nodes.iter().any(|n| n.name.as_deref() == Some(why)), !answers, "{cli:?}: why, said");
             advanced.close();
@@ -12717,6 +12897,15 @@ mod tree_rows {
             assert!(app.agent_menu().find_action("agent.harness").unwrap().enabled);
             app.agents[0].cli = CliKind::Command;
             assert!(app.agent_menu().find_action("agent.harness").is_none());
+            app.agents[0].state = AgentState::Idle;
+            app.agents[0].has_pty = true;
+            app.agents[0].pty_id = Some("running".into());
+            app.agents[0].cli = CliKind::Codex;
+            assert!(!app.agent_menu().find_action("agent.goal").unwrap().enabled);
+            app.status.as_mut().unwrap().native_goals = true;
+            assert!(app.agent_menu().find_action("agent.goal").unwrap().enabled);
+            app.agents[0].cli = CliKind::Pi;
+            assert!(!app.agent_menu().find_action("agent.goal").unwrap().enabled);
             cx.invalidate();
         });
         window.close();
@@ -12939,10 +13128,10 @@ mod tree_rows {
             ask(&advanced, |_, _| ());
             olo_kit::lint::nodes(&advanced)
                 .into_iter()
-                .find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("When Claude Code keeps a command for a person after Auto Approve allowed it:"))
+                .find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("If a person must decide"))
                 .and_then(|n| n.value)
         };
-        assert_eq!(kept_menu().as_deref(), Some("Answer No: it isn’t run; the agent is told why and goes on"), "the menu doesn't show what stood");
+        assert_eq!(kept_menu().as_deref(), Some("Answer No"), "the menu doesn't show what stood");
         ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::KeptYes(true), cx));
         let yes = loop {
             if let Some(set) = advanced_sets(&asked.recv_timeout(WAIT).expect("the host is asked to set Yes")) {
@@ -13475,7 +13664,7 @@ mod tree_rows {
             };
             assert_eq!(room, if alone { MIN_WIDTH } else { SIDEBAR_MIN }, "not the list's narrowest");
             assert!(
-                (button.x - m::SPACING).abs() < 0.5 && button.x + button.width <= room - m::SPACING + 0.5,
+                button.x >= m::SPACING - 0.5 && (button.x + button.width - (room - m::SPACING)).abs() < 0.5,
                 "New isn't whole within the list's insets, {room} wide: {:.1} to {:.1}",
                 button.x,
                 button.x + button.width
@@ -13550,17 +13739,94 @@ mod tree_rows {
         assert_eq!(shown(&window), None, "New's menu stayed open once chosen from");
 
         // A project shown: all four, and the same past the list's rows (a right click on the
-        // well's empty part, above New).
+        // well's empty part below the last file manager).
         ask(&window, |app, cx| {
             app.trees = vec![crate::projects::test_host::project("t", "Site", 0)];
             app.active_tree = Some("t".into());
             cx.invalidate();
         });
-        let button = new(&window);
-        click(&window, point(px(button.x + 20.0), px(button.y - 40.0)), MouseButton::Right);
+        let blank = ask(&window, |app, _| {
+            let rows = app.agent_list.rows_bounds();
+            point(rows.center().x, rows.bottom() - px(m::TIGHT))
+        });
+        click(&window, blank, MouseButton::Right);
         let offered = shown(&window).expect("no menu past the list's rows");
         assert_eq!(offered, bar(&window), "the list's own menu isn't the menu bar's");
         assert!(offered.iter().all(|(.., on)| *on), "something can't be made with a host and a project: {offered:?}");
+        window.close();
+    }
+
+    #[test]
+    fn the_selected_agent_reopens_its_terminal_from_status() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = files_window();
+        connect_files(&window, "sidebar", crate::test_dir::nowhere(), false);
+        ask(&window, |app, cx| {
+            app.active_tree = Some("t".into());
+            app.trees = vec![crate::projects::test_host::project("t", "Shop", 1)];
+            app.agents = vec![agent("builder", AgentState::Idle)];
+            app.board_pane.view = crate::board::BoardView::Board;
+            app.message(Msg::ShowAgent("builder".into()), cx);
+        });
+        let press = |role: &str, name: &str| {
+            let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == role && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap();
+            let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+            let sent = ask(&window, move |_, cx| {
+                cx.headless_click(at);
+                cx.headless_move(at, None, Default::default())
+            });
+            sent.recv_timeout(WAIT).expect("the display thread sent the click");
+            ask(&window, |_, _| ());
+        };
+        for action in ["click", "enter", "space"] {
+            press("Tab", olo_kit::words::tr("Status"));
+            assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
+            if action == "click" {
+                press("Row", "builder");
+            } else {
+                ask(&window, |app, cx| app.agent_list.focus(cx));
+                crate::projects::test_host::press_key(&window, action);
+            }
+            assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Terminal"), "{action} did not reopen the selected terminal");
+        }
+        window.close();
+    }
+
+    #[test]
+    fn opening_home_reveals_its_row_once_even_with_stopped_agents() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = files_window();
+        connect_files(&window, "home-row", crate::test_dir::nowhere(), false);
+        ask(&window, |app, cx| {
+            app.trees = vec![crate::projects::test_host::project("t", "Site", 12)];
+            app.active_tree = Some("t".into());
+            app.agents = (0..12).map(|i| agent(&format!("agent-{i}"), AgentState::Stopped)).collect();
+            app.message(Msg::SidebarShowStopped(true), cx);
+        });
+        let shown = || {
+            let rows = ask(&window, |app, _| app.agent_list.rows_bounds());
+            olo_kit::lint::nodes(&window).iter().any(|n| {
+                n.role == "Row"
+                    && n.selected == Some(true)
+                    && n.name.as_deref().is_some_and(|name| name.contains("Home"))
+                    && !n.offscreen
+                    && px(n.y) >= rows.top()
+                    && px(n.y + n.height) <= rows.bottom()
+                    && n.height == 40.
+            })
+        };
+        ask(&window, |app, cx| app.message(Msg::NewFileManager, cx));
+        assert!(shown(), "new file manager below the list");
+        ask(&window, |app, cx| {
+            app.agent_list.scroll().set_offset(cx, point(px(0.), px(0.)));
+            app.agents[0].status_note = Some("Finished".into());
+            cx.invalidate();
+        });
+        assert!(!shown(), "a status change took the list back to Home");
+        ask(&window, |app, cx| app.message(Msg::SidebarShowStopped(false), cx));
+        assert!(shown());
+        ask(&window, |app, cx| app.message(Msg::SidebarShowStopped(true), cx));
+        assert!(shown(), "Show Stopped hid the selected file manager");
         window.close();
     }
 
@@ -13907,54 +14173,34 @@ mod tree_rows {
         window.close();
     }
 
-    /// A file manager's keys (⌘1 to ⌘4, ⌘O, ⌘↑, ⌘[ and ⌘], ⇧⌘G, and their forms on Windows' and
-    /// BeOS' keys) are its menus' only while it is shown: with an agent's terminal in front
-    /// the bar holds nothing on them, so the terminal sends them on to its program as
-    /// before (it keeps a command-key chord back only for an item of the bar). One key of
-    /// each set: Icon View's, ⌘1, Ctrl+Shift+1 and Alt+1.
     #[test]
-    fn a_file_managers_keys_are_a_terminals_program_while_it_is_in_front() {
-        use olo_protocol::shortcuts::{Chord, KeyboardProfile, Platform};
+    fn numbers_change_the_files_view_only_while_files_are_in_front() {
+        use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+        if !crate::projects::test_host::alone_in("en", "tree_rows::numbers_change_the_files_view_only_while_files_are_in_front") {
+            return;
+        }
         let _lint = olo_kit::lint::Lint::new();
+        olo_kit_base::keys::set_app_id(APP_ID);
         let dir = crate::test_dir::TestDir::new("files-keys-test");
         let window = agent_then_files("files-keys-test", dir.join("d.sock"), |_, _| ());
-        // (The bar's commands on `key` with the keys of `platform`, as the app's own entries
-        // give each its keys.)
-        let bound = |platform: Platform, key: &'static str| {
-            let profile = KeyboardProfile::builtin(platform);
-            let key: Chord = key.parse().unwrap();
-            ask(&window, move |app, cx| {
-                fn commands(items: &[olo_kit::menu::MenuItem], out: &mut Vec<String>) {
-                    for item in items {
-                        match item {
-                            olo_kit::menu::MenuItem::Action(a) => out.push(a.command.to_string()),
-                            olo_kit::menu::MenuItem::Submenu(m) => commands(&m.items, out),
-                            olo_kit::menu::MenuItem::Separator => {}
-                        }
-                    }
-                }
-                let mut all = Vec::new();
-                for menu in app.menus(cx) {
-                    commands(&menu.items, &mut all);
-                }
-                all.retain(|command| {
-                    let keys = olo_protocol::app_keys::app_key(APP_ID, command).and_then(|e| olo_protocol::shortcuts::entry(e.id)).map(|e| e.keys(&profile)).unwrap_or_default();
-                    keys.iter().any(|k| k.single() == Some(key))
+        let first = |command: &str| {
+            for platform in Platform::ALL {
+                olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
+                let chosen = ask(&window, |app, cx| {
+                    let mut menus = app.menus(cx);
+                    olo_kit::menu::resolve(&mut menus, true);
+                    olo_kit::menu::find_shortcut(&menus, &olo_kit::Keystroke::parse("ctrl-shift-1").unwrap())
                 });
-                all
-            })
+                assert_eq!(chosen.as_deref(), Some(command), "{platform:?}");
+            }
         };
-        for (platform, key) in [(Platform::Mac, "Cmd+1"), (Platform::Windows, "Ctrl+Shift+1"), (Platform::Beos, "Alt+1")] {
-            assert_eq!(bound(platform, key), ["files:view-icons"], "{key} isn't Icon View's with a file manager in front");
-        }
+        first("files:view-icons");
         ask(&window, |app, cx| {
             app.choose_agent("a".into());
             app.sync_terminal_for_selected(cx);
             cx.invalidate();
         });
-        for (platform, key) in [(Platform::Mac, "Cmd+1"), (Platform::Windows, "Ctrl+Shift+1"), (Platform::Beos, "Alt+1")] {
-            assert_eq!(bound(platform, key), Vec::<String>::new(), "{key} is the bar's with a terminal in front");
-        }
+        first("tab.board");
         window.close();
     }
 }
@@ -14564,6 +14810,7 @@ mod projects_shown {
 
 #[cfg(test)]
 mod heard_while_listed {
+    mod helm_tests { include!("helm_tests.rs"); }
     use super::*;
     use crate::projects::test_host::{WAIT, ask, project};
     use olo_armada_proto::{RpcEnvelope, RpcReply};
@@ -15618,9 +15865,7 @@ mod narrow_pages {
 
 /// Chords pressed in the Agent tab's terminal, as a person presses them: what the menu bar
 /// has goes by the terminal to the bar, what it keeps goes to its program as its lock lets it.
-/// Each test runs alone, in a process of its own, as Olo Agent Armada (its id), once with a
-/// Mac's keys (⌘, which app_server sends Olo's terminals as the right Ctrl with Shift) and
-/// once with Windows' (Ctrl the command key): the keyboard's profile is the process's.
+/// Each profile runs in its own process because every window shares the keyboard profile.
 #[cfg(test)]
 mod command_keys {
     use super::*;
@@ -15633,16 +15878,15 @@ mod command_keys {
     const KEYS: &str = "OLO_ARMADA_TEST_KEYS";
 
     /// The keys of the run of `test` this is, Olo Agent Armada's id and that platform's
-    /// profile set; none in the run that starts them, once with a Mac's keys and once with
-    /// Windows', each alone in a process of its own.
+    /// profile set. Run each profile in its own process.
     fn keys_of_run(test: &str) -> Option<Platform> {
         if let Ok(keys) = std::env::var(KEYS) {
-            let platform = if keys == "windows" { Platform::Windows } else { Platform::Mac };
+            let platform = Platform::ALL.into_iter().find(|p| p.name() == keys).unwrap();
             olo_kit_base::keys::set_app_id("olo.armada");
             olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
             return Some(platform);
         }
-        for keys in ["mac", "windows"] {
+        for keys in Platform::ALL.map(|p| p.name()) {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture", "--test-threads", "1"])
                 .env(KEYS, keys)
@@ -15679,6 +15923,7 @@ mod command_keys {
     /// The keyboard to the Agent tab's terminal, shown.
     fn to_terminal(window: &WindowHandle<ArmadaApp>) {
         ask(window, |app, cx| {
+            app.close_picker(cx);
             app.tab = MainTab::Agent;
             app.terminal.focus(cx);
             cx.invalidate();
@@ -15691,9 +15936,7 @@ mod command_keys {
     /// it), and the window still answering.
     fn press_command(window: &WindowHandle<ArmadaApp>, chord: &str, platform: Platform) {
         let chord = chord.to_owned();
-        ask(window, move |_, cx| if platform == Platform::Mac { cx.headless_command_key(&chord) } else { cx.headless_key(&chord) })
-            .recv_timeout(WAIT)
-            .expect("the display thread takes the chord");
+        ask(window, move |_, cx| if platform == Platform::Windows { cx.headless_key(&chord) } else { cx.headless_command_key(&chord) }).recv_timeout(WAIT).expect("the display thread takes the chord");
         ask(window, |_, _| ());
     }
 
@@ -15745,6 +15988,29 @@ mod command_keys {
         typed.try_iter().flat_map(|w| w.bytes).collect()
     }
 
+    #[test]
+    fn section_keys_leave_plain_control_with_the_shell() {
+        let Some(platform) = keys_of_run("command_keys::section_keys_leave_plain_control_with_the_shell") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, typed) = on_agent(CliKind::Command);
+        press_command(&window, "ctrl-shift-l", platform);
+        assert_eq!(sent(&typed), b"", "a shell has no lock, but its shortcut is reserved");
+        press(&window, "ctrl-l");
+        assert_eq!(sent(&typed), [12]);
+        press_command(&window, "ctrl-shift-1", platform);
+        assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
+        press_command(&window, if platform == Platform::Windows { "ctrl-alt-4" } else { "ctrl-alt-shift-4" }, platform);
+        assert_eq!(ask(&window, |app, _| app.board_pane.view), board::BoardView::Jobs);
+        press_command(&window, &chord_of(&window, "tab.agent"), platform);
+        assert_eq!(ask(&window, |app, _| app.tab), MainTab::Agent);
+        press_command(&window, "ctrl-shift-9", platform);
+        assert!(ask(&window, |app, _| app.helm.active));
+        press_command(&window, "ctrl-shift-2", platform);
+        assert!(ask(&window, |app, cx| app.menus(cx).iter().any(|m| m.find_action("helm.needs").is_some_and(|a| a.checked))));
+        assert!(sent(&typed).is_empty());
+        window.close();
+    }
+
     /// Each chord the bar has, pressed in the terminal, is the bar's, and its program is sent
     /// nothing of it; Ctrl+E, which no item has, is the program's where the lock lets it
     /// type: in each of the terminal's locks (an agent's locked and unlocked, a shell's, a
@@ -15755,11 +16021,12 @@ mod command_keys {
     fn the_bars_chords_pressed_in_the_terminal_are_the_bars_in_each_lock() {
         let Some(platform) = keys_of_run("command_keys::the_bars_chords_pressed_in_the_terminal_are_the_bars_in_each_lock") else { return };
         let _lint = olo_kit::lint::Lint::new();
-        let (window, typed) = on_agent(CliKind::Claude);
+        let (window, _) = on_agent(CliKind::Claude);
         let say = ask(&window, |app, _| match app.current_agent().map(|a| app.terminal_lock(&a)) {
             Some(Lock::Locked(say)) => say,
             other => panic!("an agent's terminal is locked: {other:?}"),
         });
+        window.close();
         let locks = [
             ("locked", Lock::Locked(say.clone()), false),
             ("unlocked", Lock::Unlocked(say), true),
@@ -15768,25 +16035,32 @@ mod command_keys {
             ("an ended job's", Lock::Ended { why: "The job has ended.".into(), was_live: true }, false),
         ];
         for (name, lock, types) in locks {
+            // Entering Helm detaches the terminal. Start each lock on a fresh
+            // agent and try Helm last so every key reaches a live view.
+            let (window, typed) = on_agent(CliKind::Claude);
             let set = lock.clone();
             ask(&window, move |app, cx| app.terminal.update(cx, |t, cx| t.set_lock(set, cx)));
             to_terminal(&window);
-            let chords = ask(&window, bar_chords);
+            let mut chords = ask(&window, bar_chords);
+            chords.sort_by_key(|(_, command)| command == "helm");
             assert!(chords.iter().any(|(_, c)| c == "refresh"), "{name}: the bar's chords: {chords:?}");
             let _ = sent(&typed);
+            assert!(!chords.iter().any(|(c, _)| c == "ctrl-e"), "Ctrl+E is an item's");
+            press(&window, "ctrl-e");
+            assert_eq!(sent(&typed), if types { b"\x05".to_vec() } else { Vec::new() }, "{name}: Ctrl+E");
             for (chord, command) in &chords {
                 press_command(&window, chord, platform);
                 assert_eq!(sent(&typed), b"", "{name}: {command}'s {chord} was sent to the program");
+                if command == "helm" {
+                    break;
+                }
                 // (What it did undone where it moves the keyboard: another tab, a field.)
                 let set = lock.clone();
                 ask(&window, move |app, cx| app.terminal.update(cx, |t, cx| t.set_lock(set, cx)));
                 to_terminal(&window);
             }
-            assert!(!chords.iter().any(|(c, _)| c == "ctrl-e"), "Ctrl+E is an item's");
-            press(&window, "ctrl-e");
-            assert_eq!(sent(&typed), if types { b"\x05".to_vec() } else { Vec::new() }, "{name}: Ctrl+E");
+            window.close();
         }
-        window.close();
     }
 
     /// What `tools/dev/armada-copy-check` pressed by hand, until this: in a shell's terminal, Edit ▸
@@ -16131,8 +16405,44 @@ mod terminal_typing_and_status_tests {
             typed,
             pty_id: Some("pty-1".into()),
             host: "test-host".into(),
+            revoked: None,
             keys: Vec::new(),
         }
+    }
+
+    /// The first key reached the old connection but has no reply.
+    /// The second waits for a connection. Neither may go to the new one.
+    #[test]
+    fn a_denied_terminal_cannot_send_queued_or_retried_keys() {
+        use crate::transport::test_rpc::{MockRpcController, local_conn};
+
+        let dir = crate::test_dir::TestDir::new("keys-before");
+        let before = MockRpcController::new();
+        before.set_hold_replies(true);
+        let slot = TypingSlot::new();
+        slot.set(Some((local_conn(&dir, before.clone()), "test-host".into())));
+        let (events, heard) = mpsc::channel();
+        let tx = pty_writer_with(slot.clone(), "writer".into(), TEST_HANG_GUARD, move |ev| {
+            let _ = events.send(ev);
+        });
+        let mut copy = term_sync::TermSync::default();
+        let input = Some(copy.input());
+        tx.send(PtyWrite { revoked: input.clone(), ..key_write(b'a', 1) }).unwrap();
+        before.wait_until("the first key before any reply", TEST_HANG_GUARD, |c| c.bytes_on_stream(1) == b"a");
+        slot.set(None);
+        tx.send(PtyWrite { revoked: input, ..key_write(b'b', 2) }).unwrap();
+        while !matches!(heard.recv_timeout(TEST_HANG_GUARD).unwrap(), TypingTold::Went(_, _, _, 2)) {}
+        copy.deny();
+        before.set_hold_replies(false);
+
+        let next = crate::test_dir::TestDir::new("keys-after");
+        let after = MockRpcController::new();
+        slot.set(Some((local_conn(&next, after.clone()), "test-host".into())));
+        let ask = copy.ask().unwrap();
+        copy.answered(ask, term_sync::Answer::Snapshot { pty_id: "pty-1".into(), seq: Some(4), bytes: Vec::new() });
+        tx.send(PtyWrite { revoked: Some(copy.input()), ..key_write(b'c', 3) }).unwrap();
+        wait_acked(&heard, 3);
+        assert_eq!(after.bytes_on_stream(1), b"c");
     }
 
     /// Exercises pipelining (all N keys on stream #1 before reply #1 is sent), mid-stream

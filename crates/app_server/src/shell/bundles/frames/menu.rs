@@ -213,14 +213,18 @@ impl<B: Backend + 'static> AnvilState<B> {
             (Source::Panel(Some(id)), TabChoice::ShowRow) => Target::Window(id),
             (Source::Panel(Some(id)), TabChoice::Separate) => {
                 let window = self.window_by_id(id).ok_or(Block::Changed)?;
+                if window.meta().minimized.get() {
+                    self.unpark(&window);
+                    self.sync_groups();
+                }
                 if !self.ungroup_window(&window) {
                     return Err(Block::Changed);
                 }
                 self.bundles.changed();
                 return Ok(());
             }
-            (Source::Show | Source::Panel(_), TabChoice::ShowSelected) => record.bundle.show(&before.checked).ok_or(Block::Changed)?,
-            (Source::Show | Source::Panel(_), TabChoice::ShowAll) => record.bundle.show_all(&self.recent),
+            (Source::Show | Source::Panel(_), TabChoice::ShowSelected) => self.show_bundle_rows(w, Some(&before.checked)).ok_or(Block::Changed)?,
+            (Source::Show | Source::Panel(_), TabChoice::ShowAll) => self.show_bundle_rows(w, None).ok_or(Block::Changed)?,
             _ => return Err(Block::Changed),
         };
         match target {

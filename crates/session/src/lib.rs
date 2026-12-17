@@ -59,7 +59,10 @@ const USAGE: &str = "usage: olo-session [--tty-udev | --winit | --headless WxH] 
        olo-session upgrade [build|release|release:TAG|check]
                               install newer programs (from the build tree, or Olo's
                               newest release, or the release tagged TAG), then
-                              reload; `check`: ask GitHub for releases now
+                              reload. `check` checks the selected source.
+       olo-session upgrade source    show installed and selected sources as JSON
+       olo-session upgrade use official|OWNER/NAME|/absolute/build/folder
+                              check and select a source without installing
        olo-session quit       end the session
        olo-session services [--json]
                               the session's services and how each stands
@@ -187,12 +190,14 @@ pub fn run() {
     match args.first().map(String::as_str) {
         Some("reload") => signal_session(libc::SIGHUP),
         Some("upgrade") => {
-            // Which, where both are on offer: `upgrade build` or
-            // `upgrade release` (Deskbar's choice, as the person made it);
-            // or About Olo's: `upgrade check` (ask GitHub now), `upgrade
-            // release:TAG` (that release, an older one too).
-            if let Some(which) = args.get(1).and_then(|w| upgrade::Choice::read(w)) {
-                let _ = std::fs::write(upgrade::choice_path(&olo_xdg::display_name()), which.said());
+            let display = olo_xdg::display_name();
+            match upgrade::submit(&display, &args[1..]) {
+                Ok(false) => return,
+                Ok(true) => {}
+                Err(e) => {
+                    eprintln!("olo-session: {e}");
+                    std::process::exit(1);
+                }
             }
             signal_session(libc::SIGUSR2)
         }
@@ -320,8 +325,16 @@ impl Child {
         Child { argv, pid, crashes: VecDeque::new(), since: if pid > 0 { now_secs() } else { 0 }, restarts: 0, held: None, restart_asked: false }
     }
 
+    fn passwords_agent(&self) -> bool {
+        self.argv == ["olo-passwords", "--agent"]
+    }
+
+    fn deskbar(&self) -> bool {
+        self.argv.first().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "olo-deskbar"))
+    }
+
     /// The service as others are told of it.
-    fn service(&self, window_server: bool) -> olo_protocol::services::Service {
+    fn service(&self, window_server: bool, retry_pending: bool) -> olo_protocol::services::Service {
         use olo_protocol::services::State;
         let program = self.argv.first().map(|p| Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned())).unwrap_or_default();
         let state = match (self.pid > 0, self.held) {
@@ -330,7 +343,7 @@ impl Child {
             (false, Some(Held::NotWanted)) => State::NotWanted,
             (false, _) => State::GaveUp,
         };
-        olo_protocol::services::Service { program, args: self.argv.iter().skip(1).cloned().collect(), pid: self.pid, since: self.since, restarts: self.restarts, state, window_server }
+        olo_protocol::services::Service { program, args: self.argv.iter().skip(1).cloned().collect(), pid: self.pid, since: self.since, restarts: self.restarts, state, retry_pending, window_server }
     }
 }
 
@@ -400,6 +413,13 @@ fn restart_if_wanted_allowed(c: &Child) -> bool {
     c.held != Some(Held::Stopped)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ServerExit {
+    LogOut,
+    Restart,
+    GiveUp,
+}
+
 struct Session {
     links: passwords::Links,
     display: String,
@@ -413,6 +433,8 @@ struct Session {
     /// The next app_server starts in Olo Rescue (`RESCUE_AFTER`).
     rescue_next: bool,
     shell: Vec<Child>,
+    /// A failed exec leaves no child to wake us with SIGCHLD.
+    deskbar_retry: Option<Instant>,
     /// Programs an upgrade may have left on the old version: looked at
     /// 20 s after (asked again) and 90 s after (stopped).
     stale_check: Option<(Instant, u8)>,
@@ -522,6 +544,7 @@ impl Session {
             server: Child::started(Vec::new(), 0),
             rescue_next: false,
             shell: Vec::new(),
+            deskbar_retry: None,
             stale_check: None,
             leftovers: Vec::new(),
             nudge_at: None,
@@ -605,6 +628,9 @@ impl Session {
             for argv in argvs {
                 let pid = spawn_child(&argv, &[], false, real.then_some(&mut s.links)).unwrap_or(0);
                 s.shell.push(Child::started(argv, pid));
+                if pid == 0 {
+                    s.launch_failed(s.shell.len() - 1, Instant::now());
+                }
             }
         }
         s
@@ -681,6 +707,7 @@ impl Session {
             server: r.server,
             rescue_next: false,
             shell: r.shell,
+            deskbar_retry: None,
             stale_check: r.stale.map(|(at, stage)| (Instant::now() - Duration::from_secs(now_secs().saturating_sub(at)), stage)),
             leftovers: Vec::new(),
             nudge_at: r.nudge_in_ms.map(|ms| Instant::now() + Duration::from_millis(ms)),
@@ -770,10 +797,8 @@ impl Session {
         if r.reloading {
             s.reload_retaining(retained);
         } else {
+            s.links.resume_server(Instant::now());
             s.passwords_requests();
-            if s.links.needs_server() && s.passwords_agent().is_some() {
-                s.reload();
-            }
         }
         if r.nudge
             && let Some(w) = &s.upgrades
@@ -979,15 +1004,21 @@ impl Session {
 
     fn run(mut self) -> ! {
         loop {
-            match wait_signal(Duration::from_secs(2)) {
+            let maintenance = Duration::from_secs(2);
+            let timeout = self.deskbar_retry.map_or(maintenance, |at| maintenance.min(at.saturating_duration_since(Instant::now())));
+            match wait_signal(timeout) {
                 Some(libc::SIGHUP | libc::SIGUSR1) => self.reload(),
-                Some(libc::SIGUSR2) => self.upgrade(),
+                Some(libc::SIGUSR2) => {
+                    if let Some(choice) = upgrade::chosen(&self.display) {
+                        self.upgrade(choice);
+                    }
+                }
                 Some(libc::SIGIO) => self.passwords_requests(),
                 Some(libc::SIGTERM | libc::SIGINT) => self.shutdown(0),
                 _ => {}
             }
             self.reap();
-            if !self.stopping && self.links.lost_server() && self.passwords_agent().is_some() {
+            if self.take_server_reload(Instant::now()) {
                 self.reload();
             }
             self.links.collect(Instant::now);
@@ -1005,7 +1036,7 @@ impl Session {
             }
             // An upgrade asked for while a build ran, now it has finished.
             if self.upgrades.as_mut().is_some_and(|w| w.check()) {
-                self.upgrade();
+                self.upgrade(upgrade::Choice::Build);
             }
             // A release's install, done: switched to as a build's is.
             if let Some(done) = self.upgrades.as_mut().and_then(|w| w.release_installed()) {
@@ -1032,14 +1063,15 @@ impl Session {
     /// The services as others are told of them: the window server, then
     /// the shell's, in the order they were started.
     fn services(&self) -> Vec<olo_protocol::services::Service> {
-        std::iter::once(self.server.service(true)).chain(self.shell.iter().map(|c| c.service(false))).collect()
+        std::iter::once(self.server.service(true, false)).chain(self.shell.iter().map(|c| c.service(false, self.deskbar_retry.is_some() && c.deskbar()))).collect()
     }
 
     /// What's been asked about the services, answered; and the list, to
     /// those watching it, if it changed.
     fn serve_services(&mut self) {
-        let Some(control) = &mut self.control else { return };
-        control.receive();
+        if let Some(control) = &mut self.control {
+            control.receive();
+        }
         self.answer_services();
     }
 
@@ -1061,6 +1093,7 @@ impl Session {
                 Ok(Ask::Restart { program }) => self.restart_service(program),
                 Ok(Ask::RestartIfWanted { program }) => self.restart_if_wanted(program),
                 Ok(Ask::Stop { program }) => self.stop_service(program),
+                Ok(Ask::StartPasswordsIfWanted) => self.start_passwords_if_wanted(),
                 Ok(Ask::Start { program }) => self.start_service(program),
             };
             let said = match done {
@@ -1070,6 +1103,10 @@ impl Session {
             if let Some(control) = &mut self.control {
                 control.answer(i, &said, matches!(asked, Ok(Ask::Watch)));
             }
+        }
+        // Process a queued Stop before a retry, and tell watchers its result.
+        if self.deskbar_retry.is_some() {
+            self.retry_deskbar(Instant::now());
         }
         let now = self.control.as_ref().is_some_and(services::Control::watched).then(|| self.services());
         if let Some(control) = &mut self.control {
@@ -1120,6 +1157,9 @@ impl Session {
         }
         let i = self.service_index(program)?;
         let c = &mut self.shell[i];
+        if c.deskbar() {
+            self.deskbar_retry = None;
+        }
         c.held = Some(Held::Stopped);
         c.restart_asked = false;
         if c.pid > 0 {
@@ -1128,6 +1168,32 @@ impl Session {
             unsafe { libc::kill(c.pid, libc::SIGTERM) };
         }
         Ok(())
+    }
+
+    fn start_passwords_if_wanted(&mut self) -> Result<(), String> {
+        let i = self.service_index("olo-passwords")?;
+        let c = &self.shell[i];
+        if !self.real || self.stopping || !c.passwords_agent() || c.restart_asked {
+            return Err("no Passwords agent for this session".into());
+        }
+        // An open can be waiting when we resume, before the signal loop
+        // has collected the previous launch. Never return its dead PID.
+        if c.pid > 1 && c.held.is_none() {
+            self.reap_matching(c.pid);
+        }
+        let c = &self.shell[i];
+        match (c.pid, c.held) {
+            (0, Some(Held::NotWanted)) => self.start_service("olo-passwords"),
+            (2.., None) => {
+                // The upgrade launch can be about to decline because
+                // the old standalone was still listening when it began.
+                if matches!(self.links.upgrade_launch, Some(passwords::UpgradeLaunch::OnOpen(pid)) if pid == c.pid) {
+                    self.links.upgrade_launch = Some(passwords::UpgradeLaunch::OnDecline(c.pid));
+                }
+                Ok(())
+            }
+            _ => Err("the Passwords agent is unavailable".into()),
+        }
     }
 
     /// Start one that isn't running (stopped, not wanted or given up on),
@@ -1142,10 +1208,11 @@ impl Session {
         log(format!("starting {}, as asked", c.argv[0]));
         c.crashes.clear();
         c.held = None;
-        c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
-        c.since = now_secs();
-        if c.pid <= 0 {
-            c.held = Some(Held::GaveUp);
+        self.launch(i, false, Instant::now());
+        if self.shell[i].pid <= 0 {
+            if !self.shell[i].deskbar() {
+                self.shell[i].held = Some(Held::GaveUp);
+            }
             return Err(format!("{program} couldn't be started"));
         }
         Ok(())
@@ -1155,7 +1222,7 @@ impl Session {
     /// app_server needs a reload (which closes apps that can't reconnect);
     /// otherwise each upgraded Olo program re-executes in place and
     /// everything else carries on.
-    fn upgrade(&mut self) {
+    fn upgrade(&mut self, choice: upgrade::Choice) {
         let Some(w) = &mut self.upgrades else {
             log("nothing to upgrade from (not an installed session)");
             return;
@@ -1163,7 +1230,7 @@ impl Session {
         // (Which one, where Deskbar asked the person: a build or a
         // release. A release's install goes on in the background and
         // comes back through `release_installed`.)
-        let done = w.install(upgrade::chosen(&self.display));
+        let done = w.install(Some(choice));
         self.upgraded(done);
     }
 
@@ -1354,8 +1421,11 @@ impl Session {
                 log(format!("{name} (pid {pid}) is still the old version; left alone (it finishes the requests under way first)"));
             } else if let Some(by) = upgrade::started_by_another(pid) {
                 log(format!("{name} (pid {pid}) is still the old version; left alone (started by {by}, which wouldn't start it again)"));
-            } else if self.shell.iter().any(|c| c.pid == pid) {
+            } else if let Some(child) = self.shell.iter_mut().find(|c| c.pid == pid) {
                 log(format!("{name} (pid {pid}) is still the old version 90 s after the upgrade; restarting it"));
+                if child.deskbar() && child.held.is_none() {
+                    child.restart_asked = true;
+                }
                 // SAFETY: SIGTERM to our own child.
                 unsafe { libc::kill(pid, libc::SIGTERM) };
             } else {
@@ -1445,7 +1515,7 @@ impl Session {
         }
         let mut agents = self.shell.iter().filter(|c| c.argv.first().is_some_and(|name| name == "olo-passwords"));
         let child = agents.next()?;
-        (agents.next().is_none() && child.argv == ["olo-passwords", "--agent"] && child.pid > 1 && child.held.is_none() && !child.restart_asked).then_some(child.pid)
+        (agents.next().is_none() && child.passwords_agent() && child.pid > 1 && child.held.is_none() && !child.restart_asked).then_some(child.pid)
     }
 
     fn passwords_requests(&mut self) {
@@ -1485,9 +1555,11 @@ impl Session {
         // (NUDGE_AFTER_RELOAD) also fits within the offer.
         let mut offer = retained.and_then(passwords::offer);
         if old > 0 {
+            let reload = olo_protocol::services::reload::mark(&runtime_dir(), &self.display);
             // SAFETY: signalling our own child.
             unsafe { libc::kill(old, libc::SIGTERM) };
             let status = wait_status(old, Duration::from_secs(5));
+            drop(reload);
             if status.is_none() {
                 log("app_server did not stop; killing it");
                 // SAFETY: as above.
@@ -1615,33 +1687,48 @@ impl Session {
 
     /// Collect exited children; restart what should be running.
     fn reap(&mut self) {
+        self.reap_matching(-1);
+    }
+
+    fn server_exit(&mut self, status: i32, now: Instant) -> ServerExit {
+        if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
+            return ServerExit::LogOut;
+        }
+        if !note_crash(&mut self.server, now) {
+            return ServerExit::GiveUp;
+        }
+        self.rescue_next |= self.server.crashes.len() >= RESCUE_AFTER;
+        self.server.restarts += 1;
+        ServerExit::Restart
+    }
+
+    fn reap_matching(&mut self, child: i32) {
         loop {
             let mut status = 0;
             // SAFETY: plain waitpid.
-            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+            let pid = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
             if pid <= 0 {
                 return;
             }
-            let clean = libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
             if pid == self.server.pid {
                 self.server.pid = 0;
                 if self.stopping {
                     continue;
                 }
-                if clean {
-                    log("app_server exited; ending the session");
-                    self.shutdown(0);
+                match self.server_exit(status, Instant::now()) {
+                    ServerExit::LogOut => {
+                        log("app_server exited; ending the session");
+                        self.shutdown(0);
+                    }
+                    ServerExit::GiveUp => {
+                        log(format!("app_server died ({}); too many crashes, giving up", describe(status)));
+                        self.shutdown(1);
+                    }
+                    ServerExit::Restart => log(format!("app_server died ({}); restarting it", describe(status))),
                 }
-                log(format!("app_server died ({}); restarting it", describe(status)));
-                if !note_crash(&mut self.server, Instant::now()) {
-                    log("app_server keeps crashing; giving up");
-                    self.shutdown(1);
-                }
-                if self.server.crashes.len() >= RESCUE_AFTER {
+                if self.rescue_next {
                     log("app_server keeps crashing; starting it in Olo Rescue");
-                    self.rescue_next = true;
                 }
-                self.server.restarts += 1;
                 self.start_server();
                 self.repair_passwords();
             } else if let Some(i) = self.retired.iter().position(|&p| p == pid) {
@@ -1666,14 +1753,17 @@ impl Session {
                 }
                 // The greeter done (someone logging in): the login
                 // screen's session ends, for theirs to start.
-                if self.greeter && clean {
+                if self.greeter && libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
                     log("the greeter is done; ending the login screen's session");
                     self.shutdown(0);
                 }
                 let c = &mut self.shell[i];
-                if c.argv == ["olo-passwords", "--agent"] {
+                let retry = if c.passwords_agent() {
                     self.links.retire_offer();
-                }
+                    matches!(self.links.upgrade_launch.take(), Some(passwords::UpgradeLaunch::OnDecline(p)) if p == pid)
+                } else {
+                    false
+                };
                 let bus = Path::new(&c.argv[0]).file_name().is_some_and(|n| n == "olo-bus");
                 if c.held == Some(Held::Stopped) {
                     log(format!("{} stopped, as asked", c.argv[0]));
@@ -1682,9 +1772,12 @@ impl Session {
                 }
                 if std::mem::take(&mut c.restart_asked) {
                     log(format!("{} ended; starting it again, as asked", c.argv[0]));
-                    c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
-                    c.since = now_secs();
+                    self.launch(i, false, Instant::now());
                 } else if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == olo_xdg::SERVICE_NOT_WANTED {
+                    if retry {
+                        self.launch(i, false, Instant::now());
+                        continue;
+                    }
                     log(format!("{} isn't wanted (turned off); not started again", c.argv[0]));
                     c.pid = 0;
                     c.held = Some(Held::NotWanted);
@@ -1692,13 +1785,9 @@ impl Session {
                 } else {
                     log(format!("{} exited ({}); restarting it", c.argv[0], describe(status)));
                     if restart_service(c, self.real, status, Instant::now()) {
-                        c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
-                        c.since = now_secs();
-                        c.restarts += 1;
+                        self.launch(i, true, Instant::now());
                     } else {
-                        log(format!("{} keeps exiting; leaving it stopped", c.argv[0]));
-                        c.pid = 0;
-                        c.held = Some(Held::GaveUp);
+                        self.give_up(i);
                     }
                 }
                 // A new bus: the services on the old one (its portal and
@@ -1724,13 +1813,89 @@ impl Session {
         }
     }
 
-    /// Start again the services left stopped for crashing, their crashes
-    /// forgotten.
+    /// A Deskbar that cannot start gets the same five retries as one
+    /// that exits. Space out failed execs even if other children exit.
+    fn launch(&mut self, i: usize, automatic: bool, now: Instant) {
+        let c = &mut self.shell[i];
+        if c.deskbar() {
+            self.deskbar_retry = None;
+        }
+        c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
+        if c.pid > 0 || !c.deskbar() {
+            c.since = now_secs();
+            c.restarts += u32::from(automatic);
+        } else {
+            self.launch_failed(i, now);
+        }
+    }
+
+    fn launch_failed(&mut self, i: usize, now: Instant) {
+        let c = &mut self.shell[i];
+        if c.deskbar() {
+            if note_crash(c, now) {
+                self.deskbar_retry = Some(now + Duration::from_secs(2));
+            } else {
+                self.give_up(i);
+            }
+        }
+    }
+
+    fn retry_deskbar(&mut self, now: Instant) {
+        if self.deskbar_retry.is_some_and(|at| now >= at) {
+            self.deskbar_retry = None;
+            if let Ok(i) = self.service_index("olo-deskbar")
+                && self.shell[i].pid == 0
+                && self.shell[i].held.is_none()
+            {
+                self.launch(i, true, now);
+            }
+        }
+    }
+
+    fn give_up(&mut self, i: usize) {
+        let c = &mut self.shell[i];
+        log(format!("{} failed too often; leaving it stopped", c.argv[0]));
+        c.pid = 0;
+        c.held = Some(Held::GaveUp);
+    }
+
+    /// A new build may fix a crash. Keep Deskbar off if asked.
     fn restart_stopped(&mut self) {
-        for c in self.shell.iter_mut().filter(|c| c.pid == 0) {
+        for i in 0..self.shell.len() {
+            let c = &mut self.shell[i];
+            if self.real && c.passwords_agent() {
+                // An older supervisor retried before exec, leaving the old
+                // reason attached to the new PID. If that launch declines,
+                // try once from this image with the private connection.
+                match c.held {
+                    Some(Held::Stopped | Held::GaveUp) => continue,
+                    Some(Held::NotWanted) => {
+                        c.held = None;
+                        if c.pid == 0 {
+                            c.crashes.clear();
+                            self.launch(i, false, Instant::now());
+                            let pid = self.shell[i].pid;
+                            self.links.upgrade_launch = (pid > 1).then_some(passwords::UpgradeLaunch::OnOpen(pid));
+                            continue;
+                        }
+                        if c.pid > 1 && !c.restart_asked {
+                            self.links.upgrade_launch = Some(passwords::UpgradeLaunch::OnDecline(c.pid));
+                        }
+                    }
+                    None => (),
+                }
+            }
+            if c.pid != 0 || (c.deskbar() && matches!(c.held, Some(Held::Stopped | Held::NotWanted))) {
+                continue;
+            }
             log(format!("starting {} again", c.argv[0]));
             c.crashes.clear();
-            c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
+            if c.deskbar() {
+                c.held = None;
+                self.launch(i, false, Instant::now());
+            } else {
+                c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
+            }
         }
     }
 
@@ -2080,6 +2245,19 @@ fn now_secs() -> u64 {
 mod test_dir;
 
 #[cfg(test)]
+/// Starts `c`, a program just copied: another test forking while the
+/// copy was open for writing keeps it busy (ETXTBSY) for a moment.
+fn spawn_just_copied(c: &mut std::process::Command) -> std::process::Child {
+    for _ in 0..50 {
+        match c.spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            r => return r.unwrap(),
+        }
+    }
+    panic!("{c:?} stayed busy");
+}
+
+#[cfg(test)]
 mod tmpdir_tests {
     #[test]
     fn the_selected_ssh_agent_applies_at_sign_in_unless_the_login_supplied_one() {
@@ -2170,19 +2348,10 @@ mod retire_tests {
 mod service_restart_tests {
     use super::*;
 
-    /// A service stopped in Preferences stays stopped when Mail opens.
-    /// An explicit Restart still starts the same program.
-    #[test]
-    fn restart_requests_dispatch_conditionally_and_unconditionally() {
-        use olo_protocol::services::State;
-        let dir = test_dir::with_limit("services-", 85);
-        let path = |name: &str| dir.path().join(name);
+    pub(super) fn with_service(dir: &Path, service: Child) -> Session {
+        let path = |name: &str| dir.join(name);
         let socket = |name: &str| UnixListener::bind(path(name)).unwrap();
-        // Use the test executable in list mode so the stand-in exits on its own.
-        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), path("olo-mail")).unwrap();
-        let mut mail = Child::started(vec![path("olo-mail").to_string_lossy().into_owned(), "--list".into(), "--exact".into(), "unused".into()], 0);
-        mail.held = Some(Held::Stopped);
-        let mut session = Session {
+        Session {
             links: passwords::Links::default(),
             display: String::new(),
             wayland: socket("wayland"),
@@ -2192,7 +2361,8 @@ mod service_restart_tests {
             backend: Vec::new(),
             server: Child::started(Vec::new(), 0),
             rescue_next: false,
-            shell: vec![mail],
+            shell: vec![service],
+            deskbar_retry: None,
             stale_check: None,
             leftovers: Vec::new(),
             nudge_at: None,
@@ -2213,7 +2383,192 @@ mod service_restart_tests {
             starting: false,
             greeter: false,
             control: Some(services::Control::new(path("services"), socket("services"))),
+        }
+    }
+
+    fn missing_bar(dir: &Path) -> Session {
+        let bar = dir.join("olo-deskbar");
+        with_service(dir, Child::started(vec![bar.to_string_lossy().into_owned(), "--list".into(), "--exact".into(), "unused".into()], 0))
+    }
+
+    #[test]
+    fn an_upgrade_respects_a_deskbar_stop() {
+        let dir = test_dir::with_limit("services-", 85);
+        let mut session = missing_bar(dir.path());
+        assert!(session.start_service("olo-deskbar").is_err());
+        session.stop_service("olo-deskbar").unwrap();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), dir.path().join("olo-deskbar")).unwrap();
+        session.retry_deskbar(Instant::now() + CRASH_WINDOW);
+        session.restart_stopped();
+        let service = &session.services()[1];
+        if service.pid > 0 {
+            wait_status(service.pid, Duration::from_secs(30));
+        }
+        assert_eq!(service.state, olo_protocol::services::State::Stopped);
+        assert!(!service.retry_pending);
+    }
+
+    #[test]
+    fn deskbar_can_start_on_the_fifth_retry_but_gets_no_sixth() {
+        for misses in [4, 5] {
+            let dir = test_dir::with_limit("services-", 85);
+            let mut session = missing_bar(dir.path());
+            let mut now = Instant::now();
+            session.launch(0, false, now);
+            assert!(session.services()[1].retry_pending);
+            for _ in 0..misses {
+                now += Duration::from_secs(3);
+                session.retry_deskbar(now);
+                // A signal at the same instant must not spend another try.
+                session.retry_deskbar(now);
+            }
+            std::os::unix::fs::symlink(std::env::current_exe().unwrap(), dir.path().join("olo-deskbar")).unwrap();
+            session.retry_deskbar(now + Duration::from_secs(3));
+            let service = &session.services()[1];
+            if service.pid > 0 {
+                assert_eq!(wait_status(service.pid, Duration::from_secs(30)), Some(0));
+            }
+            assert_eq!(service.pid > 0, misses == 4);
+            assert!(!service.retry_pending);
+            if misses == 5 {
+                session.start_service("olo-deskbar").unwrap();
+                assert_eq!(wait_status(session.services()[1].pid, Duration::from_secs(30)), Some(0));
+            }
+        }
+    }
+
+    // Only this disposable supervisor may reap all its children. Its
+    // stand-in declines every launch, as when a standalone already owns
+    // the window. An upgrade or an explicit open gets one attempt.
+    #[test]
+    fn passwords_can_start_once_after_the_old_session_gave_up_its_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        const CASE: &str = "OLO_TEST_PASSWORDS_RETRY";
+        if std::env::var_os(CASE).is_none() {
+            let dir = test_dir::with_limit("pw-", 80);
+            let session = dir.path().join("olo-session");
+            let app = dir.path().join("olo-passwords");
+            std::fs::copy(std::env::current_exe().unwrap(), &session).unwrap();
+            std::fs::write(&app, format!("#!/bin/sh\necho \"$1\" >> launches\nif [ -p hold ]; then read -r line < hold; fi\nexit {}\n", olo_xdg::SERVICE_NOT_WANTED)).unwrap();
+            std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let output = crate::spawn_just_copied(
+                Command::new(session)
+                    .env_clear()
+                    .env(CASE, "1")
+                    .env("HOME", dir.path())
+                    .env("TMPDIR", dir.path())
+                    .env("XDG_RUNTIME_DIR", dir.path())
+                    .current_dir(dir.path())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped()),
+            )
+            .wait_with_output()
+            .unwrap();
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+        // SAFETY: the fixture drives reap itself, outside the signal loop.
+        unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) };
+        let argv = vec!["olo-passwords".into(), "--agent".into()];
+        let mut session = with_service(Path::new("."), Child::started(argv.clone(), 0));
+        session.real = true;
+        let opens = || std::fs::read_to_string("launches").unwrap_or_default().lines().count();
+        let reap = |session: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(75);
+            while session.shell[0].pid > 0 {
+                assert!(Instant::now() < deadline, "Passwords kept restarting");
+                session.reap();
+                std::thread::yield_now();
+            }
         };
+        for (early, expected) in [(true, 1), (false, 3)] {
+            let pid = if early { 0 } else { spawn(&argv, &[]).unwrap() };
+            session.shell[0].pid = pid;
+            session.shell[0].held = Some(Held::NotWanted);
+            session.restart_stopped();
+            reap(&mut session);
+            assert_eq!(opens(), expected, "old launch reaped before upgrade: {early}");
+        }
+        let request = |session: &mut Session| {
+            session.control.as_mut().unwrap().pending.push_back((0, Ok(serde_json::from_str(r#"{"do":"start_passwords_if_wanted"}"#).unwrap())));
+            session.answer_services();
+        };
+        for held in [Held::Stopped, Held::GaveUp] {
+            session.shell[0].held = Some(held);
+            session.restart_stopped();
+            request(&mut session);
+            assert_eq!(session.shell[0].pid, 0);
+            assert_eq!(session.shell[0].held, Some(held));
+        }
+        // Hold the first child through the open, then let it decline.
+        // Two opens while an on-demand launch is alive share one child.
+        // An open during an upgrade launch gets one replacement.
+        for (upgrade, expected) in [(false, 4), (true, 6)] {
+            // SAFETY: private directory, terminated name.
+            assert_eq!(unsafe { libc::mkfifo(c"hold".as_ptr(), 0o600) }, 0);
+            let mut gate = std::fs::OpenOptions::new().read(true).write(true).open("hold").unwrap();
+            session.shell[0].held = Some(Held::NotWanted);
+            if upgrade {
+                session.restart_stopped();
+            } else {
+                request(&mut session);
+            }
+            request(&mut session);
+            std::io::Write::write_all(&mut gate, b"go\ngo\n").unwrap();
+            reap(&mut session);
+            std::fs::remove_file("hold").unwrap();
+            assert_eq!(opens(), expected, "overlap with upgrade: {upgrade}");
+        }
+
+        // On resume, Services can answer a waiting open before the
+        // supervisor enters its signal loop and reaps the old launch.
+        let old = spawn(&argv, &[]).unwrap();
+        session.shell[0].pid = old;
+        session.shell[0].held = Some(Held::NotWanted);
+        session.restart_stopped();
+        // SAFETY: observe this test's own child and leave it for Session.
+        unsafe {
+            let mut info = std::mem::zeroed();
+            assert_eq!(libc::waitid(libc::P_PID, old as _, &mut info, libc::WEXITED | libc::WNOWAIT), 0);
+        }
+        assert!(services::signalled(session.control.as_ref().unwrap().fd()));
+        let mut open = std::os::unix::net::UnixStream::connect("services").unwrap();
+        open.set_read_timeout(Some(Duration::from_secs(75))).unwrap();
+        std::io::Write::write_all(&mut open, b"{\"do\":\"start_passwords_if_wanted\"}\n").unwrap();
+        session.serve_services();
+        let said: olo_protocol::services::Said = serde_json::from_reader(open).unwrap();
+        reap(&mut session);
+        let olo_protocol::services::Said::Services { services } = said else { panic!("open refused") };
+        assert!(services[1].pid > 1);
+        assert_ne!(services[1].pid, old, "sent the opener to an exited agent");
+        assert_eq!(opens(), 8);
+
+        // Stop takes precedence even while an inherited child is on its
+        // way out. An open arriving before reap cannot undo that Stop.
+        session.shell[0].pid = spawn(&argv, &[]).unwrap();
+        session.restart_stopped();
+        session.stop_service("olo-passwords").unwrap();
+        request(&mut session);
+        reap(&mut session);
+        assert_eq!(session.shell[0].held, Some(Held::Stopped));
+        request(&mut session);
+        assert_eq!(session.shell[0].pid, 0);
+    }
+
+    /// A service stopped in Preferences stays stopped when Mail opens.
+    /// An explicit Restart still starts the same program.
+    #[test]
+    fn restart_requests_dispatch_conditionally_and_unconditionally() {
+        use olo_protocol::services::State;
+        let dir = test_dir::with_limit("services-", 85);
+        let path = |name: &str| dir.path().join(name);
+        // Use the test executable in list mode so the stand-in exits on its own.
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), path("olo-mail")).unwrap();
+        let mut mail = Child::started(vec![path("olo-mail").to_string_lossy().into_owned(), "--list".into(), "--exact".into(), "unused".into()], 0);
+        mail.held = Some(Held::Stopped);
+        let mut session = with_service(dir.path(), mail);
         for (request, expected) in [
             (r#"{"do":"restart_if_wanted","program":"olo-mail"}"#, State::Stopped),
             (r#"{"do":"restart","program":"olo-mail"}"#, State::Running),

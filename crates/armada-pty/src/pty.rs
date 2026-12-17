@@ -313,9 +313,7 @@ const BASE_ENV_ALLOWLIST: &[&str] = &[
     "CLAUDE_CODE_TMPDIR",
 ];
 
-/// The providers' keys the daemon may be given: each harness is given its own provider's
-/// alone (`provider_keys_for`), a command none.
-pub const PROVIDER_KEYS: &[&str] = &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"];
+pub use olo_armada_proto::programs::PROVIDER_KEYS;
 
 fn env_key_allowed(k: &str) -> bool {
     k.starts_with("LC_") || BASE_ENV_ALLOWLIST.contains(&k)

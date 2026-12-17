@@ -65,8 +65,8 @@ fn legend_items(app: &Activity, p: &Palette, keys: &[&str], names: &[&str]) -> V
 }
 
 /// A figure with no line on the graph: no swatch.
-fn figure(name: &str, value: impl Into<SharedString>) -> LegendItem {
-    LegendItem { color: transparent_black(), name: SharedString::from(name.to_owned()), value: value.into() }
+fn figure(name: &'static str, value: impl Into<SharedString>) -> LegendItem {
+    LegendItem { color: transparent_black(), name: tr(name).into(), value: value.into() }
 }
 
 /// A graph of `keys` (the first filled, its unit the graph's), scaled
@@ -590,7 +590,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let mut out = Vec::new();
     // Everything.
     let keys = ["cpu", "cpu-user", "cpu-system", "cpu-iowait"];
-    let items = legend_items(app, &p, &keys, &["Busy", "User", "System", "I/O wait"]);
+    let items = legend_items(app, &p, &keys, &[tr("Busy"), tr("User"), tr("System"), tr("I/O wait")]);
     let caption = if sys.cpu_model.is_empty() { count(sys.cores as u64, "1 core", "{n} cores") } else { sys.cpu_model.clone() };
     out.push(
         Card::new("cpu", "CPU")
@@ -624,7 +624,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         let mut card = Card::new("frequencies", "Frequencies").caption_within("Each cluster's cores change speed together; the governor decides how", inner);
         let field_w = 220.0f32.min(inner);
         for (k, pol) in sys.policies.iter().enumerate() {
-            let label: SharedString = format!("{}: {} – {}, now {}", names[k], ghz(pol.min), ghz(pol.max), ghz(pol.now)).into();
+            let label: SharedString = olo_kit::tr!("{}: {} to {}, now {}", names[k], ghz(pol.min), ghz(pol.max), ghz(pol.now)).into();
             let chosen = pol.governors.iter().position(|g| *g == pol.governor).unwrap_or(0);
             let options: Vec<SharedString> = pol.governors.iter().map(|g| SharedString::from(g.clone())).collect();
             let label_w = f32::from(style::text_width(label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
@@ -650,7 +650,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // Idle states: how deeply the cores sleep when there's nothing to do.
     if !sys.idle_states.is_empty() {
         let busy = app.latest("cpu").unwrap_or(0.0);
-        let mut rows: Vec<(String, String)> = vec![("Running".into(), olo_kit::tr!("{}% of the time", format!("{:.1}", busy)))];
+        let mut rows: Vec<(String, String)> = vec![(tr("Running").into(), olo_kit::tr!("{}% of the time", format!("{:.1}", busy)))];
         for st in &sys.idle_states {
             let what = if st.what.is_empty() { st.name.clone() } else { format!("{} ({})", st.name, st.what) };
             rows.push((what, olo_kit::tr!("{}% of the time, waking in {} µs", format!("{:.1}", st.share), st.latency_us)));
@@ -670,11 +670,11 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
 
     // Load.
     let rows: Vec<(String, String)> = vec![
-        (olo_kit::words::tr("Load average").into(), format!("{:.2}, {:.2}, {:.2} (1, 5 and 15 minutes)", sys.load[0], sys.load[1], sys.load[2])),
-        ("Processes".into(), value(app, "processes")),
-        ("Threads".into(), value(app, "threads")),
+        (olo_kit::words::tr("Load average").into(), olo_kit::tr!("{} (1, 5 and 15 minutes)", format!("{:.2}, {:.2}, {:.2}", sys.load[0], sys.load[1], sys.load[2]))),
+        (tr("Processes").into(), value(app, "processes")),
+        (tr("Threads").into(), value(app, "threads")),
         (olo_kit::words::tr("Context switches").into(), value(app, "switches")),
-        ("Interrupts".into(), value(app, "interrupts")),
+        (tr("Interrupts").into(), value(app, "interrupts")),
         (olo_kit::words::tr("Page faults").into(), value(app, "faults")),
     ];
     out.push(Card::new("load", "Load").child(facts_two(rows, inner)).child(div().h(px(m::SPACING))).child(graph(app, None, &["load"], None, GRAPH, cx)).into_any_element());
@@ -683,9 +683,9 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
 
 fn cluster_name(pol: &crate::sample::Policy) -> String {
     match (pol.cores.first(), pol.cores.last()) {
-        (Some(a), Some(b)) if a != b => format!("Cores {}–{}", a + 1, b + 1),
-        (Some(a), _) => format!("Core {}", a + 1),
-        _ => format!("Cluster {}", pol.id),
+        (Some(a), Some(b)) if a != b => olo_kit::tr!("Cores {} to {}", a + 1, b + 1),
+        (Some(a), _) => olo_kit::tr!("Core {}", a + 1),
+        _ => olo_kit::tr!("Cluster {}", pol.id),
     }
 }
 
@@ -698,8 +698,8 @@ fn memory(app: &Activity, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec<Eleme
     let total = field("MemTotal");
     let mut out = Vec::new();
     let keys = ["memory", "cached", "swap"];
-    let items = legend_items(app, &p, &keys, &["Used", "Cached", "Swap"]);
-    let caption = format!("of {} · {} available", format_size(total), format_size(field("MemAvailable")));
+    let items = legend_items(app, &p, &keys, &[tr("Used"), tr("Cached"), tr("Swap")]);
+    let caption = olo_kit::tr!("of {} · {} available", format_size(total), format_size(field("MemAvailable")));
     let used = app.latest("memory").unwrap_or(0.0);
     let cached = app.latest("cached").unwrap_or(0.0);
     let hue = |k: &str| app.source(k).map_or(olo_kit::opaque_grey(0.5, 1.0), |i| c(p.hue(app.sources[i].color)));
@@ -722,14 +722,14 @@ fn memory(app: &Activity, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec<Eleme
         .flat_map(|z| {
             let ratio = if z.compressed > 0 { z.original as f64 / z.compressed as f64 } else { 0.0 };
             [
-                (format!("{} holds", z.name), format!("{} of {}", format_size(z.original), format_size(z.disk_size))),
+                (olo_kit::tr!("{} holds", z.name), olo_kit::tr!("{} of {}", format_size(z.original), format_size(z.disk_size))),
                 (olo_kit::words::tr("Compressed to").into(), format!("{} ({ratio:.1} : 1, {})", format_size(z.compressed), z.algorithm)),
-                ("Using".into(), olo_kit::tr!("{} of memory", format_size(z.used))),
+                (tr("Using").into(), olo_kit::tr!("{} of memory", format_size(z.used))),
             ]
         })
         .collect();
     if rows.is_empty() {
-        rows.push(("Swap".into(), format!("{} of {}", value(app, "swap"), format_size(field("SwapTotal")))));
+        rows.push((tr("Swap").into(), olo_kit::tr!("{} of {}", value(app, "swap"), format_size(field("SwapTotal")))));
     }
     let prow: Vec<(String, String)> = sys
         .pressure
@@ -771,7 +771,7 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
     for d in &sys.disks {
         let keys = [format!("disk:{}:read", d.name), format!("disk:{}:write", d.name), format!("disk:{}:busy", d.name)];
         let k: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let mut items = legend_items(app, &p, &k[..2], &["Read", "Written"]);
+        let mut items = legend_items(app, &p, &k[..2], &[tr_keyed("Disk Read", "Read"), tr_keyed("Disk Written", "Written")]);
         items.push(figure("Busy", value(app, &keys[2])));
         items.push(figure("Requests", format!("{:.0}/s", d.iops)));
         items.push(figure("Each takes", format!("{:.2} ms", d.latency_ms)));
@@ -780,26 +780,26 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
         let health = ctrl.as_ref().and_then(|c| sys.health.iter().find(|(n, _)| n == c)).map(|(_, h)| h.clone());
         let hrows: Vec<(String, String)> = match &health {
             Some(Some(h)) => vec![
-                ("Health".into(), olo_kit::tr!("{}, {}% of its life used", h.verdict(), h.used)),
-                ("Spare".into(), olo_kit::tr!("{}% left (warns under {}%)", h.spare, h.spare_threshold)),
-                ("Written".into(), format_size(h.written_bytes.min(u64::MAX as u128) as u64)),
-                ("Read".into(), format_size(h.read_bytes.min(u64::MAX as u128) as u64)),
-                (olo_kit::words::tr("Powered on").into(), format!("{} hours, {} times", h.power_on_hours, h.power_cycles)),
+                (tr("Health").into(), olo_kit::tr!("{}, {}% of its life used", tr(h.verdict()), h.used)),
+                (tr("Spare").into(), olo_kit::tr!("{}% left (warns under {}%)", h.spare, h.spare_threshold)),
+                (tr_keyed("Disk Written", "Written").into(), format_size(h.written_bytes.min(u64::MAX as u128) as u64)),
+                (tr_keyed("Disk Read", "Read").into(), format_size(h.read_bytes.min(u64::MAX as u128) as u64)),
+                (olo_kit::words::tr("Powered on").into(), olo_kit::tr!("{} hours, {} times", h.power_on_hours, h.power_cycles)),
                 (olo_kit::words::tr("Unsafe shutdowns").into(), h.unsafe_shutdowns.to_string()),
                 (olo_kit::words::tr("Media errors").into(), h.media_errors.to_string()),
-                ("Temperature".into(), Unit::Celsius.format(h.temperature)),
+                (tr("Temperature").into(), Unit::Celsius.format(h.temperature)),
             ],
-            Some(None) => vec![("Health".into(), olo_kit::words::tr("Needs full access").into())],
+            Some(None) => vec![(tr("Health").into(), olo_kit::words::tr("Needs full access").into())],
             None => Vec::new(),
         };
         let kind = if d.rotational {
-            "hard disk"
+            tr("hard disk")
         } else if d.removable {
-            "removable"
+            tr("removable")
         } else {
-            "solid-state"
+            tr("solid-state")
         };
-        let caption = format!("{} · {} {kind}", if d.model.is_empty() { "Disk" } else { &d.model }, format_size(d.size));
+        let caption = format!("{} · {} {kind}", if d.model.is_empty() { tr("Disk") } else { &d.model }, format_size(d.size));
         let figure_text = Unit::Rate.format(app.latest(&keys[0]).unwrap_or(0.0) + app.latest(&keys[1]).unwrap_or(0.0));
         let mut card = named_card(format!("disk-{}", d.name), d.name.clone(), "Disk", Some(figure_text), caption, inner)
             .child(graph(app, Some(me), &k[..2], None, GRAPH, cx))
@@ -813,7 +813,7 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
     // Volumes.
     let mut volumes = Card::new("volumes", "Volumes");
     for v in &sys.volumes {
-        let title: SharedString = format!("{}{}", v.mount, if v.read_only { " (read-only)" } else { "" }).into();
+        let title: SharedString = if v.read_only { olo_kit::tr!("{} (read-only)", v.mount) } else { v.mount.clone() }.into();
         let detail: SharedString = match (v.size, v.free) {
             (Some(s), Some(f)) => olo_kit::tr!("{} free of {}", format_size(f), format_size(s)),
             _ => olo_kit::words::tr("On the network").into(),
@@ -866,7 +866,7 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
         );
     }
     out.push(volumes.into_any_element());
-    let items = legend_items(app, &p, &["psi-io", "psi-io-full"], &["Some waiting", "All waiting"]);
+    let items = legend_items(app, &p, &["psi-io", "psi-io-full"], &[tr("Some waiting"), tr("All waiting")]);
     out.push(
         Card::new("io-pressure", "I/O Pressure")
             .caption("Time tasks waited for disks")
@@ -886,14 +886,14 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Elemen
     for n in &app.system.interfaces {
         let keys = [format!("net:{}:rx", n.name), format!("net:{}:tx", n.name)];
         let k: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let mut items = legend_items(app, &p, &k, &["In", "Out"]);
+        let mut items = legend_items(app, &p, &k, &[tr_keyed("Network In", "In"), tr_keyed("Network Out", "Out")]);
         items.push(figure("Received", format_size(n.received)));
         items.push(figure("Sent", format_size(n.sent)));
         if n.errors + n.drops > 0 {
             items.push(figure("Errors", n.errors.to_string()));
             items.push(figure("Dropped", n.drops.to_string()));
         }
-        let mut cap = vec![if n.up { "Connected".to_owned() } else { olo_kit::words::tr("Not connected").to_owned() }];
+        let mut cap = vec![if n.up { tr("Connected").to_owned() } else { olo_kit::words::tr("Not connected").to_owned() }];
         cap.extend(n.addresses.iter().filter(|a| !a.starts_with("fe80")).cloned());
         if !n.mac.is_empty() && n.mac != "00:00:00:00:00:00" {
             cap.push(n.mac.clone());
@@ -914,7 +914,7 @@ fn network(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Elemen
     let rows: Vec<Busy> = busy
         .iter()
         .take(8)
-        .map(|pr| (pr.pid, format!("{} ({})", pr.name, pr.pid), format!("{} in · {} out", Unit::Rate.format(pr.received.unwrap_or(0.0)), Unit::Rate.format(pr.sent.unwrap_or(0.0)))))
+        .map(|pr| (pr.pid, format!("{} ({})", pr.name, pr.pid), olo_kit::tr!("{} in · {} out", Unit::Rate.format(pr.received.unwrap_or(0.0)), Unit::Rate.format(pr.sent.unwrap_or(0.0)))))
         .collect();
     let caption = if app.access == Access::Full { "TCP's bytes, each second" } else { "TCP's bytes, each second (other users' need full access)" };
     let mut card = Card::new("net-programs", "Programs Using the Network").caption_within(caption, inner);
@@ -1002,19 +1002,19 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
         // busiest of them): Intel's render and media, NVIDIA's graphics,
         // encoder and decoder.
         let mut keys: Vec<&str> = vec![&busy];
-        let mut names = vec!["Busy"];
+        let mut names = vec![tr("Busy")];
         if app.source(&media).is_some() && app.source(&render).is_some() {
             keys = vec![&render, &media];
-            names = vec!["Render", "Media"];
+            names = vec![tr("Render"), tr("Media")];
         } else if app.source(&encode).is_some() {
             keys = vec![&render, &encode, &decode];
-            names = vec!["Graphics", "Encoder", "Decoder"];
+            names = vec![tr("Graphics"), tr("Encoder"), tr("Decoder")];
         }
         let mut items = legend_items(app, &p, &keys, &names);
-        items.extend(legend_items(app, &p, &[&jobs], &["Jobs"]));
-        let state = if g.asleep { " · asleep: nothing is using it" } else { "" };
+        items.extend(legend_items(app, &p, &[&jobs], &[tr("Jobs")]));
+        let caption = if g.asleep { olo_kit::tr!("{} driver · asleep: nothing is using it", g.driver) } else { olo_kit::tr!("{} driver", g.driver) };
         out.push(
-            named_card(format!("gpu-{i}"), g.name.clone(), "GPU", Some(value(app, &busy)), format!("{} driver{state}", g.driver), inner)
+            named_card(format!("gpu-{i}"), g.name.clone(), "GPU", Some(value(app, &busy)), caption, inner)
                 .child(graph(app, if i == 0 { Some(me) } else { None }, &keys, Some(100.0), GRAPH + 40.0, cx))
                 .child(div().h(px(m::TIGHT)))
                 .child(legend_el(items, inner, cx))
@@ -1023,7 +1023,7 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
         let mut pair = Vec::new();
         if app.source(&power).is_some() {
             pair.push(
-                Card::new(SharedString::from(power.clone()), "Power")
+                Card::new(SharedString::from(power.clone()), tr_keyed("Electrical Power", "Power").to_owned())
                     .figure(value(app, &power))
                     .caption("What it draws")
                     .child(graph(app, None, &[&power], None, GRAPH * 0.8 + 16.0, cx))
@@ -1040,7 +1040,7 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
         }
         if app.source(&freq).is_some() {
             pair.push(
-                Card::new(SharedString::from(freq.clone()), "Clock")
+                Card::new(SharedString::from(freq.clone()), tr_keyed("GPU Clock", "Clock").to_owned())
                     .figure(value(app, &freq))
                     .caption("How fast it runs now")
                     .child(graph(app, None, &[&freq], None, GRAPH * 0.8 + 16.0, cx))
@@ -1091,18 +1091,18 @@ fn gpu(app: &Activity, me: &Me, area: f32, inner: f32, cx: &Cx<Activity>) -> Vec
 /// (`Activity::frame_history`): each `(key, name, hue)` a line, the first
 /// filled, read by `unit`, `GRAPH` tall over the span chosen, with a
 /// legend of each line's latest under it.
-fn history_graph(app: &Activity, id: &str, lines: &[(&str, &str, olo_theme::Hue)], unit: fn(f64) -> String, max: Option<f64>, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
+fn history_graph(app: &Activity, id: &str, lines: &[(&str, &'static str, olo_theme::Hue)], unit: fn(f64) -> String, max: Option<f64>, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let series: Vec<Series> = lines
         .iter()
         .enumerate()
-        .filter_map(|(i, (key, name, hue))| Some(Series::new(SharedString::from(name.to_string()), c(p.hue(*hue)), app.frame_history.get(*key)?.clone()).fill(i == 0)))
+        .filter_map(|(i, (key, name, hue))| Some(Series::new(SharedString::from(tr(name)), c(p.hue(*hue)), app.frame_history.get(*key)?.clone()).fill(i == 0)))
         .collect();
     let items: Vec<LegendItem> = lines
         .iter()
         .map(|(key, name, hue)| {
             let latest = app.frame_history.get(*key).and_then(|q| q.back()).map(|(_, v)| unit(*v)).unwrap_or_else(|| "—".into());
-            LegendItem { color: c(p.hue(*hue)), name: SharedString::from(name.to_string()), value: latest.into() }
+            LegendItem { color: c(p.hue(*hue)), name: SharedString::from(tr(name)), value: latest.into() }
         })
         .collect();
     let mut g = Graph::live(SharedString::from(format!("activity-{id}")), series, app.time_clock())
@@ -1142,15 +1142,15 @@ fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Eleme
         let hz = d.refresh_mhz as f64 / 1000.0;
         let frame_ms = 1000.0 / hz.max(1.0);
         let rows: Vec<(String, String)> = vec![
-            ("Refresh".into(), olo_kit::tr!("{} Hz, {} ms a frame", format!("{:.0}", hz), format!("{:.1}", frame_ms))),
-            ("Now".into(), if d.resting { olo_kit::words::tr("Resting: nothing new on it").into() } else { olo_kit::tr!("{} frames a second", format!("{:.0}", d.fps)) }),
-            ("Dropped".into(), olo_kit::tr!("{} in the last minute, {} of {} in all", d.late_minute, style::thousands(d.late as usize), style::thousands(d.frames as usize))),
-            ("Drawing".into(), olo_kit::tr!("{} typically, {} at the 95th percentile, {} to {}", ms(d.render_p50_us), ms(d.render_p95_us), ms(d.render_min_us), ms(d.render_max_us))),
-            ("Pacing".into(), olo_kit::tr!("{} of each frame kept for drawing: a frame starts {} after the vblank", ms(d.budget_us), ms(d.delay_us))),
-            ("Pointer".into(), if d.cursor_plane { olo_kit::words::tr("On a plane of its own: moving it draws nothing").into() } else { olo_kit::words::tr("Drawn into each frame").into() }),
-            ("Scan-out".into(), if d.scanout.is_empty() { "—".into() } else { d.scanout.clone() }),
+            (tr("Refresh").into(), olo_kit::tr!("{} Hz, {} ms a frame", format!("{:.0}", hz), format!("{:.1}", frame_ms))),
+            (tr("Now").into(), if d.resting { olo_kit::words::tr("Resting: nothing new on it").into() } else { olo_kit::tr!("{} frames a second", format!("{:.0}", d.fps)) }),
+            (tr("Dropped").into(), olo_kit::tr!("{} in the last minute, {} of {} in all", d.late_minute, style::thousands(d.late as usize), style::thousands(d.frames as usize))),
+            (tr("Drawing").into(), olo_kit::tr!("{} typically, {} at the 95th percentile, {} to {}", ms(d.render_p50_us), ms(d.render_p95_us), ms(d.render_min_us), ms(d.render_max_us))),
+            (tr("Pacing").into(), olo_kit::tr!("{} of each frame kept for drawing: a frame starts {} after the vblank", ms(d.budget_us), ms(d.delay_us))),
+            (tr("Pointer").into(), if d.cursor_plane { olo_kit::words::tr("On a plane of its own: moving it draws nothing").into() } else { olo_kit::words::tr("Drawn into each frame").into() }),
+            (tr("Scan-out").into(), if d.scanout.is_empty() { "—".into() } else { d.scanout.clone() }),
         ];
-        let figure = if d.resting { "resting".to_owned() } else { format!("{:.0} fps", d.fps) };
+        let figure = if d.resting { tr("resting").to_owned() } else { format!("{:.0} fps", d.fps) };
         let caption = match d.late_minute {
             0 => olo_kit::words::tr("Every frame on time this last minute").to_owned(),
             1 => olo_kit::words::tr("A frame dropped in the last minute").to_owned(),
@@ -1266,7 +1266,7 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
             )
         };
         let card = Card::new("ai-commands", "Command Suggestions")
-            .figure(if app.model_on { "On" } else { "Off" })
+            .figure(if app.model_on { tr("On") } else { tr("Off") })
             .caption_within(caption, inner)
             .child(para(about, ink.dim))
             .child(div().h(px(m::SPACING)))
@@ -1360,9 +1360,9 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         let rate = if h.interval_us > 0 { format!("{} Hz", (1_000_000 / h.interval_us.max(1)).min(8000)) } else { "—".to_owned() };
         let ms = |us: u64| format!("{:.0} ms", us as f64 / 1000.0);
         let rows: Vec<(String, String)> = vec![
-            ("Reports".into(), olo_kit::tr!("{} in the last second, at {}", h.reports_second, rate)),
+            (tr("Reports").into(), olo_kit::tr!("{} in the last second, at {}", h.reports_second, rate)),
             (
-                "Gaps".into(),
+                tr("Gaps").into(),
                 if h.gaps_minute == 0 {
                     olo_kit::words::tr("None in the last minute").into()
                 } else {
@@ -1370,7 +1370,7 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
                 },
             ),
         ];
-        let figure = if h.reports_second > 0 { rate.clone() } else { "still".to_owned() };
+        let figure = if h.reports_second > 0 { rate.clone() } else { tr("still").to_owned() };
         let caption = if h.gaps_minute > 0 {
             "Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)"
         } else {
@@ -1408,9 +1408,9 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
             0 => olo_kit::words::tr("where the scheduler puts it").to_owned(),
         };
         let mut rows: Vec<(String, String)> = vec![
-            ("Reports".into(), if t.reports_second > 0 { olo_kit::tr!("{} in the last second", t.reports_second) } else { olo_kit::words::tr("None in the last second").into() }),
+            (tr("Reports").into(), if t.reports_second > 0 { olo_kit::tr!("{} in the last second", t.reports_second) } else { olo_kit::words::tr("None in the last second").into() }),
             (
-                "Latency".into(),
+                tr("Latency").into(),
                 if t.reports_minute > 0 {
                     olo_kit::tr!(
                         "{} typically, {} at the 99th percentile, the longest {} ({} reports in the last minute)",
@@ -1423,11 +1423,11 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
                     "—".into()
                 },
             ),
-            ("Palms".into(), palms),
+            (tr("Palms").into(), palms),
         ];
         if t.model {
             rows.push((
-                "Tested".into(),
+                tr("Tested").into(),
                 olo_kit::tr!("{}% of palms caught, {}% of fingers taken for palms, on touches kept back", format!("{:.0}", t.palms_caught * 100.0), format!("{:.1}", t.fingers_lost * 100.0)),
             ));
         }
@@ -1440,15 +1440,15 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
                 let size = if s.by_size > 0 { format!(" {}", olo_kit::tr!("({} by their size)", s.by_size)) } else { String::new() };
                 olo_kit::tr!("{} touches in the last minute, {} taken for palms{}", s.touches, s.palms, size)
             };
-            rows.push(("Judged".into(), judged));
+            rows.push((tr("Judged").into(), judged));
             if s.model && s.us_p50 > 0 {
                 rows.push((olo_kit::words::tr("The model").into(), olo_kit::tr!("{} µs a report typically, the longest {} µs", s.us_p50, s.us_max)));
             }
         }
-        rows.push((olo_kit::words::tr("Runs on").into(), olo_kit::tr!("app_server's main thread: nice {}{}, {}", t.nice, if t.realtime { ", realtime" } else { "" }, core)));
+        rows.push((olo_kit::words::tr("Runs on").into(), olo_kit::tr!("app_server's main thread: nice {}{}, {}", t.nice, if t.realtime { format!(", {}", tr("realtime")) } else { String::new() }, core)));
         // (Half a frame at 120 Hz: a touch waiting that long shows.)
         let slow = t.reports_minute > 0 && t.latency_p99_us > 4_000;
-        let figure = if t.reports_minute > 0 { us(t.latency_p50_us) } else { "still".to_owned() };
+        let figure = if t.reports_minute > 0 { us(t.latency_p50_us) } else { tr("still").to_owned() };
         let caption = if slow {
             "Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy"
         } else if t.reports_minute > 0 {
@@ -1476,14 +1476,14 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     {
         let a = &app.inputs;
         let rows: Vec<(String, String)> = vec![
-            ("Clicks".into(), olo_kit::tr!("{} in the last minute", style::thousands(a.clicks_minute as usize))),
-            ("Scrolling".into(), olo_kit::tr!("{} steps in the last minute (a wheel's notches, a touchpad's moves)", style::thousands(a.scrolls_minute as usize))),
-            ("Gestures".into(), olo_kit::tr!("{} begun in the last minute (swipes, pinches, holds)", style::thousands(a.gestures_minute as usize))),
-            ("Keys".into(), olo_kit::tr!("{} pressed in the last minute", style::thousands(a.keys_minute as usize))),
+            (tr("Clicks").into(), olo_kit::tr!("{} in the last minute", style::thousands(a.clicks_minute as usize))),
+            (tr("Scrolling").into(), olo_kit::tr!("{} steps in the last minute (a wheel's notches, a touchpad's moves)", style::thousands(a.scrolls_minute as usize))),
+            (tr("Gestures").into(), olo_kit::tr!("{} begun in the last minute (swipes, pinches, holds)", style::thousands(a.gestures_minute as usize))),
+            (tr("Keys").into(), olo_kit::tr!("{} pressed in the last minute", style::thousands(a.keys_minute as usize))),
         ];
         let busy = a.clicks_minute + a.scrolls_minute + a.gestures_minute + a.keys_minute;
         let card = Card::new("inputs-activity", "What You Did")
-            .figure(if busy > 0 { olo_kit::tr!("{} a minute", style::thousands(busy as usize)) } else { "nothing".into() })
+            .figure(if busy > 0 { olo_kit::tr!("{} a minute", style::thousands(busy as usize)) } else { tr("Nothing").into() })
             .caption_within("Each kind of input in the last minute: how many, never which keys", inner);
         let graph = history_graph(
             app,
@@ -1512,21 +1512,21 @@ fn sensors(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let sys = &app.system;
     let mut out = Vec::new();
     if let Some(b) = &sys.battery {
-        let mut rows: Vec<(String, String)> = vec![("Status".into(), b.status.clone())];
+        let mut rows: Vec<(String, String)> = vec![(tr("Status").into(), battery_status(&b.status).to_owned())];
         if !b.health.is_empty() {
-            rows.push(("Health".into(), b.health.clone()));
+            rows.push((tr("Health").into(), olo_kit::words::of_text(&b.health).to_string()));
         }
         if b.design > 0.0 {
-            rows.push(("Holds".into(), olo_kit::tr!("{} Wh of {} Wh new ({}%)", format!("{:.1}", b.full), format!("{:.1}", b.design), format!("{:.0}", b.full / b.design * 100.0))));
+            rows.push((tr_keyed("Capacity", "Holds").into(), olo_kit::tr!("{} Wh of {} Wh new ({}%)", format!("{:.1}", b.full), format!("{:.1}", b.design), format!("{:.0}", b.full / b.design * 100.0))));
         }
-        rows.push(("Now".into(), format!("{:.1} Wh", b.energy)));
-        rows.push(("Cycles".into(), b.cycles.to_string()));
-        rows.push(("Power".into(), Unit::Watts.format(b.watts.abs())));
-        rows.push(("Voltage".into(), format!("{:.2} V", b.volts)));
+        rows.push((tr("Now").into(), format!("{:.1} Wh", b.energy)));
+        rows.push((tr("Cycles").into(), b.cycles.to_string()));
+        rows.push((tr_keyed("Electrical Power", "Power").into(), Unit::Watts.format(b.watts.abs())));
+        rows.push((tr("Voltage").into(), format!("{:.2} V", b.volts)));
         if b.watts.abs() > 0.5 {
             let hours = if b.status == "Charging" { (b.full - b.energy) / b.watts.abs() } else { b.energy / b.watts.abs() };
             let label = if b.status == "Charging" { "Full in" } else { "Lasts" };
-            rows.push((label.into(), duration(hours * 3600.0)));
+            rows.push((tr(label).into(), duration(hours * 3600.0)));
         }
         let hue = if b.capacity < 15.0 { olo_theme::Hue::Red } else { olo_theme::Hue::Green };
         out.push(
@@ -1561,7 +1561,8 @@ fn sensors(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
                 mini(app, key, short, None, cx)
             })
             .collect();
-        out.push(Card::new(format!("sensors-{title}"), title).caption_within(caption, inner).child(mini_grid(cells, inner)).into_any_element());
+        let heading = if unit == Unit::Watts { tr_keyed("Electrical Power", title) } else { tr(title) };
+        out.push(Card::new(format!("sensors-{title}"), heading.to_owned()).caption_within(caption, inner).child(mini_grid(cells, inner)).into_any_element());
     }
     out
 }
@@ -1625,7 +1626,7 @@ fn fan_words(cool: &crate::sample::Cooling) -> (String, Option<&'static str>, Op
             (still, ours.map(fact).or(Some("Auto")), None)
         }
         // Chosen and not what the fans are doing: said, with why.
-        (Some(p), _) if !cool.amiss.is_empty() => (olo_kit::tr!("{} profile · not in force: {}", p.label(), cool.amiss), Some(fact(p)), Some(olo_kit::tr!("Not in force: {}", cool.amiss))),
+        (Some(p), _) if !cool.amiss.is_empty() => (olo_kit::tr!("{} profile · not in force: {}", tr(p.label()), cool.amiss), Some(fact(p)), Some(olo_kit::tr!("Not in force: {}", cool.amiss))),
         (Some(p), _) => {
             let (short, level) = match cool.level.as_str() {
                 "auto" if let Some(fault) = olo_system::fans::CurveFault::parse(&cool.why) => {
@@ -1634,9 +1635,9 @@ fn fan_words(cool: &crate::sample::Cooling) -> (String, Option<&'static str>, Op
                 "" | "auto" => (olo_kit::words::tr("left to the firmware for now").to_owned(), olo_kit::words::tr("Left to the firmware for now").to_owned()),
                 "curve" => (olo_kit::words::tr("on Olo’s fan curve").to_owned(), olo_kit::words::tr("Olo’s fan curve").to_owned()),
                 "full-speed" => (olo_kit::words::tr("full speed").to_owned(), olo_kit::words::tr("Full speed").to_owned()),
-                n => (olo_kit::tr!("level {} of 7", n), format!("{n} of 7")),
+                n => (olo_kit::tr!("level {} of 7", n), olo_kit::tr!("{} of {}", n, 7)),
             };
-            (olo_kit::tr!("{} profile · {}", p.label(), short), Some(fact(p)), Some(level))
+            (olo_kit::tr!("{} profile · {}", tr(p.label()), short), Some(fact(p)), Some(level))
         }
         (None, "") => (String::new(), None, None),
         (None, _) => (olo_kit::words::tr("Auto profile · the firmware's own curve").to_owned(), Some("Auto: the firmware's own curve"), None),
@@ -1695,31 +1696,31 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     }
     if let Some(h) = app.frame_history.get("cooling.throttled") {
         let color = c(p.hue(olo_theme::Hue::Orange));
-        series.push(Series::new("Throttled", color, h.clone()).top(nice_ceiling(seen(h)).max(1.0)).format(|v| Unit::PerSecond.format(v)));
-        items.push(LegendItem { color, name: "Throttled".into(), value: latest(h).map_or_else(|| "–".into(), |v| Unit::PerSecond.format(v)).into() });
+        series.push(Series::new(tr("Throttled"), color, h.clone()).top(nice_ceiling(seen(h)).max(1.0)).format(|v| Unit::PerSecond.format(v)));
+        items.push(LegendItem { color, name: tr("Throttled").into(), value: latest(h).map_or_else(|| "–".into(), |v| Unit::PerSecond.format(v)).into() });
     }
     let g = Graph::live("activity-fans", series, app.graph_clock()).span(span).grid(grid_for(app.settings.span)).smooth(app.settings.smooth).plain();
 
     let (caption, profile, level) = fan_words(cool);
     let mut rows: Vec<(String, String)> = Vec::new();
     if let Some(profile) = profile {
-        rows.push(("Profile".into(), profile.into()));
+        rows.push((tr("Profile").into(), tr(profile).into()));
     }
     if let Some(level) = level {
-        rows.push(("Level".into(), level));
+        rows.push((tr("Level").into(), level));
     }
     if cool.level != olo_system::fans::STUCK && olo_system::fans::Profile::parse(&cool.profile).is_some_and(|p| p.ours()) && !cool.why.is_empty() {
         // (An ASUS laptop's: why its curve isn't in force, said in words;
         // the curve's own points are the service's log's.)
         match (cool.level.as_str(), olo_system::fans::CurveFault::parse(&cool.why)) {
             ("curve", _) => {}
-            (_, Some(fault)) => rows.push(("Because".into(), curve_fault(&fault))),
-            _ => rows.push(("Because".into(), cool.why.clone())),
+            (_, Some(fault)) => rows.push((tr("Because").into(), curve_fault(&fault))),
+            _ => rows.push((tr("Because").into(), cool.why.clone())),
         }
     }
     if let Some(n) = cool.throttled {
         let long = cool.throttled_ms.filter(|ms| *ms >= 1000).map(|ms| format!(", {}", olo_kit::tr!("{} in all", duration(ms as f64 / 1000.0)))).unwrap_or_default();
-        rows.push(("Throttled".into(), if n == 0 { olo_kit::words::tr("Never since the computer started").into() } else { olo_kit::tr!("{} since the computer started{}", times(n), long) }));
+        rows.push((tr("Throttled").into(), if n == 0 { olo_kit::words::tr("Never since the computer started").into() } else { olo_kit::tr!("{} since the computer started{}", times(n), long) }));
         if let Some((minute, open)) = app.throttled_lately() {
             let lately = match (minute, open) {
                 (_, 0) => olo_kit::words::tr("Not since this window opened").to_owned(),
@@ -1807,6 +1808,11 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
     );
 
     // Tuning: the kernel's knobs.
+    let tuning = Card::new("tuning", tr_keyed("Kernel Tuning", "Tuning").to_owned());
+    if sys.tunables.is_empty() {
+        out.push(tuning.child(StringView::new("None just now").height(FACT_ROW).color(style::card_ink(&p).dim)).into_any_element());
+        return out;
+    }
     let list_h = (sys.tunables.len() as f32 * m::LIST_ROW + HEADER_HEIGHT + 6.0).min(360.0);
     let caption = if app.access == Access::Full { "Double-click one to change it" } else { "Double-click one to change it (with full access)" };
     let cells: Rc<Vec<[String; 3]>> = Rc::new(sys.tunables.iter().map(|(k, v)| [k.clone(), v.clone(), crate::sample::tunable_description(k).to_owned()]).collect());
@@ -1828,9 +1834,7 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
         let Some(cl) = menu_cells.get(row) else { return };
         menu::context_menu(cx, Menu::new("").item("Change…", format!("tune:{}", cl[0])), at, crate::runs(menued));
     });
-    out.push(
-        Card::new("tuning", "Tuning").caption_within(caption, inner).child(div().h(px(list_h)).flex().flex_col().child(div().flex_1().min_h_0().flex().flex_col().child(list))).into_any_element(),
-    );
+    out.push(tuning.caption_within(caption, inner).child(div().h(px(list_h)).flex().flex_col().child(div().flex_1().min_h_0().flex().flex_col().child(list))).into_any_element());
     out
 }
 
@@ -1913,7 +1917,7 @@ fn view_menu(app: &Activity, v: usize) -> Menu {
         (Group::Disks, "Disks"),
         (Group::Network, "Network Interfaces"),
         (Group::Gpu, "GPU"),
-        (Group::Pressure, "Pressure"),
+        (Group::Pressure, tr_keyed("Resource Pressure", "Pressure")),
         (Group::Sensors, "Sensors"),
     ];
     for s in app.sources.iter().filter(|s| s.group == Group::Main) {
@@ -1981,7 +1985,7 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     let favoured = st.favoured.as_ref().map_or_else(|| "—".to_owned(), |(pid, app_id)| format!("{app_id} ({pid})"));
     let rows: Vec<(String, String)> = if st.running {
         vec![
-            ("Favoured".into(), favoured),
+            (tr("Favoured").into(), favoured),
             (
                 olo_kit::words::tr("Olo's own").into(),
                 match st.raised.len() {
@@ -1990,11 +1994,10 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
                 },
             ),
             (
-                "Lowered".into(),
+                tr("Lowered").into(),
                 match st.lowered.len() {
-                    0 => "Nothing".to_owned(),
-                    1 => "1 process".to_owned(),
-                    n => format!("{n} processes"),
+                    0 => tr("Nothing").to_owned(),
+                    n => count(n as u64, "1 process", "{n} processes"),
                 },
             ),
             (olo_kit::words::tr("Memory free").into(), format!("{:.0}%", st.memory_available)),
@@ -2008,12 +2011,12 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
     } else {
         "Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs."
     };
-    let figure_text = if st.running { "On" } else { "Off" };
+    let figure_text = if st.running { tr("On") } else { tr("Off") };
     let caption = match (st.running, urgent, st.findings.len()) {
         (false, ..) => String::new(),
         (true, 0, 0) => olo_kit::words::tr("Nothing found").to_owned(),
-        (true, 0, n) => format!("{n} finding{}", if n == 1 { "" } else { "s" }),
-        (true, u, n) => format!("{n} finding{}, {u} urgent", if n == 1 { "" } else { "s" }),
+        (true, 0, n) => count(n as u64, "1 finding", "{n} findings"),
+        (true, u, n) => format!("{}, {}", count(n as u64, "1 finding", "{n} findings"), olo_kit::tr!("{} urgent", u)),
     };
     let mut card = Card::new("supervisor", "Supervisor").figure(figure_text).caption_within(caption, inner).child(para(about, ink.dim)).child(div().h(px(m::SPACING)));
     if !rows.is_empty() {
@@ -2028,12 +2031,12 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
 
     // Each finding: why, how sure, and what to do.
     for f in &st.findings {
-        let title = format!("{}: {}", f.kind.title(), f.name);
+        let title = format!("{}: {}", tr(f.kind.title()), f.name);
         let since = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(f.since);
         let ago = std::time::SystemTime::now().duration_since(since).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        let caption = olo_kit::tr!("{}pid {} · found {} ago", if f.urgent { "Urgent · " } else { "" }, f.pid, duration(ago));
+        let caption = olo_kit::tr!("{}pid {} · found {} ago", if f.urgent { format!("{} · ", tr("Urgent")) } else { String::new() }, f.pid, duration(ago));
         let alarm = c(if f.urgent { p.failure } else { p.warning });
-        let mut card = named_card(format!("finding-{}-{}", f.pid, f.kind as u8), title, "Finding", Some(format!("{:.0}% sure", f.confidence * 100.0)), caption, inner)
+        let mut card = named_card(format!("finding-{}-{}", f.pid, f.kind as u8), title, "Finding", Some(olo_kit::tr!("{}% sure", format!("{:.0}", f.confidence * 100.0))), caption, inner)
             .figure_ink(alarm)
             .child(para(f.summary.clone(), ink.text))
             .child(div().h(px(m::TIGHT)));
@@ -2056,8 +2059,8 @@ fn supervisor(app: &Activity, me: &Me, inner: f32, _: &Cx<Activity>) -> Vec<Elem
         // Each wrapped: what it is, then what was done and why.
         let mut card = Card::new("lowered", "Lowered").caption("Background work, so the rest stays quick");
         for l in st.lowered.iter().take(SHOWN) {
-            let unit = l.unit.as_ref().map(|u| format!(", {u} idle")).unwrap_or_default();
-            card = card.child(para(format!("{} ({}): nice {} → {}, {} scheduling, {} I/O{unit}, as {}", l.name, l.pid, l.nice_before, l.nice, l.policy, l.io, l.why), ink.text));
+            let unit = l.unit.as_ref().map(|u| format!(", {}", olo_kit::tr!("{} idle", u))).unwrap_or_default();
+            card = card.child(para(olo_kit::tr!("{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}", l.name, l.pid, l.nice_before, l.nice, l.policy, l.io, unit, l.why), ink.text));
         }
         let more = st.lowered.len().saturating_sub(SHOWN);
         if more > 0 {
@@ -2115,6 +2118,176 @@ mod tests {
         assert_eq!(w.iter().sum::<f32>() + 2.0 * GAP, 800.0);
         assert_eq!(columns(400.0, 6, 250.0, 3).len(), 1);
         assert_eq!(columns(800.0, 2, 250.0, 3).len(), 2);
+    }
+
+    use olo_kit::{Child, View, WindowOptions, lint::Lint};
+
+    // Keep Activity and the inspector in child views so closing a test
+    // window neither saves settings nor tells the hub to quit.
+    struct Page<V: View>(Child<V>);
+    impl<V: View> View for Page<V> {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            self.0.element()
+        }
+    }
+
+    fn shared(section: Section) -> crate::Shared {
+        let settings = crate::Settings { section, ..Default::default() };
+        crate::Shared { settings, access: Access::Mine, sections: crate::sections_for(false, false), supervisor: Default::default(), clock: std::time::Instant::now() }
+    }
+
+    fn page(section: Section, cx: &mut Cx<Activity>) -> Activity {
+        let pollers = crate::Pollers { frames: std::sync::mpsc::channel().0, model_ask: std::sync::mpsc::channel().0 };
+        let cpu = crate::Source { key: "cpu".into(), name: "CPU".into(), unit: Unit::Percent, color: olo_theme::Hue::Blue, max: Some(100.0), group: Group::Main };
+        Activity::new(shared(section), crate::sample::Control::new(1000), [vec![cpu], vec![]], pollers, cx)
+    }
+
+    #[test]
+    fn german_battery_facts_distinguish_power_from_energy() {
+        crate::test_language::in_language("de", || {
+            let mut lint = Lint::new();
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 900.0, 620.0),
+                |cx| Page(cx.new_view(|cx| {
+                    let mut app = page(Section::Sensors, cx);
+                    app.sources.push(crate::Source { key: "battery".into(), name: "Battery".into(), unit: Unit::Percent, color: olo_theme::Hue::Green, max: Some(100.0), group: Group::Sensors });
+                    app.system.battery = Some(crate::sample::Battery { status: "Charging".into(), cycles: 13, watts: 5.0, ..Default::default() });
+                    app
+                })),
+                |_, _| {},
+            );
+            for name in ["Jetzt", "Zyklen", "Leistung", "Spannung"] {
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(name)), "{name}");
+            }
+            assert!(nodes.iter().any(|n| n.value.as_deref() == Some("Wird geladen")));
+        });
+    }
+
+    #[test]
+    fn german_inspector_translates_tabs_and_access_but_keeps_command_text() {
+        use crate::inspector::{Inspector, Msg};
+
+        crate::test_language::in_language("de", || {
+            let mut lint = Lint::new();
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Example", 950.0, 620.0),
+                |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 0, shared(Section::Processes), None, cx))),
+                |view, cx| view.0.update(cx, |v, cx| {
+                    let details = crate::Details { command: vec!["Parent".into()], ..Default::default() };
+                    v.message(Msg::Details(Ok(Box::new(details))), cx);
+                }),
+            );
+            for name in ["Offene Dateien", "Ressourcen", "Kontextwechsel"] {
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(name)), "{name}");
+            }
+            for value in ["Braucht Vollzugriff", "Parent"] {
+                assert!(nodes.iter().any(|n| n.value.as_deref() == Some(value)), "{value}");
+            }
+        });
+    }
+
+    #[test]
+    fn narrow_inspector_shows_the_list_below_the_translated_menu() {
+        use crate::inspector::{Inspector, Msg};
+
+        crate::test_language::in_language("de", || {
+            let mut lint = Lint::new();
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Example", 460.0, 720.0),
+                |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 4, shared(Section::Processes), None, cx))),
+                |view, cx| view.0.update(cx, |v, cx| {
+                    let details = crate::Details { environment: Some(vec![("LANG".into(), "C".into())]), ..Default::default() };
+                    v.message(Msg::Details(Ok(Box::new(details))), cx);
+                }),
+            );
+            let menu = nodes.iter().find(|n| n.role == "ComboBox" && n.value.as_deref() == Some("Umgebung")).unwrap();
+            let row = nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("LANG"))).unwrap();
+            let scroll = nodes.iter().find(|n| n.name.as_deref() == Some("Scroll Left")).unwrap();
+            assert!(menu.y + menu.height <= row.y && row.y + row.height <= scroll.y);
+        });
+    }
+
+    fn resources(width: f32, height: f32) -> Vec<olo_kit::commands::UiNode> {
+        use crate::inspector::{Inspector, Msg, Seen};
+
+        Lint::new().tree_after(
+            &WindowOptions::new("Example", width, height),
+            |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 5, shared(Section::Processes), Some(Seen { cores: 64, ..Default::default() }), cx))),
+            |view, cx| {
+                view.0.update(cx, |v, cx| {
+                    let limits = ["seconds", "bytes", "processes", "files", "locks", "signals", "us", "ticks"].map(|units| crate::details::Limit {
+                        name: "Max cpu time".into(),
+                        units: units.into(),
+                        soft: "1024".into(),
+                        ..Default::default()
+                    });
+                    v.message(Msg::Details(Ok(Box::new(crate::Details { limits: limits.into(), oom_score: Some(666), ..Default::default() }))), cx);
+                })
+            },
+        )
+    }
+
+    #[test]
+    fn resources_translate_known_units_but_keep_byte_values_and_unknown_units() {
+        crate::test_language::in_language("de", || {
+            let nodes = resources(900.0, 780.0);
+            let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
+            for unit in ["Sekunden", "Byte", "Prozesse", "Dateien", "Sperren", "Signale", "µs", "ticks"] {
+                assert!(rows.iter().any(|row| row.ends_with(unit)), "{unit}: {rows:?}");
+            }
+            assert!(rows.iter().any(|row| row.contains("1.0 KB") && row.ends_with("Byte")));
+        });
+    }
+
+    #[test]
+    fn resources_separate_memory_from_affinity_and_leave_room_for_limits() {
+        // At the default English size all 64 cores fit above Apply.
+        let nodes = resources(666.0, 520.0);
+        let apply = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Apply"))).unwrap();
+        let cores = nodes.iter().filter(|n| n.role == "CheckBox" && n.height >= m::MARK_ROW && n.y + n.height + m::TIGHT <= apply.y);
+        assert_eq!(cores.count(), 64);
+
+        for (width, height) in [(740.0, 520.0), (349.0, 720.0), (618.0, 361.0), (1254.0, 225.0)] {
+            let nodes = resources(width, height);
+            let button = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Apply"))).unwrap();
+            let memory = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Out of memory:").trim_end_matches(':'))).unwrap();
+            let first = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some("1")).unwrap();
+            if memory.x > button.x + button.width {
+                assert!((first.y + first.height / 2.0 - memory.y - memory.height / 2.0).abs() < 1.0, "{width} pt");
+            } else {
+                assert!(memory.y >= button.y + button.height + m::SECTION, "{width} pt");
+            }
+            assert!(nodes.iter().any(|n| n.role == "Row" && n.y > memory.y && n.y + n.height < height), "{width} pt");
+        }
+    }
+
+    #[test]
+    fn tuning_shows_a_table_only_when_settings_are_readable() {
+        let mut lint = Lint::new();
+        for width in [407.0, 1000.0] {
+            for rows in [0, 3] {
+                let nodes = lint.tree_after(
+                    &WindowOptions::new("Activity Monitor", width, 750.0),
+                    move |cx| {
+                        Page(cx.new_view(|cx| {
+                            let mut app = page(Section::System, cx);
+                            app.system.tunables = crate::sample::TUNABLES.iter().take(rows).map(|(k, _)| (k.to_string(), "60".into())).collect();
+                            app
+                        }))
+                    },
+                    |page, cx| page.0.update(cx, |app, cx| app.scroll.scroll_to_bottom(cx)),
+                );
+                let named = |s| nodes.iter().any(|n| n.name.as_deref() == Some(tr(s)));
+                assert!(named("Tuning"), "{width} pt");
+                assert_eq!(named("Setting"), rows != 0, "{width} pt, {rows} rows");
+                assert_eq!(named("None just now"), rows == 0);
+                for &(key, _) in &crate::sample::TUNABLES[..rows] {
+                    assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|text| text.contains(key))), "{width} pt, {key}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -169,28 +169,28 @@ impl Bundles {
             return;
         }
         for Stack { place, frame } in stacks {
-            let mut here = BTreeMap::<u64, Vec<u64>>::new();
+            let mut here = BTreeMap::<u64, Vec<&Tab>>::new();
             for tab in &frame.tabs {
                 if let Some(saved) = self.returns.waiting.get(&tab.id) {
-                    here.entry(saved.bundle).or_default().push(tab.id);
+                    here.entry(saved.bundle).or_default().push(tab);
                 }
             }
-            for (id, ids) in here {
+            for (id, tabs) in here {
                 let existing = self.records.iter_mut().find(|r| r.bundle.id == id);
                 let bundle = if let Some(record) = existing {
                     if !frame.tabs.iter().any(|t| record.bundle.places.contains_key(&t.id)) {
                         // Another stack already owns this bundle.
-                        for w in ids {
-                            self.returns.waiting.remove(&w);
+                        for tab in tabs {
+                            self.returns.waiting.remove(&tab.id);
                         }
                         continue;
                     }
                     &mut record.bundle
                 } else {
-                    if ids.len() < 2 {
+                    if tabs.len() < 2 {
                         continue;
                     }
-                    let saved = &self.returns.waiting[&ids[0]];
+                    let saved = &self.returns.waiting[&tabs[0].id];
                     let bundle = Bundle {
                         id,
                         automatic: frame.app_kind(),
@@ -200,6 +200,7 @@ impl Bundles {
                         last_number: saved.last_number,
                         places: BTreeMap::new(),
                         inside: BTreeSet::new(),
+                        minimized: BTreeSet::new(),
                         revealed: BTreeSet::new(),
                         former_front: frame.front,
                         target: Target::Window(frame.front),
@@ -208,8 +209,15 @@ impl Bundles {
                     self.records.push(Record { place: place.clone(), bundle, view: Default::default() });
                     &mut self.records.last_mut().unwrap().bundle
                 };
-                for w in ids {
+                for tab in tabs {
+                    let w = tab.id;
                     let saved = self.returns.waiting.remove(&w).unwrap();
+                    // The first windows back may all be minimized. They
+                    // were already hidden before this sync, so they must
+                    // still be able to join a later visible window.
+                    if tab.minimized {
+                        bundle.minimized.insert(w);
+                    }
                     bundle.places.insert(w, saved.number);
                     bundle.last_number = bundle.last_number.max(saved.last_number);
                     bundle.app_only |= saved.app_only;
@@ -270,6 +278,59 @@ mod tests {
         let mut next = Bundles::default();
         next.resume("sam", serde_json::from_slice(&login).unwrap());
         (next, back)
+    }
+
+    #[test]
+    fn minimized_windows_can_return_before_the_rest_of_the_bundle() {
+        for hidden in [false, true] {
+            let (mut before, mut places) = saved();
+            let mut original = stack(&[1, 2, 3, 4]);
+            if !hidden {
+                before.record_mut(1).unwrap().bundle.open(&original.frame).unwrap();
+            }
+            for (tab, p) in original.frame.tabs.iter_mut().zip(&mut places) {
+                tab.minimized = hidden || tab.id <= 2;
+                p.minimized = tab.minimized;
+            }
+            before.reconcile(vec![original]);
+            for (i, p) in places.iter_mut().enumerate() {
+                p.bundle = before.save_tab(i as u64 + 1).map(Box::new);
+            }
+            let (mut next, back) = reload(&before, places);
+            let returned = |ids: &[u64], hidden| {
+                let mut group = stack(ids);
+                group.place.hidden = hidden;
+                for (tab, p) in group.frame.tabs.iter_mut().zip(&back) {
+                    tab.minimized = p.minimized;
+                }
+                group
+            };
+            for (i, p) in back.iter().enumerate() {
+                next.claim(11 + i as u64, &p.app_id, p.key.as_deref(), p);
+                if i == 1 {
+                    next.reconcile(vec![returned(&[11, 12], next.hidden_group(11))]);
+                }
+            }
+            // The newcomers must join the same stack as the first pair.
+            assert_eq!(next.hidden_group(11), next.hidden_group(14));
+            let ids = [11, 12, 13, 14];
+            next.reconcile(vec![returned(&ids, next.hidden_group(14))]);
+            let b = next.of(11).unwrap();
+            let frame = returned(&ids, None).frame;
+            assert_eq!(b.members(&frame).collect::<Vec<_>>(), [11, 12, 14]);
+            if hidden {
+                assert_eq!(next.hidden_selection(11), Some(13));
+                assert_eq!(next.unhide(11).unwrap(), ids);
+                next.reconcile(vec![stack(&ids)]);
+                let shown = next.of(11).unwrap();
+                assert_eq!(shown.target(), Target::Window(13));
+                assert_eq!(shown.members(&stack(&ids).frame).collect::<Vec<_>>(), [11, 12, 14]);
+            } else {
+                assert_eq!(b.target(), Target::Bundle);
+                let rows = b.rows(&frame, &next.session, str::to_owned, |_| unreachable!());
+                assert_eq!(rows.iter().map(|row| (row.id, row.minimized)).collect::<Vec<_>>(), [(11, true), (12, true), (14, false)]);
+            }
+        }
     }
 
     #[test]

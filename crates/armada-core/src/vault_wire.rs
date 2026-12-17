@@ -129,7 +129,12 @@ pub enum Call {
         item: String,
         access: VaultAccess,
     },
-    SignRelease {
+    Put { item: VaultItemSummary, fields: Vec<VaultFieldPayload>, options: olo_armada_proto::VaultOptions, access: VaultAccess },
+    Edit { tree: String, items: Vec<String>, options: olo_armada_proto::VaultOptions, access: VaultAccess },
+    CancelQuestion { tree: String, item: String, id: String, actor: String, denied: bool },
+    // An older service must reject this operation even for an existing grant.
+    RequestSignature {
+        confirmation: Option<super::vault_store::signing::Confirmation>,
         tree: String,
         item: String,
         request: olo_armada_proto::ReleaseSigning,
@@ -153,6 +158,7 @@ pub enum Reply {
     Reserved(Option<String>),
     PublicKey(olo_armada_proto::VaultReleaseRole, String, String),
     Granted(Vec<olo_armada_proto::GrantedKey>),
+    Asked(olo_armada_proto::SigningQuestion),
     Signed(Signed),
     SshKeys(Vec<(Vec<u8>, String, String)>),
     Signature(Vec<u8>),
@@ -265,7 +271,26 @@ fn answer(store: &VaultStore, stream: &mut impl Read, request: Call, move_limit:
             let (role, fingerprint, spki) = store.public_key(&tree, &item, &access)?;
             Reply::PublicKey(role, fingerprint, spki)
         }
-        Call::SignRelease { tree, item, request, run, access } => store.sign_release(&tree, &item, &request, &run, &access, at)?.map_or(Reply::Ok, Reply::Signed),
+        Call::Put { mut item, fields, options, access } => {
+            if access.agent {
+                return Err(VaultError::Invalid("Only a person can choose Key Use."));
+            }
+            item.created_by = access.reported_actor;
+            item.share = VaultShare::Off;
+            Reply::Added(store.put(item, None, &fields, options, at)?)
+        }
+        Call::Edit { tree, mut items, options, access } => {
+            items.sort_unstable();
+            items.dedup();
+            store.edit(&tree, &items, &options, &access, at)?;
+            Reply::Ok
+        }
+        Call::CancelQuestion { tree, item, id, actor, denied } => {
+            store.cancel_question(&tree, &item, &id, &actor, denied)?;
+            Reply::Ok
+        }
+        Call::RequestSignature { tree, item, request, run, access, confirmation } => store.sign_release((&tree, &item), &request, &run, &access, confirmation, at)?,
+
         Call::SshKeys { tree } => Reply::SshKeys(store.ssh_keys(&tree, at)?),
         Call::SshSign { tree, item, blob, data, flags, reported_actor } => Reply::Signature(store.ssh_sign((&tree, &item), &blob, &data, flags, &reported_actor, at)?),
         Call::Check => Reply::Build(crate::engine::own_build_sha256()),

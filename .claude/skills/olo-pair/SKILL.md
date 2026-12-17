@@ -104,6 +104,17 @@ other work (`MAIL-M2`).
 
 ## 3. The review is yours alone
 
+One exception, for design alone (Ben, 2026-12-17: "only fable 5.2 xhigh
+is allowed to do ux design changes and if any other agent model builds
+something that changes the ux then fable 5.2 xhigh must do a design
+review"). UX design is done by an agent on Claude Fable 5.2 at `xhigh`.
+When a builder on another model changes the UX, a Fable 5.2 `xhigh`
+agent reviews the design before you approve the commit: give it the
+patch, the new words and the before and after pictures, and take
+`DESIGN OK` or its findings back to the builder. Your own look counts
+while you run that model at that effort. The rule is in `CLAUDE.md`
+("UX design is Fable's").
+
 Ben, 2026-12-07: "don't worry about any codex reviews -- actually
 remove that from the olo workflow/rules and instead just make the rule
 that the lead agent reviews the work of subagents". So no reviewing

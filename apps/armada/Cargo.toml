@@ -31,6 +31,7 @@ olo-files.workspace = true
 olo-folder-view.workspace = true
 olo-kit.workspace = true
 olo-kit-base.workspace = true
+olo-protocol.workspace = true
 olo-pqc = { workspace = true, features = ["tls"] }
 olo-rex-vt.workspace = true
 # (The terminal as it is drawn and typed into: Olo Rex Client's own pane, shared.)
@@ -64,8 +65,6 @@ olo-net.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-# (A test reads the keys each key set gives the app's menus: `app_keys`, `shortcuts`.)
-olo-protocol.workspace = true
 
 [build-dependencies]
 sha2 = "0.11"

@@ -877,7 +877,12 @@ impl ArmadaApp {
             return;
         }
         if self.screens_pane.pane.is_none() {
-            let pane = cx.new_view(|cx| ScreenPane::new(Tab::Live, cx));
+            let pane = cx.new_view(|cx| {
+                let mut pane = ScreenPane::new(Tab::Live, cx);
+                pane.set_raw_shortcuts(true);
+                pane.set_physical_command_check(shortcuts::command_held);
+                pane
+            });
             self.screens_pane.pane = Some(pane);
         }
         let Some(pane) = &self.screens_pane.pane else { return };
@@ -1027,14 +1032,52 @@ impl ArmadaApp {
         Some(self.trees.iter().find(|t| t.tree_id == tree).map_or_else(|| tree.to_owned(), |t| t.name.clone()))
     }
 
+    fn focused_screen(&self, cx: &Cx<Self>) -> Option<&Child<ScreenPane>> {
+        let pane = self.screens_pane.pane.as_ref()?;
+        (!self.helm.active && self.tab == MainTab::Screens && self.screens_ready() && pane.is_focused(cx) && pane.read(cx).shown_tab() == Tab::Live).then_some(pane)
+    }
+
+    pub(super) fn screen_controls(&self, cx: &Cx<Self>) -> Menu {
+        let focused = self.focused_screen(cx);
+        let controlling = focused.is_some_and(|pane| pane.read(cx).controlling());
+        let menu = self.screen_menu_for(Menu::new("Screen"), &self.screens_pane.picked_screens(), false, controlling);
+        if focused.is_none() {
+            return menu;
+        }
+        let profile = olo_kit_base::keys::profile();
+        if let Some(key) = olo_protocol::shortcuts::entry("screen.control").and_then(|e| e.keys(&profile).into_iter().find(|k| k.single().is_some())) {
+            menu.keys(key.label(profile.platform))
+        } else {
+            menu
+        }
+    }
+
+    pub(super) fn screen_key(&mut self, event: &olo_kit::KeyDownEvent, cx: &mut Cx<Self>) -> bool {
+        let Some(pane) = self.focused_screen(cx) else { return false };
+        let k = &event.keystroke;
+        if olo_screen_pane::is_control_shortcut_with_command(k, true, shortcuts::command_held(k)) {
+            cx.stop_propagation();
+            if !event.is_held {
+                if pane.read(cx).controlling() {
+                    self.screens_menu_command("screens.release", cx);
+                } else if self.screens_menu(Menu::new("Screen")).find_action("screens.take-control").is_some_and(|a| a.enabled) {
+                    self.screens_menu_command("screens.take-control", cx);
+                }
+            }
+            return true;
+        }
+        // Send the rest of the keyboard to the controlled screen.
+        pane.read(cx).controlling()
+    }
+
     /// The commands on the screens selected, each saying how many of them it acts on, in
     /// a row's menu and the menu bar's Screen menu: Stop for those running (not one a
     /// person controls, which the host refuses to stop), Delete… for those stopped.
     pub(crate) fn screens_menu(&self, menu: Menu) -> Menu {
-        self.screen_menu_for(menu, &self.screens_pane.picked_screens(), false)
+        self.screen_menu_for(menu, &self.screens_pane.picked_screens(), false, false)
     }
 
-    fn screen_menu_for(&self, menu: Menu, picked: &[&HostScreen], from_tree: bool) -> Menu {
+    fn screen_menu_for(&self, menu: Menu, picked: &[&HostScreen], from_tree: bool, controlling: bool) -> Menu {
         let pane = &self.screens_pane;
         let (stop, _, delete) = screen_actions(picked);
         let n = picked.len();
@@ -1042,13 +1085,13 @@ impl ArmadaApp {
         let idle = pane.busy.is_none() && (matches!(pane.helper, Helper::Ready(_)) && pane.opener.is_some() || starting);
         let confirming = matches!(self.pending_confirm, Some(ConfirmAction::DeleteScreens { .. }));
         let can_control = n == 1 && stop.len() == 1 && (starting || self.screens_caps().can_control);
-        menu.item(stop_label(stop.len(), n), "screens.stop")
+        let menu = menu
+            .item(stop_label(stop.len(), n), "screens.stop")
             .enabled(idle && !stop.is_empty())
             .item(delete_label(delete.len(), n), "screens.delete")
             .enabled(idle && !confirming && !delete.is_empty())
-            .separator()
-            .item("Take Control…", "screens.take-control")
-            .enabled(idle && can_control)
+            .separator();
+        if controlling { menu.item("Stop Controlling", "screens.release") } else { menu.item("Take Control…", "screens.take-control").enabled(idle && can_control) }
     }
 
     fn screen_targets(&self, screens: &[&HostScreen]) -> ScreenTargets {
@@ -1065,7 +1108,7 @@ impl ArmadaApp {
     }
 
     fn screen_context_menu(&self, picked: &[&HostScreen], from_tree: bool, at: Point<Pixels>, cx: &mut Cx<Self>) {
-        let menu = self.screen_menu_for(Menu::new("Screen"), picked, from_tree);
+        let menu = self.screen_menu_for(Menu::new("Screen"), picked, from_tree, false);
         let targets = self.screen_targets(picked);
         let view = cx.view_ref();
         olo_kit::menu::context_menu(cx, menu, at, move |command, wcx| {
@@ -1082,7 +1125,11 @@ impl ArmadaApp {
     }
 
     pub(crate) fn screens_menu_command(&mut self, command: &str, cx: &mut Cx<Self>) {
-        if let Some(action) = screens_command(command) {
+        if command == "screens.release" {
+            if let Some(pane) = self.focused_screen(cx) {
+                pane.update(cx, |p, cx| p.stop_controlling(cx));
+            }
+        } else if let Some(action) = screens_command(command) {
             self.screen_action_on_selection(action, cx);
         }
     }
@@ -2963,8 +3010,10 @@ mod tests {
             let middle = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).map(|n| n.y + n.height / 2.0).unwrap();
             (folded, middle("Button", "Start Screen") - middle("Heading", "web"))
         };
-        let ((open, unfolded), (shut, folded)) = (start_under(640.0), start_under(490.0));
-        assert!(shut && !open, "the tabs folded at 490 ({shut}) and not at 640 ({open})");
+        // Keep the workspace 490 points wide with or without the sidebar.
+        let side = ask(&window, |app, _| app.side_pane.width());
+        let ((open, unfolded), (shut, folded)) = (start_under(490.0 + side), start_under(490.0));
+        assert!(shut && !open, "Section should show at 490 ({shut}) and give way to the sidebar at {} ({open})", 490. + side);
         assert!((folded - unfolded).abs() < 1.0, "Start Screen stands {folded} points under the screen's name folded, {unfolded} unfolded");
         window.close();
     }
@@ -3521,7 +3570,7 @@ mod tests {
                 app.screens_message(ScreensMsg::ShowStopped(true), cx);
                 app.screens_listed(cx);
             });
-            drawn_sized(&window, 734.0, 430.0, |_| true);
+            drawn_sized(&window, 734.0, 374.0, |_| true);
             (window, dir)
         };
         let (window, _dir) = open(None);
@@ -3530,13 +3579,13 @@ mod tests {
         assert!((right("Filter") - right("Fill Password…")).abs() < 1.0);
         screen_tree_click(&window, "web (stopped)", olo_kit::MouseButton::Left, 24.0);
         screen_tree_click(&window, "Vault Passwords", olo_kit::MouseButton::Left, 24.0);
-        let (nodes, _) = drawn_sized(&window, 734.0, 430.0, |_| true);
+        let (nodes, _) = drawn_sized(&window, 734.0, 374.0, |_| true);
         let title = nodes.iter().find(|n| n.name.as_deref() == Some("Passwords Come from the Vault")).unwrap();
         assert!(!title.offscreen && title.height > 0.0, "the tab hid its text: {title:?}");
         assert!(tree_says(&window, "Show Screens"));
         drawn_sized(&window, 734.0, 800.0, |_| true);
         assert!(tree_says(&window, "web (stopped)") && tree_says(&window, "Passwords Come from the Vault") && !tree_says(&window, "Show Screens"));
-        drawn_sized(&window, 734.0, 430.0, |_| true);
+        drawn_sized(&window, 734.0, 374.0, |_| true);
         let saved = screen_tree_ask(&window, |app, cx| serde_json::from_str(&app.save_state(cx).unwrap()).unwrap());
         window.close();
 
@@ -3972,6 +4021,11 @@ mod tests {
         press_chord(chord);
         assert_eq!(picked(&window), ["mail"], "the chord selected the list while the screen is controlled");
         assert!(typed.lock().unwrap().iter().any(|e| matches!(e, olo_protocol::SyntheticEvent::Key { key: 30, pressed: true })), "the screen wasn't sent A: {:?}", typed.lock().unwrap());
+        let control = olo_screen_pane::pane::control_shortcuts(true)[0];
+        let toggle = format!("ctrl-{}k", if control.shift { "shift-" } else { "" });
+        ask(&window, move |_, cx| cx.headless_command_key(&toggle)).recv_timeout(WAIT).unwrap();
+        assert!(!ask(&window, |app, cx| app.screens_pane.pane.as_ref().unwrap().read(cx).controlling()));
+        assert!(!typed.lock().unwrap().iter().any(|e| matches!(e, olo_protocol::SyntheticEvent::Key { key: 37, pressed: true })), "the screen received its own release shortcut");
         select_all();
         assert_eq!(picked(&window), ["mail", "shop", "web"], "Select All chosen from the menu didn't select the visible list");
         window.close();
@@ -4040,13 +4094,14 @@ mod tests {
         let other = olo_kit::words::count(5, "1 in another project", "{n} in other projects");
         let whole = format!("{} {other}", template.replacen("{}", name, 1));
         for width in [1060.0, 490.0] {
-            let (_, folded) = drawn_at(&window, width, |nodes| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref() == Some(whole.as_str())));
+            let (nodes, folded) = drawn_at(&window, width, |nodes| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref() == Some(whole.as_str())));
             assert_eq!(folded, width < 500.0, "the tabs aren't as meant at {width}");
             // (What the line draws, as the review reads it: each run of words drawn whole
             // inside what holds it, none clipped there.)
+            let row = nodes.into_iter().find(|n| n.role == "Row" && n.name.as_deref() == Some(whole.as_str())).unwrap();
             let (tx, rx) = std::sync::mpsc::channel();
             window.with(move |cx| {
-                let _ = tx.send(olo_kit::review::drawn_lines(cx).into_iter().map(|(words, _, _)| words).collect::<Vec<_>>());
+                let _ = tx.send(olo_kit::review::drawn_lines(cx).into_iter().filter(|(_, y, _)| *y >= row.y && *y < row.y + row.height).map(|(words, _, _)| words).collect::<Vec<_>>());
             });
             let drawn = rx.recv_timeout(WAIT).expect("the window's looper answers");
             for words in [before, after, other.as_str()].into_iter().filter(|w| !w.is_empty()) {

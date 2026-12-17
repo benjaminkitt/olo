@@ -6,12 +6,13 @@ RUN dnf -y install gcc gcc-c++ clang clang-libs clang-devel llvm-devel mold nasm
       'pkgconfig(libdrm)' 'pkgconfig(libseat)' 'pkgconfig(pixman-1)' 'pkgconfig(libdisplay-info)' 'pkgconfig(freetype2)' \
       'pkgconfig(harfbuzz)' 'pkgconfig(fontconfig)' 'pkgconfig(zlib)' 'pkgconfig(liblzma)' 'pkgconfig(bzip2)' \
       'pkgconfig(libpipewire-0.3)' 'pkgconfig(libspa-0.2)' elfutils-libelf-devel pam-devel \
-      zig zstd xz binutils findutils which file diffutils python3 cmake openssl-devel sqlite-devel \
+      zig zstd xz binutils patchelf findutils which file diffutils python3 cmake openssl openssl-devel sqlite-devel \
     && dnf clean all
 ARG UID=1000
 ARG GID=1000
 RUN groupadd -g $GID builder && useradd -m -u $UID -g $GID builder
-COPY pinned-download.sh /usr/local/bin/olo-release-download
+# A private checkout can leave this root-owned script readable only by root.
+COPY --chmod=0644 pinned-download.sh /usr/local/bin/olo-release-download
 USER builder
 ENV PATH=/home/builder/.cargo/bin:$PATH
 RUN scratch=$(mktemp -d /var/tmp/olo-rustup.XXXXXX) \

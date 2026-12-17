@@ -1,7 +1,8 @@
 //! What follows an update on Arch, as CachyOS's updater (arch-update)
 //! does it, read natively: Arch's news, configuration files a package
 //! left beside the person's own (`.pacnew`), packages nothing needs any
-//! more (orphans), old packages in pacman's cache, a kernel that's been
+//! more (orphans), old packages in pacman's cache and what interrupted
+//! downloads left there, a kernel that's been
 //! replaced (restart to use the new one), and services still running
 //! libraries an update replaced.
 
@@ -223,6 +224,38 @@ pub fn package_file(file: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then(|| (name, &file[name.len() + 1..name.len() + 1 + ver.len() + 1 + rel.len()]))
 }
 
+/// Only regular package parts directly in CacheDir can be cleaned.
+/// A download directory can contain active files even when its own
+/// timestamp is old. Leave the whole directory to pacman.
+pub const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+pub fn package_part(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()).and_then(|s| s.strip_suffix(".part")).and_then(package_file).is_some()
+}
+
+/// Check again under the database lock before removing a listed file.
+pub fn stale_part(path: &Path, now: std::time::SystemTime) -> std::io::Result<Option<u64>> {
+    let meta = path.symlink_metadata()?;
+    Ok((meta.is_file() && package_part(path) && now.duration_since(meta.modified()?).is_ok_and(|age| age >= LEFTOVER_AGE)).then_some(meta.len()))
+}
+
+pub fn leftovers(cache_dirs: &[PathBuf], now: std::time::SystemTime) -> Vec<(PathBuf, u64)> {
+    let mut out = Vec::new();
+    for dir in cache_dirs {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if package_part(&path)
+                && let Ok(Some(size)) = stale_part(&path, now)
+            {
+                out.push((path, size));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The packages kept in pacman's cache folders: each file by its
 /// package's name and version (`1:6.8.4-1.1`), to install again (an older
 /// version put back, one reinstalled). Signatures aren't packages.
@@ -431,9 +464,31 @@ mod tests {
             write(&cache, f, "12345");
         }
         write(&cache, "bash-5.2-1-x86_64_v3.pkg.tar.zst.sig", "12");
-        let clean: Vec<(String, String, u64)> = cache_to_clean(&[cache], &installed, 2).into_iter().map(|c| (c.name, c.version, c.size)).collect();
+        let clean: Vec<(String, String, u64)> = cache_to_clean(std::slice::from_ref(&cache), &installed, 2).into_iter().map(|c| (c.name, c.version, c.size)).collect();
         // bash keeps 5.10-1 and 5.3-1 (by pacman's order, 5.10 > 5.3).
         assert_eq!(clean, [("bash".into(), "5.2-1".into(), 7), ("bash".into(), "5.2.37-1".into(), 5), ("gone".into(), "1:1.0-1".into(), 5)]);
+        // The directory timestamp stays old when a child resumes. An
+        // unreadable folder and a dangling link are not cleanup candidates.
+        let download = cache.join("download-Xa2Akl");
+        let child = download.join("firefox-1-1-any.pkg.tar.zst.part");
+        write(&download, "firefox-1-1-any.pkg.tar.zst.part", "123");
+        let old = std::time::SystemTime::now() - LEFTOVER_AGE * 2;
+        let set_old = |path: &Path| std::fs::File::open(path).unwrap().set_modified(old).unwrap();
+        set_old(&download);
+        std::fs::write(&child, "resumed").unwrap();
+        let unreadable = cache.join("download-Unread");
+        std::fs::create_dir(&unreadable).unwrap();
+        set_old(&unreadable);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::os::unix::fs::symlink("missing", cache.join("broken-1-1-any.pkg.tar.part")).unwrap();
+        let part = cache.join("pacman-7.0-1-x86_64.pkg.tar.zst.part");
+        let now = std::time::SystemTime::now();
+        let fresh = leftovers(std::slice::from_ref(&cache), now);
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(fresh.is_empty(), "{fresh:?}");
+        set_old(&part);
+        assert_eq!(leftovers(std::slice::from_ref(&cache), now), [(part, 5)]);
     }
 
     /// Services to restart after an update, read from processes as

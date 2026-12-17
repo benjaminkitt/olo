@@ -60,6 +60,26 @@ pub const PRESENCE_RULE: &str = include_str!("../../../data/udev/73-olo-presence
 /// computer start it.
 pub const POWER_NOW_UNIT: &str = include_str!("../../../data/systemd/olo-power-now@.service");
 pub const POWER_NOW_RULES: &str = include_str!("../../../data/polkit/49-olo-power-now.rules");
+/// Olo's camera key service (`olo_system::camera`, apps/camera-key): its
+/// program, run as root by its unit.
+pub const CAMERA_UNIT: &str = include_str!("../../../data/systemd/olo-camera.service");
+const CAMERA_PROGRAM: &str = "olo-camera-key";
+const CAMERA_PROGRAM_PATH: &str = "usr/local/libexec/olo/olo-camera-key";
+const CAMERA_UNIT_PATH: &str = "etc/systemd/system/olo-camera.service";
+/// What an earlier build of the camera key installed: a unit the session
+/// started through a polkit rule, and the ASUS interface given to the
+/// session. Removed: only the service switches the cameras now. Each is
+/// removed only where it holds the words Olo's own file had (a file of
+/// someone else's at the same path stays).
+const CAMERA_BEFORE: [(&str, &[u8]); 4] = [
+    ("usr/local/libexec/olo/olo-camera-switch", b"usage: olo-camera-switch off|on"),
+    ("etc/systemd/system/olo-camera@.service", b"# Olo: the computer's own cameras off or on for every program"),
+    ("etc/polkit-1/rules.d/49-olo-camera.rules", b"// Olo: the person at the computer (a local, active session) may start"),
+    ("etc/udev/rules.d/72-olo-asus-keys.rules", b"# Olo: an ASUS laptop keyboard's ASUS interface"),
+];
+/// What the service's program says of itself (its usage), which a program
+/// of another name or another build of Olo's doesn't.
+const CAMERA_PROGRAM_SAYS: &[u8] = b"usage: olo-camera-key (run by olo-camera.service)";
 const PRESENCE_RULE_PATH: &str = "etc/udev/rules.d/73-olo-presence.rules";
 /// Where the login screen's entry goes (tools/install-session.sh): where
 /// GDM and SDDM always look, or on an atomic system (its /usr read-only)
@@ -961,6 +981,7 @@ pub fn scan(roots: &Roots) -> Report {
     secrets_store(roots, &procs, &mut r);
     presence_rule(roots, &mut r);
     power_now(roots, &mut r);
+    camera_key(roots, &mut r);
     power_modes(roots, &mut r);
     security_keys(roots, &mut r);
     panel_hdr(roots, &mut r);
@@ -4396,8 +4417,9 @@ pub(crate) fn console_kept() -> (&'static str, &'static str, &'static str) {
     )
 }
 
-/// A graphics card no driver has, when one tried (nouveau loaded and
-/// gone): a card newer than the kernel's driver knows.
+/// The PCI driver link tells us which driver controls a card. A loaded
+/// module can serve a different card, and an installed package may
+/// still need to build its module for this kernel.
 fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
     let nvidia: Vec<&Pci> = pcis.iter().filter(|p| p.display() && p.driver.is_none() && p.vendor == 0x10de).collect();
     if nvidia.is_empty() {
@@ -4412,15 +4434,13 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
     let found = (roots.packages)(&[driver.as_str()]);
     let package = found.as_ref().and_then(|ps| ps.iter().find(|(n, _)| *n == driver));
     let secure_boot = read_bytes(&roots.fs.join(SECURE_BOOT_VAR)).is_some_and(|b| b.last() == Some(&1));
+    let nouveau = roots.fs.join("sys/module/nouveau").exists();
     for p in nvidia {
-        let tried = roots.fs.join("sys/module/nouveau").exists();
         let id = format!("gpu:driver:{}", p.address);
-        let why = if tried {
-            en!("Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.")
-        } else {
-            en!("No driver is installed for it.")
-        };
-        let mut parts = vec![Phrase(why, vec![])];
+        let mut parts = Vec::new();
+        if nouveau {
+            parts.push(Phrase(en!("The nouveau module is loaded but does not control this card."), vec![]));
+        }
         if !matches!(package, Some((_, true))) {
             parts.push(match boot.map(Pci::maker) {
                 None => Phrase(en!("Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives."), vec![]),
@@ -4430,7 +4450,7 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
         }
         let fix = match package {
             Some((_, true)) => {
-                parts.push(Phrase(en!("NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer)."), vec![]));
+                parts.push(installed_driver(&driver, secure_boot));
                 None
             }
             Some((_, false)) => {
@@ -4443,6 +4463,10 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
                 parts.push(Phrase(install, vec![Data(driver.clone())]));
                 Some(Fix { label: en!("Install NVIDIA's Driver").into(), root: true, steps: vec![Step::InstallPackages { names: crate::distro::packages(&roots.fs, &[NVIDIA_DRIVER]) }] })
             }
+            None if found.is_none() => {
+                parts.push(Phrase(en!("Doctor could not check whether the driver package ({}) is installed."), vec![Data(driver.clone())]));
+                None
+            }
             None => {
                 let manual = if arch {
                     en!("NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra repository in /etc/pacman.conf, and Olo Doctor can install it.")
@@ -4453,9 +4477,28 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
                 None
             }
         };
-        let detail = r.describe(&id, List(Join::Sentences, parts));
-        r.findings.push(Finding { id, severity: Severity::Advice, title: en!("The NVIDIA graphics card has no working driver").into(), detail, fix });
+        unbound_nvidia(r, id, parts, fix);
     }
+}
+
+fn installed_driver(driver: &str, secure_boot: bool) -> Detail {
+    let mut advice = vec![Phrase(
+        en!("The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel."),
+        vec![Data(driver.into())],
+    )];
+    if secure_boot {
+        advice.push(Phrase(en!("Secure Boot is on. Check that the kernel trusts the key used to sign the module."), vec![]));
+    }
+    List(Join::Sentences, advice)
+}
+
+fn unbound_nvidia(r: &mut Report, id: String, parts: Vec<Detail>, fix: Option<Fix>) {
+    let detail = r.describe(&id, List(Join::Sentences, parts));
+    r.findings.push(Finding { id, severity: Severity::Advice, title: en!("No driver is active for the NVIDIA graphics card").into(), detail, fix });
+}
+
+pub(crate) fn nvidia_demo(r: &mut Report) {
+    unbound_nvidia(r, "gpu:driver:0000:01:00.0".into(), vec![installed_driver(NVIDIA_DRIVER, true)], None);
 }
 
 /// NVIDIA's driver, as Fedora's repositories name it.
@@ -5562,6 +5605,94 @@ fn power_now(roots: &Roots, r: &mut Report) {
     });
 }
 
+/// Whether the file at `path` is a regular file (not a link) holding
+/// `says`: a file of Olo's, which Doctor may remove.
+fn olo_made(path: &Path, says: &[u8]) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    meta.is_file() && meta.len() <= 64 << 20 && std::fs::read(path).is_ok_and(|b| b.windows(says.len()).any(|w| w == says))
+}
+
+/// Whether `path` is the camera service's program as Olo builds it, which
+/// root will run: a program (an ELF file, executable) that nobody but its
+/// owner can change, saying what Olo's says of itself.
+fn camera_program_ok(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    let mode = meta.permissions().mode();
+    meta.is_file() && mode & 0o100 != 0 && mode & 0o022 == 0 && meta.len() <= 256 << 20 && std::fs::read(path).is_ok_and(|b| b.starts_with(b"\x7fELF") && b.windows(CAMERA_PROGRAM_SAYS.len()).any(|w| w == CAMERA_PROGRAM_SAYS))
+}
+
+/// Whether an input device in `/proc/bus/input/devices`' text has one of
+/// `keys` (evdev codes), by its `B: KEY=` bits (64-bit words in hex,
+/// the lowest written last).
+fn input_has_key(devices: &str, keys: &[u32]) -> bool {
+    devices.lines().filter_map(|l| l.strip_prefix("B: KEY=")).any(|bits| {
+        let words: Vec<u64> = bits.split_whitespace().rev().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
+        keys.iter().any(|&k| words.get(k as usize / 64).is_some_and(|w| w >> (k % 64) & 1 == 1))
+    })
+}
+
+/// Whether a keyboard in `/proc/bus/input/devices`' text has a camera key
+/// Olo's service acts on: KEY_CAMERA_ACCESS_TOGGLE (589) on any keyboard,
+/// KEY_CAMERA (212) only on an ASUS laptop's own (USB 0b05, "N-KEY
+/// Device"). Another keyboard's KEY_CAMERA does nothing in Olo, so the
+/// service isn't offered for it.
+fn camera_key_handled(devices: &str) -> bool {
+    devices.split("\n\n").any(|device| {
+        let name = device.lines().find_map(|l| l.strip_prefix("N: Name=")).unwrap_or_default();
+        let asus = device.lines().find_map(|l| l.strip_prefix("I: ")).is_some_and(|ids| ids.split_whitespace().any(|f| f.eq_ignore_ascii_case("Vendor=0b05"))) && name.contains("N-KEY Device");
+        input_has_key(device, &[589]) || asus && input_has_key(device, &[212])
+    })
+}
+
+/// A camera key (`KEY_CAMERA_ACCESS_TOGGLE`; an ASUS ProArt PX13's F10)
+/// turns the built-in cameras off for every program through Olo's root
+/// service (apps/camera-key), which only root can install. Offered where
+/// there's a built-in camera and a keyboard with such a key; fine once the
+/// program and unit are this build's and the service runs.
+fn camera_key(roots: &Roots, r: &mut Report) {
+    let fs = &roots.fs;
+    if olo_system::camera::built_in(&fs.join("sys"), &fs.join("run/olo-camera")).map_or(true, |c| c.is_empty()) || !read(&fs.join("proc/bus/input/devices")).is_some_and(|d| camera_key_handled(&d)) {
+        return;
+    }
+    // (What root will run is checked before it's offered.)
+    let from = roots.bin.join(CAMERA_PROGRAM);
+    if !camera_program_ok(&from) {
+        return;
+    }
+    let program_current = same_contents(&from, &fs.join(CAMERA_PROGRAM_PATH));
+    let unit = std::fs::read_to_string(fs.join(CAMERA_UNIT_PATH)).ok();
+    // (A unit of someone else's at that path isn't written over.)
+    if unit.as_deref().is_some_and(|u| !u.starts_with("# Olo:")) {
+        return;
+    }
+    let running = (roots.units)(olo_system::camera::SERVICE).is_ok_and(|s| s.active);
+    let before: Vec<&str> = CAMERA_BEFORE.into_iter().filter(|(p, says)| olo_made(&fs.join(p), says)).map(|(p, _)| p).collect();
+    if program_current && unit.as_deref() == Some(CAMERA_UNIT) && running && before.is_empty() {
+        r.fine.push(Fine { title: "The camera key can turn the camera off".into(), detail: "Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.".into() });
+        return;
+    }
+    let older = unit.is_some() || fs.join(CAMERA_PROGRAM_PATH).is_file() || !before.is_empty();
+    let program = PathBuf::from("/").join(CAMERA_PROGRAM_PATH);
+    let mut steps = vec![
+        // (Read once and checked as it's read: root runs what's installed.)
+        Step::InstallProgram { from, to: program.clone(), mode: 0o755, says: String::from_utf8_lossy(CAMERA_PROGRAM_SAYS).into_owned() },
+        Step::SelinuxLabels { rules: Vec::new(), restore: vec![program] },
+        Step::WriteFile { path: PathBuf::from("/").join(CAMERA_UNIT_PATH), content: CAMERA_UNIT.into(), mode: 0o644 },
+    ];
+    steps.extend(before.iter().map(|p| Step::RemoveFile { path: PathBuf::from("/").join(p) }));
+    for action in [UnitAction::Reload, UnitAction::Enable, UnitAction::Restart] {
+        steps.push(Step::Unit { name: olo_system::camera::SERVICE.into(), action });
+    }
+    r.findings.push(Finding {
+        id: "camera-key".into(),
+        severity: Severity::Advice,
+        title: if older { "Olo's camera key service is out of date".into() } else { "The camera key can't turn the camera off".into() },
+        detail: "The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.".into(),
+        fix: Some(Fix { label: if older { "Update the Service".into() } else { "Install the Service".into() }, root: true, steps }),
+    });
+}
+
 /// What Olo's power mode follower does (`olo-gpu-tune follow`), said in
 /// each finding about it.
 fn follower_detail(r: &mut Report, id: &str, reason: Detail) -> String {
@@ -5984,7 +6115,7 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     if has_card {
         return;
     }
-    let mut parts: Vec<&str> = std::fs::read_dir(roots.fs.join("sys/bus/soundwire/devices"))
+    let parts = std::fs::read_dir(roots.fs.join("sys/bus/soundwire/devices"))
         .into_iter()
         .flatten()
         .flatten()
@@ -5994,6 +6125,17 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             (f.len() >= 5).then(|| soundwire_part(f[3], f[4])).flatten()
         })
         .collect();
+    // On Arch the running kernel has its own package name, and firmware
+    // updates can be split by maker.
+    let kernel_package = crate::distro::kernel_package(&roots.fs);
+    let drivers: Vec<String> = DRIVER_PACKAGES.iter().filter_map(|n| crate::distro::package(&roots.fs, n)).collect();
+    let is_driver = |n: &str| drivers.iter().any(|d| d == n) || (kernel_package.is_some() && n.starts_with("linux-firmware"));
+    let waiting: Vec<String> = (roots.updates)().unwrap_or_default().into_iter().filter(|n| is_driver(n)).collect();
+    let arch = !waiting.is_empty() && crate::distro::of(&roots.fs) == crate::distro::System::Arch;
+    sound_finding(r, parts, waiting, kernel_package.as_deref(), arch);
+}
+
+pub(crate) fn sound_finding(r: &mut Report, mut parts: Vec<&str>, waiting: Vec<String>, kernel_package: Option<&str>, arch: bool) {
     let amps = parts.iter().filter(|p| p.contains("CS35") || p.contains("RT13")).count();
     parts.sort();
     parts.dedup();
@@ -6008,43 +6150,40 @@ fn builtin_sound(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     } else {
         Phrase(en!("Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack."), vec![names])
     };
-    // A newer kernel and firmware waiting: they may know it.
-    // (By the names they have here: on Arch, the running kernel's own
-    // package and the firmware's, which Arch splits by maker.)
-    let kernel_package = crate::distro::kernel_package(&roots.fs);
-    let drivers: Vec<String> = DRIVER_PACKAGES.iter().filter_map(|n| crate::distro::package(&roots.fs, n)).collect();
-    let is_driver = |n: &str| drivers.iter().any(|d| d == n) || (kernel_package.is_some() && n.starts_with("linux-firmware"));
-    let waiting: Vec<String> = (roots.updates)().unwrap_or_default().into_iter().filter(|n| is_driver(n)).collect();
-    let kernel = waiting.iter().any(|n| n.starts_with("kernel") || Some(n) == kernel_package.as_ref());
-    let packages = List(Join::Names, waiting.iter().take(3).cloned().map(Data).collect());
-    let packages = if waiting.len() > 3 {
-        List(Join::Sentences, vec![packages, Count(en!("and {n} more"), (waiting.len() - 3) as u64)])
-    } else {
-        packages
-    };
-    let (then, fix) = if waiting.is_empty() {
-        (Phrase(en!("It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes."), vec![]), None)
-    } else if crate::distro::of(&roots.fs) == crate::distro::System::Arch {
-        // Arch updates these packages with the rest of the system.
-        let how = if kernel {
-            en!("A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.")
-        } else {
-            en!("A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.")
-        };
-        (
-            Phrase(how, vec![packages]),
-            Some(Fix { label: en!("Open OS Updates").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }] }),
-        )
-    } else {
-        let how = if kernel {
-            en!("A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.")
-        } else {
-            en!("A newer firmware is waiting, which may know it: the fix installs {}.")
-        };
-        (Phrase(how, vec![packages]), Some(Fix { label: en!("Install Driver Updates").into(), root: true, steps: vec![Step::UpdatePackages { names: waiting }] }))
-    };
     let meanwhile = Phrase(en!("Sound plays through Bluetooth, USB and HDMI meanwhile."), vec![]);
-    let detail = r.describe("sound:builtin", List(Join::Sentences, vec![sound, meanwhile, then]));
+    let mut detail = vec![sound, meanwhile];
+    let fix = if waiting.is_empty() {
+        detail.push(Phrase(en!("It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes."), vec![]));
+        None
+    } else {
+        // Count the whole offer, even when only three package names fit on the card.
+        let is_kernel = |n: &String| n.starts_with("kernel") || Some(n.as_str()) == kernel_package;
+        let kernel = waiting.iter().any(is_kernel);
+        let update = if !kernel {
+            en!("A firmware update may restore sound.")
+        } else if waiting.iter().all(is_kernel) {
+            en!("A kernel update may restore sound.")
+        } else {
+            en!("Kernel and firmware updates may restore sound.")
+        };
+        detail.push(Phrase(update, vec![]));
+        let mut packages = List(Join::Names, waiting.iter().take(3).cloned().map(Data).collect());
+        if waiting.len() > 3 {
+            packages = List(Join::Sentences, vec![packages, Count(en!("and {n} more"), (waiting.len() - 3) as u64)]);
+        }
+        let fix = if arch {
+            detail.push(Phrase(en!("Update the whole system in OS Updates to install {}."), vec![packages]));
+            Fix { label: en!("Open OS Updates").into(), root: false, steps: vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }] }
+        } else {
+            detail.push(Phrase(en!("Olo Doctor will install {}."), vec![packages]));
+            Fix { label: en!("Install Driver Updates").into(), root: true, steps: vec![Step::UpdatePackages { names: waiting }] }
+        };
+        if kernel {
+            detail.push(Phrase(en!("Restart the computer to use the new kernel."), vec![]));
+        }
+        Some(fix)
+    };
+    let detail = r.describe("sound:builtin", List(Join::Sentences, detail));
     r.findings.push(Finding {
         id: "sound:builtin".into(),
         // (No sound at all, nor calls: critical.)
@@ -9156,6 +9295,96 @@ WantedBy=multi-user.target
         let _ = std::fs::remove_dir_all(&fs);
     }
 
+    /// The camera key's service: offered on a laptop with a built-in
+    /// camera and a camera key Olo acts on (an ASUS ProArt PX13's, read
+    /// 2026-12-11), never for another keyboard's KEY_CAMERA; it removes
+    /// what an earlier build installed for the session (a unit it could
+    /// start, a polkit rule, the keyboard's ASUS interface); fine only once
+    /// it runs.
+    #[test]
+    fn the_camera_keys_service() {
+        let (fs, roots) = machine("camera-key");
+        let w = |p: &str, c: &str| {
+            let path = fs.join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, c).unwrap();
+        };
+        let ours = |r: &Report| r.findings.iter().find(|f| f.id == "camera-key").cloned();
+        w("sys/bus/usb/devices/1-1/removable", "fixed\n");
+        w("sys/bus/usb/devices/1-1/authorized", "1\n");
+        w("sys/bus/usb/devices/1-1/product", "ASUS FHD webcam\n");
+        w("sys/bus/usb/devices/1-1/1-1:1.0/bInterfaceClass", "0e\n");
+        // A program that isn't the service's (another name inside, or one
+        // anyone could change) isn't offered for root to run.
+        let program = roots.bin.join(CAMERA_PROGRAM);
+        let write_program = |bytes: &[u8], mode: u32| {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::remove_file(&program);
+            std::fs::write(&program, bytes).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let service = [&b"\x7fELF"[..], CAMERA_PROGRAM_SAYS].concat();
+        let px13_keys = "B: KEY=733eff 0 20000 483ffff17aff32d bfd4444600000000 1 1b30c730b17cc00 9fa67bfad9715fed 9e168000004400 10000002\n";
+        w("proc/bus/input/devices", &format!("I: Bus=0003 Vendor=0b05 Product=19b6 Version=0110\nN: Name=\"ASUSTeK Computer Inc. N-KEY Device\"\n{px13_keys}"));
+        for (bytes, mode) in [(&b"the service"[..], 0o755), (&service[..], 0o777), (&service[..], 0o644), (&b"#!/bin/sh\n"[..], 0o755)] {
+            write_program(bytes, mode);
+            assert!(ours(&scan(&roots)).is_none(), "{bytes:?} at {mode:o}");
+        }
+        write_program(&service, 0o755);
+        // A camera, but no key for it: nothing said.
+        w("proc/bus/input/devices", "");
+        assert!(ours(&scan(&roots)).is_none());
+        // KEY_CAMERA on a keyboard that isn't an ASUS laptop's own: Olo
+        // does nothing with it, so nothing said either.
+        w("proc/bus/input/devices", "I: Bus=0003 Vendor=3434 Product=0b60 Version=0111\nN: Name=\"Keychron Q6 Max Keyboard\"\nB: KEY=100000 0 0 0\n");
+        assert!(ours(&scan(&roots)).is_none());
+        // Its toggle (KEY_CAMERA_ACCESS_TOGGLE, 589), on any keyboard.
+        w("proc/bus/input/devices", "I: Bus=0003 Vendor=17ef Product=6047 Version=0111\nN: Name=\"Lenovo Keyboard\"\nB: KEY=2000 0 0 0 0 0 0 0 0 0\n");
+        assert!(ours(&scan(&roots)).is_some(), "a keyboard with the toggle is offered the service");
+        w("proc/bus/input/devices", &format!("I: Bus=0003 Vendor=0b05 Product=19b6 Version=0110\nN: Name=\"ASUSTeK Computer Inc. N-KEY Device\"\n{px13_keys}"));
+        let f = ours(&scan(&roots)).expect("offered");
+        assert_eq!(f.title, "The camera key can't turn the camera off");
+        let steps = &f.fix.as_ref().unwrap().steps;
+        assert!(matches!(&steps[0], Step::InstallProgram { to, .. } if to == Path::new("/usr/local/libexec/olo/olo-camera-key")));
+        assert!(steps.iter().any(|s| matches!(s, Step::Unit { name, action: UnitAction::Enable } if name == "olo-camera.service")));
+        assert!(!steps.iter().any(|s| matches!(s, Step::WriteFile { path, .. } if path.starts_with("/etc/polkit-1"))), "no rule lets a session ask for the cameras");
+
+        // Files of someone else's at the earlier build's paths: left where
+        // they are, and not offered to be removed.
+        for (p, _) in CAMERA_BEFORE {
+            w(p, "someone else's");
+        }
+        let f = ours(&scan(&roots)).expect("still offered");
+        assert!(!f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::RemoveFile { .. })), "only Olo's own files are removed");
+        // An earlier build's helper, rule and keyboard rule: removed.
+        for (p, says) in CAMERA_BEFORE {
+            w(p, &String::from_utf8_lossy(says));
+        }
+        w("usr/local/libexec/olo/olo-camera-switch", "usage: olo-camera-switch off|on");
+        std::fs::create_dir_all(fs.join(CAMERA_PROGRAM_PATH).parent().unwrap()).unwrap();
+        std::fs::copy(&program, fs.join(CAMERA_PROGRAM_PATH)).unwrap();
+        w(CAMERA_UNIT_PATH, CAMERA_UNIT);
+        let f = ours(&scan(&roots)).expect("the earlier build's files to remove");
+        assert_eq!(f.title, "Olo's camera key service is out of date");
+        let steps = &f.fix.as_ref().unwrap().steps;
+        for (p, _) in CAMERA_BEFORE {
+            assert!(steps.iter().any(|s| matches!(s, Step::RemoveFile { path } if path == &Path::new("/").join(p))), "{p} removed");
+        }
+        for (p, _) in CAMERA_BEFORE {
+            std::fs::remove_file(fs.join(p)).unwrap();
+        }
+        // A unit of someone else's where the service's goes isn't written over.
+        w(CAMERA_UNIT_PATH, "[Unit]\nDescription=another\n");
+        assert!(ours(&scan(&roots)).is_none());
+        w(CAMERA_UNIT_PATH, CAMERA_UNIT);
+        // Installed and current, but not running: offered again; fine once
+        // it runs.
+        assert!(ours(&scan(&roots)).is_some());
+        let roots = Roots { units: Box::new(|name: &str| if name == "olo-camera.service" { Ok(UnitState { active: true, ..Default::default() }) } else { Err("none".into()) }), ..roots };
+        let r = scan(&roots);
+        assert!(ours(&r).is_none() && r.fine.iter().any(|f| f.title == "The camera key can turn the camera off"));
+    }
+
     /// Programs' "show in folder" while no Tracker answers: Nautilus on
     /// Fedora, unless the user's own activation file starts Tracker.
     #[test]
@@ -9289,7 +9518,7 @@ WantedBy=multi-user.target
     }
 
     #[test]
-    fn device_words_keep_the_arch_sound_update_and_package_count_together() {
+    fn sound_updates_name_only_what_is_offered_in_the_report_and_window() {
         crate::test_language::in_language("de", || {
             let (fs, mut roots) = machine("sound-words");
             let w = |p: &str, text: &str| {
@@ -9297,19 +9526,42 @@ WantedBy=multi-user.target
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, text).unwrap();
             };
-            w("etc/os-release", "ID=arch");
-            w("proc/sys/kernel/osrelease", "7.3-zen");
-            w("usr/lib/modules/7.3-zen/pkgbase", "linux-zen");
             w("sys/bus/pci/devices/0000:00:1f.3/class", "0x040100");
             w("sys/bus/pci/devices/0000:00:1f.3/vendor", "0x8086");
             std::os::unix::fs::symlink("sof-audio-pci", fs.join("sys/bus/pci/devices/0000:00:1f.3/driver")).unwrap();
             std::fs::create_dir_all(fs.join("sys/bus/soundwire/devices/sdw:0:2:ffff:1234")).unwrap();
-            roots.updates = Box::new(|| Some(["linux-zen", "linux-firmware-intel", "linux-firmware-cirrus", "linux-firmware-amdgpu", "linux-firmware-realtek"].map(String::from).to_vec()));
+            for (system, kernel, firmware) in [("fedora", "kernel", "cirrus-audio-firmware"), ("arch", "linux-zen", "linux-firmware-cirrus")] {
+                w("etc/os-release", &format!("ID={system}"));
+                if system == "arch" {
+                    w("proc/sys/kernel/osrelease", "7.3-zen");
+                    w("usr/lib/modules/7.3-zen/pkgbase", "linux-zen");
+                }
+                for (names, english, german) in [
+                    (vec![kernel], "A kernel update", "Ein Kernel-Update"),
+                    (vec![firmware], "A firmware update", "Ein Firmware-Update"),
+                    (vec![kernel, firmware], "Kernel and firmware updates", "Updates für Kernel und Firmware"),
+                ] {
+                    let restart = names.contains(&kernel);
+                    let updates: Vec<_> = names.into_iter().map(String::from).collect();
+                    roots.updates = Box::new(move || Some(updates.clone()));
+                    let mut report = Report::default();
+                    builtin_sound(&roots, &pci_devices(&fs), &mut report);
+                    let json = serde_json::to_value(&report).unwrap();
+                    let detail = json["findings"][0]["detail"].as_str().unwrap();
+                    let de = crate::app::shown(&report, "de");
+                    assert!(detail.contains(english) && detail.contains("Restart the computer") == restart, "{system}: {detail}");
+                    assert!(de.contains(german) && de.contains("Starten Sie den Computer neu") == restart, "{system}: {de}");
+                }
+            }
+            // Only the first three names fit. The kernel still needs a restart.
+            roots.updates = Box::new(|| Some(["linux-firmware-intel", "linux-firmware-amdgpu", "linux-firmware-cirrus", "linux-firmware-realtek", "linux-zen"].map(String::from).to_vec()));
             let mut report = Report::default();
             builtin_sound(&roots, &pci_devices(&fs), &mut report);
             let sound = report.find("sound:builtin").unwrap();
+            assert!(sound.detail.contains("Kernel and firmware updates") && sound.detail.contains("Restart the computer"));
             assert!(sound.detail.contains("linux-firmware-cirrus and 2 more") && sound.fix.as_ref().unwrap().label == "Open OS Updates");
             let de = crate::app::shown(&report, "de");
+            assert!(de.contains("Updates für Kernel und Firmware") && de.contains("Starten Sie den Computer neu"), "{de}");
             assert!(de.contains("Lautsprecher") && de.contains("linux-firmware-cirrus und 2 weitere") && de.contains("Betriebssystem-Updates öffnen") && !de.contains("ffff"), "{de}");
         });
     }
@@ -9961,6 +10213,40 @@ WantedBy=multi-user.target
     }
 
     #[test]
+    fn installed_nvidia_package_does_not_mean_the_card_has_an_active_driver() {
+        crate::test_language::in_language("de", || {
+            let (fs, mut roots) = machine("installed-nvidia");
+            let card = fs.join("sys/bus/pci/devices/0000:01:00.0");
+            std::fs::create_dir_all(&card).unwrap();
+            std::fs::write(card.join("class"), "0x030000").unwrap();
+            std::fs::write(card.join("vendor"), "0x10de").unwrap();
+            roots.packages = Box::new(|_| Some(vec![("akmod-nvidia".into(), true)]));
+            let inspect = || {
+                let mut report = Report::default();
+                gpu_driver(&roots, &pci_devices(&fs), None, &mut report);
+                report
+            };
+            let id = "gpu:driver:0000:01:00.0";
+            let report = inspect();
+            let advice = report.find(id).unwrap();
+            assert!(!advice.detail.contains("No driver is installed"), "{}", advice.detail);
+            assert!(advice.fix.is_none() && advice.detail.contains("akmod-nvidia") && advice.detail.contains("Restart the computer"));
+            assert!(!advice.detail.contains("Secure Boot"));
+            let de = crate::app::shown(&report, "de");
+            assert!(de.contains("kein Treiber aktiv") && de.contains("akmod-nvidia") && de.contains("ist installiert") && !de.contains("kein Treiber installiert"), "{de}");
+            let json = serde_json::to_value(&report).unwrap();
+            assert!(json["findings"][0]["title"].as_str().unwrap().contains("No driver is active"));
+            assert_eq!(json["findings"][0]["detail"], advice.detail);
+
+            std::fs::create_dir_all(fs.join(SECURE_BOOT_VAR).parent().unwrap()).unwrap();
+            std::fs::write(fs.join(SECURE_BOOT_VAR), [6u8, 0, 0, 0, 1]).unwrap();
+            assert!(inspect().find(id).unwrap().detail.contains("Secure Boot"));
+            std::os::unix::fs::symlink("../../drivers/nvidia", card.join("driver")).unwrap();
+            assert!(inspect().find(id).is_none());
+        });
+    }
+
+    #[test]
     fn graphics_words_cover_both_manual_and_offered_installation_without_a_boot_card() {
         crate::test_language::in_language("de", || {
             let (fs, mut roots) = machine("driver-words");
@@ -9969,6 +10255,7 @@ WantedBy=multi-user.target
             std::fs::write(card.join("class"), "0x030000").unwrap();
             std::fs::write(card.join("vendor"), "0x10de").unwrap();
             let cards = pci_devices(&fs);
+            roots.packages = Box::new(|_| Some(Vec::new()));
             let mut report = Report::default();
             gpu_driver(&roots, &cards, None, &mut report);
             let id = "gpu:driver:0000:01:00.0";
@@ -10174,7 +10461,7 @@ WantedBy=multi-user.target
         let rule = content.clone();
         // No PackageKit: what to do, said.
         let driver = r.find("gpu:driver:0000:01:00.0").expect("no driver");
-        assert!(driver.detail.contains("nouveau") && driver.fix.is_none());
+        assert!(driver.detail.contains("nouveau") && driver.detail.contains("could not check") && driver.fix.is_none());
         let sound = r.find("sound:builtin").expect("no sound card");
         assert!(sound.detail.contains("Cirrus Logic CS35L57, Cirrus Logic CS42L43; 2 amplifiers"), "{}", sound.detail);
         assert!(sound.fix.is_none());
@@ -10189,7 +10476,7 @@ WantedBy=multi-user.target
         let fix = r.find("gpu:driver:0000:01:00.0").unwrap().fix.clone().expect("an install");
         assert_eq!((fix.label.as_str(), fix.steps), ("Install NVIDIA's Driver", vec![Step::InstallPackages { names: vec!["akmod-nvidia".into()] }]));
         let sound = r.find("sound:builtin").unwrap();
-        assert!(sound.detail.contains("installs kernel, cirrus-audio-firmware; restart afterwards"), "{}", sound.detail);
+        assert!(sound.detail.contains("will install kernel, cirrus-audio-firmware. Restart"), "{}", sound.detail);
         assert_eq!(sound.fix.as_ref().unwrap().steps, vec![Step::UpdatePackages { names: vec!["kernel".into(), "cirrus-audio-firmware".into()] }]);
         // On Arch, never the kernel and firmware alone (a partial upgrade,
         // which Arch doesn't support): OS Updates, which updates them with
@@ -10199,7 +10486,7 @@ WantedBy=multi-user.target
         w("usr/lib/modules/7.3.6-zen1-1-zen/pkgbase", "linux-zen\n");
         let arch = Roots { updates: Box::new(|| Some(vec!["linux-zen".into(), "firefox".into(), "linux-firmware-cirrus".into()])), ..roots };
         let sound = scan(&arch).find("sound:builtin").unwrap().clone();
-        assert!(sound.detail.contains("(linux-zen, linux-firmware-cirrus): update the whole system in OS Updates, then restart"), "{}", sound.detail);
+        assert!(sound.detail.contains("Update the whole system in OS Updates to install linux-zen, linux-firmware-cirrus. Restart"), "{}", sound.detail);
         let fix = sound.fix.unwrap();
         assert_eq!((fix.label.as_str(), fix.root), ("Open OS Updates", false));
         assert_eq!(fix.steps, vec![Step::StartProgram { argv: vec!["olo-updates".into(), "--show".into(), "updates".into()] }]);

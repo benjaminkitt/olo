@@ -7,13 +7,16 @@ use std::sync::{
 
 use drm::control::atomic::AtomicModeReq;
 use drm::control::{
-    AtomicCommitFlags, Device as ControlDevice, PropertyValueSet, ResourceHandle, connector, crtc,
+    AtomicCommitFlags, Device as ControlDevice, PlaneType, PropertyValueSet, ResourceHandle, connector, crtc,
     framebuffer, plane, property,
 };
 
 use super::DrmDeviceFd;
 use crate::backend::drm::error::AccessError;
-use crate::{backend::drm::error::Error, utils::DevPath};
+use crate::{
+    backend::drm::{cursor_top_zpos, error::Error, plane_type},
+    utils::DevPath,
+};
 
 use tracing::{debug, error, info_span, trace, warn};
 
@@ -29,6 +32,9 @@ pub struct PropMapping {
     pub connectors: HashMap<connector::Handle, HashMap<String, property::Handle>>,
     pub crtcs: HashMap<crtc::Handle, HashMap<String, property::Handle>>,
     pub planes: HashMap<plane::Handle, HashMap<String, property::Handle>>,
+    /// Olo: the cursor planes whose place in the stack can be set, and
+    /// the top of it (`cursor_top_zpos`), set with every commit of one.
+    pub cursor_zpos: HashMap<plane::Handle, u64>,
 }
 
 impl PropMapping {
@@ -135,6 +141,13 @@ impl AtomicDrmDevice {
         map_props(&dev.fd, res_handles.connectors(), &mut mapping.connectors)?;
         map_props(&dev.fd, res_handles.crtcs(), &mut mapping.crtcs)?;
         map_props(&dev.fd, &planes, &mut mapping.planes)?;
+        for &plane in &planes {
+            if plane_type(&dev.fd, plane)? == PlaneType::Cursor
+                && let Some(top) = cursor_top_zpos(&dev.fd, plane)?
+            {
+                mapping.cursor_zpos.insert(plane, top);
+            }
+        }
 
         dev.old_state = old_state;
         trace!("Mapping: {:#?}", mapping);
@@ -233,10 +246,15 @@ impl AtomicDrmDevice {
             let active_prop = prop_mapping
                 .crtc_prop_handle(*crtc, "ACTIVE")
                 .expect("Unknown property ACTIVE");
+            let color: Vec<_> = ["DEGAMMA_LUT", "CTM", "GAMMA_LUT"]
+                .into_iter()
+                .filter_map(|name| prop_mapping.crtc_prop_handle(*crtc, name).ok())
+                .collect();
             reset_crtc(
                 *crtc,
                 active_prop,
                 mode_prop,
+                &color,
                 self.fd.get_properties(*crtc),
                 |id, prop, value| {
                     req.add_raw_property(id.into(), prop, value);
@@ -351,10 +369,16 @@ impl Drop for AtomicDrmDevice {
 
 // Skip a CRTC only when the kernel confirms that it is off and has no mode.
 // If the read fails or either property is missing, send both reset writes.
+//
+// Olo: a color table the last DRM master left on a CRTC goes too, even on
+// an idle one. msm's mixers for external displays have no color hardware:
+// a display given a CRTC that still held a gamma table was refused its mode
+// and stayed dark (the AYN Thor, 2026-12-16).
 fn reset_crtc(
     crtc: crtc::Handle,
     active: property::Handle,
     mode: property::Handle,
+    color: &[property::Handle],
     properties: std::io::Result<impl IntoIterator<Item = (property::Handle, property::RawValue)>>,
     mut write: impl FnMut(crtc::Handle, property::Handle, property::RawValue),
 ) {
@@ -366,6 +390,8 @@ fn reset_crtc(
                 active_value = Some(value);
             } else if handle == mode {
                 mode_value = Some(value);
+            } else if value != 0 && color.contains(&handle) {
+                write(crtc, handle, 0);
             }
         }
     }
@@ -393,14 +419,56 @@ fn reset_request_omits_only_idle_crtcs() {
         (15, Ok(vec![(mode, 0)])),
         (16, Err(std::io::ErrorKind::NotFound.into())),
     ] {
-        reset_crtc(from_u32(id).unwrap(), active, mode, read, |crtc, prop, value| {
-            writes.push((u32::from(crtc), prop, value));
-        });
+        reset_crtc(
+            from_u32(id).unwrap(),
+            active,
+            mode,
+            &[],
+            read,
+            |crtc, prop, value| {
+                writes.push((u32::from(crtc), prop, value));
+            },
+        );
     }
     let expected: Vec<_> = [10, 12, 13, 14, 15, 16]
         .into_iter()
         .flat_map(|id| [(id, active, 0), (id, mode, 0)])
         .collect();
+    assert_eq!(writes, expected);
+}
+
+#[test]
+fn reset_request_clears_leftover_color_tables() {
+    use drm::control::from_u32;
+
+    let active = from_u32(1).unwrap();
+    let mode = from_u32(2).unwrap();
+    let (ctm, gamma) = (from_u32(3).unwrap(), from_u32(4).unwrap());
+    let mut writes = Vec::new();
+    for (id, read) in [
+        // On, with a gamma table; idle with one; idle without.
+        (10, vec![(active, 1), (gamma, 9), (mode, 42), (ctm, 0)]),
+        (11, vec![(gamma, 9), (ctm, 8), (mode, 0), (active, 0)]),
+        (12, vec![(gamma, 0), (ctm, 0), (mode, 0), (active, 0)]),
+    ] {
+        reset_crtc(
+            from_u32(id).unwrap(),
+            active,
+            mode,
+            &[ctm, gamma],
+            Ok(read),
+            |crtc, prop, value| {
+                writes.push((u32::from(crtc), prop, value));
+            },
+        );
+    }
+    let expected = [
+        (10, gamma, 0),
+        (10, active, 0),
+        (10, mode, 0),
+        (11, gamma, 0),
+        (11, ctm, 0),
+    ];
     assert_eq!(writes, expected);
 }
 

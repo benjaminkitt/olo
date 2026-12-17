@@ -6,13 +6,13 @@
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use olo_kit::{
-    Bounds, Cx, Element, FontWeight, InteractiveElement as _, MouseButton, MouseDownEvent, ParentElement as _, PathBuilder, Pixels, ScrollHandle, SharedString, Styled as _, WindowCx, canvas, div,
-    metrics as m, point, px, rgb, size,
+    Bounds, Cx, Element, FontWeight, InteractiveElement as _, MouseButton, MouseDownEvent, ParentElement as _, PathBuilder, Pixels, ScrollHandle, SharedString, Styled as _, canvas, div, metrics as m,
+    point, px, rgb, size,
     style::{self, c},
     theme,
     widgets::{BBox, Button, CheckBox, ScrollView, TabView, separator},
 };
-use olo_protocol::{Corner, Settings};
+use olo_protocol::{Corner, CornerUse, Settings};
 use olo_screensavers::{Frame, MODULES, Module, Opt, Options, kit_canvas::KitCanvas};
 
 use crate::{PanelView, form::Ui, panel, server::Server};
@@ -22,15 +22,18 @@ type Preview = Rc<RefCell<Option<(String, Options, Box<dyn Module>, Instant)>>>;
 
 pub struct State {
     tab: usize,
+    /// Actions this pane displaced, even if the corner was cleared later.
+    pub displaced: olo_protocol::HotCorners,
     preview: Preview,
     /// What "Turn off screen" goes back to when ticked again.
     last_display_off: [Option<u32>; 2],
     scroll: ScrollHandle,
+    revealed: Option<&'static str>,
 }
 
 impl State {
     pub fn new(_: &mut Cx<PanelView>) -> State {
-        State { tab: 0, preview: Rc::default(), last_display_off: [None; 2], scroll: ScrollHandle::new() }
+        State { tab: 0, displaced: Default::default(), preview: Rc::default(), last_display_off: [None; 2], scroll: ScrollHandle::new(), revealed: None }
     }
 }
 
@@ -77,6 +80,7 @@ pub fn ui(ui: &mut Ui, server: &Server, st: &mut State, battery: bool) {
     let pick = ui.on_view(|v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
             st.tab = *i;
+            st.revealed = None;
         }
         cx.notify();
     });
@@ -117,17 +121,15 @@ fn fade(ui: &mut Ui, battery: bool) {
     ui.add(separator());
     let desktop = s.workspace_color(0);
     ui.enabled_if(ss.enabled, |ui| {
-        let now = corner_monitor(ui, ss.fade_now, "Fade now when\nmouse is here", desktop, |s, k| {
-            s.screen_saver.fade_now = k;
-            if k.is_some() && s.screen_saver.never_fade == k {
-                s.screen_saver.never_fade = None;
-            }
+        // (A corner holds one thing: what it did before, the other
+        // monitor's or a hot corner's, is let go.)
+        let now = corner_monitor(ui, ss.fade_now, "Fade now when\nmouse is here", desktop, |s, k| match k {
+            Some(k) => s.set_corner_use(k, Some(CornerUse::StartScreenSaver)),
+            None => s.screen_saver.fade_now = None,
         });
-        let never = corner_monitor(ui, ss.never_fade, "Don't fade when\nmouse is here", desktop, |s, k| {
-            s.screen_saver.never_fade = k;
-            if k.is_some() && s.screen_saver.fade_now == k {
-                s.screen_saver.fade_now = None;
-            }
+        let never = corner_monitor(ui, ss.never_fade, "Don't fade when\nmouse is here", desktop, |s, k| match k {
+            Some(k) => s.set_corner_use(k, Some(CornerUse::NoScreenSaver)),
+            None => s.screen_saver.never_fade = None,
         });
         ui.add(div().flex().flex_row().gap(px(m::SPACING * 3.0)).child(now).child(never));
     });
@@ -136,9 +138,19 @@ fn fade(ui: &mut Ui, battery: bool) {
 /// A small monitor, its screen in the desktop's colour: click a corner of
 /// its screen to choose it, the middle for none (shown, as on R5, by a
 /// "no" sign); its label beside it.
-fn corner_monitor(ui: &mut Ui, corner: Option<Corner>, label: &str, desktop: [u8; 3], set: impl Fn(&mut Settings, Option<Corner>) + 'static) -> Element {
+fn corner_monitor(ui: &mut Ui, corner: Option<Corner>, label: &'static str, desktop: [u8; 3], set: impl Fn(&mut Settings, Option<Corner>) + 'static) -> Element {
     let enabled = ui.enabled();
-    let pick: Rc<dyn Fn(&Option<Corner>, &mut WindowCx)> = Rc::new(ui.bind(corner, move |s, k: Option<Corner>| set(s, k)));
+    let pick = ui.on_view(move |v, k: &Option<Corner>, _| {
+        let Some(st) = state_of(v) else { return };
+        crate::prefs().edit_as("", "Screen Saver", |s| {
+            if let Some(corner) = *k
+                && let Some(CornerUse::Action(action)) = s.corner_use(corner)
+            {
+                st.displaced.set(corner, Some(action));
+            }
+            set(s, *k);
+        });
+    });
     let monitor = canvas(move |g, rect: Bounds<Pixels>| {
         let p = theme::palette();
         let body = Bounds { origin: rect.origin, size: size(px(56.0), px(42.0)) };
@@ -223,7 +235,7 @@ fn corner_monitor(ui: &mut Ui, corner: Option<Corner>, label: &str, desktop: [u8
     });
     let p = theme::palette();
     let ink = if enabled { c(p.panel_text) } else { style::disabled_text(&p) };
-    let text = div().flex().flex_col().justify_center().line_height(olo_kit::relative(style::LINE_HEIGHT)).text_color(ink).children(label.lines().map(|l| l.to_owned()));
+    let text = div().flex().flex_col().justify_center().line_height(olo_kit::relative(style::LINE_HEIGHT)).text_color(ink).children(olo_kit::words::tr(label).lines().map(|l| l.to_owned()));
     div().flex().flex_row().items_center().gap(px(m::SPACING)).child(monitor).child(text)
 }
 
@@ -231,10 +243,8 @@ const LIST_W: f32 = 150.0;
 
 fn modules(ui: &mut Ui, server: &Server, st: &mut State) {
     let ss = ui.s.screen_saver.clone();
-    let current = MODULES.iter().position(|m| m.name == ss.module).unwrap_or(0);
-    let info = &MODULES[current];
-    let options = ss.options.get(info.name).cloned().unwrap_or_default();
-
+    let info = olo_screensavers::find(&ss.module).unwrap_or(&MODULES[0]);
+    let options = ss.module_options();
     // The preview monitor: its screen draws the module, a frame each time
     // the display shows one, while the tab is open.
     let stale = st.preview.borrow().as_ref().is_none_or(|(n, o, _, _)| n != info.name || *o != options);
@@ -268,17 +278,27 @@ fn modules(ui: &mut Ui, server: &Server, st: &mut State) {
             let canvas = KitCanvas::new(g, rect, None);
             module.draw(&Frame { canvas: &canvas, rect, dt });
             canvas.finish();
-            g.paint_again_within(1.0 / 120.0);
+            if module.animates() {
+                g.paint_again_within(1.0 / 120.0);
+            }
         }
     })
     .w(px(LIST_W))
-    .h(px(110.0))
+    // The 100 pt case and its edge leave six whole rows below.
+    .h(px(102.0))
     .flex_shrink_0();
 
     // The module list.
     let p = theme::palette();
     let rows = MODULES.iter().enumerate().map(|(i, module)| {
-        let chosen = i == current;
+        let chosen = module.name == info.name;
+        if chosen && st.revealed != Some(info.name) {
+            // Open with the next choices in view too. Once the list is
+            // open, leave it where the user scrolled to pick a row.
+            let end = (i + if st.revealed.is_none() { 3 } else { 1 }).min(MODULES.len());
+            st.scroll.reveal_span(px(i as f32 * m::LIST_ROW), px(end as f32 * m::LIST_ROW));
+            st.revealed = Some(info.name);
+        }
         let name = module.name;
         let pick = ui.bind_click(chosen, move |s| s.screen_saver.module = name.to_owned());
         div()
@@ -318,6 +338,7 @@ fn modules(ui: &mut Ui, server: &Server, st: &mut State) {
     // Its settings.
     let settings = ui.collect(|ui| {
         ui.label(info.about);
+        ui.check("Show the time", ss.show_time, |s, v| s.screen_saver.show_time = v);
         for opt in info.options {
             option_ui(ui, info.name, opt, &options);
         }
@@ -360,5 +381,36 @@ fn option_ui(ui: &mut Ui, module: &'static str, opt: &Opt, opts: &Options) {
             let control = ui.control_of(&id);
             ui.add(control);
         }
+    }
+}
+
+#[test]
+fn a_still_preview_rests_until_it_has_something_to_animate() {
+    use std::{sync::mpsc, time::Duration};
+
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let _lint = olo_kit::lint::Lint::new();
+    let panel = panel::Panel::ScreenSaver;
+    let (w, h) = panel.design();
+    for (module, clock, flash, moving) in
+        [("Blackness", false, false, false), ("Blackness", true, false, true), ("BuyNow", false, false, false), ("BuyNow", false, true, true), ("Orrery", false, false, true)]
+    {
+        let mut settings = Settings::default();
+        settings.screen_saver.module = module.into();
+        settings.screen_saver.show_time = clock;
+        if flash {
+            set_option(&mut settings, module, "flash", "true".into());
+        }
+        crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut view = PanelView::new(panel, settings, cx);
+            state_of(&mut view).unwrap().tab = 1;
+            view
+        });
+        let (tx, rx) = mpsc::channel();
+        window.with(move |cx| cx.flush_then(move |cx| tx.send(cx.headless_paint_asked()).unwrap()));
+        let next = rx.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(next.is_some(), moving, "{module}, clock {clock}, flash {flash}, next frame {next:?}");
     }
 }

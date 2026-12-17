@@ -258,7 +258,21 @@ impl Menu {
     /// alone. (The window review holds a window with one of Find Again
     /// and Find Previous to having both.)
     pub fn find_items(self, again: bool) -> Menu {
-        self.item("Find…", "find").key("f").item("Find Again", "find-again").key("g").enabled(again).item("Find Previous", "find-previous").shift_key("g").enabled(again)
+        self.find_items_if(true, again)
+    }
+
+    /// Keep all three commands in Edit when the document has gone away.
+    /// A previous search cannot enable either repeat command on its own.
+    pub fn find_items_if(self, available: bool, again: bool) -> Menu {
+        self.item("Find…", "find")
+            .key("f")
+            .enabled(available)
+            .item("Find Again", "find-again")
+            .key("g")
+            .enabled(available && again)
+            .item("Find Previous", "find-previous")
+            .shift_key("g")
+            .enabled(available && again)
     }
 
     /// Find Selection (`find-selection`, ⌘E), after [`Menu::find_items`]
@@ -280,12 +294,28 @@ impl Menu {
     }
 }
 
+type AboutHandler = std::rc::Rc<dyn Fn(&mut WindowCx)>;
+
+#[derive(Default)]
+struct About(Option<AboutHandler>);
+
+/// Replaces the standard About alert for this window. The menu, command
+/// palette and agent all call the same handler on the window's looper.
+pub fn on_about(cx: &mut WindowCx, handler: impl Fn(&mut WindowCx) + 'static) {
+    cx.window_state::<About>().0 = Some(std::rc::Rc::new(handler));
+}
+
 /// Runs `command` if it's one of the kit's (About, Keyboard Shortcuts, a
 /// Preferences panel), in the window it was chosen in: whether it was.
 pub fn run(command: &str, cx: &mut WindowCx) -> bool {
     match command {
         ABOUT => {
-            about(cx);
+            let handler = cx.window_state::<About>().0.clone();
+            if let Some(handler) = handler {
+                handler(cx);
+            } else {
+                about(cx);
+            }
             true
         }
         SHORTCUTS => {
@@ -454,7 +484,7 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
     let app = !olo_kit_base::keys::app_id().is_empty();
     for menu in menus.iter().filter(|_| app) {
         for a in actions(menu) {
-            if a.shortcut.is_some() && !in_profile(&a.command) {
+            if a.shortcut.is_some() && !in_profile(a.keyed_as.unwrap_or(&a.command)) {
                 say(format!("{} ▸ {}: its keys aren’t in the keyboard profile (olo_protocol::app_keys, command “{}”)", menu.title, a.label, a.command));
             }
         }
@@ -485,6 +515,55 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn losing_the_document_disables_find_even_after_a_match() {
+        let menu = Menu::new("Edit").find_items_if(false, true).entries("reader");
+        assert_eq!(menu.entries.len(), 3);
+        assert!(menu.entries.iter().all(|entry| !entry.enabled));
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn about_uses_the_chosen_window_and_keeps_the_default_alert_for_others() {
+        use crate::{
+            Cx, Element, View, WindowOptions,
+            lint::{Lint, on},
+        };
+
+        struct Page;
+        impl View for Page {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                crate::div()
+            }
+        }
+
+        let _program = Lint::new();
+        let custom = crate::open_window(WindowOptions::new("Log", 360., 240.), |_| Page);
+        let ordinary = crate::open_window(WindowOptions::new("Notes", 360., 240.), |_| Page);
+        let alerts = || {
+            olo_interface::ask_windows_with(std::time::Duration::from_secs(5), |cx, reply| {
+                cx.flush_then(move |cx| {
+                    let generic = crate::agent::tree(cx).nodes.iter().any(|node| node.name.as_deref() == Some(crate::words::tr("About Olo Desktop…")));
+                    if generic {
+                        cx.close_window();
+                    }
+                    let _ = reply.send(generic);
+                });
+            })
+            .into_iter()
+            .filter(|shown| *shown)
+            .count()
+        };
+        on(&custom, |cx| on_about(cx, |cx| cx.set_window_title("About Log"))).unwrap();
+        assert_eq!(on(&custom, |cx| run(ABOUT, cx) && cx.window_title().as_ref() == "About Log"), Some(true));
+        assert_eq!(alerts(), 0);
+        assert_eq!(on(&ordinary, |cx| run(ABOUT, cx)), Some(true));
+        assert_eq!(alerts(), 1);
+        custom.close();
+        ordinary.close();
+    }
+
     fn standard() -> Vec<Menu> {
         vec![
             Menu::new("File").app_items(Some("sound")).item("New", "new").key("n").close_quit(),
@@ -498,6 +577,19 @@ mod tests {
         let mut menus = standard();
         crate::menu::resolve(&mut menus, false);
         assert_eq!(review(&menus), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn sharing_a_shortcut_preserves_the_command_the_menu_sends() {
+        let mut bar = standard();
+        bar[2] = Menu::new("View").item("Open Selection", "selection.open").keyed_as("open");
+        crate::menu::resolve(&mut bar, false);
+        let action = bar[2].find_action("selection.open").unwrap();
+        let (key, label) = olo_kit_base::keys::known("open", false).unwrap().keys.unwrap();
+        assert!(key.is_some());
+        assert_eq!(action.shortcut, key);
+        assert_eq!(action.keys.as_ref().unwrap().as_str(), label.as_ref());
+        assert!(review(&bar).is_empty());
     }
 
     #[test]
@@ -553,6 +645,7 @@ mod tests {
     fn what_it_finds() {
         let menus = vec![
             Menu::new("File").item("New", "new").item("Find", "find").item("Close", "close").item("Print…", "print"),
+            Menu::new("Edit").item("Step Back", "undo").item("Step Forward", "redo"),
             Menu::new("View").item("Copy", "copy").item("Sound Preferences…", "pref:sound"),
         ];
         let found: Vec<String> = review(&menus).into_iter().map(|(_, t)| t).collect();
@@ -560,6 +653,8 @@ mod tests {
         assert!(found.iter().any(|t| t.contains("Quit isn't its last")), "{found:?}");
         assert!(found.iter().any(|t| t == "File ▸ Find: belongs in Edit"), "{found:?}");
         assert!(found.iter().any(|t| t == "File ▸ Find: say “Find…”"), "{found:?}");
+        assert!(found.iter().any(|t| t == "Edit ▸ Step Back: say “Undo”"), "{found:?}");
+        assert!(found.iter().any(|t| t == "Edit ▸ Step Forward: say “Redo”"), "{found:?}");
         assert!(found.iter().any(|t| t == "View ▸ Copy: belongs in Edit"), "{found:?}");
         assert!(found.iter().any(|t| t.contains("a bar's one way to settings is its Preferences…")), "{found:?}");
     }

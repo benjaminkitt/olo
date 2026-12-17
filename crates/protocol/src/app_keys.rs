@@ -81,6 +81,7 @@ const WEATHER: Option<&str> = Some("olo.weather");
 const DISKBACKUP: Option<&str> = Some("olo.diskbackup");
 const UPDATES: Option<&str> = Some("olo.updates");
 const CAMERA: Option<&str> = Some("olo.camera");
+const BROWSER: Option<&str> = Some("olo.browser");
 /// Chrome's keys (its own, not Olo's: what Chrome takes on Linux is
 /// [`CHROME_NATIVE`]), kept in a profile under its app id, and used for
 /// every Chromium browser ([`CHROMIUM_APPS`]).
@@ -110,6 +111,7 @@ pub const APPS: &[(&str, &str)] = &[
     ("olo.phone", "Phone"),
     ("olo.calendar", "Calendar"),
     ("olo.camera", "Camera"),
+    ("olo.browser", "Browser"),
     ("olo.weather", "Weather"),
     ("olo.diskbackup", "DiskBackup"),
     ("olo.updates", "OS Updates"),
@@ -460,6 +462,27 @@ pub const APP_KEYS: &[AppKey] = &[
     // ([`OLO_TERMINALS`]), its keys Rex's and Terminal's for what they have
     // too: Ctrl+Shift under the Windows keys, where Ctrl alone is the
     // program's in the terminal (Ctrl+W a word gone, Ctrl+R its history).
+    k("armada.mode", Some("olo.armada"), "mode.switch", "Helm / Project", &["Cmd+9"], &["Ctrl+Shift+9"], &["Alt+9"]),
+    k("armada.section-5", Some("olo.armada"), "section.5", "Section 5", &["Cmd+5"], &["Ctrl+Shift+5"], &["Alt+5"]),
+    k("armada.section-6", Some("olo.armada"), "section.6", "Section 6", &["Cmd+6"], &["Ctrl+Shift+6"], &["Alt+6"]),
+    k("armada.section-7", Some("olo.armada"), "section.7", "Section 7", &["Cmd+7"], &["Ctrl+Shift+7"], &["Alt+7"]),
+    k("armada.section-8", Some("olo.armada"), "section.8", "Section 8", &["Cmd+8"], &["Ctrl+Shift+8"], &["Alt+8"]),
+    k("armada.status-list", Some("olo.armada"), "status.list", "List", &["Alt+Cmd+1"], &["Ctrl+Alt+1"], &["Alt+Cmd+1"]),
+    k("armada.status-board", Some("olo.armada"), "status.board", "Board", &["Alt+Cmd+2"], &["Ctrl+Alt+2"], &["Alt+Cmd+2"]),
+    k("armada.status-fleet", Some("olo.armada"), "status.fleet", "Fleet", &["Alt+Cmd+3"], &["Ctrl+Alt+3"], &["Alt+Cmd+3"]),
+    k("armada.status-jobs", Some("olo.armada"), "status.jobs", "Jobs", &["Alt+Cmd+4"], &["Ctrl+Alt+4"], &["Alt+Cmd+4"]),
+    k("armada.status-ports", Some("olo.armada"), "status.ports", "Ports", &["Alt+Cmd+5"], &["Ctrl+Alt+5"], &["Alt+Cmd+5"]),
+    k("armada.switch-project", Some("olo.armada"), "project.switch", "Switch Project…", &["Cmd+P"], &["Ctrl+Shift+P"], &["Alt+P"]),
+    k("armada.preview", Some("olo.armada"), "preview", "Show Preview", &["Alt+Cmd+P"], &["Ctrl+Alt+P"], &["Alt+Cmd+P"]),
+    k("armada.find-agents", Some("olo.armada"), "edit.agents", "Find Agents…", &["Alt+Cmd+F"], &["Ctrl+Alt+F"], &["Alt+Cmd+F"]),
+    k("armada.message-focus", Some("olo.armada"), "message.focus", "Focus Message", &["Cmd+E"], &["Ctrl+Shift+E"], &["Alt+E"]),
+    k("armada.attach", Some("olo.armada"), "message.attach", "Attach…", &["Cmd+U"], &["Ctrl+Shift+U"], &["Alt+U"]),
+    k("armada.hosts", Some("olo.armada"), "host.manage", "Manage Hosts…", &["Alt+Cmd+H"], &["Ctrl+Alt+H"], &["Alt+Cmd+H"]),
+    k("armada.terminal-in", Some("olo.armada"), "terminal.new_in", "New Terminal in Folder…", &["Alt+Cmd+T"], &["Ctrl+Alt+T"], &["Alt+Cmd+T"]),
+    k("armada.launch-lead", Some("olo.armada"), "lead.launch", "Launch Lead Agent…", &["Alt+Cmd+L"], &["Ctrl+Alt+L"], &["Alt+Cmd+L"]),
+    k("armada.review", Some("olo.armada"), "request.review", "Review Request…", &["Cmd+J"], &["Ctrl+Shift+J"], &["Alt+J"]),
+    k("armada.lock", Some("olo.armada"), "terminal.lock", "Lock Terminal", &["Cmd+L"], &["Ctrl+Shift+L"], &["Alt+L"]),
+    k("armada.details", Some("olo.armada"), "agent.details", "Agent Details…", &["Cmd+I"], &["Ctrl+Shift+I"], &["Alt+I"]),
     k("armada.new-terminal", Some("olo.armada"), "terminal.new", "New Terminal", &["Cmd+T"], &["Ctrl+Shift+T"], &["Alt+T"]),
     // (Project ▸ New Project…, ARMADA-HOST-12: ⌥⌘N, ⌘N being New File Manager's; on Windows'
     // and BeOS' keys Ctrl+Alt+N and Alt+Cmd+N, as the sidebar's are, Ctrl+Shift+N and Alt+N
@@ -526,6 +549,20 @@ pub const APP_KEYS: &[AppKey] = &[
     k("telegram.archive", TELEGRAM, "archive", "Archived Chats", &["Cmd+9"], &["Ctrl+9"], &["Alt+9"]),
     k("telegram.prev", TELEGRAM, "prev", "Previous Chat", &["Cmd+Up"], &["Alt+Up"], &["Alt+Up"]),
     k("telegram.next", TELEGRAM, "next", "Next Chat", &["Cmd+Down"], &["Alt+Down"], &["Alt+Down"]),
+    k("browser.window", BROWSER, "window", "New Window", &["Cmd+N"], &["Ctrl+N"], &["Alt+N"]),
+    k("browser.private", BROWSER, "private", "New Private Window", &["Shift+Cmd+N"], &["Ctrl+Shift+N"], &["Alt+Shift+N"]),
+    k("browser.close", BROWSER, "close", "Close Tab", &["Cmd+W"], &["Ctrl+W"], &["Alt+W"]),
+    k("browser.close-window", BROWSER, "close-window", "Close Window", &["Shift+Cmd+W"], &["Ctrl+Shift+W"], &["Alt+Shift+W"]),
+    k("browser.reopen", BROWSER, "reopen", "Reopen Closed Tab", &["Shift+Cmd+T"], &["Ctrl+Shift+T"], &["Alt+Shift+T"]),
+    k("browser.address", BROWSER, "address", "Address", &["Cmd+L"], &["Ctrl+L"], &["Alt+L"]),
+    k("browser.reload", BROWSER, "reload", "Reload", &["Cmd+R"], &["Ctrl+R", "F5"], &["Alt+R"]),
+    k("browser.hard-reload", BROWSER, "hard-reload", "Reload Without Cache", &["Shift+Cmd+R"], &["Ctrl+Shift+R"], &["Alt+Shift+R"]),
+    k("browser.zoom-in", BROWSER, "zoom-in", "Zoom In", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
+    k("browser.zoom-out", BROWSER, "zoom-out", "Zoom Out", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
+    k("browser.reset-zoom", BROWSER, "reset-zoom", "Actual Size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),
+    k("browser.bookmark", BROWSER, "bookmark", "Bookmark This Tab", &["Cmd+D"], &["Ctrl+D"], &["Alt+D"]),
+    k("browser.find-again", BROWSER, "find-again", "Find Again", &["Cmd+G"], &["Ctrl+G", "F3"], &["Alt+G"]),
+    k("browser.find-previous", BROWSER, "find-previous", "Find Previous", &["Shift+Cmd+G"], &["Ctrl+Shift+G", "Shift+F3"], &["Alt+Shift+G"]),
     // Chrome's own, each platform's as Chrome has them there (BeOS's as a
     // Mac's, Alt its command key); sent as Linux Chrome's (CHROME_NATIVE).
     k("chrome.new-tab", CHROME, "new-tab", "New Tab", &["Cmd+T"], &["Ctrl+T"], &["Alt+T"]),

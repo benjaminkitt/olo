@@ -13,6 +13,7 @@ path = "src/main.rs"
 olo-crash.workspace = true
 olo-net = { workspace = true, features = ["ureq"] }
 olo-protocol.workspace = true
+rustix = { version = "1.1", features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 # GitHub over HTTPS, the SHA-256 checked, the .tar.zst opened.

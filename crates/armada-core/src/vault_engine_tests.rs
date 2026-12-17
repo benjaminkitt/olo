@@ -27,7 +27,7 @@ mod vault_service_tests {
         let bind = |field: &str| call(Mcp::Add {
             name:"local".into(), harnesses:vec![CliKind::Codex],
             transport: Transport::Http { url:"http://127.0.0.1:1/demo".into(),
-                auth:Auth::VaultHeader {header:"X-Demo".into(),binding:Binding {item_id:item.item_id.clone(),field:field.into()}} },
+                auth:Auth::VaultHeader {header:"X-Demo".into(),binding:Binding {item_id:item.item_id.clone(),field:field.into(),by_project:Default::default()}} },
         });
         let share = |share| assert!(ask(&eng,&person,Request::VaultShare {tree_id:"website".into(),item_ids:vec![item.item_id.clone()],share}).ok);
         assert!(!bind("password").ok);
@@ -48,7 +48,10 @@ mod vault_service_tests {
         let qa = agent_caller(&eng, "website", "qa");
         let refused = |req| ask(&eng, &qa, req).error_code.unwrap_or_default();
         assert_eq!(refused(Request::VaultShare { tree_id: "website".into(), item_ids: vec!["a".into()], share: VaultShare::Off }), "vault_share_is_a_persons");
+        assert!(ask(&eng, &qa, login(None).request(true)).ok);
+        assert_eq!(refused(login(Some("op://Private/Login")).request(true)), "vault_forbidden");
         assert_eq!(refused(Request::VaultImportPrivate(login(None))), "forbidden");
+        assert_eq!(refused(Request::VaultPut { item: login(None), options: Default::default() }), "forbidden");
         assert_eq!(refused(Request::VaultRemoveMany { tree_id: "website".into(), item_ids: vec!["a".into()] }), "forbidden");
         let reserve = Request::VaultReserve { tree_id: "website".into(), item_id: "a".into(), role: olo_armada_proto::VaultReleaseRole::Crx };
         assert_eq!(refused(reserve), "forbidden");
@@ -70,6 +73,28 @@ mod vault_service_tests {
             let why = reply.error.unwrap();
             assert!(why.contains("Vault service") && why.contains("release key") && why.contains("SSH"), "{why}");
         }
+    }
+
+    #[test]
+    fn an_hour_still_shares_a_password_while_the_vault_service_needs_an_update() {
+        use olo_armada_proto::{VaultOptions, VaultSharing};
+
+        let (eng, _dir) = two_projects();
+        let _service = Service::start(&eng, false);
+        let person = CallerContext::operator();
+        let Some(ResponseData::VaultItem(item)) = ask(&eng, &person, login(None).request(false)).data else { panic!() };
+        eng.vault.service_update.store(true, Ordering::Release);
+        let hour = |ask_before_signing| Request::VaultEdit {
+            tree_id: "website".into(), item_ids: vec![item.item_id.clone()],
+            options: VaultOptions { sharing: Some(VaultSharing::Hour), ask_before_signing, ..Default::default() },
+        };
+        assert_eq!(ask(&eng, &person, hour(Some(false))).error_code.as_deref(), Some("vault_update_required"));
+        assert!(eng.build_vault_snapshot("website", true).unwrap().items.is_empty());
+        let start = now_ms();
+        assert!(ask(&eng, &person, hour(None)).ok);
+        let snapshot = eng.build_vault_snapshot("website", true).unwrap();
+        let VaultShare::Until(end) = snapshot.items[0].share else { panic!() };
+        assert!((start..=now_ms()).contains(&(end - 3_600_000)));
     }
 
     struct Service {
@@ -150,6 +175,14 @@ mod vault_service_tests {
         let (eng, _dir) = two_projects();
         let _service = Service::start(&eng, false);
         let its = FromItsRun::start(&eng, "website", "qa");
+        let mut client = its.daemon();
+        client.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        let read = RpcEnvelope { id: 72, caller: CallerContext::operator(), request: Request::VaultPending };
+        writeln!(client, "{}", serde_json::to_string(&read).unwrap()).unwrap();
+        let line = BufReader::new(client).lines().next().unwrap().unwrap();
+        let reply: RpcReply = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply.id, 72);
+        assert!(!reply.ok);
         let mut agent = its.daemon();
         agent.set_read_timeout(Some(HANG_GUARD)).unwrap();
         agent.write_all(b"SUBSCRIBE_PUSH\n").unwrap();
@@ -233,8 +266,13 @@ mod vault_service_tests {
             let der = STANDARD.decode(spki).unwrap();
             assert_eq!(fingerprint, format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(&der))));
             assert!(!grant(&person, true).ok);
-            let end = service.clock.load(Ordering::Acquire) + 60_000;
-            assert!(share(VaultShare::Until(end)).ok);
+            let end = service.clock.load(Ordering::Acquire) + 3_600_000;
+            let options = olo_armada_proto::VaultOptions { sharing: Some(olo_armada_proto::VaultSharing::Hour), ..Default::default() };
+            assert!(ask(&eng, &person, Request::VaultEdit { tree_id: tree.into(), item_ids: vec![item.clone()], options }).ok);
+            let snapshot = eng.build_vault_snapshot(tree, false).unwrap();
+            let saved = snapshot.items.iter().find(|i| &i.item_id == item).unwrap();
+            assert_eq!(saved.share, VaultShare::Until(end));
+            assert_eq!(saved.ask_before_signing, Some(false));
             let signing = ReleaseSigning { role, repo: repo.into(), tag: tag.into(), fingerprint, input: None };
             let use_key = |who: &CallerContext, request: ReleaseSigning| ask(&eng, who, Request::VaultSign { tree_id: tree.into(), item_id: item.clone(), signing: request });
             let sign = |who: &CallerContext, input: &[u8]| use_key(who, ReleaseSigning { input: Some(STANDARD.encode(input)), ..signing.clone() });
@@ -348,6 +386,100 @@ mod vault_service_tests {
     }
 
     #[test]
+    fn a_signature_needs_its_own_decision_on_the_current_grant() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use olo_armada_proto::{ReleaseSigning, SigningGrant, VaultKeyUse, VaultOptions, VaultReleaseRole::Crx, VaultSharing};
+
+        let (eng, _dir) = two_projects();
+        let service = Service::start(&eng, false);
+        let person = person("sam");
+        let agent = agent_caller(&eng, "website", "qa");
+        let tree = "website";
+        let policy = VaultOptions { key_use: Some(VaultKeyUse::Signing(Crx)), ..Default::default() };
+        let invalid = Request::VaultPut { item: login(None), options: policy.clone() };
+        assert!(!ask(&eng, &person, invalid).ok);
+        assert!(eng.build_vault_snapshot(tree, false).unwrap().items.is_empty(), "a failed reservation left an item behind");
+        let key = release_keys(&eng, &person)[0].clone();
+        let edit = |options| Request::VaultEdit { tree_id: tree.into(), item_ids: vec![key.clone()], options };
+        let summary = || eng.build_vault_snapshot(tree, false).unwrap().items.into_iter().find(|i| i.item_id == key).unwrap();
+        let tags = vec!["signing".to_owned(), "build".to_owned()];
+        let label = edit(VaultOptions { tags: Some(tags.clone()), ..Default::default() });
+        assert!(!ask(&eng, &agent, label.clone()).ok);
+        assert!(ask(&eng, &person, label).ok);
+        assert_eq!(summary().key_use, Some(VaultKeyUse::Ssh));
+        assert!(!ask(&eng, &person, edit(policy.clone())).ok, "still shared");
+        assert!(ask(&eng, &person, edit(VaultOptions { sharing: Some(VaultSharing::Off), ..policy })).ok);
+        assert!(ask(&eng, &person, edit(VaultOptions { sharing: Some(VaultSharing::On), ..Default::default() })).ok);
+        assert_eq!(summary().ask_before_signing, Some(true));
+        assert_eq!(summary().tags, tags);
+        let public = Request::VaultPublicKey { tree_id: tree.into(), item_id: key.clone() };
+        let Some(ResponseData::VaultPublicKey { fingerprint, .. }) = ask(&eng, &person, public).data else { panic!() };
+        let grant = || Request::VaultSigningGrant {
+            tree_id: tree.into(), item_id: Some(key.clone()),
+            grant: Some(SigningGrant { handle: "qa".into(), repo: "sam/site".into(), tag: "v1".into() }),
+        };
+        assert!(ask(&eng, &person, grant()).ok);
+        let sign = |input| Request::VaultSign {
+            tree_id: tree.into(), item_id: key.clone(),
+            signing: ReleaseSigning { role: Crx, repo: "sam/site".into(), tag: "v1".into(), fingerprint: fingerprint.clone(), input },
+        };
+        assert!(ask(&eng, &agent, sign(None)).ok);
+        assert!(!ask(&eng, &agent, sign(Some(STANDARD.encode([0; 31])))).ok);
+        assert!(eng.build_vault_snapshot(tree, false).unwrap().signing_questions.is_empty());
+
+        for action in ["deny", "approve", "grant again", "disconnect", "expire"] {
+            let pushes = eng.subscribe_push();
+            let (reader, peer) = UnixStream::pair().unwrap();
+            let caller = CallerContext { asker: Some(olo_armada_proto::Asker(Arc::new(reader.into()))), ..agent.clone() };
+            let engine = eng.clone();
+            let req = sign(Some(STANDARD.encode([1; 32])));
+            let (send, done) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || send.send(ask(&engine, &caller, req)).unwrap());
+            let q = loop {
+                if let ServerPush::VaultUpdated(snapshot) = pushes.recv_timeout(HANG_GUARD).unwrap()
+                    && let Some(q) = snapshot.signing_questions.into_iter().next()
+                {
+                    break q;
+                }
+            };
+            assert_eq!(q.item_id, key);
+            assert_eq!(q.digest, "01".repeat(32));
+            assert_eq!(q.fingerprint, fingerprint);
+            assert!(eng.build_vault_snapshot(tree, true).unwrap().signing_questions.is_empty());
+            let Some(ResponseData::VaultPending { now_ms: host_now, questions: pending }) = ask(&eng, &person, Request::VaultPending).data else { panic!() };
+            assert_eq!(pending, [(tree.to_owned(), q.clone())]);
+            assert!(host_now >= q.requested_at);
+            assert!(eng.vault.questions.visible(|project| project == "shop").is_empty());
+            let answer = |tree: &str| Request::VaultAnswer { tree_id: tree.into(), question_id: q.id.clone(), allow: action != "deny" };
+            assert!(!ask(&eng, &person, answer("shop")).ok);
+            assert!(!ask(&eng, &agent, answer(tree)).ok);
+            assert!(!ask(&eng, &agent, sign(Some(STANDARD.encode([2; 32])))).ok);
+            match action {
+                "grant again" => assert!(ask(&eng, &person, grant()).ok),
+                "disconnect" => drop(peer),
+                _ => {
+                    if action == "expire" {
+                        service.clock.store(q.expires, Ordering::Release);
+                    }
+                    assert!(ask(&eng, &person, answer(tree)).ok);
+                }
+            }
+            let reply = done.recv_timeout(HANG_GUARD).unwrap();
+            worker.join().unwrap();
+            assert_eq!(reply.ok, action == "approve", "{action}");
+            assert!(!ask(&eng, &person, answer(tree)).ok, "replayed answer");
+            assert!(eng.build_vault_snapshot(tree, false).unwrap().signing_questions.is_empty());
+        }
+        let signed = eng.db.audit_details("release_signed");
+        assert_eq!(signed.len(), 1);
+        assert_eq!(signed[0]["approved_by"], "sam");
+        let db = rusqlite::Connection::open(eng.state_dir.join("service/vault.db")).unwrap();
+        for (event, n) in [("signing_requested", 5), ("signing_approved", 1), ("signing_denied", 1), ("signing_cancelled", 3)] {
+            assert_eq!(db.query_row("SELECT COUNT(*) FROM audit WHERE operation = ?1", [event], |r| r.get::<_, i64>(0)).unwrap(), n);
+        }
+    }
+
+    #[test]
     fn release_keys_stop_signing_for_ssh_even_on_an_open_agent_connection() {
         use crate::agent_keys::{FAILURE, REQUEST_IDENTITIES, SIGN_REQUEST, SIGN_RESPONSE, listed, put};
         use aws_lc_rs::signature::Ed25519KeyPair;
@@ -400,6 +532,7 @@ mod vault_service_tests {
         assert_eq!(ssh(&request("Deploy", 0))[0], SIGN_RESPONSE);
         add("website", "Extension copy", rsa.as_ref());
         add("website", "Release copy", ed.as_ref());
+        let damaged = add("website", "Damaged copy", ed.as_ref());
         let offered = listed(&ssh(&[REQUEST_IDENTITIES])).unwrap();
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].1, "Deploy");
@@ -407,13 +540,36 @@ mod vault_service_tests {
         drop(service);
 
         let dir = eng.state_dir.join("service");
+        // Reopen the previous service format. Preserve every ciphertext and
+        // deadline, including the reservation for a key SSH also accepts.
+        let db = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+        let sealed = || db.prepare("SELECT id, sealed FROM items ORDER BY id").unwrap()
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        db.execute("UPDATE items SET sealed = x'00' WHERE id = ?1", [&damaged]).unwrap();
+        let before = sealed();
+        db.execute_batch("UPDATE items SET summary = json_remove(summary, '$.key_use', '$.ask_before_signing'); PRAGMA user_version=0;").unwrap();
         let store = VaultStore::open(&dir).unwrap();
+        assert_eq!(before, sealed());
+        let saved = store.list("website", false, end - 1).unwrap();
+        let unreadable = saved.iter().find(|k| k.item_id == damaged).unwrap();
+        assert_eq!(unreadable.key_use, None);
+        assert_eq!(db.query_row("SELECT count(*) FROM audit WHERE operation = 'key_use_unreadable' AND item = ?1", [&damaged], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        let key = saved.iter().find(|k| k.item_id == release).unwrap();
+        assert_eq!(key.key_use, Some(olo_armada_proto::VaultKeyUse::Signing(Ed25519)));
+        assert_eq!(key.share, VaultShare::Until(end));
+        assert_eq!(key.ask_before_signing, Some(true));
         assert_eq!(store.expire(end).unwrap().0.len(), 3);
         let reserved = [crx, release, pq];
         store.share_many("website", &reserved, VaultShare::On, "Sam", end).unwrap();
         let keys = store.ssh_keys("website", end).unwrap();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].2, deploy);
+        let access = crate::vault_store::VaultAccess { reported_actor: "sam".into(), agent: false };
+        let options = olo_armada_proto::VaultOptions {
+            key_use: Some(olo_armada_proto::VaultKeyUse::Inactive), sharing: Some(olo_armada_proto::VaultSharing::Off), ..Default::default()
+        };
+        store.edit("website", &reserved[1..2], &options, &access, end).unwrap();
+        assert_eq!(store.ssh_keys("website", end).unwrap(), keys, "changing Key Use exposed the copy");
         store.remove_many("website", &reserved, None).unwrap();
         assert_eq!(store.ssh_keys("website", end).unwrap(), keys, "removing a release item made a copy available to SSH");
         drop(store);

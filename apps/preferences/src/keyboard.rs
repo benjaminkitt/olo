@@ -41,7 +41,14 @@ struct Plugged {
     asus_display_key: bool,
 }
 
+// Fork: the Apps tab (app shortcuts of your own, fork/keyboard.rs) is the fifth.
+const TABS: [&str; 5] = ["Typing", "Shortcuts", "Keyboards", "Power Button", crate::fork::APPS_TAB];
+
 impl State {
+    pub fn tab_name(&self) -> &'static str {
+        TABS[self.tab]
+    }
+
     pub fn new(cx: &mut Cx<PanelView>) -> State {
         let test = olo_kit::widgets::text_field(cx, |f| f.hint("Type here to try the settings"));
         State { test, backlight: None, tab: 0, shortcuts: crate::shortcuts::State::new(cx), keyboards: watch_keyboards(olo_kit::proxy()) }
@@ -192,7 +199,7 @@ fn known_keyboard(ui: &mut Ui, model: &'static olo_protocol::keyboards::Model, n
         }
     });
     let globe = model.fn_row && std::mem::take(globe);
-    ui.bbox(model.name, |ui| {
+    ui.settings_section(model.name, |ui| {
         let words =
             div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT)).child(StringView::new(facts.join(" · ")).wrap(true)).children(touch_id.map(|t| StringView::new(t).dim(true).wrap(true)));
         ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(picture).child(words));
@@ -216,9 +223,9 @@ fn apple_row(ui: &mut Ui, name: &str, globe: bool) {
             list.push(key.clone());
         }
     });
-    ui.note(if first { "Hold Fn (🌐) for what's printed on them: brightness, Mission Control, Spotlight, media and volume." } else { "Hold Fn (🌐) for F1 to F12." });
+    ui.note(if first { "Hold Fn to use the symbols on the keys." } else { "Hold Fn for F1 to F12." });
     if globe {
-        ui.check("Press 🌐 alone to show emoji", emoji, |s, v| s.keyboard.globe_emoji = v);
+        ui.check("Press the Globe key alone to show emoji", emoji, |s, v| s.keyboard.globe_emoji = v);
     }
 }
 
@@ -254,16 +261,16 @@ fn keyboards(ui: &mut Ui, st: &State) {
     // An ASUS laptop's own keyboard: its display key, which a quick
     // Super+P also sends, so it is the person's to turn on.
     if plugged.asus_display_key {
-        ui.bbox("ASUS Display Key", |ui| {
+        ui.settings_section("ASUS Display Key", |ui| {
             ui.check("Fn+F7 opens Display Preferences", ui.s.keyboard.asus_display_key(), |s, v| s.keyboard.asus_display_key = Some(v));
             ui.note("This keyboard sends Super, then P a millisecond later, for its display key. With this on, those two keys that close together open Preferences ▸ Display. A very quick Super+P you press yourself can open it too.");
         });
     }
-    ui.bbox("Swap Alt and the Windows Key", |ui| {
+    ui.settings_section("Swap Alt and the Windows Key", |ui| {
         for (name, here) in all {
             let label = if here { keyboard_name(&name) } else { olo_kit::tr!("{} (not connected)", keyboard_name(&name)) };
             let key = name.clone();
-            ui.check(label, swapped.contains(&name), move |s, v| {
+            ui.check_wrapped(label, swapped.contains(&name), move |s, v| {
                 let list = &mut s.keyboard.swap_alt_super;
                 list.retain(|n| *n != key);
                 if v {
@@ -276,6 +283,7 @@ fn keyboards(ui: &mut Ui, st: &State) {
 }
 
 pub fn ui(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut State) {
+    ui.small_notes(true);
     let items = ui.collect(|ui| match st.tab {
         0 => keyboard(ui, power, server, st),
         1 => crate::shortcuts::ui(ui, server, &mut st.shortcuts),
@@ -296,8 +304,8 @@ pub fn ui(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut St
     // (Typing, not a second "Keyboard" beside Keyboards: the layout and
     // the keys' repeat here, each keyboard's own there; the reviews'
     // leftovers, 2026-11-20.)
-    let tabs: Vec<SharedString> = ["Typing", "Shortcuts", "Keyboards", "Power Button", crate::fork::APPS_TAB].into_iter().map(SharedString::from).collect();
-    ui.add(div().flex_1().flex().flex_col().child(TabView::new("keyboard-tabs", tabs, st.tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
+    let tabs = TabView::new("keyboard-tabs", TABS.map(SharedString::from), st.tab).on_select(pick);
+    crate::windows::tabbed(ui, tabs, items, ui.width());
 }
 
 fn keyboard(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut State) {
@@ -308,11 +316,13 @@ fn keyboard(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut 
         names.push(k.layout.clone().into());
         names.len() - 1
     });
+    let width = crate::windows::page_width(ui.width());
+    let divider = crate::form::divider_for(&["Layout:", "Try the keys"]).max(120.0);
     ui.menu(
         "layout",
         names,
         i,
-        |f| f.label("Layout:").divider(60.0),
+        |f| f.label("Layout:").divider(divider).width(width),
         |s, i| {
             if let Some((id, _)) = LAYOUTS.get(i)
                 && *id != s.keyboard.layout
@@ -323,58 +333,24 @@ fn keyboard(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut 
         },
     );
 
-    let test = &st.test;
-    ui.bbox("Key Repeat", |ui| {
-        let rate = k.repeat_rate_hz as f32;
-        ui.slider(
-            "repeat-rate",
-            rate,
-            5.0..=60.0,
-            |s| s.step(1.0).label("Repeat rate").value_text(olo_kit::tr!("{} per second", format!("{:.0}", rate))).limits("Slow", "Fast"),
-            |s, v| s.keyboard.repeat_rate_hz = v as i32,
-        );
-        // (Each slider with its ends a group of its own, and the typing
-        // test under them, `SLIDERS_APART` apart: a stack apart, "Slow/
-        // Fast" read about as much as part of the Delay slider under them
-        // as of their own (the looks at Keyboard, 2026-11-20); 32 apart, it
-        // was wider than the gaps between the tab's sections (both looks,
-        // 2026-11-29).)
-        let delay = k.repeat_delay_ms as f32;
-        ui.slider(
-            "repeat-delay",
-            delay,
-            150.0..=1000.0,
-            |s| s.step(25.0).label("Delay until repeat").value_text(format!("{delay:.0} ms")).limits("Short", "Long"),
-            |s, v| s.keyboard.repeat_delay_ms = v as i32,
-        );
-        ui.apart_last(SLIDERS_APART, m::STACK);
-        ui.add(TextControl::new(ui.cx, test).label("Typing test:"));
-        ui.apart_last(SLIDERS_APART, m::STACK);
-    });
-
-    // (The tab's sections `SECTIONS_APART`, more than the 16 between the
-    // sliders inside Key Repeat: at the page's spacing, they were no further
-    // apart than those: both looks, 2026-11-29.)
     ui.check("Num Lock on when Olo starts", k.num_lock, |s, v| s.keyboard.num_lock = v);
-    ui.apart_last(SECTIONS_APART, m::SPACING);
-
-    ui.bbox("Keyboard Hints", |ui| {
-        ui.check("Press Control twice for keyboard hints", k.hints, |s, v| s.keyboard.hints = v);
-        let speed = k.double_press_ms as f32;
-        ui.enabled_if(k.hints, |ui| {
-            ui.slider(
-                "double-press",
-                speed,
-                150.0..=800.0,
-                |s| s.step(25.0).label("Double-press speed").value_text(format!("{speed:.0} ms")).limits("Fast", "Slow"),
-                |s, v| s.keyboard.double_press_ms = v as u32,
-            );
-        });
-        ui.note("A letter goes on everything you can pick: controls, menu items, windows, Deskbar. Type one to pick it, or to letter what’s inside; Backspace goes back, Esc puts them away.");
+    let test = &st.test;
+    ui.settings_section("Key Repeat", |ui| {
+        let rate = k.repeat_rate_hz as f32;
+        ui.slider("repeat-rate", rate, 5.0..=60.0, |s| s.step(1.0).label("Repeat rate").value_text(olo_kit::tr!("{} per second", format!("{:.0}", rate))), |s, v| s.keyboard.repeat_rate_hz = v as i32);
+        let delay = k.repeat_delay_ms as f32;
+        ui.slider("repeat-delay", delay, 150.0..=1000.0, |s| s.step(25.0).label("Delay until repeat").value_text(format!("{delay:.0} ms")), |s, v| s.keyboard.repeat_delay_ms = v as i32);
+        ui.add(TextControl::new(ui.cx, test).label("Try the keys").divider(divider).width(width));
+        // (Right under the typing test, where a letter can be held to try
+        // it. app_server's accents are on by default for the Mac profile
+        // and off for the others, but the switch is the keyboard
+        // settings', not the profile's: changing it leaves the profile as
+        // it is.)
+        ui.check("Hold a letter for its accents", k.accents(), |s, v| s.keyboard.accents = Some(v));
     });
-    ui.apart_last(SECTIONS_APART, m::SPACING);
 
-    ui.bbox("Backlight", |ui| match power.and_then(|p| p.keyboard_backlight) {
+    hints(ui);
+    ui.settings_section("Backlight", |ui| match power.and_then(|p| p.keyboard_backlight) {
         Some(level) => {
             if st.backlight.is_some_and(|(_, at)| at.elapsed() > crate::form::HELD) {
                 st.backlight = None;
@@ -390,11 +366,10 @@ fn keyboard(ui: &mut Ui, power: Option<&PowerStatus>, server: &Server, st: &mut 
                 crate::form::again_once_let_go(cx);
                 cx.notify();
             });
-            ui.add(Slider::new("backlight", v, 0.0..=1.0).step(1.0 / 64.0).label("Brightness").value_text(text).limits("Off", "Bright").on_change(on));
+            ui.add(Slider::new("backlight", v, 0.0..=1.0).step(1.0 / 64.0).label("Brightness").value_text(text).on_change(on));
         }
         None => ui.note("This keyboard has no backlight."),
     });
-    ui.apart_last(SECTIONS_APART, m::SPACING);
 }
 
 /// Whether Olo's helper for Immediately is installed. Never, to the
@@ -408,45 +383,49 @@ fn helper_installed() -> bool {
 /// held for each hold's seconds (app_server's power_button.rs does it).
 fn power_button(ui: &mut Ui) {
     use olo_protocol::power_button::{HOLD_SECONDS, PowerAction};
-    let pb = ui.s.keyboard.power_button.clone();
-    let actions: Vec<SharedString> = PowerAction::ALL.iter().map(|a| SharedString::from(a.label())).collect();
-    let of = |a: PowerAction| PowerAction::ALL.iter().position(|x| *x == a).unwrap_or(0);
-    let divider = crate::form::divider_for(&["When pressed:", "When held for:"]);
-    ui.menu("power-press", actions.clone(), of(pb.press), |f| f.label("When pressed:").divider(divider), |s, i| s.keyboard.power_button.press = PowerAction::ALL[i]);
-    // Each hold, by its seconds (the order they come in).
-    let mut order: Vec<usize> = (0..pb.holds.len()).collect();
-    order.sort_by_key(|&i| pb.holds[i].seconds);
-    for i in order {
-        let hold = pb.holds[i];
-        let seconds: Vec<SharedString> = HOLD_SECONDS.iter().map(|n| SharedString::from(olo_kit::words::count(u64::from(*n), "1 second", "{n} seconds"))).collect();
-        let at = HOLD_SECONDS.iter().position(|n| *n == hold.seconds).unwrap_or(0);
-        let actions = actions.clone();
-        ui.row(|ui| {
-            ui.menu(
-                &format!("power-hold-{i}"),
-                seconds,
-                at,
-                |f| f.label("When held for:").divider(divider),
-                move |s, k| {
-                    if let Some(h) = s.keyboard.power_button.holds.get_mut(i) {
-                        h.seconds = HOLD_SECONDS[k];
-                    }
-                },
-            );
-            ui.menu(
-                &format!("power-hold-{i}-does"),
-                actions,
-                of(hold.action),
-                |f| f,
-                move |s, k| {
-                    if let Some(h) = s.keyboard.power_button.holds.get_mut(i) {
-                        h.action = PowerAction::ALL[k];
-                    }
-                },
-            );
-        });
-    }
-    if pb.wants_helper() && !helper_installed() {
+    ui.settings_section("Power Button", |ui| {
+        let pb = ui.s.keyboard.power_button.clone();
+        let actions: Vec<SharedString> = PowerAction::ALL.iter().map(|a| SharedString::from(a.label())).collect();
+        let of = |a: PowerAction| PowerAction::ALL.iter().position(|x| *x == a).unwrap_or(0);
+        let divider = crate::form::divider_for(&["When pressed:", "When held for:"]);
+        let width = crate::windows::page_width(ui.width());
+        ui.menu("power-press", actions.clone(), of(pb.press), |f| f.label("When pressed:").divider(divider).width(width), |s, i| s.keyboard.power_button.press = PowerAction::ALL[i]);
+        // Each hold, by its seconds (the order they come in).
+        let mut order: Vec<usize> = (0..pb.holds.len()).collect();
+        order.sort_by_key(|&i| pb.holds[i].seconds);
+        for i in order {
+            let hold = pb.holds[i];
+            let seconds: Vec<SharedString> = HOLD_SECONDS.iter().map(|n| SharedString::from(olo_kit::words::count(u64::from(*n), "1 second", "{n} seconds"))).collect();
+            let at = HOLD_SECONDS.iter().position(|n| *n == hold.seconds).unwrap_or(0);
+            let actions = actions.clone();
+            let first = MenuField::new("hold-width", seconds.clone(), at).label("When held for:").divider(divider).natural_width();
+            ui.row(|ui| {
+                ui.menu(
+                    &format!("power-hold-{i}"),
+                    seconds,
+                    at,
+                    |f| f.label("When held for:").divider(divider),
+                    move |s, k| {
+                        if let Some(h) = s.keyboard.power_button.holds.get_mut(i) {
+                            h.seconds = HOLD_SECONDS[k];
+                        }
+                    },
+                );
+                ui.menu(
+                    &format!("power-hold-{i}-does"),
+                    actions,
+                    of(hold.action),
+                    |f| f.width(width - first - m::SPACING),
+                    move |s, k| {
+                        if let Some(h) = s.keyboard.power_button.holds.get_mut(i) {
+                            h.action = PowerAction::ALL[k];
+                        }
+                    },
+                );
+            });
+        }
+    });
+    if ui.s.keyboard.power_button.wants_helper() && !helper_installed() {
         ui.note("Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.");
         ui.button("Install the Helper…", |_, _cx| {
             let proxy = olo_kit::proxy();
@@ -473,143 +452,146 @@ pub fn profile(ui: &mut Ui, saving: Option<&Child<TextField>>) {
     // divider let a longer label, another language's, push its own field
     // out of line: Opus's look, 2026-11-20.)
     let divider = crate::form::divider_for(&["Profile:", "Command key:", "Name:"]).max(DIVIDER);
-    ui.bbox("Keyboard Profile", |ui| {
-        let saved = !Platform::ALL.iter().any(|p| p.name() == k.profile.name);
-        match saving {
-            None => {
-                let choices = k.choices();
-                let names: Vec<SharedString> = choices.iter().map(|p| SharedString::from(p.name.clone())).collect();
-                let i = choices.iter().position(|p| p.name == k.profile.name).unwrap_or(0);
-                let pick = ui.edit(move |s: &mut Settings, i: usize| {
-                    let choices = s.keyboard.choices();
-                    if let Some(p) = choices.get(i)
-                        && p.name != s.keyboard.profile.name
-                    {
-                        let name = p.name.clone();
-                        s.keyboard.pick_profile(&name);
-                    }
-                });
-                let delete = ui.edit_click(|s| {
-                    let k = &mut s.keyboard;
-                    let name = k.profile.name.clone();
-                    k.profiles.retain(|p| p.name != name);
-                    // Back to its platform's, as it comes.
-                    k.profile = KeyboardProfile::builtin(k.profile.platform);
-                });
-                let start = if saved && !k.profile.name.ends_with("(Customized)") { k.profile.name.clone() } else { String::new() };
-                let save_as = ui.on_click_view(move |v, cx| {
-                    if let Some(st) = state_of(v) {
-                        let field = crate::form::text_field(cx, |f| f.hint("My keys"));
-                        field.update(cx, |f, cx| {
-                            f.set_text(start.clone(), cx);
-                            f.select_all_text(cx);
-                            cx.focus();
-                        });
-                        st.shortcuts.saving = Some(field);
-                    }
-                    cx.notify();
-                });
-                ui.add(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(m::SPACING))
-                        // (What's left for the menu, a long name cut
-                        // short: a profile saved with one, or a language
-                        // whose buttons are longer, never pushes the
-                        // buttons out of the box. The French lint found
-                        // Delete past it.)
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                MenuField::new("profile", names, i)
-                                    .label("Profile:")
-                                    .divider(divider)
-                                    .room_for(Platform::ALL.iter().map(|p| SharedString::from(KeyboardProfile::customized_name(*p))))
-                                    .on_change(pick),
-                            ),
-                        )
-                        // (The buttons as wide as their words: at the
-                        // kit's least width they left the menu six
-                        // points short of "Mac (Customized)", the name
-                        // any change to a shortcut gives the profile.)
-                        .child(Button::new("Save As…").min_width(64.0).on_click(save_as))
-                        .child(Button::new("Delete").min_width(64.0).enabled(saved).on_click(delete)),
-                );
-            }
-            Some(field) => {
-                let name = field.read(ui.cx).text().trim().to_owned();
-                let taken = Platform::ALL.iter().any(|p| p.name() == name || KeyboardProfile::customized_name(*p) == name);
-                let ok = !name.is_empty() && !taken;
-                let save = ui.on_click_view(move |v, cx| {
-                    let Some(st) = state_of(v) else { return };
-                    let Some(field) = st.shortcuts.saving.take() else { return };
-                    let name = field.read(cx).text().trim().to_owned();
-                    crate::prefs().edit_as("", "Save Profile", |s| {
-                        s.keyboard.profile.name = name;
-                        s.keyboard.save_profile();
-                    });
-                    cx.notify();
-                });
-                let cancel = ui.on_click_view(|v, cx| {
-                    if let Some(st) = state_of(v) {
-                        st.shortcuts.saving = None;
-                    }
-                    cx.notify();
-                });
-                ui.add(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(m::SPACING))
-                        .child(div().flex_1().child(TextControl::new(ui.cx, field).label("Name:").divider(divider)))
-                        .child(Button::new("Save").default(true).enabled(ok).on_click(save))
-                        .child(Button::new("Cancel").on_click(cancel)),
-                );
-            }
-        }
-        // A change to the profile's keys makes a platform's "… (Customized)".
-        let titles: Vec<SharedString> = CommandKey::ALL.iter().map(|c| SharedString::from(c.title())).collect();
-        let c = CommandKey::ALL.iter().position(|c| *c == k.profile.command_key).unwrap_or(0);
-        ui.menu(
-            "command-key",
-            titles,
-            c,
-            |f| f.label("Command key:").divider(divider),
-            |s, i| {
-                if s.keyboard.profile.command_key != CommandKey::ALL[i] {
-                    s.keyboard.profile.command_key = CommandKey::ALL[i];
-                    s.keyboard.profile_changed();
+    let width = crate::windows::page_width(ui.width());
+    let saved = !Platform::ALL.iter().any(|p| p.name() == k.profile.name);
+    match saving {
+        None => {
+            let choices = k.choices();
+            let names: Vec<SharedString> = choices.iter().map(|p| SharedString::from(p.name.clone())).collect();
+            let i = choices.iter().position(|p| p.name == k.profile.name).unwrap_or(0);
+            let pick = ui.edit(move |s: &mut Settings, i: usize| {
+                let choices = s.keyboard.choices();
+                if let Some(p) = choices.get(i)
+                    && p.name != s.keyboard.profile.name
+                {
+                    let name = p.name.clone();
+                    s.keyboard.pick_profile(&name);
                 }
-            },
-        );
-        ui.check("Caps Lock is another Control key", k.profile.caps_lock_control, |s, v| {
-            if s.keyboard.profile.caps_lock_control != v {
-                s.keyboard.profile.caps_lock_control = v;
+            });
+            let delete = ui.edit_click(|s| {
+                let k = &mut s.keyboard;
+                let name = k.profile.name.clone();
+                k.profiles.retain(|p| p.name != name);
+                // Back to its platform's, as it comes.
+                k.profile = KeyboardProfile::builtin(k.profile.platform);
+            });
+            let start = if saved && !k.profile.name.ends_with("(Customized)") { k.profile.name.clone() } else { String::new() };
+            let save_as = ui.on_click_view(move |v, cx| {
+                if let Some(st) = state_of(v) {
+                    let field = crate::form::text_field(cx, |f| f.hint("My keys"));
+                    field.update(cx, |f, cx| {
+                        f.set_text(start.clone(), cx);
+                        f.select_all_text(cx);
+                        cx.focus();
+                    });
+                    st.shortcuts.saving = Some(field);
+                }
+                cx.notify();
+            });
+            ui.add(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(m::SPACING))
+                    // (What's left for the menu, a long name cut
+                    // short: a profile saved with one, or a language
+                    // whose buttons are longer, never pushes the
+                    // buttons out of the box. The French lint found
+                    // Delete past it.)
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            MenuField::new("profile", names, i)
+                                .label("Profile:")
+                                .divider(divider)
+                                .room_for(Platform::ALL.iter().map(|p| SharedString::from(KeyboardProfile::customized_name(*p))))
+                                .on_change(pick),
+                        ),
+                    )
+                    // (The buttons as wide as their words: at the
+                    // kit's least width they left the menu six
+                    // points short of "Mac (Customized)", the name
+                    // any change to a shortcut gives the profile.)
+                    .child(Button::new("Save As…").min_width(64.0).on_click(save_as))
+                    .child(Button::new("Delete").min_width(64.0).enabled(saved).on_click(delete)),
+            );
+        }
+        Some(field) => {
+            let name = field.read(ui.cx).text().trim().to_owned();
+            let taken = Platform::ALL.iter().any(|p| p.name() == name || KeyboardProfile::customized_name(*p) == name);
+            let ok = !name.is_empty() && !taken;
+            let save = ui.on_click_view(move |v, cx| {
+                let Some(st) = state_of(v) else { return };
+                let Some(field) = st.shortcuts.saving.take() else { return };
+                let name = field.read(cx).text().trim().to_owned();
+                crate::prefs().edit_as("", "Save Profile", |s| {
+                    s.keyboard.profile.name = name;
+                    s.keyboard.save_profile();
+                });
+                cx.notify();
+            });
+            let cancel = ui.on_click_view(|v, cx| {
+                if let Some(st) = state_of(v) {
+                    st.shortcuts.saving = None;
+                }
+                cx.notify();
+            });
+            ui.add(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(m::SPACING))
+                    .child(div().flex_1().child(TextControl::new(ui.cx, field).label("Name:").divider(divider)))
+                    .child(Button::new("Save").default(true).enabled(ok).on_click(save))
+                    .child(Button::new("Cancel").on_click(cancel)),
+            );
+        }
+    }
+    // A change to the profile's keys makes a platform's "… (Customized)".
+    let titles: Vec<SharedString> = CommandKey::ALL.iter().map(|c| SharedString::from(c.title())).collect();
+    let c = CommandKey::ALL.iter().position(|c| *c == k.profile.command_key).unwrap_or(0);
+    ui.menu(
+        "command-key",
+        titles,
+        c,
+        |f| f.label("Command key:").divider(divider).width(width),
+        |s, i| {
+            if s.keyboard.profile.command_key != CommandKey::ALL[i] {
+                s.keyboard.profile.command_key = CommandKey::ALL[i];
                 s.keyboard.profile_changed();
             }
+        },
+    );
+    ui.check("Caps Lock is another Control key", k.profile.caps_lock_control, |s, v| {
+        if s.keyboard.profile.caps_lock_control != v {
+            s.keyboard.profile.caps_lock_control = v;
+            s.keyboard.profile_changed();
+        }
+    });
+    // (Each said whole: a key's name put into a sentence stayed
+    // English in every language, and in none does it take the case
+    // the sentence wants.)
+    let tap = if k.profile.platform == Platform::Windows { "Tap the Windows key on its own for the command palette" } else { "Tap ⌘ (the Super key) on its own for the command palette" };
+    ui.check_wrapped(tap, k.profile.palette_on_tap, |s, v| {
+        if s.keyboard.profile.palette_on_tap != v {
+            s.keyboard.profile.palette_on_tap = v;
+            s.keyboard.profile_changed();
+        }
+    });
+}
+
+fn hints(ui: &mut Ui) {
+    let k = ui.s.keyboard.clone();
+    ui.settings_section("Keyboard Hints", |ui| {
+        ui.check("Press Control twice for keyboard hints", k.hints, |s, v| s.keyboard.hints = v);
+        let speed = k.double_press_ms as f32;
+        ui.enabled_if(k.hints, |ui| {
+            ui.slider("double-press", speed, 150.0..=800.0, |s| s.step(25.0).label("Double-press speed").value_text(format!("{speed:.0} ms")), |s, v| s.keyboard.double_press_ms = v as u32);
         });
-        // (Each said whole: a key's name put into a sentence stayed
-        // English in every language, and in none does it take the case
-        // the sentence wants.)
-        let tap = if k.profile.platform == Platform::Windows { "Tap the Windows key on its own for the command palette" } else { "Tap ⌘ (the Super key) on its own for the command palette" };
-        ui.check(tap, k.profile.palette_on_tap, |s, v| {
-            if s.keyboard.profile.palette_on_tap != v {
-                s.keyboard.profile.palette_on_tap = v;
-                s.keyboard.profile_changed();
-            }
-        });
+        ui.note("Type a letter to choose an item. Esc hides the hints.");
     });
 }
 
 /// Where the profile box's fields begin.
 const DIVIDER: f32 = 96.0;
 
-/// How far one of Key Repeat's sliders' ends are from the next slider's
-/// label, and from the typing test: more than a stack, less than the tab's
-/// sections are apart.
-const SLIDERS_APART: f32 = 16.0;
-
-/// How far the tabs' sections are apart (a box, Num Lock, the shortcuts'
-/// list): more than the gaps inside them, within the panel's height (at 24,
-/// Typing no longer kept the window's inset under it).
 pub const SECTIONS_APART: f32 = 20.0;

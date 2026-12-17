@@ -766,6 +766,9 @@ About {}
 About…
 このアプリについて…
 
+Above the Tray
+トレイの上
+
 Acceleration:
 加速:
 
@@ -2215,6 +2218,9 @@ At the Bottom
 At the Start
 先頭
 
+At the Top
+一番上
+
 At the start
 先頭
 
@@ -2965,6 +2971,24 @@ Camera can’t read the picture {} sends.
 Camera couldn’t open {}.
 カメラは{}を開けませんでした。
 
+Camera key failed
+カメラキーが失敗しました
+
+Camera not found
+カメラが見つかりません
+
+Camera off
+カメラ オフ
+
+Camera on
+カメラ オン
+
+Camera still off
+カメラはオフのまま
+
+Camera still on
+カメラはオンのまま
+
 Can't make {}: {}
 {}を作成できません：{}
 
@@ -3057,18 +3081,6 @@ Cap unwritten data in memory
 
 Caps Lock is another Control key
 Caps Lockをもう1つのControlキーにする
-
-Turn on another display before switching off {}.
-{} をオフにする前に、別のディスプレイをオンにしてください。
-
-Olo couldn’t switch off {}. It’s still on.
-Olo は {} をオフにできませんでした。ディスプレイはオンのままです。
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo は {} の設定を元に戻せませんでした。ディスプレイの設定を確認してください。
-
-{} is switched off.
-{}はオフです。
 
 Capture Client Requests Again
 クライアントの要求を再度記録
@@ -3334,11 +3346,20 @@ Choose None
 Choose None of These {n}
 other: この{n}件の選択を解除
 
+Choose Problems
+問題を選択
+
+Choose Recommendations
+推奨事項を選択
+
 Choose SSH Key…
 SSH 鍵を選択…
 
 Choose Selected
 選択したものを選ぶ
+
+Choose Suggestions
+提案を選択
 
 Choose These {n}
 other: この{n}件を選択
@@ -3621,6 +3642,9 @@ Click a ring to go into a folder, the middle to go back up; drag anything you do
 
 Click a shortcut to give it other keys.
 ショートカットをクリックしてキーを変更します。
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+ワークスペースをクリックして切り替えます。ウィンドウを別のワークスペースへドラッグして移動します。
 
 Click an event to see it here; double-click it to change it.
 予定をクリックすると詳細を表示し、ダブルクリックすると編集できます。
@@ -5068,6 +5092,9 @@ Deskbarを折りたためるのは、ウインドウを隠さない右上だけ�
 Deskbar shows: {}
 Deskbarの表示：{}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar が停止しました。Olo は 5 回再起動を試みました。「サービス」で Deskbar を選ぶと、ログを確認したり、もう一度起動したりできます。
+
 Deskbar:
 Deskbar:
 
@@ -5373,6 +5400,9 @@ Don’t Cancel
 
 Don’t Make It
 作成しない
+
+Don’t Save
+保存しない
 
 Don’t Trust
 信頼しない
@@ -6144,6 +6174,9 @@ Everything else's brightness
 
 Everything it needs looked for, in {}.
 {}で必要なデータがすべて揃っているか確認しました。
+
+Exit Full Screen
+フルスクリーンを終了
 
 Exit code
 終了コード
@@ -7483,6 +7516,9 @@ Hits
 Hold Fn (🌐) for F1 to F12.
 Fn（🌐）を押しながらF1〜F12を使えます。
 
+Hold a letter for its accents
+文字を長押ししてアクセント付き文字を表示
+
 Hold duration:
 長押し時間:
 
@@ -7617,6 +7653,9 @@ TLS経由のIMAPはポート993です。
 
 INI
 INI
+
+Leftovers
+残りファイル
 
 IP Address: {}
 IPアドレス：{}
@@ -8017,6 +8056,9 @@ Install the Helper…
 Install the Rule
 ルールをインストール
 
+Install the Service
+サービスをインストール
+
 Install the Vault service again if it doesn’t start.
 保管庫サービスが起動しない場合は、もう一度インストールしてください。
 
@@ -8395,8 +8437,23 @@ Next Camera
 No Camera
 カメラなし
 
+No app can use it
+どのアプリも使えません
+
+No built-in camera
+内蔵カメラがありません
+
+Olo Doctor sets up this key
+このキーは Olo Doctor で設定します
+
 Olo can’t verify the fan record
 Olo はファンの記録を確認できません
+
+Olo couldn’t confirm it’s the same camera
+Olo は同じカメラか確認できませんでした
+
+Olo couldn’t read the cameras
+Olo はカメラを読み取れませんでした
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 起動するChromeの選択を保存できませんでした。もう一度試すか、「Olo独自のものをダウンロード」を選んでください。
@@ -8407,8 +8464,20 @@ Olo found no camera on this computer.
 Olo isn’t allowed to open {}.
 Oloには{}を開く権限がありません。
 
+Olo couldn’t turn off {}
+{} をオフにできません
+
+Olo couldn’t turn on {}
+{} をオンにできません
+
 Olo saved your choice but couldn’t start the installed Chrome.
 選択を保存しましたが、インストール済みのChromeを起動できませんでした。
+
+Olo's camera key service is out of date
+Olo のカメラキーサービスが古くなっています
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+Olo のカメラサービスが動作しています（olo-camera.service）。カメラを再びオンにできるのはキーを押したときだけです。
 
 Olo’s fan curve
 Olo のファン曲線
@@ -8476,6 +8545,15 @@ The camera stopped as the video started.
 The photo couldn’t be saved: {}
 写真を保存できませんでした: {}
 
+The camera key can turn the camera off
+カメラキーでカメラをオフにできます
+
+The camera key can't turn the camera off
+カメラキーでカメラをオフにできません
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+キーボードのカメラキーで、内蔵カメラをすべてのプログラムに対して一度にオフにできます。赤外線カメラもオフになるため、顔認証によるロック解除は待機します。再びオンにできるのは、もう一度キーを押したときだけです。キーを送信しても、どのプログラムにもオンにはできません。切り替えはカーネルが行い、これを許可できるのは管理者だけです。修正では olo-camera.service をインストールします。これは olo-camera-key を root として実行し、キーをキーボードから直接読み取ります。
+
 The power modes can't set the fans
 電源モードでファンを設定できません
 
@@ -8506,6 +8584,9 @@ The video couldn’t be saved: {}
 The video couldn’t be started: {}
 ビデオを開始できませんでした: {}
 
+The workspace pager appears when Deskbar is in a corner.
+デスクバーを画面の隅に置くと、ワークスペース一覧が表示されます。
+
 There isn’t enough USB bandwidth for {}.
 {}に必要なUSB帯域幅が足りません。
 
@@ -8517,6 +8598,12 @@ Timer:
 
 Video
 ビデオ
+
+Remove the partial files from {n} interrupted downloads.
+other: 中断された{n}件のダウンロードが残したものを削除します。
+
+Clean pacman’s package cache?
+pacmanのパッケージキャッシュを消去しますか？
 
 Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
@@ -8574,6 +8661,12 @@ the sound server stopped
 
 there was no microphone
 マイクがありませんでした
+
+Update the Service
+サービスを更新
+
+{n} interrupted downloads
+other: 中断されたダウンロード{n}件
 
 {} from {} replaces {}, which is removed.
 {1} の {0} が {2} を置き換えます。置き換えられるパッケージは削除されます。
@@ -10960,6 +11053,9 @@ Nice
 Night Mode
 ナイトモード
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11107,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 タスクが選択されていません
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-VPNはありません。WireGuardの設定をインポートするか、提供元のアプリで追加してください。
+No VPNs
+VPNはありません
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+WireGuardの設定をインポートするか、提供元のアプリで追加してください。
 
 No account
 アカウントなし
@@ -12724,6 +12823,9 @@ Open Saved Group
 Open Screenshot
 スクリーンショットを開く
 
+Open Services
+サービスを開く
+
 Open Sign-In Page
 サインインページを開く
 
@@ -12888,6 +12990,9 @@ Order:
 
 Original
 オリジナル
+
+Orrery
+Orrery
 
 Other
 その他
@@ -13965,6 +14070,9 @@ Rain and ice pellets
 
 Rain and snow
 雨と雪
+
+Raise Limit…
+上限を上げる…
 
 Raise Soft Limit to Hard
 ソフト上限をハード上限まで上げる
@@ -16216,6 +16324,9 @@ Show the phone’s other notifications
 Show the places a window can go
 ウィンドウを置ける場所を表示
 
+Show the time
+時刻を表示
+
 Show typing immediately
 入力を即座に表示
 
@@ -16455,6 +16566,9 @@ Sleeping
 
 Sleet
 みぞれ
+
+Slipstream
+Slipstream
 
 Slot {}
 枠{}
@@ -21163,6 +21277,12 @@ Workspace 8
 Workspace 9
 ワークスペース9
 
+Workspace Pager
+ワークスペース一覧
+
+Workspace {}
+ワークスペース {}
+
 Workspace:
 ワークスペース:
 
@@ -21589,6 +21709,9 @@ other: ほか{n}個のペイン
 and {} more
 ほか{}件
 
+another action replaced the quit
+別の操作が終了を置き換えました。
+
 another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
@@ -21633,6 +21756,9 @@ at most {}
 
 at once
 すぐに
+
+at the bottom
+下部
 
 at {}
 {}時点
@@ -22969,6 +23095,9 @@ under a minute
 under a second
 1秒未満
 
+under the tray
+トレイの下
+
 unknown
 不明
 
@@ -24208,6 +24337,18 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {}は停止していますが、ファイルはすべて残っています。「再試行」で続きから進め、「戻す」で{}を元の状態で再起動します。
 
+Turn on another display before switching off {}.
+{} をオフにする前に、別のディスプレイをオンにしてください。
+
+Olo couldn’t switch off {}. It’s still on.
+Olo は {} をオフにできませんでした。ディスプレイはオンのままです。
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo は {} の設定を元に戻せませんでした。ディスプレイの設定を確認してください。
+
+{} is switched off.
+{}はオフです。
+
 {} is the host’s own address: it isn’t opened here.
 {}はホスト自身のアドレスです。ここでは開きません。
 
@@ -24807,6 +24948,9 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 
 {} wasn’t stopped: {}.
 {} は停止されませんでした：{}。
+
+{} went while it was off
+{} が消えました
 
 {} were not imported. “{}”: {}
 {} を読み込めませんでした。「{}」: {}
@@ -26259,6 +26403,9 @@ Doctor は OpenSSH の設定を復元できませんでした。SSH の再起動
 
 OpenSSH prefers ML-KEM.
 OpenSSH は ML-KEM を優先します。
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+このコンピューターの OpenSSH はすでに ML-KEM を優先する設定です。
 
 Choose the system upgrades to apply now.
 今すぐ適用するシステムの改善項目を選んでください。
@@ -28030,6 +28177,12 @@ Check the network connection, then try again: what has come so far is kept.
 Try again: if the archive was damaged, it's downloaded again.
 もう一度お試しください。アーカイブが破損している場合は再ダウンロードします。
 
+Another Olo installation is running.
+別の Olo のインストールが進行中です。
+
+Wait for it to finish, then try again.
+完了してからもう一度お試しください。
+
 Make some room in your home folder, then try again.
 ホームフォルダーの空き容量を増やして、もう一度お試しください。
 
@@ -29680,11 +29833,11 @@ Let It Sleep
 The other graphics card's power management failed
 もう一方のグラフィックカードで電源管理に失敗しました
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Linuxの標準ドライバー（nouveau）ではカードを起動できませんでした。カードが新しく、まだ対応していません。
+The nouveau module is loaded but does not control this card.
+nouveau モジュールは読み込まれていますが、このカードを制御していません。
 
-No driver is installed for it.
-このカードのドライバーがインストールされていません。
+Doctor could not check whether the driver package ({}) is installed.
+Doctor はドライバーパッケージ（{}）がインストールされているか確認できませんでした。
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Oloとアプリは内蔵グラフィックスで動くため、普段の使用には支障がありません。ただし、ゲームやCUDAを使うアプリからはNVIDIAカードが見つかりません。このカードの端子につないだディスプレイも使えません。
@@ -29695,8 +29848,11 @@ Oloとアプリはもう一方のグラフィックカードで動くため、�
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Oloとアプリは{}のグラフィックスで動くため、普段の使用には支障がありません。ただし、ゲームやCUDAを使うアプリからはNVIDIAカードが見つかりません。このカードの端子につないだディスプレイも使えません。
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-NVIDIAドライバーはインストール済みです。再起動すると、このカーネル用にドライバーがビルドされて起動します。初回は通常より数分長くかかります。
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+NVIDIA ドライバーパッケージ（{}）はインストール済みです。コンピューターを再起動してください。カードがまだ動作しない場合は、現在のカーネル用に NVIDIA モジュールがビルドされ、読み込まれているか確認してください。
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+セキュアブートが有効です。モジュールの署名に使われた鍵をカーネルが信頼しているか確認してください。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
@@ -29719,8 +29875,8 @@ NVIDIA's driver isn't in any repository this computer uses: turn on Arch's extra
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 使用中のリポジトリにNVIDIAドライバーがありません。FedoraでサードパーティーのNVIDIAリポジトリを有効にするか、RPM Fusionのリポジトリを追加すると、Olo Doctorからインストールできます。
 
-The NVIDIA graphics card has no working driver
-NVIDIAグラフィックカードのドライバーが機能していません
+No driver is active for the NVIDIA graphics card
+NVIDIA グラフィックスカードのドライバーが動作していません
 
 Intel graphics decodes every video
 Intelグラフィックスですべての動画をデコードできます
@@ -29905,20 +30061,26 @@ Linuxはオーディオチップ（{}）を検出しましたが、このコン�
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 この機種のスピーカー調整データを含むlinux-firmwareと、まだ提供されていない新しいカーネルが必要です。入手可能になるとOlo Doctorから更新できます。
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-新しいカーネルとファームウェア（{}）で使えるようになる可能性があります。「OSアップデート」でシステム全体を更新し、再起動して新しいカーネルを使ってください。
+A kernel update may restore sound.
+カーネルの更新で音が出るようになる可能性があります。
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-新しいファームウェア（{}）で使えるようになる可能性があります。「OSアップデート」でシステム全体を更新してください。
+A firmware update may restore sound.
+ファームウェアの更新で音が出るようになる可能性があります。
+
+Kernel and firmware updates may restore sound.
+カーネルとファームウェアの更新で音が出るようになる可能性があります。
+
+Update the whole system in OS Updates to install {}.
+{}をインストールするには、「OSアップデート」でシステム全体を更新してください。
 
 Open OS Updates
 OSアップデートを開く
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-新しいカーネルとファームウェアで使えるようになる可能性があります。修正すると{}をインストールします。その後、再起動して新しいカーネルを使ってください。
+Olo Doctor will install {}.
+Olo Doctor が {}をインストールします。
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-新しいファームウェアで使えるようになる可能性があります。修正すると{}をインストールします。
+Restart the computer to use the new kernel.
+新しいカーネルを使うにはコンピューターを再起動してください。
 
 Install Driver Updates
 ドライバーの更新をインストール
@@ -30168,6 +30330,1071 @@ Workspaces and pages follow your fingers.
 
 Fingers to the right bring in the next workspace and go forward.
 指を右に動かすと次のワークスペースが現れ、ページは進みます。
+
+About Browser
+Browser について
+
+About Olo Desktop…
+Olo Desktopについて…
+
+Add Bookmark
+ブックマークを追加
+
+Add Bookmark…
+ブックマークを追加…
+
+Add pages I visit to History
+訪れたページを履歴に追加
+
+Address Bar
+アドレスバー
+
+Agent is working
+エージェントが作業中
+
+All Tabs
+すべてのタブ
+
+All files
+すべてのファイル
+
+All sites
+すべてのサイト
+
+Allow notifications from this site for this visit?
+今回のアクセス中、このサイトからの通知を許可しますか？
+
+Allow this site to use your camera for this call?
+この通話中、このサイトにカメラの使用を許可しますか？
+
+Allow this site to use your microphone for this call?
+この通話中、このサイトにマイクの使用を許可しますか？
+
+Allowed
+許可済み
+
+Allowed once
+今回のみ許可
+
+Ask to save or update passwords
+パスワードの保存や更新を確認
+
+Audio
+オーディオ
+
+Autofill
+自動入力
+
+Autofill Card
+カード情報を自動入力
+
+Autofill Card ({})
+カード情報を自動入力（{}）
+
+Autofill with Passwords
+Passwords で自動入力
+
+Back to Tab
+タブに戻る
+
+Bing
+Bing
+
+Block
+ブロック
+
+Block on All Sites
+すべてのサイトでブロック
+
+Bluetooth is unavailable. Connect and touch your security key.
+Bluetooth を利用できません。セキュリティキーを接続してタッチしてください。
+
+Bookmark
+ブックマーク
+
+Bookmarks
+ブックマーク
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser（プライベート）
+
+Browser Task Manager
+Browser タスクマネージャー
+
+Browser and Ladybird update together.
+Browser と Ladybird は一緒に更新されます。
+
+Browser and services
+Browser とサービス
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser はファイルごとに保存先を確認します。ファイルパネルには最初に「ダウンロード」フォルダーが表示されます。
+
+Browser cancelled the request because the window was not visible.
+ウィンドウが表示されていなかったため、Browser がリクエストをキャンセルしました。
+
+Browser cannot grant this permission.
+Browser ではこの操作を許可できません。
+
+Browser can’t save bookmarks, history or tabs.
+ブックマーク、履歴、タブを保存できません。
+
+Browser cleared this site’s data.
+Browser はこのサイトのデータを消去しました。
+
+Browser closed unexpectedly
+Browser が予期せず終了しました
+
+Browser could not display the page bitmap.
+Browser はページのビットマップを表示できませんでした。
+
+Browser could not open the page.
+Browser はページを開けませんでした。
+
+Browser couldn’t clear all site data.
+Browser はサイトデータの一部を消去できませんでした。
+
+Browser couldn’t open the selected files.
+Browser は選択したファイルを開けませんでした。
+
+Browser couldn’t prepare a PDF of this page.
+Browser はこのページの PDF を作成できませんでした。
+
+Browser couldn’t read the document tree.
+Browser は文書ツリーを読み取れませんでした。
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser で Ladybird を検証できませんでした。Browser を再インストールして、もう一度確認してください。
+
+Browser couldn’t verify the site’s certificate.
+Browser はサイトの証明書を検証できませんでした。
+
+Browser doesn’t trust the issuer of this certificate.
+Browser はこの証明書の発行元を信頼していません。
+
+Browser is using the camera and microphone. Click to stop both.
+Browser がカメラとマイクを使用中です。クリックすると両方を停止します。
+
+Browser is using the camera. Click to stop it.
+Browser がカメラを使用中です。クリックすると停止します。
+
+Browser is using the microphone. Click to stop it.
+Browser がマイクを使用中です。クリックすると停止します。
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+これらのページに戻ると、Browser が再読み込みします。メモリが不足すると、スリープ中のタブのメモリを早めに解放することがあります。
+
+Browser sends what you type to this provider only when you choose Search.
+「検索」を選んだときだけ、Browser は入力内容をこの検索エンジンに送信します。
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+最後のプライベートウィンドウを閉じると、Browser は閲覧履歴を消去します。保存したファイルは残ります。
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser はこのサイトと埋め込みコンテンツの Cookie と保存データを削除します。ログアウトする場合があります。
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+最近開いたページと履歴からの候補を削除します。ブックマークは残ります。
+
+CPU (s)
+CPU（秒）
+
+Camera and microphone in use
+カメラとマイクを使用中
+
+Camera in use
+カメラを使用中
+
+Cannot restore this page
+このページは復元できません
+
+Capturing media
+映像または音声を取得中
+
+Card
+カード
+
+Certificate error
+証明書エラー
+
+Choose Files
+ファイルを選択
+
+Choose Search to send these words to the search provider.
+「検索」を選ぶと、これらの語句が検索エンジンに送信されます。
+
+Choose a passkey in Passwords to sign in.
+サインインするには Passwords でパスキーを選んでください。
+
+Choose a saved passkey to use on this page.
+このページで使う保存済みのパスキーを選んでください。
+
+Choose a username to fill.
+入力するユーザー名を選んでください。
+
+Choose a window or screen to share with this site.
+このサイトと共有するウインドウまたは画面を選んでください。
+
+Choose how to use a passkey.
+パスキーの使用方法を選んでください。
+
+Choose pages from 1 to {}.
+1 から {} までのページを選んでください。
+
+Choose the account that needs a one-time code.
+ワンタイムコードが必要なアカウントを選んでください。
+
+Choose the account whose password you want to fill.
+パスワードを入力するアカウントを選んでください。
+
+Choose the account you want to use.
+使用するアカウントを選んでください。
+
+Choose up to {} files at a time.
+一度に選べるファイルは {} 個までです。
+
+Clear Data
+データを消去
+
+Clear Site Data…
+サイトデータを消去…
+
+Clear browsing history?
+閲覧履歴を消去しますか？
+
+Clear site data?
+サイトデータを消去しますか？
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+ブロックを解除すると、サイトから許可を求められるようになります。個別に変更するには、Browser の「サイトの権限」を開いてください。
+
+Clipboard access
+クリップボードへのアクセス
+
+Close Find
+検索を閉じる
+
+Close another tab to free memory, then reload this page.
+別のタブを閉じてメモリを解放し、このページを再読み込みしてください。
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+「{}」を閉じますか？未保存の作業内容が失われることがあります。プロセスを共有する他のタブは開いたままです。
+
+Closing Browser now will stop unfinished downloads.
+今 Browser を閉じると、進行中のダウンロードが停止します。
+
+Complete
+完了
+
+Compositor
+コンポジター
+
+Computed value
+計算値
+
+Connect and touch a security key to create the passkey.
+パスキーを作成するには、セキュリティキーを接続してタッチしてください。
+
+Connect and touch your security key to sign in.
+サインインするには、セキュリティキーを接続してタッチしてください。
+
+Connecting to your phone…
+スマートフォンに接続中…
+
+Console
+コンソール
+
+Content peak
+コンテンツの最大使用量
+
+Couldn’t change the paper size.
+用紙サイズを変更できませんでした。
+
+Couldn’t open Passwords.
+Passwords を開けませんでした。
+
+Couldn’t open the Save panel.
+保存パネルを開けませんでした。
+
+Couldn’t print on {}. {}
+{} で印刷できませんでした。{}
+
+Couldn’t save the PDF. {}
+PDF を保存できませんでした。{}
+
+Couldn’t start printing this page.
+このページの印刷を開始できませんでした。
+
+Create Passkey
+パスキーを作成
+
+Create a passkey for “{}”?
+「{}」のパスキーを作成しますか？
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · 接続 {} · 待機 {} · 受信 {} ミリ秒
+
+DOM
+DOM
+
+Default camera
+既定のカメラ
+
+Default microphone
+既定のマイク
+
+Discarded
+メモリ解放済み
+
+Download complete
+ダウンロード完了
+
+Download failed
+ダウンロード失敗
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+タブを複製
+
+Embedded in {}
+{} に埋め込み
+
+End Tab
+タブを終了
+
+End Tab…
+タブを終了…
+
+Engine adapter
+エンジンアダプター
+
+Enter an address or search
+アドレスまたは検索語句を入力
+
+Enter the PIN for your security key.
+セキュリティキーの PIN を入力してください。
+
+Evaluate in this page
+このページで評価
+
+Extra Line Spacing
+行間を広げる
+
+FPS
+FPS
+
+Fill Again
+再入力
+
+Fill Code
+コードを入力
+
+Fill Password
+パスワードを入力
+
+Fill Username
+ユーザー名を入力
+
+Fill this field with the password you generated on this page?
+このページで生成したパスワードをこの欄に入力しますか？
+
+Find on this page
+ページ内を検索
+
+Finish on your phone.
+スマートフォンで操作を完了してください。
+
+Free memory after 20 minutes in the background
+バックグラウンドで 20 分経過後にメモリを解放
+
+From your last session
+前回のセッションから
+
+Generate Password
+パスワードを生成
+
+Generate a 24-character password and fill this field?
+24 文字のパスワードを生成してこの欄に入力しますか？
+
+Get Code
+コードを取得
+
+HTTPS connection
+HTTPS 接続
+
+Handles
+ハンドル
+
+Hidden for {} min
+非表示から {} 分
+
+Hidden for {} s
+非表示から {} 秒
+
+High resolution · 256 MiB
+高解像度 · 256 MiB
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+上限を超えたページは Browser が停止します。ページは再読み込みできます。上限を最大にしても、ほかのアプリ用のメモリが残ります。
+
+Image decoder
+画像デコーダー
+
+Inactive Tabs
+非アクティブなタブ
+
+Includes renderers shared with other tabs.
+他のタブと共有しているレンダラーも含みます。
+
+Keep Awake
+スリープさせない
+
+Large Text
+大きな文字
+
+Last hour
+過去 1 時間
+
+Leave Page
+ページを離れる
+
+Leave this page?
+このページを離れますか？
+
+Limit per page
+ページごとの上限
+
+Loading…
+読み込み中…
+
+Local matches
+ローカルの候補
+
+Log
+ログ
+
+Loop
+繰り返す
+
+Make the window larger to review this request.
+ウィンドウを広げてリクエストを確認してください。
+
+Measuring…
+測定中…
+
+Media
+メディア
+
+Memory is low. Save your work before closing a tab.
+メモリが不足しています。タブを閉じる前に作業内容を保存してください。
+
+Memory limit
+メモリ上限
+
+Memory pressure
+メモリ負荷
+
+Message from this page
+このページからのメッセージ
+
+Microphone
+マイク
+
+Microphone in use
+マイクを使用中
+
+More Accounts…
+ほかのアカウント…
+
+More Cards…
+ほかのカード…
+
+Mute Tab
+タブをミュート
+
+New Private Window
+新規プライベートウィンドウ
+
+No bookmarks yet.
+ブックマークはまだありません。
+
+No downloads yet.
+ダウンロードはまだありません。
+
+No matching passkey was found.
+一致するパスキーがありません。
+
+No recent pages.
+最近開いたページはありません。
+
+No renderer
+レンダラーなし
+
+No saved account has a one-time code for this site.
+このサイトのワンタイムコードを設定したアカウントは保存されていません。
+
+Node
+ノード
+
+Not Now
+今はしない
+
+Notify me when a download finishes
+ダウンロードの完了時に通知
+
+Off for {}
+{} ではオフ
+
+Offer saved logins and verification codes
+保存したログイン情報と確認コードを提案
+
+On for {}
+{} ではオン
+
+Open Link in New Tab
+リンクを新しいタブで開く
+
+Open Page
+ページを開く
+
+Open Page…
+ページを開く…
+
+Open Passwords
+Passwords を開く
+
+Open in Chrome
+Chrome で開く
+
+Open in Chrome…
+Chrome で開く…
+
+Open in Viewer…
+Viewer で開く…
+
+Open tab
+開いているタブ
+
+Open tabs stay in your session. Private windows leave no history or session.
+開いているタブはセッションに残ります。プライベートウィンドウは履歴にもセッションにも残りません。
+
+Open this address in Chrome?
+このアドレスを Chrome で開きますか？
+
+Other Device…
+別のデバイス…
+
+Out of memory
+メモリ不足
+
+PID
+PID
+
+PIN
+PIN
+
+PSS
+PSS
+
+PSS unavailable
+PSS を取得できません
+
+PSS · PSI
+PSS · PSI
+
+Page
+ページ
+
+Page Font
+ページのフォント
+
+Page did not respond
+ページから応答がありませんでした
+
+Page is busy
+ページは処理中です
+
+Page unavailable
+ページを表示できません
+
+Pages
+ページ
+
+Parent
+親
+
+Passwords couldn’t complete this request.
+Passwords でこのリクエストを完了できませんでした。
+
+Passwords couldn’t save this login.
+Passwords にこのログイン情報を保存できませんでした。
+
+Passwords didn’t respond.
+Passwords から応答がありませんでした。
+
+Passwords has no matching passkey for this site.
+Passwords にこのサイトに一致するパスキーがありません。
+
+Passwords has no saved login for this site.
+Passwords にこのサイトのログイン情報が保存されていません。
+
+Passwords saved this login.
+Passwords にこのログイン情報を保存しました。
+
+Passwords…
+Passwords…
+
+Picture in Picture
+ピクチャ・イン・ピクチャ
+
+Pin Tab
+タブを固定
+
+Playing audio
+音声を再生中
+
+Preparing pages…
+ページを準備中…
+
+Print Preview
+印刷プレビュー
+
+Print preview
+印刷プレビュー
+
+Privacy
+プライバシー
+
+Privacy Shield
+プライバシーシールド
+
+Privacy Shield is unavailable for this page.
+このページではプライバシーシールドを使用できません。
+
+Private
+プライベート
+
+Private Window
+プライベートウィンドウ
+
+Property
+プロパティ
+
+Protected page
+保護されたページ
+
+Put tabs to sleep after
+タブがスリープするまでの時間
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+RSS では共有ページをプロセスごとに数えます。
+
+Read the clipboard?
+クリップボードの内容を読み取りますか？
+
+Reading Style
+閲覧スタイル
+
+Reading memory use…
+メモリ使用量を取得中…
+
+Refresh to read this document.
+更新するとこの文書を読み込めます。
+
+Reinstall Browser to restore the missing engine.
+エンジンが見つかりません。Browser を再インストールしてください。
+
+Reload Page
+ページを再読み込み
+
+Reload Without Cache
+キャッシュを使わずに再読み込み
+
+Reload on selection
+選択時に再読み込み
+
+Reload the page to see its requests.
+ページを再読み込みするとリクエストを確認できます。
+
+Remove Bookmark
+ブックマークを削除
+
+Renderer processes and page frames sent to the display.
+レンダラープロセスとディスプレイに送信したページのフレーム。
+
+Replace the password for “{}” in “{}”?
+「{1}」の「{0}」のパスワードを置き換えますか？
+
+Request from the frame at {}
+{} のフレームからのリクエスト
+
+Requested files
+要求されたファイル
+
+Reset Permissions
+権限をリセット
+
+Reset Reading Style
+閲覧スタイルをリセット
+
+Restore Session…
+セッションを復元…
+
+Restore Windows
+ウィンドウを復元
+
+Review Tabs…
+タブを確認…
+
+Run
+実行
+
+Running a worker
+ワーカーを実行中
+
+Sans Serif
+ゴシック体
+
+Save Download
+ダウンロードを保存
+
+Save Login
+ログイン情報を保存
+
+Save and Open in Viewer
+保存して Viewer で開く
+
+Save as PDF
+PDF として保存
+
+Save as PDF…
+PDF として保存…
+
+Save the login for “{}” in Passwords?
+「{}」のログイン情報を Passwords に保存しますか？
+
+Saved password
+保存済みのパスワード
+
+Saved the PDF.
+PDF を保存しました。
+
+Saved the PDF. Viewer couldn’t open it. {}
+PDF を保存しました。Viewer で開けませんでした。{}
+
+Scan the code with your phone or touch your security key.
+スマートフォンでコードをスキャンするか、セキュリティキーに触れてください。
+
+Screen sharing
+画面共有
+
+Search provider
+検索エンジン
+
+Search {} for “{}”
+{} で「{}」を検索
+
+Select a printer.
+プリンターを選択してください。
+
+Select an element in DOM.
+DOM で要素を選択してください。
+
+Selecting the tab will wake it.
+タブを選択するとスリープが解除されます。
+
+Sending the document…
+文書を送信中…
+
+Sent job {} to {}.
+ジョブ {} を {} に送信しました。
+
+Serif
+明朝体
+
+Set up Passwords on this computer first.
+まずこのコンピューターで Passwords を設定してください。
+
+Share files with {}
+{} とファイルを共有
+
+Share your location until you stop or leave this page?
+共有を停止するか、このページを離れるまで位置情報を共有しますか？
+
+Shared bitmap
+共有ビットマップ
+
+Sharing a screen
+画面を共有中
+
+Sharing a window
+ウインドウを共有中
+
+Sharing location. Click to stop.
+位置情報を共有中です。クリックすると停止します。
+
+Show Bookmarks
+ブックマークを表示
+
+Show DOM
+DOM を表示
+
+Show Downloads when a transfer starts
+転送開始時にダウンロードを表示
+
+Show Suggestions
+候補を表示
+
+Show or Hide Controls
+コントロールを表示または隠す
+
+Sign In with Passkey
+パスキーでサインイン
+
+Sign In with Passkey ({})
+パスキーでサインイン（{}）
+
+Site Permissions
+サイトの権限
+
+Sleep Tab
+タブをスリープ
+
+Start Page
+スタートページ
+
+Stop Capture
+キャプチャを停止
+
+Stop Downloads
+ダウンロードを停止
+
+Stop Looping
+繰り返しを停止
+
+Stop Page
+ページを停止
+
+Stop the downloads?
+ダウンロードを停止しますか？
+
+Stopping the page will lose any unsaved changes.
+ページを停止すると、保存していない変更は失われます。
+
+Subtitles
+字幕
+
+Suggest tabs, bookmarks and history as I type
+入力中にタブ、ブックマーク、履歴の候補を表示
+
+Tabs and Memory
+タブとメモリ
+
+Tabs and memory
+タブとメモリ
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+音声を再生中のタブ、カメラを使用中のタブ、未保存の変更があるタブはスリープしません。「タブ」メニューで「スリープさせない」を選ぶこともできます。
+
+Task Manager
+タスクマネージャー
+
+Test device
+テスト用デバイス
+
+The certificate belongs to another site.
+別のサイトの証明書です。
+
+The certificate has expired.
+証明書の有効期限が切れています。
+
+The certificate is not valid yet.
+証明書の有効期間がまだ始まっていません。
+
+The code expires in {n} seconds.
+other: コードの有効期限まであと {n} 秒です。
+
+The computer has blocked this device.
+このコンピューターはこのデバイスをブロックしています。
+
+The installed engine matches this Browser build.
+インストール済みのエンジンは、このバージョンの Browser と一致しています。
+
+The limit is {} per page until Browser restarts, then {}.
+ページごとの上限は現在 {} です。Browser を再起動すると {} になります。
+
+The limit is {} per page.
+ページごとの上限は {} です。
+
+The page changed. Inspect it again.
+ページが変わりました。もう一度調べてください。
+
+The page hasn’t logged a message.
+このページのログにメッセージはありません。
+
+The page is not responding.
+ページが応答していません。
+
+The page sent too many messages. Some are missing.
+ページが送信したメッセージが多すぎるため、一部が抜けています。
+
+The phone already has a passkey for this account.
+スマートフォンにはこのアカウントのパスキーがすでにあります。
+
+The phone has no passkey for this site.
+スマートフォンにこのサイトのパスキーがありません。
+
+The process showing this page stopped.
+このページを表示していたプロセスが停止しました。
+
+The security key has blocked PIN entry.
+セキュリティキーで PIN の入力がブロックされました。
+
+The security key has no passkey for this site.
+セキュリティキーにこのサイトのパスキーがありません。
+
+The security key rejected that PIN. Try again.
+セキュリティキーの PIN が違います。もう一度入力してください。
+
+These files are no longer downloading.
+これらのファイルのダウンロードは終了しました。
+
+This computer allows {} per page, so that is the limit.
+このコンピュータで使える最大の {} がページごとの上限です。
+
+This connection is not encrypted.
+この接続は暗号化されていません。
+
+This library needs a newer version of Browser.
+このライブラリには、より新しいバージョンの Browser が必要です。
+
+This page ran out of memory.
+このページのメモリが不足しました。
+
+This phone cannot complete the request.
+このスマートフォンではリクエストを完了できません。
+
+This reply is too large to display.
+応答が大きすぎるため表示できません。
+
+This security key already has a passkey for this account.
+このセキュリティキーにはこのアカウントのパスキーがすでにあります。
+
+This security key cannot complete the request.
+このセキュリティキーではリクエストを完了できません。
+
+This site wants to read the text you copied.
+このサイトがコピーしたテキストの読み取りを求めています。
+
+Transferring data
+データを転送中
+
+Turn Off for This Site
+このサイトでオフにする
+
+Turn On for This Site
+このサイトでオンにする
+
+Turn on Bluetooth to use a phone, or touch your security key.
+スマートフォンを使うには Bluetooth をオンにしてください。セキュリティキーを使う場合はキーに触れてください。
+
+Type an address above. Choose Search to send words to the web.
+上にアドレスを入力してください。語句をウェブに送信するには「検索」を選びます。
+
+Under 1 MiB
+1 MiB 未満
+
+Unlock Passwords to check whether you already saved this login.
+このログイン情報が保存済みか確認するには Passwords のロックを解除してください。
+
+Unlock Passwords to see your accounts for this site.
+このサイトのアカウントを見るには Passwords のロックを解除してください。
+
+Unlock Passwords…
+Passwords のロックを解除…
+
+Unsaved changes
+未保存の変更
+
+Update Password
+パスワードを更新
+
+Update the password for “{}”?
+「{}」のパスワードを更新しますか？
+
+Use Code from Mail
+Mail のコードを使用
+
+Use Code from Messages
+メッセージのコードを使用
+
+Use Privacy Shield
+プライバシーシールドを使う
+
+Use Strong Password
+強力なパスワードを使用
+
+Use this field for your username on this site?
+このサイトでこの欄をユーザー名に使いますか？
+
+Using location
+位置情報を使用中
+
+Video (Private)
+動画（プライベート）
+
+Video decoder
+動画デコーダー
+
+Viewer…
+Viewer…
+
+Visible
+表示中
+
+Wait
+待つ
+
+Waiting for the page
+ページを待機中
+
+Warning
+警告
+
+Web Inspector
+ウェブインスペクター
+
+Whole browser
+ブラウザー全体
+
+You may lose changes you made on this page.
+このページで行った変更が失われることがあります。
+
+You stopped this page.
+このページを停止しました。
+
+{n} nodes
+other: {n} ノード
+
+{n} requests blocked
+other: {n} 件のリクエストをブロック
+
+{n} tabs
+other: {n} 個のタブ
+
+{n} tabs. Select a tab to load its page.
+other: {n} 個のタブ。タブを選択するとページが読み込まれます。
 
 MCPs & Skills
 MCPとスキル
@@ -30456,9 +31683,6 @@ Command shortcuts work in every keyboard profile.
 
 Replace Shortcut
 ショートカットを置き換える
-
-another action replaced the quit
-別の操作が終了を置き換えました。
 
 Account Pool
 アカウントプール
@@ -30753,3 +31977,2613 @@ other: 引き継ぎが {n} 件ありません
 
 {} resumed in a fresh session with the saved transcript.
 {} は保存済みの会話記録を使って新しいセッションで作業を再開しました。
+
+Active Only
+稼働中のみ
+
+Add a host to see its projects in Helm.
+ホストを追加すると、そのプロジェクトが Helm に表示されます。
+
+Age
+経過時間
+
+Agent stopped
+エージェントが停止
+
+All Hosts
+すべてのホスト
+
+All projects
+すべてのプロジェクト
+
+Approval
+承認
+
+Build slots: {} of {} in use
+ビルド枠：{1} 枠中 {0} 枠を使用中
+
+Checking hosts…
+ホストを確認中…
+
+Choose a conversation
+会話を選択
+
+Choose a response
+回答を選択
+
+Content filter
+コンテンツフィルター
+
+Cut off
+接続が切れました
+
+{} cut off at logout
+{} 件がログアウトで切断
+
+{} disconnected
+{} 件切断済み
+
+Decision
+判断待ち
+
+Draining
+作業を終了中
+
+Exited with code {}
+コード {} で終了
+
+File sent
+ファイルを送信
+
+Filter projects or agents…
+プロジェクトやエージェントを絞り込む…
+
+Helm
+Helm
+
+Host unreachable
+ホストに接続できません
+
+Job failed
+ジョブが失敗
+
+Job input
+ジョブへの入力
+
+Last connected {}
+前回の接続：{}
+
+Latest activity / Status Board
+最新のアクティビティ / ステータスボード
+
+Lead status and focus
+リーダーの状態と作業
+
+Most urgent first
+緊急度の高い順
+
+Needs You
+要対応
+
+Needs You ({})
+要対応（{}）
+
+Needs You Only
+要対応のみ
+
+Needs you
+対応が必要
+
+No lead
+リーダーなし
+
+No matching projects
+該当するプロジェクトなし
+
+No matching requests
+該当する依頼なし
+
+Nothing needs you
+対応が必要な項目はありません
+
+Open Activity
+アクティビティを開く
+
+Open Agent
+エージェントを開く
+
+Open Job
+ジョブを開く
+
+Open Pin
+ピンを開く
+
+Open Status
+状態を開く
+
+Open a row to go to its lead
+行を開くとリーダーに移動します
+
+Pin review
+ピンの確認
+
+Project / Host
+プロジェクト / ホスト
+
+Project / Lead
+プロジェクト / リーダー
+
+Projects ({})
+プロジェクト（{}）
+
+Quota reached
+上限に到達
+
+Reason
+理由
+
+Renamed
+名前を変更
+
+Request
+依頼
+
+Resets at {}
+{} にリセット
+
+Review…
+確認…
+
+Sign in again to continue.
+再ログインが必要です。
+
+Sign-in expired
+ログイン期限切れ
+
+Starting
+起動中
+
+Update on hold
+更新を保留中
+
+Update required
+更新が必要
+
+Update this host to see its projects in Helm.
+このホストのプロジェクトを Helm に表示するには、ホストを更新してください。
+
+Update: {}
+更新：{}
+
+{} may be waiting for input
+{} は入力を待っている可能性があります
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+作業中 {} · 待機 {} · ブロック中 {} · 停止中 {} · 実行中のジョブ {}
+
+Tiles
+タイル
+
+Preview unavailable
+プレビューを表示できません
+
+Background Applications
+バックグラウンドアプリ
+
+Background
+バックグラウンド
+
+No background apps
+バックグラウンドアプリなし
+
+Open Home
+ホームを開く
+
+Beside the tray
+トレイの横
+
+Below the workspaces
+ワークスペースの下
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+ウィジェットを選び、「追加」をクリックします。変更や削除をするには、リストで対象のウィジェットを選びます。
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+各画面の Deskbar では、表示中のワークスペースは常に展開されます。ほかのワークスペースの横にある矢印で、そのアプリの表示と非表示を切り替えられます。
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+「バックグラウンド」にはウィンドウを開かずに動作中のアプリが並びます。メニューでアプリを選ぶとウィンドウが開きます。ウィジェットを削除してもアプリは動作し続けます。
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+「バックグラウンド」にはウィンドウを開かずに動作中のアプリが並びます。アプリをクリックするとウィンドウが開きます。ウィジェットを削除してもアプリは動作し続けます。
+
+Battery health
+バッテリーの状態
+
+Capacity
+容量
+
+Normal
+正常
+
+Service recommended
+点検をおすすめします
+
+{}% of original capacity
+{}% 初期容量に対する割合
+
+The battery lasts less time than when new.
+バッテリーの持ちが新品時より短くなっています。
+
+Installed from
+インストール元
+
+Release source:
+リリースの取得元:
+
+Official releases
+公式リリース
+
+Fork releases
+フォークのリリース
+
+Local folder
+ローカルフォルダー
+
+Choose a source
+取得元を選択
+
+Release Source
+リリースの取得元
+
+Where should Olo look for updates?
+Oloの更新をどこで確認しますか？
+
+Olo releases from benmyles/olo on GitHub.
+GitHubのbenmyles/oloからOloのリリースを取得します。
+
+Follow another GitHub repository.
+別のGitHubリポジトリを使います。
+
+Only choose a repository you trust. Its owners will supply your updates.
+このリポジトリの所有者が更新を提供します。信頼できるリポジトリだけを選んでください。
+
+Use the programs in an Olo build folder.
+Oloのビルドフォルダー内のプログラムを使います。
+
+Olo will stop checking GitHub.
+GitHubでの更新確認を停止します。
+
+Olo will check the new source and ask before installing.
+Oloは新しい取得元を確認し、インストール前に許可を求めます。
+
+Use Source
+この取得元を使う
+
+Choose a complete Olo build for this computer.
+このコンピューター用の完全なOloビルドを選んでください。
+
+No releases for this computer.
+このコンピューター用のリリースはありません。
+
+Olo couldn’t check this repository.
+リポジトリを確認できませんでした。
+
+Olo can’t find a usable build in this folder.
+このフォルダーに使用できるビルドがありません。
+
+Olo will wait for this folder to return.
+フォルダーが再び利用できるまで待ちます。
+
+Olo couldn’t save the new source.
+新しい取得元を保存できませんでした。
+
+The update changed. Check again before installing.
+更新内容が変わりました。インストール前にもう一度確認してください。
+
+Olo couldn’t finish installing the build.
+ビルドのインストールを完了できませんでした。
+
+Choose a source to check for updates.
+更新を確認する取得元を選んでください。
+
+Other Releases…
+他のリリース…
+
+Review & Install…
+確認してインストール…
+
+Local build
+ローカルビルド
+
+This release from {} will replace your installation from {}.
+{}のこのリリースで、{}からインストールしたOloを置き換えます。
+
+Install Olo
+Oloをインストール
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+このフォークがデスクトップと今後の更新を提供します。所有者を信頼できる場合にのみインストールしてください。
+
+Go back to this release? Your settings will stay in place.
+このリリースに戻しますか？設定は保持されます。
+
+Olo will reload in this session. Your settings will stay in place.
+このセッションでOloを再読み込みします。設定は保持されます。
+
+Install & Reload
+インストールして再読み込み
+
+Active projects only
+アクティブなプロジェクトのみ
+
+Exit {}
+終了コード {}
+
+Find a project or host…
+プロジェクトかホストを検索…
+
+Grouped by job and result
+ジョブと結果でグループ化
+
+Job History
+ジョブ履歴
+
+Job or run
+ジョブまたは実行
+
+Latest activity
+最近のアクティビティ
+
+Lead
+リード
+
+Lead terminals
+リードの端末
+
+Load earlier runs
+過去の実行を読み込む
+
+Loading runs…
+実行を読み込み中…
+
+May need input
+入力が必要な可能性あり
+
+No matching runs
+該当する実行なし
+
+No runs yet
+実行履歴はありません
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+旧バージョンのホストではプロジェクトごとに最近の実行とアーカイブ済みの実行を最大200件ずつ表示します。
+
+Open Project
+プロジェクトを開く
+
+Project views
+プロジェクト表示
+
+Requested
+依頼日時
+
+Requests
+リクエスト
+
+Review Requests
+依頼を確認
+
+Run {}
+実行 {}
+
+Runs
+実行
+
+Show all {} runs…
+全{}件の実行を表示…
+
+Show available runs
+取得済みの実行を表示
+
+Signal {}
+シグナル {}
+
+Some runs are unavailable.
+一部の実行を取得できません。
+
+Switch project
+プロジェクトを切り替え
+
+Unknown result
+結果不明
+
+With open requests
+未対応の依頼あり
+
+{n} projects
+other: {n} プロジェクト
+
+{n} recent runs
+other: 最近の実行{n}件
+
+{n} runs
+other: 実行{n}件
+
+{n} runs loaded
+other: 実行{n}件を読み込み済み
+
+{} failed
+{}件失敗
+
+{} on {}
+{}（{}）
+
+{} passed
+{}件成功
+
+{}+
+{}+
+
+Auto Approve off
+自動承認オフ
+
+Auto Approve on
+自動承認オン
+
+Open Manage Hosts… to connect.
+「ホストを管理…」を開いて接続してください。
+
+Terminal locked
+ターミナルはロック中
+
+The replacement changed. Check for updates again.
+置き換え先のパッケージが変わりました。もう一度アップデートを確認してください。
+
+File conflicts stopped the update. Nothing changed.
+ファイルが競合したため、アップデートを停止しました。変更はありません。
+
+{} and {} both supply {}.
+{} と {} の両方に {} が含まれています。
+
+{} would overwrite {} on disk.
+{} がディスク上の {} を上書きしようとしています。
+
+{} would overwrite {} from {}.
+{0} が {2} の {1} を上書きしようとしています。
+
+Only the first few details are shown.
+最初の数件のみ表示しています。
+
+pacman couldn’t write the full log.
+pacman はログの一部を書き込めませんでした。
+
+See pacman’s log for details.
+詳しくは pacman のログをご覧ください。
+
+Hot Corners
+ホットコーナー
+
+Top left corner
+左上のコーナー
+
+Top right corner
+右上のコーナー
+
+Bottom left corner
+左下のコーナー
+
+Bottom right corner
+右下のコーナー
+
+App Overview
+アプリケーションの概要
+
+Show Desktop
+デスクトップを表示
+
+Start Screen Saver
+スクリーンセーバーを開始
+
+Don’t Start Screen Saver
+スクリーンセーバーを開始しない
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+Shift キーを押しながら外側の隅にポインターを移動すると、デスクトップの操作を実行できます。スクリーンセーバーの隅は、画面の境目でも Shift キーなしで使えます。
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+スクリーンセーバーはオフです。「スクリーンセーバーを開始しない」で画面のスリープを防ぐことはできます。
+
+Leads
+リード
+
+Leads: All ({})
+全リード（{}）
+
+Leads: {} of {}
+リード：{} / {}
+
+Filtered out
+フィルタで非表示
+
+Space toggles a lead. Esc closes this menu.
+スペースで選択を切り替え、Escで閉じます。
+
+{n} selected leads are hidden by filters.
+other: 選択したリードのうち{n}件がフィルタで非表示です。
+
+No leads
+リードなし
+
+No leads selected
+リードが選択されていません
+
+Choose the projects you want to follow here.
+ここで確認するプロジェクトを選んでください。
+
+Choose Leads…
+リードを選択…
+
+Filters hide the selected leads
+選択したリードはフィルタで非表示です
+
+Clear Filters
+フィルタを解除
+
+Fixed grid
+固定グリッド
+
+Go Live
+最新を表示
+
+{} is stopped
+{} は停止中です
+
+Open the project to start its lead.
+プロジェクトを開いてリードを起動してください。
+
+{} to {} of {}
+{}～{} / {}
+
+Previous lead
+前のリード
+
+Next lead
+次のリード
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+作業中 {} · 待機 {} · ブロック中 {} · 停止中 {} · 実行中のジョブ 1
+
+Goal…
+目標…
+
+Goal
+目標
+
+Clear Goal
+目標を消去
+
+Set asks before replacing a goal. Replace confirms the change for you.
+「設定」では目標を置き換える前に確認を求めます。「置換」では自動的に変更を確定します。
+
+Setting a goal replaces the current one.
+新しい目標を設定すると現在の目標が置き換わります。
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+512 バイト以内の 1 行で入力してください。目標の操作コマンドは使えません。
+
+Last request
+前回のリクエスト
+
+Replacement confirmed
+置き換えを確定しました
+
+Check the agent’s terminal.
+エージェントの端末を確認してください。
+
+The terminal shows an active goal.
+端末に進行中の目標が表示されています。
+
+Add App…
+アプリを追加…
+
+After:
+経過時間:
+
+Alerts
+通知
+
+Always float
+常にフロート
+
+Always float {}
+{} を常にフロート
+
+App Rules
+アプリ別のルール
+
+Applies to standard and floating windows.
+標準ウインドウとフローティングウインドウに適用します。
+
+Apply immediately
+すぐに適用
+
+At screen edges
+画面の端
+
+Auto-tiling
+自動タイル表示
+
+Banners and Deskbar
+バナーと Deskbar
+
+Bell count colour:
+ベルの件数の色:
+
+Between windows
+ウインドウの間
+
+Choose Current workspace to remove only the workspace rule.
+「現在のワークスペース」を選ぶとワークスペースのルールだけが削除されます。
+
+Current workspace
+現在のワークスペース
+
+Drag inside windows:
+ウインドウ内でドラッグ:
+
+Dragging
+ドラッグ
+
+Errors still appear unless you’re sharing or recording.
+画面の共有中と録画中を除き、エラーは表示されます。
+
+Errors still appear.
+エラーは引き続き表示されます。
+
+Fade over:
+フェード時間:
+
+Fade unread dots after viewing
+表示後に未読マークをフェードアウト
+
+Find an app…
+アプリを検索…
+
+Keep only the latest matching notification
+同じ通知は最新のものだけを残す
+
+Layout
+配置
+
+Main windows:
+メインウインドウ数:
+
+Move read notifications to Cleared
+既読の通知を「消去済み」に移動
+
+New windows
+新規ウインドウ
+
+New windows:
+新規ウインドウ:
+
+No app rules
+アプリ別のルールはありません
+
+No matching apps
+該当するアプリはありません
+
+Olo keeps the last 200 until you clear them.
+消去するまで最新の200件を保持します。
+
+Olo matches the app, title and text.
+アプリ、タイトル、本文が同じ通知をまとめます。
+
+Only errors show. Other notifications go to History.
+エラーだけを表示します。その他の通知は履歴に入ります。
+
+Open on
+開く場所
+
+Open {} on
+{} を開く場所
+
+Placement & Dragging
+位置とドラッグ
+
+Press a letter to place or swap. Escape puts the window back.
+英字キーで配置または入れ替え、Esc で元の位置に戻します。
+
+Read notifications
+既読の通知
+
+Remove Rule
+ルールを削除
+
+Repeated notifications
+繰り返しの通知
+
+Reset Floating
+フロートをリセット
+
+Restore Mode Defaults
+モードを初期値に戻す
+
+Show the placement guide when dragging a tab
+タブのドラッグ中に配置ガイドを表示
+
+Skip spacing for a single auto-tiled window
+自動タイル表示のウインドウが1つのときは余白をなくす
+
+Spacing
+間隔
+
+Unread notifications stay in the list.
+未読の通知はリストに残ります。
+
+While sharing or recording the screen
+画面の共有中または録画中
+
+With the key held, left drag moves and right drag resizes.
+キーを押しながら左ドラッグで移動、右ドラッグでサイズを変更します。
+
+{} pt
+{} pt
+
+Silence banners and sounds
+バナーとサウンドをオフにする
+
+Choose when to require a password.
+パスワードを求めるタイミングを選びます。
+
+1 GB
+1 GB
+
+128 MB
+128 MB
+
+2 GB
+2 GB
+
+256 MB
+256 MB
+
+512 MB
+512 MB
+
+Agent Screens · {}, {}
+エージェント画面 · {}、{}
+
+Answer questions about your mail
+メールに関する質問に答える
+
+App secrets
+アプリのシークレット
+
+Assistants
+アシスタント
+
+Calendar shares events from the calendars you show.
+カレンダーは表示中のカレンダーの予定を共有します。
+
+Delivery
+コードの受け渡し
+
+DiskBackup agent setup · Claude Code, {}
+DiskBackup エージェントの設定 · Claude Code、{}
+
+Displays and presence
+ディスプレイと在席検知
+
+Enrolled finger
+登録した指
+
+Feature
+機能
+
+Fingerprints
+指紋
+
+History…
+履歴…
+
+Keep for:
+保持期間:
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+ログイン後、アプリや管理者権限の要求にキーを使えます。ログインや画面ロックの解除には使えません。
+
+Look for one-time codes in
+ワンタイムコードの検索先
+
+Mail asks before it sends a reply or makes a change.
+メールが返信を送信したり変更を加えたりする前に確認を求めます。
+
+Mail shares stored account data and the open conversation.
+メールは保存済みのアカウントデータと開いている会話を共有します。
+
+Model & Thinking…
+モデルと思考…
+
+No fingerprints enrolled.
+指紋が登録されていません。
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo はまだセンサーを読み取れません。Olo Doctor で必要なものをインストールできます。
+
+Olo removes the oldest frames and actions first.
+Olo は古いフレームと操作から順に削除します。
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+一致するコードを入力したときに Olo が通知し、不確かな場合は確認を求めます。
+
+Olo uses the Codex accounts in Token Pool order.
+Olo は Token Pool の順に Codex アカウントを使います。
+
+Other tasks
+その他のタスク
+
+Per screen:
+画面ごと:
+
+Replay and video history
+リプレイと動画の履歴
+
+Requires an infrared camera.
+赤外線カメラが必要です。
+
+Sign-in, screen lock and password prompts
+ログイン、画面ロック、パスワードの入力
+
+Sync, clipboard and the op command
+同期、クリップボード、op コマンド
+
+Three touches type the key’s one-time code into the active app.
+3回触れると、使用中のアプリにキーのワンタイムコードを入力します。
+
+Use for
+用途
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+ログイン、画面ロックの解除、パスワードの入力に赤外線カメラを使います。
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+天気は選択した場所の毎時の予報を全レイヤー分共有します。
+
+What the assistant sees
+アシスタントに表示される情報
+
+Without automatic locking, anyone can use the computer while it’s on.
+自動ロックを無効にすると、電源が入っている間は誰でもこのコンピュータを使えます。
+
+You approve new events and changes before Calendar saves them.
+新規の予定や変更は承認してからカレンダーに保存されます。
+
+Left index finger
+左手の人差し指
+
+Left little finger
+左手の小指
+
+Left middle finger
+左手の中指
+
+Left ring finger
+左手の薬指
+
+Left thumb
+左手の親指
+
+Right index finger
+右手の人差し指
+
+Right little finger
+右手の小指
+
+Right middle finger
+右手の中指
+
+Right ring finger
+右手の薬指
+
+Right thumb
+右手の親指
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+設定後、Armada がエージェント用アカウントを確認し、選択した各プログラムに Olo のスキルを追加します。
+
+Agent folder
+エージェントフォルダ
+
+Agent folder:
+エージェントフォルダ：
+
+Agent folder: {}
+エージェントフォルダ：{}
+
+Allow account MCP servers and connectors
+アカウントの MCP サーバーとコネクタを許可
+
+Already installed
+インストール済み
+
+Another program is being installed.
+別のプログラムをインストールしています。
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity は ~/.local/bin にインストールされ、自動で更新されます。
+
+Antigravity updates itself.
+Antigravity は自動で更新されます。
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada はバージョンを確認し、olo-agent-armada と、利用可能な場合は olo-screens を最新に保ちます。サインインは別途必要です。
+
+Armada could not read or save the program settings.
+Armada はプログラムの設定を読み込むか保存することができませんでした。
+
+Ask for approval
+承認を求める
+
+Check quota for managed accounts
+管理対象アカウントの割り当て量を確認
+
+Check the executable in Customize.
+「カスタマイズ」で実行ファイルを確認してください。
+
+Check write access to the account’s home folder.
+アカウントのホームフォルダへの書き込み権限を確認してください。
+
+Checking the version…
+バージョンを確認中…
+
+Choose a Pi agent folder this account can read and write.
+このアカウントが読み書きできる Pi のエージェントフォルダを選んでください。
+
+Choose a readable script on this host.
+このホストで読み込めるスクリプトを選んでください。
+
+Choose an agent program.
+エージェントプログラムを選んでください。
+
+Choose an executable on this host or reset the command.
+このホストの実行ファイルを選ぶか、コマンドをリセットしてください。
+
+Choose an unprivileged host account.
+特権のないホストアカウントを選んでください。
+
+Choose one script for the start command.
+起動コマンド用のスクリプトを 1 つ選んでください。
+
+Choose settings supported by this program.
+このプログラムが対応する設定を選んでください。
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code は ~/.local/bin にインストールされ、シェルの設定を確認します。
+
+Close the quotation marks.
+引用符を閉じてください。
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex は ~/.local/bin にインストールされます。このフォルダをシェルのプロファイルに追加する場合があります。
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex は一部のリクエストだけを審査に送ります。他のコマンドは直接実行できます。
+
+Customize Agent Program
+エージェントプログラムをカスタマイズ
+
+Customize {}
+{} をカスタマイズ
+
+Defaults for New Agents
+新規エージェントの既定値
+
+Detected on this host: {}
+このホストで検出：{}
+
+Environment
+環境
+
+Environment ({})
+環境（{}）
+
+Extra arguments
+追加の引数
+
+Extra arguments:
+追加の引数：
+
+Finish the account change before installing.
+アカウントの変更を完了してからインストールしてください。
+
+Install Agent Program
+エージェントプログラムをインストール
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Pi のインストール前に、このアカウントに Node.js 22.19 以降と npm をインストールしてください。
+
+Install curl, the interpreter and the required system tools on this host.
+このホストに curl、インタープリタ、必要なシステムツールをインストールしてください。
+
+Install the release host service to set up agent programs.
+エージェントプログラムを設定するには、正式版のホストサービスをインストールしてください。
+
+Install {}
+{} をインストール
+
+Install {} and Olo’s skills
+{} と Olo のスキルをインストール
+
+Installation failed
+インストールに失敗しました
+
+Installation stopped.
+インストールを停止しました。
+
+Installer command
+インストールコマンド
+
+Keep the arguments on one line.
+引数は 1 行で入力してください。
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+自動検出するには空欄にします。次回エージェントの起動時または再開時に反映されます。
+
+Needs attention
+要確認
+
+No sandbox
+サンドボックスなし
+
+Only a verified host operator can manage agent programs.
+エージェントプログラムを管理できるのは、認証済みのホスト管理者だけです。
+
+Only enable this for agents that need your connected services.
+接続済みのサービスを必要とするエージェントだけで有効にしてください。
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi は確認なしでプロジェクトのツールを読み込めます。フルアクセス権は別の設定です。
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi は ~/.pi/agent にインストールされます。Node.js 22.19 以降と npm が必要です。
+
+Program default
+プログラムの既定値
+
+Refresh the program list and review the change again.
+プログラム一覧を更新し、変更を再確認してください。
+
+Refresh the program list.
+プログラム一覧を更新してください。
+
+Refresh the settings before saving.
+設定を更新してから保存してください。
+
+Reinstall Agent Program
+エージェントプログラムを再インストール
+
+Reinstall…
+再インストール…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+未対応の引数を削除してください。モデル、権限、セッションは Armada が指定します。
+
+Reset to Default
+既定値に戻す
+
+Reset to Defaults
+すべて既定値に戻す
+
+Sandbox:
+サンドボックス：
+
+Start command
+起動コマンド
+
+Start command:
+起動コマンド：
+
+Start command: {}
+起動コマンド：{}
+
+Start in Auto mode
+自動モードで起動
+
+The download failed. Check the host’s connection and try again.
+ダウンロードできませんでした。ホストの接続を確認してやり直してください。
+
+The host could not start the installer.
+ホストでインストーラを起動できませんでした。
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+ホストサービスの準備ができました。「プロバイダ」で {} を確認するか、ホストを再検査して未完了の手順をやり直してください。
+
+The installer failed. Check the account’s free space and permissions.
+インストールできませんでした。アカウントの空き容量と権限を確認してください。
+
+The program changed. Refresh and review it again.
+プログラムが変わりました。更新して再確認してください。
+
+The program did not report its version. Check the executable in Customize.
+プログラムがバージョンを返しませんでした。「カスタマイズ」で実行ファイルを確認してください。
+
+The publisher’s current release replaces version {} for this account.
+このアカウントのバージョン {} を配布元の現行版で置き換えます。
+
+The service is stopping.
+サービスを停止中です。
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+このホストの既存のアカウントに直ちに反映されます。以前の数値は古い場合があります。
+
+This host cannot run the installer.
+このホストではインストーラを実行できません。
+
+Trust local project files
+ローカルのプロジェクトファイルを信頼
+
+Try Again…
+やり直す…
+
+Updating Olo’s skills…
+Olo のスキルを更新中…
+
+Use literal arguments without shell commands or expansions.
+シェルコマンドや展開式を使わず、引数をそのまま入力してください。
+
+Use the Vault for secrets. Armada checks each name before saving.
+機密情報は保管庫に保存してください。Armada は保存前に各名前を確認します。
+
+Use the automatic reviewer
+自動レビューを使う
+
+Use the host service to check this program.
+ホストサービスでこのプログラムを確認してください。
+
+Workspace write
+ワークスペースへの書き込み
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} は {} の Olo スキルを更新できませんでした。フォルダの権限を確認してください。
+
+{} on {} for {}
+{}（ホスト {}、アカウント {}）
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} はプログラムがない場合のみインストーラを実行します。Armada がバージョンを確認してスキルを更新します。
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+保護された変数または重複する変数を削除してください。機密情報は保管庫に保存してください。
+
+Free 512 MB of memory on this host before installing Claude Code.
+Claude Code のインストール前に、このホストで 512 MB のメモリを確保してください。
+
+Update status unavailable
+更新状況を取得できません
+
+No pins updating
+更新中のピンはありません
+
+{n} pins updating
+other: {n} 件のピンを更新中
+
+Collapse apps on other workspaces
+ほかのワークスペースのアプリを折りたたむ
+
+Communication
+コミュニケーション
+
+Deskbar widgets
+Deskbar のウィジェット
+
+Development
+開発
+
+Devices
+デバイス
+
+Don't fade when\nmouse is here
+ここにマウスで\n暗くしない
+
+Fade now when\nmouse is here
+ここにマウスで\nすぐ暗くする
+
+Files and media
+ファイルとメディア
+
+Find a setting…
+設定を検索…
+
+Find a widget…
+ウィジェットを検索…
+
+Internet and location
+インターネットと位置情報
+
+Layout…
+レイアウト…
+
+Maintenance & security
+メンテナンスとセキュリティ
+
+No matching settings
+一致する設定はありません
+
+No matching widgets
+一致するウィジェットはありません
+
+Open the same settings from an app’s Preferences menu.
+各アプリの「環境設定」メニューからも同じ設定を開けます。
+
+Personal
+個人設定
+
+Placement
+配置
+
+Position
+位置
+
+Press Return to open the selected setting. Escape clears the search.
+Return キーで選択した設定を開きます。Esc キーで検索をクリアします。
+
+Remove all widgets from Deskbar?
+Deskbar からすべてのウィジェットを削除しますか？
+
+Reset Widgets…
+ウィジェットをリセット…
+
+Settings matching “{}”
+「{}」に一致する設定
+
+Show a red dot for unread items
+未読項目に赤い点を表示
+
+System tools
+システムツール
+
+Find an account…
+アカウントを検索…
+
+Used by
+使用するアプリ
+
+No matching accounts
+一致するアカウントなし
+
+No {} accounts
+{} のアカウントなし
+
+Add an account to choose what Olo can use.
+アカウントを追加し、Olo が使えるものを選びます。
+
+An agent sets up one Google Cloud project per account.
+エージェントがアカウントごとに Google Cloud プロジェクトを設定します。
+
+Use an app password with mail and calendar access.
+メールとカレンダーにアクセスできるアプリパスワードを使います。
+
+Edits sync back to your CalDAV server.
+変更は CalDAV サーバーに同期されます。
+
+Mail sends through SMTP and receives through IMAP.
+メールは SMTP で送信し、IMAP で受信します。
+
+Terminal shows pull requests from public repositories only.
+ターミナルには公開リポジトリのプルリクエストだけが表示されます。
+
+Connect to see pull requests and checks for private repositories.
+接続すると非公開リポジトリのプルリクエストとチェックを表示できます。
+
+Olo stores the sign-in in your keyring.
+Olo はログイン情報をキーリングに保存します。
+
+Get an API ID and hash from API development tools at my.telegram.org.
+my.telegram.org の「API development tools」で API ID とハッシュを取得します。
+
+Olo notifications
+Olo の通知
+
+Notifications…
+通知…
+
+Banners, history and app overrides
+バナー、履歴、アプリ別の設定
+
+Server Settings…
+サーバー設定…
+
+Olo checks only the domain for server settings.
+Olo はドメインだけでサーバー設定を検索します。
+
+Olo contacts the mail servers when you choose Add Account.
+「アカウントを追加」を選ぶと、Olo がメールサーバーに接続します。
+
+Use an app password if required. Olo saves it in the login keyring.
+必要ならアプリパスワードを使います。Olo はログインキーリングに保存します。
+
+Review both servers before Olo connects.
+Olo が接続する前に両方のサーバーを確認してください。
+
+Choose what to save in the backup.
+バックアップに含める項目を選びます。
+
+Select all
+すべて選択
+
+Data
+データ
+
+Protection
+保護
+
+sealed
+暗号化
+
+sealed only
+暗号化のみ
+
+Include passwords and sign-ins
+パスワードとログイン情報を含める
+
+Olo seals them with the password below.
+Olo は下のパスワードで暗号化します。
+
+Backup file
+バックアップファイル
+
+Choose a backup
+バックアップを選択
+
+You can review its contents before importing.
+読み込む前に内容を確認できます。
+
+Olo saves your current data before replacing the items you choose.
+Olo は選択した項目を置き換える前に現在のデータを保存します。
+
+Index
+インデックス
+
+Space limit
+容量の上限
+
+Auto (5%)
+自動 (5%)
+
+Auto ({})
+自動 ({})
+
+No age limit
+期限なし
+
+Include shared target files in the limit
+共有ターゲットファイルを上限に含める
+
+Unused entries
+未使用の項目
+
+Target folders
+ターゲットフォルダ
+
+Clean when idle
+未使用なら削除
+
+Clean target folders whose project is gone
+削除したプロジェクトのターゲットフォルダを整理
+
+After a crash, kache may need to rebuild index.db.
+クラッシュ後に kache が index.db を再構築する場合があります。
+
+Compiles and tests
+コンパイルとテスト
+
+Compiles at once
+同時コンパイル数
+
+One per processor
+プロセッサごとに 1
+
+Slots per test
+テストごとのスロット数
+
+Test wait
+テストの待ち時間
+
+A test runs without slots when its wait expires.
+待ち時間を過ぎるとスロットなしでテストを実行します。
+
+Processor use
+プロセッサ使用率
+
+Admit more work when there’s spare capacity
+余裕があるときに追加の処理を開始
+
+Up to
+上限
+
+Only index.db changes. The store keeps copy-on-write.
+変更するのは index.db だけです。ストアは引き続きコピーオンライトを使います。
+
+This briefly restarts kache.
+kache を一時的に再起動します。
+
+Saved settings take effect when kache restarts.
+保存した設定は kache の再起動後に有効になります。
+
+Global
+グローバル
+
+Edit Skill
+スキルを編集
+
+Remove this skill from Armada and keep its source folder?
+元のフォルダーを残して、このスキルを Armada から削除しますか？
+
+Choose at least one project.
+プロジェクトを少なくとも1つ選択してください。
+
+Select the projects for this shared entry.
+この項目を共有するプロジェクトを選択してください。
+
+The saved skill has changed. Import it again.
+保存したスキルが変更されました。もう一度読み込んでください。
+
+Choose programs that read skills.
+スキルを読み込めるプログラムを選択してください。
+
+Only imported skills can be changed here.
+ここで変更できるのは読み込んだスキルだけです。
+
+Only a person can manage shared entries or sign in.
+共有項目の管理とサインインは人のみが行えます。
+
+Operator Identity
+オペレーター情報
+
+This identity appears in activity and audit logs on every host.
+すべてのホストのアクティビティログと監査ログにこの情報が表示されます。
+
+Find a host…
+ホストを検索…
+
+Containers
+コンテナ
+
+More Actions
+その他の操作
+
+Podman is off. Agents can’t run containers here.
+Podman がオフのため、ここではエージェントがコンテナを実行できません。
+
+Agent account
+エージェントのアカウント
+
+Run as:
+実行ユーザー:
+
+Use an account with administrator access.
+管理者権限のあるアカウントを使用してください。
+
+Review the steps before making changes.
+変更を加える前に手順を確認してください。
+
+Working folder:
+作業フォルダー:
+
+Permissions
+権限
+
+Codex runs as the host account without a sandbox.
+Codex はホストのアカウントでサンドボックスを使わずに実行されます。
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+自動モードでは Codex がレビュアーに送った内容だけを確認します。すべての権限を与えると確認は行われません。
+
+{} gets these reminders each time it shortens its context.
+{} はコンテキストを短縮するたびにこれらのリマインダーを受け取ります。
+
+Add a reminder to keep an instruction across summaries.
+要約後も指示を残すにはリマインダーを追加します。
+
+An empty field uses the default message.
+空欄の場合は既定のメッセージを使用します。
+
+Automatic answers
+自動応答
+
+Automatically answer eligible prompts with Yes
+対象の確認に自動的に「はい」と答える
+
+Armada answers without a countdown.
+Armada はカウントダウンせずに応答します。
+
+Press Stop or type in the terminal to answer a prompt yourself.
+自分で答えるには「停止」を押すかターミナルに入力します。
+
+Only the prompt identified by the hook can receive an answer.
+フックが特定した確認にだけ応答できます。
+
+If a person must decide:
+人の判断が必要な場合：
+
+Answer No
+「いいえ」と答える
+
+The command won’t run. Only a person can choose Yes.
+コマンドは実行されません。「はい」を選べるのは人だけです。
+
+The command runs without asking. Only a person can choose Yes.
+コマンドは確認なしで実行されます。「はい」を選べるのは人だけです。
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code は応答を待ちます。「はい」を選べるのは人だけです。
+
+Changing these settings won’t restart {}.
+設定を変更しても {} は再起動しません。
+
+{} resumes the marked conversation at its next start.
+次回起動時に {} は印の付いた会話を再開します。
+
+Recorded conversation
+記録された会話
+
+(this computer) or
+（このコンピュータ）または
+
+Agent Screens on this host run through it.
+このホストのエージェント画面が使用します。
+
+Always matches this Olo.
+常にこの Olo と同じバージョンです。
+
+An agent can say otherwise:
+エージェントが指定する場合：
+
+Apply Selected…
+選択項目を適用…
+
+Apply Suggested…
+推奨設定を適用…
+
+Ask to run commands on this computer
+このコンピュータでコマンドの実行を申請する
+
+Both ways
+双方向
+
+Brush shell
+Brush シェル
+
+Component
+コンポーネント
+
+Desktop commands
+デスクトップコマンド
+
+Direction
+方向
+
+Fails
+失敗したとき
+
+Finishes
+完了したとき
+
+Host Actions
+ホストの操作
+
+Host Settings…
+ホスト設定…
+
+Keeps working with this computer off. You can’t watch it from here.
+このコンピュータがオフでも動作します。ここからは見られません。
+
+Last sync
+前回の同期
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+各ペインにセッションを割り当てます。SSH の既定は接続ごとに 10 件です。
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+xdg-open、notify-send、op、クリップボードのコマンドをここで実行します。
+
+Look at Screen
+画面を見る
+
+Needs my attention
+対応が必要なとき
+
+No matching hosts
+一致するホストがありません
+
+No screens yet. Agents on the host start them.
+まだ画面はありません。ホストのエージェントが起動します。
+
+Notify me when a background agent
+バックグラウンドのエージェントの通知
+
+Off in this host’s permissions.
+ホストの権限で無効です。
+
+On the host itself
+ホスト上
+
+Only allow this for hosts you trust as much as this computer.
+このコンピュータと同じくらい信頼できるホストにのみ許可してください。
+
+Proposed change
+変更案
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+エージェント画面のためにホストに Olo と Chrome をインストールします。
+
+Remove the desktop commands, skill and typing helper?
+デスクトップコマンド、スキル、入力ヘルパーを削除しますか？
+
+Rex checks what you type against the host’s reply.
+Rex は入力内容をホストの応答と照合します。
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex は各ホストにヘルパーをインストールし、キー入力を順番に送信します。
+
+Rex server limits
+Rex サーバーの上限
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex はターンが終わり、ペインの動きが止まるまで待ちます。手動入力が優先されます。
+
+Runs from this computer over Rex (nothing installed on the host).
+このコンピュータから Rex 経由で動作し、ホストには何もインストールしません。
+
+Runs persistent sessions and shells on this host.
+このホストでセッションとシェルを維持します。
+
+Screens on this host
+このホストの画面
+
+Sessions used in:
+使用した期間:
+
+Set Up Account…
+アカウントを設定…
+
+Speeds up typing and powers remote files, sync and activity.
+入力を高速化し、リモートファイル、同期、アクティビティを利用できるようにします。
+
+Temporary files
+一時ファイル
+
+Tweaks
+詳細設定
+
+Updates automatically when you connect.
+接続時に自動更新します。
+
+Updates only when you choose (needs root).
+手動で更新します（root 権限が必要）。
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+手動更新です。ダウンロードは 600 MB、ホスト上で 2.2 GB です。
+
+Where screens open by default
+画面を開く既定の場所
+
+You can watch it and take over. Needs this computer on and connected.
+表示や操作ができます。このコンピュータの電源と接続が必要です。
+
+in memory
+メモリ上
+
+not installed
+未インストール
+
+on disk
+ディスク上
+
+{n} forwarded ports
+other: 転送ポート {n} 件
+
+{} of {} settings to change
+変更 {} 件（計 {} 件）
+
+{} settings to change
+{} 件の設定を変更
+
+{} tabs
+{} 個のタブ
+
+Find a command or key…
+コマンドまたはキーを検索…
+
+Glow new windows
+新しいウィンドウを光らせる
+
+Mouse and touchpad
+マウスとタッチパッド
+
+Mute input
+入力をミュート
+
+Mute output
+出力をミュート
+
+Return edits the selected shortcut.
+Return キーで選択したショートカットを編集します。
+
+Second key
+2 番目のキー
+
+Startup
+起動時
+
+This Mouse
+このマウス
+
+Try the keys
+キーのテスト
+
+Type a letter to choose an item. Esc hides the hints.
+文字を入力して項目を選択します。Esc キーでヒントを非表示にします。
+
+Window titles
+ウィンドウタイトル
+
+Train Again…
+再学習…
+
+No sound server is running.
+サウンドサーバーが実行されていません。
+
+Mouse defaults
+マウスの既定値
+
+Recommended for it: {}.
+推奨値：{}。
+
+{} characters
+{} 文字
+
+Choose On or Scheduled to adjust warmth.
+色の暖かさを調整するには「オン」または「スケジュール済み」を選びます。
+
+Hold Fn for F1 to F12.
+Fn を押しながら F1 から F12 を使えます。
+
+Hold Fn to use the symbols on the keys.
+Fn を押しながらキーの記号に対応する機能を使えます。
+
+Press the Globe key alone to show emoji
+地球儀キーだけを押して絵文字を表示
+
+File Types
+ファイルの種類
+
+Find a file type or extension…
+ファイルの種類または拡張子を検索…
+
+Default app
+既定のアプリ
+
+These choices apply wherever you open files and links.
+ファイルやリンクを開くすべての場所に適用されます。
+
+No custom kinds
+独自の種類はありません
+
+Assigning an existing extension moves it to this kind.
+既存の拡張子を割り当てると、この種類に移ります。
+
+No Ethernet adapter
+Ethernetアダプタがありません
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+USBまたはThunderboltアダプタを接続すると設定が表示されます。
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+ホットスポットを開始すると、このアダプタのWi-Fi接続が切れます。
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+OloはWireGuardの鍵を保存し、接続中はVPNのDNSのみを使います。
+
+Olo uses the first connected service. New services go last.
+接続済みの先頭のサービスを使います。新しいサービスは末尾に追加されます。
+
+Restore Order
+順序を戻す
+
+Local host names will appear here.
+ここにローカルホスト名が表示されます。
+
+Limits end on disconnect or restart. An administrator must approve changes.
+切断または再起動で制限が解除されます。変更には管理者の承認が必要です。
+
+Power mode
+電源モード
+
+Activity Monitor shows which processes the supervisor flags.
+監視で検出したプロセスはアクティビティモニタに表示されます。
+
+Background programs
+バックグラウンドのプログラム
+
+Edit List…
+リストを編集…
+
+The nice value lasts until each program exits.
+nice値は各プログラムが終了するまで有効です。
+
+Condition:
+条件:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVDは待ち時間を短縮しますが、大規模なビルド中はデスクトップが遅くなる場合があります。
+
+Reserved processors: {}
+予約済みプロセッサ: {}
+
+Turn this off if the pointer or keyboard stops responding.
+ポインタやキーボードが反応しなくなった場合はオフにしてください。
+
+Changes affect the whole computer and require administrator approval.
+変更はコンピュータ全体に適用され、管理者の承認が必要です。
+
+Connection Details…
+接続の詳細…
+
+Drive Details…
+ドライブの詳細…
+
+PDF documents
+PDF書類
+
+Word documents
+Word書類
+
+Spreadsheets
+スプレッドシート
+
+Presentations
+プレゼンテーション
+
+Pictures
+画像
+
+Movies
+動画
+
+Archives
+アーカイブ
+
+Folders
+フォルダ
+
+Web pages and links
+ウェブページとリンク
+
+Email links
+メールリンク
+
+Enterprise
+企業向け
+
+Secured, saved
+保護あり、保存済み
+
+Secured
+保護あり
+
+Open, saved
+保護なし、保存済み
+
+Received Bandwidth
+受信帯域幅
+
+Received Delay
+受信遅延
+
+Received Jitter
+受信ジッター
+
+Received Loss
+受信損失
+
+Sent Bandwidth
+送信帯域幅
+
+Sent Delay
+送信遅延
+
+Sent Jitter
+送信ジッター
+
+Sent Loss
+送信損失
+
+Unsecured
+保護なし
+
+Not managed
+管理対象外
+
+Waiting for a password…
+パスワードを待っています…
+
+Getting an address…
+アドレスを取得中…
+
+Couldn't connect
+接続できませんでした
+
+The password wasn't accepted.
+パスワードが拒否されました。
+
+The network didn't answer.
+ネットワークから応答がありませんでした。
+
+No address was given out.
+アドレスが割り当てられませんでした。
+
+No adapter
+アダプターなし
+
+Connected, no router
+接続済み、ルーターなし
+
+sign-in needed
+サインインが必要です
+
+Looking for AirPlay receivers…
+AirPlayレシーバーを検索中…
+
+No AirPlay receivers answered on this network.
+このネットワークで応答したAirPlayレシーバーはありません。
+
+Above Normal
+通常より高い
+
+Address space
+アドレス空間
+
+All I/O
+入出力合計
+
+Asking for full access…
+フルアクセスを要求中…
+
+At the 99th percentile
+99パーセンタイル
+
+Batch
+バッチ
+
+Battery charge
+バッテリー残量
+
+Battery power
+バッテリー電力
+
+Below Normal
+通常より低い
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+ビルドなどのバックグラウンド処理の優先度を下げ、使用中のアプリと Olo の応答性を保ちます。プロセスの停止やメモリリーク、メモリの過剰使用を監視します。
+
+CPU frequency
+CPU 周波数
+
+CPU pressure
+CPU 負荷による待機
+
+CPU usage
+CPU 使用率
+
+Cached memory
+キャッシュ済みメモリ
+
+Capture debug information
+デバッグ情報を記録
+
+Cluster {}
+クラスタ {}
+
+Control group
+制御グループ
+
+Copy Command Line
+コマンドラインをコピー
+
+Copy Command Lines
+コマンドラインをコピー
+
+Copy Process ID
+プロセス ID をコピー
+
+Copy Process IDs
+プロセス ID をコピー
+
+Core file size
+コアファイルのサイズ
+
+Core {}
+コア {}
+
+Cores {} to {}
+コア {} から {}
+
+Data size
+データサイズ
+
+Decoder
+デコーダー
+
+Disk read
+ディスク読み込み
+
+Disk write
+ディスク書き込み
+
+Drawing a frame, 95th percentile
+描画時間の95パーセンタイル
+
+Dropped in the last minute
+直近1分のコマ落ち
+
+Each takes
+リクエストあたり
+
+Encoder
+エンコーダー
+
+Errors
+エラー
+
+Every program's
+すべてのプログラム
+
+Every thermal sensor
+すべての温度センサー
+
+Failing
+故障の兆候
+
+File locks
+ファイルロック
+
+File size
+ファイルサイズ
+
+Finding
+検出結果
+
+First to Go
+最初
+
+Frames a second
+1秒あたりのフレーム数
+
+Full in
+満充電まで
+
+Good
+良好
+
+Highest
+最高
+
+I/O pressure
+入出力待ち
+
+I/O stalled (all)
+すべて入出力待ち
+
+Isolated
+分離
+
+Its environment can be seen with full access.
+フルアクセスで環境を表示できます。
+
+Its memory each holds
+プログラムごとのメモリ
+
+Its memory each holds (other users' need full access)
+プログラムごとのメモリ（他のユーザー分はフルアクセスが必要）
+
+Its open files can be seen with full access.
+フルアクセスで開いているファイルを表示できます。
+
+Its share
+割り当て分
+
+Its share, of files
+ファイル分
+
+Its share, private
+専用分
+
+Kernel Tuning
+カーネルパラメーター
+
+Lasts
+残り時間
+
+Leaves zombies
+ゾンビプロセスが残る
+
+Locked in memory
+メモリに固定
+
+Locked memory
+固定メモリ
+
+Lowest
+最低
+
+May run on:
+使用可能な CPU:
+
+Memory keeps growing
+メモリ使用量が増加中
+
+Memory on the GPU
+GPU メモリ
+
+Memory stalled (all)
+すべてメモリ待ち
+
+Network Interface
+ネットワークインターフェイス
+
+Network Interfaces
+ネットワークインターフェイス
+
+Network receive
+ネットワーク受信
+
+Network send
+ネットワーク送信
+
+Nice priority
+nice 値
+
+No compressed swap
+圧縮スワップなし
+
+None: a kernel thread
+なし（カーネルスレッド）
+
+Normally
+通常
+
+Not running
+停止中
+
+Nothing: it's asleep
+なし（スリープ中）
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+オフです。オンにすると、ビルドなどのバックグラウンド処理の優先度を下げ、使用中のアプリと Olo の応答性を保ちます。プロセスの停止やメモリリーク、メモリの過剰使用を監視します。
+
+Open Files
+開いているファイル
+
+Pending signals
+保留中のシグナル
+
+Private, changed
+専用、変更あり
+
+Private, unchanged
+専用、変更なし
+
+Processors
+プロセッサ
+
+Programs of other users show no name without full access
+他のユーザーのプログラム名の表示にはフルアクセスが必要です
+
+Reaching app_server, typically
+app_server までの標準時間
+
+Read-only
+読み取り専用
+
+Real-time (first in, first out)
+リアルタイム（FIFO）
+
+Real-time (round-robin)
+リアルタイム（ラウンドロビン）
+
+Received and sent
+受信と送信
+
+Render
+レンダリング
+
+Reports a second
+毎秒のレポート数
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+マウスを動かすとレポートが途切れます。USB の自動サスペンド（Olo の udev ルールで抑止）か、2.4 GHz の通信でパケットが失われている可能性があります。受信機を近づけてください。
+
+Resident
+常駐
+
+Resources
+リソース
+
+Scan-out
+画面出力
+
+Scheduling
+スケジューリング
+
+Seems stuck
+応答がないようです
+
+Shared, changed
+共有、変更あり
+
+Shared, unchanged
+共有、変更なし
+
+Show Program in Tracker
+Tracker でプログラムを表示
+
+Show Programs in Tracker
+Tracker でプログラムを表示
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+タッチパッドのレポートを処理する app_server の描画スレッドがビジーで、一部のタッチ処理が遅れました。
+
+Sooner
+早め
+
+Stack size
+スタックサイズ
+
+Swap in memory, compressed
+メモリ内の圧縮スワップ
+
+Swap space
+スワップ領域
+
+Swapped out
+スワップアウト済み
+
+System time
+システム時間
+
+Temperatures
+温度
+
+The mouse's reports arrive as they should
+マウスのレポートは正常に届いています
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+監視の結果、このプロセスに問題はなく、優先度も変更していません。
+
+The supervisor is off
+監視はオフです
+
+Touch the pad to see how quickly its reports arrive
+タッチパッドに触れると遅延が表示されます
+
+Touches reach app_server as they come
+タッチ操作はすぐに app_server に届いています
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+パフォーマンス設定または Deskbar のメーターでオンにすると、バックグラウンド処理の優先度を下げ、プロセスの停止やメモリリーク、メモリの過剰使用を監視します。
+
+Urgent
+緊急
+
+Used memory
+使用中のメモリ
+
+User time
+ユーザー時間
+
+Waiting for I/O
+入出力待ち
+
+What each part draws
+部品ごとの消費電力
+
+What it maps can be seen with full access.
+フルアクセスでメモリマップを表示できます。
+
+Worn
+消耗
+
+hard disk
+ハードディスク
+
+of {} · {} available
+合計 {} · 空き {}
+
+removable
+取り外し可能
+
+resting
+休止中
+
+solid-state
+SSD
+
+still
+静止中
+
+unlimited
+無制限
+
+{n} findings
+other: {n}件の検出結果
+
+{n} processes
+other: {n}プロセス
+
+{} (1, 5 and 15 minutes)
+{}（1、5、15 分）
+
+{} (read-only)
+{}（読み取り専用）
+
+{} driver
+{} ドライバー
+
+{} driver · asleep: nothing is using it
+{} ドライバー · 未使用のためスリープ中
+
+{} holds
+{} の使用量
+
+{} hours, {} times
+{} 時間、{} 回
+
+{} read, {} written
+読み取り {}、書き込み {}
+
+{} urgent
+緊急 {} 件
+
+{} voluntary, {} forced
+自発 {}、強制 {}
+
+{}% sure
+確度 {}%
+
+{}: {} to {}, now {}
+{}: {} から {}、現在 {}
+
+GPU Clock
+GPU クロック
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server からの情報がまだないか、このセッションには専用のディスプレイがありません。
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+フレームが落ちるたびに、app_server が描画時間とその内訳、垂直帰線期間からの表示の遅れ、ほかの遅延要因を記録します。「Logs」で「frames」を検索してください。記録は app_server の再起動まで続きます。
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush の灰色の候補は、このコンピューターでコマンドを学習した小さなモデルから表示できます。入力内容、フォルダー、このシェルのコマンド履歴、時刻、曜日を考慮します。「環境設定」▸「Terminal」で有効にできます。
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+オンです。次の入力時に brush が olo-complete を起動します。
+
+TCP's bytes, each second
+毎秒の TCP バイト数
+
+TCP's bytes, each second (other users' need full access)
+毎秒の TCP バイト数（他のユーザー分はフルアクセスが必要）
+
+Cool: a little ahead of the heat
+冷却（少し早めに冷却）
+
+Cooler: well ahead of the heat, and louder
+より低温（かなり早めに冷却、動作音が大きめ）
+
+Coolest: at the first sign of work, the loudest
+冷却優先（負荷がかかるとすぐに冷却、動作音が最大）
+
+Auto: the firmware's own curve
+自動（ファームウェアの設定）
+
+realtime
+リアルタイム
+
+{} idle
+{} はアイドル
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}、スケジューリング {}、入出力 {}{}、理由: {}
+
+and {} as a whole idle
+ユニット {} 全体はアイドル
+
+Full Access
+フルアクセス
+
+Asking for Full Access…
+フルアクセスを要求中…
+
+Force Quit
+強制終了
+
+Hang Up (reload)
+切断（再読み込み）
+
+Quit and Dump Core
+コアダンプを残して終了
+
+Terminate
+終了
+
+Kill
+強制終了
+
+User Signal 1
+ユーザーシグナル 1
+
+User Signal 2
+ユーザーシグナル 2
+
+bytes
+バイト
+
+locks
+ロック
+
+processes
+プロセス
+
+seconds
+秒
+
+signals
+シグナル
+
+Allow {} to sign this release?
+{} にこのリリースへの署名を許可しますか？
+
+Approve Once
+今回のみ許可
+
+Approved one signature for {} on {} {}.
+{} に {} {} への署名を 1 回許可しました。
+
+Ask Before Signing
+署名前に確認
+
+Declined the signing request from {} for {} {}.
+{} からの {} {} への署名要求を拒否しました。
+
+Edit Vault Item
+保管庫の項目を編集
+
+Expires in {} · {}
+残り {} · {} に失効
+
+Keep current sharing
+現在の共有設定を維持
+
+Key Use
+鍵の用途
+
+Key Use:
+鍵の用途:
+
+Key fingerprint (SHA-256)
+鍵のフィンガープリント (SHA-256)
+
+Name, tag, vault, username or address
+名前、タグ、保管庫、ユーザー名、アドレス
+
+No matching items
+一致する項目はありません
+
+Password or key:
+パスワードまたは鍵:
+
+Release tag
+リリースタグ
+
+Review Signing
+署名依頼を確認
+
+Review signing:
+署名依頼を確認:
+
+SSH if supported
+対応していれば SSH
+
+Search titles and tags
+タイトルとタグを検索
+
+Sending answer…
+回答を送信中…
+
+Separate tags with commas
+タグを半角カンマで区切ります
+
+Sharing:
+共有:
+
+Sign extensions (RSA)
+拡張機能に署名 (RSA)
+
+Sign releases (Ed25519)
+リリースに署名 (Ed25519)
+
+Sign releases (ML-DSA-87)
+リリースに署名 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+署名にはエージェントの現在の実行、リポジトリ、リリースタグに対する許可も必要です。
+
+Signing digest (SHA-256)
+署名するデータのダイジェスト (SHA-256)
+
+Signing request
+署名依頼
+
+Stop sharing this item before changing Key Use.
+鍵の用途を変える前に、この項目の共有を停止してください。
+
+Tags
+タグ
+
+The Vault changed. Open the item again.
+保管庫が変更されました。項目を開き直してください。
+
+This signing request expired.
+この署名依頼の期限が切れました。
+
+This signing request was answered or cancelled.
+この署名依頼は回答済みか取り消されています。
+
+{n} signing requests
+other: {n} 件の署名依頼
+
+{} on {} · Run {}
+{} · ホスト {} · 実行 {}
+
+{} wants to sign {} {}
+{} が {} {} への署名を求めています
+
+Check Pi settings
+Pi の設定を確認
+
+Check Pi’s auth.json and models.json files.
+Pi の auth.json と models.json を確認してください。
+
+Use /login in Pi or set a provider API key.
+Pi で /login を実行するか、プロバイダーの API キーを設定してください。
+
+Find Agents…
+エージェントを検索…
+
+Focus Message
+メッセージ欄にフォーカス
+
+Helm / Project
+Helm / プロジェクト
+
+Section 5
+セクション 5
+
+Section 6
+セクション 6
+
+Section 7
+セクション 7
+
+Section 8
+セクション 8
+
+Switch Project…
+プロジェクトを切り替える…
+
+Status Views
+ステータスの表示

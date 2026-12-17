@@ -3,7 +3,7 @@
 //! Open With or here), else Olo's own choice; and kinds of the person's
 //! own (a name and the extensions it covers). Three tabs:
 //!
-//! * **Default Apps**: each kind a pop-up of the apps Open With offers
+//! * **File Types**: find a kind, then choose from the apps Open With offers
 //!   for it (`olo_xdg::open::handlers_for`); a choice is the kind's for
 //!   Olo and, through `olo-mimeapps.list`, for other programs.
 //! * **Your Own Kinds**: the person's kinds (`olo_xdg::mime::own_kinds`),
@@ -24,7 +24,7 @@ use std::sync::{Arc, mpsc};
 use olo_kit::{
     self, Child, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px,
     widgets::{
-        BBox, Button, EmptyState, ListModel, MenuField, StringView, TabView, TextControl, TextField, button_width,
+        Button, EmptyState, ListModel, MenuField, TabView, TextControl, TextField, button_width,
         list::{Column, ColumnListView},
     },
 };
@@ -36,56 +36,69 @@ use olo_xdg::{
 
 use crate::{Msg, PanelView, form::Ui, panel};
 
-/// The kinds, in their boxes: each a name and the types it stands for
-/// (a choice is made for every one; the first says what's offered).
-pub const KINDS: &[(&str, &[(&str, &[&str])])] = &[
+/// Search includes common suffixes even when the name is translated.
+/// The first MIME type supplies the menu. A choice applies to them all.
+pub struct Kind {
+    pub name: &'static str,
+    aliases: &'static str,
+    types: &'static [&'static str],
+}
+
+const fn kind(name: &'static str, aliases: &'static str, types: &'static [&'static str]) -> Kind {
+    Kind { name, aliases, types }
+}
+
+pub const KINDS: &[(&str, &[Kind])] = &[
     (
         "Documents",
         &[
-            ("Text", &["text/plain"]),
-            ("PDF documents", &["application/pdf"]),
-            ("Word documents", &["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.oasis.opendocument.text", "application/msword", "application/rtf"]),
-            ("Spreadsheets", &["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.oasis.opendocument.spreadsheet", "text/csv"]),
-            ("Presentations", &["application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.oasis.opendocument.presentation"]),
+            kind("Text", "txt text log md", &["text/plain"]),
+            kind("PDF documents", "pdf", &["application/pdf"]),
+            kind(
+                "Word documents",
+                "doc docx odt rtf",
+                &["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.oasis.opendocument.text", "application/msword", "application/rtf"],
+            ),
+            kind("Spreadsheets", "xls xlsx ods csv", &["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.oasis.opendocument.spreadsheet", "text/csv"]),
+            kind("Presentations", "ppt pptx odp", &["application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.oasis.opendocument.presentation"]),
         ],
     ),
     (
         "Pictures, Movies and Music",
         &[
-            ("Pictures", &["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/avif", "image/tiff", "image/bmp", "image/svg+xml"]),
-            ("Movies", &["video/mp4", "video/webm", "video/x-matroska", "video/quicktime"]),
-            ("Music", &["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav", "audio/mp4"]),
+            kind(
+                "Pictures",
+                "png jpg jpeg gif webp heic avif tif tiff bmp svg",
+                &["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "image/avif", "image/tiff", "image/bmp", "image/svg+xml"],
+            ),
+            kind("Movies", "mp4 webm mkv mov", &["video/mp4", "video/webm", "video/x-matroska", "video/quicktime"]),
+            kind("Music", "mp3 flac ogg wav m4a", &["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav", "audio/mp4"]),
         ],
     ),
     (
         "Everything Else",
         &[
-            ("Archives", &["application/zip", "application/x-compressed-tar", "application/x-tar", "application/gzip", "application/x-7z-compressed"]),
-            ("Folders", &["inode/directory"]),
-            ("Web pages and links", &["x-scheme-handler/https", "x-scheme-handler/http", "text/html"]),
-            ("Email links", &["x-scheme-handler/mailto"]),
+            kind("Archives", "zip tar tar.gz tgz gz 7z", &["application/zip", "application/x-compressed-tar", "application/x-tar", "application/gzip", "application/x-7z-compressed"]),
+            kind("Folders", "", &["inode/directory"]),
+            kind("Web pages and links", "html htm http https", &["x-scheme-handler/https", "x-scheme-handler/http", "text/html"]),
+            kind("Email links", "mailto", &["x-scheme-handler/mailto"]),
         ],
     ),
 ];
 
-const TABS: [&str; 3] = ["Default Apps", "Your Own Kinds", "Open With"];
-
-/// The labels' column, and the Open With tab's pop-ups' width (one column
-/// of them, whatever each offers).
-const LABEL_W: f32 = 150.0;
+pub const WIDTH: f32 = 532.0;
+const TABS: [&str; 3] = ["File Types", "Your Own Kinds", "Open With"];
+const LABEL_W: f32 = 128.0;
 const MENU_W: f32 = 230.0;
-/// The least a field in a box is, after its label's column.
-const FIELD_LEAST: f32 = 160.0;
 
-/// How wide a pop-up or a field in one of the panel's boxes is: the box's
-/// inside (the window's inset, the tab view's and the box's), its right
-/// edge as far in from the box's as its label is on the left. At a fixed
-/// 380 in a box 404 wide inside, the pop-ups stopped 24 short of its
-/// right edge, and a kind of one's own, with its Remove button beside it,
-/// ran past it.
-fn in_box(ui: &Ui) -> f32 {
-    (ui.width() - 4.0 * m::WINDOW_INSET - 2.0 * m::BOX_INSET).floor().max(LABEL_W + FIELD_LEAST)
+pub fn is_tab(name: &str) -> bool {
+    name.eq_ignore_ascii_case("Default Apps") || TABS.iter().any(|t| t.eq_ignore_ascii_case(name))
 }
+
+fn page_width(ui: &Ui) -> f32 {
+    crate::windows::page_width(WIDTH.min(ui.width()))
+}
+
 /// The Open With tab's kind label, and its buttons' least width.
 const KIND_W: f32 = 50.0;
 const BUTTON_W: f32 = 80.0;
@@ -126,21 +139,21 @@ struct Found {
     every: Vec<App>,
     /// For each kind on the Open With tab (the built-in ones, then the
     /// person's): its name, first type, and what's offered.
-    offered: Vec<(String, String, Offered)>,
+    offered: Vec<(SharedString, String, Offered)>,
 }
 
 /// What the panel asks of the worker.
 enum Job {
     /// Built-in kind (box, row) opens in app.
     Default(usize, usize, String),
-    /// The person's kind `i` opens in app.
-    OwnDefault(usize, String),
+    /// The kind as it was when the person chose an app for it.
+    OwnDefault(OwnKind, String),
     AddKind {
         name: String,
         extensions: Vec<String>,
         app: Option<String>,
     },
-    RemoveKind(usize),
+    RemoveKind(OwnKind),
     /// What Open With offers for a type (empty: Olo's choice again).
     Offer(String, Vec<String>),
 }
@@ -153,6 +166,9 @@ fn extensions_of(typed: &str) -> Vec<String> {
 
 pub struct State {
     tab: usize,
+    types: std::rc::Rc<crate::windows::AppList>,
+    kinds: ListModel,
+    selected: Option<String>,
     found: Arc<Mutex<Option<Found>>>,
     tx: mpsc::Sender<Job>,
     name: Child<TextField>,
@@ -173,6 +189,22 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 }
 
 impl State {
+    pub fn tab_name(&self) -> &'static str {
+        TABS[self.tab]
+    }
+
+    pub fn show(&mut self, tab: &str, name: Option<&str>, cx: &mut olo_kit::Cx<PanelView>) {
+        self.tab = TABS.iter().position(|t| t.eq_ignore_ascii_case(tab)).unwrap_or(0);
+        if self.tab == 0
+            && let Some(name) = name
+        {
+            self.types.select_id(name, cx);
+            if let Some(i) = KINDS.iter().flat_map(|(_, kinds)| *kinds).position(|k| k.name == name) {
+                self.types.model.reveal(cx, i);
+            }
+        }
+    }
+
     pub fn new(cx: &mut olo_kit::Cx<PanelView>) -> State {
         let found: Arc<Mutex<Option<Found>>> = Arc::default();
         let (tx, rx) = mpsc::channel::<Job>();
@@ -182,7 +214,19 @@ impl State {
         for field in [&name, &extensions] {
             cx.subscribe(field, |_, _: &olo_kit::widgets::TextFieldEvent, cx| cx.notify());
         }
-        let st = State { tab: 0, found: found.clone(), tx, name, extensions, new_app: 0, offer_kind: 0, offers: ListModel::new(false) };
+        let st = State {
+            tab: 0,
+            types: crate::windows::AppList::new(cx, "Find a file type or extension…"),
+            kinds: ListModel::new(false),
+            selected: None,
+            found: found.clone(),
+            tx,
+            name,
+            extensions,
+            new_app: 0,
+            offer_kind: 0,
+            offers: ListModel::new(false),
+        };
         // (Tests: made-up apps at once, not this computer's.)
         if cfg!(test) {
             let app = |id: &str, name: &str, icon: &str| App { id: id.into(), name: name.into(), icon: icon.into() };
@@ -211,9 +255,9 @@ impl State {
 }
 
 /// The kinds the Open With tab offers a choice of: (name, first type).
-fn kinds_offered(own: &[OwnKind]) -> Vec<(String, String)> {
-    let builtin = KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|(name, types)| (name.to_string(), types[0].to_string())));
-    builtin.chain(own.iter().map(|k| (k.name.clone(), k.mime.clone()))).collect()
+fn kinds_offered(own: &[OwnKind]) -> Vec<(SharedString, String)> {
+    let builtin = KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|k| (SharedString::from(k.name), k.types[0].to_owned())));
+    builtin.chain(own.iter().map(|k| (SharedString::from(k.name.clone()), k.mime.clone()))).collect()
 }
 
 /// Everything the panel shows, read now.
@@ -224,7 +268,7 @@ fn work_out() -> Found {
         let current = apps.iter().position(|a| Some(&a.id) == default.as_ref());
         Row { apps, current }
     };
-    let builtin = KINDS.iter().map(|(_, kinds)| kinds.iter().map(|(_, types)| row(types[0], open::handlers_for(types[0]).iter().filter_map(App::of).collect())).collect()).collect();
+    let builtin = KINDS.iter().map(|(_, kinds)| kinds.iter().map(|k| row(k.types[0], open::handlers_for(k.types[0]).iter().filter_map(App::of).collect())).collect()).collect();
     let kinds = mime::own_kinds();
     // (A kind of one's own: any app may open it.)
     let own = kinds.iter().map(|k| (k.clone(), row(&k.mime, every.clone()))).collect();
@@ -247,9 +291,9 @@ fn run(job: Job) -> std::io::Result<()> {
         Ok(())
     };
     match job {
-        Job::Default(b, k, id) => default(KINDS[b].1[k].1, &id)?,
-        Job::OwnDefault(i, id) => {
-            if let Some(k) = mime::own_kinds().get(i) {
+        Job::Default(b, k, id) => default(KINDS[b].1[k].types, &id)?,
+        Job::OwnDefault(k, id) => {
+            if mime::own_kinds().contains(&k) {
                 default(&[&k.mime], &id)?;
             }
         }
@@ -267,9 +311,9 @@ fn run(job: Job) -> std::io::Result<()> {
                 default(&[&mime], &id)?;
             }
         }
-        Job::RemoveKind(i) => {
+        Job::RemoveKind(kind) => {
             let mut kinds: Vec<OwnKind> = mime::own_kinds().to_vec();
-            if i < kinds.len() {
+            if let Some(i) = kinds.iter().position(|k| *k == kind) {
                 let gone = kinds.remove(i);
                 mime::set_own_kinds(&kinds)?;
                 // Its choices go too, unless a known type was given an app.
@@ -303,7 +347,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         cx.notify();
     });
     let tabs: Vec<SharedString> = TABS.into_iter().map(SharedString::from).collect();
-    ui.add(div().flex_1().flex().flex_col().child(TabView::new("default-apps-tabs", tabs, st.tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
+    crate::windows::tabbed(ui, TabView::new("default-apps-tabs", tabs, st.tab).on_select(pick), items, WIDTH);
 }
 
 /// A kind's pop-up, `width` wide: its apps, the one it opens in chosen
@@ -323,71 +367,85 @@ fn apps_field(id: String, row: &Row, width: f32, send: impl Fn(String) + 'static
     })
 }
 
-/// A kind's pop-up with its label, on the labels' column, `width` wide
-/// with it.
-fn app_menu(ui: &mut Ui, id: String, label: String, row: &Row, width: f32, send: impl Fn(String) + 'static) {
-    ui.add(apps_field(id, row, width, send).label(label).divider(LABEL_W));
-}
-
 fn defaults(ui: &mut Ui, st: &State, found: &Found) {
-    let width = in_box(ui);
-    for (b, ((title, kinds), rows)) in KINDS.iter().zip(&found.builtin).enumerate() {
-        ui.bbox(title, |ui| {
-            for (k, ((name, _), row)) in kinds.iter().zip(rows).enumerate() {
-                let tx = st.tx.clone();
-                app_menu(ui, format!("default-app-{b}-{k}"), format!("{name}:"), row, width, move |id| {
-                    let _ = tx.send(Job::Default(b, k, id));
-                });
+    let query = st.types.query(ui);
+    let query = query.trim_start_matches('.');
+    let mut types = Vec::new();
+    let mut cells = Vec::new();
+    for (b, (_, kinds)) in KINDS.iter().enumerate() {
+        for (k, kind) in kinds.iter().enumerate() {
+            let label = olo_kit::words::tr(kind.name);
+            if !label.to_lowercase().contains(query) && !kind.aliases.split_whitespace().any(|ext| ext.starts_with(query)) {
+                continue;
             }
-        });
+            let row = &found.builtin[b][k];
+            let app = row.apps.get(row.current.unwrap_or(0)).map_or_else(|| olo_kit::words::tr("No app opens these").to_owned(), |a| a.name.clone());
+            types.push((b, k, kind.name));
+            cells.push((label, app));
+        }
     }
-    ui.note(olo_kit::tr!(
-        "Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.",
-        olo_kit::words::menu_path(&["Open With", "Always Open With"])
-    ));
+    let columns = vec![Column::new("Kind", 195.), Column::new("Default app", 240.)];
+    let list = ColumnListView::new(ui.cx, "file-types", &st.types.model, columns, cells.len(), move |_: &PanelView, cell, g| {
+        let (name, app) = &cells[cell.row];
+        if cell.column == 0 { cell.text(g, *name) } else { cell.text(g, app.clone()) }
+    })
+    .empty_text("No matches");
+    let selected = st.types.show(ui, types.iter().map(|(_, _, n)| n.to_string()).collect(), list);
+    if let Some((b, k, name)) = types.into_iter().find(|(_, _, n)| Some(*n) == selected.as_deref()) {
+        let tx = st.tx.clone();
+        let label = format!("{}:", olo_kit::words::tr(name));
+        let divider = LABEL_W.max(crate::form::divider_for(&[&label]));
+        let menu = apps_field(format!("default-app-{b}-{k}"), &found.builtin[b][k], page_width(ui), move |id| {
+            let _ = tx.send(Job::Default(b, k, id));
+        })
+        .label(label)
+        .divider(divider);
+        ui.add(div().relative().child(crate::security::section_group(KINDS[b].0)).child(menu));
+    }
+    ui.note("These choices apply wherever you open files and links.");
 }
 
 fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
-    let width = in_box(ui);
-    // (A kind's name, and its extensions as they're typed under it, in the
-    // labels' column, so its pop-up starts where every other does and
-    // takes what its Remove button leaves: the name as the label, a long
-    // one pushed the pop-up to "No app ope…" and into Remove: Astra's
-    // review and both looks, 2026-11-29.)
-    let menu = width - LABEL_W - m::SPACING - button_width("Remove", false);
-    ui.bbox("Your Kinds", |ui| {
-        if found.own.is_empty() {
-            ui.note("None yet: add one below, named by its extensions.");
+    let divider = LABEL_W.max(crate::form::divider_for(&["Name:", "Extensions:", "Opens in:"]));
+    let width = page_width(ui);
+    let cells: Vec<_> = found.own.iter().map(|(kind, _)| (kind.name.clone(), kind.extensions.join(", "))).collect();
+    let ids: Vec<_> = found.own.iter().map(|(kind, _)| kind.mime.clone()).collect();
+    let at = ids.iter().position(|id| Some(id) == st.selected.as_ref()).unwrap_or(0);
+    if !ids.is_empty() && st.kinds.state().single() != Some(at) {
+        st.kinds.state_mut().select(at);
+    }
+    let model = st.kinds.clone();
+    let list = ColumnListView::new(ui.cx, "own-kinds", &st.kinds, vec![Column::new("Kind", 190.), Column::new("Extensions", 240.)], cells.len(), move |_: &PanelView, cell, g| {
+        let (name, extensions) = &cells[cell.row];
+        cell.text(g, if cell.column == 0 { name.clone() } else { extensions.clone() });
+    })
+    .empty_text("No custom kinds")
+    .on_select(ui.on_view(move |v, _: &(), cx| {
+        if let Some(st) = state_of(v) {
+            st.selected = model.state().single().and_then(|i| ids.get(i).cloned());
         }
-        for (i, (kind, row)) in found.own.iter().enumerate() {
-            let tx = st.tx.clone();
-            let words = div()
-                .w(px(LABEL_W - m::SPACING))
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .child(StringView::new(kind.name.clone()).wrap(true))
-                .child(StringView::new(kind.extensions.join(", ")).dim(true).wrap(true));
-            ui.row(|ui| {
-                let send = tx.clone();
-                ui.add(words);
-                ui.add(
-                    apps_field(format!("own-kind-{i}"), row, menu, move |id| {
-                        let _ = send.send(Job::OwnDefault(i, id));
-                    })
-                    // (Named for agents as main's label named it: the kind
-                    // and its extensions, which tell two of a name apart.)
-                    .name(format!("{} ({})", kind.name, kind.extensions.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" "))),
-                );
-                ui.button("Remove", move |_, _| {
-                    let _ = tx.send(Job::RemoveKind(i));
-                });
-            });
-        }
-    });
-    ui.bbox("Add a Kind", |ui| {
-        ui.add(TextControl::new(ui.cx, &st.name).label("Name:").divider(LABEL_W).width(width));
-        ui.add(TextControl::new(ui.cx, &st.extensions).label("Extensions:").divider(LABEL_W).width(width));
+        cx.notify();
+    }));
+    ui.add(div().flex_1().min_h(px(m::LIST_ROW * 4.)).child(list));
+    if let Some((kind, row)) = found.own.get(at) {
+        let (tx, remove) = (st.tx.clone(), st.tx.clone());
+        let chosen = kind.clone();
+        let removing = kind.clone();
+        let menu = apps_field(format!("own-kind-{at}"), row, width - m::SPACING - button_width("Remove", false), move |id| {
+            let _ = tx.send(Job::OwnDefault(chosen.clone(), id));
+        })
+        .label("Opens in:")
+        .divider(divider)
+        .name(format!("{} ({})", kind.name, kind.extensions.join(", ")));
+        ui.add(div().relative().mb(px(m::SECTION - m::SPACING)).flex().flex_row().gap(px(m::SPACING)).child(crate::security::section_group("Your Kinds")).child(menu).child(
+            Button::new("Remove").on_click(move |_, _| {
+                let _ = remove.send(Job::RemoveKind(removing.clone()));
+            }),
+        ));
+    }
+    ui.settings_section("Add a Kind", |ui| {
+        ui.add(TextControl::new(ui.cx, &st.name).label("Name:").divider(divider).width(width));
+        ui.add(TextControl::new(ui.cx, &st.extensions).label("Extensions:").divider(divider).width(width));
         let names: Vec<SharedString> = found.every.iter().map(|a| a.name.clone().into()).collect();
         let choose = ui.on_view(|v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
@@ -396,8 +454,9 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
             cx.notify();
         });
         if !names.is_empty() {
-            ui.add(MenuField::new("new-kind-app", names, st.new_app.min(found.every.len() - 1)).label("Opens in:").divider(LABEL_W).width(width).on_change(choose));
+            ui.add(MenuField::new("new-kind-app", names, st.new_app.min(found.every.len() - 1)).label("Opens in:").divider(divider).width(width).on_change(choose));
         }
+        ui.note("Assigning an existing extension moves it to this kind.");
         let every = found.every.clone();
         // (Live once there is a name and an extension to add: with both
         // empty it looked ready and did nothing. QA 009.)
@@ -419,7 +478,6 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
             ui.add(Button::new("Add Kind").enabled(ready).on_click(add));
         });
     });
-    ui.note("Files with these extensions are this kind wherever Olo looks at them, and open in its app. An extension another kind had is this one's now.");
 }
 
 fn offered(ui: &mut Ui, st: &State, found: &Found) {
@@ -427,7 +485,7 @@ fn offered(ui: &mut Ui, st: &State, found: &Found) {
         return;
     }
     let at = st.offer_kind.min(found.offered.len() - 1);
-    let names: Vec<SharedString> = found.offered.iter().map(|(n, _, _)| n.clone().into()).collect();
+    let names = found.offered.iter().map(|(name, _, _)| name.clone()).collect();
     let choose = ui.on_view(|v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
             st.offer_kind = *i;
@@ -435,9 +493,7 @@ fn offered(ui: &mut Ui, st: &State, found: &Found) {
         }
         cx.notify();
     });
-    // (As wide as the box under it: at its own width it ended on no line,
-    // 151 points short of the box's edge: both looks, 2026-11-29.)
-    let across = in_box(ui) + 2.0 * m::BOX_INSET;
+    let across = page_width(ui);
     ui.add(MenuField::new("open-with-kind", names, at).label("Kind:").divider(KIND_W).width(across).on_change(choose));
     let (_, mime, offer) = &found.offered[at];
     let ids: Vec<String> = offer.apps.iter().map(|a| a.id.clone()).collect();
@@ -485,16 +541,15 @@ fn offered(ui: &mut Ui, st: &State, found: &Found) {
         }
     };
     let apps = offer.apps.clone();
-    let list = ColumnListView::new(ui.cx, "open-with-apps", &st.offers, vec![Column::new("App", 300.0)], apps.len(), move |_: &PanelView, cell, g| {
+    let list = ColumnListView::new(ui.cx, "open-with-apps", &st.offers, vec![Column::new("Order", 74.), Column::new("Open With", 340.)], apps.len(), move |_: &PanelView, cell, g| {
         let a = &apps[cell.row];
-        cell.icon_text(g, &a.icon, "application", a.name.clone());
+        if cell.column == 0 { cell.text(g, (cell.row + 1).to_string()) } else { cell.icon_text(g, &a.icon, "application", a.name.clone()) }
     })
-    .no_header()
     .empty_text("No app opens these yet: add one.")
     .on_select(ui.cx.listener(|_: &mut PanelView, _: &(), cx| cx.notify()));
-    let button = |label: &str, on: bool, f| Button::new(label.to_owned()).enabled(on).min_width(BUTTON_W).on_click(f);
+    let button = |label: &'static str, on: bool, f| Button::new(label).enabled(on).min_width(BUTTON_W).on_click(f);
     ui.add(
-        BBox::new("Open With Offers").child(div().h(px(m::LIST_ROW * 8.0 + 2.0)).child(list)).child(
+        div().relative().flex_1().flex().flex_col().gap(px(m::SPACING)).child(crate::security::section_group("Open With Offers")).child(div().flex_1().min_h(px(m::LIST_ROW * 5.)).child(list)).child(
             div()
                 .flex()
                 .flex_row()

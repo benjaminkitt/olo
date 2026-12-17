@@ -13,68 +13,76 @@ something nobody here has is in "Blocked", with what it waits for.
 
 ## Working on now
 
-- **Next release (RL3, Ben, 2026-12-14 UTC).** Wait for the full
-  batch, including the Codex delivery fix. Skip the interim release.
-  The next release will be signed. Before enabling signing, wait
-  for Ben to update this computer and confirm the three public
-  fingerprints (SO1). The last unsigned release was v2026.12.13.
-
-- **A Codex progress report appears as the final answer (P1).**
-  With v2026.12.13, two readers saw an idle event while the agent
-  still worked. The answers arrived 193 and 211 seconds later.
-  `be0f0809a` covers an open turn. In a private test on `ef740ea91`,
-  progress stayed after the final answer and a wordless completion
-  reused the previous answer. Never treat commentary or a previous
-  answer as the current final. Test the saved event, `oa last` and
-  `oa wait`, including a late answer, cancellation and a new turn.
-
-- **Quick answers with the terminal locked (Ben, 2026-12-13, D).**
-  For a short single question with verified choices, a click sends
-  that choice. Nothing starts selected. Other, long replies and
-  multiple questions get a review step. Preserve the message draft,
-  focus, terminal lock and existing authority. Recheck identity and
-  choices at submission and reject stale answers. Start with Codex.
-  Prove both detection and delivery separately for Claude Code and
-  Antigravity before enabling their controls. Leave approvals and
-  surveys alone.
-  A private Codex 0.177.4 run showed that two identical questions
-  have separate indexes. The editor can close before the answer
-  reaches the next request. Keep a pending reply distinct from a
-  confirmed one. Match the current run, turn, question and answer.
-  Page and batch changes now retire the old answer (`c1f87ca01`).
-  In private tests, losing the writer's reply or briefly hiding a
-  question could let a second digit reach the editor. Keep the claim
-  on that occurrence. A conflicting receipt leaves the answer uncertain.
-  Never retry a write without proof that nothing was sent.
-  One private run lost the next offer on a repeated question.
-  Check the watcher during a file update and both stale clicks
-  before enabling the controls.
-
-- **Account Pool handoff requests (5a).** Record the affected runs
-  across projects, each reason a run must wait and one notice per run.
-  Require a new readable handoff, its acknowledgement and a finished
-  turn. The two-minute reminder cannot stop work. Review stopping
-  jobs separately. The private journal and handling of a release
-  before a hold are in `5db54dd4f` and `f30830816`. Verify pending starts
-  after an update before allowing new launches. The private tests in
-  `47dddb494` keep the launch number for an unanswered start. The
-  active hold index in `2f3cb8283` skips released holds without
-  forgetting them. The private tests in `5f9e4594a` and
-  `2a61e4062` cover recovery without a handoff and
-  a pause while a start is pending.
-  In `862299818`, the new worker checks which launches
-  actually began. A result or manual exit that arrives during the
-  transfer still needs an owner. Check the producer's evidence on
-  both sides of a failed pause.
-  Use stand-ins and keep automatic selection and stopping off.
-
-- **Short names for Agent Screens (P2).** Reported Dec 8 and again
-  Dec 14. The list shows the right owner. Stop refuses the name
-  used at creation because it lacks the run ID. Match a short name
-  only in the calling agent's own current run. Keep full IDs and
-  a person's account screens separate. Test two runs with the same
-  name, a stale owner and a missing screen. Handle a help flag
-  before sending a request, including in a list of names.
+- **Browser (issue #56).** Build all required first-release functionality
+  on top of the approved Ladybird design, including polished native Olo
+  Passwords integration (field-anchored suggestions, right-click Passwords
+  menu, one-click autofill and split sign-in, inline TOTP and SMS/email
+  codes, Credit Cards, 2FA QR scan, non-blocking Save and Update, and
+  conditional passkeys) plus remaining Phase 4 and 5 fixes, verified with
+  short focused checks.
+- **Armada Helm Tiles.** Build Ben's approved Helm Tiles design: a
+  tiled-terminal view at slightly smaller font size, full visible height,
+  horizontal scrolling, adaptive column width by selection count, and a
+  lead-picker dropdown with checkboxes and Select All.
+- **Armada native goal command for leads (request 271).** Add `oa goal`
+  (`set`, `update`, `clear`, `show`) and the Agent menu Goal dialog using
+  typed RPC with lead-only authorization, dedicated queue delivery, and
+  per-harness fail-before-send support.
+- **PR #96 (Hold a letter for accents, issue #95).** Integrating with
+  same-window focus-change and IM-takeover cancellation plus release
+  archive `data/words` packaging and isolated tests.
+- **PR #71 (Deskbar workspace pager).** Integrating with a separate
+  versioned companion settings record for old-reader compatibility,
+  column-only protection for #102, change-driven caching, and isolated
+  headless tests.
+- **PR #113 (Hot Corners, issue #103).** Integrating with preserved
+  screen saver corner behavior across multi-display joins, tighter
+  input/grab/latch checks, Revert preservation, and refined copy.
+- **Armada keyboard shortcuts (request 124 and Ben's map).** Build the
+  map Ben approved on 2026-12-17: one key to switch Helm and Project,
+  number keys that follow the sidebar from one ordered table, keys for
+  the Status views, a lock key that asks before unlocking, and two-step
+  keys for less common commands, in all three keyboard profiles.
+  Stage 1 landed on 2026-12-17 (`25613d31a`): the page numbers, the
+  mode key, the Status views, lock, message field, attach, review and
+  project switch. Stage 2 is the two-step keys, and gives Files its own
+  Keyboard entries so that changing Icon View's key no longer moves
+  Status. Stage 3 is each page's actions and the Job menu.
+- **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
+  redesign, by Claude Fable 5.2, with four changes: the Helm and Project
+  menu opens under its field, the lock sits left of Settings with a
+  gap, the lock button is a true square, and count badges are one size
+  at every scale. It is built in stages: the kit first (count disc,
+  lock button, a menu field that opens below, sidebar rows), then the
+  Project sidebar, the head rows, Helm and the other pages.
+- **Browser grows about 90 MiB with every reload (P1, from Ben's
+  report).** Ten reloads of AP News took one renderer from 609 to
+  1,518 MiB, and the memory came back only on leaving the site. Cause
+  found on 2026-12-17: a frame added while its page is being closed
+  keeps its document, and queued tasks then hold every earlier copy of
+  the page; a transferred message port also stays rooted after its
+  page is gone. Both are still in upstream Ladybird. Each gets an
+  engine patch with a test page, then ten reloads are measured again.
+- **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
+  the kit's `style::thousands` shows "1,206" in German in Activity
+  Monitor's Displays and Inputs and in Kache's counters, and Activity
+  Monitor's figures keep English decimals: the German sidebar shows
+  "7%" for CPU beside "23,7 %" for the AI page, whose own helpers group
+  and space numbers by language. `format_size` says "0 bytes" in
+  German. Use the kit's helpers for every figure
+  (Activity Monitor's units and sidebar, Kache's "67%"), with tests in
+  German and Japanese and a picture of the whole sidebar. Doctor's own
+  `thousands()` (`apps/doctor/src/checks.rs`) too: its window shows
+  "524,288" in German, while its English report keeps its digits.
+  Check the large page count (20,481) and the swap sizes (8.59 GB
+  and 1.08 GB) in the German window. Cover one request in English
+  too. Keep raw diagnostics intact. Check Watchdog's minutes,
+  switches per second, MB, R² and percentage spacing, and units
+  on Activity's graphs.
+  Planned on 2026-12-17 with the rules taken from CLDR 48. It lands as
+  two commits: the kit and Activity Monitor, then the other programs
+  and Doctor. The first was reviewed the same day and is being
+  revised. Unit symbols are a separate item below.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -1143,15 +1151,9 @@ something nobody here has is in "Blocked", with what it waits for.
   signature and records who asked, the role and the digest. A later
   share or a new run gets nothing from the grant. A person can export
   the public keys to pin them.
-- Ben's answer on 2026-12-12 (SO1): Check From the First Signed Release.
-  The next release goes out unsigned with these commands inside; after
-  he updates this computer and confirms the three fingerprints, the
-  release after that is signed and is the first that checks.
-- Checked: I read the commit. Keys the tests make themselves; nothing
-  touched this computer's Vault.
-- Left: signing during a release and the check on the installed side
-  (planned, builder-22), both inert until the fingerprints are
-  confirmed.
+- The December 12 plan (SO1) was superseded on December 15. Ben chose
+  Choose per Key in Vault and an unsigned next release. See request 168.
+  Tests used keys they made themselves.
 
 ### 00:06 UTC, 2026-12-13: Brightness survives a reload or exit, and Rescue shows it at once (BRIGHTNESS-READ-BACK-FULL)
 
@@ -19628,12 +19630,91 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
-- **Armada test fixtures (P2).** The second watch folder can take a
-  socket name to 108 bytes under a 53-byte temporary root. Cover both
-  names, including the extra byte in `/run2`. Reproduce the
-  inconsistent counts of policy and automatic answers in the
-  Antigravity test. Track the socket setup and German Host Wizard
-  coverage failures in the live layout checks.
+- **Browser automatic dark mode (critical, Ben's request).** Follow the
+  system setting by default. Use a page's own dark styles when it has
+  them and darken it otherwise, starting from what Ladybird already
+  does. Add a preference to turn it off.
+- **Browser profiles (Ben's request).** Separate sets of history,
+  cookies, sign-ins and settings that a person can switch between.
+- **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
+  the toolbar that can be shown or hidden.
+- **Disk Usage Modified column (DU1).** Add a sortable Modified column.
+  Ben chose A: a folder shows the newest date of anything inside it,
+  and the column header's tip says so.
+- **Show the group when dragging icons (issue #121, normal priority).**
+  On the desktop and in folder icon views, keep the grabbed icon under
+  the pointer and draw the others at their original offsets. Show up to
+  32 nearby icons, including the one grabbed, and show the total count
+  if any are left out. Keep one icon and the count in lists and columns.
+  Check a scrolled folder and a large, scattered selection. Drop and
+  Undo must still move the whole selection.
+- **Unit symbols follow the language (KIT-UNIT-SYMBOLS, P3).** French
+  and Russian write sizes with their own symbols (ko, Mo, Go; КБ, МБ,
+  ГБ). Several programs print KB, MB and rates themselves: Activity
+  Monitor's samples, the Watchdog sliders in Preferences, Kache's
+  sizes and Doctor's swap figures. Give them one helper, rates
+  included, and make the symbols catalog words. Russian Displays
+  mixes "мс" and "ms" in one card. Kache's Deskbar widget has its own
+  percent and "1.2k" forms and an English tip
+  (`apps/kache/src/glance.rs`).
+- **Armada's German menus (P3).** "Prüfen…", "Agentendetails…" and
+  "Steuerung übernehmen…" lack the space German puts before the
+  ellipsis elsewhere in Olo, the Files menu title stays English, and
+  the Agent Screens line is cut beside "Steuerung abgeben". Found in
+  the design review of the shortcuts on 2026-12-17.
+- **Activity Monitor leftovers in other languages (P3).** Found in
+  the design review of the number formats on 2026-12-17. The sidebar
+  is too narrow for its labels in German, French, Japanese and Russian
+  ("Arbeitssp…", "Supervi…"). The inspector's "% CPU" and "Zuordnungen"
+  headers are cut. Displays writes its Scan-out line in English in
+  every language. The limits table says "bytes" under Units beside a
+  value already written as a size. The Network card labels both the
+  rates and the totals Received and Sent. German, French and Russian
+  dates end in "AM".
+- **Tracker's Get Info labels stay English (P3).** Its labels are not
+  taken from the catalogs in any language
+  (`apps/tracker/src/panels.rs`). Found on 2026-12-17.
+- **StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).** Found
+  while testing Tab Bundles on 2026-12-17: a line one device pixel
+  wide near the top left of the text area (logical x 37, y 63).
+- **Armada one-click harness install and Customize settings (requests 272, 273).**
+  Single `Install…` button on the Providers tab that installs the harness
+  and Olo's skills together, changes to `Customize…` once installed, lets
+  users pick harnesses during Host Setup, and refreshes Olo's skills
+  automatically whenever Armada updates. Round 2 design ready for review
+  on `harnesses-setup-design`.
+- **Olo Preferences and app settings UX overhaul (request 274).** Full
+  audit of Preferences Home, all 27 system routes, 16 app routes, and
+  standalone app settings. 131 real 2× Before/After comparison plates,
+  bookmarked PDF, offline gallery, and Olo Settings Design Grammar ready
+  for review on `settings-audit-design`.
+- **Armada built-in Agent Pins activity banner (request 275).** Add a
+  built-in component at the very top of the Agent Pins tab across all
+  projects showing which pins are currently updating with a progress
+  meter (or All up to date when settled).
+- **Armada and the kit (requests 230, 232 to 234).** Show progress in
+  the same dialog while changing a lead or saving settings. Show elapsed
+  time after ten seconds. Add New Folder to local and remote folder
+  choosers and Save. Give agents control of terminal splits and links
+  to pins, board items and Activity entries. Let one Actions menu mark
+  selected entries read or unread, archive or restore them, save files,
+  copy references and select or clear all.
+- **Activity Monitor (request 240).** Give Programs Using the Network
+  a fixed height and a scrollbar so Connections stays put. Allow
+  multiple selections and the existing Kill action in both tables.
+- **Armada tests.** Check whether the automatic answer counts and
+  German Host Wizard coverage reports recur after the Antigravity
+  and socket fixes. Keep the live layout checks in both languages.
+- **Armada terminal size after a Command.** Returning to an agent
+  briefly requests the Command's 109 × 31 cells before the message
+  bar brings the pane to 109 × 28. This happens with an empty draft.
+  Two matching agent views keep the grid. Check the first layout
+  before sending the attach size.
+- **A disappearing translucent copy in Smithay.** A test with two
+  visible instances of one element leaves old pixels when the last
+  instance in drawing order disappears. Cover the vacated rectangle
+  even when the ID survives. Check rotated crops and older buffers.
+  No desktop reproduction yet.
 - **Armada spacing (P3).** A picture and its caption have a four-point
   gap that the kit reports as crowded. In a German quarter tile at
   1.5×, the project name and Providers heading differ by four points.
@@ -19641,20 +19722,11 @@ spaces when another filter changes. Four tests, each failing on main
   Show button is three pixels off the typing notice in the other column
   in English, French and German. Check whether they should align and
   review all themes and sizes with the existing kit lint.
-- **Touchpad swipes for workspaces and the Overview (request 223, from
-  issue #60, P2)**: Ben, 2026-12-13 1:08 AM PT (TP1): yes, as proposed.
-  Its author builds it and sends a pull request, which we review as an
-  outside one. Preferences ▸ Touchpad & Mouse chooses what a sideways
-  three-finger swipe does: Back and Forward (the default, as now) or
-  switching workspaces, and the other moves to four fingers. Workspaces
-  slide with the fingers and settle on the nearer one; three fingers up
-  opens the Overview and down closes it.
-- **Pull request #55, one frame per display: look again around
-  2026-12-16 (WS1, P3)**: Ben, 2026-12-13 1:14 AM PT: he likes the idea,
-  but many window and tab changes are in flight, so it stays open and we
-  come back to it once they settle. There are many edge cases to think
-  through, above all how it works with the other window and tab changes.
-  Read the revised proposal from the start then. Nothing is built meanwhile.
+- **Pull request #55, one frame per display (WS1, P3).** Reviewed the
+  revised tab groups on December 16. A shared stack number can hide
+  the front window on another display. Asked the contributor to keep
+  each display's selection independent. Check two displays when the
+  revision arrives.
 - **Passwords' empty-store labels are English in German (P3)**: "No
   items.", "No item selected" and the first-use heading "Sync with
   1Password?" (builder-24's pictures on 53d9ee95c). The "0 items" count
@@ -19752,22 +19824,6 @@ spaces when another filter changes. Four tests, each failing on main
   checks the translated label (`crates/kit/src/undo.rs:198`) against an
   English prefix. The labels are right; the check should look at the
   key.
-- **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
-  the kit's `style::thousands` shows "1,206" in German in Activity
-  Monitor's Displays and Inputs and in Kache's counters, and Activity
-  Monitor's figures keep English decimals: the German sidebar shows
-  "7%" for CPU beside "23,7 %" for the AI page, whose own helpers group
-  and space numbers by language. `format_size` says "0 bytes" in
-  German. Use the kit's helpers for every figure
-  (Activity Monitor's units and sidebar, Kache's "67%"), with tests in
-  German and Japanese and a picture of the whole sidebar. Doctor's own
-  `thousands()` (`apps/doctor/src/checks.rs`) too: its window shows
-  "524,288" in German, while its English report keeps its digits.
-  Check the large page count (20,481) and the swap sizes (8.59 GB
-  and 1.08 GB) in the German window. Cover one request in English
-  too. Keep raw diagnostics intact. Check Watchdog's minutes,
-  switches per second, MB, R² and percentage spacing, and units
-  on Activity's graphs.
 - **Activity Monitor's tabs and inspector are English in German
   (ACTIVITY-MONITOR-TABS-WORDS, P2)**: German `--check-words` lists 41
   English labels on the Supervisor, CPU, Memory, Disks, Network, GPU,
@@ -19950,11 +20006,6 @@ spaces when another filter changes. Four tests, each failing on main
   name at 928), and the titles are English literals (`panel.rs:514`),
   though the catalogs have them ("Backgrounds" is "Hintergründe"); the
   window title goes through the catalog.
-- **A Doctor test assumes root owns process 1 (DOCTOR-PID1-TEST, P3)**:
-  `an_accounts_processes_let_lock_memory` in `apps/doctor/src/fix.rs`
-  asserts that process 1 is root's, which fails in a private process
-  namespace where the test account owns it (the populated-home pass).
-  Check process 1's real owner.
 - **Armada builds need glibc 2.44 on a 2.44 host (GLIBC-244, P3)**: glibc
   2.44 gives `cosh` and `sinh` new versions, and
   `apps/armada/src/glibc_compat.rs` binds only six f32 functions to their
@@ -19993,52 +20044,14 @@ spaces when another filter changes. Four tests, each failing on main
   who holds it and what it holds on disk, and takes it back when its
   item is accepted. Plan first; nothing removes a worktree whose HEAD no
   branch holds.
-- **Later Account Pool stages (Ben, 2026-12-12).** The handoff
-  work is under way. Review stopping, selection and the final
-  controls separately. Token Pool stays the default. Enable the
-  new choice only in the last of seven stages. Keep a separate
-  managed sign-in folder for each account. Only the program
-  itself contacts its provider.
-  Only fixtures request the private quota check (`fdc58ac24`).
-  Two projects can share one reading (`ea10ede82`, `cfe123e69`,
-  `72af0b3fb`). Once the person can request a check, compare
-  the model, quota and reset time with Antigravity on the same
-  computer. Keep the checks for existing status settings and
-  creating a missing Codex list.
+- **Account Pool comparison.** Compare model, quota and reset time
+  with Antigravity on the same computer when a live comparison is
+  available. Retain checks for existing status settings and creating
+  a missing Codex list.
 
 - **Doctor's older "Try Again" and the Installer's progress lines are
   English in other languages (P3)**: seen while reading pull request
   #24.
-- **Automatic screen locking on handhelds (pull request #31,
-  issue #28).** Code review passed on `0710f55a9`. Integrate after
-  Quick Answers. Use Security's Screen Lock tab. Keep the warning
-  next to Never and preserve the existing timers. Do not undo a
-  manual or existing lock. Sleep must still end temporary approvals.
-  Disable Never on older hosts. Distinguish a setting omitted by an
-  older client from an explicit change. Test both upgrade orders.
-- **Names for window tabs** (Ben, 2026-12-13, approved Dec 14 UTC).
-  Rename Window… accepts a name, an emoji, or both. An empty name
-  follows the app title. No Emoji is the default and clears only
-  the emoji. Run the existing picker on a worker and keep the full
-  sequence. Cancelling the picker leaves the draft unchanged.
-  Done or Return saves. Escape leaves the window unchanged.
-  - Choose one of two palettes by the colour behind the emoji. Even in
-    dark mode the seedling stays dark on yellow. Use the same shapes
-    in a 13 point square with 3 points before the text. Start with
-    the seedling, memo and house. Keep the usual colours for other
-    emoji or unknown fonts. The prototype matched all 3,960 other
-    sequences at five scales. Check the memo on white at 1×.
-    Keep the shapes free of filters and outlines. If the font cannot
-    draw a sequence, keep the choice and show just the name.
-  - Keep the app icon. Show the emoji before the name in the tab,
-    tip, Deskbar, Twitcher, Move, Tab Bundles and overview. Keep the
-    full name and latest app title in the tip. Respect Use App Names
-    Only. Keep text search and sorting unchanged. Expose the name
-    and emoji separately and read the emoji name once.
-  - Keep the choice for this login. Restore after a reload or restart
-    only for a unique app and window match. Clear it on close or
-    sign out. Leave Terminal's inner tabs and bundle names alone.
-    The approved plan and 12 pictures are on the Window names pin.
 - **The standalone Installer carries no word catalogs (P3)**:
   `apps/installer`'s build script bundles none, so it runs in English
   whatever the language. Found by builder-16.
@@ -20049,22 +20062,18 @@ spaces when another filter changes. Four tests, each failing on main
   `target/PROFILE`** and is selected by nothing when the Palette's
   `chord.rs` files change. Make it honour `CARGO_TARGET_DIR` and decide
   whether test-changed should run it. After TEST-CHANGED-LIVE-HELPERS.
-- **Pull request #42's author is asked for the Camera app's design draft
-  as a pull request of its own** (Ben, 12:54 PM Dec 12: see the design
-  first). A draft commits neither side.
 - **Mouse input with a locked agent terminal (request 123).**
   Ben wants to scroll and expand or collapse items in the program.
   Check what each gesture sends and keep typing locked. The
   padlock beside Actions did not change mouse handling.
-- **A shortcut for the terminal lock (request 124).** Give the
-  keyboard the same action and warning as the padlock and menu.
 - **Remember the unlock choice (request 125).** Add a choice to
   the unlock warning to skip it for every agent on this computer.
   This preference is independent of each terminal’s lock state.
   from whether any particular terminal is locked.
-- **Camera key (pull request #34).** Waiting for the author.
-  After the key turns the cameras off, only a physical press of it
-  can turn them back on. The other PX13 keys are in #64.
+- **Camera key (pull request #34).** Review the revised service and
+  the PX13 test results. We’ll handle the merge with main. After the
+  key turns the cameras off, only a physical press of it can turn
+  them back on. The other PX13 keys are in #64.
 - **Two reports from a comment on pull request #24 (Arch)**: Doctor
   offers no fix for rtkit on Arch, and the startup chime is not heard on
   a CachyOS laptop although its setting is on in Preferences. Both to be
@@ -23614,6 +23623,22 @@ spaces when another filter changes. Four tests, each failing on main
   - *Whose a trimmed helper is, from Opus's half of that review (`agyrev-cd655524ad`):* "A builder started by a minder M has `owner_window = W_M`. That window is in the lead's `owned_wins` only while M's own entry, live or exited, is still listed. The service trims exited records oldest first … For each builder, the lead is refused" (likely; and the week's tidy refuses it too). "Smallest fix: When a minder starts a helper … copy the minder's own trusted `owner_window` (the lead's window) into the helper's trusted record as, say, `lead_window`. Then accept `lead_window in owned_wins` in the trimmed branch, still requiring `ended`." And to check: "`owner_window` is compared as a bare window id … No session id is recorded or compared … At start, record the service's `session_id` beside `owner_window`".
   - *Refresh saved `settings.json` on native `resume()` (`tools/dev/agents:3663`):* Re-emit a helper's `settings.json` under the lock before native `olo agent resume` so resumed pre-upgrade helpers pick up new `DENY` rules and capability changes.
   - *Check running `jato rust-analyzer` daemon executable vs probed CLI binary (`tools/dev/agents:234`):* On Linux, verify a live daemon's executable matches the probed `jato` binary before advertising CLI semantic queries between a binary upgrade and the lead's one-time `jato rust-analyzer stop`.
+- **Mail’s unread count at 1.25× (P3).** The number 5 and the label
+  “5 unread” sit one pixel apart vertically. Align them in light and
+  dark themes. The same offset appears in German and in v2026.12.16.2.
+- **StyledEdit’s ruler at 1.25× (P3).** The numbers have only 2.4 pt
+  below them in the 12 pt band. Check the space on both sides of the
+  numbers when fixing the one-pixel gap under the ruler at both
+  1.25× and 1.75×.
+- **Kit examples (P3, visual review 266).** After a live switch from
+  light to dark, the Tools log still uses the text colours chosen when
+  the example started. Check the colour runs against the new paper.
+  Controls deliberately clips the disabled Off value. Its Count
+  shortcut lacks a keyboard profile entry and its Small button sits
+  one or two pixels off the line of the adjacent buttons. In Gallery
+  the layout check flags each of the two painted parts of Export Video…
+  as cut. Check the joined label before changing the lint. Ben asked to
+  keep progress controls as they are.
 - **Kit and chrome polish (Wave 1A), non-critical follow-ups (Round 3 reviews `astra-21f7015ac2` and Opus's `kit-chrome-polish/shots/round3/opus-look.md`, 2026-11-29; the lead set these aside for after landing; reviewers' words):**
   - *Found by the builder's final pass, not changed (its report, 2026-11-29):*
     - *`list_windows` says no window is focused while a menu is open (`crates/app_server/src/desktop.rs`, `focused`):* it "compares the keyboard's focus surface with the window's own. While a window's menu is open, it reads false for every window, though that window is drawn active. An agent reading the list can't tell which window is in front during a menu."
@@ -23681,6 +23706,10 @@ spaces when another filter changes. Four tests, each failing on main
     - Preferences' Themes on a screen under the smallest (1440 × 900 at 2×, 534 pt across): a fixed 824-pt panel, it scrolls across as Display and Backup did; it could lay its list over its preview there the same way (`Panel::least_width`). There the lint has "review off-centre in Themes: an icon sits 5 px high in its 66-px band": the preview's mini window, wide enough for a band only in a window under about 675 pt, its folder stood over its label's bar (an illustration; marking the preview `review::unrecorded`, or the bar as its label, would say so).
     - The tiled lint of every app on a screen under the smallest (1440 × 900 at 2×, 720 × 450 points; 2026-11-28, none of them this change's): tile-fit for every app whose least is over a third's or a quarter's tile there (Activity, Calendar, Disk Usage, Doctor, Kache, Log Viewer, OS Updates, Passwords, Phone, Rex, Telegram, To-Do, Token Pool, Weather, besides Tracker's, StyledEdit's and Viewer's noted above); and at their least sizes there, Token Pool ("overflow", "text-outside": “Remove Host…”, “5 configured ·” and the Activity chart's times; "collapsed"), OS Updates ("overlap: ComboBox “Chosen” and Button “Scroll Right”", “Update” and “Installed” over Button “Update 21”, "collapsed") and Log Viewer ("overlap", "crowded-lines"). On the smallest screen all have 0 errors; its review notes are Calendar's near-levels and cramped month cells, Token Pool's uneven Machines rows, Weather's cramped “Freezing”, Rex's “14 files to copy” near-edge, Disk Usage's and Phone's near-levels.
   - *StyledEdit at 1.75× (`tsession review`, light and dark; not of this change, whose Ruler edit only leaves out numbers by a marker):* "error seam: a line (36.57,119.43–533.71,120.00) and what it borders (36.57,93.14–534.29,118.86) are 1 device px apart at 1.75× (meant to touch): inset from a rect on device pixels (style::inset)" (the Ruler's band and the line under it).
+    - The same seam shows at 1.25×. Group two documents in a 520 × 415
+      pt window at (73, 43) and switch from 1×. The ruler ends at
+      119.2 pt and the rule starts at 120 pt. The first eight numbers
+      have only 2.4 pt below them. At 1.75× only the seam remains.
   - *Tiling on 1440 × 900 at 2× (720 × 450 points, under the smallest screen; `ui-lint --tiles --screens 1440x900@2`, least sizes as before this change):* "error tile-fit in Home: its least size, 250 × 191, is more than a vertical third's tile, 235 × 434 (2×)" and a horizontal third's (704 × 145); StyledEdit's 290 × 211 the same two; Viewer's 370 × 251 more than a vertical half's (352 × 434), a horizontal half's (704 × 217), a quarter's (352 × 217) and both thirds'. On the smallest screen (2560 × 1600 at 2×) all fit: 0 errors.
   - *Tracker's List View (`tsession review`, every look and scale, before this change too):* "error window-edge: Button "Scroll Up" is 2.0 pt from the window's right edge: inset it" (and "Scroll Down"); and to look at: "“View” (x 89) and “/var/tmp/…” under it (x 90) almost line up on the left".
 - **Rex and Agent Screens tiled: what fails on main too (Wave 2A's third cut, `rex-ui-screens`, 2026-11-29: Round 3's tile looks, `rr3-tiles`, checked against tiles of 1c32f020c's own build, 2560 × 1600 and 2208 × 1600 at 2×; reviewers' words):**
@@ -36213,6 +36242,249 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada pages, modes and the lock from the keyboard (Ben's map,
+  stage 1).**~~ Number keys follow the sidebar from one table, one key
+  switches Helm and Project, the Status views have keys, and the lock,
+  message field, attach, review and project switch each have one, in
+  the Mac, Windows and BeOS profiles and in Preferences ▸ Keyboard.
+  The project picker opens under its row by click or by key
+  (`25613d31a`).
+- ~~**Browser pages get room to load (P1, Ben's report).**~~ AP News
+  ended in "This page ran out of memory." The limits now follow the
+  computer's memory, Limit per page is a setting in Preferences ▸
+  Browser ▸ Tabs and Memory, and a page that still runs out offers
+  Raise Limit…, which opens that setting. The error page scrolls in a
+  small window (`d0c135ca4`).
+- ~~**Tab Bundles keep minimized windows (P1, Ben's report, second
+  part).**~~ Hiding an app from Deskbar minimizes its windows one at a
+  time, and each one used to leave its bundle. A minimized window now
+  stays a member, marked in the panel with Deskbar's hollow diamond.
+  Hiding the last one parks the whole bundle, and showing the app
+  brings it back with the same document or panel in front, also
+  after a reload (`70a8140d3`).
+- ~~**A Tab Bundle panel froze after Group All (P1, Ben's
+  report).**~~ Hide All dropped the bundle's record while its parked
+  windows kept a painted panel, so the panel took keys and clicks and
+  did nothing. The parked windows are now cleared with the rest, and
+  input to a panel with no record is logged as an error (`fac94bb84`).
+- ~~**Keep a reconnecting monitor asleep (issue #122).**~~ A monitor
+  that drops and returns while the displays sleep is set up at the
+  next wake, so no frame lights it. A display is published only after
+  DRM accepts its mode, and one that reports no modes yet is retried
+  (`2969c279a`, `603e577d6`). The tests drive the deferral and window
+  placement. Nothing was run on Asahi hardware, so the reporter is
+  asked to confirm after the release.
+- ~~**Pi is Ready only once it has credentials (P3).**~~ Providers
+  says "Not signed in" and offers two ways to set Pi up until it finds
+  credentials (`77c478457`).
+- ~~**UX design is Fable's (Ben's rule, 2026-12-17).**~~ Only Claude
+  Fable 5.2 at xhigh designs or changes UX, and a UX change built by
+  another model gets its design review before the lead approves the
+  commit. In CLAUDE.md and the pair, pull request and issue skills
+  (`06acde08a`).
+- ~~**Armada reopens the selected agent from any page (P1, Ben's
+  report).**~~ With Status or another page open, pressing the agent
+  already selected did nothing, because the list reported only changes
+  of selection. A click, Return or Space on the selected row now opens
+  it, for agents, file managers and screens (`64ae56a6a`).
+- ~~**Browser removes unused engines after an upgrade (issue #56).**~~
+  Keeps the installed version, the previous one and any engine an open
+  window still uses, finishes an interrupted removal at the next
+  install, and has Setup say to wait when another installation is
+  running (`bebcecf66`).
+- ~~**Signing in Vault (request 168).**~~ Key Use says for each key
+  whether it signs releases without asking, asks each time or does not
+  sign (`0eef44916`). A request to sign opens a review sheet in Armada
+  with the key's fingerprint, the digest and a countdown (`3df037d95`).
+- ~~**Armada login-shell PATH discovery for Pi and Node harnesses.**~~
+  Probe the account's login shell (including Olo's default `brush` shell)
+  with a bounded deadline, resolve `mise` shims and direct npm symlinks,
+  and reuse the resolved PATH across agent starts, jobs, sign-in, and
+  quota checks (`755e1191d`).
+- ~~**Armada auto-skip Antigravity surveys after ruled user messages.**~~
+  Stopped `agy_input_box` from swallowing prior ruled messages and live
+  surveys as fake drafts, sending `0` without Enter reliably across
+  repeated survey prompts (`179e82172`).
+- ~~**OS Updates CachyOS rebuilds and interrupted downloads (PR #105).**~~
+  Merged the contributor's rebuild review and conflict grouping
+  (`11f9fe71a`) and added `db.lck` cache cleanup locking, strict explicit
+  replacement and `HoldPkg`/`IgnorePkg` guards, second-prepare
+  verification, translated conflict summaries, and refreshed 2× journal
+  captures (`abfc9db97`).
+- ~~**Rex pane colours on attach and theme changes (PR #110).**~~ Merged
+  the contributor's OSC 10/11 palette forwarding (`2105e1e60`) and added
+  ordered per-stream colour queues that coalesce changes during held
+  replies and reapply on reconnect (`b8d968d4c`).
+- ~~**Client pointer and drag icon frame callbacks (PR #109).**~~ Merged
+  the contributor's frame callback delivery (`b7184a3ec`) and added a
+  headless display fallback so cursor and drag icon surfaces animate at
+  full frame rate instead of 1 Hz (`91c055094`).
+- ~~**Hide external program picture with its view (PR #108).**~~ Merged
+  the visibility filter for detached views and hidden ancestors so live
+  external pictures leave with their tab (`09f905b7e`).
+- ~~**Automatic initial display scale on first connection (PR #97).**~~
+  Merged EDID-fitted initial display scale for newly seen DRM displays
+  and the boot splash while preserving existing displays on upgrade
+  (`bf54cf6cb`).
+- ~~**Active Python interpreter portability for UI tools (PR #114).**~~
+  Merged forwarding of the active Python interpreter in `tools/dev/ui-lint`
+  and `tools/dev/fixture-home` (`254ffc548`).
+- ~~**Armada Helm and Project modes (261, 267) and Active projects only.**~~
+  Kept Helm and Project as separate modes with Back, Forward, and the mode
+  switch above both sidebars (`d93d1eaf9`). Added Job History, Project
+  picker, disconnected-host scope handling, short-window spacing fixes,
+  and hid stopped projects when Active projects only is checked while
+  keeping open requests in Needs You.
+- ~~**About Olo and Deskbar release source chooser (PR #101, 262).**~~
+  Merged the contributor's shared release source rule and added the unified
+  source chooser across official releases, forks, and local build folders
+  (`17b40bf07`).
+- ~~**Lock and login password box on main display (PR #98).**~~ Kept the
+  password field and immediate keyboard focus on the lit main display
+  across Make Main changes and reloads (`67bc53f60`).
+- ~~**Doctor bounded OpenSSH configuration scan (PR #72).**~~ Bounded
+  OpenSSH config traversal against loops and deep includes with stay-home
+  and symlink coverage (`48f0dcbf5`).
+- ~~**Power battery health and zero guard (PR #99).**~~ Added battery
+  health reporting in Preferences with zero-reading guard and light/dark
+  journal captures (`624a266f0`).
+- ~~**Camera key service and indicator (PR #34).**~~ Integrated physical
+  camera-key switching, mixed-camera readback, and Doctor install check
+  (`a87f9da9a`).
+- ~~**Log Out session fix (PR #112) and busd-lenient tool (PR #111).**~~
+  Landed session Log Out reliability (`37bc3a79b`) and the lenient D-Bus
+  helper (`1ba47f87c`).
+- ~~**Deskbar and the Home menu (PR #102).**~~ We merged the
+  contributor’s change for Tracker on the top and bottom edges
+  (`04a7a6066`). Deskbar now shows only apps with windows on every
+  edge. A minimized window still counts. Add Background Applications
+  in Preferences to see apps with no open windows. If you had turned
+  on Running, the widget appears automatically. O ▸ Home opens your
+  home folder or a subfolder even with the widget off (`ef1249c0c`).
+- ~~**Doctor’s check for process 1 (DOCTOR-PID1-TEST).**~~ In a
+  private process namespace the test account can own process 1.
+  The test now checks who owns it and tries to raise the memory
+  limit only for its own process. Doctor itself is unchanged.
+- ~~**Kit visual fixes (266).**~~ Open and grouped tabs keep the parts
+  of similar filenames that distinguish them (`58f749b98`). Tests use
+  two garden beds and two seasons for each. Open menus keep their labels
+  visible. Search hints are easier to read. Disabled fields match
+  disabled buttons. Check boxes line up with radio buttons. Don’t Save
+  matches the prompt. Scroll thumbs from 12 through 20 pt have
+  two ridges and longer ones have three (`02e1ae172`). The progress
+  controls stay as they were.
+- ~~**Unsigned release v2026.12.16.2.**~~ Published the desktop, installer,
+  wallpapers and Armada from `bb76ef371`. Of 6,725 tests, 6,157 passed and 568 were ignored.
+  Setup unpacked 1,889 files. All 79 programs found their libraries on
+  Fedora 44 and 45. The updater from v2026.12.10.3 installed the release
+  in one step. Settings and the unsaved document survived. Verified both
+  checksum sets and all 22 uploads on GitHub. The four pictures in the
+  README show the three screen savers and their shared clock setting.
+- ~~**UI kit review.**~~ The design report compares controls and window
+  frames at five scales. Nine findings have side-by-side captures and
+  proposed corrections. The Open panel and grouped window tabs used
+  to hide the only difference between two filenames.
+
+### 2026-12-16
+
+- ~~**Passwords with Put the Desktop First.**~~ The login session can
+  identify itself to Passwords and the locker while keeping GPU priority
+  to itself and the window server (`25b9de24a`). With SSH off, opening
+  Passwords during an upgrade can reach the new agent even if its
+  predecessor just exited (`cf4cf3cb6`). Seven guest checks covered
+  ordinary and priority logins, live upgrades, a skipped release, File
+  Lock and an open window with SSH off.
+- ~~**Screen savers (pull request #100).**~~ The contributor’s three
+  rings now turn in Orrery (`e624b146c`). Slipstream draws the wind and
+  dunes. Night Shift is the default for a fresh desktop. Show the time
+  works with all fourteen choices (`0fb1f33ce`). Still pictures stop
+  asking for frames in the preview and at full size (`0f7ea39cd`).
+- ~~**Whole terminals in Helm.**~~ Fit the live grid into each tile and
+  scroll after two rows of two (`016f6204b`). Older hosts label partial
+  views. A screen that exceeds the size limit can resume on the same
+  connection when the terminal changes (`11bbc08a8`).
+- ~~**Direct upgrades.**~~ Keep every previous release a valid starting
+  point (`c91de7e17`). Before publishing, run the updater from ten
+  releases back against the new archive. Verify that the desktop keeps
+  the chosen settings and that the open editor can save its unsaved
+  text (`a48aef6d4`).
+
+- ~~**Unsigned release v2026.12.16.**~~ Published the desktop, installer,
+  wallpapers and Armada from `e4a723cff`. The suite passed 6,704 tests.
+  Setup unpacked 1,889 files. All 79 programs found their libraries on
+  Fedora 44 and 45. Verified all 22 files on GitHub and both checksum
+  sets. The archive includes the source patches for PipeWire and passt.
+  Setup leaves both system packages alone.
+  The four changelog pictures are on main (`7e81d882d`). The 19 pull
+  requests and six issues now link to the release.
+
+### 2026-12-13 to 2026-12-16
+
+- ~~**Deskbar on the wrong display and missing on the other one
+  (243, 246, 253).**~~ A late request for a retired display could put
+  both bars on the main display or lose one. The server now closes
+  that request and Deskbar opens the replacement (`d3a4e9912`).
+  Session retries failed launches up to five times in a minute,
+  preserves an intentional stop and gives Doctor the failure state
+  for its Open Services alert (`028707a40`). Planned reloads carry a
+  marker. The dot animation keeps one timer and a delayed text tip
+  no longer blocks the owner waiting for its window (`285b2b258`,
+  `65d9257ae`).
+- ~~**Armada disconnects and terminal flashes (244, 245).**~~ A picture
+  in a draft no longer resizes the remote terminal. A short redraw
+  could fill the presence queue with tiny writes. Account for their
+  size and scan each byte of SSH replies once (`27a9d8c8f`). Keep
+  the last complete frame through late replies and split redraws.
+  Clear it when the terminal changes or access ends (`68081c962`).
+- ~~**Voice peaks (247).**~~ Protect the input to noise suppression
+  and the reconstructed signal. Drop an echo prediction that adds
+  energy after the echo path changes. With a peak of 3.743, both
+  models went from 425 warning frames to zero (`0955efc04`).
+- ~~**Slow frames (248).**~~ Skip changes wholly behind an opaque
+  cover. The software replay skipped all 300 hidden repaints and
+  kept all 300 with a visible patch. Report the finish and callback
+  times separately. The two long draws did not recur (`ec81fcd4b`).
+- ~~**Notification and portal cleanup (249, 250).**~~ The dedicated
+  connection owns its notification match (`a467918ab`). The portal
+  can now answer Close after refusing a monitor or ending a share
+  locally. It revokes grants once, even when a reply arrives late
+  (`ecc99e6ef`).
+- ~~**System package fixes (251, 252).**~~ Include the source patches
+  and repeatable tests for duplicate Pulse capture warnings, RAOP
+  packet alignment and pasta work after a reset (`49408ffe9`).
+  They take effect when the system packages are rebuilt and updated.
+- ~~**Helm (237 to 239).**~~ Keep configured hosts connected, filter
+  requests and projects across them, follow Back and Forward and show
+  live lead terminals in tiles (`28cfbb6e1`, `e23298f7c`, `e993cbb58`,
+  `4eefafd36`).
+- ~~**Parallel tests.**~~ Wait for the first dialog layout before
+  choosing Review Answer (`37cc481d8`). Wait for the kernel to signal
+  a closed direct Passwords link before requiring EOF (`2447377df`).
+  A concurrent fork can briefly retain that descriptor.
+- ~~**Approve Without Asking and Tab Bundles (241, 242).**~~ Deskbar
+  checks the Passwords connection again after an update (`1344bb200`).
+  Bringing an app forward keeps its tabs together (`8b66d2caa`).
+- ~~**Account Pool.**~~ The run handoff, stopping, selection, recovery
+  and provider controls are on main. Quota checks continue through
+  handoffs and a user can preview a change (`7a92f7022`, `79c845bae`,
+  `033f2d506`, `591db950a`, `fdb63a6c9`).
+- ~~**Codex updates and Quick Answers (229).**~~ Last and Wait keep
+  progress separate from the final reply (`2c51eb45c`). A single
+  Codex question can be answered with the terminal locked. Verify
+  the visit, choice and receipt before offering another answer
+  (`605a63baf`). The terminal lock sits beside Actions (`a5c370348`).
+- ~~**Agent Screens and short socket paths.**~~ Stop understands a
+  short name in the caller's current run (`5e1efae7a`). The second
+  watch folder fits a 53-byte temporary root (`df8a39953`).
+- ~~**Windows and input.**~~ Names and emoji follow the window tab
+  (`88bf52854`). Touchpad swipes switch workspaces and open Overview
+  (#81, issue #60, request 223, `67c21d019`). Down opens App Overview
+  (#83 and #88, `e19385fea`, `23f9e438b`).
+- ~~**Screen Lock and Camera.**~~ Security lets a person turn off
+  automatic locking while preserving manual locking and saved delays
+  (#31, issue #28, `514fc2b4b`, `b0090bcf6`). The Camera proposal
+  from #42 became the app in #59 (`f6a0ddaae`).
 
 - ~~**A still overview keeps drawing (P2)**~~ (2026-12-14, `9b6e4c20c`).
   The idle view drew one frame in a second, down from 60. Visible

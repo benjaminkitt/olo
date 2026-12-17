@@ -10,7 +10,7 @@
 use std::{sync::Arc, time::Duration};
 
 use olo_kit::{
-    Cx, ParentElement as _, SharedString, Styled as _, div, metrics as m, px, style, theme,
+    Cx, SharedString, metrics as m, style, theme,
     widgets::{Button, StringView, TabView},
 };
 use olo_protocol::{
@@ -27,12 +27,36 @@ type Shared = Arc<Mutex<Option<Vec<InputDeviceInfo>>>>;
 
 pub struct State {
     tab: usize,
+    mouse: Option<String>,
+    find_stick: Option<bool>,
     devices: Shared,
 }
 
+const TABS: [&str; 4] = ["Touchpad", "Touch", "Gestures", "Mouse"];
+
 impl State {
+    pub fn show_group(&mut self, group: &str) {
+        self.find_stick = match group {
+            "TrackPoint" => Some(true),
+            "This Mouse" => Some(false),
+            "Other Mice" | "Mouse defaults" | "Mouse and touchpad" | "Wheel" | "Buttons" | "Pointer" => {
+                self.mouse = None;
+                self.tab = 3;
+                None
+            }
+            _ => None,
+        };
+        if self.find_stick.is_some() {
+            self.tab = 3;
+        }
+    }
+
+    pub fn tab_name(&self) -> &'static str {
+        TABS[self.tab]
+    }
+
     pub fn new(_cx: &mut Cx<PanelView>) -> State {
-        State { tab: 0, devices: watch(olo_kit::proxy()) }
+        State { tab: 0, mouse: None, find_stick: None, devices: watch(olo_kit::proxy()) }
     }
 }
 
@@ -128,18 +152,21 @@ fn tuned(s: &mut Settings, f: impl FnOnce(&mut TouchpadSettings)) {
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
+    ui.small_notes(true);
     let devices = st.devices.lock().unwrap().clone();
+    if let Some(all) = &devices
+        && let Some(stick) = st.find_stick.take()
+        && let Some(d) = all.iter().find(|d| d.kind == DeviceKind::Mouse && d.pointing_stick == stick && remapper(d).is_none() && d.bus != "virtual")
+    {
+        st.mouse = Some(mice::key(d.vendor, d.product));
+    }
     let pad = devices.as_ref().and_then(|d| d.iter().find(|d| d.kind != DeviceKind::Mouse).cloned());
     let t = ui.s.touchpad.clone();
     let items = ui.collect(|ui| match st.tab {
         0 => touchpad(ui, &t, devices.is_some(), pad.as_ref()),
         1 => touch(ui, &t, pad.as_ref()),
         2 => gestures(ui, &t),
-        _ => {
-            // (As many mice as there are: the window grows to them,
-            // `panel::Fit`.)
-            mice_boxes(ui, devices.as_deref());
-        }
+        _ => mice_boxes(ui, devices.as_deref(), st.mouse.as_deref()),
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
@@ -147,8 +174,8 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         }
         cx.notify();
     });
-    let tabs: Vec<SharedString> = ["Touchpad", "Touch", "Gestures", "Mouse"].into_iter().map(SharedString::from).collect();
-    ui.add(div().flex_1().flex().flex_col().child(TabView::new("touchpad-tabs", tabs, st.tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
+    let tabs = TabView::new("touchpad-tabs", TABS.map(SharedString::from), st.tab).on_select(pick);
+    crate::windows::tabbed(ui, tabs, items, ui.width());
 }
 
 fn profile_name(id: &str) -> &str {
@@ -205,11 +232,7 @@ fn popup_needs(label: &'static str, choices: &[&'static str]) -> f32 {
     label + m::TEXT_INSET + widest + POPUP_MARK
 }
 
-/// The window's width: its two columns as wide as a box needs for the
-/// most any of its pop-ups needs in the language shown (a pop-up fills its
-/// box: `popup_width`), 784 at the least. At 784, "Secondary click
-/// (three: middle)" was cut short in Gestures' box. Measured once for each
-/// language.
+/// Each tab has one column. Let the longest translated choice set its minimum width.
 pub fn window_width() -> u32 {
     thread_local! {
         static KEPT: std::cell::Cell<Option<(&'static str, u32)>> = const { std::cell::Cell::new(None) };
@@ -219,8 +242,7 @@ pub fn window_width() -> u32 {
         Some((of, width)) if of == code => width,
         _ => {
             let popup = menus().iter().map(|(label, choices)| popup_needs(label, choices)).fold(0.0, f32::max);
-            // (Then the box's insets, two columns, the gutter, the page's.)
-            let width = (2.0 * (popup + 2.0 * m::BOX_INSET) + crate::form::COLUMN_GAP + 4.0 * m::WINDOW_INSET).max(784.0);
+            let width = (popup + 4.0 * m::WINDOW_INSET).max(530.0);
             let width = ((width / 2.0).ceil() * 2.0) as u32;
             kept.set(Some((code, width)));
             width
@@ -232,18 +254,8 @@ pub fn window_width() -> u32 {
 /// its mark).
 const POPUP_MARK: f32 = 30.0;
 
-/// How wide a pop-up is in one of the panel's boxes: the whole of the
-/// box's inside, so its right edge is its sliders' (every tab is two
-/// columns, the tab's page inside the window's inset and the tab view's,
-/// split by the gutter). As wide as its words, "the `Adaptive` dropdown
-/// sits floating partway across the box … its right edge stops well short
-/// of aligning with the `Mouse speed` slider's right edge" (Gemini 4
-/// Neon's look, 2026-11-26).
 fn popup_width(ui: &Ui) -> f32 {
-    let page = f32::from(ui.cx.viewport_size().width) - 4.0 * m::WINDOW_INSET;
-    // (Its label and a field, at the least, before the window has a size
-    // to go by.)
-    ((page - crate::form::COLUMN_GAP) / 2.0 - 2.0 * m::BOX_INSET).floor().max(DIVIDER + 80.0)
+    crate::windows::page_width(ui.width()).max(DIVIDER + 80.0)
 }
 
 /// A menu of `choices` (value, name) for a string setting.
@@ -255,64 +267,58 @@ fn strings(ui: &mut Ui, id: &str, label: &str, choices: &[(&str, &str)], value: 
 }
 
 fn touchpad(ui: &mut Ui, t: &TouchpadSettings, asked: bool, pad: Option<&InputDeviceInfo>) {
-    ui.columns(
-        |ui| {
-            ui.bbox("This Touchpad", |ui| {
-                match pad {
-                    Some(pad) => {
-                        let size = pad.size_mm.map(|(w, h)| format!(" · {w:.0} × {h:.0} mm")).unwrap_or_default();
-                        ui.label(format!("{}{size}", pad.kind.describe()));
-                        ui.note(pad.name.clone());
-                    }
-                    None if asked => ui.note("No touchpad found. These settings are used when one is connected."),
-                    None => ui.note("Looking…"),
+    ui.settings_section("This Touchpad", |ui| {
+        match pad {
+            Some(pad) => {
+                let size = pad.size_mm.map(|(w, h)| format!(" · {w:.0} × {h:.0} mm")).unwrap_or_default();
+                ui.label(format!("{}{size}", pad.kind.describe()));
+                ui.note(pad.name.clone());
+            }
+            None if asked => ui.note("No touchpad found. These settings are used when one is connected."),
+            None => ui.note("Looking…"),
+        }
+        let names: Vec<SharedString> = PROFILES.iter().map(|(_, name, _)| SharedString::from(*name)).collect();
+        let i = PROFILES.iter().position(|(id, _, _)| *id == t.profile).unwrap_or(PROFILES.len() - 1);
+        // (On the panel's one divider, as wide as the box, as every
+        // pop-up of the panel's.)
+        let width = popup_width(ui);
+        ui.menu(
+            "profile",
+            names,
+            i,
+            |f| f.label("Profile:").divider(DIVIDER).width(width),
+            |s, i| {
+                if let Some((id, _, _)) = PROFILES.get(i)
+                    && *id != s.touchpad.profile
+                {
+                    s.touchpad.apply_profile(id);
                 }
-                let names: Vec<SharedString> = PROFILES.iter().map(|(_, name, _)| SharedString::from(*name)).collect();
-                let i = PROFILES.iter().position(|(id, _, _)| *id == t.profile).unwrap_or(PROFILES.len() - 1);
-                // (On the panel's one divider, as wide as the box, as every
-                // pop-up of the panel's.)
-                let width = popup_width(ui);
-                ui.menu(
-                    "profile",
-                    names,
-                    i,
-                    |f| f.label("Profile:").divider(DIVIDER).width(width),
-                    |s, i| {
-                        if let Some((id, _, _)) = PROFILES.get(i)
-                            && *id != s.touchpad.profile
-                        {
-                            s.touchpad.apply_profile(id);
-                        }
-                    },
-                );
-                if let Some((_, _, about)) = PROFILES.get(i) {
-                    ui.note(*about);
-                }
-                if let Some(pad) = pad {
-                    let recommended = pad.recommended.clone();
-                    if t.profile == recommended {
-                        ui.note("This is the recommended profile for this touchpad.");
-                    } else {
-                        let name = format!("Use {}", profile_name(&recommended));
-                        let use_it = ui.edit_click(move |s| s.touchpad.apply_profile(&recommended));
-                        ui.row(|ui| {
-                            ui.button(name, use_it);
-                            ui.note("recommended for this touchpad");
-                        });
-                    }
-                }
-            });
-        },
-        |ui| {
-            ui.bbox("Basics", |ui| {
-                ui.slider("tracking-speed", t.speed as f32, -1.0..=1.0, |s| s.step(0.05).label("Tracking speed").limits("Slow", "Fast"), |s, v| tuned(s, |t| t.speed = v as f64));
-                ui.check("Tap to click", t.tap_to_click, |s, v| tuned(s, |t| t.tap_to_click = v));
-                ui.enabled_if(t.tap_to_click, |ui| ui.check("Tap and drag", t.tap_and_drag, |s, v| tuned(s, |t| t.tap_and_drag = v)));
-                ui.check("Natural scrolling (content follows your fingers)", t.natural_scroll, |s, v| tuned(s, |t| t.natural_scroll = v));
-                ui.check("Click with two fingers for a secondary click", t.clickfinger, |s, v| tuned(s, |t| t.clickfinger = v));
-            });
-        },
-    );
+            },
+        );
+        if let Some((_, _, about)) = PROFILES.get(i) {
+            ui.note(*about);
+        }
+        if let Some(pad) = pad {
+            let recommended = pad.recommended.clone();
+            if t.profile == recommended {
+                ui.note("This is the recommended profile for this touchpad.");
+            } else {
+                let name = format!("Use {}", profile_name(&recommended));
+                let use_it = ui.edit_click(move |s| s.touchpad.apply_profile(&recommended));
+                ui.row(|ui| {
+                    ui.button(name, use_it);
+                    ui.note("recommended for this touchpad");
+                });
+            }
+        }
+    });
+    ui.settings_section("Basics", |ui| {
+        ui.slider("tracking-speed", t.speed as f32, -1.0..=1.0, |s| s.step(0.05).label("Tracking speed").value_text(format!("{:.2}", t.speed)), |s, v| tuned(s, |t| t.speed = v as f64));
+        ui.check("Tap to click", t.tap_to_click, |s, v| tuned(s, |t| t.tap_to_click = v));
+        ui.enabled_if(t.tap_to_click, |ui| ui.check("Tap and drag", t.tap_and_drag, |s, v| tuned(s, |t| t.tap_and_drag = v)));
+        ui.check("Natural scrolling (content follows your fingers)", t.natural_scroll, |s, v| tuned(s, |t| t.natural_scroll = v));
+        ui.check("Click with two fingers for a secondary click", t.clickfinger, |s, v| tuned(s, |t| t.clickfinger = v));
+    });
 }
 
 fn touch(ui: &mut Ui, t: &TouchpadSettings, pad: Option<&InputDeviceInfo>) {
@@ -324,187 +330,155 @@ fn touch(ui: &mut Ui, t: &TouchpadSettings, pad: Option<&InputDeviceInfo>) {
     let trained = model.is_some();
     // A ThinkPad's pad: no hover, no size, its click its own: palms only.
     let pressure_pad = kind.sized();
-    ui.columns(
-        |ui| {
-            ui.bbox(if pressure_pad && !uses_libinput { "Palms and Hovering Fingers" } else { "Palms" }, |ui| {
-                if uses_libinput {
-                    ui.note("This touchpad uses libinput's palm rejection.");
-                    return;
-                }
-                if pressure_pad {
-                    ui.check("Ignore hovering fingers and palms", f.enabled, |s, v| tuned(s, |t| t.filter.enabled = v));
-                } else {
-                    ui.check("Keep palms from moving the pointer", f.enabled, |s, v| tuned(s, |t| t.filter.enabled = v));
-                    ui.note("The touchpad says which touches are palms, but lets a resting palm go back to being a finger; Olo keeps it a palm until it lifts.");
-                }
-                if pressure_pad && pad.is_some_and(|p| !p.pressure) {
-                    ui.note("This touchpad doesn't report pressure, so it is left to libinput.");
-                }
-                ui.enabled_if(f.enabled, |ui| {
-                    if !pressure_pad {
-                        ui.check("Tell palms apart with a palm model too", f.use_palm_model, |s, v| tuned(s, |t| t.filter.use_palm_model = v));
-                        ui.note(model_status(model, f.use_palm_model, kind));
-                        let (palm_size, press) = (f.palm_size, f.click_press);
-                        ui.row(|ui| {
-                            ui.button(if trained { "Train Again…" } else { "Train for Your Palm…" }, move |_, cx| {
-                                crate::palm_trainer::open(palm_size, press, cx);
-                            });
-                            ui.enabled_if(trained, |ui| ui.button("Forget My Model", ui.edit_click(move |s| kind.save_model(&mut s.touchpad.filter, None))));
-                        });
-                        return;
-                    }
-                    let on = f.touch_on as f32;
-                    ui.slider(
-                        "touch-on",
-                        on,
-                        1.0..=40.0,
-                        |s| s.step(1.0).label("A touch starts at pressure").value_text(format!("{on:.0}")).limits("Any touch", "Firmer"),
-                        |s, v| tuned(s, |t| t.filter.touch_on = v as u32),
-                    );
-                    // The model and the size rule work together: a contact is a
-                    // palm if either says so. The model first (it catches what
-                    // size alone misses), then the size every contact as large as
-                    // is a palm regardless.
-                    // Olo's own model until the person trains theirs (on by
-                    // default: it's made from real hands).
-                    ui.check("Tell palms apart with a palm model", f.use_palm_model, |s, v| tuned(s, |t| t.filter.use_palm_model = v));
-                    ui.note(model_status(model, f.use_palm_model, kind));
-                    let (palm_size, press) = (f.palm_size, f.click_press);
-                    ui.row(|ui| {
-                        // The trainer: full screen, driven from the keyboard.
-                        ui.button(if trained { "Train Again…" } else { "Train for Your Palm…" }, move |_, cx| {
-                            crate::palm_trainer::open(palm_size, press, cx);
-                        });
-                        ui.enabled_if(trained, |ui| ui.button("Forget My Model", ui.edit_click(move |s| kind.save_model(&mut s.touchpad.filter, None))));
+    ui.settings_section(if pressure_pad && !uses_libinput { "Palms and Hovering Fingers" } else { "Palms" }, |ui| {
+        if uses_libinput {
+            ui.note("This touchpad uses libinput's palm rejection.");
+            return;
+        }
+        if pressure_pad {
+            ui.check("Ignore hovering fingers and palms", f.enabled, |s, v| tuned(s, |t| t.filter.enabled = v));
+        } else {
+            ui.check("Keep palms from moving the pointer", f.enabled, |s, v| tuned(s, |t| t.filter.enabled = v));
+            ui.note("The touchpad says which touches are palms, but lets a resting palm go back to being a finger; Olo keeps it a palm until it lifts.");
+        }
+        if pressure_pad && pad.is_some_and(|p| !p.pressure) {
+            ui.note("This touchpad doesn't report pressure, so it is left to libinput.");
+        }
+        ui.enabled_if(f.enabled, |ui| {
+            if !pressure_pad {
+                ui.check("Tell palms apart with a palm model too", f.use_palm_model, |s, v| tuned(s, |t| t.filter.use_palm_model = v));
+                ui.note(model_status(model, f.use_palm_model, kind));
+                let (palm_size, press) = (f.palm_size, f.click_press);
+                ui.row(|ui| {
+                    ui.button(if trained { "Train Again…" } else { "Train for Your Palm…" }, move |_, cx| {
+                        crate::palm_trainer::open(palm_size, press, cx);
                     });
-                    let palm = f.palm_size as f32;
-                    ui.slider(
-                        "palm-size",
-                        palm,
-                        600.0..=2000.0,
-                        |s| s.step(50.0).label("Always a palm when as large as").value_text(format!("{palm:.0}")).limits("Smaller", "Larger"),
-                        |s, v| tuned(s, |t| t.filter.palm_size = v as u32),
-                    );
-                    ui.note(if f.use_palm_model { "Whatever the model says: it adds palms, never takes these away." } else { "Without a palm model, size alone tells a palm." });
-                    ui.check("A resting palm can't click (its pressure doesn't count)", f.palm_proof_click, |s, v| tuned(s, |t| t.filter.palm_proof_click = v));
+                    ui.enabled_if(trained, |ui| ui.button("Forget My Model", ui.edit_click(move |s| kind.save_model(&mut s.touchpad.filter, None))));
                 });
-            });
-        },
-        |ui| {
-            if !uses_libinput {
-                ui.bbox("Click", |ui| {
-                    // (A ThinkPad's click is its own button: nothing to set.)
-                    if !pressure_pad {
-                        ui.note("Its click is its own: a resting palm can't press.");
-                        return;
-                    }
-                    let mut names: Vec<SharedString> = CLICK_PRESSURES.iter().map(|(n, _, _)| SharedString::from(*n)).collect();
-                    let i = match CLICK_PRESSURES.iter().position(|(_, p, r)| *p == f.click_press && *r == f.click_release) {
-                        Some(i) => i,
-                        None => {
-                            names.push(format!("Custom ({}/{})", f.click_press, f.click_release).into());
-                            names.len() - 1
-                        }
-                    };
-                    // (On the panel's one divider, as wide as its box, as
-                    // every pop-up of the panel's.)
-                    let width = popup_width(ui);
-                    ui.enabled_if(f.enabled && f.palm_proof_click, |ui| {
-                        ui.menu(
-                            "click-pressure",
-                            names,
-                            i,
-                            |m| m.label("Click pressure:").divider(DIVIDER).width(width),
-                            |s, i| {
-                                if let Some((_, press, release)) = CLICK_PRESSURES.get(i) {
-                                    tuned(s, |t| (t.filter.click_press, t.filter.click_release) = (*press, *release));
-                                }
-                            },
-                        );
-                    });
-                    if let Some((press, release)) = pad.and_then(|p| p.driver_click) {
-                        ui.note(olo_kit::tr!("The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.", press, release));
-                    }
-                });
+                return;
             }
-            ui.bbox("While Typing", |ui| {
-                ui.check("Ignore the touchpad while typing", t.disable_while_typing, |s, v| tuned(s, |t| t.disable_while_typing = v));
-                ui.enabled_if(t.disable_while_typing, |ui| {
-                    let choices = WHILE_TYPING;
-                    let width = popup_width(ui);
-                    ui.choose("dwt-timeout", &choices, &t.dwt_timeout_ms, |f| f.label("For:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.dwt_timeout_ms = v));
+            let on = f.touch_on as f32;
+            ui.slider("touch-on", on, 1.0..=40.0, |s| s.step(1.0).label("A touch starts at pressure").value_text(format!("{on:.0}")), |s, v| tuned(s, |t| t.filter.touch_on = v as u32));
+            // The model and the size rule work together: a contact is a
+            // palm if either says so. The model first (it catches what
+            // size alone misses), then the size every contact as large as
+            // is a palm regardless.
+            // Olo's own model until the person trains theirs (on by
+            // default: it's made from real hands).
+            ui.check("Tell palms apart with a palm model", f.use_palm_model, |s, v| tuned(s, |t| t.filter.use_palm_model = v));
+            ui.note(model_status(model, f.use_palm_model, kind));
+            let (palm_size, press) = (f.palm_size, f.click_press);
+            ui.row(|ui| {
+                // The trainer: full screen, driven from the keyboard.
+                ui.button(if trained { "Train Again…" } else { "Train for Your Palm…" }, move |_, cx| {
+                    crate::palm_trainer::open(palm_size, press, cx);
                 });
-                ui.check("Ignore the touchpad while the pointing stick is used", t.dwtp, |s, v| tuned(s, |t| t.dwtp = v));
-                ui.check("Turn the touchpad off while a mouse is plugged in", t.off_with_mouse, |s, v| tuned(s, |t| t.off_with_mouse = v));
+                ui.enabled_if(trained, |ui| ui.button("Forget My Model", ui.edit_click(move |s| kind.save_model(&mut s.touchpad.filter, None))));
             });
-        },
-    );
+            let palm = f.palm_size as f32;
+            ui.slider("palm-size", palm, 600.0..=2000.0, |s| s.step(50.0).label("Always a palm when as large as").value_text(format!("{palm:.0}")), |s, v| tuned(s, |t| t.filter.palm_size = v as u32));
+            ui.check_wrapped("A resting palm can't click (its pressure doesn't count)", f.palm_proof_click, |s, v| tuned(s, |t| t.filter.palm_proof_click = v));
+        });
+    });
+    if !uses_libinput {
+        ui.settings_section("Click", |ui| {
+            // (A ThinkPad's click is its own button: nothing to set.)
+            if !pressure_pad {
+                ui.note("Its click is its own: a resting palm can't press.");
+                return;
+            }
+            let mut names: Vec<SharedString> = CLICK_PRESSURES.iter().map(|(n, _, _)| SharedString::from(*n)).collect();
+            let i = match CLICK_PRESSURES.iter().position(|(_, p, r)| *p == f.click_press && *r == f.click_release) {
+                Some(i) => i,
+                None => {
+                    names.push(format!("Custom ({}/{})", f.click_press, f.click_release).into());
+                    names.len() - 1
+                }
+            };
+            // (On the panel's one divider, as wide as its box, as
+            // every pop-up of the panel's.)
+            let width = popup_width(ui);
+            ui.enabled_if(f.enabled && f.palm_proof_click, |ui| {
+                ui.menu(
+                    "click-pressure",
+                    names,
+                    i,
+                    |m| m.label("Click pressure:").divider(DIVIDER).width(width),
+                    |s, i| {
+                        if let Some((_, press, release)) = CLICK_PRESSURES.get(i) {
+                            tuned(s, |t| (t.filter.click_press, t.filter.click_release) = (*press, *release));
+                        }
+                    },
+                );
+            });
+            if let Some((press, release)) = pad.and_then(|p| p.driver_click) {
+                ui.note(olo_kit::tr!("The pad clicks at {}/{} (all contacts together); with a palm on it, Olo counts the click only if the fingers press that hard alone.", press, release));
+            }
+        });
+    }
+    ui.settings_section("While Typing", |ui| {
+        ui.check_wrapped("Ignore the touchpad while typing", t.disable_while_typing, |s, v| tuned(s, |t| t.disable_while_typing = v));
+        ui.enabled_if(t.disable_while_typing, |ui| {
+            let choices = WHILE_TYPING;
+            let width = popup_width(ui);
+            ui.choose("dwt-timeout", &choices, &t.dwt_timeout_ms, |f| f.label("For:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.dwt_timeout_ms = v));
+        });
+        ui.check_wrapped("Ignore the touchpad while the pointing stick is used", t.dwtp, |s, v| tuned(s, |t| t.dwtp = v));
+        ui.check_wrapped("Turn the touchpad off while a mouse is plugged in", t.off_with_mouse, |s, v| tuned(s, |t| t.off_with_mouse = v));
+    });
 }
 
 fn gestures(ui: &mut Ui, t: &TouchpadSettings) {
-    ui.columns(
-        |ui| {
-            ui.bbox("Scrolling", |ui| {
-                let speed = t.scroll_speed as f32;
-                ui.slider(
-                    "scroll-speed",
-                    speed,
-                    0.25..=3.0,
-                    |s| s.step(0.05).label("Scrolling speed").value_text(format!("{speed:.2}×")).limits("Slow", "Fast"),
-                    |s, v| tuned(s, |t| t.scroll_speed = v as f64),
-                );
-                ui.check("Keep scrolling after a flick", t.momentum, |s, v| tuned(s, |t| t.momentum = v));
-                let glide = t.glide as f32;
-                ui.enabled_if(t.momentum, |ui| {
-                    ui.slider("glide", glide, 0.25..=3.0, |s| s.step(0.05).label("Glide").value_text(format!("{glide:.2}×")).limits("Short", "Long"), |s, v| tuned(s, |t| t.glide = v as f64));
-                });
-                strings(ui, "scroll-method", "Scroll with:", &SCROLL_METHODS, &t.scroll_method, |s, v| tuned(s, |t| t.scroll_method = v));
-                ui.check("Pinch to zoom", t.pinch_zoom, |s, v| tuned(s, |t| t.pinch_zoom = v));
-            });
-        },
-        |ui| {
-            ui.bbox("Clicking and Dragging", |ui| {
-                strings(ui, "button-map", "Two fingers:", &BUTTON_MAPS, &t.tap_button_map, |s, v| {
-                    tuned(s, |t| {
-                        t.clickfinger_button_map = v.clone();
-                        t.tap_button_map = v;
-                    })
-                });
-                let drags = DRAGS;
-                let width = popup_width(ui);
-                ui.choose("three-finger-drag", &drags, &t.three_finger_drag, |f| f.label("Drag with:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.three_finger_drag = v));
-                // Fork: the workspace swipe's fingers (fork.rs).
-                crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);
-                ui.enabled_if(t.tap_to_click && t.tap_and_drag, |ui| {
-                    strings(ui, "drag-lock", "After tap and drag:", &DRAG_LOCKS, &t.drag_lock, |s, v| tuned(s, |t| t.drag_lock = v));
-                });
-                strings(ui, "accel", "Acceleration:", &ACCELS, &t.accel_profile, |s, v| tuned(s, |t| t.accel_profile = v));
-            });
-            // Swipes app_server keeps (its `swipe.rs`): workspaces on
-            // three fingers or four, both overviews on three. A personal
-            // choice: no profile sets it.
-            ui.bbox("Swiping", |ui| {
-                let three = t.workspace_fingers();
-                let swipes = SWIPES;
-                let width = popup_width(ui);
-                ui.choose("three-finger-swipe", &swipes, &three, |f| f.label("Three fingers:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.workspace_swipe = Some(v)));
-                ui.note(if three == 3 { "Four fingers sideways go back and forward." } else { "Four fingers sideways switch workspaces." });
-                ui.note("Three fingers up open the Overview, and down close it.");
-                ui.note("With no Overview open, three fingers down open the Overview of the application's windows, and up close it.");
-                // (libinput makes a drag of what the fingers dragging take
-                // would swipe: none of it reaches app_server or a window.)
-                match t.three_finger_drag {
-                    3 => ui.note("Dragging with three fingers is on, so three-finger swipes do nothing."),
-                    4 => ui.note("Dragging with four fingers is on, so four-finger swipes do nothing."),
-                    _ => {}
-                }
-                // (Which way the workspaces and Back and Forward go; the
-                // note says what it does now, wrapping in any language.)
-                ui.check("Natural swiping", t.natural_swiping(), |s, v| tuned(s, |t| t.natural_swipe = Some(v)));
-                ui.note(if t.natural_swiping() { "Workspaces and pages follow your fingers." } else { "Fingers to the right bring in the next workspace and go forward." });
-            });
-        },
-    );
+    ui.settings_section("Scrolling", |ui| {
+        let speed = t.scroll_speed as f32;
+        ui.slider("scroll-speed", speed, 0.25..=3.0, |s| s.step(0.05).label("Scrolling speed").value_text(format!("{speed:.2}×")), |s, v| tuned(s, |t| t.scroll_speed = v as f64));
+        ui.check("Keep scrolling after a flick", t.momentum, |s, v| tuned(s, |t| t.momentum = v));
+        let glide = t.glide as f32;
+        ui.enabled_if(t.momentum, |ui| {
+            ui.slider("glide", glide, 0.25..=3.0, |s| s.step(0.05).label("Glide").value_text(format!("{glide:.2}×")), |s, v| tuned(s, |t| t.glide = v as f64));
+        });
+        strings(ui, "scroll-method", "Scroll with:", &SCROLL_METHODS, &t.scroll_method, |s, v| tuned(s, |t| t.scroll_method = v));
+        ui.check("Pinch to zoom", t.pinch_zoom, |s, v| tuned(s, |t| t.pinch_zoom = v));
+    });
+    ui.settings_section("Clicking and Dragging", |ui| {
+        strings(ui, "button-map", "Two fingers:", &BUTTON_MAPS, &t.tap_button_map, |s, v| {
+            tuned(s, |t| {
+                t.clickfinger_button_map = v.clone();
+                t.tap_button_map = v;
+            })
+        });
+        let drags = DRAGS;
+        let width = popup_width(ui);
+        ui.choose("three-finger-drag", &drags, &t.three_finger_drag, |f| f.label("Drag with:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.three_finger_drag = v));
+        // Fork: the workspace swipe's fingers (fork.rs).
+        crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);
+        ui.enabled_if(t.tap_to_click && t.tap_and_drag, |ui| {
+            strings(ui, "drag-lock", "After tap and drag:", &DRAG_LOCKS, &t.drag_lock, |s, v| tuned(s, |t| t.drag_lock = v));
+        });
+        strings(ui, "accel", "Acceleration:", &ACCELS, &t.accel_profile, |s, v| tuned(s, |t| t.accel_profile = v));
+    });
+    // Swipes app_server keeps (its `swipe.rs`): workspaces on
+    // three fingers or four, both overviews on three. A personal
+    // choice: no profile sets it.
+    ui.settings_section("Swiping", |ui| {
+        let three = t.workspace_fingers();
+        let swipes = SWIPES;
+        let width = popup_width(ui);
+        ui.choose("three-finger-swipe", &swipes, &three, |f| f.label("Three fingers:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.workspace_swipe = Some(v)));
+        ui.note(if three == 3 { "Four fingers sideways go back and forward." } else { "Four fingers sideways switch workspaces." });
+        ui.note("Three fingers up open the Overview, and down close it.");
+        // (libinput makes a drag of what the fingers dragging take
+        // would swipe: none of it reaches app_server or a window.)
+        match t.three_finger_drag {
+            3 => ui.note("Dragging with three fingers is on, so three-finger swipes do nothing."),
+            4 => ui.note("Dragging with four fingers is on, so four-finger swipes do nothing."),
+            _ => {}
+        }
+        // (Which way the workspaces and Back and Forward go; the
+        // note says what it does now, wrapping in any language.)
+        ui.check("Natural swiping", t.natural_swiping(), |s, v| tuned(s, |t| t.natural_swipe = Some(v)));
+        ui.note(if t.natural_swiping() { "Workspaces and pages follow your fingers." } else { "Fingers to the right bring in the next workspace and go forward." });
+    });
 }
 
 /// A remapper's own pointer ("keyd virtual pointer"): the mice it has
@@ -522,67 +496,52 @@ fn problem(ui: &mut Ui, text: String) {
     }));
 }
 
-fn mice_boxes(ui: &mut Ui, devices: Option<&[InputDeviceInfo]>) {
+fn mice_boxes(ui: &mut Ui, devices: Option<&[InputDeviceInfo]>, selected: Option<&str>) {
     let all = devices.unwrap_or(&[]);
     if let Some(r) = all.iter().find_map(remapper) {
         problem(ui, olo_kit::tr!("{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.", r));
     }
     let found: Vec<&InputDeviceInfo> = all.iter().filter(|d| d.kind == DeviceKind::Mouse && remapper(d).is_none() && d.bus != "virtual").collect();
-    // (Two columns: the mice found, and what's for every mouse, the
-    // computer's own pointing stick above it.)
-    // (The wheel's speed under the mice: the other column has the
-    // pointing stick and what's for every mouse.)
-    let mice = ui.collect(|ui| {
-        for d in found.iter().filter(|d| !d.pointing_stick) {
-            one_mouse(ui, d);
+    // Match the selected model by the key used to save its tuning. A
+    // hotplug can reorder the list while the panel is open.
+    if !found.is_empty() {
+        let keys: Vec<_> = found.iter().map(|d| mice::key(d.vendor, d.product)).collect();
+        let index = keys.iter().position(|k| Some(k.as_str()) == selected);
+        let mut names = vec![olo_kit::words::of("Mouse defaults")];
+        names.extend(found.iter().map(|d| SharedString::from(mouse_title(d))));
+        let select = ui.on_view(move |view, index: &usize, cx| {
+            if let Some(st) = state_of(view) {
+                st.mouse = index.checked_sub(1).and_then(|i| keys.get(i).cloned());
+                cx.notify();
+            }
+        });
+        ui.add(olo_kit::widgets::MenuField::new("mouse-device", names, index.map_or(0, |i| i + 1)).label("Device").divider(DIVIDER).width(popup_width(ui)).on_change(select));
+        if let Some(i) = index {
+            one_mouse(ui, found[i]);
+            return;
         }
-        wheel(ui);
-    });
-    let every = ui.collect(|ui| {
-        for d in found.iter().filter(|d| d.pointing_stick) {
-            one_mouse(ui, d);
-        }
-        every_mouse(ui, devices, found.is_empty());
-    });
-    if mice.is_empty() {
-        for e in every {
-            ui.add(e);
-        }
-    } else {
-        ui.add_columns(mice, every);
     }
+    every_mouse(ui, devices, found.is_empty());
 }
 
 /// What's for every mouse: how the others move, the buttons, focus.
 fn every_mouse(ui: &mut Ui, devices: Option<&[InputDeviceInfo]>, none: bool) {
     let s = ui.s.clone();
-    ui.bbox(if none { "Mice" } else { "Other Mice" }, |ui| {
+    ui.settings_section("Mouse defaults", |ui| {
         match devices {
             None => ui.note("Looking…"),
             Some(_) if none => ui.note("No mouse is connected. These settings are for any you connect."),
             Some(_) => ui.note("For the mice set to follow the others, and any you connect."),
         }
-        ui.slider("mouse-speed", s.mouse_speed as f32, -1.0..=1.0, |sl| sl.step(0.05).label("Mouse speed").limits("Slow", "Fast"), |s, v| s.mouse_speed = v as f64);
+        ui.slider("mouse-speed", s.mouse_speed as f32, -1.0..=1.0, |sl| sl.step(0.05).label("Mouse speed").value_text(format!("{:.2}", s.mouse_speed)), |s, v| s.mouse_speed = v as f64);
         strings(ui, "mouse-accel", "Acceleration:", &ACCELS, &s.touchpad.mouse_accel_profile, |s, v| s.touchpad.mouse_accel_profile = v);
-    });
-
-    ui.bbox("Buttons", |ui| {
         ui.check("Left-handed (swap the buttons)", s.touchpad.left_handed, |s, v| s.touchpad.left_handed = v);
         ui.check("Press both buttons for a middle click", s.touchpad.middle_emulation, |s, v| s.touchpad.middle_emulation = v);
     });
-    // What is the pointer's, whichever device moves it: where the focus
-    // goes, and how long it rests on something before its tooltip shows
-    // (Ben, 2026-11-26: "add a pref to be able to change it
-    // system-wide"). One box, "Pointer" (it was "Focus", of the one
-    // check box): a box of the tips' own, with a slider, stood 111
-    // points past the window with mice connected, and 50 in the other
-    // column (the lint's fixture: both columns are near the screen's
-    // height then); and the two pointer-wide settings stood apart
-    // (Opus 5.5's look). A row with a menu is 30 points.
-    ui.bbox("Pointer", |ui| {
+    wheel(ui);
+    ui.settings_section("Mouse and touchpad", |ui| {
         ui.check("Focus follows the pointer", s.focus_follows_mouse, |s, v| s.focus_follows_mouse = v);
         tips(ui);
-        ui.note("Both are for every program, and for the touchpad too.");
     });
 }
 
@@ -590,9 +549,9 @@ fn every_mouse(ui: &mut Ui, devices: Option<&[InputDeviceInfo]>, none: bool) {
 fn wheel(ui: &mut Ui) {
     let speed = ui.s.wheel_speed as f32;
     let natural = ui.s.touchpad.mouse_natural();
-    ui.bbox("Wheel", |ui| {
-        ui.slider("wheel-speed", speed, 0.25..=3.0, |sl| sl.step(0.05).label("Scrolling speed").value_text(format!("{speed:.2}×")).limits("Slow", "Fast"), |s, v| s.wheel_speed = v as f64);
-        ui.note("A notch scrolls as far in Chrome and other programs as in Olo’s apps.");
+    ui.settings_section("Wheel", |ui| {
+        ui.slider("wheel-speed", speed, 0.25..=3.0, |sl| sl.step(0.05).label("Scrolling speed").value_text(format!("{speed:.2}×")), |s, v| s.wheel_speed = v as f64);
+
         // Apart from the touchpad's: a pad scrolled naturally and a wheel
         // the usual way is a common pairing.
         ui.check("Natural scrolling (content follows the wheel)", natural, |s, v| s.touchpad.mouse_natural_scroll = Some(v));
@@ -614,7 +573,7 @@ fn tip_choice(ms: u32) -> usize {
 /// in every program of Olo's: a row with a menu.
 fn tips(ui: &mut Ui) {
     let chosen = tip_choice(ui.s.tip_delay_ms);
-    let names = TIP_WAITS.iter().map(|(_, name)| olo_kit::words::of_text(*name)).collect();
+    let names = TIP_WAITS.iter().map(|(_, name)| olo_kit::words::of_text(name)).collect();
     let label = olo_kit::words::of_text("Tooltips show after:");
     // (Its menu under Acceleration's, a box up: one divider for both, and
     // one right edge, the box's.)
@@ -635,15 +594,16 @@ fn tips(ui: &mut Ui) {
     );
 }
 
-/// A mouse: what it is, how it's set up, what is known about it.
+fn mouse_title(d: &InputDeviceInfo) -> String {
+    if d.pointing_stick { "TrackPoint".to_owned() } else { mice::identify(&d.name, d.vendor, d.product).map_or_else(|| d.name.clone(), mice::Model::full_name) }
+}
+
 fn one_mouse(ui: &mut Ui, d: &InputDeviceInfo) {
     let model = mice::identify(&d.name, d.vendor, d.product);
-    // (A ThinkPad's pointing stick, whatever the kernel named it.)
-    let title = if d.pointing_stick { "TrackPoint".to_owned() } else { model.map_or_else(|| d.name.clone(), mice::Model::full_name) };
     let key = mice::key(d.vendor, d.product);
     let s = ui.s.clone();
-    ui.bbox(&title, |ui| {
-        let mut facts: Vec<String> = Vec::new();
+    ui.settings_section(if d.pointing_stick { "TrackPoint" } else { "This Mouse" }, |ui| {
+        let mut facts = vec![mouse_title(d)];
         match model {
             Some(m) => {
                 facts.extend(m.sensor.map(|s| format!("{s} sensor")));
@@ -686,14 +646,14 @@ fn one_mouse(ui: &mut Ui, d: &InputDeviceInfo) {
         });
         let class = model.map_or(Class::Everyday, |m| m.class);
         match s.mice.get(&key) {
-            None => ui.note(olo_kit::tr!("Follows Other Mice below. Recommended for it: {}.", class.short())),
+            None => ui.note(olo_kit::tr!("Recommended for it: {}.", class.short())),
             Some(t) if t.profile == "custom" => {
                 let k = key.clone();
                 ui.slider(
                     &format!("mouse-speed-{key}"),
                     t.speed as f32,
                     -1.0..=1.0,
-                    |sl| sl.step(0.05).label("Speed").limits("Slow", "Fast"),
+                    |sl| sl.step(0.05).label("Speed").value_text(format!("{:.2}", t.speed)),
                     move |s, v| {
                         if let Some(t) = s.mice.get_mut(&k) {
                             t.speed = v as f64;
@@ -778,15 +738,15 @@ mod tip_tests {
 mod width_tests {
     use super::*;
 
-    /// The window leaves each of its pop-ups, a box's width, room for its
+    /// The window leaves each menu room for its
     /// label and the longest of its choices: none of them cut short
     /// ("Secondary click (three: middle)" was, at 784). Every menu of the
     /// panel's is in `menus` (Click pressure and Profile were left out).
     #[test]
     fn every_choice_fits_its_popup() {
         let width = window_width() as f32;
-        assert!(width >= 784.0 && width % 2.0 == 0.0, "{width}");
-        let room = ((width - 4.0 * m::WINDOW_INSET - crate::form::COLUMN_GAP) / 2.0 - 2.0 * m::BOX_INSET).floor();
+        assert!(width >= 530.0 && width % 2.0 == 0.0, "{width}");
+        let room = crate::windows::page_width(width);
         let menus = menus();
         assert_eq!(menus.len(), 11 + crate::fork::touchpad_menus().len());
         let font = style::ui_font(olo_kit::FontWeight::NORMAL);

@@ -569,21 +569,34 @@ impl Db {
         Ok(OldTerminals::Gone { cursors, events_left, notices_left })
     }
 
-    pub(crate) fn integrations<T: serde::de::DeserializeOwned>(&self, project: &str, kind: &str) -> Result<Vec<T>, DbError> {
+    pub(crate) fn all_skills(&self) -> Result<Vec<olo_armada_proto::integrations::Installed>, DbError> {
         let c = self.conn.lock().unwrap();
-        let mut q = c.prepare("SELECT details FROM integrations WHERE project=?1 AND kind=?2 ORDER BY name")?;
-        q.query_map(params![project, kind], |row| row.get::<_, String>(0))?
-            .map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+        let mut q = c.prepare("SELECT details FROM integration_entries WHERE id IN (SELECT id FROM integration_members WHERE kind='skill')")?;
+        q.query_map([], |row| row.get::<_, String>(0))?.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
-    pub(crate) fn save_integration<T: serde::Serialize>(&self, project: &str, kind: &str, name: &str, value: Option<&T>) -> Result<(), DbError> {
+    pub(crate) fn integrations<T: serde::de::DeserializeOwned>(&self, project: &str, kind: &str) -> Result<Vec<T>, DbError> {
         let c = self.conn.lock().unwrap();
+        let mut q = c.prepare(
+            "SELECT details FROM integration_members JOIN integration_entries USING(id)
+            WHERE project=?1 AND kind=?2 ORDER BY name",
+        )?;
+        q.query_map(params![project, kind], |row| row.get::<_, String>(0))?.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    pub(crate) fn save_integration<T: serde::Serialize>(&self, id: &str, projects: &[String], kind: &str, name: &str, value: Option<&T>) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap();
+        let tx = write_tx(&c)?;
+        tx.execute("DELETE FROM integration_entries WHERE id=?1", [id])?;
         if let Some(value) = value {
-            c.execute("INSERT OR REPLACE INTO integrations(project,kind,name,details) VALUES(?1,?2,?3,?4)",
-                params![project, kind, name, serde_json::to_string(value)?])?;
-        } else {
-            c.execute("DELETE FROM integrations WHERE project=?1 AND kind=?2 AND name=?3", params![project, kind, name])?;
+            tx.execute("INSERT INTO integration_entries VALUES(?1,?2)", params![id, serde_json::to_string(value)?])?;
+            for project in projects.iter().map(String::as_str).chain(projects.is_empty().then_some("")) {
+                if let Err(e) = tx.execute("INSERT INTO integration_members VALUES(?1,?2,?3,?4)", params![id, project, kind, name]) {
+                    return Err(if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) { DbError::Exists("That name is already in use in this scope.".into()) } else { e.into() });
+                }
+            }
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2312,6 +2325,31 @@ impl Db {
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
+    // The index on (tree_id, updated_at) breaks ties by rowid. Unlike a
+    // page offset, this boundary stays put when a new run arrives or a
+    // job changes archive state. A job update also invalidates the listing.
+    pub(crate) fn job_history(&self, tree_id: &str, before: Option<(i64, i64)>) -> Result<olo_armada_proto::helm::HistoryPage, DbError> {
+        use olo_armada_proto::helm::{HISTORY_PAGE, HistoryPage, Run};
+        let (at, id) = before.unwrap_or((i64::MAX, i64::MAX));
+        let c = self.conn.lock().unwrap();
+        let mut stmt = c.prepare_cached(
+            "SELECT record_json, updated_at, rowid FROM jobs WHERE tree_id = ?1 AND (updated_at, rowid) < (?2, ?3)
+             ORDER BY updated_at DESC, rowid DESC LIMIT ?4",
+        )?;
+        let mut rows = stmt.query(params![tree_id, at, id, HISTORY_PAGE as i64 + 1])?;
+        let mut runs = Vec::with_capacity(HISTORY_PAGE);
+        let mut last = None;
+        while let Some(row) = rows.next()? {
+            if runs.len() == HISTORY_PAGE {
+                return Ok(HistoryPage { runs, before: last });
+            }
+            let job: JobRecord = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            runs.push(Run::from(job));
+            last = Some((row.get(1)?, row.get(2)?));
+        }
+        Ok(HistoryPage { runs, before: None })
+    }
+
     /// Tree `tree_id`'s jobs, newest first: every one not ended, and the newest 200 besides
     /// of those `listed` asks for (the newest 200 of each, where both). (Its newest 200 alone
     /// left out a long build under 200 quick ones: running, it was in neither the app's Jobs
@@ -2890,6 +2928,7 @@ fn vault_item_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultItemSummary> {
         username: r.get(5)?,
         source_op_ref: r.get(6)?,
         field_keys: serde_json::from_str(&keys_s).unwrap_or_default(),
+        tags: Vec::new(), key_use: None, ask_before_signing: None,
         created_by: r.get(8)?,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
@@ -3113,6 +3152,19 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
 
 fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     init_tables(c)?;
+    // An empty project key has always meant every project. Keep the original
+    // IDs, revisions and copy records until the skill files are safe.
+    if c.prepare("SELECT 1 FROM integrations LIMIT 1")?.exists([])? {
+        let tx = write_tx(c)?;
+        tx.execute_batch(
+            "INSERT INTO integration_entries
+            SELECT json_extract(details,'$.id'), CASE project WHEN '' THEN details
+            ELSE json_set(details,'$.projects',json_array(project)) END FROM integrations;
+            INSERT INTO integration_members SELECT json_extract(details,'$.id'), project, kind, name FROM integrations;
+            DELETE FROM integrations;",
+        )?;
+        tx.commit()?;
+    }
     // (Added by ARMADA-HOST-1 D to an inbox an earlier build made: what an entry is, and
     // the road it was given by.)
     let has = |column: &str| -> rusqlite::Result<bool> {
@@ -3448,6 +3500,18 @@ fn init_tables(c: &Connection) -> Result<(), rusqlite::Error> {
             details TEXT NOT NULL,
             PRIMARY KEY(project,kind,name)
         );
+        CREATE TABLE IF NOT EXISTS integration_entries (
+            id TEXT PRIMARY KEY,
+            details TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS integration_members (
+            id TEXT NOT NULL REFERENCES integration_entries(id) ON DELETE CASCADE,
+            project TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            PRIMARY KEY(project, kind, name)
+        );
+        CREATE INDEX IF NOT EXISTS integration_by_id ON integration_members(id);
         CREATE TABLE IF NOT EXISTS port_forwards (
             id TEXT PRIMARY KEY,
             tree_id TEXT NOT NULL REFERENCES trees(tree_id) ON DELETE CASCADE,

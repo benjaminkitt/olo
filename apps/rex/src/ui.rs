@@ -3700,7 +3700,7 @@ impl RexWindow {
             c if c.starts_with("host.move:") => open_move(&hub, c.trim_start_matches("host.move:")),
             // (What the pane's host may do here: Preferences ▸ Rex, on
             // Hosts, at that host; as its window's Permissions… does.)
-            "host.permissions" => olo_kit::app_menu::open_settings(&format!("rex/host:{}", self.active_host)),
+            "host.permissions" => olo_kit::app_menu::open_settings(&format!("rex/host:{}:permissions", self.active_host)),
             // (A host named by its key: for agents, and the page's pictures.)
             // (`host.manage:KEY`, or `host.manage:KEY:TAB` on a tab of it by
             // name, `rex`, `olo`, `files`, `screens` or `tweaks`: agents
@@ -4978,25 +4978,14 @@ impl RexWindow {
         let look = theme::palette();
         if !self.last_look.as_ref().is_some_and(|(mode, id)| *mode == look.mode && *id == look.terminal.id) {
             self.last_look = Some((look.mode, look.terminal.id.clone()));
-            let new_theme = {
-                let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-                themes::resolve_theme(&st.settings, &look)
-            };
-            let blocks: Vec<_> = {
-                let mut st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.active_theme = new_theme.clone();
-                st.blocks.values().cloned().collect()
-            };
-            for br in blocks {
-                let _ = br.lock().unwrap_or_else(|e| e.into_inner()).apply_theme(&new_theme);
-            }
+            hub.recolour(|settings| themes::resolve_theme(settings, &look));
             if let Some(pv) = &self.panes_view {
                 pv.update(cx, |_, cx| cx.invalidate());
             }
         }
 
         let settings = hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings.clone();
-        let active_theme = hub.state.lock().unwrap_or_else(|e| e.into_inner()).active_theme.clone();
+        let active_theme = hub.state.lock().unwrap_or_else(|e| e.into_inner()).active_theme();
         if let Some((hk, sid)) = &self.created_session {
             let ready = hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(hk).is_some_and(|h| h.sessions.contains_key(sid));
             if ready {
@@ -5572,6 +5561,8 @@ impl RexWindow {
             // selecting one doesn't insert it into a rex terminal".
             // `tools/dev/insert-check`.)
             .on_text_input(cx.text_input())
+            // (Keys repeat in a terminal, and no accents show: `TextPurpose`.)
+            .text_purpose(olo_kit::TextPurpose::Terminal)
             .child(menu_bar)
             .child(body_row);
 
@@ -8021,7 +8012,7 @@ impl View for PanesView {
             let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(h) = st.hosts.get(hk) else { return div() };
             let Some(sess) = h.sessions.get(sid) else { return div() };
-            (st.settings.clone(), st.active_theme.clone(), hk.clone(), h.label.clone(), h.is_local, sess.clone())
+            (st.settings.clone(), st.active_theme(), hk.clone(), h.label.clone(), h.is_local, sess.clone())
         };
         let Some(win_view) = sess.active_window().or_else(|| sess.windows.first()).cloned() else { return div() };
 

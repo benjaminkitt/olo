@@ -770,6 +770,9 @@ Over {}
 About…
 Over…
 
+Above the Tray
+Boven het systeemvak
+
 Acceleration:
 Versnelling:
 
@@ -2223,6 +2226,9 @@ Onderaan
 At the Start
 Aan het begin
 
+At the Top
+Bovenaan
+
 At the start
 Aan het begin
 
@@ -2978,6 +2984,24 @@ Camera kan het beeld van {} niet lezen.
 Camera couldn’t open {}.
 Camera kon {} niet openen.
 
+Camera key failed
+Cameratoets mislukt
+
+Camera not found
+Camera niet gevonden
+
+Camera off
+Camera uit
+
+Camera on
+Camera aan
+
+Camera still off
+Camera nog uit
+
+Camera still on
+Camera nog aan
+
 Can't make {}: {}
 {} maken mislukt: {}
 
@@ -3073,18 +3097,6 @@ Ongeschreven gegevens in het geheugen begrenzen
 
 Caps Lock is another Control key
 Caps Lock als extra Control-toets gebruiken
-
-Turn on another display before switching off {}.
-Zet een ander beeldscherm aan voordat je {} uitzet.
-
-Olo couldn’t switch off {}. It’s still on.
-Olo kon {} niet uitzetten. Het scherm staat nog aan.
-
-Olo couldn’t restore the previous settings for {}. Check the display settings.
-Olo kon de vorige instellingen voor {} niet herstellen. Controleer de beeldscherminstellingen.
-
-{} is switched off.
-{} staat uit.
 
 Capture Client Requests Again
 Clientverzoeken opnieuw vastleggen
@@ -3351,11 +3363,20 @@ Choose None of These {n}
 one: Selectie van {n} onderdeel opheffen
 other: Selectie van deze {n} onderdelen opheffen
 
+Choose Problems
+Problemen kiezen
+
+Choose Recommendations
+Aanbevelingen kiezen
+
 Choose SSH Key…
 SSH-sleutel kiezen…
 
 Choose Selected
 Selectie kiezen
+
+Choose Suggestions
+Suggesties kiezen
 
 Choose These {n}
 one: {n} onderdeel kiezen
@@ -3642,6 +3663,9 @@ Klik op een ring om een map te openen, of in het midden om terug te gaan. Sleep 
 
 Click a shortcut to give it other keys.
 Klik op een sneltoets om andere toetsen toe te wijzen.
+
+Click a workspace to switch to it. Drag a window to another workspace to move it.
+Klik op een werkblad om ernaartoe te gaan. Sleep een venster naar een ander werkblad om het te verplaatsen.
 
 Click an event to see it here; double-click it to change it.
 Klik op een afspraak om die hier te bekijken. Dubbelklik om die te wijzigen.
@@ -5098,6 +5122,9 @@ Deskbar kan alleen rechtsboven inklappen, waar hij geen venster bedekt.
 Deskbar shows: {}
 Deskbar toont: {}
 
+Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
+Deskbar is gestopt. Olo heeft vijf keer geprobeerd Deskbar opnieuw te starten. Selecteer Deskbar in Diensten om het logboek te bekijken of Deskbar opnieuw te starten.
+
 Deskbar:
 Deskbar:
 
@@ -5408,6 +5435,9 @@ Niet annuleren
 
 Don’t Make It
 Niet maken
+
+Don’t Save
+Niet opslaan
 
 Don’t Trust
 Niet vertrouwen
@@ -6183,6 +6213,9 @@ Helderheid van de rest van het scherm
 
 Everything it needs looked for, in {}.
 In {} is nagegaan of alle benodigde gegevens aanwezig zijn.
+
+Exit Full Screen
+Volledig scherm verlaten
 
 Exit code
 Afsluitcode
@@ -7525,6 +7558,9 @@ Cachetreffers
 Hold Fn (🌐) for F1 to F12.
 Houd Fn (🌐) ingedrukt voor F1 tot en met F12.
 
+Hold a letter for its accents
+Letter ingedrukt houden voor accenten
+
 Hold duration:
 Duur van indrukken:
 
@@ -7659,6 +7695,9 @@ IMAP over TLS gebruikt poort 993.
 
 INI
 INI
+
+Leftovers
+Restanten
 
 IP Address: {}
 IP-adres: {}
@@ -8063,6 +8102,9 @@ Hulpprogramma installeren…
 Install the Rule
 Regel installeren
 
+Install the Service
+Dienst installeren
+
 Install the Vault service again if it doesn’t start.
 Installeer de kluisdienst opnieuw als deze niet start.
 
@@ -8441,8 +8483,23 @@ Volgende camera
 No Camera
 Geen camera
 
+No app can use it
+Geen app kan hem gebruiken
+
+No built-in camera
+Geen ingebouwde camera
+
+Olo Doctor sets up this key
+Olo Doctor stelt deze toets in
+
 Olo can’t verify the fan record
 Olo kan de ventilatorgegevens niet controleren
+
+Olo couldn’t confirm it’s the same camera
+Niet bevestigd als dezelfde
+
+Olo couldn’t read the cameras
+Olo kon de camera’s niet lezen
 
 Olo couldn’t save your Chrome choice. Try again or choose Download Olo’s Own.
 Olo kon uw Chrome-keuze niet opslaan. Probeer het opnieuw of kies ‘Olo’s eigen downloaden’.
@@ -8453,8 +8510,20 @@ Olo heeft op deze computer geen camera gevonden.
 Olo isn’t allowed to open {}.
 Olo mag {} niet openen.
 
+Olo couldn’t turn off {}
+Olo kon {} niet uitzetten
+
+Olo couldn’t turn on {}
+Olo kon {} niet aanzetten
+
 Olo saved your choice but couldn’t start the installed Chrome.
 Olo heeft uw keuze opgeslagen, maar kon de geïnstalleerde Chrome niet starten.
+
+Olo's camera key service is out of date
+De dienst voor de cameratoets van Olo is verouderd
+
+Olo's camera service runs (olo-camera.service). Only a press of the key turns the camera back on.
+De cameradienst van Olo draait (olo-camera.service). Alleen een druk op de toets zet de camera weer aan.
 
 Olo’s fan curve
 Olo’s ventilatorcurve
@@ -8522,6 +8591,15 @@ De camera stopte toen de video begon.
 The photo couldn’t be saved: {}
 De foto kon niet worden bewaard: {}
 
+The camera key can turn the camera off
+De cameratoets kan de camera uitzetten
+
+The camera key can't turn the camera off
+De cameratoets kan de camera niet uitzetten
+
+The keyboard's camera key can turn the built-in camera off for every program at once, its infrared camera too, so Face unlock waits. Only another press of the key turns it back on. No program can, even by sending the key. The kernel does the switching, which only the administrator can allow. The fix installs olo-camera.service, which runs olo-camera-key as root. It reads the key from the keyboard itself.
+De cameratoets van het toetsenbord kan de ingebouwde camera voor alle programma’s tegelijk uitzetten, ook de infraroodcamera, zodat ontgrendelen met je gezicht wacht. Alleen nog een druk op de toets zet hem weer aan. Geen programma kan dat, ook niet door de toets te sturen. De kernel doet het omschakelen, en alleen de beheerder kan dat toestaan. De reparatie installeert olo-camera.service, dat olo-camera-key als root uitvoert. Het leest de toets rechtstreeks van het toetsenbord.
+
 The power modes can't set the fans
 De energiemodi kunnen de ventilatoren niet instellen
 
@@ -8552,6 +8630,9 @@ De video kon niet worden bewaard: {}
 The video couldn’t be started: {}
 De video kon niet worden gestart: {}
 
+The workspace pager appears when Deskbar is in a corner.
+Het werkbladoverzicht verschijnt als Deskbar in een hoek staat.
+
 There isn’t enough USB bandwidth for {}.
 Er is niet genoeg USB-bandbreedte voor {}.
 
@@ -8563,6 +8644,13 @@ Zelfontspanner:
 
 Video
 Video
+
+Remove the partial files from {n} interrupted downloads.
+one: Wat {n} onderbroken download achterliet, wordt verwijderd.
+other: Wat {n} onderbroken downloads achterlieten, wordt verwijderd.
+
+Clean pacman’s package cache?
+Pakketcache van pacman opschonen?
 
 Your account can’t read {}.
 Uw account kan {} niet lezen.
@@ -8620,6 +8708,13 @@ de geluidsserver is gestopt
 
 there was no microphone
 er was geen microfoon
+
+Update the Service
+Dienst bijwerken
+
+{n} interrupted downloads
+one: {n} onderbroken download
+other: {n} onderbroken downloads
 
 {} from {} replaces {}, which is removed.
 {} uit {} vervangt {}, dat wordt verwijderd.
@@ -11008,6 +11103,9 @@ Nice
 Night Mode
 Nachtmodus
 
+Night Shift
+Night Shift
+
 Nix
 Nix
 
@@ -11155,8 +11253,11 @@ Geen schepen op zee
 No To-Do Chosen
 Geen taak geselecteerd
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Geen VPN’s. Importeer een WireGuard-configuratie of voeg een VPN toe via de app van de aanbieder.
+No VPNs
+Geen VPN’s
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Importeer een WireGuard-configuratie of voeg een VPN toe via de app van de aanbieder.
 
 No account
 Geen account
@@ -12772,6 +12873,9 @@ Bewaarde groep openen
 Open Screenshot
 Schermafdruk openen
 
+Open Services
+Diensten openen
+
 Open Sign-In Page
 Aanmeldpagina openen
 
@@ -12936,6 +13040,9 @@ Volgorde:
 
 Original
 Original
+
+Orrery
+Orrery
 
 Other
 Overig
@@ -14015,6 +14122,9 @@ Regen en ijsregen
 
 Rain and snow
 Regen en sneeuw
+
+Raise Limit…
+Limiet verhogen…
 
 Raise Soft Limit to Hard
 Zachte limiet tot harde limiet verhogen
@@ -16273,6 +16383,9 @@ Andere meldingen van de telefoon tonen
 Show the places a window can go
 Plekken tonen waar een venster heen kan
 
+Show the time
+Tijd tonen
+
 Show typing immediately
 Typen direct tonen
 
@@ -16512,6 +16625,9 @@ Slapend
 
 Sleet
 Natte sneeuw
+
+Slipstream
+Slipstream
 
 Slot {}
 Plaats {}
@@ -21242,6 +21358,12 @@ Werkblad 8
 Workspace 9
 Werkblad 9
 
+Workspace Pager
+Werkbladoverzicht
+
+Workspace {}
+Werkblad {}
+
 Workspace:
 Werkblad:
 
@@ -21673,6 +21795,9 @@ other: en nog {n} panelen
 and {} more
 en nog {}
 
+another action replaced the quit
+Een andere actie heeft het afsluiten vervangen.
+
 another program set the fans’ curves
 een ander programma heeft de ventilatorcurves ingesteld
 
@@ -21717,6 +21842,9 @@ hoogstens {}
 
 at once
 meteen
+
+at the bottom
+onderaan
 
 at {}
 om {}
@@ -23068,6 +23196,9 @@ minder dan een minuut
 
 under a second
 minder dan een seconde
+
+under the tray
+onder het systeemvak
 
 unknown
 onbekend
@@ -24445,6 +24576,18 @@ De automatische modus heeft {} gestopt: een bericht laat het niet verdergaan. Ty
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 {} is gestopt, alle bestanden staan er nog. Opnieuw proberen gaat verder waar het was; Teruggaan start {} opnieuw zoals het was.
 
+Turn on another display before switching off {}.
+Zet een ander beeldscherm aan voordat je {} uitzet.
+
+Olo couldn’t switch off {}. It’s still on.
+Olo kon {} niet uitzetten. Het scherm staat nog aan.
+
+Olo couldn’t restore the previous settings for {}. Check the display settings.
+Olo kon de vorige instellingen voor {} niet herstellen. Controleer de beeldscherminstellingen.
+
+{} is switched off.
+{} staat uit.
+
 {} is the host’s own address: it isn’t opened here.
 {} is het eigen adres van de host: het wordt hier niet geopend.
 
@@ -25044,6 +25187,9 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 
 {} wasn’t stopped: {}.
 {} is niet gestopt: {}.
+
+{} went while it was off
+{} is verdwenen
 
 {} were not imported. “{}”: {}
 {} zijn niet geïmporteerd. ‘{}’: {}
@@ -26504,6 +26650,9 @@ Doctor kon de OpenSSH-instellingen niet herstellen. Controleer het bestand voord
 
 OpenSSH prefers ML-KEM.
 OpenSSH geeft ML-KEM voorrang.
+
+This computer’s own OpenSSH settings already prefer ML-KEM.
+De OpenSSH-instellingen van deze computer geven al de voorkeur aan ML-KEM.
 
 Choose the system upgrades to apply now.
 Kies welke systeemverbeteringen u nu wilt toepassen.
@@ -28292,6 +28441,12 @@ Controleer de netwerkverbinding en probeer het opnieuw. Gedownloade gegevens bli
 Try again: if the archive was damaged, it's downloaded again.
 Probeer het opnieuw. Een beschadigd archief wordt opnieuw gedownload.
 
+Another Olo installation is running.
+Er wordt al een andere installatie van Olo uitgevoerd.
+
+Wait for it to finish, then try again.
+Wacht tot deze klaar is en probeer het dan opnieuw.
+
 Make some room in your home folder, then try again.
 Maak ruimte vrij in uw persoonlijke map en probeer het opnieuw.
 
@@ -29957,11 +30112,11 @@ Slaapstand toestaan
 The other graphics card's power management failed
 Het energiebeheer van de andere grafische kaart is mislukt
 
-Linux's own driver for it (nouveau) couldn't start it: the card is newer than the driver knows.
-Het Linux-stuurprogramma (nouveau) kon de kaart niet starten. De kaart is te nieuw voor dit stuurprogramma.
+The nouveau module is loaded but does not control this card.
+De module nouveau is geladen, maar stuurt deze kaart niet aan.
 
-No driver is installed for it.
-Er is geen stuurprogramma voor deze kaart geïnstalleerd.
+Doctor could not check whether the driver package ({}) is installed.
+Doctor kon niet controleren of het stuurprogrammapakket ({}) is geïnstalleerd.
 
 Olo and its apps run on the built-in graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo en de apps gebruiken de ingebouwde grafische chip. Voor dagelijks gebruik is dat voldoende. Apps die de NVIDIA-kaart nodig hebben (games, CUDA) en beeldschermen op de uitgangen van de kaart kunnen de kaart echter niet vinden.
@@ -29972,8 +30127,11 @@ Olo en de apps gebruiken de andere grafische kaart. Voor dagelijks gebruik is da
 Olo and its apps run on the {} graphics, so nothing is missing day to day; an app asking for the NVIDIA card (a game, CUDA) won't find it, nor will a display plugged into a port it drives.
 Olo en de apps gebruiken de grafische chip van {}. Voor dagelijks gebruik is dat voldoende. Apps die de NVIDIA-kaart nodig hebben (games, CUDA) en beeldschermen op de uitgangen van de kaart kunnen de kaart echter niet vinden.
 
-NVIDIA's driver is installed: restart, and it's built for this kernel and started (the first start takes a few minutes longer).
-Het NVIDIA-stuurprogramma is geïnstalleerd. Start opnieuw op om het voor deze kernel te bouwen en te starten. De eerste keer duurt dit een paar minuten langer.
+The NVIDIA driver package ({}) is installed. Restart the computer. If the card still has no active driver, check that the NVIDIA module was built and loaded for the current kernel.
+Het NVIDIA-stuurprogrammapakket ({}) is geïnstalleerd. Start de computer opnieuw op. Als de kaart inactief blijft, controleer dan of de NVIDIA-module voor de huidige kernel is gebouwd en geladen.
+
+Secure Boot is on. Check that the kernel trusts the key used to sign the module.
+Secure Boot is ingeschakeld. Controleer of de kernel de sleutel vertrouwt waarmee de module is ondertekend.
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
 De correctie installeert het NVIDIA-stuurprogramma ({} uit de pakketbronnen van het systeem) en de kernelheaders om het voor deze kernel te bouwen. Start daarna opnieuw op. Registreer de ondertekeningssleutel van het stuurprogramma als de computer daarom vraagt (Secure Boot).
@@ -29996,8 +30154,8 @@ Geen van de ingestelde pakketbronnen bevat het NVIDIA-stuurprogramma. Schakel de
 NVIDIA's driver isn't in any repository this computer uses: on Fedora, turn on the third-party NVIDIA repository (or add RPM Fusion's), and Olo Doctor can install it.
 Geen van de ingestelde pakketbronnen bevat het NVIDIA-stuurprogramma. Schakel in Fedora de externe NVIDIA-pakketbron in of voeg die van RPM Fusion toe. Dan kan Olo Doctor het installeren.
 
-The NVIDIA graphics card has no working driver
-De NVIDIA-kaart heeft geen werkend stuurprogramma
+No driver is active for the NVIDIA graphics card
+Er is geen stuurprogramma actief voor de NVIDIA-videokaart
 
 Intel graphics decodes every video
 De grafische chip van Intel decodeert alle video’s
@@ -30183,20 +30341,26 @@ Linux vindt de audiochips ({}) maar weet niet hoe ze in deze computer zijn aange
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 Er zijn een nieuwere kernel en linux-firmware met de luidsprekerinstellingen voor deze computer nodig. Olo Doctor biedt de update aan zodra die beschikbaar is.
 
-A newer kernel and firmware are waiting, which may know it ({}): update the whole system in OS Updates, then restart to use the new kernel.
-Er staan een nieuwere kernel en firmware klaar die dit kunnen oplossen ({}). Werk het hele systeem bij via Systeemupdates en start daarna opnieuw op om de nieuwe kernel te gebruiken.
+A kernel update may restore sound.
+Een kernelupdate kan het geluid herstellen.
 
-A newer firmware is waiting, which may know it ({}): update the whole system in OS Updates.
-Er staat nieuwere firmware klaar die dit kan oplossen ({}). Werk het hele systeem bij via Systeemupdates.
+A firmware update may restore sound.
+Een firmware-update kan het geluid herstellen.
+
+Kernel and firmware updates may restore sound.
+Updates voor de kernel en de firmware kunnen het geluid herstellen.
+
+Update the whole system in OS Updates to install {}.
+Werk het hele systeem bij via Systeemupdates om {} te installeren.
 
 Open OS Updates
 Systeemupdates openen
 
-A newer kernel and firmware are waiting, which may know it: the fix installs {}; restart afterwards to use the new kernel.
-Een nieuwere kernel en firmware kunnen dit oplossen. Het herstel installeert {}. Start daarna opnieuw op om de nieuwe kernel te gebruiken.
+Olo Doctor will install {}.
+Olo Doctor installeert {}.
 
-A newer firmware is waiting, which may know it: the fix installs {}.
-Nieuwere firmware kan dit oplossen. Het herstel installeert {}.
+Restart the computer to use the new kernel.
+Start de computer opnieuw op om de nieuwe kernel te gebruiken.
 
 Install Driver Updates
 Stuurprogramma-updates installeren
@@ -30447,6 +30611,1076 @@ Werkbladen en pagina’s volgen uw vingers.
 
 Fingers to the right bring in the next workspace and go forward.
 Vingers naar rechts halen het volgende werkblad erbij en gaan vooruit.
+
+About Browser
+Over Browser
+
+About Olo Desktop…
+Over Olo Desktop…
+
+Add Bookmark
+Bladwijzer toevoegen
+
+Add Bookmark…
+Bladwijzer toevoegen…
+
+Add pages I visit to History
+Bezochte pagina’s aan de geschiedenis toevoegen
+
+Address Bar
+Adresbalk
+
+Agent is working
+Agent is bezig
+
+All Tabs
+Alle tabbladen
+
+All files
+Alle bestanden
+
+All sites
+Alle websites
+
+Allow notifications from this site for this visit?
+Meldingen van deze site toestaan tijdens dit bezoek?
+
+Allow this site to use your camera for this call?
+Mag deze site uw camera gebruiken voor dit gesprek?
+
+Allow this site to use your microphone for this call?
+Mag deze site uw microfoon gebruiken voor dit gesprek?
+
+Allowed
+Toegestaan
+
+Allowed once
+Eenmalig toegestaan
+
+Ask to save or update passwords
+Vragen om wachtwoorden te bewaren of bij te werken
+
+Audio
+Audio
+
+Autofill
+Automatisch invullen
+
+Autofill Card
+Kaartgegevens invullen
+
+Autofill Card ({})
+Kaartgegevens invullen ({})
+
+Autofill with Passwords
+Invullen met Passwords
+
+Back to Tab
+Terug naar tabblad
+
+Bing
+Bing
+
+Block
+Blokkeren
+
+Block on All Sites
+Op alle sites blokkeren
+
+Bluetooth is unavailable. Connect and touch your security key.
+Bluetooth is niet beschikbaar. Sluit uw beveiligingssleutel aan en raak deze aan.
+
+Bookmark
+Bladwijzer
+
+Bookmarks
+Bladwijzers
+
+Brave Search
+Brave Search
+
+Browser
+Browser
+
+Browser (Private)
+Browser (Privé)
+
+Browser Task Manager
+Taakbeheer van Browser
+
+Browser and Ladybird update together.
+Browser en Ladybird worden samen bijgewerkt.
+
+Browser and services
+Browser en diensten
+
+Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser vraagt waar u elk bestand wilt bewaren. Het bestandsvenster opent in Downloads.
+
+Browser cancelled the request because the window was not visible.
+Browser heeft het verzoek geannuleerd omdat het venster niet zichtbaar was.
+
+Browser cannot grant this permission.
+Browser kan deze toestemming niet geven.
+
+Browser can’t save bookmarks, history or tabs.
+Browser kan bladwijzers, geschiedenis en tabbladen niet opslaan.
+
+Browser cleared this site’s data.
+Browser heeft de gegevens van deze site gewist.
+
+Browser closed unexpectedly
+Browser is onverwacht gestopt
+
+Browser could not display the page bitmap.
+Browser kan de bitmap van de pagina niet weergeven.
+
+Browser could not open the page.
+Browser kan de pagina niet openen.
+
+Browser couldn’t clear all site data.
+Browser kon niet alle sitegegevens wissen.
+
+Browser couldn’t open the selected files.
+Browser kan de geselecteerde bestanden niet openen.
+
+Browser couldn’t prepare a PDF of this page.
+Browser kan geen pdf van deze pagina maken.
+
+Browser couldn’t read the document tree.
+Browser kan de documentstructuur niet lezen.
+
+Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+Browser kon Ladybird niet verifiëren. Installeer Browser opnieuw en controleer nogmaals.
+
+Browser couldn’t verify the site’s certificate.
+Browser kon het certificaat van de site niet controleren.
+
+Browser doesn’t trust the issuer of this certificate.
+Browser vertrouwt de uitgever van dit certificaat niet.
+
+Browser is using the camera and microphone. Click to stop both.
+Browser gebruikt de camera en microfoon. Klik om beide uit te schakelen.
+
+Browser is using the camera. Click to stop it.
+Browser gebruikt de camera. Klik om deze uit te schakelen.
+
+Browser is using the microphone. Click to stop it.
+Browser gebruikt de microfoon. Klik om deze uit te schakelen.
+
+Browser reloads these pages when you return. If memory runs low, it can free sleeping tabs sooner.
+Browser laadt deze pagina’s opnieuw als u terugkeert. Als er weinig geheugen vrij is, kan Browser slapende tabbladen eerder uit het geheugen verwijderen.
+
+Browser sends what you type to this provider only when you choose Search.
+Browser stuurt wat u typt pas naar deze zoekmachine als u Zoeken kiest.
+
+Browser will forget your visits when you close the last private window. Files you save will stay.
+Browser vergeet uw bezoeken zodra u het laatste privévenster sluit. Bestanden die u bewaart, blijven staan.
+
+Browser will remove cookies and stored data for this site and its embedded content. You may be signed out.
+Browser wist de cookies en opgeslagen gegevens van deze site en de ingesloten inhoud. Mogelijk word je uitgelogd.
+
+Browser will remove your recent pages and history suggestions. Bookmarks will stay.
+Browser verwijdert recente pagina’s en suggesties uit uw geschiedenis. Uw bladwijzers blijven behouden.
+
+CPU (s)
+CPU (s)
+
+Camera and microphone in use
+Camera en microfoon in gebruik
+
+Camera in use
+Camera in gebruik
+
+Cannot restore this page
+Kan deze pagina niet herstellen
+
+Capturing media
+Media opnemen
+
+Card
+Kaart
+
+Certificate error
+Certificaatfout
+
+Choose Files
+Bestanden kiezen
+
+Choose Search to send these words to the search provider.
+Kies Zoeken om deze woorden naar de zoekmachine te sturen.
+
+Choose a passkey in Passwords to sign in.
+Kies een passkey in Passwords om in te loggen.
+
+Choose a saved passkey to use on this page.
+Kies een bewaarde passkey voor deze pagina.
+
+Choose a username to fill.
+Kies een gebruikersnaam om in te vullen.
+
+Choose a window or screen to share with this site.
+Kies een venster of scherm om met deze site te delen.
+
+Choose how to use a passkey.
+Kies hoe u een passkey wilt gebruiken.
+
+Choose pages from 1 to {}.
+Kies pagina’s van 1 tot en met {}.
+
+Choose the account that needs a one-time code.
+Kies het account waarvoor u een eenmalige code nodig hebt.
+
+Choose the account whose password you want to fill.
+Kies het account waarvan u het wachtwoord wilt invullen.
+
+Choose the account you want to use.
+Kies het account dat u wilt gebruiken.
+
+Choose up to {} files at a time.
+Kies maximaal {} bestanden tegelijk.
+
+Clear Data
+Gegevens wissen
+
+Clear Site Data…
+Sitegegevens wissen…
+
+Clear browsing history?
+Browsegeschiedenis wissen?
+
+Clear site data?
+Sitegegevens wissen?
+
+Clearing a block lets sites ask for permission. To change one site’s access, open Site Permissions in Browser.
+Als u een blokkering opheft, kunnen sites om toestemming vragen. Open Sitemachtigingen in Browser om de toegang van één site te wijzigen.
+
+Clipboard access
+Toegang tot klembord
+
+Close Find
+Zoeken sluiten
+
+Close another tab to free memory, then reload this page.
+Sluit een ander tabblad om geheugen vrij te maken en laad deze pagina opnieuw.
+
+Close “{}”? Any work you haven’t saved may be lost. Other tabs that share its process will stay open.
+“{}” sluiten? U kunt niet-bewaard werk verliezen. Andere tabbladen die dit proces delen, blijven open.
+
+Closing Browser now will stop unfinished downloads.
+Als u Browser nu sluit, stoppen lopende downloads.
+
+Complete
+Voltooid
+
+Compositor
+Compositor
+
+Computed value
+Berekende waarde
+
+Connect and touch a security key to create the passkey.
+Sluit een beveiligingssleutel aan en raak deze aan om de passkey te maken.
+
+Connect and touch your security key to sign in.
+Sluit uw beveiligingssleutel aan en raak deze aan om in te loggen.
+
+Connecting to your phone…
+Verbinden met uw telefoon…
+
+Console
+Console
+
+Content peak
+Piek van inhoud
+
+Couldn’t change the paper size.
+Kan het papierformaat niet wijzigen.
+
+Couldn’t open Passwords.
+Kan Passwords niet openen.
+
+Couldn’t open the Save panel.
+Kan het venster Bewaren niet openen.
+
+Couldn’t print on {}. {}
+Kan niet afdrukken op {}. {}
+
+Couldn’t save the PDF. {}
+Kan de pdf niet bewaren. {}
+
+Couldn’t start printing this page.
+Kan het afdrukken van deze pagina niet starten.
+
+Create Passkey
+Passkey maken
+
+Create a passkey for “{}”?
+Een passkey maken voor “{}”?
+
+DNS {} · Connect {} · Wait {} · Receive {} ms
+DNS {} · Verbinden {} · Wachten {} · Ontvangen {} ms
+
+DOM
+DOM
+
+Default camera
+Standaardcamera
+
+Default microphone
+Standaardmicrofoon
+
+Discarded
+Uit geheugen
+
+Download complete
+Download voltooid
+
+Download failed
+Download mislukt
+
+DuckDuckGo
+DuckDuckGo
+
+Duplicate Tab
+Tabblad dupliceren
+
+Embedded in {}
+Ingesloten in {}
+
+End Tab
+Tabblad beëindigen
+
+End Tab…
+Tabblad beëindigen…
+
+Engine adapter
+Engineadapter
+
+Enter an address or search
+Typ een adres of zoekopdracht
+
+Enter the PIN for your security key.
+Voer de pincode van uw beveiligingssleutel in.
+
+Evaluate in this page
+Uitvoeren op deze pagina
+
+Extra Line Spacing
+Extra regelafstand
+
+FPS
+FPS
+
+Fill Again
+Opnieuw invullen
+
+Fill Code
+Code invullen
+
+Fill Password
+Wachtwoord invullen
+
+Fill Username
+Gebruikersnaam invullen
+
+Fill this field with the password you generated on this page?
+Het wachtwoord dat u op deze pagina hebt gegenereerd in dit veld invullen?
+
+Find on this page
+Zoeken op deze pagina
+
+Finish on your phone.
+Rond af op uw telefoon.
+
+Free memory after 20 minutes in the background
+Geheugen vrijmaken na 20 minuten op de achtergrond
+
+From your last session
+Uit uw laatste sessie
+
+Generate Password
+Wachtwoord genereren
+
+Generate a 24-character password and fill this field?
+Een wachtwoord van 24 tekens genereren en hier invullen?
+
+Get Code
+Code ophalen
+
+HTTPS connection
+HTTPS-verbinding
+
+Handles
+Handles
+
+Hidden for {} min
+{} min verborgen
+
+Hidden for {} s
+{} s verborgen
+
+High resolution · 256 MiB
+Hoge resolutie · 256 MiB
+
+If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
+Als een pagina meer geheugen gebruikt, stopt Browser de pagina. U kunt de pagina opnieuw laden. Ook bij de hoogste limiet blijft er ruimte voor andere apps.
+
+Image decoder
+Afbeeldingsdecoder
+
+Inactive Tabs
+Inactieve tabbladen
+
+Includes renderers shared with other tabs.
+Inclusief renderprocessen die andere tabbladen ook gebruiken.
+
+Keep Awake
+Actief houden
+
+Large Text
+Grote tekst
+
+Last hour
+Afgelopen uur
+
+Leave Page
+Pagina verlaten
+
+Leave this page?
+Deze pagina verlaten?
+
+Limit per page
+Limiet per pagina
+
+Loading…
+Laden…
+
+Local matches
+Lokale resultaten
+
+Log
+Logboek
+
+Loop
+Herhalen
+
+Make the window larger to review this request.
+Vergroot het venster om dit verzoek te bekijken.
+
+Measuring…
+Meten…
+
+Media
+Media
+
+Memory is low. Save your work before closing a tab.
+Er is weinig geheugen vrij. Bewaar uw werk voordat u een tabblad sluit.
+
+Memory limit
+Geheugenlimiet
+
+Memory pressure
+Geheugendruk
+
+Message from this page
+Bericht van deze pagina
+
+Microphone
+Microfoon
+
+Microphone in use
+Microfoon in gebruik
+
+More Accounts…
+Meer accounts…
+
+More Cards…
+Meer kaarten…
+
+Mute Tab
+Tabblad dempen
+
+New Private Window
+Nieuw privévenster
+
+No bookmarks yet.
+Nog geen bladwijzers.
+
+No downloads yet.
+Nog geen downloads.
+
+No matching passkey was found.
+Geen passende passkey gevonden.
+
+No recent pages.
+Geen recente pagina’s.
+
+No renderer
+Geen renderproces
+
+No saved account has a one-time code for this site.
+Geen bewaard account heeft een eenmalige code voor deze site.
+
+Node
+Knooppunt
+
+Not Now
+Niet nu
+
+Notify me when a download finishes
+Melding tonen als een download klaar is
+
+Off for {}
+Uit voor {}
+
+Offer saved logins and verification codes
+Bewaarde inloggegevens en verificatiecodes aanbieden
+
+On for {}
+Aan voor {}
+
+Open Link in New Tab
+Link openen in nieuw tabblad
+
+Open Page
+Pagina openen
+
+Open Page…
+Pagina openen…
+
+Open Passwords
+Passwords openen
+
+Open in Chrome
+Openen in Chrome
+
+Open in Chrome…
+Openen in Chrome…
+
+Open in Viewer…
+Openen in Viewer…
+
+Open tab
+Open tabblad
+
+Open tabs stay in your session. Private windows leave no history or session.
+Open tabbladen blijven in uw sessie. Privévensters laten geen geschiedenis of sessie achter.
+
+Open this address in Chrome?
+Dit adres openen in Chrome?
+
+Other Device…
+Ander apparaat…
+
+Out of memory
+Geheugen op
+
+PID
+PID
+
+PIN
+Pincode
+
+PSS
+PSS
+
+PSS unavailable
+PSS niet beschikbaar
+
+PSS · PSI
+PSS · PSI
+
+Page
+Pagina
+
+Page Font
+Lettertype van pagina
+
+Page did not respond
+Pagina reageerde niet
+
+Page is busy
+Pagina is bezig
+
+Page unavailable
+Pagina niet beschikbaar
+
+Pages
+Pagina’s
+
+Parent
+Bovenliggend
+
+Passwords couldn’t complete this request.
+Passwords kan dit verzoek niet voltooien.
+
+Passwords couldn’t save this login.
+Passwords kan deze inloggegevens niet bewaren.
+
+Passwords didn’t respond.
+Passwords reageerde niet.
+
+Passwords has no matching passkey for this site.
+Passwords heeft geen passende passkey voor deze site.
+
+Passwords has no saved login for this site.
+Passwords heeft geen inloggegevens voor deze site.
+
+Passwords saved this login.
+Passwords heeft deze inloggegevens bewaard.
+
+Passwords…
+Passwords…
+
+Picture in Picture
+Beeld in beeld
+
+Pin Tab
+Tabblad vastzetten
+
+Playing audio
+Speelt geluid af
+
+Preparing pages…
+Pagina’s voorbereiden…
+
+Print Preview
+Afdrukvoorbeeld
+
+Print preview
+Afdrukvoorbeeld
+
+Privacy
+Privacy
+
+Privacy Shield
+Privacyschild
+
+Privacy Shield is unavailable for this page.
+Het privacyschild is niet beschikbaar voor deze pagina.
+
+Private
+Privé
+
+Private Window
+Privévenster
+
+Property
+Eigenschap
+
+Protected page
+Beveiligde pagina
+
+Put tabs to sleep after
+Tabbladen laten slapen na
+
+RSS
+RSS
+
+RSS counts shared pages in every process.
+RSS telt gedeelde pagina’s mee in elk proces.
+
+Read the clipboard?
+Klembord lezen?
+
+Reading Style
+Leesstijl
+
+Reading memory use…
+Geheugengebruik lezen…
+
+Refresh to read this document.
+Vernieuw om dit document te lezen.
+
+Reinstall Browser to restore the missing engine.
+Installeer Browser opnieuw om de ontbrekende engine te herstellen.
+
+Reload Page
+Pagina opnieuw laden
+
+Reload Without Cache
+Opnieuw laden zonder cache
+
+Reload on selection
+Opnieuw laden bij selectie
+
+Reload the page to see its requests.
+Laad de pagina opnieuw om de verzoeken te zien.
+
+Remove Bookmark
+Bladwijzer verwijderen
+
+Renderer processes and page frames sent to the display.
+Renderprocessen en paginabeelden die naar het scherm zijn gestuurd.
+
+Replace the password for “{}” in “{}”?
+Het wachtwoord van “{}” in “{}” vervangen?
+
+Request from the frame at {}
+Verzoek van het frame op {}
+
+Requested files
+Gevraagde bestanden
+
+Reset Permissions
+Machtigingen herstellen
+
+Reset Reading Style
+Leesstijl herstellen
+
+Restore Session…
+Sessie herstellen…
+
+Restore Windows
+Vensters herstellen
+
+Review Tabs…
+Tabbladen bekijken…
+
+Run
+Uitvoeren
+
+Running a worker
+Worker actief
+
+Sans Serif
+Schreefloos
+
+Save Download
+Download bewaren
+
+Save Login
+Inloggegevens bewaren
+
+Save and Open in Viewer
+Bewaren en openen in Viewer
+
+Save as PDF
+Bewaren als pdf
+
+Save as PDF…
+Bewaren als pdf…
+
+Save the login for “{}” in Passwords?
+De inloggegevens van “{}” bewaren in Passwords?
+
+Saved password
+Bewaard wachtwoord
+
+Saved the PDF.
+Pdf bewaard.
+
+Saved the PDF. Viewer couldn’t open it. {}
+Pdf bewaard. Viewer kan het bestand niet openen. {}
+
+Scan the code with your phone or touch your security key.
+Scan de code met uw telefoon of raak uw beveiligingssleutel aan.
+
+Screen sharing
+Scherm delen
+
+Search provider
+Zoekmachine
+
+Search {} for “{}”
+Zoek met {} naar “{}”
+
+Select a printer.
+Selecteer een printer.
+
+Select an element in DOM.
+Selecteer een element in DOM.
+
+Selecting the tab will wake it.
+Het tabblad wordt actief als u het selecteert.
+
+Sending the document…
+Document versturen…
+
+Sent job {} to {}.
+Afdruktaak {} verstuurd naar {}.
+
+Serif
+Met schreef
+
+Set up Passwords on this computer first.
+Stel eerst Passwords in op deze computer.
+
+Share files with {}
+Bestanden delen met {}
+
+Share your location until you stop or leave this page?
+Je locatie delen tot je stopt of deze pagina verlaat?
+
+Shared bitmap
+Gedeelde bitmap
+
+Sharing a screen
+Scherm wordt gedeeld
+
+Sharing a window
+Venster wordt gedeeld
+
+Sharing location. Click to stop.
+Locatie wordt gedeeld. Klik om te stoppen.
+
+Show Bookmarks
+Bladwijzers tonen
+
+Show DOM
+DOM tonen
+
+Show Downloads when a transfer starts
+Downloads tonen bij het starten van een overdracht
+
+Show Suggestions
+Suggesties tonen
+
+Show or Hide Controls
+Bediening tonen of verbergen
+
+Sign In with Passkey
+Inloggen met passkey
+
+Sign In with Passkey ({})
+Inloggen met passkey ({})
+
+Site Permissions
+Sitemachtigingen
+
+Sleep Tab
+Tabblad laten slapen
+
+Start Page
+Startpagina
+
+Stop Capture
+Opname stoppen
+
+Stop Downloads
+Downloads stoppen
+
+Stop Looping
+Herhalen stoppen
+
+Stop Page
+Pagina stoppen
+
+Stop the downloads?
+Downloads stoppen?
+
+Stopping the page will lose any unsaved changes.
+Als u de pagina stopt, gaan niet-bewaarde wijzigingen verloren.
+
+Subtitles
+Ondertiteling
+
+Suggest tabs, bookmarks and history as I type
+Tijdens het typen tabbladen, bladwijzers en geschiedenis voorstellen
+
+Tabs and Memory
+Tabbladen en geheugen
+
+Tabs and memory
+Tabbladen en geheugen
+
+Tabs with sound, a camera or unsaved changes stay awake. You can also choose Keep Awake from the Tabs menu.
+Tabbladen met geluid, een camera of niet-bewaarde wijzigingen blijven actief. U kunt ook ‘Actief houden’ kiezen in het menu ‘Tabbladen’.
+
+Task Manager
+Taakbeheer
+
+Test device
+Testapparaat
+
+The certificate belongs to another site.
+Het certificaat hoort bij een andere site.
+
+The certificate has expired.
+Het certificaat is verlopen.
+
+The certificate is not valid yet.
+Het certificaat is nog niet geldig.
+
+The code expires in {n} seconds.
+one: De code verloopt over {n} seconde.
+other: De code verloopt over {n} seconden.
+
+The computer has blocked this device.
+De computer heeft dit apparaat geblokkeerd.
+
+The installed engine matches this Browser build.
+De geïnstalleerde engine past bij deze versie van Browser.
+
+The limit is {} per page until Browser restarts, then {}.
+De limiet per pagina is nu {} en wordt {} zodra Browser opnieuw start.
+
+The limit is {} per page.
+De limiet is {} per pagina.
+
+The page changed. Inspect it again.
+De pagina is gewijzigd. Inspecteer deze opnieuw.
+
+The page hasn’t logged a message.
+De pagina heeft geen berichten vastgelegd.
+
+The page is not responding.
+De pagina reageert niet.
+
+The page sent too many messages. Some are missing.
+De pagina heeft te veel berichten verstuurd. Sommige ontbreken.
+
+The phone already has a passkey for this account.
+De telefoon heeft al een passkey voor dit account.
+
+The phone has no passkey for this site.
+De telefoon heeft geen passkey voor deze site.
+
+The process showing this page stopped.
+Het proces dat deze pagina weergaf, is gestopt.
+
+The security key has blocked PIN entry.
+De beveiligingssleutel heeft de invoer van pincodes geblokkeerd.
+
+The security key has no passkey for this site.
+De beveiligingssleutel heeft geen passkey voor deze site.
+
+The security key rejected that PIN. Try again.
+De beveiligingssleutel heeft die pincode geweigerd. Probeer het opnieuw.
+
+These files are no longer downloading.
+Deze bestanden worden niet meer gedownload.
+
+This computer allows {} per page, so that is the limit.
+Deze computer staat maximaal {} per pagina toe. Dat is de limiet.
+
+This connection is not encrypted.
+Deze verbinding is niet versleuteld.
+
+This library needs a newer version of Browser.
+Deze bibliotheek vereist een nieuwere versie van Browser.
+
+This page ran out of memory.
+Deze pagina heeft geen geheugen meer.
+
+This phone cannot complete the request.
+Deze telefoon kan het verzoek niet voltooien.
+
+This reply is too large to display.
+Dit antwoord is te groot om weer te geven.
+
+This security key already has a passkey for this account.
+Deze beveiligingssleutel heeft al een passkey voor dit account.
+
+This security key cannot complete the request.
+Deze beveiligingssleutel kan het verzoek niet voltooien.
+
+This site wants to read the text you copied.
+Deze site wil de tekst lezen die u hebt gekopieerd.
+
+Transferring data
+Gegevens overdragen
+
+Turn Off for This Site
+Uitschakelen voor deze site
+
+Turn On for This Site
+Inschakelen voor deze site
+
+Turn on Bluetooth to use a phone, or touch your security key.
+Schakel Bluetooth in om een telefoon te gebruiken of raak uw beveiligingssleutel aan.
+
+Type an address above. Choose Search to send words to the web.
+Typ hierboven een adres. Kies ‘Zoeken’ om woorden naar het web te sturen.
+
+Under 1 MiB
+Minder dan 1 MiB
+
+Unlock Passwords to check whether you already saved this login.
+Ontgrendel Passwords om te zien of u deze inloggegevens al hebt bewaard.
+
+Unlock Passwords to see your accounts for this site.
+Ontgrendel Passwords om uw accounts voor deze site te bekijken.
+
+Unlock Passwords…
+Passwords ontgrendelen…
+
+Unsaved changes
+Niet-bewaarde wijzigingen
+
+Update Password
+Wachtwoord bijwerken
+
+Update the password for “{}”?
+Wachtwoord voor “{}” bijwerken?
+
+Use Code from Mail
+Code uit Mail gebruiken
+
+Use Code from Messages
+Code uit Berichten gebruiken
+
+Use Privacy Shield
+Privacyschild gebruiken
+
+Use Strong Password
+Sterk wachtwoord gebruiken
+
+Use this field for your username on this site?
+Dit veld gebruiken voor uw gebruikersnaam op deze site?
+
+Using location
+Locatie in gebruik
+
+Video (Private)
+Video (privé)
+
+Video decoder
+Videodecoder
+
+Viewer…
+Viewer…
+
+Visible
+Zichtbaar
+
+Wait
+Wachten
+
+Waiting for the page
+Wachten op de pagina
+
+Warning
+Waarschuwing
+
+Web Inspector
+Webinspectie
+
+Whole browser
+Hele browser
+
+You may lose changes you made on this page.
+Wijzigingen op deze pagina kunnen verloren gaan.
+
+You stopped this page.
+U hebt deze pagina gestopt.
+
+{n} nodes
+one: {n} knooppunt
+other: {n} knooppunten
+
+{n} requests blocked
+one: {n} verzoek geblokkeerd
+other: {n} verzoeken geblokkeerd
+
+{n} tabs
+one: {n} tabblad
+other: {n} tabbladen
+
+{n} tabs. Select a tab to load its page.
+one: {n} tabblad. Selecteer het om de pagina te laden.
+other: {n} tabbladen. Selecteer een tabblad om de pagina te laden.
 
 MCPs & Skills
 MCP’s en skills
@@ -30735,9 +31969,6 @@ Sneltoetsen voor opdrachten werken in elk toetsenbordprofiel.
 
 Replace Shortcut
 Sneltoets vervangen
-
-another action replaced the quit
-Een andere actie heeft het afsluiten vervangen.
 
 Account Pool
 Accountgroep
@@ -31034,3 +32265,2623 @@ other: {n} overdrachten ontbreken
 
 {} resumed in a fresh session with the saved transcript.
 {} heeft het werk in een nieuwe sessie hervat met het opgeslagen transcript.
+
+Active Only
+Alleen actieve
+
+Add a host to see its projects in Helm.
+Voeg een host toe om de projecten ervan in Helm te zien.
+
+Age
+Ouderdom
+
+Agent stopped
+Agent gestopt
+
+All Hosts
+Alle hosts
+
+All projects
+Alle projecten
+
+Approval
+Goedkeuring
+
+Build slots: {} of {} in use
+Buildplekken: {}/{} bezet
+
+Checking hosts…
+Hosts controleren…
+
+Choose a conversation
+Kies een gesprek
+
+Choose a response
+Kies een antwoord
+
+Content filter
+Inhoudsfilter
+
+Cut off
+Verbinding verbroken
+
+{} cut off at logout
+{} weg bij afmelden
+
+{} disconnected
+{} verbroken
+
+Decision
+Beslissing
+
+Draining
+Rondt werk af
+
+Exited with code {}
+Afgesloten met code {}
+
+File sent
+Bestand verzonden
+
+Filter projects or agents…
+Projecten of agents filteren…
+
+Helm
+Helm
+
+Host unreachable
+Host onbereikbaar
+
+Job failed
+Job mislukt
+
+Job input
+Invoer voor job
+
+Last connected {}
+Laatst verbonden: {}
+
+Latest activity / Status Board
+Laatste activiteit / Statusbord
+
+Lead status and focus
+Status en taak van de leider
+
+Most urgent first
+Dringendste eerst
+
+Needs You
+Verzoeken
+
+Needs You ({})
+Verzoeken ({})
+
+Needs You Only
+Met verzoeken
+
+Needs you
+Vraagt aandacht
+
+No lead
+Geen leider
+
+No matching projects
+Geen passende projecten
+
+No matching requests
+Geen passende verzoeken
+
+Nothing needs you
+Geen openstaande verzoeken
+
+Open Activity
+Activiteit openen
+
+Open Agent
+Agent openen
+
+Open Job
+Job openen
+
+Open Pin
+Pin openen
+
+Open Status
+Status openen
+
+Open a row to go to its lead
+Open een rij om naar de projectleider te gaan
+
+Pin review
+Pin controleren
+
+Project / Host
+Project / Host
+
+Project / Lead
+Project / Leider
+
+Projects ({})
+Projecten ({})
+
+Quota reached
+Limiet bereikt
+
+Reason
+Reden
+
+Renamed
+Naam gewijzigd
+
+Request
+Verzoek
+
+Resets at {}
+Weer beschikbaar: {}
+
+Review…
+Controleren…
+
+Sign in again to continue.
+Meld u opnieuw aan.
+
+Sign-in expired
+Sessie verlopen
+
+Starting
+Start op
+
+Update on hold
+Update uitgesteld
+
+Update required
+Update vereist
+
+Update this host to see its projects in Helm.
+Werk deze host bij om de projecten ervan in Helm te zien.
+
+Update: {}
+Update: {}
+
+{} may be waiting for input
+{} wacht mogelijk op invoer
+
+{} working · {} idle · {} blocked · {} stopped · {} jobs running
+Bezig: {} · Inactief: {} · Geblokkeerd: {} · Gestopt: {} · Lopende jobs: {}
+
+Tiles
+Tegels
+
+Preview unavailable
+Voorbeeld niet beschikbaar
+
+Background Applications
+Achtergrondapps
+
+Background
+Achtergrond
+
+No background apps
+Geen achtergrondapps
+
+Open Home
+Persoonlijke map openen
+
+Beside the tray
+Naast het systeemvak
+
+Below the workspaces
+Onder de werkbladen
+
+Choose a widget and click Add. Select it in the list to change or remove it.
+Kies een widget en klik op ‘Toevoegen’. Selecteer de widget in de lijst om die te wijzigen of te verwijderen.
+
+Each display’s Deskbar keeps the workspace that display shows open. Use the arrow beside another workspace to show or hide its applications.
+Op elk scherm blijft het huidige werkblad in de Deskbar uitgeklapt. Klik op het pijltje naast een ander werkblad om de apps te tonen of te verbergen.
+
+Background lists running apps with no open windows. Choose an app from the menu to open a window. Removing this widget leaves the apps running.
+‘Achtergrond’ toont actieve apps zonder open vensters. Kies een app uit het menu om een venster te openen. Als je de widget verwijdert, blijven de apps actief.
+
+Background lists running apps with no open windows. Click an app to open a window. Removing this widget leaves the apps running.
+‘Achtergrond’ toont actieve apps zonder open vensters. Klik op een app om een venster te openen. Als je de widget verwijdert, blijven de apps actief.
+
+Battery health
+Accuconditie
+
+Capacity
+Capaciteit
+
+Normal
+Normaal
+
+Service recommended
+Onderhoud aanbevolen
+
+{}% of original capacity
+{}% van de oorspronkelijke capaciteit
+
+The battery lasts less time than when new.
+De accu houdt minder lang vol dan toen hij nieuw was.
+
+Installed from
+Geïnstalleerd vanuit
+
+Release source:
+Bron van updates:
+
+Official releases
+Officiële versies
+
+Fork releases
+Versies van een fork
+
+Local folder
+Lokale map
+
+Choose a source
+Kies een bron
+
+Release Source
+Bron van updates
+
+Where should Olo look for updates?
+Waar moet Olo naar updates zoeken?
+
+Olo releases from benmyles/olo on GitHub.
+Olo-versies van benmyles/olo op GitHub.
+
+Follow another GitHub repository.
+Volg een andere GitHub-repository.
+
+Only choose a repository you trust. Its owners will supply your updates.
+Kies alleen een repository die je vertrouwt. De eigenaars leveren je updates.
+
+Use the programs in an Olo build folder.
+Gebruik de programma’s uit een Olo-buildmap.
+
+Olo will stop checking GitHub.
+Olo zoekt dan niet meer op GitHub.
+
+Olo will check the new source and ask before installing.
+Olo controleert de nieuwe bron en vraagt toestemming voor de installatie.
+
+Use Source
+Bron gebruiken
+
+Choose a complete Olo build for this computer.
+Kies een volledige Olo-build voor deze computer.
+
+No releases for this computer.
+Geen versies voor deze computer.
+
+Olo couldn’t check this repository.
+Olo kon deze repository niet controleren.
+
+Olo can’t find a usable build in this folder.
+Olo kan in deze map geen bruikbare build vinden.
+
+Olo will wait for this folder to return.
+Olo wacht tot deze map weer beschikbaar is.
+
+Olo couldn’t save the new source.
+Olo kon de nieuwe bron niet opslaan.
+
+The update changed. Check again before installing.
+De update is gewijzigd. Controleer opnieuw voordat je installeert.
+
+Olo couldn’t finish installing the build.
+Olo kon de installatie van de build niet voltooien.
+
+Choose a source to check for updates.
+Kies een bron om naar updates te zoeken.
+
+Other Releases…
+Andere versies…
+
+Review & Install…
+Bekijken en installeren…
+
+Local build
+Lokale build
+
+This release from {} will replace your installation from {}.
+Deze versie van {} vervangt je installatie van {}.
+
+Install Olo
+Olo installeren
+
+This fork will supply your desktop and future updates. Only install it if you trust its owners.
+Deze fork levert je bureaublad en toekomstige updates. Installeer alleen als je de eigenaars vertrouwt.
+
+Go back to this release? Your settings will stay in place.
+Terug naar deze versie? Je instellingen blijven bewaard.
+
+Olo will reload in this session. Your settings will stay in place.
+Olo wordt in deze sessie opnieuw geladen. Je instellingen blijven bewaard.
+
+Install & Reload
+Installeren en herladen
+
+Active projects only
+Alleen actieve projecten
+
+Exit {}
+Afsluitcode {}
+
+Find a project or host…
+Zoek een project of host…
+
+Grouped by job and result
+Per job en resultaat
+
+Job History
+Jobgeschiedenis
+
+Job or run
+Job of uitvoering
+
+Latest activity
+Laatste activiteit
+
+Lead
+Leider
+
+Lead terminals
+Terminals van leiders
+
+Load earlier runs
+Eerdere uitvoeringen laden
+
+Loading runs…
+Uitvoeringen laden…
+
+May need input
+Mogelijk invoer nodig
+
+No matching runs
+Geen overeenkomende uitvoeringen
+
+No runs yet
+Nog geen uitvoeringen
+
+Older hosts show up to 200 recent runs and 200 archived runs per project.
+Oudere hosts tonen per project tot 200 recente en 200 gearchiveerde uitvoeringen.
+
+Open Project
+Project openen
+
+Project views
+Projectweergaven
+
+Requested
+Aangevraagd
+
+Requests
+Verzoeken
+
+Review Requests
+Verzoeken bekijken
+
+Run {}
+Uitvoering {}
+
+Runs
+Uitvoeringen
+
+Show all {} runs…
+Alle {} uitvoeringen tonen…
+
+Show available runs
+Beschikbare uitvoeringen tonen
+
+Signal {}
+Signaal {}
+
+Some runs are unavailable.
+Sommige uitvoeringen zijn niet beschikbaar.
+
+Switch project
+Ander project kiezen
+
+Unknown result
+Onbekend resultaat
+
+With open requests
+Met open verzoeken
+
+{n} projects
+one: {n} project
+other: {n} projecten
+
+{n} recent runs
+one: {n} recente uitvoering
+other: {n} recente uitvoeringen
+
+{n} runs
+one: {n} uitvoering
+other: {n} uitvoeringen
+
+{n} runs loaded
+one: {n} uitvoering geladen
+other: {n} uitvoeringen geladen
+
+{} failed
+{} mislukt
+
+{} on {}
+{} op {}
+
+{} passed
+{} geslaagd
+
+{}+
+{}+
+
+Auto Approve off
+Automatisch goedkeuren uit
+
+Auto Approve on
+Automatisch goedkeuren aan
+
+Open Manage Hosts… to connect.
+Open Hosts beheren… om verbinding te maken.
+
+Terminal locked
+Terminal vergrendeld
+
+The replacement changed. Check for updates again.
+Het vervangende pakket is gewijzigd. Zoek opnieuw naar updates.
+
+File conflicts stopped the update. Nothing changed.
+Bestandsconflicten hebben de update gestopt. Er is niets gewijzigd.
+
+{} and {} both supply {}.
+{} en {} leveren allebei {}.
+
+{} would overwrite {} on disk.
+{} zou {} op de schijf overschrijven.
+
+{} would overwrite {} from {}.
+{} zou {} van {} overschrijven.
+
+Only the first few details are shown.
+Alleen de eerste meldingen worden getoond.
+
+pacman couldn’t write the full log.
+pacman kon het logboek niet volledig schrijven.
+
+See pacman’s log for details.
+Bekijk het logboek van pacman voor meer informatie.
+
+Hot Corners
+Actieve hoeken
+
+Top left corner
+Hoek linksboven
+
+Top right corner
+Hoek rechtsboven
+
+Bottom left corner
+Hoek linksonder
+
+Bottom right corner
+Hoek rechtsonder
+
+App Overview
+Programma-overzicht
+
+Show Desktop
+Bureaublad tonen
+
+Start Screen Saver
+Schermbeveiliging starten
+
+Don’t Start Screen Saver
+Schermbeveiliging niet starten
+
+Hold Shift and move to an outer corner for a desktop action. Screen saver corners work without Shift, even where displays meet.
+Houd Shift ingedrukt en beweeg de aanwijzer naar een buitenhoek voor een bureaubladactie. De hoeken voor de schermbeveiliging werken zonder Shift, ook waar twee schermen elkaar raken.
+
+The screen saver is off. “Don’t Start Screen Saver” can still keep the display awake.
+De schermbeveiliging staat uit. ‘Schermbeveiliging niet starten’ kan het scherm nog steeds aanhouden.
+
+Leads
+Leiders
+
+Leads: All ({})
+Alle leiders ({})
+
+Leads: {} of {}
+Leiders: {} van {}
+
+Filtered out
+Weggefilterd
+
+Space toggles a lead. Esc closes this menu.
+Spatie wijzigt de selectie. Esc sluit het menu.
+
+{n} selected leads are hidden by filters.
+one: Filters verbergen {n} gekozen leider.
+other: Filters verbergen {n} gekozen leiders.
+
+No leads
+Geen leiders
+
+No leads selected
+Geen leiders gekozen
+
+Choose the projects you want to follow here.
+Kies de projecten die je hier wilt volgen.
+
+Choose Leads…
+Leiders kiezen…
+
+Filters hide the selected leads
+Filters verbergen de gekozen leiders
+
+Clear Filters
+Filters wissen
+
+Fixed grid
+Vast raster
+
+Go Live
+Live volgen
+
+{} is stopped
+{} is gestopt
+
+Open the project to start its lead.
+Open het project om de leider te starten.
+
+{} to {} of {}
+{} tot {} van {}
+
+Previous lead
+Vorige leider
+
+Next lead
+Volgende leider
+
+{} working · {} idle · {} blocked · {} stopped · 1 job running
+Bezig: {} · Inactief: {} · Geblokkeerd: {} · Gestopt: {} · 1 lopende job
+
+Goal…
+Doel…
+
+Goal
+Doel
+
+Clear Goal
+Doel wissen
+
+Set asks before replacing a goal. Replace confirms the change for you.
+‘Instellen’ vraagt om bevestiging voordat een doel wordt vervangen. ‘Vervangen’ bevestigt de wijziging voor u.
+
+Setting a goal replaces the current one.
+Een nieuw doel vervangt het huidige doel.
+
+Enter one line of up to 512 bytes. Avoid goal commands.
+Voer één regel van maximaal 512 bytes in. Vermijd opdrachten voor doelbeheer.
+
+Last request
+Laatste verzoek
+
+Replacement confirmed
+Vervanging bevestigd
+
+Check the agent’s terminal.
+Controleer de terminal van de agent.
+
+The terminal shows an active goal.
+De terminal toont een actief doel.
+
+Add App…
+App toevoegen…
+
+After:
+Na:
+
+Alerts
+Meldingen
+
+Always float
+Altijd zwevend
+
+Always float {}
+{} altijd laten zweven
+
+App Rules
+Appregels
+
+Applies to standard and floating windows.
+Geldt voor standaardvensters en zwevende vensters.
+
+Apply immediately
+Direct toepassen
+
+At screen edges
+Aan de schermranden
+
+Auto-tiling
+Automatisch tegelen
+
+Banners and Deskbar
+Banners en Deskbar
+
+Bell count colour:
+Kleur van de teller bij de bel:
+
+Between windows
+Tussen vensters
+
+Choose Current workspace to remove only the workspace rule.
+Kies ‘Huidig werkblad’ om alleen de werkbladregel te verwijderen.
+
+Current workspace
+Huidig werkblad
+
+Drag inside windows:
+Slepen in vensters:
+
+Dragging
+Slepen
+
+Errors still appear unless you’re sharing or recording.
+Fouten blijven zichtbaar, behalve tijdens het delen of opnemen van het scherm.
+
+Errors still appear.
+Fouten blijven zichtbaar.
+
+Fade over:
+Vervaagduur:
+
+Fade unread dots after viewing
+Stippen voor ongelezen meldingen na het bekijken vervagen
+
+Find an app…
+App zoeken…
+
+Keep only the latest matching notification
+Alleen de nieuwste gelijke melding bewaren
+
+Layout
+Indeling
+
+Main windows:
+Hoofdvensters:
+
+Move read notifications to Cleared
+Gelezen meldingen naar Gewist verplaatsen
+
+New windows
+Nieuwe vensters
+
+New windows:
+Nieuwe vensters:
+
+No app rules
+Geen appregels
+
+No matching apps
+Geen overeenkomende apps
+
+Olo keeps the last 200 until you clear them.
+Olo bewaart de laatste 200 tot je ze wist.
+
+Olo matches the app, title and text.
+Olo vergelijkt de app, titel en tekst.
+
+Only errors show. Other notifications go to History.
+Alleen fouten verschijnen. Andere meldingen gaan naar Geschiedenis.
+
+Open on
+Openen op
+
+Open {} on
+{} openen op
+
+Placement & Dragging
+Plaatsen en slepen
+
+Press a letter to place or swap. Escape puts the window back.
+Druk op een letter om te plaatsen of te wisselen. Esc zet het venster terug.
+
+Read notifications
+Gelezen meldingen
+
+Remove Rule
+Regel verwijderen
+
+Repeated notifications
+Herhaalde meldingen
+
+Reset Floating
+Zweven herstellen
+
+Restore Mode Defaults
+Modus herstellen
+
+Show the placement guide when dragging a tab
+Plaatsingshulp tonen bij het slepen van een tabblad
+
+Skip spacing for a single auto-tiled window
+Geen tussenruimte bij één automatisch getegeld venster
+
+Spacing
+Tussenruimte
+
+Unread notifications stay in the list.
+Ongelezen meldingen blijven in de lijst.
+
+While sharing or recording the screen
+Tijdens het delen of opnemen van het scherm
+
+With the key held, left drag moves and right drag resizes.
+Houd de toets ingedrukt en sleep links om te verplaatsen of rechts om de grootte te wijzigen.
+
+{} pt
+{} pt
+
+Silence banners and sounds
+Banners en geluiden uitschakelen
+
+Choose when to require a password.
+Kies wanneer een wachtwoord nodig is.
+
+1 GB
+1 GB
+
+128 MB
+128 MB
+
+2 GB
+2 GB
+
+256 MB
+256 MB
+
+512 MB
+512 MB
+
+Agent Screens · {}, {}
+Agentschermen · {}, {}
+
+Answer questions about your mail
+Vragen over uw e-mail beantwoorden
+
+App secrets
+Appgeheimen
+
+Assistants
+Assistenten
+
+Calendar shares events from the calendars you show.
+Agenda deelt afspraken uit de zichtbare agenda’s.
+
+Delivery
+Aflevering
+
+DiskBackup agent setup · Claude Code, {}
+DiskBackup-agent instellen · Claude Code, {}
+
+Displays and presence
+Beeldschermen en aanwezigheid
+
+Enrolled finger
+Geregistreerde vinger
+
+Feature
+Functie
+
+Fingerprints
+Vingerafdrukken
+
+History…
+Geschiedenis…
+
+Keep for:
+Bewaren gedurende:
+
+Keys work for apps and administrator prompts after sign-in. They can’t sign you in or unlock the screen.
+Na aanmelding werken sleutels voor apps en beheerdersverzoeken. U kunt er niet mee aanmelden of het scherm ontgrendelen.
+
+Look for one-time codes in
+Eenmalige codes zoeken in
+
+Mail asks before it sends a reply or makes a change.
+Mail vraagt toestemming voordat het een antwoord verstuurt of iets wijzigt.
+
+Mail shares stored account data and the open conversation.
+Mail deelt opgeslagen accountgegevens en het geopende gesprek.
+
+Model & Thinking…
+Model en denkniveau…
+
+No fingerprints enrolled.
+Geen vingerafdrukken geregistreerd.
+
+Olo can’t read the sensor yet. Olo Doctor can install what it needs.
+Olo kan de sensor nog niet lezen. Olo Doctor kan de benodigde onderdelen installeren.
+
+Olo removes the oldest frames and actions first.
+Olo verwijdert eerst de oudste beelden en acties.
+
+Olo tells you when it fills a matching code and asks if the match is uncertain.
+Olo meldt wanneer het een passende code invult en vraagt bij twijfel om bevestiging.
+
+Olo uses the Codex accounts in Token Pool order.
+Olo gebruikt de Codex-accounts in de volgorde van Token Pool.
+
+Other tasks
+Andere taken
+
+Per screen:
+Per scherm:
+
+Replay and video history
+Afspeel- en videogeschiedenis
+
+Requires an infrared camera.
+Vereist een infraroodcamera.
+
+Sign-in, screen lock and password prompts
+Aanmelden, schermslot en wachtwoordvragen
+
+Sync, clipboard and the op command
+Synchronisatie, klembord en de opdracht op
+
+Three touches type the key’s one-time code into the active app.
+Bij drie aanrakingen typt de sleutel de eenmalige code in de actieve app.
+
+Use for
+Gebruik
+
+Use the infrared camera for sign-in, screen lock and password prompts.
+Gebruik de infraroodcamera voor aanmelden, ontgrendelen en wachtwoordvragen.
+
+Weather shares every layer of the forecast for the selected place, hour by hour.
+Weer deelt alle lagen van de voorspelling voor de gekozen plaats, uur voor uur.
+
+What the assistant sees
+Wat de assistent ziet
+
+Without automatic locking, anyone can use the computer while it’s on.
+Zonder automatische vergrendeling kan iedereen de computer gebruiken zolang deze aanstaat.
+
+You approve new events and changes before Calendar saves them.
+U keurt nieuwe afspraken en wijzigingen goed voordat Agenda ze opslaat.
+
+Left index finger
+Linkerwijsvinger
+
+Left little finger
+Linkerpink
+
+Left middle finger
+Linkermiddelvinger
+
+Left ring finger
+Linkerringvinger
+
+Left thumb
+Linkerduim
+
+Right index finger
+Rechterwijsvinger
+
+Right little finger
+Rechterpink
+
+Right middle finger
+Rechtermiddelvinger
+
+Right ring finger
+Rechterringvinger
+
+Right thumb
+Rechterduim
+
+After setup, Armada checks the agents account and adds Olo’s skills to each selected program.
+Na de configuratie controleert Armada het agentaccount en voegt Olo-vaardigheden toe aan elk gekozen programma.
+
+Agent folder
+Agentmap
+
+Agent folder:
+Agentmap:
+
+Agent folder: {}
+Agentmap: {}
+
+Allow account MCP servers and connectors
+MCP-servers en connectors van account toestaan
+
+Already installed
+Al geïnstalleerd
+
+Another program is being installed.
+Er wordt een ander programma geïnstalleerd.
+
+Antigravity installs in ~/.local/bin and updates itself.
+Antigravity wordt in ~/.local/bin geïnstalleerd en werkt zichzelf bij.
+
+Antigravity updates itself.
+Antigravity werkt zichzelf bij.
+
+Armada checks the version and keeps olo-agent-armada and, where available, olo-screens up to date. This does not sign you in.
+Armada controleert de versie en houdt olo-agent-armada en indien beschikbaar olo-screens bij. Dit meldt u niet aan.
+
+Armada could not read or save the program settings.
+Armada kon de programma-instellingen niet lezen of opslaan.
+
+Ask for approval
+Goedkeuring vragen
+
+Check quota for managed accounts
+Quota voor beheerde accounts controleren
+
+Check the executable in Customize.
+Controleer het uitvoerbare bestand in Aanpassen.
+
+Check write access to the account’s home folder.
+Controleer de schrijfrechten voor de persoonlijke map van het account.
+
+Checking the version…
+Versie controleren…
+
+Choose a Pi agent folder this account can read and write.
+Kies een Pi-agentmap waarin dit account kan lezen en schrijven.
+
+Choose a readable script on this host.
+Kies een leesbaar script op deze host.
+
+Choose an agent program.
+Kies een agentprogramma.
+
+Choose an executable on this host or reset the command.
+Kies een uitvoerbaar bestand op deze host of herstel de opdracht.
+
+Choose an unprivileged host account.
+Kies een hostaccount zonder speciale rechten.
+
+Choose one script for the start command.
+Kies één script voor de startopdracht.
+
+Choose settings supported by this program.
+Kies instellingen die dit programma ondersteunt.
+
+Claude Code installs in ~/.local/bin and checks your shell settings.
+Claude Code wordt in ~/.local/bin geïnstalleerd en controleert uw shellinstellingen.
+
+Close the quotation marks.
+Sluit de aanhalingstekens.
+
+Codex installs in ~/.local/bin and may add that folder to your shell profile.
+Codex wordt in ~/.local/bin geïnstalleerd en kan die map aan uw shellprofiel toevoegen.
+
+Codex sends only some requests for review. Other commands can run directly.
+Codex laat slechts enkele verzoeken beoordelen. Andere opdrachten kunnen direct worden uitgevoerd.
+
+Customize Agent Program
+Agentprogramma aanpassen
+
+Customize {}
+{} aanpassen
+
+Defaults for New Agents
+Standaardwaarden voor nieuwe agenten
+
+Detected on this host: {}
+Gevonden op deze host: {}
+
+Environment
+Omgeving
+
+Environment ({})
+Omgeving ({})
+
+Extra arguments
+Extra argumenten
+
+Extra arguments:
+Extra argumenten:
+
+Finish the account change before installing.
+Voltooi de accountwijziging vóór de installatie.
+
+Install Agent Program
+Agentprogramma installeren
+
+Install Node.js 22.19 or later and npm for this account before installing Pi.
+Installeer Node.js 22.19 of hoger en npm voor dit account voordat u Pi installeert.
+
+Install curl, the interpreter and the required system tools on this host.
+Installeer curl, de interpreter en de vereiste systeemhulpmiddelen op deze host.
+
+Install the release host service to set up agent programs.
+Installeer de officiële versie van de hostservice om agentprogramma’s in te stellen.
+
+Install {}
+{} installeren
+
+Install {} and Olo’s skills
+{} en Olo-vaardigheden installeren
+
+Installation failed
+Installatie mislukt
+
+Installation stopped.
+Installatie gestopt.
+
+Installer command
+Installatieopdracht
+
+Keep the arguments on one line.
+Zet alle argumenten op één regel.
+
+Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
+Laat leeg voor automatische detectie. Wijzigingen gelden zodra een agent start of hervat.
+
+Needs attention
+Vereist aandacht
+
+No sandbox
+Geen sandbox
+
+Only a verified host operator can manage agent programs.
+Alleen een geverifieerde hostbeheerder kan agentprogramma’s beheren.
+
+Only enable this for agents that need your connected services.
+Schakel dit alleen in voor agenten die uw gekoppelde diensten nodig hebben.
+
+Pi can load project tools without asking. Full Permissions stays separate.
+Pi kan projecthulpmiddelen laden zonder te vragen. Volledige rechten staan hier los van.
+
+Pi installs in ~/.pi/agent. It needs Node.js 22.19 or later and npm.
+Pi wordt in ~/.pi/agent geïnstalleerd en vereist Node.js 22.19 of hoger en npm.
+
+Program default
+Programmastandaard
+
+Refresh the program list and review the change again.
+Vernieuw de programmalijst en bekijk de wijziging opnieuw.
+
+Refresh the program list.
+Vernieuw de programmalijst.
+
+Refresh the settings before saving.
+Vernieuw de instellingen voordat u ze opslaat.
+
+Reinstall Agent Program
+Agentprogramma opnieuw installeren
+
+Reinstall…
+Opnieuw installeren…
+
+Remove unsupported arguments. Armada supplies the model, permissions and session.
+Verwijder niet-ondersteunde argumenten. Armada levert het model, de rechten en de sessie.
+
+Reset to Default
+Standaard herstellen
+
+Reset to Defaults
+Standaardwaarden herstellen
+
+Sandbox:
+Sandbox:
+
+Start command
+Startopdracht
+
+Start command:
+Startopdracht:
+
+Start command: {}
+Startopdracht: {}
+
+Start in Auto mode
+In automatische modus starten
+
+The download failed. Check the host’s connection and try again.
+Download mislukt. Controleer de verbinding van de host en probeer opnieuw.
+
+The host could not start the installer.
+De host kon het installatieprogramma niet starten.
+
+The host service is ready. Check {} in Providers, or inspect the host again to retry unfinished steps.
+De hostservice is gereed. Controleer {} in Providers of inspecteer de host opnieuw voor de resterende stappen.
+
+The installer failed. Check the account’s free space and permissions.
+Installatie mislukt. Controleer de vrije ruimte en rechten van het account.
+
+The program changed. Refresh and review it again.
+Het programma is gewijzigd. Vernieuw en controleer opnieuw.
+
+The program did not report its version. Check the executable in Customize.
+Het programma gaf geen versie door. Controleer het uitvoerbare bestand in Aanpassen.
+
+The publisher’s current release replaces version {} for this account.
+De huidige uitgave van de uitgever vervangt versie {} voor dit account.
+
+The service is stopping.
+De service stopt.
+
+This affects existing accounts on this host now. Earlier readings may be out of date.
+Dit geldt direct voor bestaande accounts op deze host. Eerdere metingen kunnen verouderd zijn.
+
+This host cannot run the installer.
+Deze host kan het installatieprogramma niet uitvoeren.
+
+Trust local project files
+Lokale projectbestanden vertrouwen
+
+Try Again…
+Opnieuw proberen…
+
+Updating Olo’s skills…
+Olo-vaardigheden bijwerken…
+
+Use literal arguments without shell commands or expansions.
+Gebruik letterlijke argumenten zonder shellopdrachten of expansies.
+
+Use the Vault for secrets. Armada checks each name before saving.
+Bewaar geheimen in de kluis. Armada controleert elke naam vóór het opslaan.
+
+Use the automatic reviewer
+Automatische beoordeling gebruiken
+
+Use the host service to check this program.
+Controleer dit programma met de hostservice.
+
+Workspace write
+Schrijven in werkruimte
+
+{} could not update Olo’s skills in {}. Check folder permissions.
+{} kon Olo-vaardigheden in {} niet bijwerken. Controleer de maprechten.
+
+{} on {} for {}
+{} op {} voor {}
+
+{} runs the installer only if the program is missing. Armada checks the version and updates the skills.
+{} installeert alleen als het programma ontbreekt. Armada controleert de versie en werkt de vaardigheden bij.
+
+Remove the protected or duplicate variable. Keep secrets in the Vault.
+Verwijder de beschermde of dubbele variabele. Bewaar geheimen in de kluis.
+
+Free 512 MB of memory on this host before installing Claude Code.
+Maak 512 MB geheugen vrij op deze host voordat u Claude Code installeert.
+
+Update status unavailable
+Status niet beschikbaar
+
+No pins updating
+Geen updates voor pins bezig
+
+{n} pins updating
+one: {n} pin wordt bijgewerkt
+other: {n} pins worden bijgewerkt
+
+Collapse apps on other workspaces
+Apps op andere werkruimten inklappen
+
+Communication
+Communicatie
+
+Deskbar widgets
+Deskbar-widgets
+
+Development
+Ontwikkeling
+
+Devices
+Apparaten
+
+Don't fade when\nmouse is here
+Muis hier:\nniet dimmen
+
+Fade now when\nmouse is here
+Muis hier:\ndirect dimmen
+
+Files and media
+Bestanden en media
+
+Find a setting…
+Instelling zoeken…
+
+Find a widget…
+Widget zoeken…
+
+Internet and location
+Internet en locatie
+
+Layout…
+Indeling…
+
+Maintenance & security
+Onderhoud en beveiliging
+
+No matching settings
+Geen overeenkomende instellingen
+
+No matching widgets
+Geen overeenkomende widgets
+
+Open the same settings from an app’s Preferences menu.
+Je vindt deze instellingen ook in het voorkeurenmenu van elke app.
+
+Personal
+Persoonlijk
+
+Placement
+Plaatsing
+
+Position
+Positie
+
+Press Return to open the selected setting. Escape clears the search.
+Druk op Enter om de geselecteerde instelling te openen. Esc wist de zoekopdracht.
+
+Remove all widgets from Deskbar?
+Alle widgets uit de Deskbar verwijderen?
+
+Reset Widgets…
+Widgets herstellen…
+
+Settings matching “{}”
+Instellingen voor ‘{}’
+
+Show a red dot for unread items
+Een rode stip tonen bij ongelezen items
+
+System tools
+Systeemhulpmiddelen
+
+Find an account…
+Account zoeken…
+
+Used by
+Gebruikt door
+
+No matching accounts
+Geen overeenkomende accounts
+
+No {} accounts
+Geen accounts voor {}
+
+Add an account to choose what Olo can use.
+Voeg een account toe en kies wat Olo mag gebruiken.
+
+An agent sets up one Google Cloud project per account.
+Een agent stelt per account een Google Cloud-project in.
+
+Use an app password with mail and calendar access.
+Gebruik een appwachtwoord met toegang tot mail en agenda.
+
+Edits sync back to your CalDAV server.
+Wijzigingen worden met je CalDAV-server gesynchroniseerd.
+
+Mail sends through SMTP and receives through IMAP.
+Mail verzendt via SMTP en ontvangt via IMAP.
+
+Terminal shows pull requests from public repositories only.
+Terminal toont alleen pull requests uit openbare opslagplaatsen.
+
+Connect to see pull requests and checks for private repositories.
+Maak verbinding voor pull requests en controles van privéopslagplaatsen.
+
+Olo stores the sign-in in your keyring.
+Olo bewaart de aanmeldgegevens in je sleutelbos.
+
+Get an API ID and hash from API development tools at my.telegram.org.
+Haal de API-ID en hash op via “API development tools” op my.telegram.org.
+
+Olo notifications
+Olo-meldingen
+
+Notifications…
+Meldingen…
+
+Banners, history and app overrides
+Banners, geschiedenis en uitzonderingen per app
+
+Server Settings…
+Serverinstellingen…
+
+Olo checks only the domain for server settings.
+Olo gebruikt alleen de domeinnaam om serverinstellingen te zoeken.
+
+Olo contacts the mail servers when you choose Add Account.
+Olo maakt verbinding met de mailservers als je “Account toevoegen” kiest.
+
+Use an app password if required. Olo saves it in the login keyring.
+Gebruik zo nodig een appwachtwoord. Olo bewaart het in de aanmeldsleutelbos.
+
+Review both servers before Olo connects.
+Controleer beide servers voordat Olo verbinding maakt.
+
+Choose what to save in the backup.
+Kies wat je wilt opnemen in de reservekopie.
+
+Select all
+Alles selecteren
+
+Data
+Gegevens
+
+Protection
+Bescherming
+
+sealed
+versleuteld
+
+sealed only
+alleen versleuteld
+
+Include passwords and sign-ins
+Wachtwoorden en aanmeldgegevens opnemen
+
+Olo seals them with the password below.
+Olo versleutelt ze met het onderstaande wachtwoord.
+
+Backup file
+Reservekopiebestand
+
+Choose a backup
+Kies een reservekopie
+
+You can review its contents before importing.
+Je kunt de inhoud controleren voordat je importeert.
+
+Olo saves your current data before replacing the items you choose.
+Olo bewaart je huidige gegevens voordat het de gekozen onderdelen vervangt.
+
+Index
+Index
+
+Space limit
+Ruimtelimiet
+
+Auto (5%)
+Automatisch (5%)
+
+Auto ({})
+Automatisch ({})
+
+No age limit
+Geen tijdslimiet
+
+Include shared target files in the limit
+Gedeelde doelbestanden meetellen
+
+Unused entries
+Ongebruikte items
+
+Target folders
+Doelmappen
+
+Clean when idle
+Opruimen na inactiviteit
+
+Clean target folders whose project is gone
+Doelmappen van verwijderde projecten opruimen
+
+After a crash, kache may need to rebuild index.db.
+Na een crash moet kache index.db mogelijk opnieuw maken.
+
+Compiles and tests
+Compilaties en tests
+
+Compiles at once
+Gelijktijdige compilaties
+
+One per processor
+Eén per processor
+
+Slots per test
+Plaatsen per test
+
+Test wait
+Wachttijd voor tests
+
+A test runs without slots when its wait expires.
+Na de wachttijd start de test zonder vrije plaatsen.
+
+Processor use
+Processorgebruik
+
+Admit more work when there’s spare capacity
+Meer werk toelaten als er capaciteit vrij is
+
+Up to
+Tot
+
+Only index.db changes. The store keeps copy-on-write.
+Alleen index.db verandert. De opslag blijft copy-on-write gebruiken.
+
+This briefly restarts kache.
+Hierdoor start kache kort opnieuw.
+
+Saved settings take effect when kache restarts.
+Opgeslagen instellingen gelden zodra kache opnieuw start.
+
+Global
+Globaal
+
+Edit Skill
+Skill bewerken
+
+Remove this skill from Armada and keep its source folder?
+Deze Skill uit Armada verwijderen en de bronmap behouden?
+
+Choose at least one project.
+Kies minstens één project.
+
+Select the projects for this shared entry.
+Selecteer de projecten voor dit gedeelde item.
+
+The saved skill has changed. Import it again.
+De opgeslagen Skill is gewijzigd. Importeer deze opnieuw.
+
+Choose programs that read skills.
+Kies programma’s die Skills lezen.
+
+Only imported skills can be changed here.
+Hier kun je alleen geïmporteerde Skills wijzigen.
+
+Only a person can manage shared entries or sign in.
+Alleen een persoon kan gedeelde items beheren of inloggen.
+
+Operator Identity
+Operatoridentiteit
+
+This identity appears in activity and audit logs on every host.
+Deze identiteit verschijnt op elke host in het activiteitenlogboek en het auditlogboek.
+
+Find a host…
+Host zoeken…
+
+Containers
+Containers
+
+More Actions
+Meer acties
+
+Podman is off. Agents can’t run containers here.
+Podman staat uit. Agenten kunnen hier geen containers starten.
+
+Agent account
+Agentaccount
+
+Run as:
+Uitvoeren als:
+
+Use an account with administrator access.
+Gebruik een account met beheerdersrechten.
+
+Review the steps before making changes.
+Controleer de stappen voordat u iets wijzigt.
+
+Working folder:
+Werkmap:
+
+Permissions
+Rechten
+
+Codex runs as the host account without a sandbox.
+Codex draait onder het hostaccount zonder sandbox.
+
+Auto mode checks only what Codex sends to its reviewer. Full Permissions skips those checks.
+De automatische modus controleert alleen wat Codex ter beoordeling verstuurt. Met volledige rechten vervallen deze controles.
+
+{} gets these reminders each time it shortens its context.
+{} krijgt deze herinneringen bij elke verkorting van de context.
+
+Add a reminder to keep an instruction across summaries.
+Voeg een herinnering toe om een instructie na elke samenvatting te bewaren.
+
+An empty field uses the default message.
+Als dit veld leeg is, wordt het standaardbericht gebruikt.
+
+Automatic answers
+Automatische antwoorden
+
+Automatically answer eligible prompts with Yes
+Toegestane vragen automatisch met Ja beantwoorden
+
+Armada answers without a countdown.
+Armada antwoordt zonder aftellen.
+
+Press Stop or type in the terminal to answer a prompt yourself.
+Druk op Stop of typ in de terminal om zelf te antwoorden.
+
+Only the prompt identified by the hook can receive an answer.
+Alleen de vraag die de hook herkent kan een antwoord krijgen.
+
+If a person must decide:
+Als iemand moet beslissen:
+
+Answer No
+Nee antwoorden
+
+The command won’t run. Only a person can choose Yes.
+De opdracht wordt niet uitgevoerd. Alleen een persoon kan Ja kiezen.
+
+The command runs without asking. Only a person can choose Yes.
+De opdracht wordt zonder bevestiging uitgevoerd. Alleen een persoon kan Ja kiezen.
+
+Claude Code waits for you to answer. Only a person can choose Yes.
+Claude Code wacht op uw antwoord. Alleen een persoon kan Ja kiezen.
+
+Changing these settings won’t restart {}.
+Deze wijzigingen herstarten {} niet.
+
+{} resumes the marked conversation at its next start.
+{} hervat bij de volgende start het gemarkeerde gesprek.
+
+Recorded conversation
+Vastgelegd gesprek
+
+(this computer) or
+(deze computer) of
+
+Agent Screens on this host run through it.
+De agentschermen op deze host gebruiken deze hulp.
+
+Always matches this Olo.
+Past altijd bij deze versie van Olo.
+
+An agent can say otherwise:
+Een agent kan kiezen:
+
+Apply Selected…
+Selectie toepassen…
+
+Apply Suggested…
+Voorstellen toepassen…
+
+Ask to run commands on this computer
+Vragen om opdrachten op deze computer uit te voeren
+
+Both ways
+Beide richtingen
+
+Brush shell
+Brush-shell
+
+Component
+Onderdeel
+
+Desktop commands
+Bureaubladopdrachten
+
+Direction
+Richting
+
+Fails
+Mislukt
+
+Finishes
+Klaar is
+
+Host Actions
+Hostacties
+
+Host Settings…
+Hostinstellingen…
+
+Keeps working with this computer off. You can’t watch it from here.
+Werkt ook als deze computer uitstaat. U kunt hier niet meekijken.
+
+Last sync
+Laatst bijgewerkt
+
+Lets each pane have its own session; SSH’s default is ten per connection.
+Elk paneel krijgt een sessie. SSH staat er standaard tien per verbinding toe.
+
+Lets xdg-open, notify-send, op and clipboard commands act here.
+Voert xdg-open, notify-send, op en klembordopdrachten hier uit.
+
+Look at Screen
+Scherm bekijken
+
+Needs my attention
+Mijn aandacht nodig heeft
+
+No matching hosts
+Geen overeenkomende hosts
+
+No screens yet. Agents on the host start them.
+Nog geen schermen. Agents op de host starten ze.
+
+Notify me when a background agent
+Meld het als een agent op de achtergrond
+
+Off in this host’s permissions.
+Uit in de rechten van deze host.
+
+On the host itself
+Op de host zelf
+
+Only allow this for hosts you trust as much as this computer.
+Sta dit alleen toe voor hosts die u net zo vertrouwt als deze computer.
+
+Proposed change
+Voorgestelde wijziging
+
+Puts Olo and Chrome on this host so agents’ screens can run on it.
+Installeert Olo en Chrome op de host voor agentschermen.
+
+Remove the desktop commands, skill and typing helper?
+Bureaubladopdrachten, vaardigheid en typhulp verwijderen?
+
+Rex checks what you type against the host’s reply.
+Rex vergelijkt uw invoer met het antwoord van de host.
+
+Rex installs the helper on each host to send keystrokes in order.
+Rex installeert op elke host een hulpprogramma dat toetsaanslagen op volgorde verstuurt.
+
+Rex server limits
+Limieten van de Rex-server
+
+Rex waits until the turn ends and the pane is quiet. Your own input takes priority.
+Rex wacht tot de beurt voorbij is en het paneel stil is. Uw invoer gaat voor.
+
+Runs from this computer over Rex (nothing installed on the host).
+Draait hier via Rex. Er wordt niets op de host geïnstalleerd.
+
+Runs persistent sessions and shells on this host.
+Houdt sessies en shells op deze host actief.
+
+Screens on this host
+Schermen op deze host
+
+Sessions used in:
+Sessies gebruikt in:
+
+Set Up Account…
+Account instellen…
+
+Speeds up typing and powers remote files, sync and activity.
+Versnelt het typen en verzorgt externe bestanden, synchronisatie en activiteit.
+
+Temporary files
+Tijdelijke bestanden
+
+Tweaks
+Fijnafstemming
+
+Updates automatically when you connect.
+Werkt zichzelf bij zodra u verbinding maakt.
+
+Updates only when you choose (needs root).
+U start updates zelf (root vereist).
+
+Updates when you choose: a 600 MB download, 2.2 GB on the host.
+Handmatige update. Download van 600 MB, 2,2 GB op de host.
+
+Where screens open by default
+Waar schermen standaard openen
+
+You can watch it and take over. Needs this computer on and connected.
+U kunt meekijken en overnemen. Laat deze computer aan en verbonden.
+
+in memory
+in geheugen
+
+not installed
+niet geïnstalleerd
+
+on disk
+op schijf
+
+{n} forwarded ports
+one: {n} doorgestuurde poort
+other: {n} doorgestuurde poorten
+
+{} of {} settings to change
+{} van {} instellingen wijzigen
+
+{} settings to change
+{} instellingen wijzigen
+
+{} tabs
+{} tabbladen
+
+Find a command or key…
+Zoek een opdracht of toets…
+
+Glow new windows
+Nieuwe vensters laten oplichten
+
+Mouse and touchpad
+Muis en touchpad
+
+Mute input
+Invoer dempen
+
+Mute output
+Uitvoer dempen
+
+Return edits the selected shortcut.
+Druk op Enter om de gekozen sneltoets te bewerken.
+
+Second key
+Tweede toets
+
+Startup
+Opstarten
+
+This Mouse
+Deze muis
+
+Try the keys
+Toetsen testen
+
+Type a letter to choose an item. Esc hides the hints.
+Typ een letter om een onderdeel te kiezen. Esc verbergt de hints.
+
+Window titles
+Venstertitels
+
+Train Again…
+Opnieuw trainen…
+
+No sound server is running.
+Er is geen geluidsserver actief.
+
+Mouse defaults
+Standaardinstellingen voor de muis
+
+Recommended for it: {}.
+Aanbevolen: {}.
+
+{} characters
+{} tekens
+
+Choose On or Scheduled to adjust warmth.
+Kies ‘Aan’ of ‘Gepland’ om de kleurwarmte aan te passen.
+
+Hold Fn for F1 to F12.
+Houd Fn ingedrukt voor F1 tot en met F12.
+
+Hold Fn to use the symbols on the keys.
+Houd Fn ingedrukt om de symbolen op de toetsen te gebruiken.
+
+Press the Globe key alone to show emoji
+Druk alleen op de wereldboltoets om emoji te tonen
+
+File Types
+Bestandstypen
+
+Find a file type or extension…
+Zoek een bestandstype of extensie…
+
+Default app
+Standaardapp
+
+These choices apply wherever you open files and links.
+Deze keuzes gelden overal waar u bestanden en koppelingen opent.
+
+No custom kinds
+Geen eigen typen
+
+Assigning an existing extension moves it to this kind.
+Een bestaande extensie verhuist naar dit type.
+
+No Ethernet adapter
+Geen ethernetadapter
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Sluit een USB- of Thunderbolt-adapter aan om de instellingen te zien.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Bij het starten van een hotspot verbreekt deze adapter de wifi-verbinding.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo bewaart de WireGuard-sleutels en gebruikt tijdens de verbinding alleen de DNS van de VPN.
+
+Olo uses the first connected service. New services go last.
+Olo gebruikt de eerste verbonden dienst. Nieuwe diensten komen onderaan.
+
+Restore Order
+Volgorde herstellen
+
+Local host names will appear here.
+Hier verschijnen lokale hostnamen.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Limieten vervallen bij verbreken of herstarten. Een beheerder moet wijzigingen goedkeuren.
+
+Power mode
+Energiemodus
+
+Activity Monitor shows which processes the supervisor flags.
+Activiteitenweergave toont welke processen de bewaker markeert.
+
+Background programs
+Achtergrondprogramma’s
+
+Edit List…
+Lijst bewerken…
+
+The nice value lasts until each program exits.
+De nice-waarde geldt tot het programma stopt.
+
+Condition:
+Voorwaarde:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD verkort wachttijden maar kan het bureaublad vertragen bij zware compilaties.
+
+Reserved processors: {}
+Gereserveerde processors: {}
+
+Turn this off if the pointer or keyboard stops responding.
+Schakel dit uit als de aanwijzer of het toetsenbord niet meer reageert.
+
+Changes affect the whole computer and require administrator approval.
+Wijzigingen gelden voor de hele computer en vereisen goedkeuring van een beheerder.
+
+Connection Details…
+Verbindingsdetails…
+
+Drive Details…
+Schijfdetails…
+
+PDF documents
+PDF-documenten
+
+Word documents
+Word-documenten
+
+Spreadsheets
+Spreadsheets
+
+Presentations
+Presentaties
+
+Pictures
+Afbeeldingen
+
+Movies
+Films
+
+Archives
+Archieven
+
+Folders
+Mappen
+
+Web pages and links
+Webpagina’s en links
+
+Email links
+E-maillinks
+
+Enterprise
+Bedrijf
+
+Secured, saved
+Beveiligd, bewaard
+
+Secured
+Beveiligd
+
+Open, saved
+Open, bewaard
+
+Received Bandwidth
+Bandbreedte bij ontvangst
+
+Received Delay
+Vertraging bij ontvangst
+
+Received Jitter
+Jitter bij ontvangst
+
+Received Loss
+Verlies bij ontvangst
+
+Sent Bandwidth
+Bandbreedte bij verzenden
+
+Sent Delay
+Vertraging bij verzenden
+
+Sent Jitter
+Jitter bij verzenden
+
+Sent Loss
+Verlies bij verzenden
+
+Unsecured
+Onbeveiligd
+
+Not managed
+Niet beheerd
+
+Waiting for a password…
+Wachten op een wachtwoord…
+
+Getting an address…
+Adres ophalen…
+
+Couldn't connect
+Verbinden mislukt
+
+The password wasn't accepted.
+Het wachtwoord is geweigerd.
+
+The network didn't answer.
+Het netwerk reageerde niet.
+
+No address was given out.
+Er is geen adres toegewezen.
+
+No adapter
+Geen adapter
+
+Connected, no router
+Verbonden, geen router
+
+sign-in needed
+aanmelden vereist
+
+Looking for AirPlay receivers…
+Zoeken naar AirPlay-ontvangers…
+
+No AirPlay receivers answered on this network.
+Geen enkele AirPlay-ontvanger op dit netwerk heeft gereageerd.
+
+Above Normal
+Hoger dan normaal
+
+Address space
+Adresruimte
+
+All I/O
+Alle I/O
+
+Asking for full access…
+Volledige toegang aanvragen…
+
+At the 99th percentile
+99e percentiel
+
+Batch
+Batchverwerking
+
+Battery charge
+Acculading
+
+Battery power
+Accuvermogen
+
+Below Normal
+Lager dan normaal
+
+Builds and other background work are lowered so the active window’s app and Olo itself stay quick; stuck processes, leaks and memory hogs are watched for.
+Olo verlaagt de prioriteit van builds en ander achtergrondwerk zodat de actieve app en Olo snel reageren. Olo let op vastgelopen processen, geheugenlekken en overmatig geheugengebruik.
+
+CPU frequency
+CPU-frequentie
+
+CPU pressure
+CPU-druk
+
+CPU usage
+CPU-gebruik
+
+Cached memory
+Cachegeheugen
+
+Capture debug information
+Foutopsporingsgegevens vastleggen
+
+Cluster {}
+Cluster {}
+
+Control group
+Controlegroep
+
+Copy Command Line
+Opdrachtregel kopiëren
+
+Copy Command Lines
+Opdrachtregels kopiëren
+
+Copy Process ID
+Proces-ID kopiëren
+
+Copy Process IDs
+Proces-ID’s kopiëren
+
+Core file size
+Grootte van geheugendump
+
+Core {}
+Kern {}
+
+Cores {} to {}
+Kernen {} tot {}
+
+Data size
+Gegevensgrootte
+
+Decoder
+Decoder
+
+Disk read
+Schijf lezen
+
+Disk write
+Schijf schrijven
+
+Drawing a frame, 95th percentile
+Tekentijd, 95e percentiel
+
+Dropped in the last minute
+Overgeslagen in de laatste minuut
+
+Each takes
+Per verzoek
+
+Encoder
+Encoder
+
+Errors
+Fouten
+
+Every program's
+Alle programma’s
+
+Every thermal sensor
+Alle temperatuursensoren
+
+Failing
+Dreigend defect
+
+File locks
+Bestandsvergrendelingen
+
+File size
+Bestandsgrootte
+
+Finding
+Bevinding
+
+First to Go
+Als eerste
+
+Frames a second
+Beelden per seconde
+
+Full in
+Vol over
+
+Good
+Goed
+
+Highest
+Hoogste
+
+I/O pressure
+I/O-druk
+
+I/O stalled (all)
+Alles wacht op I/O
+
+Isolated
+Geïsoleerd
+
+Its environment can be seen with full access.
+Met volledige toegang is de omgeving zichtbaar.
+
+Its memory each holds
+Geheugen per programma
+
+Its memory each holds (other users' need full access)
+Geheugen per programma (volledige toegang nodig voor andere gebruikers)
+
+Its open files can be seen with full access.
+Met volledige toegang zijn de geopende bestanden zichtbaar.
+
+Its share
+Aandeel
+
+Its share, of files
+Bestandsaandeel
+
+Its share, private
+Privéaandeel
+
+Kernel Tuning
+Kernelparameters
+
+Lasts
+Resterende tijd
+
+Leaves zombies
+Laat zombieprocessen achter
+
+Locked in memory
+Vastgezet in geheugen
+
+Locked memory
+Vastgezet geheugen
+
+Lowest
+Laagste
+
+May run on:
+Toegestane CPU’s:
+
+Memory keeps growing
+Geheugengebruik blijft stijgen
+
+Memory on the GPU
+GPU-geheugen
+
+Memory stalled (all)
+Alles wacht op geheugen
+
+Network Interface
+Netwerkinterface
+
+Network Interfaces
+Netwerkinterfaces
+
+Network receive
+Netwerkontvangst
+
+Network send
+Netwerkverzending
+
+Nice priority
+Nice-waarde
+
+No compressed swap
+Geen gecomprimeerde swap
+
+None: a kernel thread
+Geen (kernelthread)
+
+Normally
+Normaal
+
+Not running
+Niet actief
+
+Nothing: it's asleep
+Niets (slaapstand)
+
+Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
+Als de bewaking aanstaat, verlaagt Olo de prioriteit van builds en ander achtergrondwerk zodat de actieve app en Olo snel reageren. Olo let op vastgelopen processen, geheugenlekken en overmatig geheugengebruik.
+
+Open Files
+Geopende bestanden
+
+Pending signals
+Wachtende signalen
+
+Private, changed
+Privé, gewijzigd
+
+Private, unchanged
+Privé, ongewijzigd
+
+Processors
+Processors
+
+Programs of other users show no name without full access
+Namen van programma’s van andere gebruikers vereisen volledige toegang
+
+Reaching app_server, typically
+Gebruikelijke tijd tot app_server
+
+Read-only
+Alleen-lezen
+
+Real-time (first in, first out)
+Realtime (FIFO)
+
+Real-time (round-robin)
+Realtime (beurtelings)
+
+Received and sent
+Ontvangen en verzonden
+
+Render
+Rendering
+
+Reports a second
+Meldingen per seconde
+
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Er ontbreken meldingen bij het bewegen van de muis. De ontvanger slaapt mogelijk door USB-energiebesparing (de udev-regel van Olo voorkomt dit) of de 2,4 GHz-verbinding verliest pakketten. Plaats de ontvanger dichterbij.
+
+Resident
+Resident
+
+Resources
+Bronnen
+
+Scan-out
+Beelduitvoer
+
+Scheduling
+Planning
+
+Seems stuck
+Lijkt vastgelopen
+
+Shared, changed
+Gedeeld, gewijzigd
+
+Shared, unchanged
+Gedeeld, ongewijzigd
+
+Show Program in Tracker
+Programma tonen in Tracker
+
+Show Programs in Tracker
+Programma’s tonen in Tracker
+
+Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Sommige aanrakingen moesten wachten omdat de tekenthread van app_server die het touchpad uitleest bezig was.
+
+Sooner
+Eerder
+
+Stack size
+Stackgrootte
+
+Swap in memory, compressed
+Gecomprimeerde swap in RAM
+
+Swap space
+Wisselruimte
+
+Swapped out
+Uitgewisseld
+
+System time
+Systeemtijd
+
+Temperatures
+Temperaturen
+
+The mouse's reports arrive as they should
+De muis geeft bewegingen normaal door
+
+The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
+De bewaking vond geen problemen bij dit proces en heeft de prioriteit niet veranderd.
+
+The supervisor is off
+De bewaking staat uit
+
+Touch the pad to see how quickly its reports arrive
+Raak het touchpad aan om de vertraging te zien
+
+Touches reach app_server as they come
+Aanrakingen bereiken app_server zonder vertraging
+
+Turned on in Performance preferences (or Deskbar’s gauge), it lowers background work and watches for stuck processes, leaks and memory hogs.
+Schakel de bewaking in bij de prestatievoorkeuren of via de meter in Deskbar. Ze verlaagt de prioriteit van achtergrondwerk en let op vastgelopen processen, geheugenlekken en overmatig geheugengebruik.
+
+Urgent
+Dringend
+
+Used memory
+Gebruikt geheugen
+
+User time
+Gebruikerstijd
+
+Waiting for I/O
+Wachten op I/O
+
+What each part draws
+Verbruik per onderdeel
+
+What it maps can be seen with full access.
+Met volledige toegang zijn de geheugentoewijzingen zichtbaar.
+
+Worn
+Versleten
+
+hard disk
+harde schijf
+
+of {} · {} available
+van {} · {} beschikbaar
+
+removable
+verwisselbaar
+
+resting
+in rust
+
+solid-state
+SSD
+
+still
+stil
+
+unlimited
+onbeperkt
+
+{n} findings
+one: {n} bevinding
+other: {n} bevindingen
+
+{n} processes
+one: {n} proces
+other: {n} processen
+
+{} (1, 5 and 15 minutes)
+{} (1, 5 en 15 minuten)
+
+{} (read-only)
+{} (alleen-lezen)
+
+{} driver
+Stuurprogramma {}
+
+{} driver · asleep: nothing is using it
+Stuurprogramma {} · in slaapstand wegens inactiviteit
+
+{} holds
+Gebruik van {}
+
+{} hours, {} times
+{} uur, {} keer
+
+{} read, {} written
+{} gelezen, {} geschreven
+
+{} urgent
+{} dringend
+
+{} voluntary, {} forced
+{} vrijwillig, {} gedwongen
+
+{}% sure
+{}% zeker
+
+{}: {} to {}, now {}
+{}: {} tot {}, nu {}
+
+GPU Clock
+GPU-kloksnelheid
+
+app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server heeft nog geen schermen gemeld of deze sessie heeft geen eigen schermen.
+
+Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
+Voor elk gemist beeld registreert app_server de totale tekentijd en de tijd per stap, de vertraging na de vblank en andere oorzaken van vertraging. Open Logs en filter op “frames”. De registratie loopt door tot app_server opnieuw start.
+
+brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+Een klein lokaal model van uw opdrachten kan de grijze suggesties in brush leveren. Het gebruikt uw invoer, de map, eerdere opdrachten in deze shell, het tijdstip en de dag. Zet het aan in Voorkeuren ▸ Terminal.
+
+On, but olo-complete isn’t running: brush starts it as you next type in it.
+Aan. Bij de volgende invoer start brush olo-complete.
+
+TCP's bytes, each second
+TCP-bytes per seconde
+
+TCP's bytes, each second (other users' need full access)
+TCP-bytes per seconde (volledige toegang nodig voor andere gebruikers)
+
+Cool: a little ahead of the heat
+Koel (iets eerder koelen)
+
+Cooler: well ahead of the heat, and louder
+Koeler (veel eerder koelen, meer geluid)
+
+Coolest: at the first sign of work, the loudest
+Koelst (koelen bij de eerste belasting, meeste geluid)
+
+Auto: the firmware's own curve
+Automatisch (ventilatorcurve van de firmware)
+
+realtime
+realtime
+
+{} idle
+{} inactief
+
+{} ({}): nice {} → {}, {} scheduling, {} I/O{}, as {}
+{} ({}): nice {} → {}, planning {}, I/O {}{}, reden: {}
+
+and {} as a whole idle
+en de hele eenheid {} inactief
+
+Full Access
+Volledige toegang
+
+Asking for Full Access…
+Volledige toegang aanvragen…
+
+Force Quit
+Geforceerd afsluiten
+
+Hang Up (reload)
+Verbinding verbreken (herladen)
+
+Quit and Dump Core
+Afsluiten met geheugendump
+
+Terminate
+Beëindigen
+
+Kill
+Direct beëindigen
+
+User Signal 1
+Gebruikerssignaal 1
+
+User Signal 2
+Gebruikerssignaal 2
+
+bytes
+bytes
+
+locks
+vergrendelingen
+
+processes
+processen
+
+seconds
+seconden
+
+signals
+signalen
+
+Allow {} to sign this release?
+Mag {} deze versie ondertekenen?
+
+Approve Once
+Eenmaal toestaan
+
+Approved one signature for {} on {} {}.
+Eén ondertekening voor {} op {} {} goedgekeurd.
+
+Ask Before Signing
+Vragen vóór ondertekenen
+
+Declined the signing request from {} for {} {}.
+Ondertekeningsverzoek van {} voor {} {} geweigerd.
+
+Edit Vault Item
+Kluisitem bewerken
+
+Expires in {} · {}
+Verloopt over {} · {}
+
+Keep current sharing
+Delen ongewijzigd laten
+
+Key Use
+Sleutelgebruik
+
+Key Use:
+Sleutelgebruik:
+
+Key fingerprint (SHA-256)
+Sleutelvingerafdruk (SHA-256)
+
+Name, tag, vault, username or address
+Naam, label, kluis, gebruikersnaam of adres
+
+No matching items
+Geen overeenkomende items
+
+Password or key:
+Wachtwoord of sleutel:
+
+Release tag
+Versietag
+
+Review Signing
+Ondertekening controleren
+
+Review signing:
+Ondertekening controleren:
+
+SSH if supported
+SSH indien ondersteund
+
+Search titles and tags
+Titels en labels zoeken
+
+Sending answer…
+Antwoord verzenden…
+
+Separate tags with commas
+Scheid labels met komma’s
+
+Sharing:
+Delen:
+
+Sign extensions (RSA)
+Extensies ondertekenen (RSA)
+
+Sign releases (Ed25519)
+Versies ondertekenen (Ed25519)
+
+Sign releases (ML-DSA-87)
+Versies ondertekenen (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Ondertekenen vereist ook toestemming voor de huidige uitvoering van de agent, de opslagplaats en de versietag.
+
+Signing digest (SHA-256)
+Hash van de te ondertekenen gegevens (SHA-256)
+
+Signing request
+Ondertekeningsverzoek
+
+Stop sharing this item before changing Key Use.
+Stop het delen van dit item voordat u het sleutelgebruik wijzigt.
+
+Tags
+Labels
+
+The Vault changed. Open the item again.
+De kluis is gewijzigd. Open het item opnieuw.
+
+This signing request expired.
+Dit ondertekeningsverzoek is verlopen.
+
+This signing request was answered or cancelled.
+Dit ondertekeningsverzoek is beantwoord of ingetrokken.
+
+{n} signing requests
+one: {n} ondertekeningsverzoek
+other: {n} ondertekeningsverzoeken
+
+{} on {} · Run {}
+{} op {} · Uitvoering {}
+
+{} wants to sign {} {}
+{} wil {} {} ondertekenen
+
+Check Pi settings
+Controleer Pi-instellingen
+
+Check Pi’s auth.json and models.json files.
+Controleer de bestanden auth.json en models.json van Pi.
+
+Use /login in Pi or set a provider API key.
+Gebruik /login in Pi of stel een API-sleutel van de aanbieder in.
+
+Find Agents…
+Agents zoeken…
+
+Focus Message
+Focus op bericht zetten
+
+Helm / Project
+Helm / Project
+
+Section 5
+Onderdeel 5
+
+Section 6
+Onderdeel 6
+
+Section 7
+Onderdeel 7
+
+Section 8
+Onderdeel 8
+
+Switch Project…
+Van project wisselen…
+
+Status Views
+Statusweergaven

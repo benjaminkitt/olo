@@ -277,6 +277,13 @@ pub(crate) struct RequestFrameOptions {
     pub(crate) started: bool,
 }
 
+/// The text a view offered the input method, with byte offsets in UTF-8.
+pub struct ImeSurrounding {
+    pub(crate) text: String,
+    pub(crate) cursor: usize,
+    pub(crate) anchor: usize,
+}
+
 pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn is_maximized(&self) -> bool;
     /// Olo: whether the pointer is in the window now, as the display
@@ -296,6 +303,10 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn resize(&mut self, size: Size<Pixels>);
     fn scale_factor(&self) -> f32;
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;
+    /// The current output mode in millihertz. Zero means unknown.
+    fn refresh_mhz(&self) -> u32 {
+        0
+    }
     fn activate(&self);
     /// Brings the window forward with an activation token another
     /// program gave (a notification clicked): unlike [`activate`](Self::activate),
@@ -353,6 +364,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// ([`crate::Window::place_external`]), in the frame about to be
     /// presented: those not listed are hidden. Called right before `draw`.
     fn place_externals(&self, _places: &[(u64, Bounds<Pixels>)]) {}
+    /// Where it was last told its external pictures show
+    /// (`place_externals`): the headless window's, for tests.
+    fn placed_externals(&self) -> Vec<(u64, Bounds<Pixels>)> {
+        Vec::new()
+    }
     /// Olo: the picture `key` shows from now on
     /// ([`crate::Window::set_external_buffer`]); the one it replaces is
     /// released once the compositor is done with it. None: `key` is let
@@ -361,6 +377,9 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         if let Some(b) = buffer {
             (b.released)(b.id)
         }
+    }
+    fn present_external(&self, _key: u64, frame: ExternalFrame) {
+        frame.reject();
     }
     fn toggle_fullscreen(&self);
     fn is_fullscreen(&self) -> bool;
@@ -376,6 +395,10 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         crate::TextRendering::default()
     }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput)>);
+    /// Supply the hardware key number when the display identifies the key.
+    fn on_input_with_keycode(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<u32>)>) {
+        self.on_input(Box::new(move |input| callback(input, None)));
+    }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>);
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>);
@@ -443,6 +466,12 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn gpu_specs(&self) -> Option<GpuSpecs>;
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
+    /// Olo: whether what has the keyboard takes typing, and what for
+    /// (None: nothing does). The input method is told, and turned on for
+    /// it or off.
+    fn set_text_input(&self, _purpose: Option<crate::TextPurpose>) {}
+    /// The current field can withdraw its offer when focus or privacy changes.
+    fn update_ime_surrounding(&self, _context: Option<Arc<ImeSurrounding>>) {}
 
     /// Olo: a window with no display takes this scale, and says so as a
     /// compositor would (the layout lint's tests; nothing to any other).
@@ -523,6 +552,9 @@ pub enum DragAction {
     /// Asked about (a menu of Move, Copy or Link).
     Ask,
 }
+
+mod frame;
+pub use frame::{ExternalFrame, ExternalMemory, FramePresentation};
 
 /// Olo: a picture in another program's GPU memory (a dmabuf: an Agent
 /// Screen's frame), shown in a window by the compositor itself, never

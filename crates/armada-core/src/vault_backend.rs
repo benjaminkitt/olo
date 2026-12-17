@@ -21,7 +21,11 @@ pub(crate) enum Backend {
     Unavailable,
 }
 
+#[path = "vault_questions.rs"]
+pub(crate) mod questions;
+
 pub(crate) struct Vault {
+    pub(crate) questions: questions::Questions,
     pub(crate) backend: RwLock<Backend>,
     wake: mpsc::SyncSender<()>,
     pub(crate) service_update: AtomicBool,
@@ -42,7 +46,7 @@ impl Vault {
         if matches!(backend, Backend::Moving(_)) {
             let _ = wake.try_send(());
         }
-        Ok((Self { backend: RwLock::new(backend), wake, service_update: AtomicBool::new(false) }, receiver))
+        Ok((Self { questions: Default::default(), backend: RwLock::new(backend), wake, service_update: AtomicBool::new(false) }, receiver))
     }
 
     pub(crate) fn activate(&self, state: &Path) -> Result<(), Refusal> {
@@ -51,6 +55,7 @@ impl Vault {
             let installation = installation_for(state).map_err(|_| unavailable())?
                 .ok_or_else(|| ("vault_setup_required".into(), "Set Up has not installed the Vault service for this daemon.".into()))?;
             *backend = Backend::Moving(installation);
+            self.questions.cancel(None, None);
         }
         self.wake();
         Ok(())
@@ -79,7 +84,7 @@ impl Backend {
             Self::Unavailable => Err(unavailable()),
             Self::Legacy(_) => {
                 let why = match request {
-                    Call::PublicKey { .. } | Call::SigningGrant { .. } | Call::SignRelease { .. } => "Release signing requires the Vault service. A legacy Vault offers release keys to SSH.",
+                    Call::PublicKey { .. } | Call::SigningGrant { .. } | Call::RequestSignature { .. } => "Release signing requires the Vault service. A legacy Vault offers release keys to SSH.",
                     Call::Reserve { .. } => "Set up the Vault service before importing a release key. A legacy Vault cannot keep it out of SSH.",
                     Call::AllowSsh { .. } => "Only the Vault service keeps release key fingerprints for SSH. This host still uses the legacy Vault.",
                     _ => "Set up the Vault service to share individual items.",
@@ -174,6 +179,7 @@ pub(crate) fn worker(engine: &Arc<ArmadaEngine>, receiver: mpsc::Receiver<()>) -
                 Ok(Reply::Expired { items, next: end }) => {
                     let mut trees = std::collections::BTreeSet::new();
                     for item in items {
+                        engine.vault.questions.cancel(Some(&item.tree_id), Some(std::slice::from_ref(&item.item_id)));
                         let _ = engine.emit(
                             &item.tree_id, None, None, EventKind::DaemonNotice,
                             format!("Sharing expired for Vault item {}.", item.item_id),
@@ -192,6 +198,7 @@ pub(crate) fn worker(engine: &Arc<ArmadaEngine>, receiver: mpsc::Receiver<()>) -
                     let mut backend = engine.vault.backend.write().unwrap();
                     if matches!(*backend, Backend::Service(_)) {
                         *backend = Backend::Unavailable;
+                        engine.vault.questions.cancel(None, None);
                         drop(backend);
                         engine.broadcast_vaults();
                         retry = Some(Duration::from_secs(1));

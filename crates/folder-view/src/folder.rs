@@ -1383,13 +1383,7 @@ impl FolderWin {
                 .item("Find…", "find")
                 .key("f")
         } else {
-            Menu::new("Edit")
-                .item(undo[0].0.clone(), "undo")
-                .key("z")
-                .enabled(undo[0].1)
-                .item(undo[1].0.clone(), "redo")
-                .shift_key("z")
-                .enabled(undo[1].1)
+            folder_history(undo)
                 .separator()
                 .item("Cut", "cut")
                 .key("x")
@@ -3912,6 +3906,11 @@ fn paste_place(selected: &[Entry], showing: &Path) -> (PathBuf, bool) {
     }
 }
 
+// Tracker has already translated the labels and may have added file names.
+fn folder_history(undo: &[(String, bool); 2]) -> Menu {
+    Menu::new("Edit").item(undo[0].0.clone(), "undo").english("Undo").key("z").enabled(undo[0].1).item(undo[1].0.clone(), "redo").english("Redo").shift_key("z").enabled(undo[1].1)
+}
+
 /// The items' menu's Cut, Copy and Paste, after `menu`: Paste dimmed with
 /// nothing to paste, or where nothing can be put (`can_paste`).
 fn clipboard_items(menu: Menu, selected: &[Entry], showing: &Path, can_paste: bool) -> Menu {
@@ -4079,6 +4078,35 @@ mod tests {
     use olo_kit::{FontWeight, metrics as m, style, widgets::scroll::SCROLL_BAR};
 
     use super::list_columns;
+
+    #[test]
+    fn folder_history_review_uses_the_command_name_in_both_languages() {
+        use olo_kit::{
+            app_menu,
+            menu::Menu,
+            undo::{History, Purpose},
+            words,
+        };
+
+        crate::test_language::in_language("de", || {
+            let mut errors = Vec::new();
+            for language in ["de", "ja"] {
+                words::set(language);
+                let mut history = History::default();
+                for named in [false, true] {
+                    if named {
+                        history.done("Rename", ());
+                        history.record(Purpose::Undo, "Move", ());
+                    }
+                    let labels = [(history.undo_label(), history.can_undo()), (history.redo_label(), history.can_redo())];
+                    assert!(!labels[0].0.starts_with("Undo") && !labels[1].0.starts_with("Redo"));
+                    let edit = super::folder_history(&labels);
+                    errors.extend(app_menu::review(&[Menu::new("File").app_items(None).close_quit(), edit]));
+                }
+            }
+            assert!(errors.is_empty(), "{errors:?}");
+        });
+    }
 
     /// The header marks what orders the rows: nothing in Olo's own order
     /// (folders by name, files newest first: no one column's), else the

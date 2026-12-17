@@ -291,8 +291,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         let fronts: Vec<_> = self
             .groups
             .stacks()
-            .filter_map(|g| {
-                let front = g.last()?;
+            .filter_map(|g| g.last())
+            .chain(self.bundles.records.iter().filter_map(|r| {
+                let b = &r.bundle;
+                if b.minimized.is_empty() || b.places.len() != b.minimized.len() + 1 {
+                    return None;
+                }
+                self.space.elements().find(|w| b.places.contains_key(&w.id()) && !self.groups.has(w))
+            }))
+            .filter_map(|front| {
                 if all {
                     self.bundles.of(front.id())?;
                 } else {
@@ -316,7 +323,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub(super) fn attach_tabs(&mut self, w: &WindowElement) {
         let Some(record) = self.bundles.record(w.id()) else { return };
-        let mates = self.groups.mates(w);
+        let mates = self.bundle_mates(w);
         // A click or shortcut can raise a tab between two group syncs.
         // The caller supplies the window that will carry the panel.
         if !mates.contains(w) {
@@ -356,8 +363,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             count: b.count(),
             attention: mates.iter().any(|m| b.contains(m.id()) && m.meta().unread_strength() > 0.),
         };
-        let tabs = groups::in_tab_order(&mates);
-        let widths: Vec<_> = tabs.iter().filter(|m| !b.contains(m.id())).map(|m| m.decoration().wanted_tab_width(&m.window_label())).collect();
+        let mut tabs = groups::in_tab_order(&mates);
+        tabs.retain(|w| !w.meta().minimized.get());
+        let widths = crate::shell::deco::tab_widths(tabs.iter().filter(|m| !b.contains(m.id())));
         let heading = label.strip().full_name();
         let slots = label.strip().slots(&widths, width, scale);
         let take = slots[0].1;

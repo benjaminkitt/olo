@@ -85,6 +85,10 @@
 # The two builds run side by side, the suite's test programs (test-budget
 # --build-only) and the release's, then the suite alone (test-budget's
 # two halves), on a machine nothing else runs in.
+# OLO_LADYBIRD_SRC names the pinned tools/browser/build-engine checkout.
+# The VM and release container mount it read only. Unless the release
+# signer supplies OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE,
+# one key lives in the build container's tmpfs until it signs Browser.
 # OLO_RELEASE_MACHINE=1 asks for the machine where containers could run.
 # Where the build goes, the suite goes: wherever the build is a
 # machine's, the suite runs in that machine too, never in the session
@@ -115,6 +119,8 @@
 #     agents (tools/dev/rex-carried-check: an installed Olo's own agents
 #     run it).
 #  4. Unpacks them as Setup does (olo-release's a_real_release_unpacks).
+#  4b. The tenth preceding release installs this archive while a document
+#     is open. The settings, running editor and unsaved text must survive.
 #  5. Unpacks Olo in plain Fedora 44 and Fedora 45 containers and asks
 #     every program what it can't find (ldd): none may lack a library.
 #     There olo-armada and olo-armadad from the bundle, and olo-armadad
@@ -463,6 +469,20 @@ ROOT=$(tools/hooks/checkout-at "$SHA" "$WORK/src" 2>> "$LOG") || fail "couldn't 
 cd "$ROOT"
 # Check the release commit's wallpaper history before building anything.
 problem=$(bash tools/pack-wallpapers.sh --check 2>&1) || fail "$problem"
+native=${OLO_LADYBIRD_SRC:-$WORK/ladybird}
+[[ $native = /* && -x "$native/Build/olo/libexec/ladybird-hub" ]] ||
+    fail "set OLO_LADYBIRD_SRC to the full path of the pinned tools/browser/build-engine checkout"
+native=$(realpath -e "$native")
+browser_args=(-v "$native:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird)
+if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
+    [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
+        fail "give both OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE"
+    install -m 644 "$OLO_BROWSER_SIGNATURE" "$WORK/Browser.sig"
+    browser_args+=(-e "OLO_BROWSER_SIGNING_PUBLIC=$OLO_BROWSER_SIGNING_PUBLIC"
+                   -v "$WORK/Browser.sig:/opt/Browser.sig:ro" -e OLO_BROWSER_SIGNATURE=/opt/Browser.sig)
+else
+    browser_args+=(--tmpfs /run/olo-browser-signing:rw,nosuid,nodev,noexec,size=1m,mode=1777)
+fi
 # (The release's container has its target mounted over the checkout's
 # target/, and the suite's build here writes to target/ itself: made
 # first, as the caller's. Left for the container to make as its mount
@@ -479,7 +499,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-rust)
+TOOLS=(tools/publish-release.sh tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-rust tools/dev/release-upgrade)
 if ! git -C "$REPO" diff --quiet "$SHA" -- "${TOOLS[@]}"; then
     changed=$(git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" | tr '\n' ' ')
     [ "$DRY" = 1 ] || fail "the release's tools here aren't the commit's (${changed% }): commit them first, or try them with --dry-run"
@@ -769,7 +789,7 @@ machine_up() {
             say "the machine's prepared image: $PREPARED, made $(date -u -d "@$made" '+%Y-%m-%d %H:%M') UTC"
         fi
         start_machine "olo-release-$$" "$PREPARED" --attach "release:$KEPT_GB" \
-            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" \
+            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" --share "$native:ro" \
             || fail "the release's machine didn't start, or its names were taken or no ports were free, six tries (see $LOG)"
         MACHINE=$STARTED
         MACHINE_UP=1
@@ -1001,8 +1021,8 @@ began=$(date +%s)
 suite_pid=$!
 (
     t=$(date +%s) rc=0
-    IN='jato build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" jato build --release --workspace' \
-        in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" > "$WORK/release-build.out" 2>&1 || rc=$?
+    IN='jato build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" tools/browser/release-engine --workspace' \
+        in_image "${browser_args[@]}" -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" > "$WORK/release-build.out" 2>&1 || rc=$?
     echo "$rc $(($(date +%s) - t))" > "$WORK/release-build.rc"
 ) &
 release_pid=$!
@@ -1102,20 +1122,56 @@ say "$(grep -E '^PASS: ' "$LOG" | tail -1)"
 lap "helper"
 
 step "4. unpacked as Setup does"
-IN="jato test --release -p olo-release a_real_release -- --ignored --nocapture" in_image -e "OLO_RELEASE=$ROOT/target/dist/$(basename "$ARCHIVE")" >> "$LOG" 2>&1 || fail "the release doesn't unpack (see $LOG)"
+IN="jato test --release -p olo-release a_real_release -- --ignored --nocapture" in_image \
+    -e "OLO_RELEASE=$ROOT/target/dist/$(basename "$ARCHIVE")" -e "OLO_BROWSER_PACKAGE=$ROOT/target/release/olo-browser-package" \
+    -e "TMPDIR=$ROOT/target" >> "$LOG" 2>&1 || fail "Setup couldn't unpack the release or verify the installed Browser (see $LOG)"
 grep -q "test tests::a_real_release_unpacks ... ok" "$LOG" || fail "the unpacking test didn't run"
 say "$(grep -E '^version .* unpacked' "$LOG" | tail -1)"
 lap "unpacked"
+
+step "4b. upgrade a running desktop from ten releases back"
+# Tags outlive the download rotation. Build the older programs in a
+# separate target, then let the old updater install this exact archive
+# under a disposable home, as the same user who runs the suite.
+direct_upgrade() (
+    area=$(mktemp -d "$WORK/upgrade.XXXXXXXX") || exit 1
+    trap 'rm -r -- "$area"' EXIT
+    cp "$REPO/tools/dev/release-upgrade" "$area/check" || exit 1
+    selected=$(/usr/bin/python3 -I "$area/check" prepare "$TAG" "$area/source.tar") || exit 1
+    read -r previous commit <<< "$selected" || exit 1
+    echo "Direct upgrade from $previous at $commit to $VERSION"
+    IN='python3 -I -u /upgrade/check build /upgrade/source.tar /upgrade/previous "$OLD_TAG" "$OLD_COMMIT"' \
+        in_image -v "$area:/upgrade" -e "OLD_TAG=$previous" -e "OLD_COMMIT=$commit" \
+            -e "OLO_RELEASE_REPO=$PUBLISH_REPO" -e TMPDIR=/home/builder || exit 1
+    check=(/usr/bin/python3 -I -u "$area/check" run "$area/previous"
+           "$ARCHIVE" "$VERSION" "$previous")
+    if [ -n "$MACHINE" ]; then
+        check=(guest "${check[@]}")
+    fi
+    "${check[@]}" | tee "$area/result" || exit 1
+    grep -Fxq "PASS direct upgrade $previous -> $VERSION" "$area/result"
+)
+direct_upgrade >> "$LOG" 2>&1 || fail "the live upgrade from ten releases back didn't pass (see $LOG)"
+say "$(grep -F 'PASS direct upgrade ' "$LOG" | tail -1)"
+lap "direct upgrade"
 
 step "5. every program's libraries, on Fedora 44 and 45"
 cat > "$WORK/ldd-check.sh" <<'EOF'
 set -e
 # (What dnf says when it can't is said: thrown away, a mirror it couldn't
 # reach ended the publish with no word of why.)
-dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs pulseaudio-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
 mkdir -p /x && cd /x && zstd -dc /dist/$ARCHIVE | tar -xf -
 n=0; for b in olo/bin/*; do out=$(ldd "$b" 2>&1 | grep "not found" || true); if [ -n "$out" ]; then echo "$b: $out"; n=$((n+1)); fi; done
-echo "missing: $n of $(ls olo/bin | wc -l), $(ldd --version | head -1)"
+total=$(ls olo/bin | wc -l)
+for b in olo/share/olo/Browser/Engine/Versions/*; do
+    for f in "$b"/bin/* "$b"/lib/* "$b"/libexec/*; do
+        total=$((total+1))
+        out=$(ldd -r "$f" 2>&1) && ! printf '%s\n' "$out" | grep -Eq 'not found|undefined symbol' && continue
+        echo "$f: $out"; n=$((n+1))
+    done
+done
+echo "missing: $n of $total, $(ldd --version | head -1)"
 # (What a crash report names: each program made to panic as its crash
 # handler is installed (OLO_CRASH_CHECK=panic), asked for --version so
 # that one which didn't panic ends by itself, and its report read. The

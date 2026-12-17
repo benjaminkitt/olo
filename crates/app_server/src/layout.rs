@@ -1146,6 +1146,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// ended: windows waiting for theirs that are here now (or all, once
     /// the wait is over) are put back.
     pub fn displays_changed(&mut self) {
+        self.accents_dismiss();
         // The last display can leave while a share is still open.
         self.sight_changed = true;
         self.sync_lid_layout();
@@ -1214,7 +1215,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // the surviving desktop the keyboard after all the moves.
         if self.lock.locked() {
             let keyboard = self.seat.get_keyboard().unwrap();
-            let target = self.lock_target(self.pointer.current_location());
+            let target = self.lock_target();
             keyboard.set_focus(self, target.map(crate::focus::KeyboardFocusTarget::Surface), smithay::utils::SERIAL_COUNTER.next_serial());
             self.lock_outputs_changed();
         }

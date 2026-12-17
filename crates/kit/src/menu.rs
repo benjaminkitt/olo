@@ -174,6 +174,7 @@ pub fn review_groups(menu: &Menu) -> Vec<String> {
 
 /// Horizontal indent per nesting level for hierarchical tree items ([`Menu::tree`]).
 const TREE_INDENT: f32 = 14.0;
+const TREE_LEVELS: usize = 6;
 
 /// Semantic colour tone for a menu item's right-aligned status detail ([`Menu::detail_status`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -200,7 +201,17 @@ pub struct TreeBranch {
     /// True when this item is the last sibling at its depth (`└─` instead of `├─`).
     pub is_last: bool,
     /// For each ancestor level `0..depth - 1`, true if that ancestor has more siblings below (`│`).
-    pub guides: Vec<bool>,
+    pub guides: [bool; TREE_LEVELS - 1],
+}
+
+impl TreeBranch {
+    fn indent(&self) -> f32 {
+        self.depth.clamp(1, TREE_LEVELS) as f32 * TREE_INDENT
+    }
+
+    fn guide_offsets(&self) -> impl Iterator<Item = f32> + '_ {
+        self.guides.iter().take(self.depth.saturating_sub(1)).enumerate().filter_map(|(i, &more)| more.then_some(i as f32 * TREE_INDENT + 4.0))
+    }
 }
 
 /// A command in a menu.
@@ -212,6 +223,8 @@ pub struct Action {
     /// check reads (`app_menu`), a command's name being the code's.
     pub english: SharedString,
     pub command: SharedString,
+    /// The profile entry to use when two commands share a shortcut.
+    pub keyed_as: Option<&'static str>,
     pub enabled: bool,
     /// An informational row, readable without being a command.
     pub informational: bool,
@@ -450,6 +463,15 @@ impl Menu {
         self
     }
 
+    /// Give the last item another command's profile binding. The menu
+    /// and the command palette still send this item's own command.
+    pub fn keyed_as(mut self, command: &'static str) -> Menu {
+        if let Some(MenuItem::Action(a)) = self.items.last_mut() {
+            a.keyed_as = Some(command);
+        }
+        self
+    }
+
     /// The last item's keys, as shown ("⌘C"), when not a shortcut of
     /// the window's own (a desktop shortcut, a chord).
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Menu {
@@ -482,7 +504,11 @@ impl Menu {
         if depth > 0
             && let Some(MenuItem::Action(a)) = self.items.last_mut()
         {
-            a.tree = Some(TreeBranch { depth, is_last, guides });
+            // Only the visible ancestors have a vertical guide.
+            let mut visible = [false; TREE_LEVELS - 1];
+            let n = visible.len().min(guides.len());
+            visible[..n].copy_from_slice(&guides[..n]);
+            a.tree = Some(TreeBranch { depth, is_last, guides: visible });
         }
         self
     }
@@ -586,10 +612,10 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
     fn walk(items: &mut [MenuItem], raw: bool) {
         for item in items {
             match item {
-                MenuItem::Action(a) => match olo_kit_base::keys::known(crate::app_menu::keyed_as(&a.command), raw) {
+                MenuItem::Action(a) => match olo_kit_base::keys::known(crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)), raw) {
                     // (Keys of two parts are shown, and pressed nowhere in
                     // the app: app_server takes both and chooses the item.)
-                    Some(known) if known.own || a.shortcut.is_some() => {
+                    Some(known) if known.own || a.keyed_as.is_some() || a.shortcut.is_some() => {
                         a.shortcut = known.keys.as_ref().and_then(|(s, _)| *s);
                         a.keys = known.keys.map(|(_, label)| label.into());
                     }
@@ -743,7 +769,7 @@ fn popup_size_hung(menu: &Menu, scale: f32, least: f32, snug: bool) -> (f32, f32
     for item in &menu.items {
         match item {
             MenuItem::Action(a) => {
-                let indent = a.tree.as_ref().map_or(0.0, |t| (t.depth.min(6) as f32) * TREE_INDENT);
+                let indent = a.tree.as_ref().map_or(0.0, TreeBranch::indent);
                 let mark = a.window_emoji.as_ref().map_or(0.0, |emoji| crate::window_emoji::advance(emoji, scale));
                 let w = indent + mark + f32::from(style::text_width(a.label.clone(), style::PLAIN_SIZE, font.clone()));
                 if let Some(keys) = &a.keys {
@@ -1092,7 +1118,9 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
     }
     let owner = cx.window_id();
     let spec = WindowSpec { kind: WindowKind::Popup { parent: owner, anchor, corner, offset }, ..WindowSpec::new(menu.title.clone(), w, h) };
+    let privacy = crate::agent::popup_privacy(cx);
     cx.open_window_here(spec, move |cx| {
+        *cx.window_state::<crate::agent::Privacy>() = privacy;
         // (A menu isn't a window's layout: the review leaves it out.)
         cx.window_state::<crate::review::NotReviewed>().0 = true;
         let counts = counts(&menu);
@@ -1546,7 +1574,7 @@ impl MenuPopup {
                         }
                         let mut text_left = label_left;
                         if let Some(tr) = &a.tree {
-                            let depth = tr.depth.clamp(1, 6);
+                            let indent = tr.indent();
                             let guide_c = if lit {
                                 style::c(olo_theme::mix(p.menu_selected_item_text, p.menu_selected_background, 0.35))
                             } else if p.mode == olo_theme::ThemeMode::Dark {
@@ -1555,18 +1583,16 @@ impl MenuPopup {
                                 style::shade(&p, ground, 1.32)
                             };
                             let stem_y = style::snap_coord(g, caps);
-                            for (lvl, &more) in tr.guides.iter().take(depth.saturating_sub(1)).enumerate() {
-                                if more {
-                                    let gx = style::snap_coord(g, row.left() + px(label_left + (lvl as f32) * TREE_INDENT + 4.0));
-                                    style::vline(g, gx, row.top(), row.bottom(), guide_c);
-                                }
+                            for offset in tr.guide_offsets() {
+                                let gx = style::snap_coord(g, row.left() + px(label_left + offset));
+                                style::vline(g, gx, row.top(), row.bottom(), guide_c);
                             }
-                            let px_x = style::snap_coord(g, row.left() + px(label_left + ((depth - 1) as f32) * TREE_INDENT + 4.0));
+                            let px_x = style::snap_coord(g, row.left() + px(label_left + indent - TREE_INDENT + 4.0));
                             let end_y = if tr.is_last { stem_y } else { row.bottom() };
                             style::vline(g, px_x, row.top(), end_y, guide_c);
-                            let elbow_end = style::snap_coord(g, row.left() + px(label_left + (depth as f32) * TREE_INDENT - 3.0));
+                            let elbow_end = style::snap_coord(g, row.left() + px(label_left + indent - 3.0));
                             style::hline(g, px_x, elbow_end, stem_y, guide_c);
-                            text_left += (depth as f32) * TREE_INDENT;
+                            text_left += indent;
                         }
                         if let Some(emoji) = &a.window_emoji {
                             let fill = if lit { p.menu_selected_background } else { ground };
@@ -2517,6 +2543,21 @@ impl IntoElement for MenuBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_tree_rows_keep_the_sixth_indent_and_five_visible_guides() {
+        let row = || Menu::new("Agents").item("Check the release on both displays", "check");
+        for scale in [1.0, 1.5, 2.0] {
+            let width = popup_size(&row(), scale, 0.0).0;
+            for depth in [6, 12] {
+                let menu = row().tree(depth, true, vec![true, false, true, false, true, true, true]);
+                assert_eq!(popup_size(&menu, scale, 0.0).0, width + 84.0);
+                let branch = menu.find_action("check").unwrap().tree.as_ref().unwrap();
+                assert_eq!(branch.indent(), 84.0);
+                assert_eq!(branch.guide_offsets().collect::<Vec<_>>(), [4.0, 32.0, 60.0]);
+            }
+        }
+    }
 
     /// A long label with nothing beside it doesn't widen a menu of
     /// detail columns past what its rows need; among keys, and in a
