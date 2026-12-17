@@ -17960,7 +17960,13 @@ Les jours à venir, chacun avec son ciel, minimale et maximale.
 The command runs once, in the new clone. Leave it empty for none.
 La commande s’exécute une fois, dans le nouveau clone. Laissez vide pour n’en exécuter aucune.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+L’ordinateur n’a pas pu être mis en veille : {}
+
+The computer couldn’t be shut down: {}
+L’ordinateur n’a pas pu s’éteindre : {}
+
+The computer couldn’t be restarted: {}
 L’ordinateur n’a pas pu redémarrer : {}
 
 The connection to the host ended first.
@@ -21807,6 +21813,9 @@ et {} de plus
 another action replaced the quit
 Une autre action a remplacé la fermeture.
 
+another program is preventing it
+un autre programme l’empêche
+
 another program set the fans’ curves
 un autre programme a réglé les courbes des ventilateurs
 
@@ -24548,6 +24557,12 @@ Installation de {} ({}, {} %). Olo y passe une fois terminé : vos fenêtres r
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {} n’a plus de quota, et le Token Pool n’a aucun autre compte de ce type pour prendre le relais : ajoutez-en un (« {} »).
+
+{} is preventing it
+{} l’empêche
+
+{} is preventing it ({})
+{} l’empêche ({})
 
 {} is protected by a password.
 {} est protégé par un mot de passe.

@@ -17893,7 +17893,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 새로 복제한 폴더에서 한 번 실행할 명령입니다. 없으면 비워 두세요.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+컴퓨터를 절전 모드로 전환할 수 없습니다: {}
+
+The computer couldn’t be shut down: {}
+컴퓨터를 종료할 수 없습니다: {}
+
+The computer couldn’t be restarted: {}
 컴퓨터를 다시 시작할 수 없습니다: {}
 
 The connection to the host ended first.
@@ -21721,6 +21727,9 @@ and {} more
 another action replaced the quit
 다른 작업이 종료를 대체했습니다.
 
+another program is preventing it
+다른 프로그램에서 막고 있습니다
+
 another program set the fans’ curves
 다른 프로그램이 팬 곡선을 설정함
 
@@ -24309,6 +24318,12 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {}의 할당량이 소진되었고, Token Pool에는 대신 쓸 같은 종류의 다른 계정이 없습니다: 계정을 추가하세요(“{}”).
+
+{} is preventing it
+{}에서 막고 있습니다
+
+{} is preventing it ({})
+{}에서 막고 있습니다 ({})
 
 {} is protected by a password.
 {} 항목은 암호로 보호되어 있습니다.

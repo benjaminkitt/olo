@@ -18094,7 +18094,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 Команда выполнится один раз в новом клоне. Оставьте пустым, если не нужна.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+Не удалось перевести компьютер в спящий режим: {}
+
+The computer couldn’t be shut down: {}
+Не удалось выключить компьютер: {}
+
+The computer couldn’t be restarted: {}
 Не удалось перезапустить компьютер: {}
 
 The connection to the host ended first.
@@ -21979,6 +21985,9 @@ and {} more
 another action replaced the quit
 Другое действие заменило завершение работы.
 
+another program is preventing it
+другая программа не даёт этого сделать
+
 another program set the fans’ curves
 кривые вентиляторов задала другая программа
 
@@ -25029,6 +25038,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {}: квота исчерпана, а в Token Pool нет другой учётной записи того же типа, чтобы её заменить. Добавьте ещё одну («{}»).
+
+{} is preventing it
+{} не даёт этого сделать
+
+{} is preventing it ({})
+{} не даёт этого сделать ({})
 
 {} is protected by a password.
 Для доступа к {} нужен пароль.

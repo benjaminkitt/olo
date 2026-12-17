@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Sleep in Deskbar’s Olo menu
+
+*19:40* — Sleep asks the login service to suspend the computer. If the service refuses, Deskbar shows the reason.
+
+![Sleep in Deskbar’s Olo menu](2026-12-17/194011-sleep-in-deskbar-s-olo-menu.png)
+
 ### Zoom in Quick Look and save pictures from Armada
 
 *19:07* — Press ⌘+ or ⌘− to zoom, ⌘0 for Actual Size and ⌘9 to fit the window. Save keeps the original picture from Agent Pins or Activity in the host’s folder under Downloads/Olo Agent Armada.

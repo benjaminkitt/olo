@@ -451,7 +451,7 @@ impl OsUpdates {
             || olo_system::power::reboot().map_err(|e| e.to_string()),
             |r| match r {
                 Ok(()) => Msg::Note("Restarting…".into(), false),
-                Err(e) => Msg::Note(olo_kit::tr!("The computer couldn't be restarted: {}", e), true),
+                Err(e) => Msg::Note(olo_kit::tr!("The computer couldn’t be restarted: {}", e), true),
             },
         );
     }

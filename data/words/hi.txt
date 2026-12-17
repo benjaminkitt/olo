@@ -17960,7 +17960,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 कमांड नए क्लोन में एक बार चलता है। कुछ न चलाने के लिए खाली छोड़ें।
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+कंप्यूटर को स्लीप मोड में नहीं डाला जा सका: {}
+
+The computer couldn’t be shut down: {}
+कंप्यूटर बंद नहीं हो सका: {}
+
+The computer couldn’t be restarted: {}
 कंप्यूटर रीस्टार्ट नहीं हो सका: {}
 
 The connection to the host ended first.
@@ -21807,6 +21813,9 @@ and {} more
 another action replaced the quit
 किसी अन्य कार्रवाई ने बाहर निकलने को बदल दिया।
 
+another program is preventing it
+कोई दूसरा प्रोग्राम इसे रोक रहा है
+
 another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
@@ -24546,6 +24555,12 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {} का कोटा खत्म हो गया है, और Token Pool में इसकी जगह काम करने वाला उसी तरह का कोई दूसरा खाता नहीं है: एक जोड़ें (“{}”)।
+
+{} is preventing it
+{} इसे रोक रहा है
+
+{} is preventing it ({})
+{} इसे रोक रहा है ({})
 
 {} is protected by a password.
 {} पासवर्ड से सुरक्षित है।

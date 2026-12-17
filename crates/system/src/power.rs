@@ -99,6 +99,13 @@ pub fn stay_awake(lid: bool) -> Result<StayAwake> {
     Ok(StayAwake { _idle, _sleep })
 }
 
+/// Ask only after logind reports a block. The lock may already be gone.
+pub fn blocking_inhibitor(operation: &str) -> Result<Option<(String, String)>> {
+    type Lock = (String, String, String, String, u32, u32);
+    let locks: Vec<Lock> = bus::call(bus::system()?, DEST, PATH, MANAGER, "ListInhibitors", &())?;
+    Ok(locks.into_iter().find(|(what, _, _, mode, _, _)| mode == "block" && what.split(':').any(|part| part == operation)).map(|(_, who, why, ..)| (who, why)))
+}
+
 /// Holds logind's `handle-lid-switch` inhibitor while an external display
 /// is connected.
 #[derive(Debug, Default)]

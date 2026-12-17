@@ -40,6 +40,8 @@ mod glances;
 mod home;
 mod pager;
 #[cfg(test)]
+mod power_test;
+#[cfg(test)]
 mod return_test;
 mod sni;
 mod status;
@@ -171,6 +173,7 @@ fn tray_height(rows: usize) -> f32 {
 
 #[derive(Debug, Clone, Copy)]
 enum Power {
+    Sleep,
     Restart,
     ShutDown,
 }
@@ -178,16 +181,95 @@ enum Power {
 impl Power {
     fn label(self) -> &'static str {
         match self {
+            Power::Sleep => "Sleep",
             Power::Restart => "Restart",
             Power::ShutDown => "Shut Down",
         }
     }
 
-    fn question(self) -> &'static str {
+    fn question(self) -> Option<&'static str> {
         match self {
-            Power::Restart => "Do you really want to restart the system?",
-            Power::ShutDown => "Do you really want to shut down the system?",
+            Power::Sleep => None,
+            Power::Restart => Some("Do you really want to restart the system?"),
+            Power::ShutDown => Some("Do you really want to shut down the system?"),
         }
+    }
+
+    fn failure(self, why: &str) -> String {
+        match self {
+            Power::Sleep => olo_kit::tr!("The computer couldn’t be put to sleep: {}", why),
+            Power::Restart => olo_kit::tr!("The computer couldn’t be restarted: {}", why),
+            Power::ShutDown => olo_kit::tr!("The computer couldn’t be shut down: {}", why),
+        }
+    }
+
+    fn blocker(self) -> Option<String> {
+        let operation = match self {
+            Power::Sleep => "sleep",
+            Power::Restart | Power::ShutDown => "shutdown",
+        };
+        let (who, why) = olo_system::power::blocking_inhibitor(operation).ok()??;
+        let who = lock_text(&who);
+        if who.is_empty() {
+            return None;
+        }
+        let why = lock_text(&why);
+        Some(if why.is_empty() { olo_kit::tr!("{} is preventing it", who) } else { olo_kit::tr!("{} is preventing it ({})", who, why) })
+    }
+
+    fn request(self) -> Option<String> {
+        let result = match self {
+            Power::Sleep => olo_system::power::suspend(),
+            Power::Restart => olo_system::power::reboot(),
+            Power::ShutDown => olo_system::power::power_off(),
+        };
+        match result.err()? {
+            // A plain AccessDenied can also mean policy refused the request.
+            zbus::Error::MethodError(name, _, _) if matches!(name.as_str(), "org.freedesktop.PolicyKit1.Error.Cancelled" | "org.freedesktop.DBus.Error.Cancelled") => None,
+            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" => Some(olo_kit::tr!("you don’t have permission").to_owned()),
+            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.login1.BlockedByInhibitorLock" => {
+                Some(self.blocker().unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned()))
+            }
+            zbus::Error::MethodError(_, reason, _) => Some(reason.filter(|text| !text.is_empty()).unwrap_or_else(|| olo_kit::tr!("Unknown").to_owned())),
+            error => Some(error.to_string()),
+        }
+    }
+}
+
+/// Other programs supply the name and reason. Keep each to one line
+/// and strip controls that could reverse the surrounding text.
+fn lock_text(text: &str) -> String {
+    let parts = text.split(|ch: char| ch.is_whitespace() || ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
+    let mut chars = parts.filter(|part| !part.is_empty()).flat_map(|part| std::iter::once(' ').chain(part.chars())).skip(1);
+    let mut line: String = chars.by_ref().take(80).collect();
+    if chars.next().is_some() {
+        line.pop();
+        line.push('…');
+    }
+    line
+}
+
+/// All displays share one request while the login service or its password
+/// prompt is answering.
+#[derive(Default)]
+struct PowerRequest {
+    pending: bool,
+}
+
+impl PowerRequest {
+    fn start(&mut self, action: Power, send: impl FnOnce(Msg) + Send + 'static) {
+        if self.pending {
+            return;
+        }
+        self.pending = true;
+        if let Err(e) = std::thread::Builder::new().name("deskbar-power".into()).spawn(move || send(Msg::PowerAnswer(action, action.request()))) {
+            tell(Msg::PowerAnswer(action, Some(e.to_string())));
+        }
+    }
+
+    fn finish(&mut self, action: Power, reason: Option<String>) -> Option<Effect> {
+        self.pending = false;
+        reason.map(|why| Effect::PowerFailed(action, action.failure(&why)))
     }
 }
 
@@ -206,6 +288,8 @@ enum Msg {
     /// The power button held for an "Asking First" (app_server's
     /// power_button.rs): its alert, as the menu's Restart and Shut Down.
     PowerButton(Power),
+    RunPower(Power),
+    PowerAnswer(Power, Option<String>),
     /// Undo and Redo Window Arrangement's names (None: nothing to).
     Arrangement(Option<String>, Option<String>),
     Settings(Settings),
@@ -270,6 +354,8 @@ impl Msg {
             Msg::Status(_) => "status",
             Msg::Power(_) => "power",
             Msg::PowerButton(_) => "power button",
+            Msg::RunPower(_) => "power request",
+            Msg::PowerAnswer(..) => "power answer",
             Msg::Arrangement(..) => "arrangement",
             Msg::Settings(_) => "settings",
             Msg::Outputs(_) => "outputs",
@@ -302,9 +388,16 @@ impl Msg {
 enum Effect {
     /// Restart or Shut Down: its alert.
     ConfirmPower(Power),
+    PowerFailed(Power, String),
     /// An application chosen from the menu whose program is on an agent
     /// screen (`on_a_screen`): its windows there, `ids`.
-    OnScreen { what: Box<Chosen>, app: String, screen: String, label: String, ids: Vec<u64> },
+    OnScreen {
+        what: Box<Chosen>,
+        app: String,
+        screen: String,
+        label: String,
+        ids: Vec<u64>,
+    },
 }
 
 /// An application chosen from Deskbar's menu: an installed one, or one of
@@ -1910,15 +2003,7 @@ impl Deskbar {
                 "find" => spawn("olo-tracker --find"),
                 "lock" => request(Request::Lock),
                 "logout" => request(Request::Quit),
-                // Sleep loses nothing, so it isn't asked first. logind may
-                // take a moment (and polkit may ask): not on the UI thread.
-                "sleep" => {
-                    std::thread::spawn(|| {
-                        if let Err(e) = olo_system::power::suspend() {
-                            tracing::warn!("Sleep: {e}");
-                        }
-                    });
-                }
+                "sleep" => tell(Msg::RunPower(Power::Sleep)),
                 "restart" => tell(Msg::Effect(Effect::ConfirmPower(Power::Restart))),
                 "shutdown" => tell(Msg::Effect(Effect::ConfirmPower(Power::ShutDown))),
                 _ => {}
@@ -2281,7 +2366,7 @@ impl Deskbar {
                 self.badges = tray.badges;
             }
             // (The app's own: not the model's.)
-            Msg::PowerButton(_) | Msg::Changed | Msg::Tick | Msg::Displays | Msg::BarClosing(_) | Msg::Effect(_) | Msg::Approve(_) => {}
+            Msg::RunPower(_) | Msg::PowerAnswer(..) | Msg::PowerButton(_) | Msg::Changed | Msg::Tick | Msg::Displays | Msg::BarClosing(_) | Msg::Effect(_) | Msg::Approve(_) => {}
         }
         Taken::Changed
     }
@@ -3163,8 +3248,7 @@ struct BarView {
     /// Its live widgets, drawn over it: a view of their own, so a
     /// reading (or their moving) draws only them.
     layer: Child<widgets::Layer>,
-    /// The Restart / Shut Down confirmation, while it is open (the main
-    /// display's bar opens them).
+    /// The main bar opens the confirmation or explains a refusal.
     confirm: Option<LocalWindow<Alert>>,
 }
 
@@ -3344,7 +3428,6 @@ impl BarView {
     /// Asks the person before something is done.
     fn ask(&mut self, effect: Effect, cx: &mut Cx<Self>) {
         match effect {
-            // Ask before restarting or shutting down, as BeOS did.
             Effect::OnScreen { what, app, screen, label, ids } => {
                 if let Some(w) = self.confirm.take() {
                     w.close(cx);
@@ -3378,23 +3461,24 @@ impl BarView {
                 });
             }
             Effect::ConfirmPower(action) => {
+                let Some(question) = action.question() else {
+                    tell(Msg::RunPower(action));
+                    return;
+                };
                 if let Some(w) = self.confirm.take() {
                     w.close(cx);
                 }
-                self.confirm = olo_kit::widgets::open_alert(cx, action.label(), "system", action.question(), &["Cancel", action.label()], move |choice, _| {
+                self.confirm = olo_kit::widgets::open_alert(cx, action.label(), "system", question, &["Cancel", action.label()], move |choice, _| {
                     if *choice == Some(1) {
-                        // logind may take a moment (and polkit may ask): not on the UI thread.
-                        std::thread::spawn(move || {
-                            let r = match action {
-                                Power::Restart => olo_system::power::reboot(),
-                                Power::ShutDown => olo_system::power::power_off(),
-                            };
-                            if let Err(e) = r {
-                                tracing::warn!("{}: {e}", action.label());
-                            }
-                        });
+                        tell(Msg::RunPower(action));
                     }
                 });
+            }
+            Effect::PowerFailed(action, message) => {
+                if let Some(w) = self.confirm.take() {
+                    w.close(cx);
+                }
+                self.confirm = olo_kit::widgets::open_alert(cx, action.label(), "system", &message, &["OK"], |_, _| {});
             }
         }
     }
@@ -5954,6 +6038,7 @@ fn watch_connection(path: &std::path::Path, mut send: impl FnMut(Msg)) {
 /// display, each told when to draw again; and the windows that aren't
 /// a bar's.
 struct Hub {
+    power: PowerRequest,
     model: Model,
     /// One on each display: its display (None: opened before the
     /// displays were known) and its window.
@@ -6055,7 +6140,17 @@ impl Hub {
             }
             // The power button held for an "Asking First": its alert, as
             // the menu's Restart and Shut Down.
-            Msg::PowerButton(action) => self.ask(Effect::ConfirmPower(action)),
+            Msg::PowerButton(action) | Msg::Effect(Effect::ConfirmPower(action)) => {
+                if !self.power.pending {
+                    self.ask(Effect::ConfirmPower(action));
+                }
+            }
+            Msg::RunPower(action) => self.power.start(action, tell),
+            Msg::PowerAnswer(action, reason) => {
+                if let Some(effect) = self.power.finish(action, reason) {
+                    self.ask(effect);
+                }
+            }
             Msg::Effect(effect) => self.ask(effect),
             Msg::Approve(minutes) => match self.approve.as_ref().filter(|a| a.is_open()) {
                 Some(open) => {
@@ -6236,7 +6331,7 @@ fn main() {
         // still finding its displays), none: they come as app_server
         // lists them and this connection learns them (`sync_bars`).
         let bars = olo_kit::display_names().into_iter().flatten().map(|name| (Some(name.clone()), open_bar(model.clone(), Some(name)))).collect();
-        let mut hub = Hub { model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
+        let mut hub = Hub { power: PowerRequest::default(), model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
         hub.sync_inbox_timer(app);
         // A display app_server listed before this app's connection knew it
         // (after a restart they come one by one, the external ones last):

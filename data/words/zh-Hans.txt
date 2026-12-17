@@ -17893,7 +17893,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 克隆完成后会在新目录中运行一次此命令，留空则不运行。
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+无法使电脑进入睡眠状态：{}
+
+The computer couldn’t be shut down: {}
+无法关闭电脑：{}
+
+The computer couldn’t be restarted: {}
 无法重启电脑：{}
 
 The connection to the host ended first.
@@ -21721,6 +21727,9 @@ and {} more
 another action replaced the quit
 另一项操作取代了退出。
 
+another program is preventing it
+另一个程序正在阻止此操作
+
 another program set the fans’ curves
 另一个程序设置了风扇曲线
 
@@ -24309,6 +24318,12 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {} 的配额已用完，Token Pool 中也没有同类的其他账户可以接替：请添加一个（“{}”）。
+
+{} is preventing it
+{} 正在阻止此操作
+
+{} is preventing it ({})
+{} 正在阻止此操作（{}）
 
 {} is protected by a password.
 {} 受密码保护。
