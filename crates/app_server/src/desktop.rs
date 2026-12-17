@@ -684,6 +684,7 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // and clear `folded` anywhere except TopRight.
     settings.deskbar.place = Some(settings.deskbar.spot());
     settings.deskbar.running_group_omitted.0 = false;
+    settings.deskbar.main_display_only_omitted.0 = false;
     settings.deskbar.normalize_folded();
     settings.deskbar.normalize_widgets();
     // A file from before the pointer could be chosen: Olo's own, said, so
@@ -950,6 +951,12 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.deskbar.running_group_omitted.0 {
         settings.deskbar.running_group = current.deskbar.running_group;
         settings.deskbar.running_group_omitted.0 = false;
+    }
+    // Deskbar on the main display only, from a client built before it
+    // could choose.
+    if settings.deskbar.main_display_only_omitted.0 {
+        settings.deskbar.main_display_only = current.deskbar.main_display_only;
+        settings.deskbar.main_display_only_omitted.0 = false;
     }
     // Deskbar folds only at TopRight: moving a folded Deskbar elsewhere
     // unfolds it and saved state never keeps `folded = true` off TopRight.
@@ -4589,5 +4596,31 @@ mod settings_tests {
         let mut defaults = Settings::default();
         keep_omitted_rex_settings(&mut defaults, &current);
         assert!(!defaults.deskbar.running_group, "Defaults is an explicit false");
+    }
+
+    #[test]
+    fn an_older_clients_save_keeps_deskbar_on_the_main_display_only() {
+        use olo_protocol::Request;
+        let mut current = Settings::default();
+        current.deskbar.main_display_only = true;
+        // What app_server is sent, then what it makes of it.
+        let save = |settings: serde_json::Value| {
+            let Request::SetSettings { mut settings } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": settings })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut settings, &current);
+            settings.deskbar.main_display_only
+        };
+        let wire = serde_json::to_value(&current).unwrap();
+        assert!(save(wire.clone()), "the choice didn't cross the wire");
+        let mut older = wire.clone();
+        older["deskbar"].as_object_mut().unwrap().remove("main_display_only");
+        assert!(save(older), "an older client's save put Deskbar back on every display");
+        let mut no_deskbar = wire.clone();
+        no_deskbar.as_object_mut().unwrap().remove("deskbar");
+        assert!(save(no_deskbar), "a save with no Deskbar settings put Deskbar back on every display");
+        let mut off = wire;
+        off["deskbar"]["main_display_only"] = serde_json::json!(false);
+        assert!(!save(off), "turning it off was not honoured");
     }
 }

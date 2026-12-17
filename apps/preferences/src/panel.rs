@@ -903,6 +903,7 @@ impl Panel {
                 }
                 settings.deskbar.unread_dots = from.deskbar.unread_dots;
                 settings.deskbar.others_collapsed = from.deskbar.others_collapsed;
+                settings.deskbar.main_display_only = from.deskbar.main_display_only;
             }
             Panel::Power => {
                 let p = &mut settings.power;

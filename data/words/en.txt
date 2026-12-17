@@ -1773,6 +1773,7 @@ Display Name:
 Display Panel
 Display {}: {}. Click to go to another display.
 Displays
+Displays:
 Divider
 Division by zero
 Do I need sunscreen today?
@@ -2029,6 +2030,7 @@ Every byte read back and checked, from {}.
 Every day
 Every day at set times
 Every disk
+Every display
 Every frame on time this last minute
 Every interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
@@ -2805,6 +2807,7 @@ Mail closes its window once the message being sent has gone.
 Mail didn’t close: a reply wasn’t sent (its card says why).
 Mail didn’t quit: a reply wasn’t sent (its card says why).
 Mail didn’t quit: the service couldn’t be told ({}).
+Main display only
 Mirror Preview
 Moving the Vault
 New items are shared with this project’s agents.

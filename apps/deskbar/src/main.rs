@@ -645,6 +645,8 @@ struct Settings {
     /// Every workspace but the one its own display shows begins
     /// collapsed, in each display's Deskbar.
     others_collapsed: bool,
+    /// A bar on the main display alone.
+    main_display_only: bool,
     /// Show Background below the workspaces or beside the tray.
     running_group: bool,
     /// Where it is on each display.
@@ -771,6 +773,9 @@ struct Deskbar {
     others_shown: std::collections::HashSet<String>,
     /// Announced apps, including those that stay open without a window.
     apps: Vec<olo_protocol::AppInfo>,
+    /// A bar on the main display alone
+    /// (`DeskbarSettings::main_display_only`).
+    main_display_only: bool,
     running_group: bool,
     approval: approve::Status,
     approval_notes: Option<olo_kit::notify::Notifier>,
@@ -2280,6 +2285,8 @@ impl Deskbar {
                 self.unread_dots = s.unread_dots;
                 self.folded = s.folded && s.spot.can_fold();
                 self.others_collapsed = s.others_collapsed;
+                let bars = s.main_display_only != self.main_display_only;
+                self.main_display_only = s.main_display_only;
                 self.running_group = s.running_group;
                 self.spot = s.spot;
                 for map in self.maps.values_mut() {
@@ -2287,8 +2294,8 @@ impl Deskbar {
                 }
                 self.glances.set(&s.widgets, &proxy);
                 self.live.set(s.widgets, &proxy);
-                if seconds {
-                    return Taken::Seconds(self.clock.show_seconds);
+                if seconds || bars {
+                    return Taken::Settings { seconds: seconds.then_some(self.clock.show_seconds), bars };
                 }
             }
             // Each bar draws its display's number and name: drawn again
@@ -2468,10 +2475,15 @@ enum Taken {
     Map(String),
     /// Every bar drawn again.
     Changed,
-    /// The clock shows seconds now, or doesn't: its tick follows.
-    Seconds(bool),
     /// The displays changed: a bar on each, each drawn again.
     Displays,
+    /// Settings the app itself acts on: the clock shows seconds now or
+    /// doesn't (`Some`, and its tick follows), and which displays have a
+    /// bar changed (`bars`).
+    Settings {
+        seconds: Option<bool>,
+        bars: bool,
+    },
     /// A reading came: the bars' widgets drawn again, and the tip of the
     /// one the pointer is on (its id).
     Meters(Option<u32>),
@@ -2636,6 +2648,7 @@ fn settings_msg(settings: olo_protocol::Settings) -> Msg {
         unread_dots: settings.deskbar.unread_dots,
         folded: settings.deskbar.is_folded(),
         others_collapsed: settings.deskbar.others_collapsed,
+        main_display_only: settings.deskbar.main_display_only,
         running_group: settings.deskbar.running_group,
         spot: settings.deskbar.spot(),
         widgets: widgets_here(settings.deskbar.widgets),
@@ -6060,11 +6073,15 @@ impl Hub {
         }
     }
 
-    /// Keep a bar on each display that isn't a mirror. Even an empty
-    /// list counts. Closed can arrive first and open a replacement
-    /// for a display that has already gone.
+    /// Keep a bar on each display that isn't a mirror, or on the main
+    /// display alone with Preferences ▸ Deskbar's "Main display only"
+    /// ([`bar_displays`]). Even an empty list counts. Closed can arrive
+    /// first and open a replacement for a display that has already gone.
     fn sync_bars(&mut self) {
-        let wanted: Vec<Option<String>> = self.model.read().outputs.iter().filter(|o| o.in_desktop()).map(|o| Some(o.name.clone())).collect();
+        let wanted = {
+            let model = self.model.read();
+            bar_displays(&model.outputs, model.main_display_only)
+        };
         tracing::debug!(?wanted, have = ?self.bars.iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(), "displays");
         // A bar whose window the compositor closed (its display went,
         // or came back as another) is no bar: its display gets a new
@@ -6169,8 +6186,13 @@ impl Hub {
                         }
                     }
                     Taken::Changed => self.tell_bars(|| BarMsg::Changed),
-                    Taken::Seconds(on) => {
-                        let _ = self.seconds.send(on);
+                    Taken::Settings { seconds, bars } => {
+                        if let Some(on) = seconds {
+                            let _ = self.seconds.send(on);
+                        }
+                        if bars {
+                            self.sync_bars();
+                        }
                         self.tell_bars(|| BarMsg::Changed);
                     }
                     Taken::Displays => {
@@ -6306,6 +6328,7 @@ fn main() {
             over_tray: HashMap::new(),
             others_collapsed: false,
             apps: Vec::new(),
+            main_display_only: false,
             running_group: false,
             others_shown: Default::default(),
             approval: approve::Status::default(),
@@ -6350,6 +6373,17 @@ fn main() {
             SavedDeskbar::encode(&d.order, d.glances.save_receipts())
         });
     });
+}
+
+/// The displays that have a Deskbar: each in the desktop, or with
+/// `main_only` the main display alone (the leftmost while none is main).
+fn bar_displays(outputs: &[OutputInfo], main_only: bool) -> Vec<Option<String>> {
+    let mut displays: Vec<&OutputInfo> = outputs.iter().filter(|o| o.in_desktop()).collect();
+    if main_only {
+        displays.sort_by_key(|o| (!o.main, o.position));
+        displays.truncate(1);
+    }
+    displays.into_iter().map(|o| Some(o.name.clone())).collect()
 }
 
 #[cfg(test)]

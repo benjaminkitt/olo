@@ -5360,6 +5360,9 @@ Schermo {}: {}. Fai clic per passare a un altro schermo.
 Displays
 Schermi
 
+Displays:
+Schermi:
+
 Divider
 Separatore
 
@@ -6128,6 +6131,9 @@ Ogni giorno a orari prestabiliti
 
 Every disk
 Ogni disco
+
+Every display
+Tutti gli schermi
 
 Every frame on time this last minute
 Nell’ultimo minuto tutti i fotogrammi sono arrivati in tempo
@@ -8467,6 +8473,9 @@ Mail non è uscito: una risposta non è stata inviata (la sua scheda dice perch�
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail non è uscito: non è stato possibile avvisare il servizio ({}).
+
+Main display only
+Solo lo schermo principale
 
 Mirror Preview
 Anteprima speculare

@@ -31052,9 +31052,9 @@ journal and highlights every line in it.
 ## Deskbar (apps/deskbar)
 
 The Olo menu, the tray and the running applications, in the top-right
-corner of every display unless it's put elsewhere (a layer surface
-each, namespace `deskbar`, no keyboard: its menus take the keys as they
-open), on olo-kit.
+corner of every display unless it's put elsewhere or on the main display
+alone (a layer surface each, namespace `deskbar`, no keyboard: its menus
+take the keys as they open), on olo-kit.
 
 **Where it is** (`deskbar.place`, a `deskbar::Spot`; Preferences ▸
 Deskbar ▸ Place, shown first in that pane): a column in any corner, or
@@ -31127,6 +31127,19 @@ corner-to-row switch cannot clobber the display width.
   when another instance forwarded the request. Icons displaced by a
   panel or by Deskbar's column use temporary grid cells. Their saved
   places in `desktop.json` stay intact.
+
+**Which displays have one** (`deskbar.main_display_only`; Preferences ▸
+Deskbar ▸ Layout ▸ Position ▸ Displays): every display, or with "Main
+display only" the main display alone (`bar_displays`; the leftmost while
+app_server names none main). The other displays have no bar, so their
+windows get its room, and the bar moves when another display becomes the
+main one. In a corner, the bar still lists the other displays'
+applications under their own headings. A row shows only its display's
+workspace, so along the top or the bottom the other displays'
+applications are not listed anywhere. A client from before the setting
+sends none, and app_server keeps the choice
+(`main_display_only_omitted`). `apps/deskbar/tests/main_display.rs` runs
+it on two displays.
 
 One model (`Deskbar`: app_server's windows, workspaces and displays as
 events say, the tray's status, other programs' tray items and launcher

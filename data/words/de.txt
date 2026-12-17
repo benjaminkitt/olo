@@ -5360,6 +5360,9 @@ Bildschirm {}: {}. Klicken, um zu einem anderen Bildschirm zu wechseln.
 Displays
 Bildschirme
 
+Displays:
+Bildschirme:
+
 Divider
 Trennlinie
 
@@ -6128,6 +6131,9 @@ Jeden Tag zu festen Zeiten
 
 Every disk
 Jedes Laufwerk
+
+Every display
+Jeder Bildschirm
 
 Every frame on time this last minute
 In der letzten Minute jeder Frame pünktlich
@@ -8467,6 +8473,9 @@ Mail wurde nicht beendet: Eine Antwort wurde nicht gesendet (ihre Karte nennt de
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail wurde nicht beendet: Der Dienst konnte nicht benachrichtigt werden ({}).
+
+Main display only
+Nur Hauptbildschirm
 
 Mirror Preview
 Vorschau spiegeln

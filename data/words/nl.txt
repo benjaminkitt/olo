@@ -5360,6 +5360,9 @@ Scherm {}: {}. Klik om naar een ander scherm te gaan.
 Displays
 Schermen
 
+Displays:
+Schermen:
+
 Divider
 Scheidingslijn
 
@@ -6128,6 +6131,9 @@ Dagelijks op vaste tijden
 
 Every disk
 Elke schijf
+
+Every display
+Elk scherm
 
 Every frame on time this last minute
 Alle frames op tijd in de afgelopen minuut
@@ -8467,6 +8473,9 @@ Mail is niet gestopt: een antwoord is niet verstuurd (de kaart zegt waarom).
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail is niet gestopt: de service kon niet worden verwittigd ({}).
+
+Main display only
+Alleen hoofdscherm
 
 Mirror Preview
 Voorvertoning spiegelen

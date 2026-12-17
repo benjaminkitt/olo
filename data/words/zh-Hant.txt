@@ -5326,6 +5326,9 @@ Display {}: {}. Click to go to another display.
 Displays
 顯示器
 
+Displays:
+顯示器：
+
 Divider
 分隔線
 
@@ -6093,6 +6096,9 @@ Every day at set times
 
 Every disk
 所有磁碟
+
+Every display
+所有顯示器
 
 Every frame on time this last minute
 過去一分鐘每影格都按時顯示
@@ -8421,6 +8427,9 @@ Mail 沒有結束：有一封回覆未送出（卡片上寫明了原因）。
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail 沒有結束：無法通知服務（{}）。
+
+Main display only
+僅主顯示器
 
 Mirror Preview
 鏡像預覽
