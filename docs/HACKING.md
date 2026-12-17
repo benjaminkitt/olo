@@ -5536,6 +5536,12 @@ it.
   confirmation was open; cancelled, the list given the keyboard back
   was made again and the next key went nowhere: its focus check,
   2026-12-08; `crates/interface/tests/focus_kept.rs`.)
+- A window can keep a child view alive after taking it out of the
+  layout. When a view detaches, the window checks focus after the pass
+  has placed all the views. A control that moved keeps the keyboard.
+  If it left the window, the window clears focus before handling focus
+  requests and the fallback. Otherwise a file manager that Armada put
+  away could still hear Down, and ⌘1 never reached the menu.
 - Upgrades: when olo-session signals an upgrade (SIGURG) and the app's
   binary was replaced, or app_server restarts in place, `on_upgrade`'s
   state is saved and the app re-executes (as the new version), finding

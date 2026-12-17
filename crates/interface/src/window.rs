@@ -262,6 +262,9 @@ pub(crate) struct WindowCore {
     /// What a button went down on, until it's let go.
     pub(crate) pressed: Vec<(NodeId, MouseDownEvent)>,
     pub(crate) focus: Option<NodeId>,
+    /// A retained view left the tree during this pass. Its children
+    /// still exist, so one may still have the keyboard.
+    pub(crate) view_detached: bool,
     pub(crate) ime_surrounding: Option<Arc<crate::ImeSurrounding>>,
     /// A view to be given the keyboard once it's in the tree.
     pub(crate) pending_focus: Option<ViewId>,
@@ -770,6 +773,7 @@ impl WindowCore {
             drop_accept_sent: None,
             pressed: Vec::new(),
             focus: None,
+            view_detached: false,
             ime_surrounding: None,
             pending_focus: None,
             pending_focus_handle: None,
@@ -1860,6 +1864,14 @@ impl<'a> WindowCx<'a> {
                 if let Some(name) = slow {
                     eprintln!("body of {name}: {:.3} ms, and {:.3} putting it in the tree", said.as_secs_f64() * 1000.0, (began.elapsed() - said).as_secs_f64() * 1000.0);
                 }
+            }
+            // A view can move between parents in one pass. Only now do
+            // we know whether the focused control left the window.
+            if std::mem::take(&mut self.core.view_detached)
+                && let Some(id) = self.core.focus
+                && !self.core.is_attached(id)
+            {
+                self.focus_node(None);
             }
             // The keyboard to a view that asked for it before it could
             // take it: once what takes it is there. Built with nothing

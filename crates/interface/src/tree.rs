@@ -337,6 +337,7 @@ impl WindowCore {
             // (Not shown now; kept, with what it holds, for when it's
             // placed again.)
             self.nodes[id].parent = None;
+            self.view_detached = true;
             self.reshaped();
             // (What's in it under the pointer is no longer.)
             self.hover_stale |= !self.hovered.is_empty();
