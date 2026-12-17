@@ -371,8 +371,7 @@ enum Msg {
     TreeStep(bool),
     /// The project shown's agent of this handle, shown (Show Lead).
     ShowAgent(String),
-    /// An agent's row pressed, or opened (Return, a double click): its terminal takes the
-    /// keyboard. (The arrow keys walking the tree select without either.)
+    /// Activate the selected row and give its page the keyboard. Arrow keys stay in the tree.
     AgentRowChosen,
     SelectTab(usize),
     PaneMoved,
@@ -3799,10 +3798,7 @@ impl ArmadaApp {
             if self.shown_project().is_none() { "No projects yet." } else { "No agents in this project." }
         })
         .on_select(cx.msg(Msg::SelectAgentRow))
-        // (A click on a parent's disclosure latch toggles folding without moving selection or
-        // taking keyboard focus from the agent's terminal; Option-click folds or expands the
-        // entire subtree below it. Any other press returns the keyboard to the terminal after
-        // the list took it, leaving the row to be selected.)
+        // The latch folds a branch without opening its row. Option-click includes descendants.
         .on_press(cx.asks(|this: &mut Self, &(row, pos): &(usize, olo_kit::Point<Pixels>), cx| {
             if let Some(meta) = this.side_rows.get(row)
                 && meta.has_children
@@ -3816,13 +3812,12 @@ impl ArmadaApp {
                 }
                 return true;
             }
-            if let Some(RowKey::Screen(id)) = this.side_rows.get(row).map(|meta| &meta.key) {
-                if this.agent_list.state().single() == Some(row) && !cx.modifiers().modified() {
-                    let id = id.clone();
-                    this.open_tree_screen(&id, cx);
-                    return true;
-                }
-            } else {
+            // Other pages keep the selection. Pressing it again won't fire on_select.
+            if this.agent_list.state().single() == Some(row) && !cx.modifiers().modified() {
+                this.message(Msg::AgentRowChosen, cx);
+                return true;
+            }
+            if !matches!(this.side_rows.get(row).map(|meta| &meta.key), Some(RowKey::Screen(_))) {
                 this.give_agent_keyboard(cx);
             }
             false
@@ -3894,6 +3889,10 @@ impl ArmadaApp {
             .on_key_down(move |e: &olo_kit::KeyDownEvent, wcx| {
                 if !e.keystroke.modifiers.modified() {
                     match e.keystroke.key.as_str() {
+                        "space" => {
+                            tree_view.send(wcx, Msg::AgentRowChosen);
+                            wcx.stop_propagation();
+                        }
                         "right" => {
                             tree_view.send(wcx, Msg::TreeStep(true));
                             wcx.stop_propagation();
@@ -5276,7 +5275,7 @@ impl View for ArmadaApp {
             self.host_push(&id, generation, push, cx);
             return;
         }
-        if matches!(msg, Msg::SelectHost(_) | Msg::SelectTree(_) | Msg::SelectAgentRow | Msg::ShowAgent(_) | Msg::SelectTab(_) | Msg::Board(board::BoardMsg::View(_)) | Msg::Activity(activity_tab::ActivityMsg::Picked | activity_tab::ActivityMsg::Opened(_)) | Msg::Jobs(jobs_view::JobsMsg::Selected)) {
+        if matches!(msg, Msg::SelectHost(_) | Msg::SelectTree(_) | Msg::SelectAgentRow | Msg::AgentRowChosen | Msg::ShowAgent(_) | Msg::SelectTab(_) | Msg::Board(board::BoardMsg::View(_)) | Msg::Activity(activity_tab::ActivityMsg::Picked | activity_tab::ActivityMsg::Opened(_)) | Msg::Jobs(jobs_view::JobsMsg::Selected)) {
             self.navigation.cancel_visit();
             self.note_place(cx, true);
         }
@@ -5458,10 +5457,12 @@ impl ArmadaApp {
                         if self.tab != MainTab::Agent {
                             self.handle(Msg::SelectTab(MainTab::Agent.index()), cx);
                         }
-                        self.selected_files = None;
-                        self.selected_agent = Some(handle);
                         self.side_pane.show_rest();
-                        self.sync_terminal_for_selected(cx);
+                        if self.selected_files.is_some() || self.selected_agent.as_ref() != Some(&handle) {
+                            self.selected_files = None;
+                            self.selected_agent = Some(handle);
+                            self.sync_terminal_for_selected(cx);
+                        }
                         // (The arrow keys keep the keyboard in the tree; where the window shows
                         // one pane at a time the tree gives way to the terminal, which takes it.)
                         self.terminal.update(cx, |t, cx| t.take_keyboard_if_none(cx));
@@ -5633,7 +5634,6 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::AgentRowChosen => {
-                // (Return or a double click: the row chosen, as a press chose it.)
                 self.handle(Msg::SelectAgentRow, cx);
                 if self.tab == MainTab::Agent {
                     self.give_agent_keyboard(cx);
@@ -13767,6 +13767,42 @@ mod tree_rows {
         let offered = shown(&window).expect("no menu past the list's rows");
         assert_eq!(offered, bar(&window), "the list's own menu isn't the menu bar's");
         assert!(offered.iter().all(|(.., on)| *on), "something can't be made with a host and a project: {offered:?}");
+        window.close();
+    }
+
+    #[test]
+    fn the_selected_agent_reopens_its_terminal_from_status() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = files_window();
+        connect_files(&window, "sidebar", crate::test_dir::nowhere(), false);
+        ask(&window, |app, cx| {
+            app.active_tree = Some("t".into());
+            app.trees = vec![crate::projects::test_host::project("t", "Shop", 1)];
+            app.agents = vec![agent("builder", AgentState::Idle)];
+            app.board_pane.view = crate::board::BoardView::Board;
+            app.message(Msg::ShowAgent("builder".into()), cx);
+        });
+        let press = |role: &str, name: &str| {
+            let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == role && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap();
+            let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+            let sent = ask(&window, move |_, cx| {
+                cx.headless_click(at);
+                cx.headless_move(at, None, Default::default())
+            });
+            sent.recv_timeout(WAIT).expect("the display thread sent the click");
+            ask(&window, |_, _| ());
+        };
+        for action in ["click", "enter", "space"] {
+            press("Tab", olo_kit::words::tr("Status"));
+            assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
+            if action == "click" {
+                press("Row", "builder");
+            } else {
+                ask(&window, |app, cx| app.agent_list.focus(cx));
+                crate::projects::test_host::press_key(&window, action);
+            }
+            assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Terminal"), "{action} did not reopen the selected terminal");
+        }
         window.close();
     }
 
