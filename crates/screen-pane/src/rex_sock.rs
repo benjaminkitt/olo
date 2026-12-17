@@ -1704,10 +1704,12 @@ mod tests {
         drop(stream);
         srv.join().unwrap();
 
-        // Finding 9: pid_is_alive rejects 0 and root PID 1 (owned by another UID when non-root).
+        // Finding 9: pid_is_alive rejects PID 0 and another account's PID. PID 1 is
+        // root's on a host. Under stay-home it is the test's own account, so there
+        // is nothing to check there.
         assert!(pid_is_alive(std::process::id()));
         assert!(!pid_is_alive(0));
-        if my_euid() != 0 {
+        if !std::fs::metadata("/proc/1").is_ok_and(|m| m.uid() == my_euid()) {
             assert!(!pid_is_alive(1), "another account's PID must not be treated as a live Rex instance");
         }
     }
