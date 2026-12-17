@@ -132,6 +132,22 @@ something nobody here has is in "Blocked", with what it waits for.
   `olo-screen` prints the same words for agents and a terminal, so
   the plan says what its JSON keeps. Next for the bugs lane; the
   sentences are the lead's to write.
+- **Clear Site Data misses a cache that was locked at launch (P2).**
+  Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
+  sends the validator. A site's RequestServer that is still closing
+  can hold an exclusive lock on its cache's `INDEX.db` after
+  Browser's window is gone. The next one logs "Unable to create disk
+  cache: database is locked" and runs with no disk cache for its
+  whole life (`Services/RequestServer/Rust/src/lib.rs:285`). Clear
+  Site Data is then acknowledged although nothing was cleared
+  (`server.rs:691`): Browser says "Browser cleared this site's
+  data.", the site's files stay, and after a restart the page sends
+  `If-None-Match` with the old tag. It predates 0012 and 0013. The
+  fix releases or waits for the lock (counted, not slept), tries a
+  cache that failed to open again, and makes the clear say "Browser
+  couldn't clear all site data." when an enabled cache could not be
+  cleared. It comes before the release, since the notes say Clear
+  Site Data empties the cache.
 - **A second request for a cached address waits behind a reader that
   stopped reading (P3).** Olo's engine patch caps a request's
   buffered body at 224 KiB (`0002-olo-engine.patch:14184`), and the
