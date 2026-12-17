@@ -38,39 +38,6 @@ something nobody here has is in "Blocked", with what it waits for.
 - **PR #113 (Hot Corners, issue #103).** Integrating with preserved
   screen saver corner behavior across multi-display joins, tighter
   input/grab/latch checks, Revert preservation, and refined copy.
-- **Armada keyboard shortcuts (request 124 and Ben's map).** Build the
-  map Ben approved on 2026-12-17: one key to switch Helm and Project,
-  number keys that follow the sidebar from one ordered table, keys for
-  the Status views, a lock key that asks before unlocking, and two-step
-  keys for less common commands, in all three keyboard profiles.
-  Stage 1 landed on 2026-12-17 (`25613d31a`): the page numbers, the
-  mode key, the Status views, lock, message field, attach, review and
-  project switch. Stage 2 is the two-step keys, and gives Files its own
-  Keyboard entries so that changing Icon View's key no longer moves
-  Status. Stage 3 is each page's actions and the Job menu.
-  Stage 2's first commit landed on 2026-12-17 (`3339f1ab9`): a window
-  that opts in takes both presses itself, so a second key never
-  reaches a terminal, and the kit and Palette draw one hint panel. Its
-  86 bindings landed the same day (`7b6f3e5cf`), with the Files
-  menu's title in the person's language. Choose Host, Who's Here, New
-  and Playback Speed open beside their menu row when called by key, as
-  Effort, Send Key and Colors do. Stage 3 was planned and given its
-  go the same day: 59 page actions under View › Actions (one name on
-  every page), the Job menu's own, Left and Right along a menu bar in
-  the kit, and a list's header taking keys for Sort by Column…. Its
-  design decisions: MCPs & Skills' Scope opens the page's three
-  filters and the page gets no new one, a row dims where it doesn't
-  apply, a bare Stop in a menu says what it stops, and the Vault's
-  Share menu becomes one level. The kit part landed first, the same
-  day (`5e29efe94`): Right on a row with no submenu opens the next
-  title and Left the previous one, wrapping and walking through More
-  Menus, a bar with one title keeps its lit row, and a list lends
-  its Tab stop to its column titles (Left and Right move the ring,
-  Return or Space sorts, Escape or Down goes back to the rows).
-  Armada's page actions were built the same day and are in review.
-  In the Program menu the two retry rows say what they retry ("Try
-  Installing Again…", "Retry Account Change"), and the page's
-  buttons keep their short names.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -116,36 +83,63 @@ something nobody here has is in "Blocked", with what it waits for.
   subscribed and send changes only. The plan says what an older peer
   does, the bound for 50 agents and the cost at rest, which is zero
   for quiet terminals.
+  FOUND at 18:10 UTC on release `17be916a9`
+  (`armada-delay/FOUND.md`, SHA-256 `bd3a2e3c3b99`): Open Project
+  from a Helm row waits for six reads one after another, 1,276 ms on
+  QUIC and 1,695 ms on SSH at 100 ms each way; at 1 Mbit/s down a
+  repeat visit to an agent took 948 to 1,010 ms, since its terminal
+  comes whole again, 108,486 bytes of JSON; first Agent Screens
+  took 360 ms at 25 ms each way. Fifty quiet agents sent no daemon
+  messages.
 - **Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture (Ben's
   requests).** Ben, 2026-12-17 at 17:50 UTC: "feat req: when in the
   quick viewer -- including when viewing a file in armada in eg agent
   pin or the tracker -- cmd+/- should work for zoom". And at 17:51
   UTC: "also, in armada in an agent pin when i click a picture and it
   opens in the quick viewer thing there should be a button to save
-  the image locally too". With builder-23 since 17:53 UTC, plan
-  first. The design is the lead's: the keys in each keyboard profile,
-  what returns to the opening size, how pictures, text and documents
-  each zoom, and where Save sits and what it is called.
-- **Clear Site Data misses a cache that was locked at launch (P2).**
-  Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
-  sends the validator. A site's RequestServer that is still closing
-  can hold an exclusive lock on its cache's `INDEX.db` after
-  Browser's window is gone. The next one logs "Unable to create disk
-  cache: database is locked" and runs with no disk cache for its
-  whole life (`Services/RequestServer/Rust/src/lib.rs:285`). Clear
-  Site Data is then acknowledged although nothing was cleared
-  (`server.rs:691`): Browser says "Browser cleared this site's
-  data.", the site's files stay, and after a restart the page sends
-  `If-None-Match` with the old tag. It predates 0012 and 0013. The
-  fix is engine patch 0014, with GO given at 17:19 UTC and approved
-  at 17:52 UTC with one change to its check: the new
-  service's first open waits for the old writer through SQLite's own
-  busy handler for 500 ms at most, a cache that failed to open is
-  tried again at the next request, and the clear opens with the same
-  wait and says "Browser couldn't clear all site data." when an
-  enabled cache could not be cleared. It comes before the release,
-  since the notes say Clear Site Data empties the cache. The next
-  frozen release input is fourteen patches.
+  the image locally too". GO with the lead's design at 18:09 UTC,
+  built by builder-23. The keys and names are Viewer's: Zoom In,
+  Zoom Out, Actual Size on 0 and Zoom to Fit on 9, in Tracker's
+  Quick Look (pictures, SVG, a PDF's first page) and Armada's
+  picture window. A text preview takes Bigger and Smaller text on
+  the same keys. The picture window's footer gets Save at the left,
+  which becomes Show in Folder, and a percent while the picture
+  isn't fitted. A right click on the picture offers the commands.
+  Formatted documents, sheets, slides and fonts don't zoom yet.
+- **Armada: Helm tiles become small agent views (Ben's request).**
+  Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
+  "when in helm view and we show the tiled lead terminals, for each
+  terminal i'd like to be able to toggle between lead terminal view
+  for that project and the agent pins for that project. so e.g. i
+  could toggle one and then i'd see agent pins for project A and the
+  lead terminal in tile next to it for project B. and also each of
+  the tiles should have a lock/unlock button and support the right
+  click to lock/unlock from context menu like the normal view
+  allowing input when unlocked and let's also give each one a
+  message bar (both in terminal and agent pin) like the real view
+  and also when we add the support for quick replies etc that stuff
+  should surface in there too. basically they are the same terminal
+  view you get of an agent when opening it normally, just zoomed out
+  a bit and more compact". Passed to design-fable in his words at
+  18:07 UTC, as a stage of the redesign after the Helm stage, with
+  pictures before it builds. The release doesn't wait for it. Its
+  plan and the plan for instant switching must agree on what a
+  client keeps subscribed.
+- **Browser: a web link can open the engine's own settings page
+  (P2).** Found by browser-1 on 2026-12-17 at 17:57 UTC. A link on
+  an ordinary page opens `about:settings#privacy`, Ladybird's own
+  page, though typing it offers Search and Browser's menus never
+  open it. It is English only and goes around Browser's
+  Preferences. Its Clear browsing data reaches
+  `RequestServerManager::clear_cache`
+  (`LibWebView/RequestServerManager.cpp:533`), which settles a
+  rejected promise as a success: with the index locked the dialog
+  closed, said 0 bytes, and both cached bodies stayed. The lead's
+  decision at 18:07 UTC: the page stays out of Olo, with one place
+  that refuses every way in. browser-1 sends its plan first, with
+  every internal page the engine has, each way in, and what Olo
+  loses with the page gone. Fourteen patches stay the release input
+  until a later one is approved and frozen.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
@@ -36264,6 +36258,65 @@ people.
   document after the clear and expects a second fetch, no validator
   from the cleared profile and the other profile's own
   (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Armada keyboard shortcuts (request 124 and Ben's map).**~~ Build the
+  map Ben approved on 2026-12-17: one key to switch Helm and Project,
+  number keys that follow the sidebar from one ordered table, keys for
+  the Status views, a lock key that asks before unlocking, and two-step
+  keys for less common commands, in all three keyboard profiles.
+  Stage 1 landed on 2026-12-17 (`25613d31a`): the page numbers, the
+  mode key, the Status views, lock, message field, attach, review and
+  project switch. Stage 2 is the two-step keys, and gives Files its own
+  Keyboard entries so that changing Icon View's key no longer moves
+  Status. Stage 3 is each page's actions and the Job menu.
+  Stage 2's first commit landed on 2026-12-17 (`3339f1ab9`): a window
+  that opts in takes both presses itself, so a second key never
+  reaches a terminal, and the kit and Palette draw one hint panel. Its
+  86 bindings landed the same day (`7b6f3e5cf`), with the Files
+  menu's title in the person's language. Choose Host, Who's Here, New
+  and Playback Speed open beside their menu row when called by key, as
+  Effort, Send Key and Colors do. Stage 3 was planned and given its
+  go the same day: 59 page actions under View › Actions (one name on
+  every page), the Job menu's own, Left and Right along a menu bar in
+  the kit, and a list's header taking keys for Sort by Column…. Its
+  design decisions: MCPs & Skills' Scope opens the page's three
+  filters and the page gets no new one, a row dims where it doesn't
+  apply, a bare Stop in a menu says what it stops, and the Vault's
+  Share menu becomes one level. The kit part landed first, the same
+  day (`5e29efe94`): Right on a row with no submenu opens the next
+  title and Left the previous one, wrapping and walking through More
+  Menus, a bar with one title keeps its lit row, and a list lends
+  its Tab stop to its column titles (Left and Right move the ring,
+  Return or Space sorts, Escape or Down goes back to the rows).
+  Armada's page actions landed at 18:10 UTC the same day
+  (`f4b2ecada`), with the design review: 58 commands a profile under
+  View › Actions, the Job menu on the bar, a pin's menu headed by
+  its title (cut at 40 characters), Tab reaching a pin's picture,
+  and a click on a pin's first button answering once. In the Program
+  menu the two retry rows say what they retry ("Try Installing
+  Again…", "Retry Account Change"), and the page's buttons keep
+  their short names. All three stages are on `main`.
+- ~~**Clear Site Data misses a cache that was locked at launch (P2).**~~
+  Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
+  sends the validator. A site's RequestServer that is still closing
+  can hold an exclusive lock on its cache's `INDEX.db` after
+  Browser's window is gone. The next one logs "Unable to create disk
+  cache: database is locked" and runs with no disk cache for its
+  whole life (`Services/RequestServer/Rust/src/lib.rs:285`). Clear
+  Site Data is then acknowledged although nothing was cleared
+  (`server.rs:691`): Browser says "Browser cleared this site's
+  data.", the site's files stay, and after a restart the page sends
+  `If-None-Match` with the old tag. It predates 0012 and 0013. The
+  fix is engine patch 0014, with GO given at 17:19 UTC and approved
+  at 17:52 UTC with one change to its check: the new
+  service's first open waits for the old writer through SQLite's own
+  busy handler for 500 ms at most, a cache that failed to open is
+  tried again at the next request, and the clear opens with the same
+  wait and says "Browser couldn't clear all site data." when an
+  enabled cache could not be cleared. On `main` (`f19cbe103`), with
+  `tools/browser/cache-lock-check`: five lock cases that failed on
+  twelve patches and pass now. The frozen release input is fourteen
+  patches (`ladybird-c0ffe3208`). Clear History… was checked and
+  makes no claim about the cache.
 - ~~**olo-screen's own reasons reach the notice as English fragments
   (P3).**~~ On `main` since 17:42 UTC on 2026-12-17 (`8d74549ee`).
   Each of olo-screen's own refusals is now a sentence that names the
