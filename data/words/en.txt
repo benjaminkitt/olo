@@ -1409,6 +1409,7 @@ Copy Name and Value
 Copy One-Time Password
 Copy Password
 Copy Path
+Copy Picture
 Copy Reference
 Copy Screen as HTML
 Copy Screen as Text
@@ -6323,11 +6324,12 @@ This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
 This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
 This page shows a one-time code for {}. Add it to which login?
-This picture can’t be copied ({}).
+This picture can’t be copied: {}.
 This picture can’t be shown: {}.
 This picture is too large to paste. The limit is 16 MB. Use Attach Files instead.
 This picture is too large. The limits are 8,192 pixels per side and 16,777,216 pixels in total.
 This picture is {} (too large to preview here). Save it to open it.
+This picture wasn’t copied. Close this window and open the picture again.
 This pin is no longer pinned in this project.
 This project’s Vault has no password to type yet.
 This project’s Vault has no password to type yet. On this host only its lead’s screens are filled from what you add, until the host is set up again.

@@ -28,9 +28,8 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, Child, ClickEvent, ClipboardItem, Corner, Cx, Element, ExternalPaths, FocusHandle, FontWeight, Gamut, Image, ImageFormat, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu,
-    MenuBar, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, Styled as _, View, ViewRef, WindowCx, WindowHandle, WindowOptions, agent, canvas,
-    clipboard, div,
+    Bounds, Child, ClickEvent, Corner, Cx, Element, ExternalPaths, FocusHandle, FontWeight, Gamut, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, MenuBar, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, Styled as _, View, ViewRef, WindowCx, WindowHandle, WindowOptions, agent, canvas, div,
     file_panel::{self, FilePanel, PanelResult},
     files::{self, Kind},
     instance::{self, Launch},
@@ -97,6 +96,8 @@ fn pdf_info_fits(room: f32, page: f32, note: f32) -> (bool, bool) {
 
 /// What a window asks of the app (through the proxy, to its looper).
 enum ToHub {
+    Copied(u64, u64, Option<Result<olo_kit::ClipboardItem, edit::CopyError>>),
+    CopyChanged,
     /// A file to show in a window of its own (or its window forward).
     Open(PathBuf),
     /// A window shows this file now (another than it opened with).
@@ -118,6 +119,8 @@ pub(crate) enum DocMsg {
     Stat(PathBuf, Option<Item>),
     Siblings(PathBuf, Vec<PathBuf>),
     Edit(EditEvent),
+    CopyFinished(u64, Option<edit::CopyError>),
+    CopyChanged,
     OnDisk(Vec<PathBuf>),
     /// Another file in this window (a look's panel chose it), asking
     /// about unsaved changes first.
@@ -183,6 +186,7 @@ struct Shared {
     /// stdout), and it says what to show (a path a line on stdin), so the
     /// look steps through the panel's list as the panel's selection does.
     follow: bool,
+    copies: Arc<edit::Copies>,
     signatures: Mutex<Vec<Signature>>,
     video: Arc<Mutex<olo_protocol::VideoSettings>>,
     save_video: std::sync::mpsc::Sender<olo_protocol::VideoSettings>,
@@ -240,6 +244,8 @@ struct Doc {
     shared: Arc<Shared>,
     /// Unsaved, or being saved (as `body` last found; `Shared::busy`).
     busy_said: Arc<AtomicBool>,
+    copying: Option<u64>,
+    close_after_copy: bool,
     path: PathBuf,
     content: Content,
     /// The files beside it, for Previous / Next.
@@ -486,6 +492,23 @@ impl Hub {
         };
         let Ok(msg) = message.downcast::<ToHub>() else { return };
         match *msg {
+            ToHub::CopyChanged => self.tell_all(|| DocMsg::CopyChanged),
+            ToHub::Copied(window, id, result) => {
+                // Write before releasing a pending close. The kit keeps
+                // serving our clipboard after the last window closes.
+                let mut error = None;
+                if self.shared.copies.current(id)
+                    && let Some(result) = result
+                {
+                    match result {
+                        Ok(item) => olo_kit::clipboard::write(item),
+                        Err(e) => error = Some(e),
+                    }
+                }
+                if let Some(d) = self.docs.iter().find(|d| d.id == window) {
+                    d.window.messenger().send(DocMsg::CopyFinished(id, error));
+                }
+            }
             ToHub::Open(path) => self.open_file(path, false, None),
             ToHub::Showing(id, path) => {
                 if let Some(d) = self.docs.iter_mut().find(|d| d.id == id) {
@@ -522,6 +545,8 @@ impl Doc {
             id,
             shared,
             busy_said,
+            copying: None,
+            close_after_copy: false,
             path: path.clone(),
             content: Content::Loading,
             siblings: Vec::new(),
@@ -777,9 +802,6 @@ impl Doc {
                 let next = if to != self.path { After::Open(to) } else { after };
                 self.finish(next, cx);
             }
-            // (Held by the kit once this window has gone, until something
-            // else is copied.)
-            EditEvent::Copied(png) => clipboard::write(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))),
             EditEvent::Failed(m) => {
                 self.after_save = After::Nothing;
                 self.error(m, cx);
@@ -903,6 +925,10 @@ impl Doc {
 
     /// Close or move on, asking about unsaved changes.
     fn leave(&mut self, after: After, cx: &mut Cx<Self>) {
+        if after == After::Close && self.copying.is_some_and(|id| self.shared.copies.current(id)) {
+            self.close_after_copy = true;
+            return;
+        }
         if !self.dirty(cx) {
             return self.finish(after, cx);
         }
@@ -1052,12 +1078,13 @@ impl Doc {
         }
         if picture {
             let mut edit = olo_kit::undo::edit_items_named(Menu::new("Edit"), editor.and_then(|e| e.undo_name()), editor.and_then(|e| e.redo_name()));
-            // The text in the picture, once it's read: copied and selected
-            // as a document's.
-            if let Content::Other(prev) = &self.content
-                && prev.read(cx).has_picture_text(cx)
-            {
-                edit = edit.separator().item("Copy", "copy").key("c").enabled(prev.read(cx).has_text_selection(cx)).item("Select All", "select-all").key("a");
+            if let Content::Other(prev) = &self.content {
+                let prev = prev.read(cx);
+                let label = if prev.has_text_selection(cx) { "Copy" } else { "Copy Picture" };
+                edit = edit.separator().item(label, "copy").key("c");
+                if prev.has_picture_text(cx) {
+                    edit = edit.item("Select All", "select-all").key("a");
+                }
             }
             menus.push(edit);
         }
@@ -1234,10 +1261,7 @@ impl Doc {
                     .item(if crop.is_some() { "Crop to Selection" } else { "Crop…" }, "crop")
                     .key("k")
                     .enabled(crop.is_none_or(|c| c.sel.is_some()))
-                    .item("Adjust Size…", "resize")
-                    .separator()
-                    .item("Copy to Clipboard", "copy-picture")
-                    .enabled(matches!(&self.content, Content::Other(prev) if matches!(prev.read(cx).body(), Some(Body::Image { .. })))),
+                    .item("Adjust Size…", "resize"),
             );
         }
         let mut go = Menu::new("Go")
@@ -1427,10 +1451,28 @@ impl Doc {
             });
             return;
         }
-        if matches!(command, "rotate-left" | "rotate-right" | "flip-h" | "flip-v" | "crop" | "crop-cancel" | "resize" | "revert" | "copy-picture")
-            || (self.edit.is_some() && matches!(command, "undo" | "redo"))
-        {
+        if matches!(command, "rotate-left" | "rotate-right" | "flip-h" | "flip-v" | "crop" | "crop-cancel" | "resize" | "revert") || (self.edit.is_some() && matches!(command, "undo" | "redo")) {
             return self.picture_command(command, cx);
+        }
+        if command == "copy" {
+            if self.picture(cx)
+                && let Content::Other(prev) = &self.content
+                && !prev.read(cx).has_text_selection(cx)
+            {
+                self.ensure_editor(cx);
+                if let Some(edit) = &self.edit {
+                    let window = self.id;
+                    self.copying = Some(self.shared.copies.copy(&edit.editor, move |id, result| {
+                        let item = result.map(|r| r.map(|png| olo_kit::ClipboardItem::new_data("image/png", png)));
+                        to_hub(ToHub::Copied(window, id, item));
+                    }));
+                    to_hub(ToHub::CopyChanged);
+                    cx.invalidate();
+                }
+                return;
+            }
+            self.shared.copies.supersede();
+            to_hub(ToHub::CopyChanged);
         }
         // A text or a formatted document: its text copied, all of it
         // selected, found.
@@ -1581,8 +1623,6 @@ impl Doc {
         let image = prev.read(cx).image_view().downgrade();
         let Some(e) = self.edit.as_mut() else { return };
         match command {
-            // (The whole picture: a crop not taken yet stays as it is.)
-            "copy-picture" => return e.editor.copy(),
             "rotate-left" => e.editor.push(Op::RotateLeft),
             "rotate-right" => e.editor.push(Op::RotateRight),
             "flip-h" => e.editor.push(Op::FlipHorizontal),
@@ -2022,6 +2062,38 @@ impl View for Doc {
                 }
             }
             DocMsg::Edit(ev) => self.edit_event(ev, cx),
+            DocMsg::CopyChanged => {
+                if let Some(id) = self.copying
+                    && !self.shared.copies.current(id)
+                {
+                    self.message(DocMsg::CopyFinished(id, None), cx);
+                }
+            }
+            DocMsg::CopyFinished(id, error) => {
+                if self.copying == Some(id) {
+                    self.copying = None;
+                    cx.invalidate();
+                    let close = std::mem::take(&mut self.close_after_copy);
+                    if let Some(e) = error {
+                        let message = match e {
+                            edit::CopyError::WorkerGone => olo_kit::tr!("This picture wasn’t copied. Close this window and open the picture again.").to_owned(),
+                            edit::CopyError::Picture(why) => olo_kit::tr!("This picture can’t be copied: {}.", why),
+                        };
+                        let doc = cx.view_ref();
+                        let alert = open_alert(cx, "Viewer", "warning", &message, &["OK"], move |_, cx| {
+                            if close {
+                                doc.update(cx, |d, cx| d.leave(After::Close, cx));
+                            }
+                        });
+                        if alert.is_some() {
+                            return;
+                        }
+                    }
+                    if close {
+                        self.leave(After::Close, cx);
+                    }
+                }
+            }
             DocMsg::OnDisk(paths) => self.on_disk_changed(&paths, cx),
             DocMsg::LookAt(path) => self.leave(After::Open(path), cx),
             DocMsg::Trimmed(result) => {
@@ -2058,7 +2130,7 @@ impl View for Doc {
 
     /// The window's close: asks about unsaved changes first.
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
-        if self.dirty(cx) {
+        if self.copying.is_some() || self.dirty(cx) {
             self.leave(After::Close, cx);
             return false;
         }
@@ -2164,7 +2236,7 @@ impl View for Doc {
                 if let Some(bar) = self.trim_bar(prev, cx) {
                     area = area.child(bar);
                 }
-                if self.edit.as_ref().is_some_and(|e| e.editor.busy || e.editor.saving || e.editor.copying) {
+                if self.copying.is_some() || self.edit.as_ref().is_some_and(|e| e.editor.busy || e.editor.saving) {
                     let spin = canvas(|g, b| {
                         let p = theme::palette();
                         style::spinner(g, point(b.right() - px(20.0), b.top() + px(20.0)), 9.0, style::disabled_text(&p));
@@ -2376,7 +2448,7 @@ fn main() {
                 }
             }
         });
-        let shared = Arc::new(Shared { look, follow, video, save_video, signatures: Mutex::new(signature::load()), busy: Mutex::default() });
+        let shared = Arc::new(Shared { look, follow, video, save_video, copies: Arc::default(), signatures: Mutex::new(signature::load()), busy: Mutex::default() });
         let mut hub = Hub { docs: Vec::new(), shared: shared.clone(), over, watch: None, next: 0 };
         // What the panel says to show, a line at a time, on a thread.
         if follow {

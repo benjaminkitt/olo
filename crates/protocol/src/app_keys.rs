@@ -361,7 +361,6 @@ pub const APP_KEYS: &[AppKey] = &[
     k("viewer.flip-h", VIEWER, "flip-h", "Flip Horizontal", &["Cmd+Shift+H"], &["Ctrl+Shift+H"], &["Alt+Shift+H"]),
     k("viewer.flip-v", VIEWER, "flip-v", "Flip Vertical", &["Cmd+Shift+V"], &["Ctrl+Shift+V"], &["Alt+Shift+V"]),
     k("viewer.resize", VIEWER, "resize", "Adjust Size", &["Cmd+Shift+I"], &["Ctrl+Shift+I"], &["Alt+Shift+I"]),
-    k("viewer.copy-picture", VIEWER, "copy-picture", "Copy to Clipboard", &["Cmd+Shift+C"], &["Ctrl+Shift+C"], &["Alt+Shift+C"]),
     k("viewer.prev-chapter", VIEWER, "prev-chapter", "Previous Chapter", &["Cmd+Shift+BracketLeft"], &["Ctrl+Shift+BracketLeft"], &["Alt+Shift+BracketLeft"]),
     k("viewer.next-chapter", VIEWER, "next-chapter", "Next Chapter", &["Cmd+Shift+BracketRight"], &["Ctrl+Shift+BracketRight"], &["Alt+Shift+BracketRight"]),
     k("passwords.new-login", PASSWORDS, "new:Login", "New Login", &["Cmd+N"], &["Ctrl+N"], &["Alt+N"]),

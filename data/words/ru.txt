@@ -4312,6 +4312,9 @@ Copy Password
 Copy Path
 Скопировать путь
 
+Copy Picture
+Копировать изображение
+
 Copy Reference
 Скопировать ссылку
 
@@ -19216,8 +19219,8 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 На странице показан одноразовый код для {}. К какому логину его добавить?
 
-This picture can’t be copied ({}).
-Это изображение нельзя скопировать ({}).
+This picture can’t be copied: {}.
+Это изображение нельзя скопировать: {}.
 
 This picture can’t be shown: {}.
 Это изображение нельзя показать: {}.
@@ -19230,6 +19233,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 Изображение занимает {} (слишком велико для предпросмотра). Сохраните его, чтобы открыть.
+
+This picture wasn’t copied. Close this window and open the picture again.
+Не удалось скопировать изображение. Закройте это окно и снова откройте изображение.
 
 This pin is no longer pinned in this project.
 Этот закреп больше не закреплён в этом проекте.

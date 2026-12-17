@@ -4260,6 +4260,9 @@ Copier le mot de passe
 Copy Path
 Copier le chemin
 
+Copy Picture
+Copier l’image
+
 Copy Reference
 Copier la référence
 
@@ -19056,8 +19059,8 @@ Cette page vient d’une connexion qui n’est plus attendue. Fermez-la et recom
 This page shows a one-time code for {}. Add it to which login?
 Cette page affiche un code à usage unique pour {}. L’ajouter à quel identifiant ?
 
-This picture can’t be copied ({}).
-Cette image ne peut pas être copiée ({}).
+This picture can’t be copied: {}.
+Cette image ne peut pas être copiée : {}.
 
 This picture can’t be shown: {}.
 Cette image ne peut pas être affichée : {}.
@@ -19070,6 +19073,9 @@ Cette image est trop grande. La limite est de 8 192 pixels par côté et de 16
 
 This picture is {} (too large to preview here). Save it to open it.
 Cette image fait {} (trop volumineuse pour un aperçu). Enregistrez-la pour l’ouvrir.
+
+This picture wasn’t copied. Close this window and open the picture again.
+Cette image n’a pas été copiée. Fermez cette fenêtre et rouvrez l’image.
 
 This pin is no longer pinned in this project.
 Cette épingle n’est plus épinglée dans ce projet.

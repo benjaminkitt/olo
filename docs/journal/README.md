@@ -194,7 +194,7 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ### Viewer copies a picture to the clipboard
 
-*11:04* — Image ▸ Copy to Clipboard (⇧⌘C) puts the picture on screen on the clipboard as a PNG, with any rotation, flip, crop or new size already applied.
+*11:04* — Edit ▸ Copy Picture puts a full-size PNG on the clipboard, including unsaved edits. Select a word in the picture and the same shortcut copies the text.
 
 ![Viewer copies a picture to the clipboard](2026-12-17/110415-viewer-copies-a-picture-to-the-clipboard.png)
 

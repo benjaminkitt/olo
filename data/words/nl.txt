@@ -4260,6 +4260,9 @@ Wachtwoord kopiëren
 Copy Path
 Pad kopiëren
 
+Copy Picture
+Afbeelding kopiëren
+
 Copy Reference
 Verwijzing kopiëren
 
@@ -19056,8 +19059,8 @@ Deze pagina hoort bij een aanmelding waarop niet meer wordt gewacht. Sluit haar 
 This page shows a one-time code for {}. Add it to which login?
 Deze pagina toont een eenmalige code voor {}. Aan welke login wilt u die toevoegen?
 
-This picture can’t be copied ({}).
-Deze afbeelding kan niet worden gekopieerd ({}).
+This picture can’t be copied: {}.
+Deze afbeelding kan niet worden gekopieerd: {}.
 
 This picture can’t be shown: {}.
 Deze afbeelding kan niet worden getoond: {}.
@@ -19070,6 +19073,9 @@ Deze afbeelding is te groot. De limiet is 8.192 pixels per zijde en 16.777.216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 Deze afbeelding is {} (te groot voor een voorbeeld hier). Sla deze op om te openen.
+
+This picture wasn’t copied. Close this window and open the picture again.
+Deze afbeelding is niet gekopieerd. Sluit dit venster en open de afbeelding opnieuw.
 
 This pin is no longer pinned in this project.
 Deze pin is niet meer vastgezet in dit project.

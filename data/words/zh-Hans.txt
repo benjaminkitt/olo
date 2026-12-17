@@ -4234,6 +4234,9 @@ Copy Password
 Copy Path
 复制路径
 
+Copy Picture
+复制图片
+
 Copy Reference
 复制引用
 
@@ -18976,8 +18979,8 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 此页显示了 {} 的一次性验证码。要将它添加到哪个登录项？
 
-This picture can’t be copied ({}).
-无法复制此图片（{}）。
+This picture can’t be copied: {}.
+无法复制此图片：{}。
 
 This picture can’t be shown: {}.
 无法显示此图片：{}。
@@ -18990,6 +18993,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 此图片大小为 {}（超出此处预览限制）。请保存后打开。
+
+This picture wasn’t copied. Close this window and open the picture again.
+未能复制此图片。请关闭此窗口，然后重新打开图片。
 
 This pin is no longer pinned in this project.
 此置顶已不再固定在此项目中。

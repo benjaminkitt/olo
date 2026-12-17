@@ -4234,6 +4234,9 @@ Copy Password
 Copy Path
 경로 복사
 
+Copy Picture
+그림 복사
+
 Copy Reference
 참조 복사
 
@@ -18976,8 +18979,8 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 이 페이지에 {}의 일회용 코드가 표시되어 있습니다. 어느 로그인 항목에 추가할까요?
 
-This picture can’t be copied ({}).
-이 그림을 복사할 수 없습니다({}).
+This picture can’t be copied: {}.
+이 그림을 복사할 수 없습니다: {}.
 
 This picture can’t be shown: {}.
 이 그림을 표시할 수 없습니다: {}.
@@ -18990,6 +18993,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 이 이미지는 {}입니다(여기서 미리보기에 너무 큽니다). 열려면 저장하세요.
+
+This picture wasn’t copied. Close this window and open the picture again.
+이 그림을 복사하지 못했습니다. 이 창을 닫고 그림을 다시 여세요.
 
 This pin is no longer pinned in this project.
 이 핀은 이 프로젝트에 더 이상 고정되어 있지 않습니다.
