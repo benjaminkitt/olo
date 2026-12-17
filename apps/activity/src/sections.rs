@@ -1807,6 +1807,11 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
     );
 
     // Tuning: the kernel's knobs.
+    let tuning = Card::new("tuning", "Tuning");
+    if sys.tunables.is_empty() {
+        out.push(tuning.child(StringView::new("None just now").height(FACT_ROW).color(style::card_ink(&p).dim)).into_any_element());
+        return out;
+    }
     let list_h = (sys.tunables.len() as f32 * m::LIST_ROW + HEADER_HEIGHT + 6.0).min(360.0);
     let caption = if app.access == Access::Full { "Double-click one to change it" } else { "Double-click one to change it (with full access)" };
     let cells: Rc<Vec<[String; 3]>> = Rc::new(sys.tunables.iter().map(|(k, v)| [k.clone(), v.clone(), crate::sample::tunable_description(k).to_owned()]).collect());
@@ -1828,9 +1833,7 @@ fn system(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element
         let Some(cl) = menu_cells.get(row) else { return };
         menu::context_menu(cx, Menu::new("").item("Change…", format!("tune:{}", cl[0])), at, crate::runs(menued));
     });
-    out.push(
-        Card::new("tuning", "Tuning").caption_within(caption, inner).child(div().h(px(list_h)).flex().flex_col().child(div().flex_1().min_h_0().flex().flex_col().child(list))).into_any_element(),
-    );
+    out.push(tuning.caption_within(caption, inner).child(div().h(px(list_h)).flex().flex_col().child(div().flex_1().min_h_0().flex().flex_col().child(list))).into_any_element());
     out
 }
 
@@ -2115,6 +2118,51 @@ mod tests {
         assert_eq!(w.iter().sum::<f32>() + 2.0 * GAP, 800.0);
         assert_eq!(columns(400.0, 6, 250.0, 3).len(), 1);
         assert_eq!(columns(800.0, 2, 250.0, 3).len(), 2);
+    }
+
+    #[test]
+    fn tuning_shows_a_table_only_when_settings_are_readable() {
+        use olo_kit::{Child, View, WindowOptions, lint::Lint};
+
+        // Keep Activity a child so closing the test window neither saves
+        // settings nor quits the lint app.
+        struct SystemPage(Child<Activity>);
+        impl View for SystemPage {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                self.0.element()
+            }
+        }
+
+        let mut lint = Lint::new();
+        for width in [407.0, 1000.0] {
+            for rows in [0, 3] {
+                let nodes = lint.tree_after(
+                    &WindowOptions::new("Activity Monitor", width, 750.0),
+                    move |cx| {
+                        SystemPage(cx.new_view(|cx| {
+                            let settings = crate::Settings { section: Section::System, ..Default::default() };
+                            let shared =
+                                crate::Shared { settings, access: Access::Mine, sections: crate::sections_for(false, false), supervisor: Default::default(), clock: std::time::Instant::now() };
+                            let pollers = crate::Pollers { frames: std::sync::mpsc::channel().0, model_ask: std::sync::mpsc::channel().0 };
+                            let cpu = crate::Source { key: "cpu".into(), name: "CPU".into(), unit: Unit::Percent, color: olo_theme::Hue::Blue, max: Some(100.0), group: Group::Main };
+                            let mut app = Activity::new(shared, crate::sample::Control::new(1000), [vec![cpu], vec![]], pollers, cx);
+                            app.system.tunables = crate::sample::TUNABLES.iter().take(rows).map(|(k, _)| (k.to_string(), "60".into())).collect();
+                            app
+                        }))
+                    },
+                    |page, cx| page.0.update(cx, |app, cx| app.scroll.scroll_to_bottom(cx)),
+                );
+                let named = |s| nodes.iter().any(|n| n.name.as_deref() == Some(tr(s)));
+                assert!(named("Tuning"), "{width} pt");
+                assert_eq!(named("Setting"), rows != 0, "{width} pt, {rows} rows");
+                assert_eq!(named("None just now"), rows == 0);
+                for &(key, _) in &crate::sample::TUNABLES[..rows] {
+                    assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|text| text.contains(key))), "{width} pt, {key}");
+                }
+            }
+        }
     }
 
     #[test]

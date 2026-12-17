@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Activity Monitor says when Tuning has no settings
+
+*04:37*
+
+![Activity Monitor says when Tuning has no settings](2026-12-17/043722-activity-monitor-says-when-tuning-has-no-setting.png)
+
+### Activity Monitor's scrollbar covered the empty Tuning table
+
+*04:37*
+
+![Activity Monitor's scrollbar covered the empty Tuning table](2026-12-17/043721-activity-monitor-s-scrollbar-covered-the-empty-t.png)
+
 ### Doctor distinguishes recommendations from suggestions in Chinese
 
 *04:08*
