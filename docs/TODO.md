@@ -510,7 +510,9 @@ something nobody here has is in "Blocked", with what it waits for.
 - **The code reviewer's seventh group and its last check (2026-12-17 at
   21:07 and 21:09 UTC; all P2 but one; found by reading, each to be
   reproduced by its owner).** The sweep of the 96 commits since
-  v2026.12.17 is complete with these.
+  v2026.12.17 is complete with these. Owner: the bugs builder
+  (pr-agent-2), after the Vault key, the engine's first install and the
+  dark display, in the order below. None blocks the release.
   - Viewer, Copy Picture: a pending copy keeps only its steps, so a
     file replaced before the worker opens it is pasted in place of the
     picture the person saw
