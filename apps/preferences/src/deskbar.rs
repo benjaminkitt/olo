@@ -276,9 +276,19 @@ pub fn ui(ui: &mut Ui, st: &mut State, pool: bool) {
 
 fn layout(ui: &mut Ui) {
     let spot = ui.s.deskbar.spot();
+    // The two fields begin on one edge, in every language.
+    let divider = crate::form::divider_for(&["Deskbar:", "Displays:"]);
     ui.ruled_section("Position", |ui| {
         let choices: Vec<_> = Spot::ALL.iter().map(|&s| (s, s.name())).collect();
-        ui.choose("deskbar-place", &choices, &spot, |f| f.label("Deskbar:").width(EDITOR_WIDTH), |s, v| s.deskbar.place = Some(v));
+        ui.choose("deskbar-place", &choices, &spot, |f| f.label("Deskbar:").divider(divider).width(EDITOR_WIDTH), |s, v| s.deskbar.place = Some(v));
+        let main_only = ui.s.deskbar.main_display_only;
+        ui.choose(
+            "deskbar-displays",
+            &[(false, "Every display"), (true, "Main display only")],
+            &main_only,
+            |f| f.label("Displays:").divider(divider).width(EDITOR_WIDTH),
+            |s, v| s.deskbar.main_display_only = v,
+        );
         ui.note("In a corner, windows stop beside it. Along the top or the bottom, it keeps that edge from windows.");
         if !spot.can_fold() {
             ui.note("Deskbar folds only at the top right, where it covers no window.");

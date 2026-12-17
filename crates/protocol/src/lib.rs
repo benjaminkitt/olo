@@ -3919,9 +3919,10 @@ pub struct DisplaySettings {
     /// Scale for outputs without their own entry in `outputs`.
     pub scale: f64,
     /// The main display's key (the desktop lives there); None, or one
-    /// that isn't connected, means the first. Every display has a
-    /// Deskbar, showing the applications with windows on it, and
-    /// workspaces of its own.
+    /// that isn't connected, means the first. Every display has
+    /// workspaces of its own, and a Deskbar showing the applications with
+    /// windows on it, unless Deskbar is on the main display only
+    /// (`DeskbarSettings::main_display_only`).
     pub main: Option<String>,
     /// Per-display overrides, keyed by [`display_key`]: the monitor itself
     /// when its EDID names it, else the connector ("eDP-1"). Entries saved

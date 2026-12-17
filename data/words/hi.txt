@@ -5357,6 +5357,9 @@ Display {}: {}. Click to go to another display.
 Displays
 डिस्प्ले
 
+Displays:
+डिस्प्ले:
+
 Divider
 विभाजक
 
@@ -6125,6 +6128,9 @@ Every day at set times
 
 Every disk
 हर डिस्क
+
+Every display
+हर डिस्प्ले
 
 Every frame on time this last minute
 पिछले मिनट में हर फ़्रेम समय पर
@@ -8467,6 +8473,9 @@ Mail से बाहर नहीं निकला गया: एक जव�
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail से बाहर नहीं निकला गया: सेवा को सूचित नहीं किया जा सका ({}).
+
+Main display only
+केवल मुख्य डिस्प्ले
 
 Mirror Preview
 प्रीव्यू उल्टा दिखाएँ

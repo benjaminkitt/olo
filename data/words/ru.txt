@@ -5425,6 +5425,9 @@ Display {}: {}. Click to go to another display.
 Displays
 Дисплеи
 
+Displays:
+Экраны:
+
 Divider
 Разделитель
 
@@ -6195,6 +6198,9 @@ Every day at set times
 
 Every disk
 Все диски
+
+Every display
+Все экраны
 
 Every frame on time this last minute
 За последнюю минуту все кадры выведены вовремя
@@ -8559,6 +8565,9 @@ Mail не завершил работу: ответ не отправлен (п�
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail не завершил работу: не удалось сообщить службе ({}).
+
+Main display only
+Только главный экран
 
 Mirror Preview
 Зеркальный просмотр

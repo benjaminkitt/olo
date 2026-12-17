@@ -5323,6 +5323,9 @@ Display {}: {}. Click to go to another display.
 Displays
 디스플레이
 
+Displays:
+디스플레이:
+
 Divider
 구분선
 
@@ -6090,6 +6093,9 @@ Every day at set times
 
 Every disk
 모든 디스크
+
+Every display
+모든 디스플레이
 
 Every frame on time this last minute
 지난 1분간 모든 프레임이 제때 표시됨
@@ -8421,6 +8427,9 @@ Mail이 종료되지 않았습니다: 답장이 전송되지 않았습니다(이
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail이 종료되지 않았습니다: 서비스에 알릴 수 없었습니다({}).
+
+Main display only
+주 디스플레이만
 
 Mirror Preview
 미리보기 좌우 반전

@@ -5357,6 +5357,9 @@ Pantalla {}: {}. Haz clic para ir a otra pantalla.
 Displays
 Pantallas
 
+Displays:
+Pantallas:
+
 Divider
 Separador
 
@@ -6125,6 +6128,9 @@ Cada día a horas fijas
 
 Every disk
 Todos los discos
+
+Every display
+Todas las pantallas
 
 Every frame on time this last minute
 Todos los fotogramas a tiempo en el último minuto
@@ -8467,6 +8473,9 @@ No se salió de Mail: no se envió una respuesta (su tarjeta dice por qué).
 
 Mail didn’t quit: the service couldn’t be told ({}).
 No se salió de Mail: no se pudo avisar al servicio ({}).
+
+Main display only
+Solo la principal
 
 Mirror Preview
 Reflejar la vista previa
