@@ -142,6 +142,10 @@ something nobody here has is in "Blocked", with what it waits for.
   which becomes Show in Folder, and a percent while the picture
   isn't fitted. A right click on the picture offers the commands.
   Formatted documents, sheets, slides and fonts don't zoom yet.
+  Reviewed by the lead at 19:17 UTC: the design passes in dark,
+  light and night at three scales, and two things went back in the
+  code (three tests the brief named, and Save staying dimmed for an
+  Activity file of a kind this build doesn't know).
 - **Armada: Helm tiles become small agent views (Ben's request).**
   Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
   "when in helm view and we show the tiled lead terminals, for each
@@ -176,7 +180,72 @@ something nobody here has is in "Blocked", with what it waits for.
   so all three show at scroll 0 in the horizontal third at 1×, 1.5×
   and 2×; more than fits scrolls from the heading; no words change.
   Engine patch 0016, browser-1's after 0015, facts and plan first.
-  It joins a release only once approved and frozen.
+  It joins a release only once approved and frozen. Until then the
+  release input is browser-1's frozen fifteen-patch copy
+  (`ladybird-d43984ad2`), which passed engine-check, internal-check,
+  tls-check and cache-lock-check on 2026-12-17.
+- **Browser: an ordinary cookie missing after a restart (found by
+  browser-1's new session check at 19:13 UTC on 2026-12-17).** On
+  the build with patch 0016, visit 6 of the private check read an
+  empty value where the ordinary window's cookie should be. All
+  four private visits were right, and the same check passed on a
+  retry, in four traced runs and in twelve pairs of windows closed
+  on the first POST. The earlier unreproduced mismatch on fifteen
+  printed no values, so it may be the same fault. It is not part of
+  0016. browser-1 root-causes it right after the 0016 package and
+  ahead of the profiles controls: how often it fails, whether
+  v2026.12.17 has it, and which step loses the cookie (the write at
+  close, the read at restart, or the check's own timing).
+- **Every app: Save All when quitting with unsaved documents (Ben's
+  request).** Ben, 2026-12-17 at 19:03 UTC: "feat request: i just
+  quit StyledEdit and had a bunch of unsaved tabs/windows open. i
+  had to tediously go through each unsaved/untitled one on exit
+  hitting save for each in the dialog and adding a name and so on
+  to save it. here's how i want it to work for all olo apps where
+  it is relevant: that dialog should also have a "Save All" button,
+  and clicking that saves all documents that already exist on disk
+  and have a filepath. if any of the open docs have never been
+  saved then automatically save them with untitled names appending
+  some incrementing number after or something if the name is not
+  unique and save in the default save dir for the app (and each app
+  where this is relevant should have a default save dir that can be
+  overridden in the app's preferences). please have fable mock up a
+  design with screenshots and put in an agent pin for review". A
+  design agent on Claude Fable 5.2 at `xhigh` (design-saveall,
+  started at 19:05 UTC) surveys which apps hold unsaved work and
+  draws the dialog, the names and the preference for the pin
+  `save-all-design`. Nothing is built until Ben has chosen.
+- **Armada: an accent colour for each project (Ben's request, in the
+  next release).** Ben, 2026-12-17 at 19:06 UTC: "it can be hard
+  sometimes to remember what project i'm in when working in armada
+  because they all look the same. i want to be able to optionally
+  choose an accent color for each project, and when a project has
+  an accent color it is used tastefully on all the relevant
+  views/places for that project as a reminder to me of what project
+  i'm open in. this also must include in the helm view so that the
+  project rows/tiles etc get the accent color. please have the fable
+  redesign agent already working on armada also include this in its
+  work for this release". Passed to design-fable in his words at
+  19:06 UTC, after A1's package, plan first: where the colour is
+  chosen and shown, a fixed named palette, its roles kept apart from
+  the kit's selection and warning colours, where it is stored and
+  what older apps and daemons do with it, and what agents read. The
+  release waits for it.
+- **A Vault signing test fails when its sheet closes (P3, the Bugs
+  lane).** `vault_signing::a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one`
+  sends Escape through the test helper `ask`
+  (`apps/armada/src/vault_signing.rs`), which waits for an answer
+  from a window that Escape has just closed, and ends with
+  Disconnected in `apps/armada/src/projects.rs`. builder-23 hit it
+  once in a full run on 2026-12-17 and it passed alone. The mend:
+  send what closes a window with `WindowHandle::update` and then
+  wait for the window to close.
+- **Armada words a failed save in the system's English (P3).** A
+  save that fails shows the system's own text under the alert's
+  first line, such as "File exists (os error 17)", in every
+  language. Seen in the picture window's alert on 2026-12-17, and
+  every save in `apps/armada/src/saving.rs` does the same. The kit
+  has no way yet to say a file error in the person's language.
 - **Pull requests #123, #124 and #125 (one contributor, opened
   2026-12-17 at 12:14 UTC).** They waited six hours for a first
   answer: the watch reported them, ended, and the lead did not pick
@@ -193,7 +262,10 @@ something nobody here has is in "Blocked", with what it waits for.
     stays as it is and no new key is registered. A crop box not yet
     taken stays out of the copy. Fixed on our side: a finished copy
     can't reach a later editor or be lost to Next File, one copy at
-    a time, the clipboard payload made off the UI thread.
+    a time, the clipboard payload made off the UI thread. On main
+    since 2026-12-17 (`cb382bdf9`, the contributor's commit merged
+    whole with our follow-up): a copy also outlives Close, Quit and
+    Next File, and a copy that can't be made says so.
   - **#124, Sleep in Deskbar's Olo menu.** The row sits between Log
     Out and Restart with no confirmation. The hunk that adds
     instructions for agents to `docs/AGENT-NOTES.md` is left out,
@@ -241,7 +313,13 @@ something nobody here has is in "Blocked", with what it waits for.
   `xhigh` (design-tp2, started at 18:22 UTC) designs it and mocks
   every state from kit controls for the pin `tp2-alt-design`.
   Nothing is built and nothing is sent to the pull request until Ben
-  has reviewed it.
+  has reviewed it. The design went on the pin at 19:11 UTC with
+  twelve pictures, a decisions note and the list of new kit pieces.
+  Four rows wait for Ben on the decisions pin: TPD (build it as
+  drawn), TPA1 (only a program pointed at an API account uses it),
+  TPA2 (a request for a model with no price is refused while a
+  budget is set) and TPA3 (the ten providers in the menu). For the
+  build: prices and budgets go through the kit's number formatting.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
