@@ -21704,7 +21704,7 @@ a backup and the unfinished one
 een back-up en de onvoltooide back-up
 
 a crate's misses together, the last 24 hours
-cachemissers per crate in de afgelopen 24 uur
+cachemissers per crate, afgelopen 24 uur
 
 a day ago
 een dag geleden

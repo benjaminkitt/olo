@@ -505,7 +505,7 @@ impl Kache {
                 if over {
                     card = card.figure_ink(style::c(theme::palette().failure));
                 }
-                card.child(Facts::new(facts))
+                card.child(Facts::new(facts).stack_when_narrow())
             }
             None => Card::new("kache-store", "Store").figure("—").caption("kache's daemon isn't answering").child(Facts::new(Vec::new())),
         };
@@ -522,7 +522,7 @@ impl Kache {
         if day.saved_ms > 0 {
             facts.push((olo_kit::words::tr("Time saved").into(), olo_kit::tr!("about {}", data::span(day.saved_ms)).into()));
         }
-        let today = Card::new("kache-day", "The last 24 hours").figure(rate).caption("of what could be cached came from it").child(Facts::new(facts));
+        let today = Card::new("kache-day", "The last 24 hours").figure(rate).caption("of what could be cached came from it").child(Facts::new(facts).stack_when_narrow());
         col = col.child(pair(store.into_element(), today.into_element(), None));
         // Now (the pool's slots, what's compiling), and the day by the hour.
         let compiling: Vec<String> = snap.daemon.as_ref().map(|d| d.in_flight.clone()).unwrap_or_default();
@@ -543,7 +543,7 @@ impl Kache {
         }
         let hours =
             Card::new("kache-hours", "Builds by the hour").caption("the last 24 hours").child(div().flex().flex_col().gap(px(m::STACK)).child(hours_chart(&snap.day)).child(hours_legend(&snap.day)));
-        col = col.child(pair(card.child(Facts::new(now)).into_element(), hours.into_element(), Some(NOW_CARD)));
+        col = col.child(pair(card.child(Facts::new(now).stack_when_narrow()).into_element(), hours.into_element(), Some(NOW_CARD)));
         // Tests holding slots, each to end.
         if !snap.held.is_empty() {
             let mut list = div().flex().flex_col().gap(px(m::STACK));

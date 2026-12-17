@@ -21704,7 +21704,7 @@ a backup and the unfinished one
 um backup e o incompleto
 
 a crate's misses together, the last 24 hours
-falhas de cache por crate nas últimas 24 horas
+falhas de cache por crate, últimas 24 horas
 
 a day ago
 há um dia

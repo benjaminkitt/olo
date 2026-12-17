@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Kache shows the full time saved
+
+*12:53* — A shorter German label leaves room for the value. In a narrow card, Kache puts each value below its label.
+
+![Kache shows the full time saved](2026-12-17/125352-kache-shows-the-full-time-saved.png)
+
+### Kache cut the time saved in German
+
+*12:53* — The longest label in the day card left too little room for the minutes.
+
+![Kache cut the time saved in German](2026-12-17/125352-kache-cut-the-time-saved-in-german.png)
+
 ### A field of several says how many are on
 
 *12:09* — Where the names of the chosen don’t fit, the field says “4 of 6” and keeps the names for its tip. Its menu has All Leads and No Leads above the choices and stays open while its checks are turned.

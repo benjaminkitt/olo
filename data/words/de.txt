@@ -4330,7 +4330,7 @@ Could not start background SSH runtime.
 Die SSH-Laufzeit im Hintergrund konnte nicht gestartet werden.
 
 Couldn't be cached
-Konnte nicht zwischengespeichert werden
+Nicht zwischenspeicherbar
 
 Couldn't check for a newer release.
 Suche nach neuerer Version fehlgeschlagen.
@@ -21704,7 +21704,7 @@ a backup and the unfinished one
 eine Sicherung und die unfertige
 
 a crate's misses together, the last 24 hours
-die Fehltreffer eines Crates zusammen, die letzten 24 Stunden
+Fehltreffer pro Crate, letzte 24 Stunden
 
 a day ago
 vor einem Tag
@@ -21889,7 +21889,7 @@ brush’s grey hints, from a tiny model of your own commands
 Die grauen Hinweise von brush, aus einem winzigen Modell Ihrer eigenen Befehle
 
 built most, the last 24 hours
-am meisten gebaut, die letzten 24 Stunden
+am meisten gebaut, letzte 24 Stunden
 
 busy
 beschäftigt
@@ -22546,7 +22546,7 @@ of a {} limit: over it
 von einem Limit von {}: darüber
 
 of what could be cached came from it
-von dem, was zwischengespeichert werden konnte, kam daher
+des Zwischenspeicherbaren kam aus Kache
 
 of {}
 von {}
@@ -28739,7 +28739,7 @@ Hit
 Treffer
 
 Hit (remote)
-Treffer (entfernt)
+Treffer (Remote-Cache)
 
 Miss
 Fehltreffer
