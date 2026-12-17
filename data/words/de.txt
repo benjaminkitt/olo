@@ -17489,7 +17489,7 @@ Take Control
 Steuerung übernehmen
 
 Take Control…
-Steuerung übernehmen…
+Steuerung übernehmen …
 
 Take Screenshot
 Bildschirmfoto aufnehmen
@@ -21452,7 +21452,7 @@ You have control
 Sie steuern den Bildschirm
 
 You have control of this screen’s pointer and keys.
-Sie steuern Zeiger und Tastatur dieses Bildschirms.
+Sie steuern Zeiger und Tastatur.
 
 You have control — {}
 Sie steuern den Bildschirm: {}
@@ -27827,7 +27827,7 @@ Agent Details
 Agentendetails
 
 Agent Details…
-Agentendetails…
+Agentendetails …
 
 Content filtered
 Inhalt gefiltert
@@ -32420,7 +32420,7 @@ Resets at {}
 Zurückgesetzt um {}
 
 Review…
-Prüfen…
+Prüfen …
 
 Sign in again to continue.
 Bitte erneut anmelden.
