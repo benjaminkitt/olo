@@ -114,7 +114,28 @@ fi
 # The build and the lint read the commit, in a checkout of its own (once
 # they read the working tree: it had to be what was pushed, and nothing
 # could be edited while they ran, seven minutes a push).
-tree=$(tools/hooks/checkout-at "$sha" "${OLO_PREPUSH_TREE:-/var/tmp/olo-prepush/tree}")
+prepush_tree=${OLO_PREPUSH_TREE:-/var/tmp/olo-prepush/tree}
+# One run at a time in a checkout. A second run moved it to another commit
+# under the first one's lints and built over the programs they were
+# running, and neither result could be trusted (2026-12-17). The second
+# run is refused before it touches the checkout. Its mark is this run's
+# PID in a file beside the checkout, written under a short flock. An open
+# descriptor would be inherited by the daemons a build leaves behind,
+# which would hold the checkout for good.
+mkdir -p "$(dirname "$prepush_tree")"
+in_use="$prepush_tree.in-use"
+exec 9>> "$in_use"
+flock 9
+holder=$(cat "$in_use")
+if [ -n "$holder" ] && [ "$holder" != "$$" ] && grep -qs prepush-checks "/proc/$holder/cmdline"; then
+    echo "pre-push: another run (pid $holder) is using $prepush_tree. One run at a time in a checkout: wait for it, or give this run a checkout of its own (OLO_PREPUSH_TREE)." >&2
+    exit 1
+fi
+echo "$$" > "$in_use"
+flock -u 9
+exec 9>&-
+trap '[ "$(cat "$in_use" 2> /dev/null)" = "$$" ] && rm -f "$in_use"' EXIT
+tree=$(tools/hooks/checkout-at "$sha" "$prepush_tree")
 cd "$tree"
 if "$carried"; then
     echo "pre-push: checking the host programs…" >&2

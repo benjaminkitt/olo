@@ -9800,7 +9800,11 @@ checks passed ("Connection to github.com closed by remote host", exit
 141, 2026-11-24). A commit that passes is written down with where it
 parts from the remote's and the checks' own hash
 (`.git/olo-prepush-passed`), and the hook passes it at once; a plain
-`git push` checks in the hook, as before. Then, when what keeps a desktop at rest is
+`git push` checks in the hook, as before. One run at a time uses a
+checkout: a second run on the same `OLO_PREPUSH_TREE` is refused before
+it touches it (its mark is `TREE.in-use`, the first run's PID), since it
+would move the checkout to another commit under the first run's lints.
+Wait for the first, or give the second a checkout of its own. Then, when what keeps a desktop at rest is
 among what's pushed (the kits, Terminal, Deskbar, the widgets'
 providers), `tools/dev/rest-check` on those release builds: a spinner
 in a tab's title and what waits in an app changing, each ten times a
