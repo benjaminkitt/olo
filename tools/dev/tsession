@@ -20,7 +20,8 @@
                                                VAR=VAL set after sudo (e.g. HOME=/path/to/fixture)
   tsession shot NAME OUT.png [X Y W H] [--output HEADLESS-2] [--pointer]
                                                screenshot (optional crop, logical px)
-  tsession zoom NAME OUT.png X Y W H [N]       crop (logical px) and magnify N× (default 4)
+  tsession zoom NAME OUT.png X Y W H [N] [--output HEADLESS-2] [--pointer]
+                                               crop (logical px) and magnify N× (default 4)
   tsession click NAME X Y [right]              synthetic click (logical px)
   tsession tap NAME X Y                        press and release at once, as a touchpad tap
   tsession touch NAME X Y                      a finger on the touch screen, down and up
@@ -1006,13 +1007,14 @@ def main():
         for k, v in client_env(name).items():
             if isinstance(v, str):
                 print(f"export {k}={shlex.quote(v)}")
-    elif cmd == "shot":
+    elif cmd in ("shot", "zoom"):
         output = a[a.index("--output") + 1] if "--output" in a else None
         pointer = "--pointer" in a
         a = [v for i, v in enumerate(a) if v not in ("--output", "--pointer") and (i == 0 or a[i - 1] != "--output")]
-        shot(name, a[0], a[1:5] if len(a) >= 5 else None, output=output, pointer=pointer)
-    elif cmd == "zoom":
-        shot(name, a[0], a[1:5], int(a[5]) if len(a) > 5 else 4)
+        if cmd == "zoom":
+            shot(name, a[0], a[1:5], int(a[5]) if len(a) > 5 else 4, output=output, pointer=pointer)
+        else:
+            shot(name, a[0], a[1:5] if len(a) >= 5 else None, output=output, pointer=pointer)
     elif cmd == "move":
         move(name, float(a[0]), float(a[1]))
     elif cmd in ("click", "down"):

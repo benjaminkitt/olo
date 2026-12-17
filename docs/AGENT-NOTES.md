@@ -1735,6 +1735,11 @@ can still have the number from the previous commit.
 `list_windows` can report a window before its first buffer, when `place`
 still refuses it. `chord-check` waits for both fixture windows' frames and
 checks the placement replies before testing Zoom.
+`MoveToWorkspace` does take such a window. Moved to another display
+while its frame is still 0 by 0, the window keeps a wrong size there
+for good (290 by 211 or 11 by 32, seen 2026-12-17; a P3 on the list).
+In a script, wait until `list_windows` gives each new window's frame
+its size before moving the window.
 
 Still run builds and tests from a script that unsets `OLO_ARMADA_SOCK`, `OLO_ARMADA_AGENT`,
 `OLO_ARMADA_TREE` and `OLO_ARMADA_SESSION`: the release build has no guard.
