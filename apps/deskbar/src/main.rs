@@ -1,20 +1,26 @@
 //! Deskbar: the Olo menu, a status tray and the running applications,
-//! docked in the top-right corner of the screen as on BeOS. Every display
-//! has its own, showing the applications with windows there (and only
-//! those windows).
+//! docked in the top-right corner of the screen as on BeOS, in another
+//! corner, or as a row along the top or the bottom. Every display has
+//! one, or the main display alone (`deskbar.main_display_only`).
 //!
-//! Each display has its own workspaces. The applications are grouped by
-//! workspace, in order, each under its workspace's heading (as a
-//! BOutlineListView groups them): every workspace of this display with
-//! windows, and the one showing, whose heading is in the focused tab's
-//! colour. With more than one display, a heading says whose ("D1
-//! Workspace 2"). Clicking a heading goes to that workspace; its right end
-//! is the workspace's windowing mode, to choose another; its menu (the
-//! right button) shows, hides, closes or moves all its windows, to any
-//! workspace of any display.
+//! Each display has its own workspaces. A column groups the applications
+//! by workspace, in order, each under its workspace's heading (as a
+//! BOutlineListView groups them): every workspace with windows and the
+//! one showing, whose heading is in the focused tab's colour, for the
+//! bar's own display first and then for the others. With more than one
+//! display, a heading says whose ("D1 Workspace 2"). Clicking a heading
+//! goes to that workspace; its right end is the workspace's windowing
+//! mode, to choose another; its menu (the right button) shows, hides,
+//! closes or moves all its windows, to any workspace of any display.
 //!
-//! Clicking an application brings it forward, every window of it there;
-//! the right button opens the menu of its windows, to choose one.
+//! A row has no headings. It has a button for each application with a
+//! window on the workspace its display shows. Where the main display's
+//! row is the only bar, a button stands for the application's windows on
+//! the workspace every display shows (`shared_row`).
+//!
+//! Clicking an application brings it forward, every window its row or
+//! button stands for, and clicking the active one hides them; the right
+//! button opens the menu of its windows, to choose one.
 //!
 //! On olo-kit: one model (`Deskbar`) behind a lock, which the app's
 //! looper (`Hub`) keeps as app_server, the status watchers and the tray
@@ -863,15 +869,32 @@ enum RowClick {
 /// windows there are shown, or, with none there, its newest.
 /// A shared row already contains only windows on visible workspaces.
 fn row_click(team: &[&WindowInfo], at: Option<u32>, showing: bool) -> RowClick {
-    let here = || team.iter().filter(|w| at.is_none_or(|ws| w.workspace == ws));
+    let here = || team.iter().copied().filter(|w| at.is_none_or(|ws| w.workspace == ws));
     if showing && here().any(|w| w.focused && !w.minimized) {
-        return RowClick::Hide(here().filter(|w| !w.minimized).map(|w| w.id).collect());
+        return RowClick::Hide(hiding_order(here().filter(|w| !w.minimized)));
     }
     let mut ids: Vec<u64> = here().map(|w| w.id).collect();
     if ids.is_empty() {
         ids.extend(team.last().map(|w| w.id));
     }
     RowClick::Show(ids)
+}
+
+/// The order to hide `windows` in: the one with the keyboard last.
+/// app_server hands the keyboard to the front window left after each
+/// one goes (`focus_topmost`). Hidden first, the focused window would
+/// pass the keyboard to the next of these for a moment, app_server would
+/// count that one as used last, and the next Show would bring it back in
+/// front with the keyboard.
+fn hiding_order<'a>(windows: impl Iterator<Item = &'a WindowInfo>) -> Vec<u64> {
+    let mut windows: Vec<&WindowInfo> = windows.collect();
+    windows.sort_by_key(|w| w.focused);
+    windows.into_iter().map(|w| w.id).collect()
+}
+
+/// Hide windows `ids`, in that order, over one connection.
+fn hide(ids: Vec<u64>) {
+    requests(ids.into_iter().map(|id| Request::Minimize { id }).collect());
 }
 
 /// Where a launcher badge's dot shake is kept (beside notifications').
@@ -1078,6 +1101,12 @@ impl Deskbar {
     fn windows_on(&self, on: Option<&str>) -> impl Iterator<Item = &WindowInfo> {
         let main = self.main_output();
         self.windows.iter().filter(move |w| on.is_none_or(|on| w.output.as_deref().or(main.as_deref()) == Some(on)))
+    }
+
+    /// Those of `ids` that are still open, in the order given: what a
+    /// menu opened for `ids` acts on when a choice is made.
+    fn still_open(&self, ids: &[u64]) -> Vec<u64> {
+        ids.iter().copied().filter(|id| self.windows.iter().any(|w| w.id == *id)).collect()
     }
 
     fn shared_row(&self) -> bool {
@@ -1476,8 +1505,12 @@ impl Deskbar {
     }
 
     /// A command from `display`'s workspace heading's menu
-    /// (`heading_menu`); false if it isn't one.
-    fn heading_command(&mut self, display: Option<&str>, cmd: &str) -> bool {
+    /// (`heading_menu`); false if it isn't one. `drawn` are the windows
+    /// on the workspace when the menu opened: Show All, Hide All, Close
+    /// All and Agent Screen take those of them still open, and no window
+    /// that came to the workspace since. Move All and Show on AirPlay
+    /// are the workspace's own, whatever is on it.
+    fn heading_command(&mut self, display: Option<&str>, cmd: &str, drawn: &[u64]) -> bool {
         if let Some((ws, chosen)) = cmd.strip_prefix("ws-airplay:").and_then(|r| r.split_once(':')) {
             if let Ok(index) = ws.parse::<u32>() {
                 let what = olo_protocol::airplay::Shown::Workspace { display: display.map(str::to_owned), index, title: self.workspace_name(display, index) };
@@ -1488,14 +1521,14 @@ impl Deskbar {
         let Some((what, rest)) = cmd.split_once(':') else { return false };
         let mut parts = rest.splitn(3, ':');
         let Some(ws) = parts.next().and_then(|n| n.parse::<u32>().ok()) else { return false };
-        let ids: Vec<u64> = self.windows_on(display).filter(|w| w.workspace == ws).map(|w| w.id).collect();
+        let ids = self.still_open(drawn);
         match what {
             "ws-show" if !ids.is_empty() => request(Request::ActivateAll { ids }),
-            "ws-hide" => ids.into_iter().for_each(|id| request(Request::Minimize { id })),
+            "ws-hide" => hide(hiding_order(self.windows.iter().filter(|w| ids.contains(&w.id)))),
             "ws-close" => ids.into_iter().for_each(|id| request(Request::Close { id })),
             "ws-screen" => {
                 let rest = parts.next().unwrap_or_default();
-                let ids: Vec<u64> = self.windows_on(display).filter(|w| w.workspace == ws && w.kept).map(|w| w.id).collect();
+                let ids: Vec<u64> = self.windows.iter().filter(|w| ids.contains(&w.id) && w.kept).map(|w| w.id).collect();
                 if let Some(screen) = olo_kit::moving::screen_command(rest)
                     && !ids.is_empty()
                 {
@@ -2102,7 +2135,11 @@ impl Deskbar {
     /// BeOS's Deskbar and every taskbar since): the active application's
     /// windows on this workspace are hidden (minimized); any other's are
     /// shown together (minimized ones too), the one it used last in
-    /// front; with none here, go to its newest.
+    /// front; with none here, go to its newest. A button of the one row
+    /// that serves every display (`shared_row`) hides and shows the
+    /// application's windows on all of them. Showing them is still one
+    /// request: app_server brings back the listed windows on the
+    /// workspace each display shows.
     fn bring_forward(&self, team_key_: &str, on: Option<&str>, ws: Option<u32>) {
         // An application with no window open: a launch handed to it, as
         // starting it again would hand it one, so it opens its window.
@@ -2121,7 +2158,7 @@ impl Deskbar {
         // to that workspace).
         let at = ws.unwrap_or_else(|| self.showing(on));
         match row_click(&team, (!self.shared_row()).then_some(at), at == self.showing(on)) {
-            RowClick::Hide(ids) => ids.into_iter().for_each(|id| request(Request::Minimize { id })),
+            RowClick::Hide(ids) => hide(ids),
             RowClick::Show(ids) if !ids.is_empty() => request(Request::ActivateAll { ids }),
             RowClick::Show(_) => {}
         }
@@ -2149,8 +2186,13 @@ impl Deskbar {
         }
     }
 
-    fn team_command(&mut self, team_key_: &str, cmd: &str, on: Option<&str>, ws: Option<u32>) {
-        let ids: Vec<u64> = self.team_windows(team_key_, on, ws).map(|w| w.id).collect();
+    /// A choice from an application's menu (`team_menu`). `drawn` are the
+    /// windows the menu listed when it opened: it shows, hides, moves and
+    /// closes those of them still open, and no other. A window that
+    /// joins the application's row while the menu is up was never in it
+    /// (Close said one window and closed two, 2026-12-17).
+    fn team_command(&mut self, team_key_: &str, cmd: &str, drawn: &[u64]) {
+        let ids = self.still_open(drawn);
         if let Some(id) = cmd.strip_prefix("win:").and_then(|s| s.parse().ok()) {
             request(Request::Activate { id });
             return;
@@ -2196,7 +2238,7 @@ impl Deskbar {
         // Show on AirPlay: the team's one window, or the one chosen.
         let (window, airplay) = match cmd.strip_prefix("airplay-win:").and_then(|r| r.split_once(':')) {
             Some((id, rest)) => (id.parse::<u64>().ok(), olo_protocol::airplay::menu_command(rest)),
-            None => (ids.first().copied().filter(|_| ids.len() == 1), olo_protocol::airplay::menu_command(cmd)),
+            None => (ids.first().copied().filter(|_| drawn.len() == 1), olo_protocol::airplay::menu_command(cmd)),
         };
         match airplay {
             Some(Some(receiver)) => {
@@ -2223,12 +2265,10 @@ impl Deskbar {
             requests(ids.into_iter().map(|id| Request::RunShortcut { id: shortcut.to_owned(), window: Some(id), output: None }).collect());
             return;
         }
-        for id in ids {
-            match cmd {
-                "hide-all" => request(Request::Minimize { id }),
-                "close-all" => request(Request::Close { id }),
-                _ => {}
-            }
+        match cmd {
+            "hide-all" => hide(hiding_order(self.windows.iter().filter(|w| ids.contains(&w.id)))),
+            "close-all" => ids.into_iter().for_each(|id| request(Request::Close { id })),
+            _ => {}
         }
     }
 
@@ -4968,11 +5008,14 @@ impl Deskbar {
             let (m, v, dsp, k) = (model.clone(), view.clone(), dsp.clone(), key.clone());
             d.hits.push(hit(view, &key, r, None).on_any_button(move |e, cx| match button(e) {
                 MouseButton::Right => {
-                    let menu = m.read().heading_menu(dsp.as_deref(), ws);
+                    let (menu, drawn) = {
+                        let d = m.read();
+                        (d.heading_menu(dsp.as_deref(), ws), d.windows_on(dsp.as_deref()).filter(|w| w.workspace == ws).map(|w| w.id).collect::<Vec<u64>>())
+                    };
                     let (mm, dd) = (m.clone(), dsp.clone());
                     open_menu(cx, &v, &k, r, menu, move |cmd, _cx| {
                         mm.update(|d| {
-                            if !d.heading_command(dd.as_deref(), cmd) {
+                            if !d.heading_command(dd.as_deref(), cmd, &drawn) {
                                 d.run_command(cmd);
                             }
                         })
@@ -5225,8 +5268,9 @@ impl Deskbar {
                 MouseButton::Left => m.read().bring_forward(&team_key_, dsp.as_deref(), ws),
                 MouseButton::Right => {
                     let menu = m.read().team_menu(&menu_team);
-                    let (mm, tk, dd) = (m.clone(), team_key_.clone(), dsp.clone());
-                    open_menu(cx, &v, &k, r, menu, move |cmd, _cx| mm.update(|d| d.team_command(&tk, cmd, dd.as_deref(), ws)));
+                    let (mm, tk) = (m.clone(), team_key_.clone());
+                    let drawn: Vec<u64> = menu_team.windows.iter().map(|w| w.id).collect();
+                    open_menu(cx, &v, &k, r, menu, move |cmd, _cx| mm.update(|d| d.team_command(&tk, cmd, &drawn)));
                 }
                 _ => {}
             })
@@ -6983,8 +7027,10 @@ mod tests {
         let (a, b, elsewhere) = (win(1, 0, false, false), win(2, 0, true, false), win(3, 1, false, false));
         // Active here: its windows here go, not the one on another workspace.
         assert_eq!(row_click(&[&a, &b, &elsewhere], Some(0), true), RowClick::Hide(vec![1, 2]));
-        // Both workspaces are on screen, one on each display.
-        assert_eq!(row_click(&[&a, &b, &elsewhere], None, true), RowClick::Hide(vec![1, 2, 3]));
+        // Both workspaces are on screen, one on each display. The one with
+        // the keyboard goes last, so app_server never hands the keyboard
+        // to another of these on the way.
+        assert_eq!(row_click(&[&a, &b, &elsewhere], None, true), RowClick::Hide(vec![1, 3, 2]));
         // Hidden: the next click shows them (the compositor brings them back together).
         let (a, b) = (win(1, 0, false, true), win(2, 0, false, true));
         assert_eq!(row_click(&[&a, &b, &elsewhere], Some(0), true), RowClick::Show(vec![1, 2]));

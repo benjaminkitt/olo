@@ -11478,7 +11478,16 @@ it has there, as a Mac's Dock does (BeOS's brought one forward):
 `bring_forward` sends `Request::ActivateAll`, which brings them back
 (minimized ones too, going to their workspace) in the order they were
 used, so the one used last ends in front with the focus. The row's
-menu's Show All does the same. The right button (or a long touch) lists
+menu's Show All does the same. One request covers every display: the
+button of a row that is the only bar stands for the app's windows on
+the workspace each display shows, and they all come back, with the
+keyboard in the one used last whichever display it is on. Hiding sends
+the `Minimize` requests over one connection with the focused window
+last (`hiding_order`), for the click, the row's Hide All and a
+heading's. app_server hands the keyboard to the front window left
+after each one goes, so hidden first the focused window passed it to
+another of the app's, which then counted as used last and came back in
+front. The right button (or a long touch) lists
 its windows (`team_menu`), as holding the button did in BeOS's Deskbar:
 the focused one checked, one on another workspace with that workspace's
 number, and a minimized one marked as a Mac's Window menu does, a hollow
