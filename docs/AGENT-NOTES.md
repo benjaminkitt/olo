@@ -115,6 +115,12 @@ Each note: what to do, then why (what happened), then how to apply it.
   engine checkout, with `here` set to Olo's `tools/browser` directory.
   [The build script](../tools/browser/build-engine) also recognises a
   checkout with only the first few patches applied.
+- **Link RequestServer tests with the same curl as Browser.** Ladybird's
+  Rust tests ask the linker for `-lcurl`. Olo builds a static curl with
+  vcpkg. [The engine check](../tools/browser/engine-check) reads the
+  link command for `libexec/ladybird-net` from Ninja and gives the linker
+  that group of libraries in a temporary script named `libcurl.so`.
+  A separate Cargo test can pick up the system curl or miss symbols.
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

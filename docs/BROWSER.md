@@ -480,6 +480,27 @@ then edits both drafts again. It also tries a middle click on a
 background tab and Close Other Tabs. Browser keeps the whole group
 open until the last page agrees to close.
 
+### Test Ladybird's HTTP cache and request service
+
+```sh
+tools/browser/engine-check
+```
+
+Run this after `tools/browser/build-engine` in the same environment,
+before each release. The check verifies the pinned Ladybird source
+against the full patch series and runs the Rust library tests for
+`libhttp_rust` and `requestserver_service`. A failure in either suite
+fails the check.
+
+A client can stop reading while a second request waits for the same
+response. RequestServer keeps up to 224 KiB in its queue. If the cache
+is storing the response, the client can catch up from the file while
+the transfer finishes. The entry can grow to one eighth of the service's
+cache limit or 256 MiB, whichever is smaller. With Browser's 256 MiB
+budget, the limit is 32 MiB. The cache discards an oversized response.
+The client can still read the bytes already on disk. When the queue
+fills again, curl waits for the client.
+
 ### Check the HTTP disk cache
 
 ```sh
