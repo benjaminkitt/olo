@@ -26615,6 +26615,15 @@ the switch that once handed them back to GNOME Keyring is gone.
   `olo-secrets:` and the store's path, so a test's key never meets the
   real one), so olo-secrets started again (an upgrade, a crash) opens it
   without asking anything.
+  Each save stages into a new private 0600 file created exclusively in
+  the store's folder, named with the store's name and a `.tmp` ending so
+  Backup skips live or leftover drafts, before renaming it into place. A
+  D-Bus call that changes the store holds the store lock until the save
+  finishes and returns success only once the new store is on disk. If
+  the save fails before the rename, the in-memory store stays unchanged
+  and the caller gets an error. If the rename succeeds and syncing the
+  directory fails afterwards, `Store::save` logs the sync error and
+  returns success, leaving the new data in place.
 - **The login password opens it** (`crates/pam-keyring`,
   `pam_olo_keyring.so`, in olo-login's password service in
   `pam_gnome_keyring`'s place: `-auth optional` after `password-auth`,

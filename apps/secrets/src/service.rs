@@ -120,8 +120,11 @@ impl State {
     /// The collection or item at `p` (an alias's path standing for its
     /// collection).
     fn target(&self, p: &str) -> Option<Target> {
+        Self::target_in(&self.store(), p)
+    }
+
+    fn target_in(store: &Store, p: &str) -> Option<Target> {
         let rest = p.strip_prefix(ROOT)?;
-        let store = self.store();
         if let Some(name) = rest.strip_prefix("/aliases/") {
             let (name, item) = name.split_once('/').map_or((name, None), |(a, b)| (a, Some(b)));
             let id = store.alias(name)?.to_owned();
@@ -170,11 +173,18 @@ impl State {
         self.with_session(secret.0.as_str(), header, |c| c.open_secret(&secret.1, &secret.2))?.ok_or_else(|| fdo::Error::InvalidArgs("the secret couldn't be read with its session".into()).into())
     }
 
-    /// Written out; a failure logged (the change stays in memory).
-    fn save(&self) {
-        if let Err(e) = self.store().save() {
+    /// Keep the store locked until the update reaches disk. A failed
+    /// write leaves the previous data in memory. Once the rename succeeds,
+    /// the new data stays in place even if syncing the directory fails.
+    fn commit(store: &mut Store, before: Option<store::Data>) -> fdo::Result<()> {
+        if let Some(before) = before
+            && let Err(e) = store.save()
+        {
+            store.data = before;
             tracing::warn!("secrets: couldn't save: {e}");
+            return Err(fdo::Error::Failed(e));
         }
+        Ok(())
     }
 
     /// Sessions of a caller that's left the bus closed.
@@ -274,16 +284,15 @@ impl Portal {
                         created: t,
                         modified: t,
                     };
-                    let n = store.put(store::LOGIN, item, true);
-                    if let Some(n) = n {
-                        store.note_changed(store::LOGIN, n);
-                    }
-                    (bytes, n)
+                    let before = store.data.clone();
+                    let Some(n) = store.put(store::LOGIN, item, true) else { return (2, HashMap::new()) };
+                    store.note_changed(store::LOGIN, n);
+                    let Ok(()) = State::commit(&mut store, Some(before)) else { return (2, HashMap::new()) };
+                    (bytes, Some(n))
                 }
             }
         };
         if let Some(n) = made {
-            self.state.save();
             let _ = server.at(item_path(store::LOGIN, n), ItemObj { state: self.state.clone(), collection: store::LOGIN.to_owned(), id: n }).await;
             tracing::info!("secrets: a portal secret made for {}", if app_id.is_empty() { "a program outside a sandbox" } else { app_id.as_str() });
         }
@@ -345,14 +354,15 @@ impl Service {
             {
                 return Ok((collection_path(id), none()));
             }
+            let before = store.data.clone();
             let id = store.new_id(&label);
             store.data.collections.push(Collection::new(&id, &label));
             if !alias.is_empty() {
                 store.data.aliases.insert(alias.to_owned(), id.clone());
             }
+            State::commit(&mut store, Some(before))?;
             id
         };
-        self.state.save();
         server.at(collection_path(&id), CollectionObj { state: self.state.clone(), id: Some(id.clone()), alias: None }).await?;
         if !alias.is_empty() {
             server.at(alias_path(alias), CollectionObj { state: self.state.clone(), id: None, alias: Some(alias.to_owned()) }).await?;
@@ -429,14 +439,19 @@ impl Service {
     }
 
     async fn set_alias(&self, name: &str, collection: OwnedObjectPath, #[zbus(object_server)] server: &ObjectServer) -> Result<()> {
-        let new = if collection.as_str() == "/" {
-            self.state.store().data.aliases.remove(name);
-            false
-        } else {
-            let Some(Target::Collection(id)) = self.state.target(collection.as_str()) else { return Err(Error::NoSuchObject(format!("no collection {collection}"))) };
-            self.state.store().data.aliases.insert(name.to_owned(), id).is_none()
+        let new = {
+            let mut store = self.state.store();
+            let before = store.data.clone();
+            let new = if collection.as_str() == "/" {
+                store.data.aliases.remove(name);
+                false
+            } else {
+                let Some(Target::Collection(id)) = State::target_in(&store, collection.as_str()) else { return Err(Error::NoSuchObject(format!("no collection {collection}"))) };
+                store.data.aliases.insert(name.to_owned(), id).is_none()
+            };
+            State::commit(&mut store, Some(before))?;
+            new
         };
-        self.state.save();
         if new {
             server.at(alias_path(name), CollectionObj { state: self.state.clone(), id: None, alias: Some(name.to_owned()) }).await?;
         }
@@ -485,14 +500,15 @@ impl CollectionObj {
         let gone = {
             let mut store = self.state.store();
             let Some(i) = store.data.collections.iter().position(|c| c.id == id) else { return Err(Error::NoSuchObject(id)) };
+            let before = (id != store::SESSION || store.data.aliases.values().any(|v| *v == id)).then(|| store.data.clone());
             let c = store.data.collections.remove(i);
             store.data.aliases.retain(|_, v| *v != id);
             for it in &c.items {
                 store.note_gone(&c.id, &it.label, &it.attributes);
             }
+            State::commit(&mut store, before)?;
             c.items.iter().map(|i| i.id).collect::<Vec<u64>>()
         };
-        self.state.save();
         for n in gone {
             let _ = server.remove::<ItemObj, _>(item_path(&id, n)).await;
         }
@@ -530,6 +546,7 @@ impl CollectionObj {
         let item = Item { id: 0, label, attributes, secret: value, content_type: secret.3.clone(), created: t, modified: t };
         let (n, existed) = {
             let mut store = self.state.store();
+            let previous = (id != store::SESSION).then(|| store.data.clone());
             let before: Vec<(u64, String)> = store.collection(&id).map(|c| c.items.iter().map(|i| (i.id, i.label.clone())).collect()).unwrap_or_default();
             let attributes = item.attributes.clone();
             let n = store.put(&id, item, replace).ok_or_else(|| Error::NoSuchObject(id.clone()))?;
@@ -541,9 +558,9 @@ impl CollectionObj {
                 store.note_gone(&id, label, &attributes);
             }
             store.note_changed(&id, n);
+            State::commit(&mut store, previous)?;
             (n, old.is_some())
         };
-        self.state.save();
         let p = item_path(&id, n);
         // (Signals go out on the collection's own path, not an alias's.)
         let own = SignalEmitter::new(conn, collection_path(&id))?;
@@ -571,12 +588,12 @@ impl CollectionObj {
     #[zbus(property)]
     fn set_label(&mut self, label: String) -> fdo::Result<()> {
         let id = self.id().map_err(|e| fdo::Error::UnknownObject(e.to_string()))?;
-        if let Some(c) = self.state.store().collection_mut(&id) {
-            c.label = label;
-            c.modified = store::now();
-        }
-        self.state.save();
-        Ok(())
+        let mut store = self.state.store();
+        let before = (id != store::SESSION).then(|| store.data.clone());
+        let c = store.collection_mut(&id).ok_or(fdo::Error::UnknownObject(id))?;
+        c.label = label;
+        c.modified = store::now();
+        State::commit(&mut store, before)
     }
 
     #[zbus(property)]
@@ -622,6 +639,7 @@ impl ItemObj {
         }
         {
             let mut store = self.state.store();
+            let before = (self.collection != store::SESSION).then(|| store.data.clone());
             let item = store.collection_mut(&self.collection).and_then(|c| c.item_mut(self.id)).ok_or_else(|| Error::NoSuchObject("no such item".into()))?;
             let (label, attributes) = (item.label.clone(), item.attributes.clone());
             f(item);
@@ -631,8 +649,8 @@ impl ItemObj {
                 store.note_gone(&self.collection, &label, &attributes);
             }
             store.note_changed(&self.collection, self.id);
+            State::commit(&mut store, before)?;
         }
-        self.state.save();
         let own = SignalEmitter::new(conn, collection_path(&self.collection))?;
         CollectionObj::item_changed(&own, item_path(&self.collection, self.id).as_ref()).await?;
         Ok(())
@@ -644,30 +662,13 @@ impl ItemObj {
     async fn delete(&self, #[zbus(object_server)] server: &ObjectServer, #[zbus(connection)] conn: &Connection) -> Result<OwnedObjectPath> {
         {
             let mut store = self.state.store();
+            let before = (self.collection != store::SESSION).then(|| store.data.clone());
             let c = store.collection_mut(&self.collection).ok_or_else(|| Error::NoSuchObject(self.collection.clone()))?;
             let Some(i) = c.items.iter().position(|i| i.id == self.id) else { return Err(Error::NoSuchObject("no such item".into())) };
             let item = c.items.remove(i);
-            let modified = std::mem::replace(&mut c.modified, store::now());
-            if self.collection != store::SESSION {
-                // Keep the mutex until the save succeeds. A caller that
-                // retries after a write error must find the same item.
-                let name = store::identity(&self.collection, &item.label, &item.attributes);
-                let changed = store.data.changed.contains(&name);
-                let deleted = store.data.deleted.contains(&name);
-                store.note_gone(&self.collection, &item.label, &item.attributes);
-                if let Err(e) = store.save() {
-                    let c = store.collection_mut(&self.collection).expect("collection still held");
-                    c.items.insert(i, item);
-                    c.modified = modified;
-                    if !deleted {
-                        store.data.deleted.remove(&name);
-                    }
-                    if changed {
-                        store.data.changed.insert(name);
-                    }
-                    return Err(fdo::Error::Failed(e).into());
-                }
-            }
+            c.modified = store::now();
+            store.note_gone(&self.collection, &item.label, &item.attributes);
+            State::commit(&mut store, before)?;
         }
         let p = item_path(&self.collection, self.id);
         let own = SignalEmitter::new(conn, collection_path(&self.collection))?;

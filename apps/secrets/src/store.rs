@@ -11,7 +11,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write as _,
-    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -186,18 +185,21 @@ impl Store {
 
     /// Written out (the session collection left out), atomically.
     pub fn save(&self) -> Result<(), String> {
-        let kept = Data { collections: self.data.collections.iter().filter(|c| c.id != SESSION).cloned().collect(), ..self.data.clone() };
+        let mut kept = self.data.clone();
+        kept.collections.retain(|c| c.id != SESSION);
         let plain = Zeroizing::new(serde_json::to_vec(&kept).map_err(|e| e.to_string())?);
         let sealed = seal(&self.key, &plain);
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = self.path.with_extension("store.tmp");
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        f.write_all(&sealed).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
         let dir = self.path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut prefix = self.path.file_name().unwrap_or_default().to_os_string();
+        prefix.push(".");
+        let mut draft = tempfile::Builder::new().prefix(&prefix).suffix(".tmp").tempfile_in(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        draft.write_all(&sealed).and_then(|()| draft.as_file().sync_all()).map_err(|e| format!("{}: {e}", draft.path().display()))?;
+        draft.persist(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+            tracing::warn!("secrets: the store was replaced, but the directory couldn't be synced: {e}");
+        }
+        Ok(())
     }
 
     pub fn collection(&self, id: &str) -> Option<&Collection> {
@@ -426,16 +428,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_delete_keeps_the_item_for_retry() {
-        use std::{fs, process::Command, time::Duration};
-        use zbus::zvariant::OwnedObjectPath;
+    fn failed_changes_do_not_reach_the_next_save() {
+        use std::{collections::HashMap, fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
+        use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let Some(dir) = std::env::var_os("SECRETS_DELETE_CHILD") else {
             let folder = crate::test_dir::with_limit("delete-", 102);
             let dir = folder.path();
             let status = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "store::tests::a_failed_delete_keeps_the_item_for_retry", "--nocapture"])
+                .args(["--exact", "store::tests::failed_changes_do_not_reach_the_next_save", "--nocapture"])
                 .env_clear()
                 .env("SECRETS_DELETE_CHILD", dir)
                 .env("HOME", dir)
@@ -462,6 +464,10 @@ mod tests {
         let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
         let _bus = smol::spawn(async move { bus.run().await.unwrap() });
         let path = dir.join("secrets.store");
+        let other = dir.join("unrelated");
+        fs::write(&other, b"untouched").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::hard_link(&other, path.with_extension("store.tmp")).unwrap();
         let key = new_key();
         let mut store = Store::open(&path, key.clone()).unwrap();
         store.data.serving_since = Some(1);
@@ -470,6 +476,9 @@ mod tests {
         store.note_changed(LOGIN, id);
         store.collection_mut(LOGIN).unwrap().modified = 1;
         store.save().unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"untouched");
+        assert_eq!(other.metadata().unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let before = store.data.clone();
         let state = crate::service::State::new(store);
         let connect = || zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
@@ -477,24 +486,67 @@ mod tests {
         smol::block_on(state.export(server.inner().object_server())).unwrap();
         let client = connect();
         let item = zbus::blocking::Proxy::new(&client, server.unique_name().unwrap().to_string(), crate::service::item_path(LOGIN, id), "org.freedesktop.Secret.Item").unwrap();
+        let owner = server.unique_name().unwrap().to_string();
+        let service = zbus::blocking::Proxy::new(&client, owner.clone(), crate::service::ROOT, "org.freedesktop.Secret.Service").unwrap();
+        let (_, session): (OwnedValue, OwnedObjectPath) = service.call("OpenSession", &("plain", Value::from(""))).unwrap();
+        let login = crate::service::collection_path(LOGIN);
+        let collection = zbus::blocking::Proxy::new(&client, owner.clone(), login.clone(), "org.freedesktop.Secret.Collection").unwrap();
+        let put = |app: &str| {
+            let attrs = Value::from(HashMap::from([("application", app)]));
+            let props = HashMap::from([("org.freedesktop.Secret.Item.Attributes", attrs)]);
+            let secret = (session.clone(), Vec::<u8>::new(), b"replacement".to_vec(), "text/plain");
+            collection.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>("CreateItem", &(props, secret, true))
+        };
         let delete = || item.call::<_, _, OwnedObjectPath>("Delete", &());
 
-        // A directory in the staging file's place makes the write fail
-        // even if the test can write to read-only files.
-        let obstacle = path.with_extension("store.tmp");
-        fs::create_dir(&obstacle).unwrap();
+        // A directory in place of the store makes the rename fail even for root.
+        let original = dir.join("original");
+        fs::rename(&path, &original).unwrap();
+        fs::create_dir(&path).unwrap();
+        let portal = zbus::blocking::Proxy::new(&client, owner.clone(), crate::service::PORTAL_PATH, "org.freedesktop.impl.portal.Secret").unwrap();
+        let out = tempfile::tempfile_in(&dir).unwrap();
+        let request = (&login, "org.olo.test", zbus::zvariant::Fd::from(&out), HashMap::<String, Value>::new());
+        let (code, _): (u32, HashMap<String, OwnedValue>) = portal.call("RetrieveSecret", &request).unwrap();
+        assert_eq!(code, 2);
+        assert_eq!(out.metadata().unwrap().len(), 0);
+        assert!(matches!(put("new"), Err(zbus::Error::MethodError(..))));
+        assert!(matches!(put("ana"), Err(zbus::Error::MethodError(..))));
+        assert!(item.set_property("Label", "changed").is_err());
+        assert!(collection.set_property("Label", "changed").is_err());
+        assert!(service.call::<_, _, ()>("SetAlias", &("other", &login)).is_err());
+        let props = HashMap::<String, Value>::new();
+        assert!(service.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>("CreateCollection", &(props, "extra")).is_err());
+        assert!(collection.call::<_, _, OwnedObjectPath>("Delete", &()).is_err());
         assert!(matches!(delete(), Err(zbus::Error::MethodError(..))), "Item.Delete reported success after a failed save");
         assert_eq!(item.get_property::<String>("Label").unwrap(), "a");
         assert_eq!(state.store.lock().unwrap().data, before);
+        fs::remove_dir(&path).unwrap();
+        fs::rename(&original, &path).unwrap();
         assert_eq!(Store::open(&path, key.clone()).unwrap().collection(LOGIN), before.collections.first());
-        fs::remove_dir(obstacle).unwrap();
         assert_eq!(delete().unwrap().as_str(), "/");
-        let reopened = Store::open(&path, key).unwrap();
+        let reopened = Store::open(&path, key.clone()).unwrap();
         let items = &reopened.collection(LOGIN).unwrap().items;
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].secret.as_slice(), b"two");
         assert!(reopened.data.changed.is_empty());
         assert_eq!(reopened.data.deleted, before.changed);
+
+        let mode = dir.metadata().unwrap().permissions();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o300)).unwrap();
+        if std::fs::File::open(&dir).is_err() {
+            let result = put("published");
+            fs::set_permissions(&dir, mode.clone()).unwrap();
+            result.unwrap();
+            let published = state.store.lock().unwrap();
+            let on_disk = Store::open(&path, key).unwrap();
+            assert_eq!(published.collection(LOGIN), on_disk.collection(LOGIN));
+            let new = on_disk.collection(LOGIN).unwrap().items.last().unwrap();
+            assert_eq!(new.attributes["application"], "published");
+            drop(published);
+            let added = zbus::blocking::Proxy::new(&client, owner, crate::service::item_path(LOGIN, new.id), "org.freedesktop.Secret.Item").unwrap();
+            assert_eq!(added.get_property::<HashMap<String, String>>("Attributes").unwrap()["application"], "published");
+        }
+        fs::set_permissions(&dir, mode).unwrap();
     }
 
     #[test]
