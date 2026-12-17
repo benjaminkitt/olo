@@ -16383,6 +16383,9 @@ Show the phone’s other notifications
 Show the places a window can go
 वे जगहें दिखाएँ जहाँ विंडो जा सकती है
 
+Show the places the window can go
+वे जगहें दिखाएँ जहाँ यह विंडो जा सकती है
+
 Show the time
 समय दिखाएँ
 

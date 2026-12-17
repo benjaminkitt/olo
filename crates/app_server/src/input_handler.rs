@@ -468,6 +468,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// Palette opened over the desktop.
     pub(crate) fn run_shortcut_at(&mut self, shortcut: olo_protocol::Shortcut, focused: Option<crate::shell::WindowElement>, output: Option<Output>) {
         use olo_protocol::Shortcut as S;
+        // Another shortcut puts away the guide its own put up, before it
+        // does anything (`snap`).
+        if shortcut != S::ShowPlaces {
+            self.snap_put_away();
+        }
         if let Some(w) = focused.as_ref().filter(|w| w.has_bundle()) {
             match shortcut {
                 S::NextTab | S::PreviousTab => return self.cycle_bundle(w, shortcut == S::PreviousTab),
@@ -803,6 +808,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     moved(self.resize_toward(w, dir));
                 }
             }
+            // The guide a move shows, up for the window as it is (`snap`).
+            S::ShowPlaces => {
+                if let Some(w) = focused {
+                    self.snap_toggle(&w);
+                }
+            }
             S::Tile(_) | S::Zoom | S::ZoomVertical | S::ZoomHorizontal | S::ZoomTo75 | S::ZoomTo50 | S::Restore | S::RestoreOrHide | S::Center | S::Hide | S::NextDisplay | S::PreviousDisplay => {
                 let Some(w) = focused else { return };
                 // Windows' ⊞↓: a window arranged goes back to its own
@@ -1090,10 +1101,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if wl_pointer::ButtonState::Pressed == state {
             self.repoint();
             self.show_click();
-            // Clicking puts keyboard hints away.
+            // Clicking puts keyboard hints away, and the guide its shortcut
+            // put up (`snap`).
             if self.hints.active() {
                 self.hints.close();
             }
+            self.snap_put_away();
             // A ⌘-click: letting go of ⌘ after isn't a tap of it.
             self.keymap.command_used();
             self.update_keyboard_focus(self.pointer.current_location(), serial);
@@ -1697,6 +1710,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         // (As a press does: `pointer_button`.)
         self.swipe_gives_way();
+        self.snap_put_away();
         let Some(touch_slot) = self.touch_screens.free_slot() else { return };
         let slot = i32::from(touch_slot);
         self.touch_hides_pointer = true;
@@ -3153,6 +3167,10 @@ mod sight_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "twitch_input_tests.rs"]
 mod twitch_input_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "places_input_tests.rs"]
+mod places_input_tests;
 
 #[cfg(all(test, feature = "udev"))]
 #[path = "program_key_tests.rs"]

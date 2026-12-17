@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Drag guide from the keyboard
+
+*22:44* — ⌃⌥⌘G shows the drag guide for the focused window without moving it (issue #127). A letter on the guide places the window as it does during a move. Escape, a click, another window taking the keyboard or ⌃⌥⌘G again put the guide away and leave the window where it was.
+
+![Drag guide from the keyboard](2026-12-17/224430-drag-guide-from-the-keyboard.png)
+
 ### Sleep in Deskbar’s Olo menu
 
 *19:40* — Sleep asks the login service to suspend the computer. If the service refuses, Deskbar shows the reason.

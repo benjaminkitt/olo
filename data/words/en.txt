@@ -5439,6 +5439,7 @@ Show seconds
 Show the desktop
 Show the phone’s other notifications
 Show the places a window can go
+Show the places the window can go
 Show the time
 Show typing immediately
 Show what a message says

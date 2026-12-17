@@ -429,10 +429,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
     },
-    /// The drag guide showing while a window is moved by its tab
-    /// (app_server's `shell::snap`): the guide panel's rectangle, each
-    /// key's letter, what place it is and where it sits on the guide;
-    /// `window: None` while no window is moved.
+    /// The drag guide showing while a window is moved by its tab, or since
+    /// its shortcut (`show-places`) was pressed (app_server's
+    /// `shell::snap`): the guide panel's rectangle, each key's letter,
+    /// what place it is and where it sits on the guide; `window: None`
+    /// while no guide is up.
     Snap,
     /// The group of shortcuts a first chord begins (app_server's
     /// `chord`): the one waiting for its second chord now, or, with
@@ -4593,11 +4594,12 @@ pub struct ChordOption {
     pub checked: bool,
 }
 
-/// [`Request::Snap`]'s answer: the window being dragged and the guide
-/// shown in the bottom right of its display.
+/// [`Request::Snap`]'s answer: the window being dragged (or the one the
+/// guide's shortcut showed it for) and the guide shown in the bottom right
+/// of its display.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SnapInfo {
-    /// The window dragged (None: none is, and no guide is shown).
+    /// The window the guide is for (None: no guide is shown).
     pub window: Option<u64>,
     /// The display the guide is on.
     pub output: Option<String>,
@@ -4617,6 +4619,10 @@ pub struct SnapInfo {
     /// started (stays unchanged while no window is being moved).
     #[serde(default)]
     pub elements_placed: u64,
+    /// The guide came up by its shortcut (`show-places`), not a move: the
+    /// window stays where it is until a key on the guide is pressed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyboard: bool,
 }
 
 /// One key entry listed on the drag guide.
