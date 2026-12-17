@@ -389,29 +389,6 @@ something nobody here has is in "Blocked", with what it waits for.
   screen; the closed menu's choices are rebuilt on every sidebar
   rebuild, N(N+1)/2 comparisons for N projects, unmeasured; Switch
   Project's key does nothing in Helm.
-- **Three findings on pull request #124's follow-up (before the
-  release).** From `code-review` on f38b10c96, all reproduced by
-  pr-agent-4 by 20:40 UTC. On systemd 257 a blocked Sleep answers
-  `AccessDenied`, and Deskbar says "you don't have permission" while a
-  program holds the lock: it asks for the holder on that reply too. A
-  login service that never answers `Suspend` or `ListInhibitors`
-  leaves Sleep, Restart and Shut Down unusable until Deskbar restarts
-  (the reviewer ranks it P1, the lead P3): the call gets a 90 s
-  deadline on a connection of its own in `olo-system`, the shared
-  system bus unchanged, and a reason from `copy`. One `app_server`
-  test passed without the change and is removed.
-- **An app's button brings back only one display's windows (found with
-  pull request #125).** With Deskbar on the main display alone, a
-  click on an app's button hides its windows on every display and the
-  next click brings back one display's. `activate_app` drops the
-  listed windows that are not on the chosen window's display
-  (`crates/app_server/src/desktop.rs`). The lead first ruled for one
-  request a display from Deskbar, then reopened it at 20:46 UTC on
-  ux-1's reading: that would move the keyboard through each display
-  and end on the main one. The compositor keeps every listed window on
-  a workspace its display is showing, one request, the window used
-  last in front with the keyboard. ux-1 writes it with a two-display
-  rig test; the lead reads it twice.
 - **Doctor's kernel fixture counts 4 KiB pages (P3, with ARM64's
   second commit).** From `code-review` on 021f1b8a7:
   `apps/doctor/src/checks.rs` fixes a fixture at 3,748,981 pages and
@@ -462,17 +439,6 @@ something nobody here has is in "Blocked", with what it waits for.
   `initialize_and_publish` twice and never passes that gate; the fix's
   test drives the scanner through no modes, a mode DRM rejects, and one
   that works.
-- **Typing an accented letter in a menu can crash the app (P1, blocks
-  the release; ux-1).** From `code-review` on 3339f1ab9 to 64ae56a6a,
-  confirmed by the lead in the code: `TypeSelect::typed_start`
-  (`crates/kit-base/src/list.rs:217`) remembers the old prefix's length,
-  `took` clears a prefix older than 0.9 s and pushes the new letter, and
-  a miss then cuts the new prefix to the old length. With "s", a pause
-  and "é" in a menu with no item starting with é, `truncate(1)` panics
-  inside the character (`crates/kit/src/menu.rs:1626` is the caller, so
-  every app's menus). Not in v2026.12.17. The miss must put back exactly
-  what was there; the test sets the saved instant and is not judged by
-  the clock.
 - **Browser profiles: one download badge for two profiles, and a
   finished download's notice that loses Show in Tracker (P2 each,
   browser-1, before the profiles controls).** From `code-review` on
@@ -573,26 +539,20 @@ something nobody here has is in "Blocked", with what it waits for.
   agent. `minimize` hands the keyboard on only when the window it hid
   had it, with a rig test; every caller of `focus_topmost` listed. The
   lead reads it twice.
-- **#125's combined tree, the code reviewer's three findings (pr-agent-4
-  and ux-1, before it lands).** P1: an open Deskbar menu drew its team
-  once and recomputed the window ids at the choice, so a window that
-  joined the shared row while it was open was closed with the rest
-  (reproduced by pr-agent-4 with two calculators). Ruled by the lead: a
-  menu acts on the windows it was drawn for, skips one that is gone and
-  never recomputes; ux-1 gave the workspace heading's menu the same
-  rule. P2: with Main display only saved, a failed first snapshot left
-  Deskbar with no bar until an unrelated event (back into the reconnect
-  loop). P2, on #124's follow-up: on older logind a genuine AccessDenied
-  named Olo's own Stay Awake block as the blocker (the legacy same-uid
-  block is ignored by its lock identity).
-- **Token Manager stage 0, the code reviewer's two preview findings
-  (pr-agent-3).** P2: with `config/token-manager.json` beside
-  `config/pool.vault`, Backup's `--only "Token Manager"` picked the
-  wrong part and left the vault, its sidecar and its key out (the
-  display name is reserved for the stored part; `--only "Token Pool"`
-  selects it for good). P3: `oa assist --message --token-pool off` took
-  the switch for the message and changed nothing while answering success
-  (a switch in place of a missing value is refused).
+- **Token Manager stage 0, back from its first joined review (pr-agent-3
+  and design-tp2).** The package of 208 files came on 2026-12-17 at
+  22:41 UTC, and `copy` passed its words. `code-review` found two
+  faults. P1: with a stray `config/token-manager.json`, Backup listed
+  two parts whose names differ only by case, and `--only "Token
+  manager"` took Token Manager's vaults and their key in place of the
+  file asked for. The lead ruled at 22:47 UTC that there is nothing to
+  tell apart: `app_of` gives the stored part to every file named for
+  Token Manager or Token Pool, so a backup has one such part and each
+  spelling selects it. No Olo release has written such a file. P2:
+  several messages the rename rewords were built with `format!` and
+  showed in English in every language; design-tp2 moved eighteen lines
+  into the words layer and `copy` translated them. A new joined package
+  follows.
 - **Browser's lost cookie: plan agreed, two engine patches (browser-1,
   after the dark-sites lock).** browser-1's plan of 2026-12-17, 21:12
   UTC, named the one queued call: `ConnectionBase::handle_messages` for
@@ -643,33 +603,6 @@ something nobody here has is in "Blocked", with what it waits for.
   1Password's own CLI is not installed or run here. No name from Ben's
   report goes into the tree. It reads secrets, so the lead reads it
   twice.
-- **Backup can carry a file it leaves out when two of its folders are
-  one (P1, older fault; found by `code-review` on Save All's receipts;
-  builder-23, as its own commit ahead of them).** `LEFT_OUT` in
-  `apps/preferences/src/backup.rs` names files by the root they are
-  reached under. Where `XDG_CONFIG_HOME` and `XDG_STATE_HOME` point at
-  one folder, or one lies inside the other, the Token Manager's CA
-  private key is collected again as `state/pool-ca.key` and can enter an
-  open backup, and the automatic backups, Agent Screens' homes and Save
-  All's receipts get in the same way. builder-23 reproduced it with
-  dummy files on 2026-12-17. No Olo install sets the two variables
-  alike. The first fix kept such a file under both names and left it out
-  by its resolved path. `code-review` then showed that everything else
-  Backup treats specially is by name too: on such a computer the vault
-  and its sidecar came back over the local ones outside their lock, and
-  `app_server.json` was restored twice. The design agreed at 21:51 UTC:
-  Backup refuses to export, import or make its automatic backup when its
-  roots are the same folder or one lies inside the other, says so in one
-  sentence and touches nothing. `LEFT_OUT` stays by name. Amended at
-  22:18 UTC after two more reproductions with bind mounts: a check of
-  the two roots cannot see a folder inside one of them mounted onto the
-  other, so Backup also takes the device and inode of every place it
-  treats by name and refuses when the walk, or an import's target, meets
-  one of them under another name. Two protected names on one inode
-  refuse too, and a failed lookup refuses and is never read as no
-  overlap. Backup guards against mistakes in where Olo's folders point,
-  not against a file system arranged to mislead it; `docs/HACKING.md`
-  names the cases it does not detect.
 - **Backup writes through links (P1, older faults; found by
   `code-review` on the same patch; bugs queue, pr-agent-2).** Two faults
   that do not need overlapping roots. Export and import write each file
@@ -688,21 +621,146 @@ something nobody here has is in "Blocked", with what it waits for.
   destination whose folder below the root is a link. Tests with a
   sentinel file that must stay as it was. It decides where a restore may
   write, so the lead reads it twice.
-- **Backup's import can prune the backup it made to undo itself (P0,
-  older fault; found by `code-review` on 2026-12-17; builder-23, its own
-  commit after the overlap refusal).** Import first saves what is there
-  as an automatic backup, then keeps the newest five. Where five older
-  automatic backups carry times in the future (a clock that was wrong
-  and has been corrected), the one just made is the oldest and is
-  removed with its key at once, and the import goes on to replace the
-  vault and its key and tells the person where to find a backup that is
-  gone (`apps/preferences/src/backup.rs:1131` to `:1151`, `:1354`,
-  `:1463` to `:1479` on 717a9304b). Two imports started in the same
-  second also share one name, and the second replaces the first's
-  backup. The backup an import makes gets a name of its own and is
-  never pruned by that import. Test: five older backups given future
-  times, an import with the private test keyring, then the backup the
-  import names is opened again.
+- **An import's undo backup must hold what the import replaces (P0,
+  older faults; found by `code-review` on 2026-12-17; builder-23, one
+  commit on the overlap refusal).** Import first saves what is there as
+  an automatic backup, then keeps the newest five. Five faults sit
+  there. Where five older automatic backups carry times in the future,
+  the one just made is the oldest and is removed with its key at once,
+  and two imports in one second share a name. An existing file the
+  backup could not read (mode 000 in a folder the person can write, or a
+  file in a folder that cannot be listed) is skipped by the backup and
+  then replaced by the import. A Power plan is replaced with no backup
+  at all when nothing else is there to save. Pruning a copy of a backup
+  deletes the key its original still needs. And two file names that
+  differ only in bytes that are not valid UTF-8 are stored under one
+  name, so one can stand in for the other. Agreed: the backup gets a
+  name of its own and a lock held through the import, pruning never
+  removes it or a key a remaining backup names, and before anything is
+  replaced every existing target must be in the draft just made, the
+  Power plan included. Otherwise the import declines, touches nothing
+  and names the file. Names that are not valid UTF-8 are skipped by
+  every export. The file's ending is added in code: in Japanese, both
+  Chinese catalogs and Hindi the translated name had another character
+  for the dot, and files written that way stay recognised. Review 1 came
+  back with findings on 2026-12-17 at 22:58 UTC; the fix list went at
+  23:03 UTC.
+- **Backup stops moving the login keyring's own files (P0, older faults;
+  found by `code-review` and reproduced by builder-23 on 2026-12-17; in
+  the undo commit).** In an Olo session the login keyring is
+  `config/secrets.store`, opened with the key that
+  `config/secrets.login` wraps under the login password. Backup restored
+  both as plain files. On the same computer the store was put under the
+  running service, which wrote its own copy back at its next save or,
+  after a restart, lost every item made since, the undo backup's key
+  among them. From another computer the store was skipped for want of
+  its key while the wrapper was replaced, which locks the person out of
+  their own store at the next login. The lead's decision: import never
+  writes either file, from any backup; new exports leave both out; the
+  keyring item for the store's key is neither exported nor imported; and
+  the part “Programs’ Secrets” is no longer listed. Olo's own secrets go
+  on travelling one by one in a sealed backup.
+- **olo-secrets answers success for a change it could not write (P0,
+  older fault; found by `code-review`, reproduced by builder-23 on
+  2026-12-17; builder-23, its own commit after the undo commit).** With
+  the store's folder unwritable, the service logs the failed save and
+  still answers `CreateItem` with success
+  (`apps/secrets/src/service.rs:173` to `:178`, `:535` to `:557`). The
+  item lives in memory until the service restarts and is then gone:
+  Backup took such a key for a sealed undo backup. A call that changes
+  the store answers success only when the store is on disk. A change
+  that failed before the rename is taken back out of memory, and a
+  failed sync of the folder after the rename reports the error and keeps
+  what was published. It is the keyring, so the lead reads it twice.
+- **Moving other programs' secrets to another computer (feature, from
+  the decision above).** What other programs keep in the login keyring
+  no longer travels in a backup. To carry it, Backup would hand the
+  items to `olo-secrets`, which seals them under that computer's key.
+  Not planned yet.
+- **Backup's `--only` is kept as a list of what to leave out (P1, older
+  fault; found by `code-review` on 2026-12-17; builder-23 after the undo
+  item).** A part that appears after the parts were listed gets in: a
+  settings file another program saves while a sealed export of “only
+  Terminal” waits at its password prompt goes into the archive, and an
+  archive replaced at the same path while an import's prompt waits lets
+  its new parts through `Choice::has`
+  (`apps/preferences/src/backup.rs:479` to `:505`, `:719` to `:723`,
+  `:1103` to `:1120` on 726db2eb5). `--only` becomes a positive set of
+  the parts asked for, and the default of every part stays.
+- **Backup writes the Wi-Fi part's name translated (P1, older fault;
+  found by `code-review` on 2026-12-17; builder-23 after the undo
+  item).** An export made in German stores “WLAN-Netze” in the
+  manifest's list of secrets, and the reader knows only the English name
+  (`backup.rs:789`, `:435`, `:471` to `:475` on 726db2eb5). Leaving
+  Wi-Fi out of such an import, by its check box or with `--only
+  Terminal`, still adds the networks and their passwords. New exports
+  store one stable name, and import recognises the translated names
+  older exports wrote. Test: a German archive imported in English with
+  only Terminal chosen adds no network.
+- **Backup's `--only` takes the first part that matches with case
+  ignored (P3, found by the lead on 2026-12-17).** Two parts whose names
+  differ only by case (`TERMINAL.json` beside `terminal.json`) are told
+  apart by their order alone.
+- **StyledEdit: one read or one write at a time (two P0, one P1 and one
+  P2, older faults; found by `code-review` on 2026-12-17;
+  design-saveall, its own commit after the close fix).** A second save
+  can start while one is being written (the close question's Save, or a
+  name chosen in Save As), and the older writer can finish last and put
+  back the older text. Revert confirmed twice starts two reads, and the
+  second answer erases what was typed after the first. A clean window
+  closed during Save As goes at once, so the app can quit before the
+  copy exists and says nothing. And a name chosen in Save As while the
+  file is being read again is dropped without a word. Agreed at 22:54
+  UTC: one field says whether the window is reading or writing, so two
+  at once cannot happen. A request that meets a busy window has a fixed
+  answer and nothing is kept for later: a close waits for the writer and
+  asks again if the text moved on, a refused Save As name is said in an
+  alert, a Revert is served by the read under way, and an answer to a
+  question is dropped when the document is no longer the file it was
+  asked about.
+- **A key that reaches a menu before its first frame is lost (P3, kit;
+  found by ux-1 on 2026-12-17 by reading).** A popup takes the keyboard
+  when it is made
+  (`crates/interface/src/platform/wayland/window.rs:760`,
+  `crates/app_server/src/shell/xdg.rs:529`), and a key is given to the
+  listeners of a window's nodes, of which a window that has not drawn
+  has none. Keys for a window are kept until its first frame. It needs a
+  reproduction on a desktop first.
+- **The open panel does not list an undo backup with an older ending
+  (P3, kit; from the undo item; ux-1).** The panel matches its types
+  with `Path::extension` (`crates/kit/src/file_panel.rs:530`), so
+  Backup's Import panel leaves out an automatic backup written before
+  this release in Japanese, Chinese or Hindi, whose name has another
+  character for the dot. Such a file still opens from Tracker and from
+  the command line.
+- **The control tree names some kit buttons in English in every language
+  (P3, found by browser-1 on 2026-12-17; ux-1).** In German and Spanish
+  a tab strip's buttons read “New Tab” and “Close TITLE” to an agent,
+  and a scroll bar's “Scroll Up” and “Scroll Down”, though the catalogs
+  hold the words. The names are not put through the words layer.
+- **An Armada lock test races its own fixture (P3, found by pr-agent-3
+  on 2026-12-17; pr-agent-2 after instant switching).**
+  `agent_lock_rejects_an_answer_after_switching_away_and_back` answers
+  `PtyAttach` with a plain Ok from its stand-in, which the client counts
+  as a failed attach and which uses up the outstanding number
+  (`apps/armada/src/term_sync.rs:269` to `:273`). The test's own
+  snapshot then comes late and is dropped. Give the stand-in a proper
+  attached answer and wait on that event.
+- **Test fixtures that fail in a populated home (found by pr-agent-3 on
+  2026-12-17 in `test-changed --populated-home`; one test-only commit
+  after Token Manager stage 0).** Rex's Git readiness test runs its
+  stand-in shell inside a linked checkout whose `.git` the private
+  namespace does not hold (`crates/rex/src/ready.rs:533`); it runs from
+  its own temporary home. Two session tests read their fake server's
+  socket before a child started beside them has let go of it
+  (`crates/session/src/passwords.rs:518`, `:544`); they shut the
+  server's end down before dropping it. A bridge test inherits
+  `XDG_RUNTIME_DIR` for its two stand-in commands
+  (`apps/rex/src/bridge.rs:1407`, `:1417`). And a Codex model-picker
+  test can see the message held for an approval where it expects it
+  stored, when the watcher records the menu first
+  (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1635`);
+  pr-agent-3 proves the order before that one is changed.
 - **StyledEdit: a change made while a closing Save is written is lost
   (P0, older fault; found by `code-review` on 2026-12-17;
   design-saveall, its own commit after the styles window).** Close an
@@ -776,19 +834,6 @@ something nobody here has is in "Blocked", with what it waits for.
   the file system's write-back time of a Save All can leave new files
   empty. A sync for every document costs time on Quit and Shut Down.
   Measure it on a release build before deciding.
-- **#125 and #124's follow-up: the denial rule and the live test's waits
-  (pr-agent-4; before they land).** The reviewer found twice more that
-  Sleep's alert could blame the wrong thing when logind refused, so the
-  rule was settled before another pass: only logind's explicit refusal
-  for an active inhibitor (`BlockedByInhibitorLock` from systemd 258,
-  and on 257 `AccessDenied` with logind's fixed sentence from
-  `logind-dbus.c:1938`) looks for a holder, and a failed lookup still
-  says another program is preventing it. Every other `AccessDenied` says
-  the person lacks permission, with no lookup. That part has `CODE OK`
-  and `COPY OK`. The Deskbar menu now acts on the windows it was drawn
-  for (ux-1's b9fb7b2d64). Still open, P3: the live test for it waited
-  in sleep loops; it gets one subscription to app_server's events for
-  the whole case and names what it waits for.
 - **StyledEdit's status line is English in every language (P3, found by
   design-saveall on 2026-12-17).** “Line 1, Column 1”, the word count,
   “Loading…”, “Saving…” and “Latin-1 (saved as UTF-8)” are literals in
@@ -904,52 +949,6 @@ something nobody here has is in "Blocked", with what it waits for.
   language. Seen in the picture window's alert on 2026-12-17, and
   every save in `apps/armada/src/saving.rs` does the same. The kit
   has no way yet to say a file error in the person's language.
-- **Pull requests #123, #124 and #125 (one contributor, opened
-  2026-12-17 at 12:14 UTC).** They waited six hours for a first
-  answer: the watch reported them, ended, and the lead did not pick
-  it up until 18:17 UTC. The lead now gets a reminder after each
-  compaction to check that `pr-watch` runs. All three passed the
-  safety read and are taken with changes decided at 18:25 UTC, the
-  design parts being the lead's design review of the heads as
-  submitted. pr-agent-4 integrates them one at a time and shows
-  pictures of each before it lands.
-  - **#123, Viewer copies a picture.** The command moves to Edit on
-    the key every app uses: with recognized text selected the row
-    reads Copy and copies the text, with none it reads Copy Picture
-    and copies the picture with its applied steps. The Image menu
-    stays as it is and no new key is registered. A crop box not yet
-    taken stays out of the copy. Fixed on our side: a finished copy
-    can't reach a later editor or be lost to Next File, one copy at
-    a time, the clipboard payload made off the UI thread. On main
-    since 2026-12-17 (`cb382bdf9`, the contributor's commit merged
-    whole with our follow-up): a copy also outlives Close, Quit and
-    Next File, and a copy that can't be made says so.
-  - **#124, Sleep in Deskbar's Olo menu.** The row sits between Log
-    Out and Restart with no confirmation. The hunk that adds
-    instructions for agents to `docs/AGENT-NOTES.md` is left out,
-    as are both submitted tests; ours run on a private system bus
-    with a stand-in for the login service. A refused Sleep only
-    logged, and so do a refused Restart and Shut Down on `main`:
-    all three now show an alert with the reason, and nothing more
-    when the person cancels the password prompt themselves.
-    Stay Awake's sleep lock becomes `block-weak`, so Sleep chosen by
-    the person sleeps with Stay Awake on (approved at 19:45 UTC).
-    Sent back the same hour: when another program's lock refuses,
-    systemd 259 answers "Operation denied due to active block
-    inhibitor", so the alert names the program and its reason from
-    the login service's list of locks; a plain denial reads "you
-    don't have permission" in the person's language.
-    The lead's design review passed it at 19:59 UTC with two edits,
-    both made by 20:16 UTC: a refusal with no lock that can be named
-    reads "another program is preventing it" in all thirteen catalogs,
-    and the HACKING paragraph is rewrapped. It lands as a merge after
-    A1.
-  - **#125, Deskbar on the main display only.** A Displays choice in
-    Preferences ▸ Deskbar ▸ Layout, Every display by default. With
-    Main display only, a bar along the top or bottom lists the apps
-    of every display's current workspace, since it is the only way
-    to reach them. No bar opens and no edge is reserved at startup
-    on a display the choice excludes.
 - **Token Pool: API accounts for any OpenAI-compatible provider
   (TP2 and pull request #107, Ben's revised design).** Ben,
   2026-12-17 at 18:20 UTC, after the first design: "for TP2 can you
@@ -37290,6 +37289,29 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Pull request #125 with #124's follow-up: choose which displays
+  have a Deskbar.**~~ On `main` as merge `04a5a419c`, pushed on
+  2026-12-17 at 23:01 UTC with both of the contributor's commits.
+  Preferences ▸ Deskbar ▸ Layout has a Displays choice. With Main
+  display only, a bar along the top or bottom lists every display's
+  apps, an app's button brings back its windows on every display, and no
+  bar opens on a display the choice excludes. Ours with it: an open
+  Deskbar menu acts on the windows it was drawn for, Sleep's alert
+  blames another program only when the login service says so, and a test
+  that slept waits on events. #123 and #124 landed earlier the same day.
+- ~~**Typing an accented letter in a menu crashed the app (P1, in no
+  release).**~~ `2e4d9c166`: a key that starts no item puts the typed
+  text back exactly as it was. With it `0fb9b8dd5` (`tsession zoom`
+  takes `--output` and `--pointer`) and `e9985c6a7` (a submenu test sent
+  Return before the submenu had drawn and failed 2 runs in 8).
+- ~~**Backup refuses folders that overlap or share a protected file (P1,
+  older fault).**~~ `d61b763f5`, on its fourth pass. Where the settings
+  folder and the state folder are one place or one lies inside the
+  other, or a file Backup treats by name can be reached under a second
+  name (a hard link, a bind mount), export, import and the automatic
+  backup refuse before they read or write anything. A protected name
+  that is a dangling link refuses too. `docs/HACKING.md` names what it
+  cannot detect.
 - ~~**Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture
   (Ben's requests).**~~ Ben, 2026-12-17 at 17:50 UTC: "feat req: when
   in the quick viewer -- including when viewing a file in armada in
