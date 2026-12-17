@@ -31282,6 +31282,15 @@ Browser и службы
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser спрашивает, куда сохранить каждый файл. Сначала в окне выбора открывается папка загрузок.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Чтобы переместить Browser, закройте приватные окна и окна других профилей.
+
+Browser can be moved once its private windows are closed.
+Чтобы переместить Browser, закройте приватные окна.
+
+Browser can be moved once the windows of its other profiles are closed.
+Чтобы переместить Browser, закройте окна других профилей.
+
 Browser cancelled the request because the window was not visible.
 Browser отменил запрос, так как окно не было видно.
 

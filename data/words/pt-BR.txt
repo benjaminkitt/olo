@@ -30722,6 +30722,15 @@ Browser e serviços
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 O Browser pergunta onde salvar cada arquivo. A janela de arquivos abre na pasta Downloads.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Para mover o Browser, feche as janelas privadas e as dos outros perfis.
+
+Browser can be moved once its private windows are closed.
+Para mover o Browser, feche as janelas privadas.
+
+Browser can be moved once the windows of its other profiles are closed.
+Para mover o Browser, feche as janelas dos outros perfis.
+
 Browser cancelled the request because the window was not visible.
 O Browser cancelou a solicitação porque a janela não estava visível.
 

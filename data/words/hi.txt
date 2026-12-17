@@ -30720,6 +30720,15 @@ Browser और सेवाएँ
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser पूछता है कि हर फ़ाइल कहाँ सहेजनी है। फ़ाइल पैनल आपके डाउनलोड फ़ोल्डर में खुलता है।
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Browser को ले जाने के लिए उसकी निजी विंडो और दूसरी प्रोफ़ाइलों की विंडो बंद करें।
+
+Browser can be moved once its private windows are closed.
+Browser को ले जाने के लिए उसकी निजी विंडो बंद करें।
+
+Browser can be moved once the windows of its other profiles are closed.
+Browser को ले जाने के लिए दूसरी प्रोफ़ाइलों की विंडो बंद करें।
+
 Browser cancelled the request because the window was not visible.
 विंडो दिखाई न देने के कारण Browser ने अनुरोध रद्द कर दिया।
 

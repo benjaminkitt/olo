@@ -30717,6 +30717,15 @@ Browser und Dienste
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser fragt bei jeder Datei nach dem Speicherort. Der Dateidialog öffnet zuerst Ihren Downloads-Ordner.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Browser lässt sich erst verschieben, wenn die privaten Fenster und die Fenster anderer Profile geschlossen sind.
+
+Browser can be moved once its private windows are closed.
+Browser lässt sich erst verschieben, wenn die privaten Fenster geschlossen sind.
+
+Browser can be moved once the windows of its other profiles are closed.
+Browser lässt sich erst verschieben, wenn die Fenster anderer Profile geschlossen sind.
+
 Browser cancelled the request because the window was not visible.
 Browser hat die Anfrage abgebrochen, weil das Fenster nicht sichtbar war.
 

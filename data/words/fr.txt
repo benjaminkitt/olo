@@ -30721,6 +30721,15 @@ Browser et services
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser vous demande où enregistrer chaque fichier. Le sélecteur s’ouvre dans votre dossier Téléchargements.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Pour déplacer Browser, fermez ses fenêtres privées et celles des autres profils.
+
+Browser can be moved once its private windows are closed.
+Pour déplacer Browser, fermez ses fenêtres privées.
+
+Browser can be moved once the windows of its other profiles are closed.
+Pour déplacer Browser, fermez les fenêtres des autres profils.
+
 Browser cancelled the request because the window was not visible.
 Browser a annulé la demande car la fenêtre n’était pas visible.
 

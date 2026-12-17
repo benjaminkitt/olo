@@ -30,6 +30,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Armada’s Colors shortcut cut off Night Owl Dark](2026-12-17/151524-armada-s-colors-shortcut-cut-off-night-owl-dark.png)
 
+### Browser keeps both windows open
+
+*15:03* — Move All now stops before closing either window. The message explains that you can move Browser after you close the private window.
+
+![Browser keeps both windows open](2026-12-17/150342-browser-keeps-both-windows-open.png)
+
+### Moving Browser lost a private window
+
+*15:03* — Before the fix, Move All closed both windows here. The ordinary window reopened on the Agent Screen. The private window was lost, even though the notification said the move failed.
+
+![Moving Browser lost a private window](2026-12-17/150342-moving-browser-lost-a-private-window.png)
+
 ### Tracker sorts by the file kinds it shows
 
 *13:27* — Bild now comes before Dokument. The footer shows the item count and free space in German.

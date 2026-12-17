@@ -10143,6 +10143,9 @@ Browser Task Manager
 Browser and Ladybird update together.
 Browser and services
 Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Browser can be moved once its private windows are closed.
+Browser can be moved once the windows of its other profiles are closed.
 Browser cancelled the request because the window was not visible.
 Browser cannot grant this permission.
 Browser can’t save bookmarks, history or tabs.

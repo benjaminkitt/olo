@@ -30436,6 +30436,15 @@ Browser 및 서비스
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser는 파일마다 저장할 위치를 묻습니다. 파일 패널은 다운로드 폴더에서 열립니다.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+비공개 창과 다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
+
+Browser can be moved once its private windows are closed.
+비공개 창을 닫으면 Browser를 이동할 수 있습니다.
+
+Browser can be moved once the windows of its other profiles are closed.
+다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
+
 Browser cancelled the request because the window was not visible.
 창이 보이지 않아 Browser가 요청을 취소했습니다.
 

@@ -1,7 +1,11 @@
 //! A profile owns its Hub. Window loopers can move tabs between one
 //! another without giving a page access to another profile's process.
 
-use crate::{Msg, next_id, preferences, session::Store};
+use crate::{
+    Msg, next_id, preferences,
+    session::{Library, Store, Writers},
+};
+use olo_browser::profiles::Folder;
 use olo_browser_engine::{Action, Change, Command, Engine, Event, Frame, Identity, Launch, PageTheme, Viewport};
 use olo_kit::{ExternalBuffer, ExternalFrame, ExternalMemory, ExternalPlane, Messenger};
 use std::{
@@ -23,42 +27,15 @@ struct Running {
 
 #[derive(Default)]
 struct Routes {
+    library: Arc<Library>,
     windows: HashMap<u64, Messenger<Msg>>,
     leaving: HashSet<u64>,
     players: HashMap<u64, Messenger<Msg>>,
     active: Option<u64>,
 }
 
-/// A screen has its own history, engine data and permission decisions.
-/// Keep the directory chosen at launch even if the window later moves.
-pub struct Home {
-    pub root: PathBuf,
-    pub agent: bool,
-}
-
-impl Home {
-    pub fn current() -> io::Result<Self> {
-        let Some(name) = std::env::var_os("OLO_SCREEN").filter(|n| !n.is_empty()) else {
-            return Ok(Self { root: olo_xdg::data_dir().join("Browser"), agent: false });
-        };
-        let valid = name.to_str().is_some_and(|s| s.len() <= 40 && s.as_bytes()[0].is_ascii_alphanumeric() && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')));
-        if !valid {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid Agent Screen name"));
-        }
-        let screen = olo_xdg::screens_state_dir().join(name);
-        let root = screen.join("browser");
-        for dir in [&screen, &root, &root.join("Profile")] {
-            match dir.symlink_metadata() {
-                Ok(m) if !m.is_dir() => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid Agent Screen folder")),
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
-        }
-        Ok(Self { root, agent: true })
-    }
-}
-
 pub struct Profile {
+    pub folder: Arc<Folder>,
     directory: PathBuf,
     pub number: u64,
     pub watch: Arc<crate::watchdog::Watch>,
@@ -74,7 +51,7 @@ pub struct Profile {
     pub trace: crate::trace::Trace,
     pub transfers: crate::downloads::Transfers,
     engine: Mutex<Option<Running>>,
-    routes: Mutex<Routes>,
+    routes: Arc<Mutex<Routes>>,
 }
 
 pub struct Presentation {
@@ -109,18 +86,39 @@ pub fn engine_directory() -> io::Result<PathBuf> {
 }
 
 impl Profile {
-    pub fn new(private: bool, home: &Home, store: Option<Store>, watch: Arc<crate::watchdog::Watch>) -> Arc<Self> {
-        assert!(!private || store.is_none());
+    pub fn new(private: bool, folder: Arc<Folder>, writers: &mut Writers, watch: Arc<crate::watchdog::Watch>) -> Arc<Self> {
         let number = next_id();
+        let agent = folder.screen.is_some();
+        let routes = Arc::new(Mutex::new(Routes::default()));
+        let store = (!private).then(|| {
+            let routes = routes.clone();
+            writers.open(folder.clone(), move |library| {
+                let mut routes = routes.lock().unwrap();
+                let update = library.map(Arc::new);
+                if let Some(library) = &update {
+                    routes.library = library.clone();
+                }
+                for window in routes.windows.values() {
+                    window.send(Msg::Library(update.clone()));
+                }
+            })
+        });
+        // A pending site edit can outlive its last window.
+        let editing = folder.clone();
+        let light_sites = olo_kit::settings::light_sites::List::open(&folder.root, private, move |first| {
+            let _lease = &editing;
+            crate::app(crate::AppEvent::Theme(Some(number), first));
+        });
         Arc::new(Self {
             number,
-            light_sites: olo_kit::settings::light_sites::List::open(&home.root, private, move |first| crate::app(crate::AppEvent::Theme(Some(number), first))),
+            light_sites,
             watch,
             private,
-            agent: home.agent,
+            agent,
             #[cfg(any(debug_assertions, feature = "development"))]
-            trace: crate::trace::Trace::open(private, home.agent),
-            directory: if private { olo_xdg::runtime_dir() } else { home.root.join("Profile") },
+            trace: crate::trace::Trace::open(private, agent),
+            directory: if private { olo_xdg::runtime_dir() } else { folder.root.join("Profile") },
+            folder,
             store,
             recent: Default::default(),
             transfers: Default::default(),
@@ -128,14 +126,15 @@ impl Profile {
             gpu: AtomicBool::new(false),
             high_resolution: AtomicBool::new(false),
             engine: Mutex::default(),
-            routes: Mutex::default(),
+            routes,
         })
     }
 
-    pub fn register(&self, window: u64, target: Messenger<Msg>) {
+    pub fn register(&self, window: u64, target: Messenger<Msg>) -> Arc<Library> {
         let mut routes = self.routes.lock().unwrap();
         routes.windows.insert(window, target);
         routes.active = Some(window);
+        routes.library.clone()
     }
 
     pub fn register_player(&self, window: u64, target: Messenger<Msg>) {
@@ -219,6 +218,7 @@ impl Profile {
         };
         let generation = next_id();
         let mut receiver = Receiver {
+            _folder: self.folder.clone(),
             locations: Default::default(),
             notices: Default::default(),
             spelling: Default::default(),
@@ -267,6 +267,8 @@ impl Profile {
 }
 
 struct Receiver {
+    // Keep the profile in use while the engine finishes writing.
+    _folder: Arc<Folder>,
     locations: crate::location::Locations,
     notices: crate::notices::Notices,
     spelling: crate::spelling::Spelling,

@@ -30436,6 +30436,15 @@ Browser 和服务
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser 会询问每个文件的保存位置。文件面板默认打开下载文件夹。
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+关闭隐私窗口和其他配置文件的窗口后即可移动 Browser。
+
+Browser can be moved once its private windows are closed.
+关闭隐私窗口后即可移动 Browser。
+
+Browser can be moved once the windows of its other profiles are closed.
+关闭其他配置文件的窗口后即可移动 Browser。
+
 Browser cancelled the request because the window was not visible.
 由于窗口不可见，Browser 已取消请求。
 

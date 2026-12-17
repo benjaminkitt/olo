@@ -724,7 +724,7 @@ impl Browser {
             "print" => self.open_print(cx),
             "print-now" | "pdf-save" | "pdf-view" | "print-next" | "print-previous" => self.print_command(command, cx),
             "window" => app(AppEvent::Open(self.profile.clone(), Open::New(vec![], None))),
-            "private" => app(AppEvent::Private),
+            "private" => app(AppEvent::Private(self.profile.folder.clone())),
             "quit" => self.quit(cx),
             "close-window" => cx.send(Msg::CloseWindow),
             "open" if !self.file_panel_open(cx) && self.upload.is_none() && self.preview.is_none() && !crate::capture::locked() => {

@@ -7663,6 +7663,7 @@ dependencies = [
  "async-channel",
  "async-io",
  "futures-lite",
+ "getrandom 0.4.3",
  "hayro",
  "image",
  "lopdf",

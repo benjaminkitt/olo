@@ -30717,6 +30717,15 @@ Browser en diensten
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser vraagt waar u elk bestand wilt bewaren. Het bestandsvenster opent in Downloads.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Sluit de privévensters en de vensters van de andere profielen om Browser te verplaatsen.
+
+Browser can be moved once its private windows are closed.
+Sluit de privévensters om Browser te verplaatsen.
+
+Browser can be moved once the windows of its other profiles are closed.
+Sluit de vensters van de andere profielen om Browser te verplaatsen.
+
 Browser cancelled the request because the window was not visible.
 Browser heeft het verzoek geannuleerd omdat het venster niet zichtbaar was.
 

@@ -30436,6 +30436,15 @@ Browser とサービス
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser はファイルごとに保存先を確認します。ファイルパネルには最初に「ダウンロード」フォルダーが表示されます。
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+プライベートウィンドウと他のプロファイルのウィンドウを閉じると、Browser を移動できます。
+
+Browser can be moved once its private windows are closed.
+プライベートウィンドウを閉じると、Browser を移動できます。
+
+Browser can be moved once the windows of its other profiles are closed.
+他のプロファイルのウィンドウを閉じると、Browser を移動できます。
+
 Browser cancelled the request because the window was not visible.
 ウィンドウが表示されていなかったため、Browser がリクエストをキャンセルしました。
 

@@ -1,0 +1,256 @@
+#!/usr/bin/python3
+"""Use the profiles created by the profiles_on_one_site Rust test on private displays."""
+
+from collections import defaultdict
+from hashlib import sha256
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import sqlite3
+import subprocess
+import sys
+import threading
+
+HERE = Path(__file__).resolve().parent
+desktop = runpy.run_path(HERE / "desktop.py")
+until = desktop["until"]
+fixture = runpy.run_path(HERE / "fixture-site")
+
+PAGE = b"""<!doctype html><meta charset=utf-8>
+<link rel=icon href="data:,">
+<style>html { background:#fffcf5 }</style><h1>Field station</h1>
+<script>
+async function visit() {
+    const [, action, label] = location.pathname.split('/')
+    const db = await new Promise((resolve, reject) => {
+        const open = indexedDB.open('journal', 1)
+        open.onupgradeneeded = () => open.result.createObjectStore('pages')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => resolve(open.result)
+    })
+    const before = await new Promise((resolve, reject) => {
+        const tx = db.transaction('pages', 'readwrite')
+        const pages = tx.objectStore('pages')
+        const prior = pages.get(1)
+        if (action == 'save') pages.put(label, 1)
+        tx.oncomplete = () => resolve(prior.result || '-')
+        tx.onabort = () => reject(tx.error)
+    })
+    db.close()
+    const prior = localStorage.station || '-'
+    if (action == 'save') {
+        localStorage.station = label
+        document.cookie = 'station=' + label + '; path=/; max-age=3600'
+    }
+    const page = await (await fetch('/map')).text()
+    await fetch('/report' + location.pathname + '/' + prior + '/' + before + '/' + page)
+    document.title = label
+}
+visit().catch(e => document.title = 'Error ' + e.message)
+</script>"""
+
+
+class Station(fixture["Site"]):
+    def do_GET(self):
+        cookie = self.headers.get("Cookie", "-").removeprefix("station=")
+        if self.path == "/map":
+            self.server.maps.append((cookie, self.headers.get("If-None-Match")))
+            self.send(cookie.encode(), "text/plain", {"ETag": f'"{cookie}"', "Cache-Control": "public, max-age=0, must-revalidate"})
+        elif self.path.startswith("/report/"):
+            _, _, action, label, prior, note, tile = self.path.split("/")
+            self.server.reports[action, label].append((prior, note, tile, cookie))
+            self.send(b"", headers={"Cache-Control": "no-store"})
+        elif self.path.startswith(("/save/", "/read/")):
+            self.send(PAGE, headers={"Cache-Control": "no-store"})
+        else:
+            super().do_GET()
+
+
+def digest(root):
+    return {str(f.relative_to(root)): sha256(f.read_bytes()).hexdigest() for f in root.rglob("*") if f.is_file()}
+
+
+def library(root, label):
+    with sqlite3.connect(f"file:{root}/Library.sqlite?mode=ro", uri=True) as db:
+        marks = db.execute("SELECT url FROM marks").fetchall()
+        visits = db.execute("SELECT url FROM visits").fetchall()
+    assert len(marks) == 1 and marks[0][0].endswith("/save/" + label), marks
+    assert all("/" + other not in url for url, in visits for other in ("Aster", "Birch", "Original", "Private")
+               if other != label), visits
+
+
+def quit_browser(desk):
+    fd = os.pidfd_open(desk.window()["pid"])
+    try:
+        desk.key(125, 16)
+        assert select.select([fd], [], [], 25)[0], "Browser stayed open"
+    finally:
+        os.close(fd)
+
+
+def check(desk, server, data, phase):
+    base = f"http://127.0.0.1:{server.server_port}"
+    root = data / "olo/Browser"
+    env = {"XDG_DATA_HOME": str(data)}
+    old = dict(env)
+    if "OLO_BROWSER_OLD_ENGINE" in os.environ:
+        old.update(OLO_BROWSER_ENGINE=os.environ["OLO_BROWSER_OLD_ENGINE"],
+                   OLO_BROWSER_ENGINE_DEV_KEY=os.environ["OLO_BROWSER_OLD_KEY"])
+
+    def command(*args, success=True):
+        binary = Path(os.environ["OLO_BROWSER_ENGINE"]) / "bin/olo-browser"
+        private = {k: v for k, v in desk.ts["client_env"](desk.name).items() if isinstance(v, str)}
+        result = subprocess.run([binary, *args], env={**os.environ, **private, **env},
+                                capture_output=True, text=True, timeout=25)
+        assert result.returncode == (0 if success else 1), (args, result.stderr[-500:])
+        return result.stdout
+
+    def report(action, label, previous="-"):
+        result = until(lambda: server.reports[action, label], 35)
+        current = label if action == "save" else previous
+        print(action, label, result)
+        assert result == [(previous, previous, current, current)]
+        if not label.startswith("Private"):
+            desk.wait_title(label)
+            return desk.drawn()
+
+    def mark(label):
+        desk.key(125, 32)
+        until(lambda: any(n["role"] == "TextInput" and n.get("name") == "Response" for n in desk.nodes()))
+        desk.drawn()
+        button = next(n for n in reversed(desk.nodes()) if n["role"] == "Button" and n.get("name") == "Add Bookmark")
+        desk.point(round(button["x"] + button["width"] / 2), round(button["y"] + button["height"] / 2))
+        until(lambda: marked(desk.window(), label))
+
+    def marked(window, label):
+        entries = desk.ask(menus_in=window["surface"])["entries"]
+        return [e["command"] for e in entries if e["command"].startswith("page:")] == ["page:" + base + "/save/" + label]
+
+    index = json.loads(command("profiles", "list"))
+    profiles = {item["name"]: item for item in index["profiles"]}
+    original = profiles[None]["id"]
+    assert original == "original"
+    print(phase, index, flush=True)
+    if phase == "original":
+        assert index["default"] == original and len(profiles) == 1
+        desk.launch(base + "/save/Original", env=old)
+        report("save", "Original")
+        mark("Original")
+        quit_browser(desk)
+        assert not (root / "Profiles.json").exists() and not (root / "Profiles").exists()
+        library(root, "Original")
+        return
+    first = profiles["Aster"]["id"]
+    assert index["default"] == first
+    a = root / "Profiles" / first
+    state = data / "before-erase.json"
+    if phase == "erased":
+        assert "Birch" not in profiles and json.loads(state.read_text()) == digest(a)
+        # A private-only session saves an empty array. Neither that nor a
+        # broken list should replay the old launch or leave Browser closed.
+        restore = data / "restart.json"
+        for text in ("[]", '{"version":'):
+            restore.write_text(text)
+            desk.launch("--private", "--profile=original", base + "/read/Replay",
+                        env={**env, "OLO_RESTARTED": "1", "OLO_RESTORE": str(restore)})
+            until(lambda: marked(desk.window(), "Aster"))
+            assert len(desk.windows()) == 1 and desk.window()["title"] == "Browser"
+            quit_browser(desk)
+            assert not server.maps and not server.reports
+        desk.launch(base + "/read/Kept", env=env)
+        live = report("read", "Kept", "Aster")
+        until(lambda: marked(live, "Aster"))
+        quit_browser(desk)
+        library(a, "Aster")
+        return
+    second = profiles["Birch"]["id"]
+    b = root / "Profiles" / second
+    if phase == "archived":
+        assert profiles["Birch"]["archived"] and b.is_dir()
+        command("--profile", second, base + "/read/Archived", success=False)
+        command("--profile=../Aster", success=False)
+        command("profiles", "open", "0" * 32, success=False)
+        saved = (root / "Profiles.json").read_bytes(), digest(root / "Profiles")
+        desk.launch(base + "/read/Older", *([] if old != env else ["--profile=original"]), env=old)
+        live = report("read", "Older", "Original")
+        until(lambda: marked(live, "Original"))
+        quit_browser(desk)
+        assert saved == ((root / "Profiles.json").read_bytes(), digest(root / "Profiles"))
+        print("Profiles and index unchanged", old.get("OLO_BROWSER_ENGINE", "explicit original"))
+        state.write_text(json.dumps(digest(a)))
+        return
+    assert phase == "together" and len(profiles) == 3
+    desk.launch(env=env)
+    desk.drawn()
+    assert {p.name for p in a.iterdir()} == {"Identity"}
+    desk.navigate(base + "/save/Aster")
+    one = report("save", "Aster")
+    mark("Aster")
+    desk.launch("profiles", "open", second, base + "/save/Birch", env=env)
+    two = report("save", "Birch")
+    assert one["pid"] == two["pid"] and one["id"] != two["id"]
+    mark("Birch")
+    assert marked(one, "Aster")
+    settings = desk.ipc("get_settings")["settings"]
+    settings["appearance"]["theme"] = "dark"
+    assert desk.ipc("set_settings", settings=settings)["type"] == "ok"
+
+    def dark(window, value):
+        return any(e["command"] == "darken-site" and e["enabled"] and e["checked"] == value
+                   for e in desk.ask(menus_in=window["surface"])["entries"])
+
+    until(lambda: dark(two, True))
+    desk.key(125, 42, 32)
+    until(lambda: dark(two, False))
+    assert dark(one, True) and not (a / "LightSites.json").exists()
+    assert json.loads((b / "LightSites.json").read_text())["hosts"] == ["127.0.0.1"]
+    desk.navigate(base + "/read/Second")
+    report("read", "Second", "Birch")
+    desk.button("Site Permissions")
+    desk.button("Clear Site Data…")
+    desk.button("Clear Data")
+    until(lambda: any(n.get("name") == "Browser cleared this site’s data." for n in desk.nodes()))
+    desk.navigate(base + "/read/Empty")
+    report("read", "Empty")
+    desk.navigate(base + "/save/BirchAgain")
+    report("save", "BirchAgain")
+    assert desk.ipc("activate", id=one["id"])["type"] == "ok"
+    desk.wait_title("Aster")
+    desk.navigate(base + "/read/First")
+    report("read", "First", "Aster")
+    assert marked(one, "Aster") and marked(two, "Birch")
+    # A validator belongs to a cache, even if that site's cookie changes.
+    # The two profiles requested the same map at the same origin.
+    assert server.maps[:3] == [("Aster", None), ("Birch", None), ("Birch", '"Birch"')], server.maps
+    assert server.maps[-1] == ("Aster", '"Aster"'), server.maps
+    assert all(tag != '"Aster"' for _, tag in server.maps[1:-1]), server.maps
+    print("Map validators", server.maps)
+
+    for profile, label in [(first, "PrivateA"), (second, "PrivateB")]:
+        desk.launch("--private", "--profile", profile, base + "/save/" + label, env=env)
+        report("save", label)
+    desk.launch("--profile=" + first, "--private", base + "/read/PrivateCopy", env=env)
+    report("read", "PrivateCopy", "PrivateA")
+    until(lambda: len(desk.windows()) == 5)
+    assert {w["pid"] for w in desk.windows()} == {one["pid"]}
+    quit_browser(desk)
+    library(a, "Aster")
+    library(b, "Birch")
+    assert all((folder / "Profile/data/Ladybird.db").is_file() for folder in (root, a, b))
+
+
+if __name__ == "__main__":
+    data = Path(sys.argv[1]).resolve(strict=True)
+    assert data.parent == Path(os.environ["TMPDIR"]).resolve(strict=True)
+    port = data / "port"
+    # Keep the exact origin from one invocation to the next.
+    with ThreadingHTTPServer(("127.0.0.1", int(port.read_text()) if port.exists() else 0), Station) as server:
+        port.write_text(str(server.server_port))
+        server.reports = defaultdict(list)
+        server.maps = []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with desktop["private"]() as desk:
+            check(desk, server, data, sys.argv[2])

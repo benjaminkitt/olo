@@ -1,4 +1,4 @@
-//! One settings subscription serves both profiles and all windows.
+//! One settings subscription serves all profiles and windows.
 //! Changed privacy rules apply to requests that are already on screen.
 
 use crate::{AppEvent, Browser, app, next_id, prompt::Question};

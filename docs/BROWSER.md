@@ -22,6 +22,62 @@ read a long path or query. Browser sends only the address to Chrome.
 It leaves cookies and form entries in Browser. Private windows and
 Agent Screens do not offer that handoff.
 
+## Profiles
+
+`olo-browser profiles list` prints JSON with the saved `default` ID and
+a `profiles` array. Each entry has an `id`, a `name` and an `archived`
+flag. The original profile has the ID `original` and its name starts
+as `null`. Use the ID even after a rename.
+
+* `olo-browser profiles open ID` opens a window for that profile. An
+  agent can put one or more addresses after the ID.
+* `olo-browser --profile ID URL` selects the same profile at launch.
+  Leave out `--profile ID` to use the saved default. An unknown or
+  archived ID fails the launch. If Browser cannot read the list or
+  find the selected folder, it stops before opening the address.
+* Add `--private` for a private window. Two private windows share a
+  temporary session only if they belong to the same profile.
+
+Each profile has its own cookies, site data, permissions, cache,
+bookmarks, history, saved windows and recent account choices. Browser
+starts one Hub when the profile first needs a page. All profiles use
+the same engine installation, memory budget, desktop settings and
+Passwords service. An Agent Screen has only its own `original` profile.
+
+The original files stay in `$XDG_DATA_HOME/olo/Browser`, usually
+`~/.local/share/olo/Browser`. The first profile edit creates
+`Profiles.json` there. Version 1 keeps names and the default in this
+file. Each new profile has a directory under `Profiles/` named for
+its random ID. The ID in its `Identity` file must match. Renaming a
+profile leaves its directory in place.
+
+The [profile store](../apps/browser/src/profiles.rs) can archive a
+profile and restore it later. Erasing an archived profile deletes its
+directory before removing the ID from the list. Files saved elsewhere,
+such as downloads, stay where you saved them. The original profile and
+the current default cannot be archived or erased. A window, a transfer
+or a writer still using the profile prevents removal. Agents can list
+and open profiles. There is no erase command.
+
+On upgrade, Browser reads older saved windows into `original` even
+when the default has changed. If Browser cannot read the window
+list or has no windows to restore, it opens one ordinary Start Page
+in the saved default profile. Private windows do not reopen.
+
+An older Browser opens the original folder and leaves `Profiles.json`
+and `Profiles/` alone. On a live downgrade it reopens the saved windows
+if they all belong to `original`. If any belong to another profile,
+Browser saves the whole list with profile IDs in a format the older
+version skips. The older version then opens a blank Start Page.
+The kit leaves out the launch arguments so no address can reopen
+in the wrong profile.
+
+When you move Browser to an Agent Screen, the pages reopen there
+with the screen's own cookies and site data. Browser leaves the
+source profile on its desktop. Close private windows and windows of
+other profiles before moving Browser. If any are open, the move
+stops before the first window closes.
+
 ## Dark pages
 
 On a dark desktop, Browser asks sites for their dark version. By
@@ -46,14 +102,13 @@ it again.
 Defaults and Revert leave the list alone.
 
 Each profile has its own `LightSites.json` beside `Library.sqlite`.
-The ordinary profile uses `$XDG_DATA_HOME/olo/Browser` (normally
-`~/.local/share/olo/Browser`). An Agent Screen uses the `browser`
-directory in that screen's state. Preferences lists the ordinary
-profile's sites even when you open it inside an Agent Screen. To
-change the screen's own list, use its Browser's View menu or the
-`darken-site` command. Private windows start with the saved list.
-Their changes last until the last private window closes and never
-appear in Preferences.
+An Agent Screen uses the `browser` directory in that screen's state.
+Preferences > Browser > Appearance always lists the original desktop
+profile's sites, even on an Agent Screen or after a change of default.
+To change another profile's list, use its Browser's View menu or the
+`darken-site` command. Private windows start with their profile's saved
+list. Their changes last until that profile's last private window
+closes and never appear in Preferences.
 
 Browser and Preferences watch the file. Version 1 stores a sorted
 array of exact hosts in `hosts` and the number 1 in `version`. A missing
@@ -152,6 +207,13 @@ The drivers use [tsession](../tools/dev/tsession), a temporary home and a
 private session bus. They start the copy of `olo-browser` in the staged
 set. Build the desktop programs used by the selected checks in the same
 profile. Run the Python programs with the system interpreter.
+
+Run `jato test -p olo-browser --lib profiles_on_one_site -- --ignored`
+to check two profiles at one origin, including private windows, site
+data, bookmarks and erasure. To check an upgrade and a return to an
+older Browser, set `OLO_BROWSER_OLD_ENGINE` and `OLO_BROWSER_OLD_KEY`
+to the staged set and development key from before profiles. The test
+uses a temporary data directory for both versions.
 
 ```sh
 /usr/bin/python3 -I tools/browser/about-check "$TMPDIR/about"
@@ -504,9 +566,8 @@ value. A successful `set` can still put that value in the next tree.
 
 ## What a restored tab contains
 
-The ordinary desktop keeps `Library.sqlite` and the Ladybird `Profile`
-under `$XDG_DATA_HOME/olo/Browser`. The usual data directory is
-`~/.local/share`. The library worker records windows, tab order, titles,
+Each profile directory holds `Library.sqlite` and the Ladybird
+`Profile` folder. Its library worker records windows, tab order, titles,
 navigation entries, scroll positions and reading choices. Opening and
 closing an unused Start Page leaves no history database. Pin a Start
 Page to keep it in the next session. A blank tab also keeps its place
