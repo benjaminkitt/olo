@@ -9,6 +9,7 @@ name = "olo-styled-edit"
 path = "src/main.rs"
 
 [dependencies]
+getrandom = "0.4"
 olo-crash.workspace = true
 olo-net = { workspace = true, features = ["ureq"] }
 olo-kit.workspace = true
@@ -28,3 +29,7 @@ olo-print = { workspace = true, features = ["kit"] }
 olo-images.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 libc = "0.2"
+zstd = "0.14"
+
+[dev-dependencies]
+tempfile = "3"

@@ -19397,9 +19397,34 @@ JSON) go in the `user.olo.styles` attribute, alignment and wrapping in
 `user.olo.alignment` / `user.olo.wrap`, so other programs see plain
 text. Styles that no longer fit the text (edited elsewhere) are dropped.
 Non-UTF-8 files open as Latin-1 and save as UTF-8 (the status line says
-so); unwritable files are read-only (selectable, not editable). Saving
-writes `.NAME.saving` beside the file, copies its permissions and renames
-it over the original, on a thread.
+so); unwritable files are read-only (selectable, not editable).
+
+StyledEdit writes to a fresh hidden sibling (`.olo-<random>.saving`)
+before renaming over the original. Its attribute writer
+(`apps/styled-edit/src/doc/attributes.rs`) tries the complete plain JSON
+set first (`user.olo.styles`, `user.olo.alignment`, `user.olo.wrap`,
+`user.olo.paragraphs`, `user.olo.page`). Reading falls back to
+`user.tabula.*` when `user.olo.*` is absent. If a size or space limit
+stops that attempt, StyledEdit removes the attributes written on the
+draft so far and compresses every present attribute, including `wrap`.
+
+Each compressed value (up to 16 MiB of JSON) starts with a 44-byte
+header (`"OSZ"`, version byte `1`, the JSON length and compressed
+payload length as little-endian `u32` values, and the 32-byte SHA-256 of
+the JSON) followed by a Zstandard frame, split into at most 256 chunks
+of 8,192 bytes across the base attribute and `.1`, `.2`, and so on.
+StyledEdit writes the continuation parts before the base attribute.
+Older StyledEdit builds read and save a compressed-attribute file as
+plain text (showing `U+FFFC` where pictures sat) and can lose its styles
+if they save it.
+
+On load, an old JSON value of the wrong type is ignored by itself.
+Invalid JSON, damaged or incomplete compressed attributes, out-of-range
+sizes, a SHA-256 mismatch, or a numbered part without its head or beside
+a plain JSON head set `Loaded.styles_unreadable` so StyledEdit can mark
+the window read-only. On write, any failure to store a required
+attribute returns an error that `doc::style_error` recognises before
+publication and leaves the existing file untouched.
 
 `doc.rs` is the model and is unit-tested. The app is on olo-kit, laid
 out as the Viewer: each document is its window's own view, `DocView`,

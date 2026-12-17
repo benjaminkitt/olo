@@ -2273,7 +2273,7 @@ impl DocView {
         cx.invalidate();
         let to = cx.messenger();
         std::thread::spawn(move || {
-            let r = doc::save(&path, &text, &runs, &paras, align, wrap, page.as_ref());
+            let r = doc::save(&path, &text, &runs, &paras, align, wrap, page.as_ref()).map_err(|e| e.to_string());
             to.send(DocMsg::Saved(generation, path, r));
         });
     }
