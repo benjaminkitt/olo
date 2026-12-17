@@ -121,6 +121,13 @@ Each note: what to do, then why (what happened), then how to apply it.
   link command for `libexec/ladybird-net` from Ninja and gives the linker
   that group of libraries in a temporary script named `libcurl.so`.
   A separate Cargo test can pick up the system curl or miss symbols.
+- **Browser can exit while a site's index is still locked.** A
+  `ladybird-net` process can still be writing its last SQLite
+  checkpoint after the Browser window and process are gone. For a
+  test that needs the index to itself, open a pidfd for each network
+  process in that test's Browser tree before closing the window.
+  [The cache lock check](../tools/browser/cache-lock-check) waits for
+  those descriptors to become readable before locking `INDEX.db`.
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

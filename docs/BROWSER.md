@@ -524,6 +524,24 @@ includes requests from embedded frames and workers. Another site that
 embeds the same frame keeps its own copy. The page stays open and
 can fetch or save data again.
 
+### Check a locked HTTP cache
+
+```sh
+/usr/bin/python3 -I tools/browser/cache-lock-check
+```
+
+Browser can restart while the previous network process still has
+the site's HTTP index locked. At startup and on Clear Site Data,
+the new process lets SQLite wait up to 500 ms for the lock. If the
+index stays locked, the next request that can use the cache tries
+again without waiting. Private windows use only memory.
+
+The check holds the lock through startup and releases it before or
+after Clear Site Data. It also tests an ordinary request after the
+lock lifts. A failed index delete or file removal must reach Browser
+as a failure. After a successful clear and restart, Browser must
+fetch a fresh response and send no old `If-None-Match` header.
+
 ### Compare web platform results
 
 `tools/browser/platform-check "$TMPDIR/platform"` serves selected
