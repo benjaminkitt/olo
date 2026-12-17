@@ -47988,8 +47988,16 @@ items and change sharing.
 Never import a release key on a host with a legacy Vault. It offers
 every usable key to SSH. Set up the Vault service first.
 
-Before sharing a release key, a person imports it with sharing off and
-runs `oa vault reserve TREE ITEM ROLE`. Olo requires a 4096-bit RSA key
+On an updated host, select a Vault item and choose Edit. Key Use sets
+whether the item can sign in through SSH, sign releases or extensions,
+or do neither. Stop sharing the item before changing Key Use. Existing
+keys keep their previous use when the service updates. You can find
+an item by its title or tags. Import carries over the tags from
+Passwords. A tag never grants permission or selects a use.
+
+Choose the signing role in Add or Import to start with sharing off.
+You can also import with sharing off and run
+`oa vault reserve TREE ITEM ROLE`. Olo requires a 4096-bit RSA key
 for its Chrome extension (`crx`). Use `ed25519` or `ml-dsa-87` for the
 two release keys. The service checks
 that the item has one PKCS#8 private key of the right kind. Reservation
@@ -48031,8 +48039,25 @@ The service trusts the daemon to identify the caller. A program running
 as the daemon's account can bypass `oa` and grant itself permission
 on the service socket.
 
+Ask Before Signing starts on for continuing shares. The For 1 Hour
+preset starts with it off. You can change it in Edit. Both settings
+require the grant above. With Ask on, each signature waits up to
+90 seconds for a person. The wait ends sooner if sharing expires.
+Open Review in Vault, Activity or Helm’s Needs You. Check the host,
+project, agent and run, repository, release tag, key, fingerprint and
+digest. Approve Once applies to those exact inputs. Back leaves the
+question open. Decline refuses the signature. In a shell, use
+`oa vault list TREE` and `oa vault answer TREE QUESTION allow|deny`.
+
+Armada subscribes to the host before reading its pending list once.
+Only people can read it. The daemon checks access to each project
+and sends at most 32 questions. Vault updates replace the questions
+for their own project. Losing the connection retires its questions.
+Open sheets report the change and stay open until closed.
+
 Before building, check each pin with
 `oa vault check-signing TREE ITEM ROLE OWNER/REPO TAG FINGERPRINT`.
+This checks the grant without asking for a signature.
 Use `oa vault sign` with the same arguments to check again and sign.
 It reads stdin and prints a base64 signature. Chrome's RSA key signs
 the 32 raw bytes of the CRX SHA-256 digest with PKCS#1 v1.5. The service

@@ -35,6 +35,14 @@ impl ArmadaEngine {
             other => (other, None),
         };
         match req {
+            Request::VaultPending => {
+                let who = self.who(caller)?;
+                let pending = self.vault.questions.visible(|tree| {
+                    let mut list = Request::VaultList { tree_id: tree.to_owned(), agent_handle: None, from_shell: false };
+                    !access.agent && !updating && self.authorize(&who, &mut list).is_ok() && self.db.has_tree(tree).unwrap_or(false)
+                });
+                Ok(ResponseData::VaultPending { now_ms: now_ms(), questions: pending })
+            }
             Request::VaultActivate => {
                 self.vault.activate(&self.state_dir)?;
                 Ok(ResponseData::Ok)

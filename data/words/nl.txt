@@ -34713,3 +34713,112 @@ seconden
 
 signals
 signalen
+
+Allow {} to sign this release?
+Mag {} deze versie ondertekenen?
+
+Approve Once
+Eenmaal toestaan
+
+Approved one signature for {} on {} {}.
+Eén ondertekening voor {} op {} {} goedgekeurd.
+
+Ask Before Signing
+Vragen vóór ondertekenen
+
+Declined the signing request from {} for {} {}.
+Ondertekeningsverzoek van {} voor {} {} geweigerd.
+
+Edit Vault Item
+Kluisitem bewerken
+
+Expires in {} · {}
+Verloopt over {} · {}
+
+Keep current sharing
+Delen ongewijzigd laten
+
+Key Use
+Sleutelgebruik
+
+Key Use:
+Sleutelgebruik:
+
+Key fingerprint (SHA-256)
+Sleutelvingerafdruk (SHA-256)
+
+Name, tag, vault, username or address
+Naam, label, kluis, gebruikersnaam of adres
+
+No matching items
+Geen overeenkomende items
+
+Password or key:
+Wachtwoord of sleutel:
+
+Release tag
+Versietag
+
+Review Signing
+Ondertekening controleren
+
+Review signing:
+Ondertekening controleren:
+
+SSH if supported
+SSH indien ondersteund
+
+Search titles and tags
+Titels en labels zoeken
+
+Sending answer…
+Antwoord verzenden…
+
+Separate tags with commas
+Scheid labels met komma’s
+
+Sharing:
+Delen:
+
+Sign extensions (RSA)
+Extensies ondertekenen (RSA)
+
+Sign releases (Ed25519)
+Versies ondertekenen (Ed25519)
+
+Sign releases (ML-DSA-87)
+Versies ondertekenen (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Ondertekenen vereist ook toestemming voor de huidige uitvoering van de agent, de opslagplaats en de versietag.
+
+Signing digest (SHA-256)
+Hash van de te ondertekenen gegevens (SHA-256)
+
+Signing request
+Ondertekeningsverzoek
+
+Stop sharing this item before changing Key Use.
+Stop het delen van dit item voordat u het sleutelgebruik wijzigt.
+
+Tags
+Labels
+
+The Vault changed. Open the item again.
+De kluis is gewijzigd. Open het item opnieuw.
+
+This signing request expired.
+Dit ondertekeningsverzoek is verlopen.
+
+This signing request was answered or cancelled.
+Dit ondertekeningsverzoek is beantwoord of ingetrokken.
+
+{n} signing requests
+one: {n} ondertekeningsverzoek
+other: {n} ondertekeningsverzoeken
+
+{} on {} · Run {}
+{} op {} · Uitvoering {}
+
+{} wants to sign {} {}
+{} wil {} {} ondertekenen

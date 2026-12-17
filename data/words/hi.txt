@@ -34716,3 +34716,112 @@ seconds
 
 signals
 सिग्नल
+
+Allow {} to sign this release?
+क्या {} को इस रिलीज़ पर हस्ताक्षर करने दें?
+
+Approve Once
+एक बार अनुमति दें
+
+Approved one signature for {} on {} {}.
+{} को {} {} पर एक बार हस्ताक्षर करने की अनुमति दी गई।
+
+Ask Before Signing
+हस्ताक्षर से पहले पूछें
+
+Declined the signing request from {} for {} {}.
+{} का {} {} पर हस्ताक्षर करने का अनुरोध अस्वीकार किया गया।
+
+Edit Vault Item
+तिजोरी का आइटम बदलें
+
+Expires in {} · {}
+{} में समाप्त · {}
+
+Keep current sharing
+मौजूदा साझाकरण रखें
+
+Key Use
+कुंजी का उपयोग
+
+Key Use:
+कुंजी का उपयोग:
+
+Key fingerprint (SHA-256)
+कुंजी की फ़िंगरप्रिंट (SHA-256)
+
+Name, tag, vault, username or address
+नाम, टैग, तिजोरी, उपयोगकर्ता नाम या पता
+
+No matching items
+कोई आइटम मेल नहीं खाता
+
+Password or key:
+पासवर्ड या कुंजी:
+
+Release tag
+रिलीज़ टैग
+
+Review Signing
+हस्ताक्षर का अनुरोध जाँचें
+
+Review signing:
+हस्ताक्षर जाँचें:
+
+SSH if supported
+यदि समर्थित हो तो SSH
+
+Search titles and tags
+शीर्षक और टैग खोजें
+
+Sending answer…
+जवाब भेजा जा रहा है…
+
+Separate tags with commas
+टैग को कॉमा से अलग करें
+
+Sharing:
+साझाकरण:
+
+Sign extensions (RSA)
+एक्सटेंशन पर हस्ताक्षर (RSA)
+
+Sign releases (Ed25519)
+रिलीज़ पर हस्ताक्षर (Ed25519)
+
+Sign releases (ML-DSA-87)
+रिलीज़ पर हस्ताक्षर (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+हस्ताक्षर के लिए एजेंट के मौजूदा रन, रिपॉज़िटरी और रिलीज़ टैग की अनुमति भी चाहिए।
+
+Signing digest (SHA-256)
+हस्ताक्षर किए जाने वाले डेटा का डाइजेस्ट (SHA-256)
+
+Signing request
+हस्ताक्षर का अनुरोध
+
+Stop sharing this item before changing Key Use.
+कुंजी का उपयोग बदलने से पहले यह आइटम साझा करना बंद करें।
+
+Tags
+टैग
+
+The Vault changed. Open the item again.
+तिजोरी बदल गई है। आइटम फिर से खोलें।
+
+This signing request expired.
+इस हस्ताक्षर अनुरोध का समय समाप्त हो गया है।
+
+This signing request was answered or cancelled.
+इस हस्ताक्षर अनुरोध का जवाब दिया गया या इसे रद्द कर दिया गया।
+
+{n} signing requests
+one: {n} हस्ताक्षर का अनुरोध
+other: {n} हस्ताक्षर के अनुरोध
+
+{} on {} · Run {}
+{} · होस्ट {} · रन {}
+
+{} wants to sign {} {}
+{} ने {} {} पर हस्ताक्षर की अनुमति माँगी है

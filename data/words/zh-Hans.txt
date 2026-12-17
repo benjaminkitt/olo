@@ -34416,3 +34416,111 @@ seconds
 
 signals
 信号
+
+Allow {} to sign this release?
+允许 {} 为此版本签名吗？
+
+Approve Once
+仅允许一次
+
+Approved one signature for {} on {} {}.
+已允许 {} 为 {} {} 签名一次。
+
+Ask Before Signing
+签名前询问
+
+Declined the signing request from {} for {} {}.
+已拒绝 {} 为 {} {} 签名的请求。
+
+Edit Vault Item
+编辑保险库项目
+
+Expires in {} · {}
+剩余 {} · {} 到期
+
+Keep current sharing
+保留当前共享设置
+
+Key Use
+密钥用途
+
+Key Use:
+密钥用途：
+
+Key fingerprint (SHA-256)
+密钥指纹 (SHA-256)
+
+Name, tag, vault, username or address
+名称、标签、保险库、用户名或地址
+
+No matching items
+没有匹配的项目
+
+Password or key:
+密码或密钥：
+
+Release tag
+版本标签
+
+Review Signing
+审核签名请求
+
+Review signing:
+审核签名：
+
+SSH if supported
+支持时使用 SSH
+
+Search titles and tags
+搜索标题和标签
+
+Sending answer…
+正在发送答复…
+
+Separate tags with commas
+用英文逗号分隔标签
+
+Sharing:
+共享：
+
+Sign extensions (RSA)
+签署扩展程序 (RSA)
+
+Sign releases (Ed25519)
+签署版本 (Ed25519)
+
+Sign releases (ML-DSA-87)
+签署版本 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+签名还需要针对代理本次运行、代码仓库和版本标签的授权。
+
+Signing digest (SHA-256)
+待签名数据摘要 (SHA-256)
+
+Signing request
+签名请求
+
+Stop sharing this item before changing Key Use.
+更改密钥用途前，请停止共享此项目。
+
+Tags
+标签
+
+The Vault changed. Open the item again.
+保险库已更改。请重新打开该项目。
+
+This signing request expired.
+此签名请求已过期。
+
+This signing request was answered or cancelled.
+此签名请求已答复或取消。
+
+{n} signing requests
+other: {n} 个签名请求
+
+{} on {} · Run {}
+{} · 主机 {} · 第 {} 次运行
+
+{} wants to sign {} {}
+{} 请求为 {} {} 签名

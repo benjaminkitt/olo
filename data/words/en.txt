@@ -11470,3 +11470,39 @@ locks
 processes
 seconds
 signals
+Allow {} to sign this release?
+Approve Once
+Approved one signature for {} on {} {}.
+Ask Before Signing
+Declined the signing request from {} for {} {}.
+Edit Vault Item
+Expires in {} · {}
+Keep current sharing
+Key Use
+Key Use:
+Key fingerprint (SHA-256)
+Name, tag, vault, username or address
+No matching items
+Password or key:
+Release tag
+Review Signing
+Review signing:
+SSH if supported
+Search titles and tags
+Sending answer…
+Separate tags with commas
+Sharing:
+Sign extensions (RSA)
+Sign releases (Ed25519)
+Sign releases (ML-DSA-87)
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Signing digest (SHA-256)
+Signing request
+Stop sharing this item before changing Key Use.
+Tags
+The Vault changed. Open the item again.
+This signing request expired.
+This signing request was answered or cancelled.
+{n} signing requests
+{} on {} · Run {}
+{} wants to sign {} {}

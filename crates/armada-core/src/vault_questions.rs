@@ -51,6 +51,13 @@ impl Questions {
         self.0.lock().unwrap().pending.iter().filter(|p| p.tree == tree && p.question.expires > at).map(|p| p.question.clone()).collect()
     }
 
+    pub(crate) fn visible(&self, mut can_list: impl FnMut(&str) -> bool) -> Vec<(String, SigningQuestion)> {
+        // Check project access after releasing the question lock. There are
+        // at most 32 live questions, even on a host with many projects.
+        let pending: Vec<_> = self.0.lock().unwrap().pending.iter().map(|p| (p.tree.clone(), p.question.clone())).collect();
+        pending.into_iter().filter(|(tree, q)| can_list(tree) && q.expires > now_ms()).collect()
+    }
+
     pub(crate) fn answer(&self, tree: &str, id: &str, allow: bool, person: VaultAccess) -> Result<(), Refusal> {
         let mut state = self.0.lock().unwrap();
         let i = state.pending.iter().position(|p| !person.agent && p.tree == tree && p.question.id == id).ok_or_else(stale)?;

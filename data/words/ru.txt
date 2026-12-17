@@ -35310,3 +35310,114 @@ seconds
 
 signals
 сигналов
+
+Allow {} to sign this release?
+Разрешить агенту {} подписать этот выпуск?
+
+Approve Once
+Разрешить один раз
+
+Approved one signature for {} on {} {}.
+Агенту {} разрешена одна подпись для {} {}.
+
+Ask Before Signing
+Спрашивать перед подписью
+
+Declined the signing request from {} for {} {}.
+Отклонён запрос от {} на подпись для {} {}.
+
+Edit Vault Item
+Изменить запись сейфа
+
+Expires in {} · {}
+Осталось {} · до {}
+
+Keep current sharing
+Оставить текущий доступ
+
+Key Use
+Назначение ключа
+
+Key Use:
+Назначение ключа:
+
+Key fingerprint (SHA-256)
+Отпечаток ключа (SHA-256)
+
+Name, tag, vault, username or address
+Имя, метка, сейф, логин или адрес
+
+No matching items
+Нет подходящих записей
+
+Password or key:
+Пароль или ключ:
+
+Release tag
+Тег выпуска
+
+Review Signing
+Проверка запроса подписи
+
+Review signing:
+Запрос подписи:
+
+SSH if supported
+SSH, если доступно
+
+Search titles and tags
+Поиск по названиям и меткам
+
+Sending answer…
+Отправка ответа…
+
+Separate tags with commas
+Разделяйте метки запятыми
+
+Sharing:
+Доступ:
+
+Sign extensions (RSA)
+Подпись расширений (RSA)
+
+Sign releases (Ed25519)
+Подпись выпусков (Ed25519)
+
+Sign releases (ML-DSA-87)
+Подпись выпусков (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Для подписи также нужно разрешение на текущий запуск агента, репозиторий и тег выпуска.
+
+Signing digest (SHA-256)
+Хеш подписываемых данных (SHA-256)
+
+Signing request
+Запрос подписи
+
+Stop sharing this item before changing Key Use.
+Прежде чем менять назначение ключа, закройте доступ к записи.
+
+Tags
+Метки
+
+The Vault changed. Open the item again.
+Сейф изменился. Откройте запись ещё раз.
+
+This signing request expired.
+Срок этого запроса подписи истёк.
+
+This signing request was answered or cancelled.
+На запрос подписи уже ответили или его отменили.
+
+{n} signing requests
+one: {n} запрос подписи
+few: {n} запроса подписи
+many: {n} запросов подписи
+other: {n} запроса подписи
+
+{} on {} · Run {}
+{} на {} · Запуск {}
+
+{} wants to sign {} {}
+{} запрашивает подпись {} {}

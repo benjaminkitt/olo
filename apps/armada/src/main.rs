@@ -81,6 +81,8 @@ mod transport;
 mod update_bar;
 mod vault_add_dialog;
 mod vault_import_dialog;
+mod vault_key;
+mod vault_signing;
 mod vault_tab;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -574,6 +576,10 @@ enum Msg {
     Arrival(olo_kit_base::notify::NoteEvent),
     /// The selection of the Vault tab's table changed.
     VaultPicked,
+    VaultFilter,
+    VaultEdit,
+    VaultApply(u64, Box<VaultItemSummary>, olo_armada_proto::VaultOptions),
+    Signing(vault_signing::Message),
     Integrations(integrations_tab::Action),
     VaultSetUp,
     VaultSetUpWith(String, elevation::Credentials),
@@ -642,6 +648,7 @@ struct ConnectedPayload {
     daemon_behind: bool,
     profile: UserProfile,
     snapshot: FullSnapshot,
+    pending: Option<vault_signing::Initial>,
     /// Its pushes, heard from before `snapshot` was asked: applied after it.
     hearing: transport::Hearing,
 }
@@ -925,6 +932,7 @@ struct ArmadaApp {
     /// How the person sorted each table of the window's (by its list's id): its column's
     /// English title, and ascending ([`ArmadaApp::sorted`]).
     table_sorts: std::collections::BTreeMap<String, (String, bool)>,
+    signing: vault_signing::Signing,
     vault_pane: crate::vault_tab::VaultPane,
     integrations: integrations_tab::Pane,
     vault_setting_up: Option<String>,
@@ -1272,7 +1280,8 @@ impl ArmadaApp {
             accounts: Default::default(),
             jobs_pane: crate::jobs_view::JobsPane::new(saved.as_ref().and_then(|s| s.jobs.as_ref()), jobs_look, cx),
             table_sorts: saved.as_ref().map(|s| s.table_sorts.iter().filter(|(id, _)| !id.starts_with("pin/")).map(|(id, sort)| (id.clone(), sort.clone())).collect()).unwrap_or_default(),
-            vault_pane: Default::default(),
+            signing: Default::default(),
+            vault_pane: crate::vault_tab::VaultPane::new(cx),
             integrations: integrations_tab::Pane::new(saved.as_ref().map(|s| s.integrations.clone()).unwrap_or_default(), cx),
             pins: Vec::new(),
             pins_pane: crate::pins::PinsPane::sorted(
@@ -1958,6 +1967,7 @@ impl ArmadaApp {
         self.board = back.board;
         self.selected_board_entries.clear();
         self.jobs = back.jobs;
+        self.clear_vault_filter(cx);
         self.vault = back.vault;
         self.selected_vault_items = back.selected_vault_items;
         self.vault_changed();
@@ -6121,6 +6131,7 @@ impl ArmadaApp {
                 }
                 let said = crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported);
                 self.say(said, false, cx);
+                self.clear_vault_filter(cx);
                 self.selected_vault_items = vec![item.item_id.clone()];
                 self.vault.items.retain(|i| i.item_id != item.item_id);
                 self.vault.items.push(item);
@@ -7013,6 +7024,10 @@ impl ArmadaApp {
             Msg::ArrivalsDue => self.arrivals_due(cx),
             Msg::Arrival(event) => self.arrival_event(event, cx),
             Msg::VaultPicked => self.vault_picked(cx),
+            Msg::VaultFilter => self.vault_filter(cx),
+            Msg::VaultEdit => self.edit_vault(cx),
+            Msg::VaultApply(generation, item, options) => self.apply_vault(generation, *item, options, cx),
+            Msg::Signing(message) => self.signing_message(message, cx),
             Msg::Integrations(action) => self.integrations_action(action, cx),
             Msg::VaultSetUp => self.vault_set_up(cx),
             Msg::VaultSetUpWith(host, keys) if self.host_key() == host => self.run_vault_setup(Some(keys), cx),
@@ -11458,8 +11473,17 @@ mod tree_rows {
             let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.clone(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
             let host = serde_json::from_value(serde_json::json!({ "id": id, "label": id, "address": "local" })).unwrap();
             let snapshot = FullSnapshot { providers: vec![codex(id)], ..Default::default() };
-            let payload =
-                ConnectedPayload { host_id: id.into(), host, conn, status: ordered_status(), daemon_behind: false, profile: Default::default(), snapshot, hearing: transport::Hearing::none() };
+            let payload = ConnectedPayload {
+                host_id: id.into(),
+                host,
+                conn,
+                status: ordered_status(),
+                daemon_behind: false,
+                profile: Default::default(),
+                snapshot,
+                pending: None,
+                hearing: transport::Hearing::none(),
+            };
             app.show_connected(payload, Vec::new(), cx);
         };
         let seen = ask(&window, move |app, cx| {

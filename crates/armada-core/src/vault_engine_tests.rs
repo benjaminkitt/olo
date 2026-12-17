@@ -175,6 +175,14 @@ mod vault_service_tests {
         let (eng, _dir) = two_projects();
         let _service = Service::start(&eng, false);
         let its = FromItsRun::start(&eng, "website", "qa");
+        let mut client = its.daemon();
+        client.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        let read = RpcEnvelope { id: 72, caller: CallerContext::operator(), request: Request::VaultPending };
+        writeln!(client, "{}", serde_json::to_string(&read).unwrap()).unwrap();
+        let line = BufReader::new(client).lines().next().unwrap().unwrap();
+        let reply: RpcReply = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply.id, 72);
+        assert!(!reply.ok);
         let mut agent = its.daemon();
         agent.set_read_timeout(Some(HANG_GUARD)).unwrap();
         agent.write_all(b"SUBSCRIBE_PUSH\n").unwrap();
@@ -438,6 +446,10 @@ mod vault_service_tests {
             assert_eq!(q.digest, "01".repeat(32));
             assert_eq!(q.fingerprint, fingerprint);
             assert!(eng.build_vault_snapshot(tree, true).unwrap().signing_questions.is_empty());
+            let Some(ResponseData::VaultPending { now_ms: host_now, questions: pending }) = ask(&eng, &person, Request::VaultPending).data else { panic!() };
+            assert_eq!(pending, [(tree.to_owned(), q.clone())]);
+            assert!(host_now >= q.requested_at);
+            assert!(eng.vault.questions.visible(|project| project == "shop").is_empty());
             let answer = |tree: &str| Request::VaultAnswer { tree_id: tree.into(), question_id: q.id.clone(), allow: action != "deny" };
             assert!(!ask(&eng, &person, answer("shop")).ok);
             assert!(!ask(&eng, &agent, answer(tree)).ok);

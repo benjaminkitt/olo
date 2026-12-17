@@ -34416,3 +34416,111 @@ seconds
 
 signals
 シグナル
+
+Allow {} to sign this release?
+{} にこのリリースへの署名を許可しますか？
+
+Approve Once
+今回のみ許可
+
+Approved one signature for {} on {} {}.
+{} に {} {} への署名を 1 回許可しました。
+
+Ask Before Signing
+署名前に確認
+
+Declined the signing request from {} for {} {}.
+{} からの {} {} への署名要求を拒否しました。
+
+Edit Vault Item
+保管庫の項目を編集
+
+Expires in {} · {}
+残り {} · {} に失効
+
+Keep current sharing
+現在の共有設定を維持
+
+Key Use
+鍵の用途
+
+Key Use:
+鍵の用途:
+
+Key fingerprint (SHA-256)
+鍵のフィンガープリント (SHA-256)
+
+Name, tag, vault, username or address
+名前、タグ、保管庫、ユーザー名、アドレス
+
+No matching items
+一致する項目はありません
+
+Password or key:
+パスワードまたは鍵:
+
+Release tag
+リリースタグ
+
+Review Signing
+署名依頼を確認
+
+Review signing:
+署名依頼を確認:
+
+SSH if supported
+対応していれば SSH
+
+Search titles and tags
+タイトルとタグを検索
+
+Sending answer…
+回答を送信中…
+
+Separate tags with commas
+タグを半角カンマで区切ります
+
+Sharing:
+共有:
+
+Sign extensions (RSA)
+拡張機能に署名 (RSA)
+
+Sign releases (Ed25519)
+リリースに署名 (Ed25519)
+
+Sign releases (ML-DSA-87)
+リリースに署名 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+署名にはエージェントの現在の実行、リポジトリ、リリースタグに対する許可も必要です。
+
+Signing digest (SHA-256)
+署名するデータのダイジェスト (SHA-256)
+
+Signing request
+署名依頼
+
+Stop sharing this item before changing Key Use.
+鍵の用途を変える前に、この項目の共有を停止してください。
+
+Tags
+タグ
+
+The Vault changed. Open the item again.
+保管庫が変更されました。項目を開き直してください。
+
+This signing request expired.
+この署名依頼の期限が切れました。
+
+This signing request was answered or cancelled.
+この署名依頼は回答済みか取り消されています。
+
+{n} signing requests
+other: {n} 件の署名依頼
+
+{} on {} · Run {}
+{} · ホスト {} · 実行 {}
+
+{} wants to sign {} {}
+{} が {} {} への署名を求めています

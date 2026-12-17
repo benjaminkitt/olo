@@ -59,7 +59,8 @@ impl ArmadaApp {
                 for tree in self.shown_projects() {
                     let title = projects::name(tree);
                     if all || hit(title) {
-                        let running = projects::running(tree, book.and_then(|b| b.projects.iter().find(|p| p.tree == tree.tree_id)).map(|p| p.requests.len()));
+                        let running =
+                            projects::running(tree, book.and_then(|b| b.projects.iter().find(|p| p.tree == tree.tree_id)).map(|p| p.requests.len() + self.signing.project(&host.id, &p.tree).count()));
                         let detail = if Some(&tree.tree_id) == self.active_tree.as_ref() {
                             tr("Current").to_owned()
                         } else {
@@ -72,7 +73,11 @@ impl ArmadaApp {
                 for project in &book.projects {
                     if all || hit(&project.name) {
                         let key = Key { host: host.id.clone(), tree: project.tree.clone(), link: Link::Project(project.lead.as_ref().map(|l| l.id.clone())) };
-                        members.push(Entry { pick: Choice::Project(key), name: project.name.clone(), detail: projects::requests(project.requests.len()).unwrap_or_default() });
+                        members.push(Entry {
+                            pick: Choice::Project(key),
+                            name: project.name.clone(),
+                            detail: projects::requests(project.requests.len() + self.signing.project(&host.id, &project.tree).count()).unwrap_or_default(),
+                        });
                     }
                 }
             }

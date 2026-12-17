@@ -211,6 +211,17 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     };
     // Listen first so changes during the listing arrive on top of it.
     let hearing = conn.hear_until(status.presence_channel, replaces, transport::remaining(deadline)?, sign_in)?;
+    let pending = if status.vault_pending {
+        match conn.read_until(Request::VaultPending, sign_in, deadline)? {
+            ResponseData::VaultPending { now_ms, questions } if questions.len() <= 32 => Some(vault_signing::Initial {
+                offset: olo_armada_proto::now_ms().saturating_sub(now_ms),
+                questions,
+            }),
+            _ => return Err("expected pending signing requests".into()),
+        }
+    } else {
+        None
+    };
     let requested = active_tree.or(profile.active_tree.clone());
     let snapshot = if helm_only {
         // Back needs the tree IDs. The project, Vault and providers can
@@ -221,7 +232,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
         fetch_snapshot_until(&conn, requested, None, deadline, Some(sign_in))?
     };
     let daemon_behind = crate::host_setup::daemon_is_behind(&status);
-    Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, hearing }))
+    Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, pending, hearing }))
 }
 
 impl ArmadaApp {
@@ -290,7 +301,8 @@ impl ArmadaApp {
         let Some(slot) = self.connections.hosts.get_mut(&id).filter(|s| s.generation == generation && matches!(s.state, State::Dialing)) else { return };
         let active = !self.helm.active && self.config.active_host_id.as_ref() == Some(&id);
         match result {
-            Ok(payload) => {
+            Ok(mut payload) => {
+                self.signing.start(&id, &payload.conn, payload.pending.take(), cx);
                 let to = cx.messenger();
                 let end = cx.messenger();
                 let source = id.clone();
@@ -313,6 +325,7 @@ impl ArmadaApp {
                 slot.replaces = None;
                 if active {
                     for push in &heard {
+                        self.signing.observe(&id, &live.payload.conn, push, cx);
                         live.remember(push);
                     }
                     slot.state = State::Live(live);
@@ -337,6 +350,7 @@ impl ArmadaApp {
     pub(super) fn host_push(&mut self, id: &str, generation: u64, push: Box<ServerPush>, cx: &mut Cx<Self>) {
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
+        self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
         if self.connected_host_id.as_deref() == Some(id)
             && let Some(conn) = &self.conn
@@ -541,6 +555,7 @@ impl ArmadaApp {
             let key = format!("{}\n{}", id, slot.entry.address);
             self.left_projects.retain(|(h, _), _| h != &key);
         }
+        self.signing.remove_host(id, cx);
         self.helm.prune(&self.connections);
         self.file_managers_disconnected(id, cx);
         cx.invalidate();
@@ -554,6 +569,7 @@ impl ArmadaApp {
         self.typing_through_conn();
         self.forget_accounts(cx);
         self.ports = Default::default();
+        self.signing = Default::default();
         for (id, mut host) in self.connections.hosts.drain() {
             host.stop(cx);
             crate::file_manager::disconnected(&id);
@@ -565,6 +581,7 @@ impl ArmadaApp {
             return;
         }
         self.host_failed(id, String::new(), cx);
+        self.signing.remove_host(id, cx);
         self.helm.prune(&self.connections);
     }
 

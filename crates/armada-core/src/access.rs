@@ -761,6 +761,7 @@ impl ArmadaEngine {
             | Request::VaultReserve { .. }
             | Request::VaultPut { .. }
             | Request::VaultEdit { .. }
+            | Request::VaultPending
             | Request::VaultAnswer { .. }
             | Request::VaultActivate
             | Request::VaultImportPrivate(_)

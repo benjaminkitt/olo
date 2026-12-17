@@ -86,6 +86,9 @@ impl Table {
     pub fn save(&self, state: &mut ViewState, cx: &Cx<ArmadaApp>) {
         state.projects = self.projects.position(cx);
         state.requests = self.requests.position(cx);
+        // A signing question is valid only on the current connection.
+        state.requests.first = state.requests.first.take().filter(|k| !matches!(k.link, Link::Signing(_)));
+        state.requests.selected = state.requests.selected.take().filter(|k| !matches!(k.link, Link::Signing(_)));
     }
 
     pub fn restore(&mut self, view: &ViewState, cx: &mut Cx<ArmadaApp>) {
@@ -324,24 +327,34 @@ impl ArmadaApp {
                 rows.requests.push(r);
             }
             for p in &book.projects {
+                let questions = self.signing.project(id, &p.tree).filter(|_| book.live);
+                let count = p.requests.len() + questions.clone().count();
                 let hit = |s: &str| s.to_lowercase().contains(&query);
-                let matches = query.is_empty() || hit(&p.name) || hit(&name) || p.handles.iter().any(|h| hit(h)) || p.requests.iter().any(|r| hit(&r.text) || r.by.as_deref().is_some_and(hit));
-                let excluded = view.page == Page::Overview && ((view.needs && (!book.live || p.requests.is_empty())) || (view.active_only && p.working + p.idle + p.blocked + p.jobs == 0));
+                let matches = query.is_empty()
+                    || hit(&p.name)
+                    || hit(&name)
+                    || questions.clone().any(|q| hit(&q.repo) || hit(&q.tag) || hit(&q.handle))
+                    || p.handles.iter().any(|h| hit(h))
+                    || p.requests.iter().any(|r| hit(&r.text) || r.by.as_deref().is_some_and(hit));
+                let excluded = view.page == Page::Overview && ((view.needs && (!book.live || count == 0)) || (view.active_only && p.working + p.idle + p.blocked + p.jobs == 0));
                 if tiles && (p.lead.is_some() || !book.live) {
                     let row = Row::project(id, p, book.live);
-                    rows.cards.push(tiles::Card { key: row.key, host: name.clone(), project: p.clone(), status: row.main, live: book.live, filtered: excluded || !matches });
+                    rows.cards.push(tiles::Card { key: row.key, host: name.clone(), project: p.clone(), requests: count, status: row.main, live: book.live, filtered: excluded || !matches });
                 }
                 if excluded {
                     continue;
                 }
                 if !matches {
-                    rows.unfiltered += p.requests.len();
+                    rows.unfiltered += count;
                     continue;
                 }
 
                 rows.shown += 1;
                 if !tiles {
                     let mut project = Row::project(id, p, book.live);
+                    if let Some(counts) = &mut project.counts {
+                        counts[0] = count;
+                    }
                     project.agent = std::mem::replace(&mut project.second, name.clone());
                     if let Some([_, a, b, c, d, e]) = project.counts {
                         for (sum, count) in rows.totals.iter_mut().zip([a, b, c, d, e]) {
@@ -349,6 +362,20 @@ impl ArmadaApp {
                         }
                     }
                     rows.projects.push(project);
+                }
+                for q in questions {
+                    let key = Key { host: id.to_owned(), tree: p.tree.clone(), link: Link::Signing(q.id.clone()) };
+                    let mut row = Row::new(key, p.name.clone());
+                    row.second = name.clone();
+                    row.agent = q.handle.clone();
+                    row.sub = format!("{} {}", q.repo, q.tag);
+                    row.main = tr("Signing request").into();
+                    if q.requested_at != 0 {
+                        row.at = self.signing.local_time(id, q.requested_at);
+                    }
+                    row.action = "Review…";
+                    row.priority = 1;
+                    rows.requests.push(row);
                 }
                 for need in &p.requests {
                     let row = Row::request(id, &name, p, need);
@@ -636,7 +663,7 @@ impl ArmadaApp {
             .filter_map(|h| {
                 let (book, older) = self.connections.helm(&h.id)?;
                 let issue = older || book.failed || self.connections.unreachable(&h.id) || book.host.hold_until.is_some_and(|until| until > now) || !book.host.blocked.is_empty();
-                Some(usize::from(issue) + book.projects.iter().map(|p| p.requests.len()).sum::<usize>())
+                Some(usize::from(issue) + book.projects.iter().map(|p| p.requests.len() + self.signing.project(&h.id, &p.tree).filter(|_| book.live).count()).sum::<usize>())
             })
             .sum()
     }

@@ -34713,3 +34713,112 @@ Sekunden
 
 signals
 Signale
+
+Allow {} to sign this release?
+Darf {} diese Version signieren?
+
+Approve Once
+Einmal erlauben
+
+Approved one signature for {} on {} {}.
+Eine Signatur für {} auf {} {} genehmigt.
+
+Ask Before Signing
+Vor dem Signieren fragen
+
+Declined the signing request from {} for {} {}.
+Signaturanfrage von {} für {} {} abgelehnt.
+
+Edit Vault Item
+Tresoreintrag bearbeiten
+
+Expires in {} · {}
+Läuft in {} ab · {}
+
+Keep current sharing
+Freigabe beibehalten
+
+Key Use
+Schlüsselzweck
+
+Key Use:
+Schlüsselzweck:
+
+Key fingerprint (SHA-256)
+Fingerabdruck des Schlüssels (SHA-256)
+
+Name, tag, vault, username or address
+Name, Tag, Tresor, Benutzername oder Adresse
+
+No matching items
+Keine passenden Einträge
+
+Password or key:
+Passwort oder Schlüssel:
+
+Release tag
+Versions-Tag
+
+Review Signing
+Signatur prüfen
+
+Review signing:
+Signatur prüfen:
+
+SSH if supported
+SSH, falls möglich
+
+Search titles and tags
+Titel und Tags suchen
+
+Sending answer…
+Antwort wird gesendet…
+
+Separate tags with commas
+Tags mit Kommas trennen
+
+Sharing:
+Freigabe:
+
+Sign extensions (RSA)
+Erweiterungen signieren (RSA)
+
+Sign releases (Ed25519)
+Versionen signieren (Ed25519)
+
+Sign releases (ML-DSA-87)
+Versionen signieren (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Zum Signieren braucht der Agent außerdem eine Freigabe für den aktuellen Lauf, das Repository und den Versions-Tag.
+
+Signing digest (SHA-256)
+Prüfsumme der zu signierenden Daten (SHA-256)
+
+Signing request
+Signaturanfrage
+
+Stop sharing this item before changing Key Use.
+Beenden Sie die Freigabe, bevor Sie den Schlüsselzweck ändern.
+
+Tags
+Schlagwörter
+
+The Vault changed. Open the item again.
+Der Tresor hat sich geändert. Öffnen Sie den Eintrag erneut.
+
+This signing request expired.
+Diese Signaturanfrage ist abgelaufen.
+
+This signing request was answered or cancelled.
+Diese Signaturanfrage wurde beantwortet oder zurückgezogen.
+
+{n} signing requests
+one: {n} Signaturanfrage
+other: {n} Signaturanfragen
+
+{} on {} · Run {}
+{} auf {} · Lauf {}
+
+{} wants to sign {} {}
+{} möchte {} {} signieren

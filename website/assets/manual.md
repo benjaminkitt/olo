@@ -262,7 +262,11 @@ $ oa screen start qa-desktop --assign qa
 ```
 *Figure 3-2. Starting a persistent multi-agent tree, watching events, running a slotted job and creating a headless Agent Screen*
 
-The **Vault** tab stores encrypted project passwords and SSH keys. Use **Set Up…** to move the Vault into its own account on the host. After the move, the **Shared** column shows which items the project’s agents can use. Choose items and use **Share** to change sharing or set an end time. The import sheet shares items by default. Clear its checkbox to import with sharing off. Agents use shared SSH keys through their SSH agent and can type shared passwords into their Agent Screens. When the service needs a new build, choose **Update…** on the Vault tab and approve the restart.
+The **Vault** tab keeps a project’s passwords and keys encrypted. Agents can use only the items you share. The **Shared** column shows which items you share and when sharing ends. Agents use shared SSH keys through their SSH agent and can type shared passwords into Agent Screens.
+
+Search by title or tag. Choose **Edit** to change sharing or **Key Use**. Stop sharing a key before switching between SSH and signing. An agent needs a grant for its run, repository and release tag. With **Ask Before Signing** on, open **Review** in Vault or Activity. You have up to 90 seconds to check the fingerprint and digest and approve one signature or decline.
+
+Choose **Set Up…** or **Update…** if Vault asks you to do so before adding a signing key. **Add Item…** and **Import from Passwords…** leave new signing keys unshared. Ask Before Signing starts on for continuing shares and off for **For 1 Hour**. Sharing alone never grants permission to sign.
 
 The daemon checks sharing for each agent. An agent of another project gets none of your project’s Vault. The daemon and agents run under the same account. The Vault service treats any program that connects directly to its socket under that account as the daemon. The service never returns an SSH private key.
 
@@ -273,7 +277,7 @@ The **Providers** tab toggles Token Pool per harness (`Claude Code`, `Codex`, `P
 | `oa tree up` | Starts or verifies-and-resumes every lane in a tree |
 | `oa watch` | Streams durable agent, approval, board and job events without polling |
 | `oa job run` | Runs a daemon-owned job with exclusive locks and counted slots |
-| `oa vault add` | Adds a password to the project’s Vault, for every agent of it |
+| `oa vault add` | Adds an item to the project’s Vault |
 | `oa vault share` | Changes sharing for selected Vault items |
 | `oa pool status` | Inspects or switches the host’s Token Pool and direct provider accounts |
 | `oa screen start` | Launches a remote headless Agent Screen with automatic vault sync |

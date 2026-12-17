@@ -34718,3 +34718,112 @@ secondi
 
 signals
 segnali
+
+Allow {} to sign this release?
+Consentire a {} di firmare questa versione?
+
+Approve Once
+Autorizza una volta
+
+Approved one signature for {} on {} {}.
+Autorizzata una firma per {} su {} {}.
+
+Ask Before Signing
+Chiedi prima di firmare
+
+Declined the signing request from {} for {} {}.
+Rifiutata la richiesta di firma di {} per {} {}.
+
+Edit Vault Item
+Modifica elemento della cassaforte
+
+Expires in {} · {}
+Scade tra {} · {}
+
+Keep current sharing
+Mantieni la condivisione
+
+Key Use
+Uso della chiave
+
+Key Use:
+Uso della chiave:
+
+Key fingerprint (SHA-256)
+Impronta della chiave (SHA-256)
+
+Name, tag, vault, username or address
+Nome, etichetta, cassaforte, utente o indirizzo
+
+No matching items
+Nessun elemento corrispondente
+
+Password or key:
+Password o chiave:
+
+Release tag
+Tag della versione
+
+Review Signing
+Verifica firma
+
+Review signing:
+Verifica firma:
+
+SSH if supported
+SSH se supportato
+
+Search titles and tags
+Cerca titoli ed etichette
+
+Sending answer…
+Invio risposta…
+
+Separate tags with commas
+Separa le etichette con virgole
+
+Sharing:
+Condivisione:
+
+Sign extensions (RSA)
+Firma estensioni (RSA)
+
+Sign releases (Ed25519)
+Firma versioni (Ed25519)
+
+Sign releases (ML-DSA-87)
+Firma versioni (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Per firmare serve anche un’autorizzazione per l’esecuzione attuale dell’agente, il repository e il tag della versione.
+
+Signing digest (SHA-256)
+Impronta dei dati da firmare (SHA-256)
+
+Signing request
+Richiesta di firma
+
+Stop sharing this item before changing Key Use.
+Interrompi la condivisione prima di cambiare l’uso della chiave.
+
+Tags
+Etichette
+
+The Vault changed. Open the item again.
+La cassaforte è cambiata. Riapri l’elemento.
+
+This signing request expired.
+Questa richiesta di firma è scaduta.
+
+This signing request was answered or cancelled.
+La richiesta di firma ha ricevuto risposta o è stata annullata.
+
+{n} signing requests
+one: {n} richiesta di firma
+other: {n} richieste di firma
+
+{} on {} · Run {}
+{} su {} · Esecuzione {}
+
+{} wants to sign {} {}
+{} chiede di firmare {} {}

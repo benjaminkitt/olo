@@ -87,6 +87,10 @@ impl ArmadaApp {
         if self.navigation_blocked() || !self.still_in_helm(&key) {
             return;
         }
+        if let Link::Signing(id) = &key.link {
+            self.review_from_helm(&key.host, &key.tree, id, cx);
+            return;
+        }
         self.note_place(cx, true);
         let Some(mut visits) = self.navigation.visits.clone() else { return };
         let Some(host) = self.config.hosts.iter().find(|h| h.id == key.host) else { return };

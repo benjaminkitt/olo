@@ -34718,3 +34718,112 @@ segundos
 
 signals
 sinais
+
+Allow {} to sign this release?
+Permitir que {} assine esta versão?
+
+Approve Once
+Permitir uma vez
+
+Approved one signature for {} on {} {}.
+Uma assinatura aprovada para {} em {} {}.
+
+Ask Before Signing
+Perguntar antes de assinar
+
+Declined the signing request from {} for {} {}.
+Solicitação de assinatura de {} para {} {} recusada.
+
+Edit Vault Item
+Editar item do cofre
+
+Expires in {} · {}
+Expira em {} · {}
+
+Keep current sharing
+Manter compartilhamento
+
+Key Use
+Uso da chave
+
+Key Use:
+Uso da chave:
+
+Key fingerprint (SHA-256)
+Impressão digital da chave (SHA-256)
+
+Name, tag, vault, username or address
+Nome, etiqueta, cofre, usuário ou endereço
+
+No matching items
+Nenhum item correspondente
+
+Password or key:
+Senha ou chave:
+
+Release tag
+Tag de versão
+
+Review Signing
+Revisar assinatura
+
+Review signing:
+Revisar assinatura:
+
+SSH if supported
+SSH se compatível
+
+Search titles and tags
+Buscar títulos e etiquetas
+
+Sending answer…
+Enviando resposta…
+
+Separate tags with commas
+Separe as etiquetas com vírgulas
+
+Sharing:
+Compartilhamento:
+
+Sign extensions (RSA)
+Assinar extensões (RSA)
+
+Sign releases (Ed25519)
+Assinar versões (Ed25519)
+
+Sign releases (ML-DSA-87)
+Assinar versões (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+Para assinar, também é preciso autorizar a execução atual do agente, o repositório e a tag de versão.
+
+Signing digest (SHA-256)
+Resumo dos dados a assinar (SHA-256)
+
+Signing request
+Pedido de assinatura
+
+Stop sharing this item before changing Key Use.
+Pare de compartilhar este item antes de mudar o uso da chave.
+
+Tags
+Etiquetas
+
+The Vault changed. Open the item again.
+O cofre mudou. Abra o item novamente.
+
+This signing request expired.
+Este pedido de assinatura expirou.
+
+This signing request was answered or cancelled.
+Este pedido de assinatura foi respondido ou cancelado.
+
+{n} signing requests
+one: {n} pedido de assinatura
+other: {n} pedidos de assinatura
+
+{} on {} · Run {}
+{} em {} · Execução {}
+
+{} wants to sign {} {}
+{} quer assinar {} {}

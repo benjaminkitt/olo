@@ -217,6 +217,7 @@ impl VaultStore {
                 }
                 let deadline = at.saturating_add(90_000);
                 let question = SigningQuestion {
+                    requested_at: at,
                     id: olo_armada_proto::new_id(),
                     item_id: item.into(),
                     handle: access.reported_actor.clone(),

@@ -890,6 +890,7 @@ mod tests {
                     ordered_views: true,
                     helm: 0,
                     helm_preview: 0,
+                    vault_pending: false,
                     change_harness: false,
                     files: true,
                     path_limits_unkept: Vec::new(),

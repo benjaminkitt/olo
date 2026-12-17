@@ -63,6 +63,7 @@ pub(super) enum Link {
     Project(Option<String>),
     Request(Target),
     Run(String),
+    Signing(String),
     Reconnect,
     Update,
     // v16 could save a host heading as a table position or navigation source.
@@ -267,6 +268,7 @@ impl ArmadaApp {
         match &key.link {
             Link::Project(lead) => row.lead.as_ref().map(|l| &l.id) == lead.as_ref(),
             Link::Run(_) => true,
+            Link::Signing(id) => self.signing.project(&key.host, &key.tree).any(|q| q.id == *id),
             Link::Request(target) => row.requests.iter().any(|r| &r.target == target),
             _ => false,
         }

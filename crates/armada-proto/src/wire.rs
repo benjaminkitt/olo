@@ -298,6 +298,9 @@ pub struct DaemonStatus {
     /// Read-only terminal cells on a separate operator stream.
     #[serde(default)]
     pub helm_preview: u8,
+    /// A person can list outstanding signatures after subscribing to updates.
+    #[serde(default)]
+    pub vault_pending: bool,
     /// The host can preview and apply a harness or model change.
     #[serde(default)]
     pub change_harness: bool,
@@ -2287,6 +2290,7 @@ pub enum Request {
         item_ids: Vec<String>,
         options: crate::VaultOptions,
     },
+    VaultPending,
     VaultAnswer {
         tree_id: String,
         question_id: String,
@@ -2646,6 +2650,7 @@ pub enum ResponseData {
     VaultReserved {
         ssh_fingerprint: Option<String>,
     },
+    VaultPending { now_ms: i64, questions: Vec<(String, crate::SigningQuestion)> },
     VaultSnapshot(VaultSnapshot),
     VaultItem(VaultItemSummary),
     Pins(Vec<PinInfo>),

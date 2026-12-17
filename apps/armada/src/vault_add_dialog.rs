@@ -1,6 +1,6 @@
 //! Adding an item to a project's Vault by hand: what it is called, a username and a password
 //! (a secure field: bullets on the screen, and nothing an agent reads of the window), and
-//! where it signs in. What is added there, every agent of the project can read and use.
+//! where it signs in. A current service can also keep the item private.
 
 use std::sync::Arc;
 
@@ -23,6 +23,8 @@ pub struct VaultAddDialog {
     tree_id: String,
     /// Who will use what is added, as the host says.
     reach: VaultReach,
+    choice: Option<crate::vault_key::Choice>,
+    tags: Child<TextField>,
     title: Child<TextField>,
     username: Child<TextField>,
     password: Child<TextField>,
@@ -34,6 +36,7 @@ pub struct VaultAddDialog {
 
 #[derive(Clone)]
 pub enum VaultAddMsg {
+    Policy(crate::vault_key::Change),
     Changed,
     Add,
     Added(Result<Box<VaultItemSummary>, String>),
@@ -55,14 +58,16 @@ impl VaultAddDialog {
         let username = cx.new_view(|_| TextField::new().name("Username"));
         let password = cx.new_view(|_| TextField::new().name("Password").password(true));
         let url = cx.new_view(|_| TextField::new().name("URL").hint("Where it signs in (optional)"));
-        for field in [&title, &username, &password, &url] {
+        let choice = (reach == VaultReach::Keys).then(crate::vault_key::Choice::new);
+        let tags = cx.new_view(|_| TextField::new().name("Tags").hint("Separate tags with commas"));
+        for field in [&title, &username, &password, &url, &tags] {
             cx.subscribe(field, |this, ev: &TextFieldEvent, cx| match ev {
                 TextFieldEvent::Changed | TextFieldEvent::Typed(_) => this.message(VaultAddMsg::Changed, cx),
                 TextFieldEvent::Entered => this.message(VaultAddMsg::Add, cx),
             });
         }
         title.focus(cx);
-        Self { call, tree_id, reach, title, username, password, url, adding: false, error: None, on_added }
+        Self { call, tree_id, reach, choice, tags, title, username, password, url, adding: false, error: None, on_added }
     }
 
     /// What Add sends for what is typed, or what is missing. (The password is moved into
@@ -85,7 +90,7 @@ impl VaultAddDialog {
         if fields.is_empty() {
             return Err("Enter a username, a password, or both.");
         }
-        Ok(Request::VaultImport {
+        let item = olo_armada_proto::VaultPrivateImport {
             tree_id: self.tree_id.clone(),
             title,
             category: "LOGIN".into(),
@@ -93,7 +98,12 @@ impl VaultAddDialog {
             username: (!username.is_empty()).then_some(username),
             source_op_ref: None,
             fields,
-            share: olo_armada_proto::VaultShare::On,
+        };
+        Ok(if let Some(choice) = self.choice {
+            let tags = crate::vault_key::tags(self.tags.read(cx).text());
+            Request::VaultPut { item, options: choice.options(Some(tags)) }
+        } else {
+            item.request(true)
         })
     }
 
@@ -138,6 +148,13 @@ impl View for VaultAddDialog {
 
     fn message(&mut self, msg: VaultAddMsg, cx: &mut Cx<Self>) {
         match msg {
+            VaultAddMsg::Policy(change) => {
+                if let Some(choice) = &mut self.choice {
+                    choice.change(change);
+                    self.error = None;
+                    cx.invalidate();
+                }
+            }
             VaultAddMsg::Changed => {
                 // (What was missing is said until something is typed.)
                 self.error = None;
@@ -160,7 +177,8 @@ impl View for VaultAddDialog {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let div_x = divider_for(&["Title:", "Username:", "Password:", "URL:"]);
+        let password = if self.choice.is_some() { "Password or key:" } else { "Password:" };
+        let div_x = divider_for(&["Title:", "Username:", password, "URL:", "Tags:", "Key Use:", "Sharing:"]);
         let titled = !self.title.read(cx).text().trim().is_empty();
         let fields = div()
             .flex()
@@ -169,7 +187,7 @@ impl View for VaultAddDialog {
             .w_full()
             .child(TextControl::new(cx, &self.title).label("Title:").divider(div_x))
             .child(TextControl::new(cx, &self.username).label("Username:").divider(div_x))
-            .child(TextControl::new(cx, &self.password).label("Password:").divider(div_x))
+            .child(TextControl::new(cx, &self.password).label(password).divider(div_x))
             .child(TextControl::new(cx, &self.url).label("URL:").divider(div_x));
         // (Whose it will be, said before anything is typed, as the host has it.)
         let mut col = div().w_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET));
@@ -177,6 +195,9 @@ impl View for VaultAddDialog {
             col = col.child(StringView::new(said).wrap(true));
         }
         let mut col = col.child(fields);
+        if let Some(choice) = self.choice {
+            col = col.child(TextControl::new(cx, &self.tags).label("Tags:").divider(div_x)).child(choice.controls(cx, VaultAddMsg::Policy, div_x, !self.adding, true));
+        }
         if let Some(why) = &self.error {
             col = col.child(inline_error(why.clone()));
         }
@@ -254,6 +275,35 @@ mod tests {
             for words in said.into_iter().chain([reach.screens(), reach.filling(), reach.nothing_to_fill()]).chain(reach.listed()) {
                 assert!(!words.to_lowercase().contains(never), "{snapshot}: says “{never}”: {words}");
             }
+        }
+    }
+
+    #[test]
+    fn only_the_hour_preset_starts_with_ask_off_for_a_signing_key() {
+        use crate::vault_key::Change;
+        use olo_armada_proto::{VaultKeyUse, VaultReleaseRole, VaultSharing};
+        let mut lint = olo_kit::lint::Lint::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        lint.tree_after(
+            &VaultAddDialog::options(),
+            |cx| VaultAddDialog::new(Arc::new(|_| Err("not sent".into())), "site".into(), VaultReach::Keys, Arc::new(|_| {}), cx),
+            move |dialog, cx| {
+                dialog.title.update(cx, |f, cx| f.set_text("Release", cx));
+                dialog.password.update(cx, |f, cx| f.set_text("fixture", cx));
+                dialog.tags.update(cx, |f, cx| f.set_text("ssh, build", cx));
+                for change in [Change::Use(1), Change::Share(2), Change::Ask(true), Change::Share(1)] {
+                    dialog.message(VaultAddMsg::Policy(change), cx);
+                    let Request::VaultPut { options, .. } = dialog.request(cx).unwrap() else { panic!() };
+                    tx.send(options).unwrap();
+                }
+            },
+        );
+        for (share, ask) in [(VaultSharing::Off, true), (VaultSharing::Hour, false), (VaultSharing::Hour, true), (VaultSharing::On, true)] {
+            let options = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert_eq!(options.sharing, Some(share));
+            assert_eq!(options.key_use, Some(VaultKeyUse::Signing(VaultReleaseRole::Ed25519)));
+            assert_eq!(options.ask_before_signing, Some(ask));
+            assert_eq!(options.tags.unwrap(), ["ssh", "build"]);
         }
     }
 }

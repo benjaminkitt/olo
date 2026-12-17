@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Review a signing request in Vault
+
+*07:16* — The agent publish wants to sign version v1.2 of sam/atlas. Check the key fingerprint and signing digest before choosing Approve Once. Back leaves the request open until someone answers or time runs out. This example uses a test project.
+
+![Review a signing request in Vault](2026-12-17/071624-review-a-signing-request-in-vault.png)
+
 ### Activity Monitor shows resource units in German
 
 *06:38* — The limits table now shows Sekunden, Byte and Dateien. A larger gap separates the memory setting from the CPU buttons.

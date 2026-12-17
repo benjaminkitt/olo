@@ -1829,6 +1829,8 @@ pub struct VaultOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SigningQuestion {
     pub id: String,
+    #[serde(default)]
+    pub requested_at: i64,
     pub spawn: u64,
     pub item_id: String,
     pub handle: String,

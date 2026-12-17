@@ -34416,3 +34416,111 @@ seconds
 
 signals
 訊號
+
+Allow {} to sign this release?
+允許 {} 為此版本簽署嗎？
+
+Approve Once
+僅允許一次
+
+Approved one signature for {} on {} {}.
+已允許 {} 為 {} {} 簽署一次。
+
+Ask Before Signing
+簽署前詢問
+
+Declined the signing request from {} for {} {}.
+已拒絕 {} 為 {} {} 簽署的要求。
+
+Edit Vault Item
+編輯保險庫項目
+
+Expires in {} · {}
+剩餘 {} · {} 到期
+
+Keep current sharing
+保留目前的共享設定
+
+Key Use
+金鑰用途
+
+Key Use:
+金鑰用途：
+
+Key fingerprint (SHA-256)
+金鑰指紋 (SHA-256)
+
+Name, tag, vault, username or address
+名稱、標籤、保險庫、使用者名稱或位址
+
+No matching items
+沒有符合的項目
+
+Password or key:
+密碼或金鑰：
+
+Release tag
+版本標籤
+
+Review Signing
+審核簽署要求
+
+Review signing:
+審核簽署：
+
+SSH if supported
+支援時使用 SSH
+
+Search titles and tags
+搜尋標題和標籤
+
+Sending answer…
+正在傳送答覆…
+
+Separate tags with commas
+以半形逗號分隔標籤
+
+Sharing:
+共享：
+
+Sign extensions (RSA)
+簽署擴充功能 (RSA)
+
+Sign releases (Ed25519)
+簽署版本 (Ed25519)
+
+Sign releases (ML-DSA-87)
+簽署版本 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+簽署還需要針對代理程式本次執行、儲存庫和版本標籤的授權。
+
+Signing digest (SHA-256)
+待簽署資料摘要 (SHA-256)
+
+Signing request
+簽署要求
+
+Stop sharing this item before changing Key Use.
+變更金鑰用途前，請停止共享此項目。
+
+Tags
+標籤
+
+The Vault changed. Open the item again.
+保險庫已變更。請重新開啟此項目。
+
+This signing request expired.
+此簽署要求已過期。
+
+This signing request was answered or cancelled.
+此簽署要求已答覆或取消。
+
+{n} signing requests
+other: {n} 個簽署要求
+
+{} on {} · Run {}
+{} · 主機 {} · 第 {} 次執行
+
+{} wants to sign {} {}
+{} 要求簽署 {} {}

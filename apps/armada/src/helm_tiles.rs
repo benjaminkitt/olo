@@ -18,6 +18,7 @@ pub(super) struct Card {
     pub project: Arc<Project>,
     pub status: String,
     pub live: bool,
+    pub requests: usize,
     pub filtered: bool,
 }
 
@@ -297,7 +298,7 @@ impl Deck {
         let lead = card.project.lead.as_ref();
         let handle = lead.map_or(tr("No lead"), |l| l.handle.as_str());
         let label = format!("{} · {} · {} · {}", card.project.name, card.host, handle, card.status);
-        let mut value = olo_kit::tr!("Needs You ({})", card.project.requests.len());
+        let mut value = olo_kit::tr!("Needs You ({})", card.requests);
         let tile = card.tile(connections);
         let frame = tile.as_ref().and_then(|t| {
             let w = self.interests.get(&key.host)?;
@@ -383,8 +384,7 @@ impl Deck {
                 Some(State::Working | State::Starting | State::Draining) => StatusMark::Doing,
                 _ => StatusMark::Off,
             };
-            Heading { project: &card.project.name, host: &host, requests: card.project.requests.len() as u32, handle: lead.map_or("", |l| l.handle.as_str()), fixed, status: &card.status, dot }
-                .paint(g, b);
+            Heading { project: &card.project.name, host: &host, requests: card.requests as u32, handle: lead.map_or("", |l| l.handle.as_str()), fixed, status: &card.status, dot }.paint(g, b);
         })
         .h_full()
         .flex_1()

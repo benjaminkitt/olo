@@ -34416,3 +34416,111 @@ seconds
 
 signals
 시그널
+
+Allow {} to sign this release?
+{} 에이전트가 이 릴리스에 서명하도록 허용할까요?
+
+Approve Once
+한 번 허용
+
+Approved one signature for {} on {} {}.
+{}의 {} {} 서명을 한 번 승인했습니다.
+
+Ask Before Signing
+서명 전 확인
+
+Declined the signing request from {} for {} {}.
+{}의 {} {} 서명 요청을 거절했습니다.
+
+Edit Vault Item
+금고 항목 편집
+
+Expires in {} · {}
+{} 후 만료 · {}
+
+Keep current sharing
+현재 공유 설정 유지
+
+Key Use
+키 용도
+
+Key Use:
+키 용도:
+
+Key fingerprint (SHA-256)
+키 지문 (SHA-256)
+
+Name, tag, vault, username or address
+이름, 태그, 금고, 사용자 이름 또는 주소
+
+No matching items
+일치하는 항목 없음
+
+Password or key:
+암호 또는 키:
+
+Release tag
+릴리스 태그
+
+Review Signing
+서명 요청 검토
+
+Review signing:
+서명 요청 검토:
+
+SSH if supported
+지원 시 SSH
+
+Search titles and tags
+제목과 태그 검색
+
+Sending answer…
+응답 전송 중…
+
+Separate tags with commas
+태그는 쉼표로 구분
+
+Sharing:
+공유:
+
+Sign extensions (RSA)
+확장 프로그램 서명 (RSA)
+
+Sign releases (Ed25519)
+릴리스 서명 (Ed25519)
+
+Sign releases (ML-DSA-87)
+릴리스 서명 (ML-DSA-87)
+
+Signing also needs a grant for the agent’s current run, repository and release tag.
+서명하려면 에이전트의 현재 실행, 저장소, 릴리스 태그에 대한 별도 권한이 필요합니다.
+
+Signing digest (SHA-256)
+서명할 데이터의 해시 (SHA-256)
+
+Signing request
+서명 요청
+
+Stop sharing this item before changing Key Use.
+키 용도를 변경하기 전에 이 항목의 공유를 중지하세요.
+
+Tags
+태그
+
+The Vault changed. Open the item again.
+금고가 변경되었습니다. 항목을 다시 여세요.
+
+This signing request expired.
+이 서명 요청이 만료되었습니다.
+
+This signing request was answered or cancelled.
+이미 응답했거나 취소된 서명 요청입니다.
+
+{n} signing requests
+other: {n} 건의 서명 요청
+
+{} on {} · Run {}
+{} · 호스트 {} · 실행 {}
+
+{} wants to sign {} {}
+{} 에이전트가 {} {} 서명을 요청합니다

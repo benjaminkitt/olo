@@ -6153,6 +6153,7 @@ impl ArmadaEngine {
             | Request::VaultReserve { .. }
             | Request::VaultPut { .. }
             | Request::VaultEdit { .. }
+            | Request::VaultPending
             | Request::VaultAnswer { .. }
             | Request::VaultShare { .. }
             | Request::VaultGrant { .. }
@@ -9031,6 +9032,7 @@ impl ArmadaEngine {
             ordered_views: true,
             helm: olo_armada_proto::helm::VERSION,
             helm_preview: olo_armada_proto::helm_preview::VERSION,
+            vault_pending: true,
             change_harness: true,
             files: true,
             projects: true,
