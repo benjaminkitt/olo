@@ -238,19 +238,28 @@ impl AppList {
         if let Some(list) = ui.cx.window_state::<Option<Rc<Self>>>() {
             return list.clone();
         }
-        let search = search_field(ui.cx, "Find an app…");
+        let list = Self::new(ui.cx, "Find an app…");
+        *ui.cx.window_state::<Option<Rc<Self>>>() = Some(list.clone());
+        list
+    }
+
+    pub fn new(cx: &mut olo_kit::Cx<PanelView>, hint: &'static str) -> Rc<Self> {
+        let search = search_field(cx, hint);
         let model = ListModel::new(false);
         let results = model.clone();
-        ui.cx.subscribe(&search, move |_, e: &SearchEvent, cx| match e {
+        cx.subscribe(&search, move |_, e: &SearchEvent, cx| match e {
             SearchEvent::Changed => {
                 results.scroll().set_offset(cx, point(px(0.0), px(0.0)));
                 cx.notify();
             }
             SearchEvent::Entered => results.focus(cx),
         });
-        let list = Rc::new(Self { search, model, selected: RefCell::default() });
-        *ui.cx.window_state::<Option<Rc<Self>>>() = Some(list.clone());
-        list
+        Rc::new(Self { search, model, selected: RefCell::default() })
+    }
+
+    pub fn select_id(&self, id: &str, cx: &mut olo_kit::Cx<PanelView>) {
+        self.search.update(cx, |field, cx| field.set_text("", cx));
+        *self.selected.borrow_mut() = Some(id.to_owned());
     }
 
     pub fn query(&self, ui: &Ui) -> String {

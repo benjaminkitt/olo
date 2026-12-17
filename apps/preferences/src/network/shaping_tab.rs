@@ -14,7 +14,7 @@ use olo_system::{
     shaping::{PRESETS, Shape, Shaping},
 };
 
-use super::{Extra, Request, State, field, state_of};
+use super::{Extra, Request, State, state_of};
 use crate::{PanelView, form::Ui};
 
 const DIVIDER: f32 = 80.0;
@@ -23,8 +23,14 @@ const DIVIDER: f32 = 80.0;
 struct Way([Child<TextField>; 4]);
 
 impl Way {
-    fn new(cx: &mut Cx<PanelView>) -> Way {
-        Way([field(cx, "As it goes"), field(cx, "0"), field(cx, "0"), field(cx, "0")])
+    fn new(cx: &mut Cx<PanelView>, names: [&'static str; 4]) -> Way {
+        Way(std::array::from_fn(|i| {
+            let name = names[i];
+            let hint = if i == 0 { olo_kit::words::of("As it goes") } else { "0".to_owned().into() };
+            let input = crate::form::text_field(cx, |f| f.name(name).hint(hint));
+            cx.subscribe(&input, |_, _: &olo_kit::widgets::TextFieldEvent, cx| cx.notify());
+            input
+        }))
     }
 
     fn shape(&self, cx: &WindowCx) -> Result<Option<Shape>, String> {
@@ -50,30 +56,9 @@ impl Way {
             f.update(cx, |f, cx| f.set_text(t, cx));
         }
     }
-
-    fn ui(&self, ui: &mut Ui) {
-        const LABELS: [&str; 4] = ["Bandwidth:", "Delay:", "Jitter:", "Loss:"];
-        // (One column from the widest as shown: German's "Verzögerung:"
-        // pushed its field past the others'.)
-        let divider = DIVIDER.max(crate::form::divider_for(&LABELS));
-        for (f, label) in self.0.iter().zip(LABELS) {
-            let unit = match label {
-                "Bandwidth:" => "kbit/s",
-                "Loss:" => "%",
-                _ => "ms",
-            };
-            ui.add(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(m::LABEL_GAP))
-                    .child(div().flex_1().child(TextControl::new(ui.cx, &f).label(label).divider(divider)))
-                    .child(div().w(px(40.0)).child(StringView::new(unit))),
-            );
-        }
-    }
 }
+
+const LABELS: [&str; 4] = ["Bandwidth:", "Delay:", "Jitter:", "Loss:"];
 
 pub struct Edit {
     device: usize,
@@ -85,7 +70,12 @@ pub struct Edit {
 
 impl Edit {
     pub fn new(cx: &mut Cx<PanelView>) -> Edit {
-        Edit { device: 0, down: Way::new(cx), up: Way::new(cx), loaded: None }
+        Edit {
+            device: 0,
+            down: Way::new(cx, ["Received Bandwidth", "Received Delay", "Received Jitter", "Received Loss"]),
+            up: Way::new(cx, ["Sent Bandwidth", "Sent Delay", "Sent Jitter", "Sent Loss"]),
+            loaded: None,
+        }
     }
 
     fn edited(&self, cx: &WindowCx) -> Result<Shaping, String> {
@@ -114,7 +104,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
     }
     let e = &mut st.shape;
     e.device = e.device.min(links.len() - 1);
-    let names: Vec<SharedString> = links.iter().map(|d| SharedString::from(format!("{} ({})", d.interface, if d.kind == Kind::Wifi { "Wi-Fi" } else { "Ethernet" }))).collect();
+    let names: Vec<SharedString> = links.iter().map(super::interface_name).collect();
     let pick = ui.on_view(|v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
             st.shape.device = *i;
@@ -152,8 +142,19 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         cx.notify();
     });
     ui.add(MenuField::new("shaping-preset", presets, like).label("Like:").divider(DIVIDER).on_change(fill));
-    let (down, up) = (ui.collect(|ui| ui.bbox("Received", |ui| st.shape.down.ui(ui))), ui.collect(|ui| ui.bbox("Sent", |ui| st.shape.up.ui(ui))));
-    ui.add_columns(down, up);
+    let labels: Vec<_> = LABELS.iter().zip(["kbit/s", "ms", "ms", "%"]).map(|(label, unit)| format!("{} ({unit})", olo_kit::words::tr(label).trim_end_matches(':'))).collect();
+    let divider = crate::form::divider_for(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+    let row = || div().flex().flex_row().items_center().gap(px(m::SPACING * 2.0));
+    let column = || div().flex_1().min_w_0();
+    ui.add(row().child(div().w(px(divider))).child(column().child(olo_kit::widgets::heading("Received"))).child(column().child(olo_kit::widgets::heading("Sent"))));
+    for (i, label) in labels.into_iter().enumerate() {
+        ui.add(
+            row()
+                .child(div().w(px(divider)).child(StringView::new(label)))
+                .child(column().child(TextControl::new(ui.cx, &st.shape.down.0[i])))
+                .child(column().child(TextControl::new(ui.cx, &st.shape.up.0[i]))),
+        );
+    }
     if let Err(why) = &edited {
         ui.label(why.clone());
     }
@@ -173,6 +174,8 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         cx.notify();
     });
     let label = if now.is_on() { "Apply" } else { "Turn On" };
+    ui.note("Limits end on disconnect or restart. An administrator must approve changes.");
+    ui.add(div().flex_1());
     ui.add(
         div()
             .flex()
@@ -183,5 +186,4 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .child(Button::new(label).default(changed).enabled(changed && edited.as_ref().is_ok_and(|s| s.is_on()) && !busy).on_click(apply))
             .into_element(),
     );
-    ui.note("It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.");
 }

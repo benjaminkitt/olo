@@ -11251,8 +11251,11 @@ Nenhum navio no mar
 No To-Do Chosen
 Nenhuma tarefa selecionada
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Nenhuma VPN. Importe uma configuração do WireGuard ou adicione uma pelo app do provedor.
+No VPNs
+Nenhuma VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Importe uma configuração do WireGuard ou adicione uma pelo app do provedor.
 
 No account
 Nenhuma conta
@@ -34029,3 +34032,186 @@ Segure Fn para usar os símbolos nas teclas.
 
 Press the Globe key alone to show emoji
 Pressionar apenas a tecla Globo para mostrar emojis
+
+File Types
+Tipos de arquivo
+
+Find a file type or extension…
+Buscar tipo de arquivo ou extensão…
+
+Default app
+Aplicativo padrão
+
+These choices apply wherever you open files and links.
+Essas escolhas valem onde você abrir arquivos e links.
+
+No custom kinds
+Nenhum tipo personalizado
+
+Assigning an existing extension moves it to this kind.
+Atribuir uma extensão existente move a extensão para este tipo.
+
+No Ethernet adapter
+Sem adaptador Ethernet
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Conecte um adaptador USB ou Thunderbolt para ver as configurações.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Iniciar o ponto de acesso desconecta este adaptador do Wi-Fi.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+O Olo guarda as chaves do WireGuard e usa apenas o DNS da VPN durante a conexão.
+
+Olo uses the first connected service. New services go last.
+O Olo usa o primeiro serviço conectado. Os novos serviços vão para o fim.
+
+Restore Order
+Restaurar ordem
+
+Local host names will appear here.
+Os nomes dos hosts locais aparecerão aqui.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Os limites terminam ao desconectar ou reiniciar. Um administrador deve aprovar as mudanças.
+
+Power mode
+Modo de energia
+
+Activity Monitor shows which processes the supervisor flags.
+O Monitor de Atividade mostra os processos sinalizados pelo supervisor.
+
+Background programs
+Programas em segundo plano
+
+Edit List…
+Editar lista…
+
+The nice value lasts until each program exits.
+O valor nice vale até cada programa encerrar.
+
+Condition:
+Condição:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+O LAVD reduz a espera, mas pode deixar a área de trabalho lenta durante compilações pesadas.
+
+Reserved processors: {}
+Processadores reservados: {}
+
+Turn this off if the pointer or keyboard stops responding.
+Desative se o ponteiro ou o teclado parar de responder.
+
+Changes affect the whole computer and require administrator approval.
+As mudanças afetam todo o computador e exigem aprovação de um administrador.
+
+Connection Details…
+Detalhes da conexão…
+
+Drive Details…
+Detalhes da unidade…
+
+PDF documents
+Documentos PDF
+
+Word documents
+Documentos do Word
+
+Spreadsheets
+Planilhas
+
+Presentations
+Apresentações
+
+Pictures
+Imagens
+
+Movies
+Filmes
+
+Archives
+Arquivos compactados
+
+Folders
+Pastas
+
+Web pages and links
+Páginas e links da web
+
+Email links
+Links de e-mail
+
+Enterprise
+Corporativa
+
+Secured, saved
+Protegida, salva
+
+Secured
+Protegida
+
+Open, saved
+Aberta, salva
+
+Received Bandwidth
+Banda de recepção
+
+Received Delay
+Atraso na recepção
+
+Received Jitter
+Variação na recepção
+
+Received Loss
+Perda na recepção
+
+Sent Bandwidth
+Banda de envio
+
+Sent Delay
+Atraso no envio
+
+Sent Jitter
+Variação no envio
+
+Sent Loss
+Perda no envio
+
+Unsecured
+Sem proteção
+
+Not managed
+Não gerenciado
+
+Waiting for a password…
+Aguardando a senha…
+
+Getting an address…
+Obtendo um endereço…
+
+Couldn't connect
+Não foi possível conectar
+
+The password wasn't accepted.
+A senha foi recusada.
+
+The network didn't answer.
+A rede não respondeu.
+
+No address was given out.
+Nenhum endereço foi atribuído.
+
+No adapter
+Sem adaptador
+
+Connected, no router
+Conectado sem roteador
+
+sign-in needed
+é preciso entrar
+
+Looking for AirPlay receivers…
+Procurando receptores AirPlay…
+
+No AirPlay receivers answered on this network.
+Nenhum receptor AirPlay respondeu nesta rede.

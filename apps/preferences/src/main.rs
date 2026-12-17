@@ -597,6 +597,12 @@ impl PanelView {
             return;
         }
         let (from, to) = (self.page().panel(), self.panel.page(at).panel());
+        if let panel::State::Network(st) = &mut self.state {
+            st.clear_result();
+        }
+        if let panel::State::Performance(st) = &mut self.state {
+            st.hide();
+        }
         self.section = at;
         // (Pages of one panel share what it keeps: Olo Rex Client's.)
         if from != to {
@@ -634,6 +640,8 @@ impl View for PanelView {
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
         let section = match &self.state {
             panel::State::Security(st) => st.tab.name(),
+            panel::State::DefaultApps(st) => st.tab_name(),
+            panel::State::Performance(st) => st.tab_name(),
             panel::State::Keyboard(st) => st.tab_name(),
             panel::State::Touchpad(st) => st.tab_name(),
             panel::State::Sound(st) => st.tab_name(),
@@ -741,15 +749,33 @@ impl View for PanelView {
                     self.show_section(at, cx);
                 }
                 // (Its section found: what is left to find is in its page.)
-                let tab = tab.filter(|_| section.is_none());
+                let tab = tab.filter(|tab| section.is_none() || default_apps::is_tab(tab));
+                // A Palette result can be behind a list selection or condition.
+                if let Some(tab) = tab.as_deref() {
+                    if default_apps::is_tab(tab) {
+                        if let Some(at) = self.panel.section_of(Panel::DefaultApps) {
+                            self.show_section(at, cx);
+                        }
+                        if let panel::State::DefaultApps(st) = &mut self.state {
+                            st.show(tab, name.as_deref(), cx);
+                        }
+                    } else if performance::TABS.iter().any(|t| t.eq_ignore_ascii_case(tab)) {
+                        if let Some(at) = self.panel.section_of(Panel::Performance) {
+                            self.show_section(at, cx);
+                        }
+                        if let panel::State::Performance(st) = &mut self.state {
+                            performance::show_tab(st, tab);
+                            st.reveal(group.as_deref(), name.as_deref());
+                        }
+                    }
+                }
                 // A tab alone: the panel opens on it, by its state (its
                 // old names too: Power's Graphics, Security's Passwords).
                 if let (Some(tab), None) = (&tab, &name) {
                     match &mut self.state {
-                        panel::State::Network(st) => network::show_tab(st, tab),
+                        panel::State::DefaultApps(_) | panel::State::Performance(_) => {}
                         panel::State::Deskbar(st) => st.show_tab(tab),
                         panel::State::Power(st) => power::show_tab(st, tab),
-                        panel::State::Performance(st) => performance::show_tab(st, tab),
                         panel::State::Security(st) => security::show_tab(st, tab),
                         // (Any other panel's, as a click on it would:
                         // `keyboard --tab Shortcuts` opened on Keyboard.)

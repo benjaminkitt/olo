@@ -11251,8 +11251,11 @@ Geen schepen op zee
 No To-Do Chosen
 Geen taak geselecteerd
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Geen VPN’s. Importeer een WireGuard-configuratie of voeg een VPN toe via de app van de aanbieder.
+No VPNs
+Geen VPN’s
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Importeer een WireGuard-configuratie of voeg een VPN toe via de app van de aanbieder.
 
 No account
 Geen account
@@ -34021,3 +34024,186 @@ Houd Fn ingedrukt om de symbolen op de toetsen te gebruiken.
 
 Press the Globe key alone to show emoji
 Druk alleen op de wereldboltoets om emoji te tonen
+
+File Types
+Bestandstypen
+
+Find a file type or extension…
+Zoek een bestandstype of extensie…
+
+Default app
+Standaardapp
+
+These choices apply wherever you open files and links.
+Deze keuzes gelden overal waar u bestanden en koppelingen opent.
+
+No custom kinds
+Geen eigen typen
+
+Assigning an existing extension moves it to this kind.
+Een bestaande extensie verhuist naar dit type.
+
+No Ethernet adapter
+Geen ethernetadapter
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Sluit een USB- of Thunderbolt-adapter aan om de instellingen te zien.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Bij het starten van een hotspot verbreekt deze adapter de wifi-verbinding.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo bewaart de WireGuard-sleutels en gebruikt tijdens de verbinding alleen de DNS van de VPN.
+
+Olo uses the first connected service. New services go last.
+Olo gebruikt de eerste verbonden dienst. Nieuwe diensten komen onderaan.
+
+Restore Order
+Volgorde herstellen
+
+Local host names will appear here.
+Hier verschijnen lokale hostnamen.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Limieten vervallen bij verbreken of herstarten. Een beheerder moet wijzigingen goedkeuren.
+
+Power mode
+Energiemodus
+
+Activity Monitor shows which processes the supervisor flags.
+Activiteitenweergave toont welke processen de bewaker markeert.
+
+Background programs
+Achtergrondprogramma’s
+
+Edit List…
+Lijst bewerken…
+
+The nice value lasts until each program exits.
+De nice-waarde geldt tot het programma stopt.
+
+Condition:
+Voorwaarde:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD verkort wachttijden maar kan het bureaublad vertragen bij zware compilaties.
+
+Reserved processors: {}
+Gereserveerde processors: {}
+
+Turn this off if the pointer or keyboard stops responding.
+Schakel dit uit als de aanwijzer of het toetsenbord niet meer reageert.
+
+Changes affect the whole computer and require administrator approval.
+Wijzigingen gelden voor de hele computer en vereisen goedkeuring van een beheerder.
+
+Connection Details…
+Verbindingsdetails…
+
+Drive Details…
+Schijfdetails…
+
+PDF documents
+PDF-documenten
+
+Word documents
+Word-documenten
+
+Spreadsheets
+Spreadsheets
+
+Presentations
+Presentaties
+
+Pictures
+Afbeeldingen
+
+Movies
+Films
+
+Archives
+Archieven
+
+Folders
+Mappen
+
+Web pages and links
+Webpagina’s en links
+
+Email links
+E-maillinks
+
+Enterprise
+Bedrijf
+
+Secured, saved
+Beveiligd, bewaard
+
+Secured
+Beveiligd
+
+Open, saved
+Open, bewaard
+
+Received Bandwidth
+Bandbreedte bij ontvangst
+
+Received Delay
+Vertraging bij ontvangst
+
+Received Jitter
+Jitter bij ontvangst
+
+Received Loss
+Verlies bij ontvangst
+
+Sent Bandwidth
+Bandbreedte bij verzenden
+
+Sent Delay
+Vertraging bij verzenden
+
+Sent Jitter
+Jitter bij verzenden
+
+Sent Loss
+Verlies bij verzenden
+
+Unsecured
+Onbeveiligd
+
+Not managed
+Niet beheerd
+
+Waiting for a password…
+Wachten op een wachtwoord…
+
+Getting an address…
+Adres ophalen…
+
+Couldn't connect
+Verbinden mislukt
+
+The password wasn't accepted.
+Het wachtwoord is geweigerd.
+
+The network didn't answer.
+Het netwerk reageerde niet.
+
+No address was given out.
+Er is geen adres toegewezen.
+
+No adapter
+Geen adapter
+
+Connected, no router
+Verbonden, geen router
+
+sign-in needed
+aanmelden vereist
+
+Looking for AirPlay receivers…
+Zoeken naar AirPlay-ontvangers…
+
+No AirPlay receivers answered on this network.
+Geen enkele AirPlay-ontvanger op dit netwerk heeft gereageerd.

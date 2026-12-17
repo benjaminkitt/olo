@@ -11203,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 タスクが選択されていません
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-VPNはありません。WireGuardの設定をインポートするか、提供元のアプリで追加してください。
+No VPNs
+VPNはありません
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+WireGuardの設定をインポートするか、提供元のアプリで追加してください。
 
 No account
 アカウントなし
@@ -33726,3 +33729,186 @@ Fn を押しながらキーの記号に対応する機能を使えます。
 
 Press the Globe key alone to show emoji
 地球儀キーだけを押して絵文字を表示
+
+File Types
+ファイルの種類
+
+Find a file type or extension…
+ファイルの種類または拡張子を検索…
+
+Default app
+既定のアプリ
+
+These choices apply wherever you open files and links.
+ファイルやリンクを開くすべての場所に適用されます。
+
+No custom kinds
+独自の種類はありません
+
+Assigning an existing extension moves it to this kind.
+既存の拡張子を割り当てると、この種類に移ります。
+
+No Ethernet adapter
+Ethernetアダプタがありません
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+USBまたはThunderboltアダプタを接続すると設定が表示されます。
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+ホットスポットを開始すると、このアダプタのWi-Fi接続が切れます。
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+OloはWireGuardの鍵を保存し、接続中はVPNのDNSのみを使います。
+
+Olo uses the first connected service. New services go last.
+接続済みの先頭のサービスを使います。新しいサービスは末尾に追加されます。
+
+Restore Order
+順序を戻す
+
+Local host names will appear here.
+ここにローカルホスト名が表示されます。
+
+Limits end on disconnect or restart. An administrator must approve changes.
+切断または再起動で制限が解除されます。変更には管理者の承認が必要です。
+
+Power mode
+電源モード
+
+Activity Monitor shows which processes the supervisor flags.
+監視で検出したプロセスはアクティビティモニタに表示されます。
+
+Background programs
+バックグラウンドのプログラム
+
+Edit List…
+リストを編集…
+
+The nice value lasts until each program exits.
+nice値は各プログラムが終了するまで有効です。
+
+Condition:
+条件:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVDは待ち時間を短縮しますが、大規模なビルド中はデスクトップが遅くなる場合があります。
+
+Reserved processors: {}
+予約済みプロセッサ: {}
+
+Turn this off if the pointer or keyboard stops responding.
+ポインタやキーボードが反応しなくなった場合はオフにしてください。
+
+Changes affect the whole computer and require administrator approval.
+変更はコンピュータ全体に適用され、管理者の承認が必要です。
+
+Connection Details…
+接続の詳細…
+
+Drive Details…
+ドライブの詳細…
+
+PDF documents
+PDF書類
+
+Word documents
+Word書類
+
+Spreadsheets
+スプレッドシート
+
+Presentations
+プレゼンテーション
+
+Pictures
+画像
+
+Movies
+動画
+
+Archives
+アーカイブ
+
+Folders
+フォルダ
+
+Web pages and links
+ウェブページとリンク
+
+Email links
+メールリンク
+
+Enterprise
+企業向け
+
+Secured, saved
+保護あり、保存済み
+
+Secured
+保護あり
+
+Open, saved
+保護なし、保存済み
+
+Received Bandwidth
+受信帯域幅
+
+Received Delay
+受信遅延
+
+Received Jitter
+受信ジッター
+
+Received Loss
+受信損失
+
+Sent Bandwidth
+送信帯域幅
+
+Sent Delay
+送信遅延
+
+Sent Jitter
+送信ジッター
+
+Sent Loss
+送信損失
+
+Unsecured
+保護なし
+
+Not managed
+管理対象外
+
+Waiting for a password…
+パスワードを待っています…
+
+Getting an address…
+アドレスを取得中…
+
+Couldn't connect
+接続できませんでした
+
+The password wasn't accepted.
+パスワードが拒否されました。
+
+The network didn't answer.
+ネットワークから応答がありませんでした。
+
+No address was given out.
+アドレスが割り当てられませんでした。
+
+No adapter
+アダプターなし
+
+Connected, no router
+接続済み、ルーターなし
+
+sign-in needed
+サインインが必要です
+
+Looking for AirPlay receivers…
+AirPlayレシーバーを検索中…
+
+No AirPlay receivers answered on this network.
+このネットワークで応答したAirPlayレシーバーはありません。

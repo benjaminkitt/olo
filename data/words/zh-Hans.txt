@@ -11203,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 未选择任务
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-没有 VPN。请导入 WireGuard 配置，或使用提供方的应用添加 VPN。
+No VPNs
+没有 VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+请导入 WireGuard 配置，或使用提供方的应用添加 VPN。
 
 No account
 没有账户
@@ -33726,3 +33729,186 @@ Hold Fn to use the symbols on the keys.
 
 Press the Globe key alone to show emoji
 单按地球仪键显示表情符号
+
+File Types
+文件类型
+
+Find a file type or extension…
+查找文件类型或扩展名…
+
+Default app
+默认应用
+
+These choices apply wherever you open files and links.
+这些选择适用于打开文件和链接的所有位置。
+
+No custom kinds
+没有自定义类型
+
+Assigning an existing extension moves it to this kind.
+分配已有扩展名会将其移到此类型。
+
+No Ethernet adapter
+没有以太网适配器
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+插入 USB 或雷雳适配器即可查看设置。
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+启动热点会断开此适配器的无线网络连接。
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo 会保留 WireGuard 密钥，连接期间仅使用 VPN 的 DNS。
+
+Olo uses the first connected service. New services go last.
+Olo 使用列表中首个已连接的服务。新服务排在末尾。
+
+Restore Order
+恢复顺序
+
+Local host names will appear here.
+本地主机名将显示在这里。
+
+Limits end on disconnect or restart. An administrator must approve changes.
+断开连接或重启后限制失效。更改需要管理员批准。
+
+Power mode
+电源模式
+
+Activity Monitor shows which processes the supervisor flags.
+活动监视器会显示监管程序标记的进程。
+
+Background programs
+后台程序
+
+Edit List…
+编辑列表…
+
+The nice value lasts until each program exits.
+nice 值一直有效，直到相应程序退出。
+
+Condition:
+条件：
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD 可缩短等待时间，但在大型构建期间可能使桌面变慢。
+
+Reserved processors: {}
+预留处理器：{}
+
+Turn this off if the pointer or keyboard stops responding.
+如果指针或键盘无响应，请关闭此项。
+
+Changes affect the whole computer and require administrator approval.
+更改会影响整台电脑，需要管理员批准。
+
+Connection Details…
+连接详情…
+
+Drive Details…
+驱动器详情…
+
+PDF documents
+PDF 文档
+
+Word documents
+Word 文档
+
+Spreadsheets
+电子表格
+
+Presentations
+演示文稿
+
+Pictures
+图片
+
+Movies
+影片
+
+Archives
+压缩包
+
+Folders
+文件夹
+
+Web pages and links
+网页和链接
+
+Email links
+电子邮件链接
+
+Enterprise
+企业级
+
+Secured, saved
+已加密，已保存
+
+Secured
+已加密
+
+Open, saved
+开放，已保存
+
+Received Bandwidth
+接收带宽
+
+Received Delay
+接收延迟
+
+Received Jitter
+接收抖动
+
+Received Loss
+接收丢包
+
+Sent Bandwidth
+发送带宽
+
+Sent Delay
+发送延迟
+
+Sent Jitter
+发送抖动
+
+Sent Loss
+发送丢包
+
+Unsecured
+未加密
+
+Not managed
+未托管
+
+Waiting for a password…
+正在等待密码…
+
+Getting an address…
+正在获取地址…
+
+Couldn't connect
+无法连接
+
+The password wasn't accepted.
+密码被拒绝。
+
+The network didn't answer.
+网络未响应。
+
+No address was given out.
+未分配地址。
+
+No adapter
+无适配器
+
+Connected, no router
+已连接，无路由器
+
+sign-in needed
+需要登录
+
+Looking for AirPlay receivers…
+正在查找 AirPlay 接收器…
+
+No AirPlay receivers answered on this network.
+此网络上没有 AirPlay 接收器响应。

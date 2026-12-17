@@ -51,15 +51,15 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
     let order = st.order.pending.clone().unwrap_or_else(|| applied.clone());
     // In use: the first, as applied, that traffic can go through.
     let in_use = applied.iter().find(|s| service_state(**s, status).0).copied();
-    ui.note("Traffic goes through the first service in this list that's connected; the others stand by. Networks joined later fall in line.");
+    ui.note("Olo uses the first connected service. New services go last.");
     let rows = order.clone();
-    let states: Vec<&'static str> = order.iter().map(|s| service_state(*s, status).1).collect();
+    let states: Vec<&'static str> = order.iter().map(|s| olo_kit::words::tr(service_state(*s, status).1)).collect();
     let columns = vec![Column::new("", 22.0), Column::new("Service", 200.0), Column::new("Status", 160.0)];
     let list = ColumnListView::new(ui.cx, "service-order", &st.order.list, columns, rows.len(), move |_: &PanelView, cell, g| {
         let s = rows[cell.row];
         match cell.column {
             0 if Some(s) == in_use => check(g, cell.bounds, cell.text_color),
-            1 => cell.text(g, s.name()),
+            1 => cell.text(g, olo_kit::words::tr(s.name())),
             2 => cell.text(g, states[cell.row]),
             _ => {}
         }
@@ -117,9 +117,11 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .child(Button::new("Move Up").enabled(can_up && !busy).on_click(up))
             .child(Button::new("Move Down").enabled(can_down && !busy).on_click(down))
             .child(div().flex_1())
-            .child(Button::new("Use the Usual Order").enabled(!default && !busy).on_click(to_default))
+            .child(Button::new("Restore Order").enabled(!default && !busy).on_click(to_default))
             .into_element(),
     );
+    ui.note("Applying asks for an administrator's password once while this window is open.");
+    ui.add(div().flex_1());
     ui.add(
         div()
             .flex()
@@ -130,5 +132,4 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .child(Button::new("Apply").default(changed).enabled(changed && !busy).on_click(apply))
             .into_element(),
     );
-    ui.note("Applying asks for an administrator's password once while this window is open.");
 }

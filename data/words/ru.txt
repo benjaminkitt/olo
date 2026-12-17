@@ -11347,8 +11347,11 @@ No Ships at Sea
 No To-Do Chosen
 Задача не выбрана
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Нет VPN. Импортируйте конфигурацию WireGuard или добавьте VPN через приложение поставщика.
+No VPNs
+Нет VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Импортируйте конфигурацию WireGuard или добавьте VPN через приложение поставщика.
 
 No account
 Нет учётной записи
@@ -34614,3 +34617,186 @@ Hold Fn to use the symbols on the keys.
 
 Press the Globe key alone to show emoji
 Нажатие клавиши с глобусом открывает эмодзи
+
+File Types
+Типы файлов
+
+Find a file type or extension…
+Найти тип файла или расширение…
+
+Default app
+Приложение по умолчанию
+
+These choices apply wherever you open files and links.
+Выбор действует везде, где вы открываете файлы и ссылки.
+
+No custom kinds
+Нет своих типов
+
+Assigning an existing extension moves it to this kind.
+Уже назначенное расширение перейдёт к этому типу.
+
+No Ethernet adapter
+Нет адаптера Ethernet
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Подключите адаптер USB или Thunderbolt для просмотра настроек.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+При запуске точки доступа адаптер отключится от Wi-Fi.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo хранит ключи WireGuard и при подключении использует только DNS сети VPN.
+
+Olo uses the first connected service. New services go last.
+Olo использует первую подключённую службу. Новые службы добавляются в конец.
+
+Restore Order
+Вернуть порядок
+
+Local host names will appear here.
+Здесь появятся имена локальных узлов.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Ограничения снимаются при отключении или перезапуске. Изменения должен одобрить администратор.
+
+Power mode
+Режим питания
+
+Activity Monitor shows which processes the supervisor flags.
+Монитор активности показывает процессы, отмеченные системой наблюдения.
+
+Background programs
+Фоновые программы
+
+Edit List…
+Изменить список…
+
+The nice value lasts until each program exits.
+Значение nice действует до завершения каждой программы.
+
+Condition:
+Условие:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD сокращает ожидание, но может замедлить рабочий стол при больших сборках.
+
+Reserved processors: {}
+Зарезервированные процессоры: {}
+
+Turn this off if the pointer or keyboard stops responding.
+Отключите, если указатель или клавиатура перестали отвечать.
+
+Changes affect the whole computer and require administrator approval.
+Изменения действуют на весь компьютер и требуют одобрения администратора.
+
+Connection Details…
+Сведения о подключении…
+
+Drive Details…
+Сведения о диске…
+
+PDF documents
+Документы PDF
+
+Word documents
+Документы Word
+
+Spreadsheets
+Таблицы
+
+Presentations
+Презентации
+
+Pictures
+Изображения
+
+Movies
+Фильмы
+
+Archives
+Архивы
+
+Folders
+Папки
+
+Web pages and links
+Веб-страницы и ссылки
+
+Email links
+Почтовые ссылки
+
+Enterprise
+Корпоративная
+
+Secured, saved
+Защищена, сохранена
+
+Secured
+Защищена
+
+Open, saved
+Открыта, сохранена
+
+Received Bandwidth
+Скорость приёма
+
+Received Delay
+Задержка при приёме
+
+Received Jitter
+Джиттер при приёме
+
+Received Loss
+Потери при приёме
+
+Sent Bandwidth
+Скорость отправки
+
+Sent Delay
+Задержка при отправке
+
+Sent Jitter
+Джиттер при отправке
+
+Sent Loss
+Потери при отправке
+
+Unsecured
+Открыта
+
+Not managed
+Не управляется
+
+Waiting for a password…
+Ожидание пароля…
+
+Getting an address…
+Получение адреса…
+
+Couldn't connect
+Не удалось подключиться
+
+The password wasn't accepted.
+Пароль отклонён.
+
+The network didn't answer.
+Сеть не ответила.
+
+No address was given out.
+Адрес не назначен.
+
+No adapter
+Нет адаптера
+
+Connected, no router
+Нет маршрутизатора
+
+sign-in needed
+требуется вход
+
+Looking for AirPlay receivers…
+Поиск приёмников AirPlay…
+
+No AirPlay receivers answered on this network.
+В этой сети не ответил ни один приёмник AirPlay.

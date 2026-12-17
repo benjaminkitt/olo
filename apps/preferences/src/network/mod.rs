@@ -29,7 +29,7 @@ use olo_kit::{
     Bounds, Child, ClickEvent, Cx, Element, Hsla, IntoElement, Painter, ParentElement as _, PathBuilder, Pixels, SharedString, Styled as _, View, WindowCx, WindowOptions, div,
     file_panel::{self, FilePanel, PanelResult},
     metrics as m, point, px, size, style,
-    widgets::{Button, CheckBox, Column, ColumnListView, EmptyState, LinkButton, ListModel, MenuField, StringView, TabView, TextControl, TextField, TextFieldEvent, separator},
+    widgets::{Button, CheckBox, Column, ColumnListView, EmptyState, LinkButton, ListModel, MenuField, StringView, TextControl, TextField, TextFieldEvent, separator},
 };
 use olo_system::{
     hosts::{Host, HostsFile},
@@ -388,7 +388,6 @@ fn fake_worker(sh: &Arc<Mutex<Shared>>, wake: &dyn Fn(), rx: &std::sync::mpsc::R
 }
 
 pub struct State {
-    tab: usize,
     list: ListModel,
     /// The selected network's name (the list reorders as signals change).
     selected: Option<String>,
@@ -412,17 +411,38 @@ impl Drop for State {
     }
 }
 
-/// The tabs, as `--tab` names them too.
-const TABS: [&str; 8] = ["Wi-Fi", "Ethernet", "VPN", "Service Order", "DNS", "Hosts", "Shaping", "Details"];
-
-/// The panel's width with every tab's name whole (its tab view inside the
-/// window's inset), on the 2-point grid.
-pub fn least_width() -> u32 {
-    let w = olo_kit::widgets::tabs_width(&TABS) + 2.0 * m::WINDOW_INSET;
-    ((w / 2.0).ceil() * 2.0) as u32
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Wifi,
+    Ethernet,
+    Vpn,
+    Order,
+    Dns,
+    Hosts,
+    Shaping,
+    Details,
 }
 
-/// A text field that redraws the panel as it's typed in.
+impl State {
+    pub fn clear_result(&self) {
+        let mut sh = self.link.shared.lock().unwrap();
+        sh.done = None;
+        sh.error = None;
+    }
+
+    pub fn has_actions(&self, section: Page) -> bool {
+        let sh = self.link.shared.lock().unwrap();
+        let Some(Ok(status)) = &sh.status else { return false };
+        match section {
+            Page::Ethernet => status.devices.iter().any(|d| d.kind == Kind::Ethernet),
+            Page::Order | Page::Dns => true,
+            Page::Hosts => matches!(sh.extra.hosts, Some(Ok(_))),
+            Page::Shaping => status.devices.iter().any(|d| d.kind != Kind::Other),
+            _ => false,
+        }
+    }
+}
+
 fn field(cx: &mut Cx<PanelView>, hint: &str) -> Child<TextField> {
     // (The panel's own words, found by what they say: copied into a
     // String they were never looked up.)
@@ -440,7 +460,7 @@ fn field(cx: &mut Cx<PanelView>, hint: &str) -> Child<TextField> {
 /// and menus have theirs (on the left, the values at the divider).
 fn rows(ui: &mut Ui, divider: f32, rows: &[(&str, String)]) {
     let lines: Vec<_> = rows.iter().map(|(label, value)| labelled(divider, label, StringView::new(value.clone()))).collect();
-    ui.add(div().flex().flex_col().children(lines));
+    ui.add(div().flex().flex_col().gap(px(m::STACK)).children(lines));
 }
 
 /// A link behind a captive portal (`nm::Portal`): its sign-in page a
@@ -481,7 +501,6 @@ impl State {
             _ => {}
         });
         State {
-            tab: 0,
             list: ListModel::new(false),
             selected: None,
             password,
@@ -495,7 +514,7 @@ impl State {
             vpn: vpn::Edit::new(cx),
             hotspot_name: {
                 let f = field(cx, "Network name");
-                let name = host_name();
+                let name = if fake_networks() { "Studio".to_owned() } else { host_name() };
                 f.update(cx, |f, cx| f.set_text(name, cx));
                 f
             },
@@ -546,15 +565,8 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
     }
 }
 
-/// Open at the tab named `name` (`olo-preferences network --tab
-/// Ethernet`, Deskbar's Ethernet menu).
-pub fn show_tab(st: &mut State, name: &str) {
-    if let Some(i) = TABS.iter().position(|t| t.eq_ignore_ascii_case(name)) {
-        st.tab = i;
-    }
-}
-
-pub fn ui(ui: &mut Ui, st: &mut State) {
+pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
+    ui.small_notes(true);
     let (status, extra, busy, error, done) = {
         let sh = st.link.shared.lock().unwrap();
         (sh.status.clone(), sh.extra.clone(), sh.busy, sh.error.clone(), sh.done.clone())
@@ -564,40 +576,26 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         Some(Err(_)) => return ui.add(EmptyState::new("NetworkManager isn't running.").icon("network-prefs")),
         Some(Ok(s)) => s,
     };
-    let items = ui.collect(|ui| {
-        match TABS.get(st.tab).copied().unwrap_or_default() {
-            "Wi-Fi" => {
-                wifi(ui, st, &status, busy);
-                hotspot(ui, st, &status, &extra, busy);
-            }
-            "Ethernet" => ethernet::ui(ui, st, &status, &extra, busy),
-            "VPN" => vpn::ui(ui, st, &extra, busy),
-            "Service Order" => order::ui(ui, st, &status, &extra, busy),
-            "DNS" => dns::ui(ui, st, &status, &extra, busy),
-            "Hosts" => hosts_tab::ui(ui, st, &extra, busy),
-            "Shaping" => shaping_tab::ui(ui, st, &status, &extra, busy),
-            _ => details(ui, st, &status),
+    match section {
+        Page::Wifi => {
+            wifi(ui, st, &status, busy);
+            hotspot(ui, st, &status, &extra, busy);
         }
-        if busy {
-            ui.note("Working…");
-        } else if let Some(e) = &error {
-            ui.label(e.clone());
-        } else if let Some(d) = &done {
-            ui.note(d.clone());
-        }
-    });
-    let pick = ui.on_view(|v, i: &usize, cx| {
-        if let Some(st) = state_of(v) {
-            st.tab = *i;
-            // (What the last change said was about the tab it was on.)
-            let mut sh = st.link.shared.lock().unwrap();
-            sh.done = None;
-            sh.error = None;
-        }
-        cx.notify();
-    });
-    let tabs: Vec<SharedString> = TABS.into_iter().map(SharedString::from).collect();
-    ui.add(div().flex_1().flex().flex_col().child(TabView::new("network-tabs", tabs, st.tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
+        Page::Ethernet => ethernet::ui(ui, st, &status, &extra, busy),
+        Page::Vpn => vpn::ui(ui, st, &extra, busy),
+        Page::Order => order::ui(ui, st, &status, &extra, busy),
+        Page::Dns => dns::ui(ui, st, &status, &extra, busy),
+        Page::Hosts => hosts_tab::ui(ui, st, &extra, busy),
+        Page::Shaping => shaping_tab::ui(ui, st, &status, &extra, busy),
+        Page::Details => details(ui, st, &status),
+    }
+    if busy {
+        ui.note("Working…");
+    } else if let Some(e) = error {
+        ui.label(e);
+    } else if let Some(d) = done {
+        ui.note(d);
+    }
 }
 
 // ---- Wi-Fi ---------------------------------------------------------------------
@@ -611,20 +609,20 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     let text = if !status.wireless_hardware {
         olo_kit::words::tr("Turned off by the hardware switch.").to_owned()
     } else if !status.wireless_enabled {
-        "Off".to_owned()
+        olo_kit::words::tr("Off").to_owned()
     } else if let (true, Some(name)) = (dev.connected(), &dev.connection) {
         let behind = status.portal.as_ref().is_some_and(|p| p.device == dev.path);
         if name == "Olo Hotspot" {
             olo_kit::words::tr("Making a hotspot (below)").to_owned()
         } else if behind {
-            olo_kit::tr!("Connected to “{}”: {}", name, SIGN_IN_NEEDED)
+            olo_kit::tr!("Connected to “{}”: {}", name, olo_kit::words::tr(SIGN_IN_NEEDED))
         } else {
             olo_kit::tr!("Connected to “{}”", name)
         }
     } else if dev.state == 120 || (dev.state == 30 && dev.failure().is_some()) {
-        dev.failure().unwrap_or("Couldn't connect").to_owned()
+        olo_kit::words::tr(dev.failure().unwrap_or("Couldn't connect")).to_owned()
     } else {
-        dev.state_text().to_owned()
+        olo_kit::words::tr(dev.state_text()).to_owned()
     };
     ui.add(
         div()
@@ -656,7 +654,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             l.select(i);
         }
     }
-    let columns = vec![Column::new("", 22.0), Column::new("Network", 210.0), Column::new("Security", 100.0), Column::new("Signal", 50.0)];
+    let columns = vec![Column::new("", 22.0), Column::new("Network", 190.0), Column::new("Security", 152.0), Column::new("Signal", 50.0)];
     let cells = nets.clone();
     let model = st.list.clone();
     let ssids: Vec<String> = nets.iter().map(|n| n.ssid.clone()).collect();
@@ -681,13 +679,13 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             1 => cell.text(g, n.ssid.clone()),
             2 => cell.text(
                 g,
-                match (n.enterprise, n.secure, n.known) {
+                olo_kit::words::tr(match (n.enterprise, n.secure, n.known) {
                     (true, ..) => "Enterprise",
                     (_, true, true) => "Secured, saved",
                     (_, true, false) => "Secured",
                     (_, false, true) => "Open, saved",
-                    (_, false, false) => "Open",
-                },
+                    (_, false, false) => "Unsecured",
+                }),
             ),
             3 => bars(g, cell.bounds, n.strength, cell.text_color),
             _ => {}
@@ -763,7 +761,7 @@ fn hotspot(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bo
     }
     let link = st.link;
     let (name, password) = (&st.hotspot_name, &st.hotspot_password);
-    ui.bbox("Hotspot", |ui| match &extra.hotspot {
+    ui.settings_section("Hotspot", |ui| match &extra.hotspot {
         Some(h) => {
             let active = h.active.clone();
             ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(StringView::new(olo_kit::tr!("Sharing this computer's connection as “{}”.", h.ssid)))).child(
@@ -781,17 +779,18 @@ fn hotspot(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bo
                 let pw = st.hotspot_password.read(cx).text().to_owned();
                 let _ = link.tx.send(Request::StartHotspot { device: device.clone(), ssid, password: pw });
             });
+            let divider = crate::form::divider_for(&["Name:", "Password:"]);
+            ui.add(TextControl::new(ui.cx, name).label("Name:").divider(divider));
             ui.add(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(m::SPACING * 2.0))
-                    .child(div().flex_1().child(TextControl::new(ui.cx, name).label("Name:").divider(60.0)))
-                    .child(div().flex_1().child(TextControl::new(ui.cx, password).label("Password:").divider(80.0)))
+                    .gap(px(m::SPACING))
+                    .child(div().flex_1().min_w_0().child(TextControl::new(ui.cx, password).label("Password:").divider(divider)))
                     .child(Button::new("Start").enabled(ready && !busy).on_click(start)),
             );
-            ui.note("Shares this computer's connection as a Wi-Fi network of its own; the adapter leaves the network it's on while it does.");
+            ui.note("Starting a hotspot disconnects this adapter from Wi-Fi.");
         }
     });
 }
@@ -1041,12 +1040,17 @@ fn bars(g: &mut Painter, r: Bounds<Pixels>, strength: u8, color: Hsla) {
 
 // ---- Details -------------------------------------------------------------------
 
+fn interface_name(d: &Device) -> SharedString {
+    let kind = if d.kind == Kind::Wifi { "Wi-Fi" } else { "Ethernet" };
+    olo_kit::tr!("{} ({})", d.interface, olo_kit::words::tr(kind)).into()
+}
+
 fn details(ui: &mut Ui, st: &mut State, status: &Status) {
     if status.devices.is_empty() {
         ui.note("There are no network interfaces.");
         return;
     }
-    let names: Vec<SharedString> = status.devices.iter().map(|d| format!("{} ({})", d.interface, if d.kind == Kind::Wifi { "Wi-Fi" } else { "Ethernet" }).into()).collect();
+    let names: Vec<SharedString> = status.devices.iter().map(interface_name).collect();
     st.device = st.device.min(names.len() - 1);
     // (On the 4-point grid, as Ethernet's.)
     const DIVIDER: f32 = 132.0;
@@ -1059,15 +1063,15 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
     ui.add(MenuField::new("network-device", names, st.device).label("Interface:").divider(DIVIDER).on_change(pick));
     ui.add(separator());
     let d: &Device = &status.devices[st.device];
-    let none = "—".to_owned();
+    let none = olo_kit::words::tr("None").to_owned();
     let rows_of = [
-        ("Status:", d.state_text().to_owned()),
+        ("Status:", olo_kit::words::tr(d.state_text()).to_owned()),
         ("Connection:", d.connection.clone().unwrap_or_else(|| none.clone())),
         ("IP address:", if d.addresses.is_empty() { none.clone() } else { d.addresses.join(", ") }),
         ("Router:", d.gateway.clone().unwrap_or_else(|| none.clone())),
         ("DNS servers:", if d.dns.is_empty() { none.clone() } else { d.dns.join(", ") }),
         ("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }),
-        ("Speed:", d.speed.map_or(none.clone(), nm::speed_text)),
+        ("Speed:", d.speed.map_or_else(|| olo_kit::words::tr("Unknown").to_owned(), nm::speed_text)),
     ];
     rows(ui, DIVIDER, &rows_of);
 }

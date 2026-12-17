@@ -1425,4 +1425,7 @@
 ,{"time": "2026-12-17T04:08:36", "title": "Doctor distinguishes recommendations from suggestions in Chinese", "caption": "", "image": "2026-12-17/040836-doctor-distinguishes-recommendations-from-sugges.png"}
 ,{"time": "2026-12-17T04:37:21", "title": "Activity Monitor's scrollbar covered the empty Tuning table", "caption": "", "image": "2026-12-17/043721-activity-monitor-s-scrollbar-covered-the-empty-t.png"}
 ,{"time": "2026-12-17T04:37:22", "title": "Activity Monitor says when Tuning has no settings", "caption": "", "image": "2026-12-17/043722-activity-monitor-says-when-tuning-has-no-setting.png"}
+,{"time": "2026-12-17T04:21:15", "title": "Network settings in one sidebar", "caption": "Network keeps Wi-Fi, Ethernet and VPN beside Service Order, DNS, Hosts, Shaping and Details. Switching sections keeps your edits.", "image": "2026-12-17/042115-network-settings-in-one-sidebar.png"}
+,{"time": "2026-12-17T04:21:15", "title": "Choose a Watchdog condition in Doctor", "caption": "Choose a condition to see its thresholds. Open Power from Supervisor to stay in the same Doctor window.", "image": "2026-12-17/042115-choose-a-watchdog-condition-in-doctor.png"}
+,{"time": "2026-12-17T04:21:16", "title": "Find a file type by name or extension", "caption": "Select a row to change which app opens those files or links. Tracker, Chrome, StyledEdit and Viewer share these choices.", "image": "2026-12-17/042116-find-a-file-type-by-name-or-extension.png"}
 ]

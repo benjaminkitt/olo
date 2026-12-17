@@ -100,7 +100,7 @@ TARGET = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
 
 # Preferences' panels (Bluetooth stays out of test runs; AirPods needs
 # its fake device).
-PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps", "deskbar", "display", "gpus", "hot-corners", "integrations", "keyboard", "network", "notifications",
+PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps", "deskbar", "display", "gpus", "hot-corners", "integrations", "keyboard", "notifications",
           "performance", "power", "screensaver", "security", "services", "sound", "themes", "touchid", "touchpad", "windows", "workspaces", "about"]
 
 # The apps' panes, and each one's sections as its sidebar names them
@@ -109,6 +109,7 @@ PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps
 # the way an app's menu and the palette open it (`--tab`), since a
 # sidebar's rows aren't tabs the lint clicks.
 PANES = {
+    "network": ["Wi-Fi", "Ethernet", "VPN", "Service Order", "DNS", "Hosts", "Shaping", "Details"],
     "rex": ["General", "Appearance", "Agents", "Hosts", "Ports", "Remote Access", "Diagnostics"],
     "terminal": ["General", "Appearance", "Coding Agents", "GitHub"],
     "tracker": ["Windows", "Default Apps"],

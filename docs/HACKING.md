@@ -9998,9 +9998,14 @@ lint at a time).
   narrower than they need (`Panel::least_width`), as Display
   and Backup do (Themes' list over its preview, Customize ▸ Colors' list
   over its editor where the two don't fit side by side, and Customize ▸
-  Icons' samples under each set's words); Performance has two tabs
-  (Supervisor, Watchdog: the thresholds two by two), and a button to
-  Power, where the power mode is.
+  Icons' samples under each set's words).
+* Performance and Olo Doctor share five tabs. Supervisor opens Power
+  inside Doctor or in its own window from Performance. Watchdog shows
+  one condition at a time. The settings index opens each condition so
+  Palette can find all fourteen thresholds. Scheduler keeps the core
+  and pointer settings beside the scheduler choices. Kernel and Disks
+  show current values, with the other readings under Details. Olo
+  Doctor still asks for administrator approval for system changes.
 * New panel: add it to `Panel` (arg, title, icon, size, reset), write the
   module, add it to `PREFERENCE_PANELS`, journal it light and dark.
 * **Rex** (`rex.rs`; `settings.rex`, `olo_protocol::RexSettings`): what
@@ -10029,19 +10034,17 @@ lint at a time).
   with the keyboard in its name, all selected; Remove selects its
   neighbour; both undone by Edit ▸ Undo as every edit here is.
 * **Default Apps** (`default_apps.rs`, BeOS's FileTypes), three tabs.
-  *Default Apps*: each kind of file and link (`KINDS`: Text, PDF, Word
-  documents, … Pictures, Movies, Music, … Folders, Web pages and links,
-  Email links; each a few MIME types) with the app it opens in, a
-  pop-up of the apps Open With offers for it
-  (`olo_xdg::open::handlers_for`, of its first type), all one width,
-  their boxes' inside (`in_box`); a
-  choice is made for every type of the kind (`open::set_default`: for
-  Olo and, in `olo-mimeapps.list`, for other programs). *Your Own
-  Kinds*: the person's kinds (`olo_xdg::mime::own_kinds`: a name and
-  its extensions), each its name and its extensions (as kept: lower
-  case, no dots) in the labels' column, its app's pop-up on the
-  window's one column (any of `open::every_app`, `apps_field`) and
-  Remove; Add a Kind takes a name, extensions ("sav, sv2", dots and
+  *File Types* lists all twelve groups in `KINDS`. Find filters by
+  name or extension. Arrow keys move the selection and Return moves
+  focus into the list. Each group uses the apps offered for its first
+  MIME type (`olo_xdg::open::handlers_for`). Choosing an app changes
+  the default for every type in the group (`open::set_default`, also
+  in `olo-mimeapps.list` for other programs). A Palette result selects
+  the group without changing its default. The old tab name
+  `--tab "Default Apps"` still opens File Types.
+  *Your Own Kinds* shows names and extensions in a list. The app menu
+  and Remove act on the selected kind, even if the list changes while
+  the worker handles the request. Add a Kind takes a name, extensions ("sav, sv2", dots and
   case don't matter) and an app; an extension another kind had is the
   new one's. *Open With*: for a kind (the built-in ones and the
   person's), the apps Open With ▸ offers, in order, a list with Move Up,
@@ -10198,8 +10201,10 @@ lint at a time).
   forgets. Under the networks, **Hotspot**: a name (the computer's) and
   a password, Start (`nm::start_hotspot`: WPA2, `ipv4.method shared`,
   kept as the "Olo Hotspot" connection), and while it's on, what it's
-  called and Stop. Its tabs (`TABS`; `olo-preferences network --tab
-  Ethernet` opens at one, as Deskbar's link icons do):
+  called and Stop. The eight sidebar sections share one panel,
+  including its pending edits and approval. The same `--tab` names
+  work from Deskbar, Palette and the command line. For example,
+  `olo-preferences network --tab Ethernet` opens Ethernet.
   - **Ethernet** (`ethernet.rs`): each wired link (an Adapter menu with
     several), No cable / Connected with “…”, 1 Gb/s, Connect or
     Disconnect (`nm::connect`: its saved connection, else a new one), and
@@ -10222,7 +10227,7 @@ lint at a time).
     names don't leak; unit-tested) and saved (`AddConnection`).
   - **Service Order** (`order.rs`), as a Mac's Set Service Order: Ethernet
     and Wi-Fi in the order traffic prefers them, the one in use checked,
-    Move Up / Move Down, Use the Usual Order, Apply.
+    Move Up / Move Down, Restore Order, Apply.
   - **DNS** (`dns.rs`): servers and search domains for every link, a menu
     of public resolvers (Cloudflare, Google, Quad9, with their IPv6
     addresses) to start from, and what each link asks now.

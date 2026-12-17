@@ -105,6 +105,7 @@ pub enum Page {
     Whole(Panel),
     /// One of Olo Rex Client's.
     Rex(rex::Page),
+    Network(network::Page),
     /// One of Terminal's.
     Terminal(terminal::Page),
     /// Tracker's own settings.
@@ -139,6 +140,7 @@ impl Page {
         match self {
             Page::Whole(panel) => panel,
             Page::Rex(_) => Panel::Rex,
+            Page::Network(_) => Panel::Network,
             Page::Terminal(_) => Panel::Terminal,
             Page::Tracker => Panel::Tracker,
             Page::DeskbarWidgets => Panel::Deskbar,
@@ -159,6 +161,7 @@ impl Page {
     pub fn size(self) -> (u32, u32) {
         match self {
             Page::Whole(panel) => panel.size(),
+            Page::Network(_) => Panel::Network.size(),
             Page::Rex(page) => page.size(),
             Page::Terminal(_) => terminal::SIZE,
             // (As wide as Default Apps beside it in its pane, so the
@@ -191,7 +194,7 @@ impl Page {
     pub fn needs_server(self) -> bool {
         match self {
             Page::Whole(panel) => panel.needs_server(),
-            Page::Accounts(_) => false,
+            Page::Accounts(_) | Page::Network(_) => false,
             _ => true,
         }
     }
@@ -201,7 +204,7 @@ impl Page {
         match self {
             Page::Whole(panel) => panel.resettable(),
             Page::Security(tab) => tab != security::Tab::Codes,
-            Page::Accounts(_) => false,
+            Page::Accounts(_) | Page::Network(_) => false,
             // (Its pages of what stands now set nothing.)
             Page::Rex(page) => page.is_settings(),
             _ => true,
@@ -241,6 +244,7 @@ impl Page {
                 settings.deskbar.widgets.clone_from(&from.deskbar.widgets);
                 settings.deskbar.running_group = from.deskbar.running_group;
             }
+            Page::Network(_) => {}
             Page::Tracker => settings.tracker = from.tracker.clone(),
             Page::Browser(page) => page.reset(settings, from),
             Page::Chrome => settings.chrome = from.chrome.clone(),
@@ -351,6 +355,16 @@ impl Panel {
             section("Coding Agents", "agent-screens", Page::Terminal(terminal::Page::Agents)),
             section("GitHub", "integrations", Accounts(&["GitHub"])),
         ];
+        const NETWORK: &[Section] = &[
+            section("Wi-Fi", "", Page::Network(network::Page::Wifi)),
+            section("Ethernet", "", Page::Network(network::Page::Ethernet)),
+            section("VPN", "", Page::Network(network::Page::Vpn)),
+            section("Service Order", "", Page::Network(network::Page::Order)),
+            section("DNS", "", Page::Network(network::Page::Dns)),
+            section("Hosts", "", Page::Network(network::Page::Hosts)),
+            section("Shaping", "", Page::Network(network::Page::Shaping)),
+            section("Details", "", Page::Network(network::Page::Details)),
+        ];
         const TRACKER: &[Section] = &[section("Windows", "tracker", Page::Tracker), section("Default Apps", "default-apps", Whole(Panel::DefaultApps))];
         use crate::browser::Page as BrowserPage;
         const BROWSER: &[Section] = &[
@@ -386,6 +400,7 @@ impl Panel {
             section("AirPlay", "airplay", Whole(Panel::AirPlay)),
         ];
         match self {
+            Panel::Network => NETWORK,
             Panel::Rex => REX,
             Panel::Terminal => TERMINAL,
             Panel::Tracker => TRACKER,
@@ -464,6 +479,8 @@ impl Panel {
             return (528.0 + self.sidebar().1, 352.0);
         }
         let (w, h) = (pages().map(|(w, _)| w).max().unwrap_or(0), pages().map(|(_, h)| h).max().unwrap_or(0));
+        // Leave room for Appearance and its Reset buttons beside StyledEdit's sidebar.
+        let h = if self == Panel::StyledEdit { h.max(566) } else { h };
         (w as f32 + self.sidebar().1, h as f32)
     }
 
@@ -707,7 +724,7 @@ impl Panel {
         match self {
             Panel::Display | Panel::Backup => Some(480.0),
             Panel::Power => Some(532.0),
-            Panel::Performance => Some(900.0),
+            Panel::Performance => Some(performance::WIDTH),
             // (Its list over the chosen theme, on a screen under the
             // smallest: a fixed 824 points, it scrolled across.)
             Panel::Themes => Some(crate::themes::LEAST_WIDTH),
@@ -730,11 +747,7 @@ impl Panel {
             // 372 points across: the tab's page, within the window's inset
             // and the tab view's, 16 each side.)
             Panel::DateTime => (436, 370),
-            // (Its pop-ups as wide as their boxes' inside, 404 points in
-            // this, within the window's inset and the tab view's.)
-            // (As tall as its tallest tab, Open With, at every scale: it
-            // said 662, and an app's pane grew four points for it.)
-            Panel::DefaultApps => (496, 666),
+            Panel::DefaultApps => (default_apps::WIDTH as u32, 516),
             Panel::Deskbar => (696, 256),
             // With its panel beside it: what it is, how Olo draws for it
             // and why. Leave room for both columns after their translated
@@ -743,14 +756,9 @@ impl Panel {
             Panel::Integrations => (540, 344),
             Panel::Keyboard => (580, 556),
             Panel::Language => (446, 222),
-            // Eight tabs, each name whole in the language shown (the
-            // window wider for them, `network::least_width`); Hosts' four
-            // columns; Shaping's two ways side by side.
-            Panel::Network => (crate::network::least_width().max(640), 420),
+            Panel::Network => (504, 456),
             Panel::Notifications => (550, 260),
-            // Its Watchdog tab's thresholds two by two, each a pair of
-            // sliders; as tall as its tallest tab, Disks.
-            Panel::Performance => (900, 680),
+            Panel::Performance => (performance::WIDTH as u32, 556),
             Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
@@ -1115,6 +1123,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             (Page::Rex(page), State::Rex(st)) => rex::ui(&mut ui, page, st),
             (Page::Terminal(page), _) => terminal::ui(&mut ui, page),
             (Page::DeskbarWidgets, State::Deskbar(st)) => deskbar::ui(&mut ui, st, v.panel == Panel::Pool),
+            (Page::Network(page), State::Network(st)) => network::ui(&mut ui, st, page),
             (Page::Tracker, _) => tracker::ui(&mut ui),
             (Page::Browser(page), _) => page.ui(&mut ui),
             (Page::Chrome, _) => crate::chrome::ui(&mut ui),
@@ -1138,7 +1147,6 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
                 (Panel::DateTime, State::DateTime(st)) => datetime::ui(&mut ui, st),
                 (Panel::DefaultApps, State::DefaultApps(st)) => default_apps::ui(&mut ui, st),
                 (Panel::Deskbar, State::Deskbar(st)) => deskbar::ui(&mut ui, st, false),
-                (Panel::Network, State::Network(st)) => network::ui(&mut ui, st),
                 (Panel::Notifications, State::Notifications(st)) => {
                     st.telegram = v.panel == Panel::Telegram;
                     notifications::ui(&mut ui, st);
@@ -1177,7 +1185,8 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     };
     let close = |enabled| Button::new("Close").enabled(enabled).on_click(|_, cx| cx.request_close());
     if !resettable || page.places_revert() {
-        if matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound) {
+        let close_network = matches!((page, &v.state), (Page::Network(route), State::Network(st)) if !st.has_actions(route));
+        if close_network || matches!(page, Page::Whole(Panel::DefaultApps | Panel::Performance)) || matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound) {
             let mut footer = div().flex().flex_row().px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
             if inspecting
                 && let State::Rex(st) = &mut v.state
@@ -1517,12 +1526,13 @@ mod tests {
         // live, as none of the apps' panes was until they were listed.
         let lint = include_str!("../../../tools/dev/ui-lint");
         let listed = lint.split("PANES = {").nth(1).and_then(|rest| rest.split("\n}").next()).expect("tools/dev/ui-lint has no PANES");
-        for pane in Panel::APPS {
+        let panes = Panel::APPS.iter().chain([&Panel::Network]);
+        for pane in panes.clone() {
             let names: Vec<String> = pane.sections().iter().map(|s| format!("\"{}\"", s.name)).collect();
             let line = format!("\"{}\": [{}],", pane.arg(), names.join(", "));
             assert!(listed.contains(&line), "tools/dev/ui-lint's PANES hasn't {line}");
         }
-        assert_eq!(listed.matches("\": [").count(), Panel::APPS.len(), "tools/dev/ui-lint's PANES names a pane Preferences hasn't");
+        assert_eq!(listed.matches("\": [").count(), panes.count(), "tools/dev/ui-lint's PANES names a pane Preferences hasn't");
         // A page's button to another panel stays in a pane that holds
         // both: Performance's Open Power, in Olo Doctor's.
         assert_eq!(Panel::Doctor.section_of(Panel::Power), Some(1));

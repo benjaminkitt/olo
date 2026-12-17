@@ -3732,7 +3732,8 @@ No Screens Yet
 No Section
 No Ships at Sea
 No To-Do Chosen
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
+No VPNs
+Import a WireGuard configuration or add a VPN with your provider’s app.
 No account
 No account is listed: nobody can sign in through the login server.
 No accounts in the pool. Choose Manage Token Pool… to sign in to one.
@@ -11240,3 +11241,64 @@ Choose On or Scheduled to adjust warmth.
 Hold Fn for F1 to F12.
 Hold Fn to use the symbols on the keys.
 Press the Globe key alone to show emoji
+File Types
+Find a file type or extension…
+Default app
+These choices apply wherever you open files and links.
+No custom kinds
+Assigning an existing extension moves it to this kind.
+No Ethernet adapter
+Plug in a USB or Thunderbolt adapter to see its settings.
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo uses the first connected service. New services go last.
+Restore Order
+Local host names will appear here.
+Limits end on disconnect or restart. An administrator must approve changes.
+Power mode
+Activity Monitor shows which processes the supervisor flags.
+Background programs
+Edit List…
+The nice value lasts until each program exits.
+Condition:
+LAVD favors short waits but may slow the desktop during heavy builds.
+Reserved processors: {}
+Turn this off if the pointer or keyboard stops responding.
+Changes affect the whole computer and require administrator approval.
+Connection Details…
+Drive Details…
+PDF documents
+Word documents
+Spreadsheets
+Presentations
+Pictures
+Movies
+Archives
+Folders
+Web pages and links
+Email links
+Enterprise
+Secured, saved
+Secured
+Open, saved
+Received Bandwidth
+Received Delay
+Received Jitter
+Received Loss
+Sent Bandwidth
+Sent Delay
+Sent Jitter
+Sent Loss
+Unsecured
+Not managed
+Waiting for a password…
+Getting an address…
+Couldn't connect
+The password wasn't accepted.
+The network didn't answer.
+No address was given out.
+No adapter
+Connected, no router
+sign-in needed
+Looking for AirPlay receivers…
+No AirPlay receivers answered on this network.

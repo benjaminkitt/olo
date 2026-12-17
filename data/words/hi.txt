@@ -11251,8 +11251,11 @@ No Ships at Sea
 No To-Do Chosen
 कोई कार्य नहीं चुना गया
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-कोई VPN नहीं है। WireGuard कॉन्फ़िगरेशन आयात करें या प्रदाता के ऐप से जोड़ें।
+No VPNs
+कोई VPN नहीं है
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+WireGuard कॉन्फ़िगरेशन आयात करें या प्रदाता के ऐप से जोड़ें।
 
 No account
 कोई खाता नहीं
@@ -34027,3 +34030,186 @@ Hold Fn to use the symbols on the keys.
 
 Press the Globe key alone to show emoji
 इमोजी दिखाने के लिए सिर्फ़ ग्लोब कुंजी दबाएँ
+
+File Types
+फ़ाइल प्रकार
+
+Find a file type or extension…
+फ़ाइल प्रकार या एक्सटेंशन खोजें…
+
+Default app
+डिफ़ॉल्ट ऐप
+
+These choices apply wherever you open files and links.
+जहाँ भी आप फ़ाइलें और लिंक खोलते हैं, वहाँ ये विकल्प लागू होते हैं।
+
+No custom kinds
+कोई कस्टम प्रकार नहीं
+
+Assigning an existing extension moves it to this kind.
+पहले से तय एक्सटेंशन अब इस प्रकार का हो जाएगा।
+
+No Ethernet adapter
+कोई ईथरनेट अडैप्टर नहीं
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+सेटिंग देखने के लिए USB या Thunderbolt अडैप्टर लगाएँ।
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+हॉटस्पॉट चालू करने पर इस अडैप्टर का वाई-फ़ाई कनेक्शन टूट जाएगा।
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo WireGuard कुंजियाँ रखता है और कनेक्शन के दौरान केवल VPN का DNS इस्तेमाल करता है।
+
+Olo uses the first connected service. New services go last.
+Olo पहली जुड़ी सेवा का उपयोग करता है। नई सेवाएँ अंत में जुड़ती हैं।
+
+Restore Order
+क्रम बहाल करें
+
+Local host names will appear here.
+स्थानीय होस्ट के नाम यहाँ दिखेंगे।
+
+Limits end on disconnect or restart. An administrator must approve changes.
+कनेक्शन टूटने या रीस्टार्ट होने पर सीमाएँ हटेंगी। बदलावों के लिए प्रशासक की मंज़ूरी चाहिए।
+
+Power mode
+ऊर्जा मोड
+
+Activity Monitor shows which processes the supervisor flags.
+गतिविधि मॉनिटर में सुपरवाइज़र की चिह्नित प्रक्रियाएँ दिखती हैं।
+
+Background programs
+पृष्ठभूमि प्रोग्राम
+
+Edit List…
+सूची संपादित करें…
+
+The nice value lasts until each program exits.
+हर प्रोग्राम के बंद होने तक nice मान लागू रहता है।
+
+Condition:
+शर्त:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD प्रतीक्षा घटाता है लेकिन बड़े बिल्ड के दौरान डेस्कटॉप धीमा कर सकता है।
+
+Reserved processors: {}
+आरक्षित प्रोसेसर: {}
+
+Turn this off if the pointer or keyboard stops responding.
+पॉइंटर या कीबोर्ड काम करना बंद करे तो इसे बंद करें।
+
+Changes affect the whole computer and require administrator approval.
+बदलाव पूरे कंप्यूटर पर लागू होंगे और प्रशासक की मंज़ूरी चाहिए।
+
+Connection Details…
+कनेक्शन विवरण…
+
+Drive Details…
+ड्राइव विवरण…
+
+PDF documents
+PDF दस्तावेज़
+
+Word documents
+Word दस्तावेज़
+
+Spreadsheets
+स्प्रेडशीट
+
+Presentations
+प्रस्तुतियाँ
+
+Pictures
+चित्र
+
+Movies
+फ़िल्में
+
+Archives
+संग्रह
+
+Folders
+फ़ोल्डर
+
+Web pages and links
+वेब पेज और लिंक
+
+Email links
+ईमेल लिंक
+
+Enterprise
+उद्यम
+
+Secured, saved
+सुरक्षित, सहेजा गया
+
+Secured
+सुरक्षित
+
+Open, saved
+खुला, सहेजा गया
+
+Received Bandwidth
+प्राप्ति बैंडविड्थ
+
+Received Delay
+प्राप्ति विलंब
+
+Received Jitter
+प्राप्ति में उतार-चढ़ाव
+
+Received Loss
+प्राप्ति में हानि
+
+Sent Bandwidth
+प्रेषण बैंडविड्थ
+
+Sent Delay
+प्रेषण विलंब
+
+Sent Jitter
+प्रेषण में उतार-चढ़ाव
+
+Sent Loss
+प्रेषण में हानि
+
+Unsecured
+असुरक्षित
+
+Not managed
+अप्रबंधित
+
+Waiting for a password…
+पासवर्ड की प्रतीक्षा है…
+
+Getting an address…
+पता लिया जा रहा है…
+
+Couldn't connect
+कनेक्ट नहीं हो सका
+
+The password wasn't accepted.
+पासवर्ड स्वीकार नहीं किया गया।
+
+The network didn't answer.
+नेटवर्क ने जवाब नहीं दिया।
+
+No address was given out.
+कोई पता नहीं मिला।
+
+No adapter
+एडैप्टर नहीं है
+
+Connected, no router
+कनेक्ट है, राउटर नहीं है
+
+sign-in needed
+साइन इन करें
+
+Looking for AirPlay receivers…
+AirPlay रिसीवर खोजे जा रहे हैं…
+
+No AirPlay receivers answered on this network.
+इस नेटवर्क पर किसी AirPlay रिसीवर ने जवाब नहीं दिया।

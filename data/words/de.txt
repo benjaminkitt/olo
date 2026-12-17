@@ -11251,8 +11251,11 @@ Keine Schiffe auf See
 No To-Do Chosen
 Keine Aufgabe ausgewählt
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Keine VPNs. Importieren Sie eine WireGuard-Konfiguration oder fügen Sie eine mit der App ihres Herstellers hinzu.
+No VPNs
+Keine VPNs
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Importieren Sie eine WireGuard-Konfiguration oder fügen Sie ein VPN über die App Ihres Anbieters hinzu.
 
 No account
 Kein Konto
@@ -34024,3 +34027,186 @@ Halten Sie Fn gedrückt, um die Symbole auf den Tasten zu verwenden.
 
 Press the Globe key alone to show emoji
 Globustaste allein drücken, um Emojis anzuzeigen
+
+File Types
+Dateitypen
+
+Find a file type or extension…
+Dateityp oder Endung suchen…
+
+Default app
+Standardprogramm
+
+These choices apply wherever you open files and links.
+Die Auswahl gilt überall, wo Sie Dateien und Links öffnen.
+
+No custom kinds
+Keine eigenen Dateitypen
+
+Assigning an existing extension moves it to this kind.
+Bereits vergebene Endungen wechseln zu diesem Dateityp.
+
+No Ethernet adapter
+Kein Ethernet-Adapter
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Schließen Sie einen USB- oder Thunderbolt-Adapter an, um seine Einstellungen zu sehen.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Beim Start des Hotspots trennt dieser Adapter die WLAN-Verbindung.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo speichert die WireGuard-Schlüssel und nutzt bei aktiver Verbindung nur das DNS des VPN.
+
+Olo uses the first connected service. New services go last.
+Olo nutzt den ersten verbundenen Dienst. Neue Dienste kommen ans Ende.
+
+Restore Order
+Reihenfolge zurücksetzen
+
+Local host names will appear here.
+Hier erscheinen die lokalen Rechnernamen.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Die Limits gelten bis zur Trennung oder zum Neustart. Änderungen erfordern Administratorrechte.
+
+Power mode
+Energiemodus
+
+Activity Monitor shows which processes the supervisor flags.
+Die Aktivitätsanzeige zeigt die von der Überwachung gemeldeten Prozesse.
+
+Background programs
+Hintergrundprogramme
+
+Edit List…
+Liste bearbeiten…
+
+The nice value lasts until each program exits.
+Der Nice-Wert gilt bis zum Ende des jeweiligen Programms.
+
+Condition:
+Bedingung:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD verkürzt Wartezeiten, kann aber bei großen Builds den Desktop verlangsamen.
+
+Reserved processors: {}
+Reservierte Prozessoren: {}
+
+Turn this off if the pointer or keyboard stops responding.
+Bei Problemen mit Zeiger oder Tastatur ausschalten.
+
+Changes affect the whole computer and require administrator approval.
+Änderungen gelten für den ganzen Rechner und erfordern Administratorrechte.
+
+Connection Details…
+Verbindungsdetails…
+
+Drive Details…
+Laufwerksdetails…
+
+PDF documents
+PDF-Dokumente
+
+Word documents
+Word-Dokumente
+
+Spreadsheets
+Tabellen
+
+Presentations
+Präsentationen
+
+Pictures
+Bilder
+
+Movies
+Filme
+
+Archives
+Archive
+
+Folders
+Ordner
+
+Web pages and links
+Webseiten und Links
+
+Email links
+E-Mail-Links
+
+Enterprise
+Unternehmen
+
+Secured, saved
+Geschützt, bekannt
+
+Secured
+Geschützt
+
+Open, saved
+Offen, bekannt
+
+Received Bandwidth
+Bandbreite beim Empfang
+
+Received Delay
+Verzögerung beim Empfang
+
+Received Jitter
+Schwankung beim Empfang
+
+Received Loss
+Verlust beim Empfang
+
+Sent Bandwidth
+Bandbreite beim Senden
+
+Sent Delay
+Verzögerung beim Senden
+
+Sent Jitter
+Schwankung beim Senden
+
+Sent Loss
+Verlust beim Senden
+
+Unsecured
+Ungeschützt
+
+Not managed
+Nicht verwaltet
+
+Waiting for a password…
+Warte auf ein Passwort…
+
+Getting an address…
+Adresse wird abgerufen…
+
+Couldn't connect
+Verbindung fehlgeschlagen
+
+The password wasn't accepted.
+Das Passwort wurde abgelehnt.
+
+The network didn't answer.
+Das Netzwerk hat nicht geantwortet.
+
+No address was given out.
+Es wurde keine Adresse zugewiesen.
+
+No adapter
+Kein Adapter
+
+Connected, no router
+Verbunden, kein Router
+
+sign-in needed
+Anmeldung erforderlich
+
+Looking for AirPlay receivers…
+Suche nach AirPlay-Empfängern…
+
+No AirPlay receivers answered on this network.
+Kein AirPlay-Empfänger hat in diesem Netzwerk geantwortet.

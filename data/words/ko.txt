@@ -11203,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 선택한 할 일 없음
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-VPN이 없습니다. WireGuard 설정을 가져오거나 제공업체 앱에서 추가하세요.
+No VPNs
+VPN이 없습니다
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+WireGuard 설정을 가져오거나 제공업체 앱에서 추가하세요.
 
 No account
 계정 없음
@@ -33726,3 +33729,186 @@ Fn을 누른 채 키에 표시된 기호의 기능을 사용하세요.
 
 Press the Globe key alone to show emoji
 지구본 키만 눌러 이모지 표시
+
+File Types
+파일 형식
+
+Find a file type or extension…
+파일 형식 또는 확장자 찾기…
+
+Default app
+기본 앱
+
+These choices apply wherever you open files and links.
+파일과 링크를 여는 모든 곳에 적용됩니다.
+
+No custom kinds
+사용자 지정 형식 없음
+
+Assigning an existing extension moves it to this kind.
+기존 확장자를 지정하면 이 형식으로 이동합니다.
+
+No Ethernet adapter
+이더넷 어댑터 없음
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+USB 또는 Thunderbolt 어댑터를 연결하면 설정이 표시됩니다.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+핫스팟을 시작하면 이 어댑터의 Wi-Fi 연결이 끊깁니다.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo는 WireGuard 키를 저장하고 연결 중에는 VPN의 DNS만 사용합니다.
+
+Olo uses the first connected service. New services go last.
+연결된 첫 번째 서비스를 사용합니다. 새 서비스는 맨 뒤에 추가됩니다.
+
+Restore Order
+순서 복원
+
+Local host names will appear here.
+로컬 호스트 이름이 여기에 표시됩니다.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+연결을 끊거나 다시 시작하면 제한이 사라집니다. 변경하려면 관리자 승인이 필요합니다.
+
+Power mode
+전원 모드
+
+Activity Monitor shows which processes the supervisor flags.
+활동 모니터에서 감독자가 표시한 프로세스를 볼 수 있습니다.
+
+Background programs
+백그라운드 프로그램
+
+Edit List…
+목록 편집…
+
+The nice value lasts until each program exits.
+각 프로그램이 종료될 때까지 nice 값이 유지됩니다.
+
+Condition:
+조건:
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD는 대기 시간을 줄이지만 대규모 빌드 중에는 데스크톱이 느려질 수 있습니다.
+
+Reserved processors: {}
+예약된 프로세서: {}
+
+Turn this off if the pointer or keyboard stops responding.
+포인터나 키보드가 응답하지 않으면 끄세요.
+
+Changes affect the whole computer and require administrator approval.
+컴퓨터 전체에 적용되는 변경이므로 관리자 승인이 필요합니다.
+
+Connection Details…
+연결 세부 정보…
+
+Drive Details…
+드라이브 세부 정보…
+
+PDF documents
+PDF 문서
+
+Word documents
+Word 문서
+
+Spreadsheets
+스프레드시트
+
+Presentations
+프레젠테이션
+
+Pictures
+사진
+
+Movies
+동영상
+
+Archives
+압축 파일
+
+Folders
+폴더
+
+Web pages and links
+웹 페이지 및 링크
+
+Email links
+이메일 링크
+
+Enterprise
+기업용
+
+Secured, saved
+보안, 저장됨
+
+Secured
+보안
+
+Open, saved
+개방, 저장됨
+
+Received Bandwidth
+수신 대역폭
+
+Received Delay
+수신 지연
+
+Received Jitter
+수신 지터
+
+Received Loss
+수신 손실
+
+Sent Bandwidth
+송신 대역폭
+
+Sent Delay
+송신 지연
+
+Sent Jitter
+송신 지터
+
+Sent Loss
+송신 손실
+
+Unsecured
+개방
+
+Not managed
+관리되지 않음
+
+Waiting for a password…
+암호 대기 중…
+
+Getting an address…
+주소를 받는 중…
+
+Couldn't connect
+연결할 수 없음
+
+The password wasn't accepted.
+암호가 거부되었습니다.
+
+The network didn't answer.
+네트워크가 응답하지 않았습니다.
+
+No address was given out.
+주소가 할당되지 않았습니다.
+
+No adapter
+어댑터 없음
+
+Connected, no router
+연결됨, 라우터 없음
+
+sign-in needed
+로그인 필요
+
+Looking for AirPlay receivers…
+AirPlay 수신기 찾는 중…
+
+No AirPlay receivers answered on this network.
+이 네트워크에서 응답한 AirPlay 수신기가 없습니다.

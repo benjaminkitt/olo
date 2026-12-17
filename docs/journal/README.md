@@ -18,6 +18,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Activity Monitor's scrollbar covered the empty Tuning table](2026-12-17/043721-activity-monitor-s-scrollbar-covered-the-empty-t.png)
 
+### Find a file type by name or extension
+
+*04:21* — Select a row to change which app opens those files or links. Tracker, Chrome, StyledEdit and Viewer share these choices.
+
+![Find a file type by name or extension](2026-12-17/042116-find-a-file-type-by-name-or-extension.png)
+
+### Choose a Watchdog condition in Doctor
+
+*04:21* — Choose a condition to see its thresholds. Open Power from Supervisor to stay in the same Doctor window.
+
+![Choose a Watchdog condition in Doctor](2026-12-17/042115-choose-a-watchdog-condition-in-doctor.png)
+
+### Network settings in one sidebar
+
+*04:21* — Network keeps Wi-Fi, Ethernet and VPN beside Service Order, DNS, Hosts, Shaping and Details. Switching sections keeps your edits.
+
+![Network settings in one sidebar](2026-12-17/042115-network-settings-in-one-sidebar.png)
+
 ### Doctor distinguishes recommendations from suggestions in Chinese
 
 *04:08*

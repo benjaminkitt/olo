@@ -77,19 +77,23 @@ fn state_text(d: &Device, behind: bool) -> String {
     match d.state {
         20 => olo_kit::words::tr("No cable").into(),
         100 => {
-            let name = d.connection.as_ref().map(|c| format!(" with “{c}”")).unwrap_or_default();
-            let speed = d.speed.map(|s| format!(", {}", nm::speed_text(s))).unwrap_or_default();
-            let portal = if behind { format!(": {}", super::SIGN_IN_NEEDED) } else { String::new() };
-            format!("Connected{name}{speed}{portal}")
+            let mut text = d.connection.as_ref().map_or_else(|| olo_kit::words::tr("Connected").to_owned(), |name| olo_kit::tr!("Connected to “{}”", name));
+            if let Some(speed) = d.speed {
+                text.push_str(&format!(", {}", nm::speed_text(speed)));
+            }
+            if behind {
+                text.push_str(&format!(": {}", olo_kit::words::tr(super::SIGN_IN_NEEDED)));
+            }
+            text
         }
-        _ => d.state_text().to_owned(),
+        _ => olo_kit::words::tr(d.state_text()).to_owned(),
     }
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let wired: Vec<Device> = status.devices.iter().filter(|d| d.kind == Kind::Ethernet).cloned().collect();
     if wired.is_empty() {
-        ui.note("There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.");
+        ui.add(olo_kit::widgets::EmptyState::new("No Ethernet adapter").icon("network-prefs").detail("Plug in a USB or Thunderbolt adapter to see its settings."));
         return;
     }
     let link = st.link;

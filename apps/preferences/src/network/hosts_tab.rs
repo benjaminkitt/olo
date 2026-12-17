@@ -44,7 +44,7 @@ impl Edit {
 
 pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
     let (applied, text) = match &extra.hosts {
-        None => return ui.note("Reading /etc/hosts…"),
+        None => return ui.add(olo_kit::widgets::EmptyState::new("Reading /etc/hosts…").icon("network-prefs").detail("Local host names will appear here.")),
         Some(Err(e)) => return ui.note(olo_kit::tr!("/etc/hosts can't be read: {}", e)),
         Some(Ok(h)) => h.clone(),
     };

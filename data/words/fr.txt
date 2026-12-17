@@ -11251,8 +11251,11 @@ Aucun navire en mer
 No To-Do Chosen
 Aucune tâche sélectionnée
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-Aucun VPN. Importez une configuration WireGuard ou ajoutez-en un avec l’app de son fabricant.
+No VPNs
+Aucun VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+Importez une configuration WireGuard ou ajoutez-en un avec l’app de votre fournisseur.
 
 No account
 Aucun compte
@@ -34025,3 +34028,186 @@ Maintenez Fn pour utiliser les symboles des touches.
 
 Press the Globe key alone to show emoji
 Appuyer sur la touche Globe seule pour afficher les émojis
+
+File Types
+Types de fichiers
+
+Find a file type or extension…
+Rechercher un type ou une extension…
+
+Default app
+Application par défaut
+
+These choices apply wherever you open files and links.
+Ces choix s’appliquent partout où vous ouvrez des fichiers et des liens.
+
+No custom kinds
+Aucun type personnalisé
+
+Assigning an existing extension moves it to this kind.
+Une extension déjà attribuée passe à ce type.
+
+No Ethernet adapter
+Aucun adaptateur Ethernet
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+Branchez un adaptateur USB ou Thunderbolt pour voir ses réglages.
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+Le démarrage du point d’accès déconnecte cet adaptateur du Wi-Fi.
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo conserve les clés WireGuard et utilise uniquement le DNS du VPN pendant la connexion.
+
+Olo uses the first connected service. New services go last.
+Olo utilise le premier service connecté. Les nouveaux services vont en fin de liste.
+
+Restore Order
+Rétablir l’ordre
+
+Local host names will appear here.
+Les noms des hôtes locaux apparaîtront ici.
+
+Limits end on disconnect or restart. An administrator must approve changes.
+Les limites cessent à la déconnexion ou au redémarrage. Un administrateur doit approuver les changements.
+
+Power mode
+Mode d’alimentation
+
+Activity Monitor shows which processes the supervisor flags.
+Le Moniteur d’activité affiche les processus signalés par le superviseur.
+
+Background programs
+Programmes en arrière-plan
+
+Edit List…
+Modifier la liste…
+
+The nice value lasts until each program exits.
+La valeur nice reste en vigueur jusqu’à la fin de chaque programme.
+
+Condition:
+Condition :
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD réduit l’attente mais peut ralentir le bureau pendant les grosses compilations.
+
+Reserved processors: {}
+Processeurs réservés : {}
+
+Turn this off if the pointer or keyboard stops responding.
+Désactivez cette option si le pointeur ou le clavier ne répond plus.
+
+Changes affect the whole computer and require administrator approval.
+Ces réglages concernent tout l’ordinateur et nécessitent l’accord d’un administrateur.
+
+Connection Details…
+Détails de connexion…
+
+Drive Details…
+Détails du disque…
+
+PDF documents
+Documents PDF
+
+Word documents
+Documents Word
+
+Spreadsheets
+Feuilles de calcul
+
+Presentations
+Présentations
+
+Pictures
+Images
+
+Movies
+Films
+
+Archives
+Archives
+
+Folders
+Dossiers
+
+Web pages and links
+Pages et liens web
+
+Email links
+Liens de courriel
+
+Enterprise
+Entreprise
+
+Secured, saved
+Sécurisé, enregistré
+
+Secured
+Sécurisé
+
+Open, saved
+Ouvert, enregistré
+
+Received Bandwidth
+Débit en réception
+
+Received Delay
+Délai en réception
+
+Received Jitter
+Gigue en réception
+
+Received Loss
+Perte en réception
+
+Sent Bandwidth
+Débit en envoi
+
+Sent Delay
+Délai en envoi
+
+Sent Jitter
+Gigue en envoi
+
+Sent Loss
+Perte en envoi
+
+Unsecured
+Non sécurisé
+
+Not managed
+Non géré
+
+Waiting for a password…
+En attente du mot de passe…
+
+Getting an address…
+Obtention d’une adresse…
+
+Couldn't connect
+Connexion impossible
+
+The password wasn't accepted.
+Le mot de passe a été refusé.
+
+The network didn't answer.
+Le réseau n’a pas répondu.
+
+No address was given out.
+Aucune adresse n’a été attribuée.
+
+No adapter
+Aucun adaptateur
+
+Connected, no router
+Connecté sans routeur
+
+sign-in needed
+connexion requise
+
+Looking for AirPlay receivers…
+Recherche de récepteurs AirPlay…
+
+No AirPlay receivers answered on this network.
+Aucun récepteur AirPlay n’a répondu sur ce réseau.

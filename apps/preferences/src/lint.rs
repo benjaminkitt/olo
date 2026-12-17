@@ -163,6 +163,27 @@ fn translated_sections_fit_beside_the_doctor_page() {
 }
 
 #[test]
+fn file_type_results_open_the_right_kind_inside_an_app_pane() {
+    let mut lint = Lint::new();
+    fresh();
+    for panel in [Panel::Tracker, Panel::Chrome, Panel::StyledEdit, Panel::Viewer] {
+        let (w, h) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, Settings::default(), cx),
+            |v, cx| {
+                for (tab, name) in [("Open With", None), ("Default Apps", Some("Email links"))] {
+                    olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some(tab.into()), group: None, name: name.map(String::from) }, cx);
+                }
+            },
+        );
+        let label = olo_kit::words::tr("Email links");
+        assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some(label)), "{panel:?} did not show {label}");
+    }
+}
+
+#[test]
 fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
     use std::{fs, sync::mpsc};
 
@@ -1112,6 +1133,29 @@ fn ui_lint_settings_index() {
                 }
             }
             // Index conditional controls with their section visible.
+            // Each selection exposes a different set of controls. Use
+            // the same route as a search result in Preferences or Palette.
+            let selections: Vec<_> = match panel {
+                Panel::Performance => crate::performance::CONDITIONS.iter().map(|g| ("Watchdog", Some(*g), None)).chain([("Supervisor", None, Some("Background"))]).collect(),
+                Panel::DefaultApps => crate::default_apps::KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|k| ("File Types", None, Some(k.name)))).collect(),
+                _ => Vec::new(),
+            };
+            for (tab, group, name) in selections {
+                let nodes = lint.tree_after(
+                    &options,
+                    move |cx| PanelView::new(panel, Settings::default(), cx),
+                    move |v, cx| {
+                        olo_kit::View::message(v, crate::PanelMsg::Show { tab: Some(tab.into()), group: group.map(String::from), name: name.map(String::from) }, cx);
+                    },
+                );
+                if let Some(kind) = name {
+                    let role = if panel == Panel::Performance { "TextInput" } else { "ComboBox" };
+                    assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref().unwrap_or("").trim_end_matches(':') == kind), "missing {kind} control");
+                } else {
+                    assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == group), "missing {group:?} thresholds");
+                }
+                trees.push((Some(tab.into()), nodes));
+            }
             if panel == Panel::Touchpad {
                 for group in ["This Mouse", "TrackPoint"] {
                     let nodes = lint.tree_after(
@@ -1167,6 +1211,7 @@ fn ui_lint_settings_index() {
                 // sight.)
                 if (n.role == "Button" && (name.starts_with("Scroll ") || matches!(name.as_str(), "Defaults" | "Revert" | "Use Default" | "Searching…" | "Fix in Olo Doctor…" | "Test")))
                     || (panel == Panel::Ai && name == "Collapse")
+                    || (panel == Panel::Performance && n.role == "Button" && name == "Done")
                     || (panel == Panel::Rex && name == "All Hosts")
                     || (matches!(name.as_str(), "Close" | "Reset") && n.role == "Button")
                     || (panel == Panel::Deskbar && name == "Find a widget…")

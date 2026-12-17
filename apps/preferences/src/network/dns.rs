@@ -74,7 +74,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         };
         servers.update(cx, |f, cx| f.set_text(text, cx));
     };
-    ui.bbox("For Every Link", |ui| {
+    ui.settings_section("For Every Link", |ui| {
         // (One column from the widest as shown: French's "Domaines de
         // recherche :" put its field 28 points past the others'.)
         let divider = DIVIDER.max(crate::form::divider_for(&["Use:", "DNS servers:", "Search domains:"]));
@@ -104,6 +104,8 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         let rows: Vec<(&str, String)> = asked.iter().map(|(a, b)| (a.as_str(), b.clone())).collect();
         super::rows(ui, DIVIDER, &rows);
     }
+    ui.note("Applying asks for an administrator's password once while this window is open.");
+    ui.add(div().flex_1());
     let changed = edited != applied;
     let revert = ui.on_click_view(|v, cx| {
         if let Some(st) = state_of(v) {

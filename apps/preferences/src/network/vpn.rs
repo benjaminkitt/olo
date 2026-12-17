@@ -7,9 +7,8 @@ use olo_kit::{
     Cx, IntoElement, ParentElement as _, Styled as _, div,
     file_panel::{self, FilePanel, PanelResult},
     metrics as m, px,
-    widgets::{Button, Column, ColumnListView, ListModel},
+    widgets::{Button, Column, ColumnListView, EmptyState, ListModel},
 };
-use olo_system::network::Vpn;
 
 use super::{Extra, Request, State, check, state_of};
 use crate::{PanelView, form::Ui};
@@ -27,7 +26,7 @@ impl Edit {
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
-    let vpns: Vec<Vpn> = extra.vpns.clone();
+    let vpns = &extra.vpns;
     let at = st.vpn.selected.as_ref().and_then(|p| vpns.iter().position(|v| v.profile == *p));
     {
         let mut l = st.vpn.list.state_mut();
@@ -36,29 +35,33 @@ pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
             l.select(i);
         }
     }
-    let rows = vpns.clone();
-    let columns = vec![Column::new("", 22.0), Column::new("Name", 240.0), Column::new("Kind", 120.0), Column::new("Status", 140.0)];
-    let profiles: Vec<String> = vpns.iter().map(|v| v.profile.clone()).collect();
-    let model = st.vpn.list.clone();
-    let pick = ui.on_view(move |v, _: &(), cx| {
-        let row = model.state().single();
-        if let Some(st) = state_of(v) {
-            st.vpn.selected = row.and_then(|i| profiles.get(i).cloned());
-        }
-        cx.notify();
-    });
-    let list = ColumnListView::new(ui.cx, "vpns", &st.vpn.list, columns, rows.len(), move |_: &PanelView, cell, g| {
-        let v = &rows[cell.row];
-        match cell.column {
-            0 if v.state == 2 => check(g, cell.bounds, cell.text_color),
-            1 => cell.text(g, v.name.clone()),
-            2 => cell.text(g, v.kind.clone()),
-            3 => cell.text(g, v.state_text()),
-            _ => {}
-        }
-    })
-    .empty_text("No VPNs. Import a WireGuard configuration, or add one with its maker's app.")
-    .on_select(move |_window, cx| pick(&(), cx));
+    let list = if vpns.is_empty() {
+        EmptyState::new("No VPNs").icon("network-prefs").detail("Import a WireGuard configuration or add a VPN with your provider’s app.").into_element()
+    } else {
+        let rows = vpns.clone();
+        let columns = vec![Column::new("", 22.0), Column::new("Name", 186.0), Column::new("Kind", 100.0), Column::new("Status", 140.0)];
+        let profiles: Vec<String> = vpns.iter().map(|v| v.profile.clone()).collect();
+        let model = st.vpn.list.clone();
+        let pick = ui.on_view(move |v, _: &(), cx| {
+            let row = model.state().single();
+            if let Some(st) = state_of(v) {
+                st.vpn.selected = row.and_then(|i| profiles.get(i).cloned());
+            }
+            cx.notify();
+        });
+        ColumnListView::new(ui.cx, "vpns", &st.vpn.list, columns, rows.len(), move |_: &PanelView, cell, g| {
+            let v = &rows[cell.row];
+            match cell.column {
+                0 if v.state == 2 => check(g, cell.bounds, cell.text_color),
+                1 => cell.text(g, v.name.clone()),
+                2 => cell.text(g, v.kind.clone()),
+                3 => cell.text(g, olo_kit::words::tr(v.state_text())),
+                _ => {}
+            }
+        })
+        .on_select(move |_window, cx| pick(&(), cx))
+        .into_element()
+    };
     ui.add(div().flex_1().min_h(px(m::LIST_ROW * 6.0 + 2.0)).child(list));
     let chosen = at.and_then(|i| vpns.get(i)).cloned();
     let link = st.link;
@@ -99,5 +102,5 @@ pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
         row = row.child(t);
     }
     ui.add(row.into_element());
-    ui.note("A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.");
+    ui.note("Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.");
 }

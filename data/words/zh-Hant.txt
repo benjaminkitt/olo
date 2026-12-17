@@ -11203,8 +11203,11 @@ No Ships at Sea
 No To-Do Chosen
 未選取待辦事項
 
-No VPNs. Import a WireGuard configuration, or add one with its maker's app.
-沒有 VPN。請匯入 WireGuard 設定，或使用提供方的應用程式新增 VPN。
+No VPNs
+沒有 VPN
+
+Import a WireGuard configuration or add a VPN with your provider’s app.
+請匯入 WireGuard 設定，或使用提供方的應用程式新增 VPN。
 
 No account
 沒有帳號
@@ -33726,3 +33729,186 @@ Hold Fn to use the symbols on the keys.
 
 Press the Globe key alone to show emoji
 單按地球儀鍵顯示表情符號
+
+File Types
+檔案類型
+
+Find a file type or extension…
+尋找檔案類型或副檔名…
+
+Default app
+預設應用程式
+
+These choices apply wherever you open files and links.
+這些選擇適用於所有開啟檔案與連結的位置。
+
+No custom kinds
+沒有自訂類型
+
+Assigning an existing extension moves it to this kind.
+指派現有的副檔名會將其移到此類型。
+
+No Ethernet adapter
+沒有乙太網路轉接器
+
+Plug in a USB or Thunderbolt adapter to see its settings.
+插入 USB 或 Thunderbolt 轉接器即可查看設定。
+
+Starting a hotspot disconnects this adapter from Wi-Fi.
+啟動熱點會中斷此轉接器的 Wi-Fi 連線。
+
+Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
+Olo 會保留 WireGuard 金鑰，連線期間只使用 VPN 的 DNS。
+
+Olo uses the first connected service. New services go last.
+Olo 使用清單中第一個已連線的服務。新服務排在最後。
+
+Restore Order
+回復順序
+
+Local host names will appear here.
+本機主機名稱會顯示在這裡。
+
+Limits end on disconnect or restart. An administrator must approve changes.
+中斷連線或重新啟動後限制失效。變更需要管理員核准。
+
+Power mode
+電源模式
+
+Activity Monitor shows which processes the supervisor flags.
+活動監視器會顯示監督程式標記的程序。
+
+Background programs
+背景程式
+
+Edit List…
+編輯列表…
+
+The nice value lasts until each program exits.
+nice 值會持續生效，直到各程式結束。
+
+Condition:
+條件：
+
+LAVD favors short waits but may slow the desktop during heavy builds.
+LAVD 可縮短等待時間，但在大型建置期間可能使桌面變慢。
+
+Reserved processors: {}
+保留的處理器：{}
+
+Turn this off if the pointer or keyboard stops responding.
+如果指標或鍵盤沒有回應，請關閉此項。
+
+Changes affect the whole computer and require administrator approval.
+變更會影響整台電腦，需要管理員核准。
+
+Connection Details…
+連線詳細資訊…
+
+Drive Details…
+磁碟詳細資訊…
+
+PDF documents
+PDF 文件
+
+Word documents
+Word 文件
+
+Spreadsheets
+試算表
+
+Presentations
+簡報
+
+Pictures
+圖片
+
+Movies
+影片
+
+Archives
+壓縮檔
+
+Folders
+資料夾
+
+Web pages and links
+網頁與連結
+
+Email links
+電子郵件連結
+
+Enterprise
+企業級
+
+Secured, saved
+已加密，已儲存
+
+Secured
+已加密
+
+Open, saved
+開放，已儲存
+
+Received Bandwidth
+接收頻寬
+
+Received Delay
+接收延遲
+
+Received Jitter
+接收抖動
+
+Received Loss
+接收封包遺失
+
+Sent Bandwidth
+傳送頻寬
+
+Sent Delay
+傳送延遲
+
+Sent Jitter
+傳送抖動
+
+Sent Loss
+傳送封包遺失
+
+Unsecured
+未加密
+
+Not managed
+未受管理
+
+Waiting for a password…
+正在等待密碼…
+
+Getting an address…
+正在取得位址…
+
+Couldn't connect
+無法連線
+
+The password wasn't accepted.
+密碼遭拒。
+
+The network didn't answer.
+網路沒有回應。
+
+No address was given out.
+未分配位址。
+
+No adapter
+無介面卡
+
+Connected, no router
+已連線，無路由器
+
+sign-in needed
+需要登入
+
+Looking for AirPlay receivers…
+正在尋找 AirPlay 接收器…
+
+No AirPlay receivers answered on this network.
+此網路上沒有 AirPlay 接收器回應。

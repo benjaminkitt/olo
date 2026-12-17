@@ -6,7 +6,7 @@
 //! turning it on, an alert's Ignore This Process).
 //!
 //! And the scheduler the computer runs under, where its kernel can load
-//! one (sched_ext): the kernel's own or LAVD (`scx_lavd`, recommended),
+//! one (sched_ext): the kernel's own or LAVD (`scx_lavd`),
 //! with what is scheduling now as the kernel says it. That isn't a
 //! setting of the person's but the computer's: choosing one has Olo
 //! Doctor set it (`olo-doctor --scheduler`, as root through polkit), and
@@ -35,7 +35,7 @@ use std::{
 
 use olo_kit::{
     Child, Cx, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px, style, theme,
-    widgets::{Button, CheckBox, RadioButton, Slider, StringView, TabView, TextControl, TextField, TextFieldEvent, dashboard::Facts, heading},
+    widgets::{Button, CheckBox, MenuField, RadioButton, Slider, StringView, TabView, TextControl, TextField, TextFieldEvent, open_alert},
 };
 use olo_protocol::performance::{PerformanceSettings, Thresholds};
 use olo_sync::Mutex;
@@ -223,9 +223,32 @@ pub struct State {
     _watch: Option<olo_kit::watch::Watch>,
     /// The tab shown (`TABS`).
     tab: usize,
+    condition: usize,
+    editing: bool,
+    ignored: Option<String>,
 }
 
+pub const WIDTH: f32 = 560.0;
+pub const CONDITIONS: [&str; 4] = ["Stuck in a loop", "Leaking memory", "Using too much memory", "Leaving zombies"];
+
 impl State {
+    pub fn hide(&self) {
+        self.kernel.show(false);
+    }
+
+    pub fn tab_name(&self) -> &'static str {
+        TABS[self.tab]
+    }
+
+    pub fn reveal(&mut self, group: Option<&str>, name: Option<&str>) {
+        if self.tab == 0 && name == Some("Background") {
+            self.editing = true;
+        }
+        if let Some(i) = CONDITIONS.iter().position(|name| Some(*name) == group) {
+            self.condition = i;
+        }
+    }
+
     pub fn new(cx: &mut Cx<PanelView>) -> State {
         let (tx, rx) = channel();
         // Tests (the layout lint): the defaults, not this account's file.
@@ -287,7 +310,7 @@ impl State {
                 })
                 .expect("thread");
         }
-        State { settings, scheduler, kernel: KernelWatch::new(), rx, edited: None, background, _watch: watch, tab: 0 }
+        State { settings, scheduler, kernel: KernelWatch::new(), rx, edited: None, background, _watch: watch, tab: 0, condition: 0, editing: false, ignored: None }
     }
 }
 
@@ -382,7 +405,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             setting: Setting::Preemption,
             label: "Switch to a woken program at once",
             on: Some(p.on()),
-
             locked: false,
             doctor: false,
             // (A scheduler loaded over the kernel's asks for its switches
@@ -401,7 +423,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             setting: Setting::Preemption,
             label: "",
             on: None,
-
             locked: false,
             doctor: false,
             about: olo_kit::words::tr("This kernel has one way of preempting only: it wasn’t built to be told another.").into(),
@@ -415,7 +436,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             setting: Setting::ShortTurns,
             label: "Keep a busy program’s turn short",
             on: Some(t.on()),
-
             locked: false,
             doctor: false,
             // (As preemption: a scheduler loaded over the kernel's has
@@ -465,7 +485,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             setting: Setting::SlowDisks,
             label: "Limit what waits to be written to them",
             on: Some(d.on()),
-
             locked: false,
             doctor: false,
             about: olo_kit::words::tr("A copy to a stick or a card goes at the disk’s own pace, so its progress is true and ejecting is quick.").into(),
@@ -477,7 +496,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             setting: Setting::SlowDisks,
             label: "",
             on: None,
-
             locked: false,
             doctor: false,
             about: olo_kit::words::tr("This kernel can’t hold a disk to a limit of its own (Linux 6.2 and later can).").into(),
@@ -563,7 +581,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             // switch named in jargon. Both reviews.)
             label: "Send at the pace the network can carry",
             on: Some(b.on()),
-
             locked: false,
             doctor: false,
             about: olo_kit::words::tr(
@@ -610,7 +627,6 @@ fn kernel_boxes(s: &tuning::State, scheduled_by: Option<&str>) -> Vec<KernelBox>
             setting: Setting::GraphicsMemory,
             label: "Keep windows' graphics memory out of swap",
             on: Some(g.on()),
-
             locked: false,
             doctor: false,
             // ("Windows' buffers" read as Microsoft's: both reviews.)
@@ -703,112 +719,61 @@ fn kernel_tab(ui: &mut Ui, shared: &Arc<Mutex<Kernel>>, scheduled_by: Option<&st
     let k = shared.lock().unwrap().clone();
     let Some(state) = k.state else { return ui.note("Reading…") };
     let p = theme::palette();
-    // (The facts' labels in the secondary ink, as the paragraph over
-    // them: in the disabled one they read as switched off, and they
-    // name what is so now. Astra's look, 2026-11-20.)
-    let (dim, text) = (style::secondary_text(&p), style::c(p.panel_text));
     let busy = k.applying.is_some();
-    // (`labels`: how far every box's values stand from its labels' left.)
-    // (`last`: its column's last box, which takes what height its column
-    // has to spare, so both columns end on one line over the note below
-    // them. Opus's look.)
-    let one = |ui: &mut Ui, b: KernelBox, labels: f32, last: bool| {
-        let build = |ui: &mut Ui| {
-            let Some(on) = b.on else { return ui.note(b.about) };
-            let shown = match k.applying {
-                Some((s, to)) if s == b.setting => to,
-                _ => on,
-            };
-            let (shared, proxy, setting) = (shared.clone(), olo_kit::proxy(), b.setting);
-            let enabled = !busy && !b.locked;
-            ui.add_mark(CheckBox::new(b.label, shown).id(format!("kernel-{}", setting.word())).enabled(enabled).on_toggle(move |on, _| set_kernel(shared.clone(), proxy.clone(), setting, *on)));
-            // (Under the label, past the mark.)
-            let rows: Vec<(SharedString, SharedString)> = b.facts.into_iter().map(|(l, v)| (SharedString::from(l), SharedString::from(v))).collect();
-            let about = StringView::new(b.about).dim(true).wrap(true);
-            let about_el: olo_kit::Element = if disks_only {
-                // (In the full-width Disks tab, cap the paragraph measure at
-                // 520 pt, about eighty letters, so descriptions wrap into
-                // balanced lines instead of running 120 characters wide; at
-                // 600 they were still a hundred. Opus's looks.)
-                olo_kit::IntoElement::into_any_element(div().max_w(px(520.0)).child(about))
-            } else {
-                olo_kit::IntoElement::into_any_element(about)
-            };
-            ui.add(
-                div()
-                    .pl(px(m::MARK_SIZE + m::MARK_GAP))
-                    .flex()
-                    .flex_col()
-                    // (As far under the paragraph as the paragraph is
-                    // under the check box: nearer, the facts read as its
-                    // next line. Opus's look.)
-                    .gap(px(m::STACK))
-                    .child(about_el)
-                    // (Its rows as far apart as the paragraph's lines: two
-                    // boxes side by side with as many lines and rows
-                    // between them are then as tall as each other.)
-                    .child(Facts::new(rows).colors(dim, text).label_width(labels).row_height(style::PLAIN_SIZE * style::LINE_HEIGHT))
-                    // (Under what says Olo Doctor knows more, the way
-                    // there: as wide as its words, at the paragraph's
-                    // left; as far over the box's edge as a row of
-                    // text's own room leaves its letters.)
-                    .children(b.doctor.then(|| {
-                        div().flex().flex_row().pb(px(m::TIGHT)).child(Button::new("Open Olo Doctor").on_click(|_, _| {
-                            let _ = olo_xdg::open::spawn_app(&["olo-doctor".into()], "olo.doctor");
-                        }))
-                    })),
-            );
-        };
-        let title = b.title;
-        if last { ui.growing_bbox(title, build) } else { ui.bbox(title, build) }
-    };
-    let is_disk = |s: Setting| matches!(s, Setting::DirtyWriteback | Setting::NvmeScheduler | Setting::SlowDisks);
-    let said = |text: SharedString| olo_kit::IntoElement::into_any_element(StringView::new(text).dim(true).wrap(true));
-    let line = match (&k.applying, &k.said) {
-        (Some(_), _) => said(olo_kit::words::tr("Setting it: an administrator’s password is asked…").into()),
-        (None, Some(Err(why))) => olo_kit::IntoElement::into_any_element(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(p.failure))),
-        (None, Some(Ok(text))) => said(text.clone().into()),
-        _ => said(olo_kit::words::tr("All these settings are for the whole computer: a change asks for an administrator’s password, and is made at once.").into()),
-    };
-    let all = kernel_boxes(&state, scheduled_by);
+    ui.note("Changes affect the whole computer and require administrator approval.");
+    let mut boxes = kernel_boxes(&state, scheduled_by);
+    boxes.retain(|b| matches!(b.setting, Setting::DirtyWriteback | Setting::NvmeScheduler | Setting::SlowDisks) == disks_only);
     if disks_only {
-        let mut disk_boxes: Vec<KernelBox> = all.into_iter().filter(|b| is_disk(b.setting)).collect();
-        // Order: Writeback, NVMe Scheduler, Removable Disks.
-        disk_boxes.sort_by_key(|b| match b.setting {
+        boxes.sort_by_key(|b| match b.setting {
             Setting::DirtyWriteback => 0,
             Setting::NvmeScheduler => 1,
-            Setting::SlowDisks => 2,
-            _ => 3,
+            _ => 2,
         });
-        let shown: Vec<SharedString> = disk_boxes.iter().flat_map(|b| b.facts.iter().map(|(l, _)| olo_kit::words::of(SharedString::from(*l)))).collect();
-        let labels = olo_kit::widgets::dashboard::facts_label_width(shown.iter().map(|l| l.as_ref()));
-        let items = ui.collect(|ui| disk_boxes.into_iter().for_each(|b| one(ui, b, labels, false)));
-        ui.add(div().flex().flex_col().gap(px(m::SPACING)).children(items).child(line));
-        return;
     }
-    // Kernel tab: processor settings on the left, Olo's own pieces in it on
-    // the right; whose they all are under both, until a switch has something
-    // to say in its place.
-    let (settings, pieces): (Vec<KernelBox>, Vec<KernelBox>) =
-        all.into_iter().filter(|b| !is_disk(b.setting)).partition(|b| !matches!(b.setting, Setting::Bbr3 | Setting::GraphicsMemory | Setting::GraphicsPages));
-    // (A width for each column's labels, its widest as it's shown, each a
-    // literal looked up: the values in one line down the column. One for
-    // the whole tab set the left column's values far from their short
-    // labels: the last review.)
-    let width = |boxes: &[KernelBox]| {
-        let shown: Vec<SharedString> = boxes.iter().flat_map(|b| b.facts.iter().map(|(l, _)| olo_kit::words::of(SharedString::from(*l)))).collect();
-        olo_kit::widgets::dashboard::facts_label_width(shown.iter().map(|l| l.as_ref()))
-    };
-    let (left_labels, right_labels) = (width(&settings), width(&pieces));
-    let equalize = settings.len() == pieces.len();
-    let (settings_last, pieces_last) = (settings.len().saturating_sub(1), pieces.len().saturating_sub(1));
-    let left = ui.collect(|ui| settings.into_iter().enumerate().for_each(|(i, b)| one(ui, b, left_labels, equalize && i == settings_last)));
-    let right = ui.collect(|ui| pieces.into_iter().enumerate().for_each(|(i, b)| one(ui, b, right_labels, equalize && i == pieces_last)));
-    // (The columns as far apart as boxes stand over one another, their
-    // titles' room included: at `SPACING` the two read as one wall of
-    // boxes. Opus's look.)
-    let column = |items: Vec<olo_kit::Element>| div().flex_1().min_w_0().flex().flex_col().gap(px(m::SPACING)).children(items);
-    ui.add(div().flex().flex_col().gap(px(m::SPACING)).child(div().flex().flex_row().gap(px(2.0 * m::STACK)).child(column(left)).child(column(right))).child(line));
+    for b in boxes {
+        ui.settings_section(b.title, |ui| {
+            let Some(on) = b.on else { return ui.note(b.about) };
+            let shown = k.applying.filter(|(s, _)| *s == b.setting).map_or(on, |(_, to)| to);
+            let (shared, proxy, setting) = (shared.clone(), olo_kit::proxy(), b.setting);
+            let switch = CheckBox::new(b.label, shown)
+                .id(format!("kernel-{}", setting.word()))
+                .wrap()
+                .enabled(!busy && !b.locked)
+                .on_toggle(move |on, _| set_kernel(shared.clone(), proxy.clone(), setting, *on));
+
+            // Keep the current value under the switch. Details includes
+            // drive names, counters and what will change on restart.
+            let fact = |(label, value): &(&'static str, String)| format!("{}: {value}", olo_kit::words::tr(label));
+            let count = if matches!(setting, Setting::Preemption | Setting::ShortTurns) { 2 } else { 1 };
+            let summary = b.facts.iter().filter(|(label, _)| !matches!(*label, "Drive" | "Drives" | "Disks plugged in")).take(count).map(fact).collect::<Vec<_>>().join("    ");
+            let mut setting_column = div().flex_1().min_w_0().flex().flex_col().child(switch);
+            if !summary.is_empty() {
+                setting_column = setting_column.child(div().pl(px(m::MARK_SIZE + m::MARK_GAP)).child(StringView::new(summary).dim(true).size(style::DETAIL_SIZE).wrap(true)));
+            }
+            let mut row = div().flex().flex_row().gap(px(m::SPACING)).items_center().child(setting_column);
+            if b.doctor {
+                row = row.child(Button::new("Open Olo Doctor").on_click(|_, _| {
+                    let _ = olo_xdg::open::spawn_app(&["olo-doctor".into()], "olo.doctor");
+                }));
+            }
+            let title = b.title;
+            let more = format!("{}\n\n{}", b.about, b.facts.iter().map(fact).collect::<Vec<_>>().join("\n"));
+            let label = match setting {
+                Setting::Bbr3 => "Connection Details…",
+                Setting::NvmeScheduler => "Drive Details…",
+                _ => "Details…",
+            };
+            ui.add(row.child(Button::new(label).on_click(move |_, cx| {
+                open_alert(cx, title, "info", &more, &["Close"], |_, _| {});
+            })));
+        });
+    }
+    match (&k.applying, &k.said) {
+        (Some(_), _) => ui.note("Setting it: an administrator’s password is asked…"),
+        (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(p.failure))),
+        (None, Some(Ok(text))) => ui.note(text.clone()),
+        _ => {}
+    }
 }
 
 /// Put `choice` in force: Olo Doctor does it (`olo-doctor --scheduler`:
@@ -847,7 +812,7 @@ fn set_scheduler(shared: Arc<Mutex<Scheduler>>, proxy: olo_kit::Proxy, choice: C
 /// each is for, and what is scheduling now.
 fn scheduler_tab(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
     let sch = shared.lock().unwrap().clone();
-    ui.bbox("Scheduler", |ui| {
+    ui.settings_section("Scheduler", |ui| {
         let state = match sch.state {
             None => return ui.note("Reading…"),
             Some(None) => return ui.note("This computer’s kernel can’t load another scheduler (sched_ext: Linux 6.12 and later have it), so the kernel’s own schedules."),
@@ -862,15 +827,14 @@ fn scheduler_tab(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
                     .enabled(sch.applying.is_none())
                     .on_select(move |_, _| set_scheduler(shared.clone(), proxy.clone(), choice)),
             );
-            // (Under the label, past the mark.)
-            ui.add(div().pl(px(m::MARK_SIZE + m::MARK_GAP)).child(StringView::new(choice.about()).dim(true).wrap(true)));
         }
+        ui.note("LAVD favors short waits but may slow the desktop during heavy builds.");
         match (&sch.applying, &sch.said) {
             (Some(_), _) => ui.note("Setting it: an administrator’s password is asked…"),
             (None, Some(Err(why))) => ui.add(StringView::new(olo_kit::tr!("Not changed. {}", why)).wrap(true).color(style::c(theme::palette().failure))),
             _ => ui.note(olo_kit::words::of_said(&state.now())),
         }
-        ui.note("Chosen for the whole computer and kept across restarts. It’s the computer’s, not this account’s, so choosing asks for an administrator’s password.");
+        ui.note("Changes affect the whole computer and require administrator approval.");
     });
 }
 
@@ -907,10 +871,10 @@ fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
     let sch = shared.lock().unwrap().clone();
     let Some(kept) = sch.kept.clone() else { return };
     let list = olo_system::cores::format_list(&kept);
-    ui.bbox("Kept Core", |ui| {
+    ui.settings_section("Kept Core", |ui| {
         let on = ui.s.keep_core;
         ui.check("Keep a core for the window server", on, |s, v| s.keep_core = v);
-        ui.note(&olo_kit::tr!("Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.", list));
+        ui.note(olo_kit::tr!("Reserved processors: {}", list));
         let system_off = sch.system_kept.as_ref() == Some(&kept);
         let (text, button) = match (on, sch.system_kept.is_some()) {
             (true, _) if system_off => ("The system’s services are kept off it too.", None),
@@ -937,10 +901,10 @@ fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
 /// The pointer on a thread of its own (app_server's `input_thread`):
 /// moved while app_server is busy, every motion kept.
 fn pointer_box(ui: &mut Ui) {
-    ui.bbox("Pointer", |ui| {
+    ui.settings_section("Pointer", |ui| {
         let on = ui.s.input_thread;
         ui.check("Move the pointer on a thread of its own", on, |s, v| s.input_thread = v);
-        ui.note("The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.");
+        ui.note("Turn this off if the pointer or keyboard stops responding.");
     });
 }
 
@@ -1000,25 +964,9 @@ fn check(ui: &mut Ui, label: &str, on: bool, f: impl Fn(&mut PerformanceSettings
 /// A slider labelled with its value.
 type Knob<'a> = (&'a str, f32, std::ops::RangeInclusive<f32>, f32, String, fn(&mut Thresholds, f32));
 
-/// Two sliders side by side, each labelled with its value.
-fn pair(ui: &mut Ui, a: Knob, b: Option<Knob>) {
-    let enabled = ui.enabled();
-    let alone = b.is_none();
-    let mut row = div().flex().flex_row().gap(px(m::SPACING * 2.0));
-    for (label, value, range, step, text, apply) in std::iter::once(a).chain(b) {
-        let on = set(ui, move |s, v: f32| apply(&mut s.thresholds, v));
-        row = row.child(div().flex_1().child(Slider::new(format!("perf-{label}"), value, range).label(olo_kit::words::of_text(label)).value_text(text).step(step).enabled(enabled).on_change(on)));
-    }
-    // One alone is as wide as one of a pair.
-    if alone {
-        row = row.child(div().flex_1());
-    }
-    ui.add(row);
-}
-
-fn section(ui: &mut Ui, text: &str) {
-    ui.space(m::TIGHT);
-    ui.add(heading(olo_kit::words::of_text(text)));
+fn slider(ui: &mut Ui, (label, value, range, step, text, apply): Knob) {
+    let on = set(ui, move |s, v: f32| apply(&mut s.thresholds, v));
+    ui.add(Slider::new(format!("perf-{label}"), value, range).label(olo_kit::words::of_text(label)).value_text(text).step(step).enabled(ui.enabled()).on_change(on));
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
@@ -1033,6 +981,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         ui.note("Reading…");
         return;
     };
+    ui.small_notes(true);
     let background = &st.background;
     // Tabs, so it fits a laptop's screen: what the supervisor does, the
     // watchdog's thresholds, and the computer's scheduler.
@@ -1062,34 +1011,47 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                     .flex_row()
                     .items_center()
                     .gap(px(m::SPACING))
-                    .child(div().flex_1().min_w_0().child(StringView::new("The power mode (Power Saver, Balanced or Performance) is set in Power.").wrap(true)))
+                    .child(div().flex_1().min_w_0().child(StringView::new("Power mode").wrap(true)))
                     .child(Button::new("Open Power").on_click(move |_, cx| open(&(), cx))),
             );
-            ui.bbox("Supervisor", |ui| {
+            ui.settings_section("Supervisor", |ui| {
                 check(ui, "Keep the desktop responsive", s.enabled, |s, v| s.enabled = v);
-                ui.note("Lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs. What it does is in Activity Monitor’s Supervisor section, and Deskbar’s gauge turns it on and off.");
+                ui.note("Activity Monitor shows which processes the supervisor flags.");
             });
         }
         ui.enabled_if(s.enabled, |ui| {
             if tab == 0 {
-                ui.bbox("Priorities", |ui| {
+                ui.settings_section("Priorities", |ui| {
                     check(ui, "Lower background work", s.priorities, |s, v| s.priorities = v);
-                    // (Its own note, right under it: "this" is the check
-                    // box above, and what depends on it comes after.)
-                    ui.note("A terminal job that stays busy for a minute or more is lowered too. Turning this off puts back batch scheduling and idle I/O; the nice value stays until the program ends.");
-                    // What depends on it, set in under it and greyed with
-                    // it off, all of it: at the check box's own edge
-                    // they read as settings of their own, and live with
-                    // it off as ones that still did something (both
-                    // reviewers, 2026-11-20).
                     ui.enabled_if(s.priorities, |ui| {
                         ui.indented(|ui| {
                             let nice = s.background_nice as f32;
                             let on = set(ui, |s, v: f32| s.background_nice = v as i32);
                             let enabled = ui.enabled();
-                            ui.add(div().flex().flex_row().gap(px(m::SPACING * 2.0)).child(div().flex_1().child(Slider::new("perf-nice", nice, 1.0..=19.0).label("Lower to nice").value_text(format!("{nice:.0}")).step(1.0).enabled(enabled).on_change(on))).child(div().flex_1()));
-                            background.update(ui.cx, |f, cx| f.set_enabled(enabled, cx));
-                            ui.add(TextControl::new(ui.cx, background).label("Background:"));
+                            ui.add(Slider::new("perf-nice", nice, 1.0..=19.0).label("Lower to nice").value_text(format!("{nice:.0}")).step(1.0).enabled(enabled).on_change(on));
+                            let editing = st.editing;
+                            let toggle = ui.on_click_view(move |v, cx| {
+                                if let Some(st) = state_of(v) {
+                                    st.editing = !editing;
+                                }
+                                cx.notify();
+                            });
+                            let field = if editing {
+                                background.update(ui.cx, |f, cx| f.set_enabled(enabled, cx));
+                                ui.collect(|ui| ui.add(TextControl::new(ui.cx, background).label("Background:")))
+                            } else {
+                                ui.collect(|ui| ui.label("Background programs"))
+                            };
+                            ui.add(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(m::SPACING))
+                                    .items_center()
+                                    .child(div().flex_1().min_w_0().children(field))
+                                    .child(Button::new(if editing { "Done" } else { "Edit List…" }).enabled(enabled || editing).on_click(toggle)),
+                            );
+                            ui.note("The nice value lasts until each program exits.");
                             // Compilers and linkers in the session's
                             // background group, kept to the memory that
                             // is to be had for nothing
@@ -1098,7 +1060,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                             // login divided (said, where it isn't).
                             let divided = divided();
                             ui.enabled_if(divided, |ui| {
-                                let spare = CheckBox::new(olo_kit::words::of_text("Give compilers and linkers only spare memory"), s.background_memory && divided).enabled(ui.enabled()).on_toggle(set(ui, |s, v| s.background_memory = v));
+                                let spare = CheckBox::new(olo_kit::words::of_text("Give compilers and linkers only spare memory"), s.background_memory && divided)
+                                    .enabled(ui.enabled())
+                                    .on_toggle(set(ui, |s, v| s.background_memory = v));
                                 ui.add(spare);
                             });
                             if divided {
@@ -1124,52 +1088,69 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                         });
                     });
                 });
-                ui.bbox("Never Warned About", |ui| {
+                ui.settings_section("Never Warned About", |ui| {
                     if s.ignored.is_empty() {
-                        ui.note("None. An alert’s Ignore This Process adds one here.");
+                        return ui.note("None. An alert’s Ignore This Process adds one here.");
                     }
-                    for (i, name) in s.ignored.iter().enumerate() {
-                        let remove = set(ui, move |s, _: ()| {
-                            if i < s.ignored.len() {
-                                s.ignored.remove(i);
-                            }
-                        });
-                        ui.add(div().flex().flex_row().items_center().child(div().flex_1().child(StringView::new(name.clone()))).child(Button::new("Remove").min_width(72.0).on_click(move |_, cx| remove(&(), cx))));
-                    }
+                    let at = s.ignored.iter().position(|name| Some(name) == st.ignored.as_ref()).unwrap_or(0);
+                    let ignored = s.ignored.clone();
+                    let name = ignored[at].clone();
+                    let names = ignored.iter().cloned().map(SharedString::from).collect();
+                    let select = ui.on_view(move |v, i: &usize, cx| {
+                        if let Some(st) = state_of(v) {
+                            st.ignored = ignored.get(*i).cloned();
+                        }
+                        cx.notify();
+                    });
+                    let remove = set(ui, move |s, _: ()| s.ignored.retain(|n| n != &name));
+                    ui.add(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(m::SPACING))
+                            .child(div().flex_1().min_w_0().child(MenuField::new("ignored", names, at).name("Never Warned About").on_change(select)))
+                            .child(Button::new("Remove").enabled(ui.enabled()).on_click(move |_, cx| remove(&(), cx))),
+                    );
                 });
                 return;
             }
-            ui.bbox("Watchdog", |ui| {
+            ui.settings_section("Watchdog", |ui| {
                 check(ui, "Watch for stuck processes, leaks and memory hogs", s.watchdog, |s, v| s.watchdog = v);
                 check(ui, "Ask what to do about urgent ones", s.alerts, |s, v| s.alerts = v);
                 ui.note("Each is judged from several signals together; a finding says how sure it is and why.");
                 let th = &s.thresholds;
-                // Four kinds, two by two (so it fits a laptop's screen).
-                let stuck = ui.collect(|ui| {
-                    section(ui, "Stuck in a loop");
-                    pair(ui, ("Busy at least", th.spin_cpu, 50.0..=400.0, 5.0, olo_kit::tr!("{}% of a core", format!("{:.0}", th.spin_cpu)), |t, v| t.spin_cpu = v), Some(("For", th.spin_minutes, 0.5..=30.0, 0.5, format!("{:.1} min", th.spin_minutes), |t, v| t.spin_minutes = v)));
-                    pair(ui, ("Waits less than", th.spin_switches, 0.0..=50.0, 0.5, olo_kit::tr!("{} a second", format!("{:.1}", th.spin_switches)), |t, v| t.spin_switches = v), Some(("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", format!("{:.0}", th.spin_io_kb)), |t, v| t.spin_io_kb = v)));
+                let choose = ui.on_view(|v, i: &usize, cx| {
+                    if let Some(st) = state_of(v) {
+                        st.condition = *i;
+                    }
+                    cx.notify();
                 });
-                let leaks = ui.collect(|ui| {
-                    section(ui, "Leaking memory");
-                    let rate = style::decimal(f64::from(th.leak_rate_mb));
-                    pair(ui, ("Growing for", th.leak_minutes, 5.0..=240.0, 5.0, format!("{:.0} min", th.leak_minutes), |t, v| t.leak_minutes = v), Some(("At least", th.leak_rate_mb, 0.5..=50.0, 0.5, olo_kit::tr!("{} MB/min", rate), |t, v| t.leak_rate_mb = v)));
-                    pair(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, format!("{:.0} MB", th.leak_growth_mb), |t, v| t.leak_growth_mb = v), Some(("Steadily (fit)", th.leak_fit, 0.5..=0.99, 0.01, format!("R² {:.2}", th.leak_fit), |t, v| t.leak_fit = v)));
+                let names = CONDITIONS.into_iter().map(SharedString::from).collect();
+                ui.add(MenuField::new("watchdog-condition", names, st.condition).label("Condition:").on_change(choose));
+                ui.settings_section(CONDITIONS[st.condition], |ui| match st.condition {
+                    0 => {
+                        slider(ui, ("Busy at least", th.spin_cpu, 50.0..=400.0, 5.0, olo_kit::tr!("{}% of a core", format!("{:.0}", th.spin_cpu)), |t, v| t.spin_cpu = v));
+                        slider(ui, ("For", th.spin_minutes, 0.5..=30.0, 0.5, format!("{:.1} min", th.spin_minutes), |t, v| t.spin_minutes = v));
+                        slider(ui, ("Waits less than", th.spin_switches, 0.0..=50.0, 0.5, olo_kit::tr!("{} a second", format!("{:.1}", th.spin_switches)), |t, v| t.spin_switches = v));
+                        slider(ui, ("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", format!("{:.0}", th.spin_io_kb)), |t, v| t.spin_io_kb = v));
+                    }
+                    1 => {
+                        slider(ui, ("Growing for", th.leak_minutes, 5.0..=240.0, 5.0, format!("{:.0} min", th.leak_minutes), |t, v| t.leak_minutes = v));
+                        slider(ui, ("At least", th.leak_rate_mb, 0.5..=50.0, 0.5, olo_kit::tr!("{} MB/min", style::decimal(f64::from(th.leak_rate_mb))), |t, v| t.leak_rate_mb = v));
+                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, format!("{:.0} MB", th.leak_growth_mb), |t, v| t.leak_growth_mb = v));
+                        slider(ui, ("Steadily (fit)", th.leak_fit, 0.5..=0.99, 0.01, format!("R² {:.2}", th.leak_fit), |t, v| t.leak_fit = v));
+                    }
+                    2 => {
+                        slider(ui, ("Holding at least", th.memory_share, 5.0..=90.0, 1.0, olo_kit::tr!("{}% of RAM", format!("{:.0}", th.memory_share)), |t, v| t.memory_share = v));
+                        slider(ui, ("While less is free than", th.memory_available, 2.0..=50.0, 1.0, format!("{:.0}%", th.memory_available), |t, v| t.memory_available = v));
+                        slider(ui, ("Or stalls over", th.memory_stall, 1.0..=80.0, 1.0, olo_kit::tr!("{}% of the time", format!("{:.0}", th.memory_stall)), |t, v| t.memory_stall = v));
+                    }
+                    _ => {
+                        slider(ui, ("Unreaped for", th.zombie_minutes, 0.5..=60.0, 0.5, format!("{:.1} min", th.zombie_minutes), |t, v| t.zombie_minutes = v));
+                        slider(ui, ("By a parent leaving", th.zombie_least as f32, 1.0..=20.0, 1.0, olo_kit::tr!("{} of them", th.zombie_least), |t, v| t.zombie_least = v as u32));
+                        slider(ui, ("Urgent at", th.zombie_count as f32, 5.0..=500.0, 5.0, olo_kit::tr!("{} of them", th.zombie_count), |t, v| t.zombie_count = v as u32));
+                    }
                 });
-                let memory = ui.collect(|ui| {
-                    section(ui, "Using too much memory");
-                    pair(ui, ("Holding at least", th.memory_share, 5.0..=90.0, 1.0, olo_kit::tr!("{}% of RAM", format!("{:.0}", th.memory_share)), |t, v| t.memory_share = v), Some(("While less is free than", th.memory_available, 2.0..=50.0, 1.0, format!("{:.0}%", th.memory_available), |t, v| t.memory_available = v)));
-                    pair(ui, ("Or stalls over", th.memory_stall, 1.0..=80.0, 1.0, olo_kit::tr!("{}% of the time", format!("{:.0}", th.memory_stall)), |t, v| t.memory_stall = v), None);
-                });
-                let zombies = ui.collect(|ui| {
-                    section(ui, "Leaving zombies");
-                    pair(ui, ("Unreaped for", th.zombie_minutes, 0.5..=60.0, 0.5, format!("{:.1} min", th.zombie_minutes), |t, v| t.zombie_minutes = v), Some(("By a parent leaving", th.zombie_least as f32, 1.0..=20.0, 1.0, olo_kit::tr!("{} of them", th.zombie_least), |t, v| t.zombie_least = v as u32)));
-                    pair(ui, ("Urgent at", th.zombie_count as f32, 5.0..=500.0, 5.0, olo_kit::tr!("{} of them", th.zombie_count), |t, v| t.zombie_count = v as u32), None);
-                });
-                let column = |items: Vec<olo_kit::Element>| div().flex_1().min_w_0().flex().flex_col().gap(px(m::SPACING)).children(items);
-                for (a, b) in [(stuck, leaks), (memory, zombies)] {
-                    ui.add(div().flex().flex_row().gap(px(m::SPACING * 3.0)).child(column(a)).child(column(b)));
-                }
                 ui.space(m::TIGHT);
                 let changed = *th != Thresholds::default();
                 let reset = set(ui, |s, _: ()| s.thresholds = Thresholds::default());
@@ -1186,7 +1167,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         cx.notify();
     });
     let tabs: Vec<SharedString> = TABS.into_iter().map(SharedString::from).collect();
-    ui.add(div().flex_1().flex().flex_col().child(TabView::new("performance-tabs", tabs, tab).grows().on_select(pick).child(div().flex_1().flex().flex_col().gap(px(m::SPACING)).children(items))));
+    crate::windows::tabbed(ui, TabView::new("performance-tabs", tabs, tab).on_select(pick), items, WIDTH);
 }
 
 #[test]
