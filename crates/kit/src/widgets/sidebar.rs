@@ -195,7 +195,11 @@ pub fn width(rows: &[Row]) -> f32 {
 
 /// The sidebar's ground: the panel's, a little darker.
 pub fn ground(p: &olo_theme::Palette) -> Hsla {
-    style::shade(p, p.panel_background, 1.04)
+    style::c(ground_rgba(p))
+}
+
+fn ground_rgba(p: &olo_theme::Palette) -> olo_theme::Rgba {
+    p.shade(p.panel_background, 1.04)
 }
 
 /// The line down its right edge, against what it lists for.
@@ -208,11 +212,18 @@ pub fn edge(p: &olo_theme::Palette) -> Hsla {
 /// the pointer, else nothing. One answer for a sidebar's rows and for a
 /// list drawn on a sidebar's ground (`ColumnListView::bare`), so the two
 /// can't come apart.
+///
+/// The chosen row is the strongest band of the three in every look,
+/// with the keyboard and without it. Its selection is worked out over
+/// the sidebar's own ground ([`ground`], darker than a panel), so a row
+/// chosen without the keyboard stands as far from what is round it as
+/// one in any other list. The row under the pointer has none of the
+/// selection's colour and half that row's step ([`style::hovered_ground`]).
 pub fn row_ground(p: &olo_theme::Palette, selected: bool, focused: bool, hovered: bool) -> Option<Hsla> {
     if selected {
-        Some(style::c(style::selection_ground(p, p.panel_background, focused)))
+        Some(style::c(style::selection_ground(p, ground_rgba(p), focused)))
     } else if hovered {
-        Some(style::shade(p, p.panel_background, 1.1))
+        Some(style::c(style::hovered_ground(p, ground_rgba(p))))
     } else {
         None
     }
@@ -907,6 +918,64 @@ mod tests {
         });
         turned.expect("the window answers").recv_timeout(HANG_GUARD).expect("the display took the wheel");
         crate::lint::drawn(window, |cx| cx.set_paint_ext(None).and_then(|parts| parts.downcast::<Parts>().ok()).expect("what the window drew for the wheel").fills)
+    }
+
+    /// A colour in CIE L*a*b*: its lightness, and where it is between
+    /// green and red and between blue and yellow.
+    fn lab(c: Hsla) -> [f32; 3] {
+        let c = c.to_rgb();
+        let f = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let (r, g, b) = (f(c.r), f(c.g), f(c.b));
+        let (x, y, z) = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+        let t = |v: f32| if v > 0.008856 { v.cbrt() } else { 7.787 * v + 16.0 / 116.0 };
+        [116.0 * t(y) - 16.0, 500.0 * (t(x) - t(y)), 200.0 * (t(y) - t(z))]
+    }
+
+    /// In every look, light and dark, the chosen row is the strongest
+    /// band in a sidebar, with the keyboard and without it, and in a
+    /// list a program draws on a plain panel with the same two colours
+    /// (Mail's mailboxes). The row under the pointer goes the way the
+    /// row chosen without the keyboard goes from the ground (darker, or
+    /// lighter) and stops short of it in lightness. In colour it is at
+    /// most seven tenths as far from the ground as either chosen row,
+    /// and far enough to be seen. (In the light looks a row chosen
+    /// without the keyboard was paler than the row under the pointer,
+    /// which read as the chosen one: Preferences' General beside a lit
+    /// Appearance, 2026-12-17. In the dark looks the row under the
+    /// pointer was darker than the ground, where the selection is
+    /// lighter.)
+    #[test]
+    fn the_chosen_row_is_the_strongest_band_in_every_look() {
+        let mut faults = Vec::new();
+        for theme in olo_theme::looks::THEMES {
+            for mode in [olo_theme::ThemeMode::Light, olo_theme::ThemeMode::Dark] {
+                let p = olo_theme::looks::palette(theme.id, mode);
+                let row = |selected, focused, hovered| lab(row_ground(&p, selected, focused, hovered).expect("a band"));
+                let on_panel = |focused| lab(style::c(style::selection_ground(&p, p.panel_background, focused)));
+                let lists = [
+                    ("a sidebar", lab(ground(&p)), row(false, false, true), row(true, false, false), row(true, true, false)),
+                    ("a list on a panel", lab(style::c(p.panel_background)), lab(style::c(style::hovered_ground(&p, p.panel_background))), on_panel(false), on_panel(true)),
+                ];
+                for (list, ground, lit, chosen, typed) in lists {
+                    let far = |c: [f32; 3]| ((c[0] - ground[0]).powi(2) + (c[1] - ground[1]).powi(2) + (c[2] - ground[2]).powi(2)).sqrt();
+                    let (lighter, chosen_lighter) = (lit[0] - ground[0], chosen[0] - ground[0]);
+                    let which = format!("{} {mode:?}, {list}", theme.id);
+                    // (Where a look's selection stands out by its colour and is
+                    // within 2.5 of the ground in lightness, the row under the
+                    // pointer may be as light: it is at the least step seen.)
+                    if lighter * chosen_lighter <= 0.0 || (lighter.abs() >= chosen_lighter.abs() && lighter.abs() > 2.5) {
+                        faults.push(format!("{which}: the row under the pointer is {lighter:+.1} in lightness from the ground, the row chosen without the keyboard {chosen_lighter:+.1}"));
+                    }
+                    if far(lit) > 0.7 * far(chosen).min(far(typed)) {
+                        faults.push(format!("{which}: the row under the pointer is {:.1} from the ground in colour, the chosen row {:.1} without the keyboard and {:.1} with it", far(lit), far(chosen), far(typed)));
+                    }
+                    if far(lit) < 1.5 {
+                        faults.push(format!("{which}: the row under the pointer is {:.1} from the ground in colour: not seen", far(lit)));
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
     /// A sidebar `wide` points wide whose heading has a value.

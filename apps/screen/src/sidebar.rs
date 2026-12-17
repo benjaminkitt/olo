@@ -320,10 +320,8 @@ impl MultiSidebar {
                 let ground_rgba = sidebar_ground_rgba(&p);
                 let tert = tertiary_ink(&p, ground_rgba);
                 let (plain, bold) = (style::ui_font(FontWeight::NORMAL), style::ui_font(FontWeight::BOLD));
-                if selected {
-                    style::fill_rect(g, r, style::c(style::selection_ground(&p, p.panel_background, focused)));
-                } else if cstate.hovered {
-                    style::fill_rect(g, r, style::shade(&p, p.panel_background, 1.1));
+                if let Some(band) = kit_sidebar::row_ground(&p, selected, focused, cstate.hovered) {
+                    style::fill_rect(g, r, band);
                 }
                 let sel_text = style::c(style::selection_text(&p, p.panel_text, focused));
                 // Optically centred text line inside the 24 pt band (balances lowercase descenders).
@@ -778,10 +776,8 @@ impl LocalSidebar {
                     g.agent(agent::Node { role: "Heading", name: Some(row.label.clone()), bounds: t, enabled: true, ..Default::default() });
                     return;
                 }
-                if selected {
-                    style::fill_rect(g, r, style::c(style::selection_ground(&p, p.panel_background, focused)));
-                } else if cstate.hovered {
-                    style::fill_rect(g, r, style::shade(&p, p.panel_background, 1.1));
+                if let Some(band) = kit_sidebar::row_ground(&p, selected, focused, cstate.hovered) {
+                    style::fill_rect(g, r, band);
                 }
                 let text = style::c(if selected { style::selection_text(&p, p.panel_text, focused) } else { p.panel_text });
                 let icon = Bounds { origin: point(r.left() + px(m::WINDOW_INSET), r.center().y - px(8.0)), size: olo_kit::size(px(16.0), px(16.0)) };

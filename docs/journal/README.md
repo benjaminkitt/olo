@@ -30,6 +30,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Armada’s Colors shortcut cut off Night Owl Dark](2026-12-17/151524-armada-s-colors-shortcut-cut-off-night-owl-dark.png)
 
+### The chosen sidebar row is the strongest band
+
+*15:06* — A row chosen without the keyboard is a clear band on the sidebar's ground, and the row under the pointer is quieter than it in every look, light and dark. Before, on the left, the row under the pointer was heavier than the chosen row above it. Every Sidebar changes, and with them the rows To-Do, Mail and Agent Screens draw themselves.
+
+![The chosen sidebar row is the strongest band](2026-12-17/150634-the-chosen-sidebar-row-is-the-strongest-band.png)
+
 ### Browser keeps both windows open
 
 *15:03* — Move All now stops before closing either window. The message explains that you can move Browser after you close the private window.

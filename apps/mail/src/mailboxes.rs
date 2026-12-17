@@ -115,7 +115,7 @@ pub fn view(v: &mut Mail, cx: &mut Cx<Mail>) -> Element {
                     if selected {
                         style::fill_rect(g, r, style::c(style::selection_ground(&p, p.panel_background, false)));
                     } else if state.hovered {
-                        style::fill_rect(g, r, style::shade(&p, p.panel_background, 1.1));
+                        style::fill_rect(g, r, style::c(style::hovered_ground(&p, p.panel_background)));
                     }
                     // (On the baseline the band beside it sets its name on.)
                     let base = style::baseline_at(g, r.center().y, style::PLAIN_SIZE);

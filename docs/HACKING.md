@@ -5971,6 +5971,22 @@ it.
     stop, so the bands end together.
   `crates/kit/examples/sidebar.rs` shows the two together
   (`SIDEBAR_AGENTS=N` for a list that scrolls).
+  **The chosen row is the strongest band in a sidebar**, in every look,
+  with the keyboard and without it. `sidebar::row_ground(p, selected,
+  focused, hovered)` works the selection out over the sidebar's own
+  ground (`sidebar::ground`, darker than a panel), so a row chosen
+  without the keyboard is as far from what is round it as one in any
+  other list. The row under the pointer is that ground taken towards
+  its ink, with none of the selection's colour, half as far from the
+  ground in lightness as the row chosen without the keyboard: darker in
+  a light look, lighter in a dark one. (Until 2026-12-17 it was a fixed
+  shade of the panel, heavier in a light look than the chosen row
+  beside it, which read as two rows chosen.) A program that draws a
+  sidebar row by hand asks `row_ground` for it, as To-Do's New List row
+  and Agent Screens' two sidebars do. A row drawn by hand on another
+  panel ground asks `style::hovered_ground(p, ground)` for its colour under
+  the pointer, beside `style::selection_ground` for the chosen row, as
+  Mail's mailboxes do. No row copies the colours.
 - `widgets::SidePane` and `side_divider(&pane, x, top, height, name,
   on_change)` (a pane beside the rest the person sizes and puts away:
   a chat list, a source list, an inspector): the view keeps a

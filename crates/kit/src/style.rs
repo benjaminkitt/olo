@@ -1574,10 +1574,6 @@ pub fn selection_ground(palette: &Palette, ground: olo_theme::Rgba, focused: boo
         // `UNFOCUSED_STEP` lightness units under it: the light selection,
         // made for white lists, is a step of two or three on a panel. On
         // a white list it stays paler than the focused selection.)
-        let lightness = |c: olo_theme::Rgba| {
-            let y = olo_theme::luminance(c);
-            116.0 * if y > 0.008856 { y.cbrt() } else { 7.787 * y + 16.0 / 116.0 } - 16.0
-        };
         let (target, toward) = (lightness(ground) - UNFOCUSED_STEP, palette.menu_selected_background);
         let (mut near, mut far) = (0.0f32, 1.0f32);
         for _ in 0..12 {
@@ -1592,6 +1588,47 @@ pub fn selection_ground(palette: &Palette, ground: olo_theme::Rgba, focused: boo
 /// is, in CIE lightness: about what Opus's look measured a selection needs
 /// on a panel to be seen at 1× (`selection_ground`).
 const UNFOCUSED_STEP: f32 = 6.0;
+
+/// A colour's CIE lightness, 0 to 100: steps of it look alike on a dark
+/// ground and a light one, which steps of a colour's levels don't.
+fn lightness(c: olo_theme::Rgba) -> f32 {
+    let y = olo_theme::luminance(c);
+    116.0 * if y > 0.008856 { y.cbrt() } else { 7.787 * y + 16.0 / 116.0 } - 16.0
+}
+
+/// The ground of the row under the pointer, in a list drawn on a
+/// panel's `ground` whose chosen row is [`selection_ground`]'s: the
+/// chosen row is the strongest band in the list, with the keyboard and
+/// without it, and the row under the pointer is quieter than it.
+///
+/// It is `ground` taken towards the panel's ink (darker in a light
+/// look, lighter in a dark one, as the selection goes), with none of
+/// the selection's colour, until it is half as far from `ground` in
+/// lightness as a row chosen without the keyboard. Never less than
+/// [`LIT_LEAST`], so it is seen where a dark look's selection is close
+/// to its ground in lightness and stands out by its colour (Platinum's
+/// and AmigaOS's, on a panel). (Rows under the pointer were a tenth of
+/// the way from the panel to black in every look: heavier than the
+/// chosen row in a light look, where a row chosen without the keyboard
+/// was paler than the one under the pointer and the lit row read as
+/// the chosen one, and darker than the ground in a dark look, where
+/// the selection is lighter. Preferences' General beside a lit
+/// Appearance, 2026-12-17.)
+pub fn hovered_ground(palette: &Palette, ground: olo_theme::Rgba) -> olo_theme::Rgba {
+    let from = lightness(ground);
+    let chosen = (lightness(selection_ground(palette, ground, false)) - from).abs();
+    let step = (chosen / 2.0).max(LIT_LEAST);
+    let (mut near, mut far) = (0.0f32, 1.0f32);
+    for _ in 0..12 {
+        let t = (near + far) / 2.0;
+        if (lightness(olo_theme::mix(ground, palette.panel_text, t)) - from).abs() < step { near = t } else { far = t }
+    }
+    olo_theme::mix(ground, palette.panel_text, far)
+}
+
+/// The least the row under the pointer stands from its ground, in CIE
+/// lightness ([`hovered_ground`]): two units of it are seen as a band at 1×.
+const LIT_LEAST: f32 = 2.0;
 
 /// The words on a selected row ([`selection_ground`]): the selection's
 /// own colour where the list has the keyboard, the row's own (`own`)
