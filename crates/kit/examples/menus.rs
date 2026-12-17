@@ -3,7 +3,7 @@
 //! checks, a submenu, separators, items that can't be chosen, a note, a
 //! minimized window's mark) and a button that opens a menu.
 //!
-//! `menus [file|edit|view|new]` opens that menu by itself shortly after
+//! `menus [file|edit|view|new|walk]` opens that menu by itself shortly after
 //! the window shows, as its bar or its button would, for a picture of it.
 
 use olo_kit::{
@@ -17,6 +17,7 @@ struct Menus {
     said: String,
     icons: bool,
     sidebar: bool,
+    walk: bool,
 }
 
 #[derive(Clone)]
@@ -104,6 +105,10 @@ impl View for Menus {
         // example's own, the View menu hung under File, its title unlit:
         // Opus's and Neon's looks, 2026-11-28.)
         let title = match which.as_str() {
+            "walk" => {
+                menu::focus_menu_bar(cx);
+                return;
+            }
             "file" => "File",
             "edit" => "Edit",
             "view" => "View",
@@ -131,7 +136,14 @@ impl View for Menus {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let bar = MenuBar::of(self, cx, |v: &mut Menus, _| vec![file(), edit(), view(v.icons, v.sidebar)]);
+        let bar = MenuBar::of(self, cx, |v: &mut Menus, _| {
+            let mut menus = vec![file(), edit(), view(v.icons, v.sidebar)];
+            if v.walk {
+                menus.push(Menu::new("Window").item("Minimize", "minimize"));
+                menus.push(Menu::new("Help").item("User’s Guide", "help"));
+            }
+            menus
+        });
         div().size_full().flex().flex_col().child(bar).child(
             div()
                 .flex()
@@ -150,12 +162,13 @@ impl View for Menus {
 fn main() {
     let open = std::env::args().nth(1);
     olo_kit::run("olo.menus-example", move |_| {
-        olo_kit::open_window(WindowOptions::new("Menus", 420.0, 460.0), move |cx| {
+        let walk = open.as_deref() == Some("walk");
+        olo_kit::open_window(WindowOptions::new("Menus", if walk { 194.0 } else { 420.0 }, 460.0), move |cx| {
             // (Once the window is up and has the keyboard.)
             if let Some(which) = open.clone() {
                 cx.after(std::time::Duration::from_millis(500), Msg::Open(which));
             }
-            Menus { said: "Nothing chosen yet.".into(), icons: true, sidebar: true }
+            Menus { said: "Nothing chosen yet.".into(), icons: true, sidebar: true, walk }
         });
     });
 }

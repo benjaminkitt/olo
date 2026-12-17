@@ -4432,6 +4432,13 @@ it.
   pressed, sets no sort and draws no arrow, and agents read its
   `ColumnHeader` as not clickable (before, every table's titles took a
   click, drew the arrow and sorted nothing: activity-sort, 2026-12-10).
+  A command can call `ListModel::focus_header(cx)` on a sortable list.
+  It lights the sorted column if visible, otherwise the first sortable
+  title in view. Left and Right move between visible sortable titles.
+  Space and Return sort as a click does. Escape or Down returns to the
+  rows with the selection intact. The list keeps its one Tab stop.
+  Agents see focus on the `ColumnHeader` node. Use
+  `ListModel::has_sortable_header()` to check the last layout.
   An app that has its rows and sorts them itself says, in its view's
   `body` before the list, `ListModel::sort_rows(cx, rows, |row, column|
   SortKey)`: what each of its rows has in the column sorted by, as a
@@ -5218,7 +5225,15 @@ it.
   its title does, hung from the title, which is lit while it's open
   (for an agent or a test: opened at a place of its own, a menu stood
   under another title, its own unlit); a title folded into the bar's
-  "more" title (a narrow window) opens nothing, its menu in "more"'s. `.tree(depth, is_last, guides)` paints continuous pixel-snapped
+  "more" title (a narrow window) opens nothing, its menu in "more"'s.
+  For keyboard commands, use `menu::focus_menu_bar(cx)` to open the
+  first title or `menu::open_menu_by_key(cx, title)` to open a menu by
+  its displayed title, even under More Menus. The first enabled row
+  lights up. Right opens a submenu or advances to the next title, even
+  from a submenu. Left closes a submenu or goes to the previous title.
+  Both directions wrap. More Menus counts as one title. Button and
+  context menus keep their own keys.
+  `.tree(depth, is_last, guides)` paints continuous pixel-snapped
   1 px BeOS hierarchy guides (`├─`, `└─`, `│`) for nested tree items
   (such as `TabStrip` child-tab switchers), `.detail(text)` adds quiet
   baseline-matched secondary metadata in `SMALL_SIZE`, and

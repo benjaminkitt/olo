@@ -230,6 +230,10 @@ struct Model {
     state: ListState,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    /// A command can put the list's keyboard on a title. It never
+    /// creates another Tab stop.
+    header_cursor: Option<usize>,
+    sortable: Option<Rc<[Column]>>,
     /// The widths the person dragged columns to, by their titles (a
     /// table whose columns come and go, as Activity's GPUs', keeps them).
     widths: HashMap<SharedString, f32>,
@@ -289,6 +293,8 @@ impl ListModel {
             state: ListState { multiple, ..Default::default() },
             scroll: ScrollHandle::new(),
             focus: FocusHandle::new(),
+            header_cursor: None,
+            sortable: None,
             widths: HashMap::new(),
             order: Vec::new(),
             arranged: false,
@@ -519,8 +525,34 @@ impl ListModel {
 
     /// Gives the list the keyboard.
     pub fn focus(&self, cx: &mut WindowCx) {
-        let focus = self.0.borrow().focus.clone();
+        let mut m = self.0.borrow_mut();
+        if m.header_cursor.take().is_some() {
+            cx.invalidate_owner();
+        }
+        let focus = m.focus.clone();
+        drop(m);
         focus.focus(cx);
+    }
+
+    /// Whether the last view of the list had a sortable header.
+    pub fn has_sortable_header(&self) -> bool {
+        self.0.borrow().sortable.is_some()
+    }
+
+    /// Give the keyboard to the sorted column or the first visible
+    /// sortable column. Call this from a command on the list's view.
+    /// Return and Space sort. Escape and Down return to the rows.
+    pub fn focus_header<V: View>(&self, cx: &mut Cx<V>) -> bool {
+        let mut m = self.0.borrow_mut();
+        let columns = header_choices(&m);
+        let Some(&first) = columns.first() else { return false };
+        m.header_cursor = Some(m.state.sort.map(|(i, _)| i).filter(|i| columns.contains(i)).unwrap_or(first));
+        m.typing = TypeSelect::default();
+        let focus = m.focus.clone();
+        drop(m);
+        focus.focus(cx);
+        cx.invalidate();
+        true
     }
 
     /// Whether the list has the keyboard.
@@ -726,6 +758,15 @@ struct Handlers {
 }
 
 impl Handlers {
+    fn sort_by(&self, model: &ListModel, column: usize, cx: &mut WindowCx) {
+        let Some(sort) = &self.sort else { return };
+        let mut m = model.0.borrow_mut();
+        let sorted = m.state.sort.filter(|(col, _)| *col == column);
+        m.state.sort = Some((column, sorted.is_none_or(|(_, ascending)| !ascending)));
+        drop(m);
+        sort(&(), cx);
+    }
+
     /// The selection changed: the app hears, and the view that holds
     /// the list says what it shows again (its rows' look).
     fn selected(&self, cx: &mut WindowCx) {
@@ -1053,6 +1094,10 @@ impl<V: View> IntoElement for ColumnListView<V> {
             let mut m = model.0.borrow_mut();
             m.rows = self.rows;
             m.row_height = self.row_height;
+            m.sortable = (self.header && self.handlers.sort.is_some() && self.columns.iter().any(|c| c.sorts)).then(|| self.columns.clone());
+            if !self.focused || m.sortable.is_none() {
+                m.header_cursor = None;
+            }
         }
         let (rows, row_h, columns, handlers, focused, bare) = (self.rows, self.row_height, self.columns.clone(), self.handlers.clone(), self.focused, self.bare);
         let (scroll, focus) = {
@@ -1267,6 +1312,8 @@ impl<V: View> IntoElement for ColumnListView<V> {
         // The list's own ground and frame, inside the frame's two lines
         // as it draws them (on device pixels from the list's own edges);
         // the header and bars go over it. It has the keyboard.
+        let focus_model = model.clone();
+        let in_header = model.0.borrow().header_cursor.is_some();
         let mut root = control_canvas(move |g, b, state| {
             let p = theme::palette();
             // Its rows sit where their own row height and scroll put them,
@@ -1276,16 +1323,21 @@ impl<V: View> IntoElement for ColumnListView<V> {
             crate::review::own_grid(g, b);
             if !bare {
                 style::fill_rect(g, style::inset(g, b, 2.0), style::c(p.list_background));
-                style::sunken(g, b, &p, state.focused);
+                style::sunken(g, b, &p, state.focused && !in_header);
             }
         })
-        .paint_key(u64::from(bare))
+        .paint_key(style::key((bare, in_header)))
         .relative()
         .size_full()
         .track_focus(&focus)
         .tab_stop()
         // (A selected row shows whether the list has the keyboard.)
-        .on_focus_changed(|_, cx| cx.invalidate_owner())
+        .on_focus_changed(move |focused, cx| {
+            if !focused {
+                focus_model.0.borrow_mut().header_cursor = None;
+            }
+            cx.invalidate_owner();
+        })
         .child(
             div()
                 .absolute()
@@ -1321,6 +1373,10 @@ impl<V: View> IntoElement for ColumnListView<V> {
         root.on_key_down(move |e: &KeyDownEvent, cx| {
             let k = &e.keystroke;
             let command = k.modifiers.control || k.modifiers.platform;
+            if !command && !k.modifiers.alt && key_model.0.borrow().header_cursor.is_some() {
+                header_key(&key_model, &handlers, &k.key, cx);
+                return;
+            }
             let page = ((f32::from(key_model.scroll().bounds().size.height) - 4.0) / row_h).floor().max(1.0) as isize;
             let last = rows.saturating_sub(1);
             // `by` rows on, or to a row.
@@ -1675,6 +1731,37 @@ fn rows_released(model: &ListModel, h: &Handlers, e: &MouseUpEvent, cx: &mut Win
     }
 }
 
+// Walk the columns in the order the user sees. A list can omit a
+// column or scroll a title completely out of view.
+fn header_choices(m: &Model) -> Vec<usize> {
+    let Some(columns) = &m.sortable else { return Vec::new() };
+    let bounds = m.scroll.bounds();
+    let widths = shown_widths(m, columns);
+    let sideways = widths.iter().sum::<f32>() > f32::from(bounds.size.width) + 0.5;
+    let cells = spans(&widths, bounds.left() + m.scroll.offset().x, bounds.right(), sideways);
+    order(m, columns).into_iter().zip(cells).filter_map(|(i, (left, right))| (columns[i].sorts && right > bounds.left() && left < bounds.right()).then_some(i)).collect()
+}
+
+fn header_key(model: &ListModel, handlers: &Handlers, key: &str, cx: &mut WindowCx) {
+    let mut m = model.0.borrow_mut();
+    let choices = header_choices(&m);
+    let at = choices.iter().position(|&c| Some(c) == m.header_cursor).unwrap_or(0);
+    match key {
+        "escape" | "down" => m.header_cursor = None,
+        "left" => m.header_cursor = choices.get(at.saturating_sub(1)).copied(),
+        "right" => m.header_cursor = choices.get(at + 1).or_else(|| choices.last()).copied(),
+        "enter" | "space" => {
+            drop(m);
+            if let Some(&column) = choices.get(at) {
+                handlers.sort_by(model, column, cx);
+            }
+        }
+        _ => return,
+    }
+    cx.stop_propagation();
+    cx.invalidate_owner();
+}
+
 /// The header: each column's title, sorted or not; dividers to drag;
 /// titles to drag sideways.
 fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers: &Handlers, parts: Parts, sideways: bool) -> Element {
@@ -1699,7 +1786,7 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
         let pressed = if let Some(Drag::Title { column, moved, .. }) = m.drag { Some(column).filter(|&c| moved || sorts(columns, c)) } else { None };
         let titles: Vec<(&SharedString, u8, bool)> = columns.iter().enumerate().map(|(i, c)| (&c.title, c.align as u8, sorts(columns, i))).collect();
         let widths: Vec<u32> = shown_widths(&m, columns).iter().map(|w| w.to_bits()).collect();
-        style::key((titles, widths, order(&m, columns), m.state.sort, pressed, sideways))
+        style::key((titles, widths, order(&m, columns), m.state.sort, m.header_cursor, pressed, sideways))
     };
     let (paint_model, paint_columns, paint_geometry) = (model.clone(), columns.clone(), geometry.clone());
     let (down_model, down_columns, down_geometry) = (model.clone(), columns.clone(), geometry.clone());
@@ -1710,6 +1797,10 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
         let (spans, order, shown) = paint_geometry(b);
         let m = paint_model.0.borrow();
         let sort = m.state.sort;
+        let cursor = m.header_cursor.and_then(|at| {
+            let visible = |i: usize| sorts(&paint_columns, order[i]) && spans[i].1 > shown.left() && spans[i].0 < shown.right();
+            order.iter().enumerate().find(|&(i, &column)| column == at && visible(i)).or_else(|| order.iter().enumerate().find(|&(i, _)| visible(i))).map(|(_, &column)| column)
+        });
         let pressed = if let Some(Drag::Title { column, moved, .. }) = m.drag { Some(column).filter(|&c| moved || sorts(&paint_columns, c)) } else { None };
         let colors = p.column_heading();
         style::vgradient(g, b, style::c(colors.gradient.0), style::c(colors.gradient.1));
@@ -1747,7 +1838,11 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
                 let seen = Bounds { origin: seen.origin, size: size(seen.size.width.max(px(0.0)), seen.size.height.max(px(0.0))) };
                 let clickable = seen.size.width > px(0.0) && sorts(&paint_columns, i);
                 let (value, selected) = (sorted.map(|(_, ascending)| SharedString::from(if ascending { "ascending" } else { "descending" })), Some(sorted.is_some()));
-                g.agent(agent::Node { role: "ColumnHeader", name: Some(col.title.clone()), value, bounds: seen, enabled: true, clickable, selected, ..Default::default() });
+                let focused = cursor == Some(i);
+                if focused && seen.size.width > px(4.0) {
+                    style::frame_rect(g, style::inset(g, seen, 1.0), style::c(p.keyboard_navigation));
+                }
+                g.agent(agent::Node { role: "ColumnHeader", name: Some(col.title.clone()), value, bounds: seen, enabled: true, clickable, selected, focused, ..Default::default() });
                 // Each divider resizes the column left of it.
                 if at != last && x1 >= shown.left() && x1 <= shown.right() {
                     g.set_cursor_style(CursorStyle::ResizeColumn, divider_at(x1, b));
@@ -1770,6 +1865,9 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
     .watch_scroll_x(&model.scroll())
     .on_mouse_down(MouseButton::Left, move |e, cx| {
         let b = cx.listener_bounds();
+        if down_model.0.borrow_mut().header_cursor.take().is_some() {
+            cx.invalidate_owner();
+        }
         let (spans, order, shown) = down_geometry(b);
         if !shown.contains(&e.position) {
             return;
@@ -1850,14 +1948,7 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
                     && e.position.x < x1
                     && b.contains(&e.position)
                 {
-                    {
-                        let mut m = up_model.0.borrow_mut();
-                        let sorted = m.state.sort.filter(|(col, _)| *col == column);
-                        m.state.sort = Some((column, sorted.is_none_or(|(_, ascending)| !ascending)));
-                    }
-                    if let Some(f) = &up_handlers.sort {
-                        f(&(), cx);
-                    }
+                    up_handlers.sort_by(&up_model, column, cx);
                 }
                 cx.invalidate_owner();
             }

@@ -1076,6 +1076,18 @@ keeps its windows' state itself (Terminal, Passwords) answers with
 Find Again, Find Previous) and `find_selection`; ⇧Return in a find bar
 is the bar's own.
 
+A command can open the first title with `menu::focus_menu_bar(cx)` or
+a particular menu with `menu::open_menu_by_key(cx, title)`. Pass the
+title as it appears in the window's language. The kit opens More Menus
+first if the title has folded into it. The first enabled item lights
+up. Return chooses it. Right opens a submenu or moves along the bar.
+Left backs out of a submenu or moves to the previous title.
+
+For a Sort by Column… command, call `list.focus_header(cx)` on the
+`ListModel` of the visible table. Left and Right move between sortable
+titles. Space or Return sorts, and a second press reverses the order.
+Down or Escape returns to the rows. Tab still visits the list once.
+
 A window says its menus at every body and at every key nothing else
 took (30 to 90 µs, measured: Viewer 29, Tracker 72, StyledEdit 92),
 so saying them must cost next to nothing. A menu's words are

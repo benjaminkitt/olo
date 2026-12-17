@@ -1,13 +1,14 @@
 //! The column list view: processes in columns, under a menu bar, with
 //! a context menu and a note of what was opened or chosen (to compare
 //! with a build from before a change: `tools/dev/kit-compare`).
+//! View > Sort by Column… gives the header the keyboard.
 //! `LIST_ROWS=N` makes it N rows long (to scroll, and to measure).
 
 use olo_kit::{
     Cx, Element, MenuBar, ParentElement as _, Pixels, Point, SharedString, Styled as _, View, WindowOptions, div,
     menu::{self, Menu},
     metrics as m, px,
-    widgets::{Column, ColumnListView, ListModel, StringView},
+    widgets::{Column, ColumnListView, ListModel, SortKey, StringView},
 };
 
 const ROWS: &[(&str, &str, &str)] = &[
@@ -70,7 +71,7 @@ impl Lists {
                 .key("v")
                 .item("Select All", "select-all")
                 .key("a"),
-            Menu::new("View").item("Wrap Lines", "wrap").checked(self.wrap),
+            Menu::new("View").item("Wrap Lines", "wrap").checked(self.wrap).separator().item("Sort by Column…", "sort"),
         ]
     }
 }
@@ -80,7 +81,7 @@ impl View for Lists {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
-            Msg::Opened(r) => self.last = row(r)[0].clone().into(),
+            Msg::Opened(r) => self.last = row(self.list.app_row(r))[0].clone().into(),
             Msg::Chose(command) => self.last = format!("chose {command}").into(),
             Msg::Context(at) => {
                 let menu = Menu::new("")
@@ -97,6 +98,7 @@ impl View for Lists {
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         match command {
+            "sort" => return self.list.focus_header(cx),
             "quit" => olo_kit::quit(),
             "close" => cx.close_window(),
             _ => {
@@ -112,11 +114,16 @@ impl View for Lists {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let columns = [Column::new("Name", 160.0), Column::new("CPU", 70.0).right(), Column::new("Memory", 90.0).right()];
-        let list = ColumnListView::new(cx, "procs", &self.list, columns, self.rows, |_: &Self, cell, g| {
-            cell.text(g, row(cell.row)[cell.column].clone());
+        self.list.sort_rows(cx, self.rows, |r, column| {
+            let text = &row(r)[column];
+            if column == 0 { SortKey::Text(text.clone()) } else { SortKey::Number(text.split_whitespace().next().unwrap().parse().unwrap()) }
+        });
+        let list = ColumnListView::new(cx, "procs", &self.list, columns, self.rows, |view: &Self, cell, g| {
+            cell.text(g, row(view.list.app_row(cell.row))[cell.column].clone());
         })
-        .row_key(|_, r| r as u64)
-        .type_select(|_, r| row(r)[0].clone().into())
+        .on_sort(|_, _| {})
+        .row_key(|v, r| v.list.app_row(r) as u64)
+        .type_select(|v, r| row(v.list.app_row(r))[0].clone().into())
         .on_open(cx.msg_with(|r: &usize| Msg::Opened(*r)))
         .on_context(cx.msg_with(|(_, at): &(usize, Point<Pixels>)| Msg::Context(*at)));
         let content = div().flex_1().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(div().flex_1().child(list)).child(StringView::new(format!("Opened: {}", self.last)).dim(true));
