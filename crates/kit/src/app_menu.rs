@@ -484,7 +484,7 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
     let app = !olo_kit_base::keys::app_id().is_empty();
     for menu in menus.iter().filter(|_| app) {
         for a in actions(menu) {
-            if a.shortcut.is_some() && !in_profile(&a.command) {
+            if a.shortcut.is_some() && !in_profile(a.keyed_as.unwrap_or(&a.command)) {
                 say(format!("{} ▸ {}: its keys aren’t in the keyboard profile (olo_protocol::app_keys, command “{}”)", menu.title, a.label, a.command));
             }
         }
@@ -577,6 +577,19 @@ mod tests {
         let mut menus = standard();
         crate::menu::resolve(&mut menus, false);
         assert_eq!(review(&menus), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn sharing_a_shortcut_preserves_the_command_the_menu_sends() {
+        let mut bar = standard();
+        bar[2] = Menu::new("View").item("Open Selection", "selection.open").keyed_as("open");
+        crate::menu::resolve(&mut bar, false);
+        let action = bar[2].find_action("selection.open").unwrap();
+        let (key, label) = olo_kit_base::keys::known("open", false).unwrap().keys.unwrap();
+        assert!(key.is_some());
+        assert_eq!(action.shortcut, key);
+        assert_eq!(action.keys.as_ref().unwrap().as_str(), label.as_ref());
+        assert!(review(&bar).is_empty());
     }
 
     #[test]

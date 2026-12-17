@@ -266,7 +266,7 @@ impl MessageTo {
 }
 
 impl ArmadaApp {
-    fn message_row(&self, from: MessageFrom) -> &MessageRow {
+    pub(super) fn message_row(&self, from: MessageFrom) -> &MessageRow {
         match from {
             MessageFrom::Agent => &self.agent_message,
             MessageFrom::Status => &self.status_message,

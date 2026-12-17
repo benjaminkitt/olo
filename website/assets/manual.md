@@ -240,11 +240,13 @@ For local work, **Terminal** keeps its shells inside a separate daemon (`olo-ter
 ![Olo Agent Armada showing a tree of agents with status markers, beside the Status Board’s Fleet view, each agent a ship with what it is doing under its name.](img/agent-armada-1to1-2x.webp)
 *Figure 3-1. Olo Agent Armada: a live multi-harness fleet (Claude Code, Codex, Antigravity, Pi) with status markers, Approvals, Status Board, Vault, Providers and Remote Agent Screens*
 
-For local and remote agent fleets alike, **Olo Agent Armada** (`olo-armada`, `olo-armadad`, and the `oa` CLI) connects over SSH and post-quantum CNSA 2.0 QUIC using in-memory `op://` SSH keys from Olo Passwords or 1Password, keeping persistent agent trees alive on the host across sleeps, reloads and network changes. Run it inside Olo Desktop or standalone (`Olo-Agent-Armada-x86_64.AppImage`), which needs x86_64 Linux, Wayland, and glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
+**Olo Agent Armada** (`olo-armada`, `olo-armadad`, and the `oa` CLI) connects over SSH and post-quantum CNSA 2.0 QUIC using in-memory `op://` SSH keys from Olo Passwords or 1Password, keeping agent trees alive through sleep, reloads and network changes. Run it inside Olo Desktop or standalone (`Olo-Agent-Armada-x86_64.AppImage`), which needs x86_64 Linux, Wayland, and glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
+
+Hold Command on Mac, Ctrl+Shift on Windows or Alt on BeOS. Press 9 to switch between Helm and Project, 1 to 8 for Project’s sidebar or 1 to 5 for Helm’s views. In Files, 1 to 4 change folder views. E focuses Message, U attaches a file and J opens a request for review. L locks the terminal or asks to unlock it.
 
 > **Try This:** Safe `/fork` and verified resume
 >
-> In Olo Agent Armada, forks open as clearly badged read-only lanes whose tree writes stay blocked until you click **Adopt Tree**, and every resume verifies the live harness conversation ID before sending a prompt.
+> Armada keeps forks read-only until you click **Adopt Tree**. On resume, Armada checks the live conversation ID before sending a prompt.
 
 ### Persistent Agent Trees, Approvals and Vaults
 

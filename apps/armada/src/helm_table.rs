@@ -17,13 +17,14 @@ pub(super) struct Position {
 struct List {
     model: ListModel,
     keys: Rc<Vec<Key>>,
+    actions: Vec<&'static str>,
     height: f32,
     restoring: Option<Position>,
 }
 
 impl Default for List {
     fn default() -> Self {
-        Self { model: ListModel::new(false), keys: Rc::default(), height: 1.0, restoring: None }
+        Self { model: ListModel::new(false), keys: Rc::default(), actions: Vec::new(), height: 1.0, restoring: None }
     }
 }
 
@@ -47,6 +48,8 @@ impl List {
         }
         let was = self.position(cx);
         self.keys = Rc::new(rows.iter().map(|r| r.key.clone()).collect());
+        self.actions.clear();
+        self.actions.extend(rows.iter().map(|r| r.action));
         self.height = height;
         let find = |key: &Key| self.keys.iter().position(|k| k == key);
         let mut state = self.model.state_mut();
@@ -78,6 +81,14 @@ pub(super) struct Table {
 }
 
 impl Table {
+    pub(super) fn selection(&self, page: Page, cx: &Cx<ArmadaApp>) -> Option<(&Key, &'static str)> {
+        let list = if page == Page::Needs || self.requests.model.is_focused(cx) { &self.requests } else { &self.projects };
+        let i = list.model.state().single()?;
+        let key = list.keys.get(i)?;
+        let label = if matches!(key.link, Link::Project(_)) { "Open Project" } else { *list.actions.get(i)? };
+        Some((key, label))
+    }
+
     pub fn cancel_restore(&mut self) {
         self.projects.restoring = None;
         self.requests.restoring = None;
@@ -669,7 +680,7 @@ impl ArmadaApp {
     }
 
     fn helm_sections(&self, w: f32, compact: bool, cx: &Cx<Self>) -> Element {
-        let pages = [("Overview", "helm", Page::Overview), ("Needs You", "requests", Page::Needs), ("Job History", "history", Page::History)];
+        let pages = PAGES;
         let page = self.helm.view.page;
         let requests = self.request_count();
         if compact {
@@ -979,7 +990,7 @@ impl ArmadaApp {
         let now = olo_armada_proto::now_ms();
         let width = f32::from(cx.viewport_size().width);
         let tall = f32::from(cx.viewport_size().height) - if self.standalone_csd { CSD_BAR_HEIGHT } else { 0. } - olo_kit::menu::BAR_HEIGHT;
-        let narrow = width < 850.;
+        let narrow = width < SIDEBAR_THRESHOLD;
         let side_only = narrow && self.helm.sidebar;
         let sidebar = if narrow { 0. } else { SIDEBAR_DEFAULT };
         let pane = width - sidebar;

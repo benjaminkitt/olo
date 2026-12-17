@@ -275,8 +275,73 @@ impl ArmadaApp {
     }
 }
 
+const SIDEBAR_THRESHOLD: f32 = 850.;
+const PAGES: [(&str, &str, Page); 3] = [("Overview", "helm", Page::Overview), ("Needs You", "requests", Page::Needs), ("Job History", "history", Page::History)];
+const COMMANDS: [&str; 5] = ["helm.overview", "helm.needs", "helm.history", "helm.table", "helm.tiles"];
+
 impl ArmadaApp {
-    pub(super) fn helm_menus(&self) -> Vec<Menu> {
+    fn helm_selection(&self, cx: &Cx<Self>) -> Option<(Key, &'static str)> {
+        if self.helm.sidebar && f32::from(cx.viewport_size().width) < SIDEBAR_THRESHOLD {
+            return None;
+        }
+        let page = self.helm.view.page;
+        let (key, label) = if page == Page::History {
+            (self.helm.history.open_key()?, "Open Job")
+        } else if self.active_tiles() {
+            (self.helm.deck.position(cx).focused?, "Open Agent")
+        } else {
+            let (key, label) = self.helm.table.selection(page, cx)?;
+            (key.clone(), label)
+        };
+        // Reconnect and Update have their own controls.
+        self.still_in_helm(&key).then_some((key, label))
+    }
+
+    pub(super) fn helm_open(&mut self, review: bool, cx: &mut Cx<Self>) {
+        if let Some((key, _)) = self.helm_selection(cx)
+            && (!review || matches!(key.link, Link::Request(_) | Link::Signing(_)))
+        {
+            self.helm_message(Message::Open(key), cx);
+        } else if review {
+            self.helm_message(Message::Page(Page::Needs), cx);
+        }
+    }
+
+    pub(super) fn helm_shortcut(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if command == "request.review" {
+            self.helm_open(true, cx);
+        } else if let Some(i) = COMMANDS.iter().position(|&name| name == command) {
+            if let Some((_, _, page)) = PAGES.get(i) {
+                self.helm_message(Message::Page(*page), cx);
+            } else {
+                self.helm_message(Message::Page(Page::Overview), cx);
+                self.helm_message(Message::Tiles(i == 4), cx);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn helm_menus(&self, cx: &Cx<Self>) -> Vec<Menu> {
+        let narrow = f32::from(cx.viewport_size().width) < SIDEBAR_THRESHOLD;
+        let mut view = Menu::new("View").item(if narrow && !self.helm.sidebar { "Show Sidebar" } else { "Hide Sidebar" }, "sidebar").enabled(narrow).separator();
+        for (i, (label, _, page)) in PAGES.into_iter().enumerate() {
+            view = shortcuts::numbered(view.item(label, COMMANDS[i]).checked(self.helm.view.page == page), i);
+        }
+        view = view.separator();
+        for (i, name) in [(3, "Table"), (4, "Tiles")] {
+            let selected = self.helm.view.page == Page::Overview && self.helm.view.tiles == (i == 4);
+            view = shortcuts::numbered(view.item(name, COMMANDS[i]).checked(selected), i);
+        }
+        let selected = self.helm_selection(cx);
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1))
+            .separator()
+            .item(selected.as_ref().map_or("Open", |(_, label)| *label), "files:open")
+            .enabled(selected.is_some())
+            .item("Review…", "request.review")
+            .separator()
+            .item("Project", "project");
         vec![
             Menu::new("Armada").app_items(None).item("Manage Hosts…", "host.manage").item("Set Up New Host…", "host.setup").close_quit(),
             Menu::new("Edit")
@@ -289,7 +354,9 @@ impl ArmadaApp {
                 .separator()
                 .item("Find…", "edit.find")
                 .key("f"),
-            olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Project", "project"),
+            Menu::new("Project").item("New Project…", "project.new"),
+            view,
+            go.keyed_as("mode.switch"),
         ]
     }
 }

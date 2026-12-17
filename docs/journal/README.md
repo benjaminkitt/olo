@@ -18,6 +18,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Set a memory limit for each page in Browser](2026-12-17/095132-set-a-memory-limit-for-each-page-in-browser.png)
 
+### Keyboard shortcuts in Armada’s View menu
+
+*09:50* — With the Mac profile, press ⌥⌘4 to open Jobs from any project page. Press ⌘9 to switch between Project and Helm, or ⌘L to lock the visible terminal. Pressing ⌘L again asks before unlocking.
+
+![Keyboard shortcuts in Armada’s View menu](2026-12-17/095049-keyboard-shortcuts-in-armada-s-view-menu.png)
+
 ### Pi shows how to sign in
 
 *08:54* — On the same host with no credentials, Providers now says “Not signed in” and offers two ways to set up Pi.

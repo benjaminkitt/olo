@@ -34861,3 +34861,30 @@ Pi की auth.json और models.json फ़ाइलें जाँचें�
 
 Use /login in Pi or set a provider API key.
 Pi में /login चलाएँ या प्रदाता की API कुंजी सेट करें।
+
+Find Agents…
+एजेंट खोजें…
+
+Focus Message
+संदेश पर फ़ोकस करें
+
+Helm / Project
+Helm / प्रोजेक्ट
+
+Section 5
+अनुभाग 5
+
+Section 6
+अनुभाग 6
+
+Section 7
+अनुभाग 7
+
+Section 8
+अनुभाग 8
+
+Switch Project…
+प्रोजेक्ट बदलें…
+
+Status Views
+स्थिति के दृश्य

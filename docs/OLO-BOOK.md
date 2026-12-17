@@ -937,6 +937,23 @@ enters a folder. The confirmation button sends the selected paths to
 the caller. Use `file_panel::show_here` to open it over the window that
 asked for it.
 
+In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
+or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
+1 through 8 follow the sidebar, with the selected agent on 4. When the
+file manager is in front, 1 through 4 change folder views. In Helm,
+1 through 5 select Overview, Needs You, Job History, Table and Tiles.
+Press P to switch projects. The View and Go menus show the keys for
+the current window.
+
+With the same modifier, E focuses Message, U attaches a file and J
+opens a request for review without answering it. L locks the visible
+agent or job terminal. Press it again to ask to unlock the terminal.
+Cancel is the default. Plain Ctrl+L still goes to the terminal program.
+
+To jump to List, Board, Fleet, Jobs or Ports in Status, press 1 through
+5 with Option+Command on Mac, Ctrl+Alt on Windows or Alt+Opt on BeOS.
+The View ▸ Status Views menu shows these shortcuts.
+
 Armada’s **Change Harness or Model…** opens a sheet from the Agent menu
 or the agent’s row menu. It reads the host’s preview on a worker and
 asks the person to confirm the change. A different harness takes over

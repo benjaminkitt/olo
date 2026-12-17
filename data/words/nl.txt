@@ -34858,3 +34858,30 @@ Controleer de bestanden auth.json en models.json van Pi.
 
 Use /login in Pi or set a provider API key.
 Gebruik /login in Pi of stel een API-sleutel van de aanbieder in.
+
+Find Agents…
+Agents zoeken…
+
+Focus Message
+Focus op bericht zetten
+
+Helm / Project
+Helm / Project
+
+Section 5
+Onderdeel 5
+
+Section 6
+Onderdeel 6
+
+Section 7
+Onderdeel 7
+
+Section 8
+Onderdeel 8
+
+Switch Project…
+Van project wisselen…
+
+Status Views
+Statusweergaven

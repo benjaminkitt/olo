@@ -227,11 +227,7 @@ impl ArmadaApp {
         };
         let stack = || div().flex().flex_col().w_full().flex_shrink_0();
         if !full {
-            let names = LONG_TABS.iter().zip(&badges).map(|(name, badge)| match badge {
-                Some((n, _)) => format!("{} ({n})", tr(name)).into(),
-                None => tr(name).into(),
-            }).collect();
-            let menu = MenuField::new("project-sections", names, self.tab.index()).width(menu_width).name("Project views").on_change(cx.msg_with(|i: &usize| Msg::SelectTab(*i)));
+            let menu = self.section_menu("project-sections", "Project views", &badges, cx).width(menu_width);
             let alerts = (self.tab != MainTab::TokenPool && badges[MainTab::TokenPool.index()].is_some()).then(|| tab(MainTab::TokenPool, "key"));
             return (menu.into_element(), alerts);
         }

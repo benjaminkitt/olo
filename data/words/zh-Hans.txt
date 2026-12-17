@@ -34560,3 +34560,30 @@ Check Pi’s auth.json and models.json files.
 
 Use /login in Pi or set a provider API key.
 请在 Pi 中运行 /login 或设置提供商的 API 密钥。
+
+Find Agents…
+查找智能体…
+
+Focus Message
+聚焦消息输入框
+
+Helm / Project
+Helm / 项目
+
+Section 5
+分区 5
+
+Section 6
+分区 6
+
+Section 7
+分区 7
+
+Section 8
+分区 8
+
+Switch Project…
+切换项目…
+
+Status Views
+状态视图

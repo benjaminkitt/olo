@@ -65,6 +65,7 @@ mod screens_host;
 mod screens_tab;
 mod settings_notice;
 mod shell;
+mod shortcuts;
 mod sidebar_filter;
 #[cfg(test)]
 mod table_sorts;
@@ -1713,15 +1714,10 @@ impl ArmadaApp {
     /// None while disconnected, viewing a shell or file manager, on tabs without a bar, when a
     /// bar gave way in a short tab, or while another text field (a pin's own input or search) has focus.
     pub(crate) fn active_message_bar(&self, cx: &Cx<Self>) -> Option<message_row::MessageFrom> {
-        if self.is_disconnected() || self.any_search_focused(cx) {
+        if self.any_search_focused(cx) || self.tab == MainTab::Pins && self.pins_pane.fields().any(|f| f.is_focused(cx)) {
             return None;
         }
-        match self.tab {
-            MainTab::Agent if self.shown_file_manager().is_none() && self.current_agent().is_some_and(|a| a.cli != CliKind::Command) => Some(message_row::MessageFrom::Agent),
-            MainTab::Board if self.status_bar_drawn => Some(message_row::MessageFrom::Status),
-            MainTab::Pins if self.pins_bar_drawn && !self.pins_pane.fields().any(|f| f.is_focused(cx)) => Some(message_row::MessageFrom::Pins),
-            _ => None,
-        }
+        self.visible_bar()
     }
 
     /// A focused read-only preview/reader [`olo_kit::widgets::TextView`] on the active tab:
@@ -2977,6 +2973,8 @@ impl ArmadaApp {
             }
         }
         let menu = menu
+            .item(if self.quick.action(0).is_some() { "Answer…" } else { "Review Request…" }, "request.review")
+            .enabled(self.can_review_request())
             .item("Focus Request", "agent.focus_request")
             .enabled(self.tab == MainTab::Agent && cur.as_ref().is_some_and(|a| matches!(a.state, AgentState::WaitingApproval(_))))
             .item("Interrupt", "agent.interrupt")
@@ -3109,7 +3107,7 @@ impl ArmadaApp {
 
     fn menus(&mut self, cx: &mut Cx<Self>) -> Vec<Menu> {
         if self.helm.active {
-            return self.helm_menus();
+            return self.helm_menus(cx);
         }
         let cur = self.current_agent();
         let has_agent = cur.is_some();
@@ -3190,7 +3188,13 @@ impl ArmadaApp {
             .item("Find…", "edit.find")
             .key("f")
             .enabled(!self.is_disconnected() && !self.connecting)
+            .item("Find Agents…", "edit.agents")
+            .enabled(!self.is_disconnected() && !self.connecting)
             .separator()
+            .item("Focus Message", "message.focus")
+            .enabled(self.visible_bar().is_some())
+            .item("Attach…", "message.attach")
+            .enabled(self.attach_target(cx).is_some())
             .item("Earlier Message", "message.earlier")
             .shortcut(olo_kit_base::keys::Shortcut { key: olo_kit::keys::evdev("up"), shift: false, command: false, alt: true })
             .enabled(earlier_msg)
@@ -3228,28 +3232,9 @@ impl ArmadaApp {
             Some(split) => (if !split.collapsed() && !split.gave_way() { "Hide Preview" } else { "Show Preview" }, !split.gave_way()),
             None => ("Show Preview", false),
         };
-        let mut view_menu = Menu::new("View")
-            .item(sidebar_label, "sidebar")
-            .key("s")
-            .item(preview_label, "preview")
-            .enabled(preview_enabled)
-            .separator()
-            .item("Agent", "tab.agent")
-            .checked(self.tab == MainTab::Agent)
-            .item("Status", "tab.board")
-            .checked(self.tab == MainTab::Board)
-            .item("Agent Pins", "tab.pins")
-            .checked(self.tab == MainTab::Pins)
-            .item("Vault", "tab.vault")
-            .checked(self.tab == MainTab::Vault)
-            .item("MCPs & Skills", "tab.integrations")
-            .checked(self.tab == MainTab::Integrations)
-            .item("Providers", "tab.pool")
-            .checked(self.tab == MainTab::TokenPool)
-            .item("Agent Screens", "tab.screens")
-            .checked(self.tab == MainTab::Screens)
-            .item("Activity", "tab.activity")
-            .checked(self.tab == MainTab::Activity)
+        let mut view_menu = Menu::new("View").item(sidebar_label, "sidebar").key("s").item(preview_label, "preview").enabled(preview_enabled).separator();
+        view_menu = self
+            .sections(view_menu, files_shown)
             .separator()
             .item("Collapse All", "tree.fold-all")
             .enabled(!self.is_disconnected() && self.side_foldable_open > 0)
@@ -3324,10 +3309,16 @@ impl ArmadaApp {
                 .item("Close File Manager", "files.close")
         });
         let mut all = vec![armada_menu, edit_menu];
+        if jobs_shown {
+            let job = Menu::new("Job");
+            let job = if self.job_lock_visible() { self.jobs_pane.output_lock.borrow().menu_item(job, "job.toggle_lock") } else { job.item("Unlock Terminal…", "job.toggle_lock").enabled(false) };
+            all.push(job.keyed_as("terminal.lock"));
+        }
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
-        all.extend(screens_shown.then(|| self.screens_menu(Menu::new("Screen"))));
-        all.extend([tree_menu, agent_menu, view_menu, olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Helm", "helm")]);
+        all.extend(screens_shown.then(|| self.screen_controls(cx)));
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").item("Helm", "helm");
+        all.extend([tree_menu, agent_menu, view_menu, go.keyed_as("mode.switch")]);
         all
     }
 
@@ -4780,6 +4771,7 @@ impl View for ArmadaApp {
             "vault.add" => self.message(Msg::OpenVaultAddDialog, cx),
             "vault.import" => self.message(Msg::OpenVaultImportDialog, cx),
             "lead.launch" => self.message(Msg::OpenLaunchLeadDialog(None), cx),
+            "project.new" if self.helm.active => self.helm_message(helm::Message::NewProject, cx),
             "project.new" => self.message(Msg::OpenNewProject, cx),
             "project.rename" => self.message(Msg::OpenRenameProject, cx),
             "project.folder" => self.message(Msg::ChooseProjectFolder, cx),
@@ -4793,6 +4785,7 @@ impl View for ArmadaApp {
             }
             // (The Files menu's: the shown file manager's own commands, and Edit's while it is
             // shown, its Navigator's field taking Copy and Paste while its location is edited.)
+            "files:open" if self.helm.active => self.helm_open(false, cx),
             forwarded if forwarded.starts_with("files:") => {
                 let command = forwarded.trim_start_matches("files:").to_owned();
                 if let Some(fm) = self.shown_file_manager() {
@@ -4854,14 +4847,10 @@ impl View for ArmadaApp {
                     self.jobs_pane.focus_search(cx);
                 } else if self.tab == MainTab::Screens && self.screens_ready() && self.screens_pane.has_any_screens() {
                     self.screens_pane.focus_search(cx);
+                } else if self.tab == MainTab::Integrations && self.integrations.filter_drawn {
+                    self.integrations.filter.focus(cx);
                 } else {
-                    if self.side_pane.collapsed() {
-                        self.side_pane.toggle();
-                    }
-                    self.side_pane.show_pane();
-                    self.sidebar_find_requested = true;
-                    self.sidebar_search.update(cx, |s, cx| s.focus(cx));
-                    cx.invalidate();
+                    self.find_agents(cx);
                 }
             }
             "tree.fold-all" => self.message(Msg::FoldAll(true), cx),
@@ -4886,6 +4875,7 @@ impl View for ArmadaApp {
                 }
             }
             "close" | "quit" => cx.close_window(),
+            "sidebar" if self.helm.active => self.helm_message(helm::Message::Sidebar(!self.helm.sidebar), cx),
             "sidebar" => {
                 self.side_pane.toggle();
                 self.persist_profile();
@@ -4899,18 +4889,10 @@ impl View for ArmadaApp {
                     cx.invalidate();
                 }
             }
-            "tab.agent" => self.message(Msg::SelectTab(0), cx),
-            "tab.board" => self.message(Msg::SelectTab(MainTab::Board.index()), cx),
-            "tab.pins" => self.message(Msg::SelectTab(MainTab::Pins.index()), cx),
             "pins.fold-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(true))), cx),
             "pins.open-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(false))), cx),
-            "tab.vault" => self.message(Msg::SelectTab(MainTab::Vault.index()), cx),
-            "tab.integrations" => self.message(Msg::SelectTab(MainTab::Integrations.index()), cx),
             "integrations.servers" | "integrations.skills" => self.message(Msg::Integrations(integrations_tab::Action::View(command == "integrations.skills")), cx),
-            "tab.pool" => self.message(Msg::SelectTab(MainTab::TokenPool.index()), cx),
-            "tab.screens" => self.message(Msg::SelectTab(MainTab::Screens.index()), cx),
-            "screens.stop" | "screens.delete" | "screens.take-control" => self.screens_menu_command(command, cx),
-            "tab.activity" => self.message(Msg::SelectTab(MainTab::Activity.index()), cx),
+            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" => self.screens_menu_command(command, cx),
             "term.bigger" => self.message(Msg::TerminalLook(TerminalLook::Bigger), cx),
             "term.smaller" => self.message(Msg::TerminalLook(TerminalLook::Smaller), cx),
             "term.default-size" => self.message(Msg::TerminalLook(TerminalLook::DefaultSize), cx),
@@ -4973,7 +4955,11 @@ impl View for ArmadaApp {
                 let said = send_keys(self.current_agent().map(|a| a.cli)).into_iter().find(|(_, k)| *k == key).map_or_else(|| key.clone(), |(label, _)| olo_kit::words::tr(label).to_owned());
                 self.message(Msg::SendKey(key, said), cx);
             }
-            "agent.toggle_lock" => self.message(Msg::ToggleTerminalLock, cx),
+            "agent.toggle_lock" => {
+                if self.agent_lock_visible() {
+                    self.message(Msg::ToggleTerminalLock, cx);
+                }
+            }
             "agent.elevation_end" => self.message(Msg::ElevationEnd, cx),
             command if command.starts_with("agent.elevate.") => {
                 if let Ok(minutes) = command["agent.elevate.".len()..].parse() {
@@ -5008,7 +4994,8 @@ impl View for ArmadaApp {
             "effort.persistent" => self.message(Msg::SetEffort(Effort::Persistent), cx),
             "effort.ultra" => self.message(Msg::SetEffort(Effort::Ultra), cx),
             "effort.max" => self.message(Msg::SetEffort(Effort::Max), cx),
-            _ => return false,
+            _ if self.helm.active => return self.helm_shortcut(command, cx),
+            _ => return self.project_shortcut(command, cx),
         }
         true
     }
@@ -5093,6 +5080,7 @@ impl View for ArmadaApp {
         if self.tab != MainTab::Board || self.is_disconnected() {
             self.jobs_pane.let_go();
         }
+        self.jobs_pane.output_drawn = false;
         let active_page = if self.is_disconnected() {
             self.build_disconnected_alert(cx, rest_w - self.page_insets(), tab_h)
         } else {
@@ -5114,15 +5102,7 @@ impl View for ArmadaApp {
             right_workspace.child(active_page)
         } else {
             let (tab_badges, _) = self.tab_badges();
-            let names: Vec<SharedString> = LONG_TABS
-                .iter()
-                .zip(&tab_badges)
-                .map(|(name, badge)| match badge {
-                    Some((count, _)) => SharedString::from(format!("{} ({count})", olo_kit::words::tr(name))),
-                    None => SharedString::from(*name),
-                })
-                .collect();
-            let section = MenuField::new("armada-section", names, self.tab.index()).name("Section").on_change(cx.msg_with(|i: &usize| Msg::SelectTab(*i)));
+            let section = self.section_menu("armada-section", "Section", &tab_badges, cx);
             // Keep Section on the left, clear of a dialog over the project.
             let in_head = !in_bar && self.settings_unread.is_none();
             let inset = m::WINDOW_INSET - gutter;
@@ -12379,6 +12359,9 @@ mod tree_rows {
             app.agents = vec![sam, agent("ana", AgentState::Working)];
             app.choose_agent("sam".into());
             app.sync_terminal_for_selected(cx);
+            assert!(!app.agent_lock_visible());
+            let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: Vec::new() };
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
             assert!(app.command("agent.toggle_lock", cx));
         });
         ask(&window, |app, cx| {
@@ -12392,6 +12375,9 @@ mod tree_rows {
         ask(&window, |app, cx| {
             assert!(app.terminal.read(cx).is_locked(), "a late answer unlocked the terminal");
             assert!(app.unlocked_terminals.is_empty());
+            assert!(!app.agent_lock_visible());
+            let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: Vec::new() };
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
             assert!(app.command("agent.toggle_lock", cx));
         });
         ask(&window, |app, cx| {
@@ -14187,54 +14173,34 @@ mod tree_rows {
         window.close();
     }
 
-    /// A file manager's keys (⌘1 to ⌘4, ⌘O, ⌘↑, ⌘[ and ⌘], ⇧⌘G, and their forms on Windows' and
-    /// BeOS' keys) are its menus' only while it is shown: with an agent's terminal in front
-    /// the bar holds nothing on them, so the terminal sends them on to its program as
-    /// before (it keeps a command-key chord back only for an item of the bar). One key of
-    /// each set: Icon View's, ⌘1, Ctrl+Shift+1 and Alt+1.
     #[test]
-    fn a_file_managers_keys_are_a_terminals_program_while_it_is_in_front() {
-        use olo_protocol::shortcuts::{Chord, KeyboardProfile, Platform};
+    fn numbers_change_the_files_view_only_while_files_are_in_front() {
+        use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+        if !crate::projects::test_host::alone_in("en", "tree_rows::numbers_change_the_files_view_only_while_files_are_in_front") {
+            return;
+        }
         let _lint = olo_kit::lint::Lint::new();
+        olo_kit_base::keys::set_app_id(APP_ID);
         let dir = crate::test_dir::TestDir::new("files-keys-test");
         let window = agent_then_files("files-keys-test", dir.join("d.sock"), |_, _| ());
-        // (The bar's commands on `key` with the keys of `platform`, as the app's own entries
-        // give each its keys.)
-        let bound = |platform: Platform, key: &'static str| {
-            let profile = KeyboardProfile::builtin(platform);
-            let key: Chord = key.parse().unwrap();
-            ask(&window, move |app, cx| {
-                fn commands(items: &[olo_kit::menu::MenuItem], out: &mut Vec<String>) {
-                    for item in items {
-                        match item {
-                            olo_kit::menu::MenuItem::Action(a) => out.push(a.command.to_string()),
-                            olo_kit::menu::MenuItem::Submenu(m) => commands(&m.items, out),
-                            olo_kit::menu::MenuItem::Separator => {}
-                        }
-                    }
-                }
-                let mut all = Vec::new();
-                for menu in app.menus(cx) {
-                    commands(&menu.items, &mut all);
-                }
-                all.retain(|command| {
-                    let keys = olo_protocol::app_keys::app_key(APP_ID, command).and_then(|e| olo_protocol::shortcuts::entry(e.id)).map(|e| e.keys(&profile)).unwrap_or_default();
-                    keys.iter().any(|k| k.single() == Some(key))
+        let first = |command: &str| {
+            for platform in Platform::ALL {
+                olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
+                let chosen = ask(&window, |app, cx| {
+                    let mut menus = app.menus(cx);
+                    olo_kit::menu::resolve(&mut menus, true);
+                    olo_kit::menu::find_shortcut(&menus, &olo_kit::Keystroke::parse("ctrl-shift-1").unwrap())
                 });
-                all
-            })
+                assert_eq!(chosen.as_deref(), Some(command), "{platform:?}");
+            }
         };
-        for (platform, key) in [(Platform::Mac, "Cmd+1"), (Platform::Windows, "Ctrl+Shift+1"), (Platform::Beos, "Alt+1")] {
-            assert_eq!(bound(platform, key), ["files:view-icons"], "{key} isn't Icon View's with a file manager in front");
-        }
+        first("files:view-icons");
         ask(&window, |app, cx| {
             app.choose_agent("a".into());
             app.sync_terminal_for_selected(cx);
             cx.invalidate();
         });
-        for (platform, key) in [(Platform::Mac, "Cmd+1"), (Platform::Windows, "Ctrl+Shift+1"), (Platform::Beos, "Alt+1")] {
-            assert_eq!(bound(platform, key), Vec::<String>::new(), "{key} is the bar's with a terminal in front");
-        }
+        first("tab.board");
         window.close();
     }
 }
@@ -15899,9 +15865,7 @@ mod narrow_pages {
 
 /// Chords pressed in the Agent tab's terminal, as a person presses them: what the menu bar
 /// has goes by the terminal to the bar, what it keeps goes to its program as its lock lets it.
-/// Each test runs alone, in a process of its own, as Olo Agent Armada (its id), once with a
-/// Mac's keys (⌘, which app_server sends Olo's terminals as the right Ctrl with Shift) and
-/// once with Windows' (Ctrl the command key): the keyboard's profile is the process's.
+/// Each profile runs in its own process because every window shares the keyboard profile.
 #[cfg(test)]
 mod command_keys {
     use super::*;
@@ -15914,16 +15878,15 @@ mod command_keys {
     const KEYS: &str = "OLO_ARMADA_TEST_KEYS";
 
     /// The keys of the run of `test` this is, Olo Agent Armada's id and that platform's
-    /// profile set; none in the run that starts them, once with a Mac's keys and once with
-    /// Windows', each alone in a process of its own.
+    /// profile set. Run each profile in its own process.
     fn keys_of_run(test: &str) -> Option<Platform> {
         if let Ok(keys) = std::env::var(KEYS) {
-            let platform = if keys == "windows" { Platform::Windows } else { Platform::Mac };
+            let platform = Platform::ALL.into_iter().find(|p| p.name() == keys).unwrap();
             olo_kit_base::keys::set_app_id("olo.armada");
             olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
             return Some(platform);
         }
-        for keys in ["mac", "windows"] {
+        for keys in Platform::ALL.map(|p| p.name()) {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture", "--test-threads", "1"])
                 .env(KEYS, keys)
@@ -15960,6 +15923,7 @@ mod command_keys {
     /// The keyboard to the Agent tab's terminal, shown.
     fn to_terminal(window: &WindowHandle<ArmadaApp>) {
         ask(window, |app, cx| {
+            app.close_picker(cx);
             app.tab = MainTab::Agent;
             app.terminal.focus(cx);
             cx.invalidate();
@@ -15972,9 +15936,7 @@ mod command_keys {
     /// it), and the window still answering.
     fn press_command(window: &WindowHandle<ArmadaApp>, chord: &str, platform: Platform) {
         let chord = chord.to_owned();
-        ask(window, move |_, cx| if platform == Platform::Mac { cx.headless_command_key(&chord) } else { cx.headless_key(&chord) })
-            .recv_timeout(WAIT)
-            .expect("the display thread takes the chord");
+        ask(window, move |_, cx| if platform == Platform::Windows { cx.headless_key(&chord) } else { cx.headless_command_key(&chord) }).recv_timeout(WAIT).expect("the display thread takes the chord");
         ask(window, |_, _| ());
     }
 
@@ -16026,6 +15988,29 @@ mod command_keys {
         typed.try_iter().flat_map(|w| w.bytes).collect()
     }
 
+    #[test]
+    fn section_keys_leave_plain_control_with_the_shell() {
+        let Some(platform) = keys_of_run("command_keys::section_keys_leave_plain_control_with_the_shell") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, typed) = on_agent(CliKind::Command);
+        press_command(&window, "ctrl-shift-l", platform);
+        assert_eq!(sent(&typed), b"", "a shell has no lock, but its shortcut is reserved");
+        press(&window, "ctrl-l");
+        assert_eq!(sent(&typed), [12]);
+        press_command(&window, "ctrl-shift-1", platform);
+        assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
+        press_command(&window, if platform == Platform::Windows { "ctrl-alt-4" } else { "ctrl-alt-shift-4" }, platform);
+        assert_eq!(ask(&window, |app, _| app.board_pane.view), board::BoardView::Jobs);
+        press_command(&window, &chord_of(&window, "tab.agent"), platform);
+        assert_eq!(ask(&window, |app, _| app.tab), MainTab::Agent);
+        press_command(&window, "ctrl-shift-9", platform);
+        assert!(ask(&window, |app, _| app.helm.active));
+        press_command(&window, "ctrl-shift-2", platform);
+        assert!(ask(&window, |app, cx| app.menus(cx).iter().any(|m| m.find_action("helm.needs").is_some_and(|a| a.checked))));
+        assert!(sent(&typed).is_empty());
+        window.close();
+    }
+
     /// Each chord the bar has, pressed in the terminal, is the bar's, and its program is sent
     /// nothing of it; Ctrl+E, which no item has, is the program's where the lock lets it
     /// type: in each of the terminal's locks (an agent's locked and unlocked, a shell's, a
@@ -16036,11 +16021,12 @@ mod command_keys {
     fn the_bars_chords_pressed_in_the_terminal_are_the_bars_in_each_lock() {
         let Some(platform) = keys_of_run("command_keys::the_bars_chords_pressed_in_the_terminal_are_the_bars_in_each_lock") else { return };
         let _lint = olo_kit::lint::Lint::new();
-        let (window, typed) = on_agent(CliKind::Claude);
+        let (window, _) = on_agent(CliKind::Claude);
         let say = ask(&window, |app, _| match app.current_agent().map(|a| app.terminal_lock(&a)) {
             Some(Lock::Locked(say)) => say,
             other => panic!("an agent's terminal is locked: {other:?}"),
         });
+        window.close();
         let locks = [
             ("locked", Lock::Locked(say.clone()), false),
             ("unlocked", Lock::Unlocked(say), true),
@@ -16049,25 +16035,32 @@ mod command_keys {
             ("an ended job's", Lock::Ended { why: "The job has ended.".into(), was_live: true }, false),
         ];
         for (name, lock, types) in locks {
+            // Entering Helm detaches the terminal. Start each lock on a fresh
+            // agent and try Helm last so every key reaches a live view.
+            let (window, typed) = on_agent(CliKind::Claude);
             let set = lock.clone();
             ask(&window, move |app, cx| app.terminal.update(cx, |t, cx| t.set_lock(set, cx)));
             to_terminal(&window);
-            let chords = ask(&window, bar_chords);
+            let mut chords = ask(&window, bar_chords);
+            chords.sort_by_key(|(_, command)| command == "helm");
             assert!(chords.iter().any(|(_, c)| c == "refresh"), "{name}: the bar's chords: {chords:?}");
             let _ = sent(&typed);
+            assert!(!chords.iter().any(|(c, _)| c == "ctrl-e"), "Ctrl+E is an item's");
+            press(&window, "ctrl-e");
+            assert_eq!(sent(&typed), if types { b"\x05".to_vec() } else { Vec::new() }, "{name}: Ctrl+E");
             for (chord, command) in &chords {
                 press_command(&window, chord, platform);
                 assert_eq!(sent(&typed), b"", "{name}: {command}'s {chord} was sent to the program");
+                if command == "helm" {
+                    break;
+                }
                 // (What it did undone where it moves the keyboard: another tab, a field.)
                 let set = lock.clone();
                 ask(&window, move |app, cx| app.terminal.update(cx, |t, cx| t.set_lock(set, cx)));
                 to_terminal(&window);
             }
-            assert!(!chords.iter().any(|(c, _)| c == "ctrl-e"), "Ctrl+E is an item's");
-            press(&window, "ctrl-e");
-            assert_eq!(sent(&typed), if types { b"\x05".to_vec() } else { Vec::new() }, "{name}: Ctrl+E");
+            window.close();
         }
-        window.close();
     }
 
     /// What `tools/dev/armada-copy-check` pressed by hand, until this: in a shell's terminal, Edit ▸

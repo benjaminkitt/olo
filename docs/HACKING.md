@@ -5227,7 +5227,11 @@ it.
   command key is Ctrl to an app), and `menu::resolve` gives every item
   the keys its command has in the keyboard profile (`olo_kit_base::keys`:
   Mac, Windows or BeOS keys and labels, followed live from app_server's
-  settings). The window's `Frame` has the keyboard when
+  settings). For two commands that share a shortcut and appear in
+  different views, use `Menu::keyed_as("terminal.lock")` on each item.
+  The profile sets the shortcut for both. The menu and palette keep
+  the original commands, so Armada can lock the visible job or agent.
+  The window's `Frame` has the keyboard when
   nothing in it does and takes the bar's keys that nothing else took
   (a text field's ⌘C stays its own). A window whose menus have no Close
   or Quit (a dialog, an alert, a form: most have no bar) closes on the
@@ -50281,28 +50285,28 @@ in it is a fixture, a demo or a painted stand-in):
   until one of them is echoed, and a secret is never drawn because none
   of it is.) View ▸ Terminal has the text's size,
   light or dark, and Olo's terminal themes (`ClientConfig::terminal`).
-  **Its keys are a terminal's, by the keyboard profile, as Terminal's
-  and Rex's** (Ben, 2026-12-05: "super+c and super+v must work
-  properly"): the app is one of `OLO_TERMINALS`, its menu bar raw
-  (`MenuBar::said(…, true)`), its keys its own in `app_keys`
-  (`armada.*`: Ctrl+Shift with Windows' keys). The view's `key_down`
-  leaves a command-key chord that is a menu's shortcut to the bar (Edit
-  ▸ Copy, on only with a selection, so ⌘C with none is the program's
-  interrupt), scrolls the history on Shift with Page Up/Down, Home and
-  End, and sends any other command-key chord to the program as Control
-  without the Shift; with one of the window's text fields in front
-  (the message bar's, the Board's, a pin's, a sheet's), Edit's items are
-  the field's, on and off as its own Edit menu has them
-  (`ArmadaApp::edit_field`, which counts only the fields drawn now: the
-  kit leaves the keyboard in a view taken out of the window, docs/TODO.md).
-  The selection and the lock are said to the window's menus by what the
-  view shares (`TerminalView::selection_flag`, `lock_flag`): Edit ▸ Copy
-  and Agent ▸ Unlock Terminal… go by those, and the menus never read the
-  terminal itself. `command_keys` in `main.rs` presses every chord of the
-  bar in the terminal, in each of its locks, and Edit's chords as a
-  person does, with a Mac's keys (⌘ as app_server sends it, the right
-  Ctrl with Shift: `WindowCx::headless_command_key`) and with Windows'.
-  app_server's own sending is its `keymap` tests' (`terminals_keep_ctrl`).
+  **Keyboard shortcuts.** `shortcuts::SECTIONS` orders the Project
+  number keys, View menu and compact section menus. Keep saved tab IDs in
+  `MainTab::ALL` when reordering the sidebar. The keyboard profile uses
+  Command on Mac, Ctrl+Shift on Windows and Alt on BeOS. Hold that
+  modifier and press 9 to switch between Project and Helm. In Project,
+  1 through 8 follow the sidebar. While Files is in front, 1 through 4
+  still change folder views. In Helm, 1 through 5 show Overview, Needs
+  You, Job History, Table and Tiles.
+  E focuses Message, U attaches a file and J opens a request for
+  review. Reviewing a request never answers it. L locks the visible
+  terminal or asks to unlock it. Cancel is the default. The lock key
+  stays local even when the terminal has no lock.
+  Armada belongs to `OLO_TERMINALS`. Its menu bar uses raw keys.
+  `capture_navigation` handles changes of page and focus before the
+  current field or terminal sees the key. The terminal leaves menu
+  shortcuts to the bar, scrolls on Shift with Page Up, Page Down, Home
+  or End, and passes plain Control keys to the program. Copy without a
+  selection can still interrupt it. The menus read the selection and
+  lock through `TerminalView::selection_flag` and `lock_flag` because
+  the terminal may be handling input when the window asks for its menus.
+  The `command_keys` window tests exercise all three profiles.
+  app_server tests the physical keys in `terminals_keep_ctrl`.
   **The daemon's terminal is the PTY's own and answers what a program asks
   of it** (`GhosttyTerminal::vt_write_answering`: where the cursor is,
   what the terminal is, a mode, a colour); the app's is a mirror and

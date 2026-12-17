@@ -40,6 +40,9 @@ impl ArmadaApp {
         self.navigation.restoring = false;
         self.leave_host(cx);
         self.elevation_timer(None, cx);
+        // The terminal that had focus has left the window. Restore a saved
+        // field or list over this fallback, even on a page with no rows.
+        self.navigation.fallback.focus(cx);
         self.helm.restore(view, &self.config.hosts, cx);
     }
 

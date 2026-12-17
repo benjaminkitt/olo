@@ -34560,3 +34560,30 @@ Pi의 auth.json 및 models.json 파일을 확인하세요.
 
 Use /login in Pi or set a provider API key.
 Pi에서 /login을 실행하거나 제공업체의 API 키를 설정하세요.
+
+Find Agents…
+에이전트 찾기…
+
+Focus Message
+메시지 입력란에 초점 맞추기
+
+Helm / Project
+Helm / 프로젝트
+
+Section 5
+섹션 5
+
+Section 6
+섹션 6
+
+Section 7
+섹션 7
+
+Section 8
+섹션 8
+
+Switch Project…
+프로젝트 전환…
+
+Status Views
+상태 보기

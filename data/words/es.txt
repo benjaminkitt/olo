@@ -34863,3 +34863,30 @@ Revise los archivos auth.json y models.json de Pi.
 
 Use /login in Pi or set a provider API key.
 Use /login en Pi o configure una clave de API del proveedor.
+
+Find Agents…
+Buscar agentes…
+
+Focus Message
+Enfocar el mensaje
+
+Helm / Project
+Helm / Proyecto
+
+Section 5
+Sección 5
+
+Section 6
+Sección 6
+
+Section 7
+Sección 7
+
+Section 8
+Sección 8
+
+Switch Project…
+Cambiar de proyecto…
+
+Status Views
+Vistas de estado

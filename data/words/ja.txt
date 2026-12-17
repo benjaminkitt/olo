@@ -34560,3 +34560,30 @@ Pi の auth.json と models.json を確認してください。
 
 Use /login in Pi or set a provider API key.
 Pi で /login を実行するか、プロバイダーの API キーを設定してください。
+
+Find Agents…
+エージェントを検索…
+
+Focus Message
+メッセージ欄にフォーカス
+
+Helm / Project
+Helm / プロジェクト
+
+Section 5
+セクション 5
+
+Section 6
+セクション 6
+
+Section 7
+セクション 7
+
+Section 8
+セクション 8
+
+Switch Project…
+プロジェクトを切り替える…
+
+Status Views
+ステータスの表示

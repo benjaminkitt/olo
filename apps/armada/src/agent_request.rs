@@ -31,6 +31,25 @@ impl ArmadaApp {
             && self.current_agent_ref().is_some_and(|a| which.matches(self, a))
     }
 
+    pub(super) fn can_review_request(&self) -> bool {
+        self.tab == MainTab::Agent && (self.quick.action(0).is_some() || self.standing.as_ref().is_some_and(|q| self.request_here(q)))
+    }
+
+    pub(super) fn review_request(&mut self, cx: &mut Cx<Self>) {
+        if !self.can_review_request() {
+            return;
+        }
+        if let Some(action) = self.quick.action(0) {
+            self.quick_control(quick_answers::panel::Command::Open(action, false), cx);
+        } else if let Some(q) = self.standing.clone() {
+            if q.complete() {
+                self.open_review(q, cx);
+            } else {
+                self.focus_request(cx);
+            }
+        }
+    }
+
     pub(super) fn focus_request(&mut self, cx: &mut Cx<Self>) {
         if let Some(q) = self.standing.as_ref().filter(|q| self.request_here(q)) {
             if q.complete() {

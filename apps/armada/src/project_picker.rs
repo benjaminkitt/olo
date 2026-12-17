@@ -23,7 +23,7 @@ struct Entry {
 pub(super) struct Picker {
     pub search: Child<SearchField>,
     pub open: bool,
-    anchor: f32,
+    row_bottom: Rc<std::cell::Cell<f32>>,
     list: ListModel,
     keys: Vec<Choice>,
     query: String,
@@ -41,7 +41,7 @@ impl Picker {
                 SearchEvent::Entered => app.pick_current(cx),
             }
         });
-        Self { search, open: false, anchor: 0., list: ListModel::new(false), keys: vec![], query: String::new() }
+        Self { search, open: false, row_bottom: Rc::default(), list: ListModel::new(false), keys: vec![], query: String::new() }
     }
 }
 
@@ -228,7 +228,9 @@ impl ArmadaApp {
         let online = id.is_some_and(|id| self.connections.route(id).is_some());
         let paired = w < 140.;
         let caption = if paired && !name.is_empty() { format!("{project} · {name}") } else { value.clone() };
+        let row_bottom = self.picker.row_bottom.clone();
         let picker = olo_kit::widgets::control("project-picker", w, m::CONTROL_HEIGHT, move |g, b, s| {
+            row_bottom.set(b.bottom().into());
             let p = theme::palette();
             if s.focused || s.hovered || s.pressed {
                 style::fill_rect(g, b, style::c(style::selection_ground(&p, p.panel_background, false)));
@@ -254,19 +256,20 @@ impl ArmadaApp {
         .agent_value("Button", "Switch project", value.clone())
         .tip(tip)
         .focusable()
-        .on_click(cx.listener(|app: &mut Self, _, cx| {
-            app.picker.anchor = f32::from(cx.listener_bounds().bottom());
-            app.picker.open = true;
-            // An empty search emits no change on reopen.
-            app.picker.list.scroll().set_offset_once_laid_out(cx, point(px(0.), px(0.)));
-            app.picker.search.update(cx, |s, cx| {
-                s.set_text(String::new(), cx);
-                s.focus(cx)
-            });
-            cx.invalidate();
-        }));
+        .on_click(cx.listener(|app: &mut Self, _, cx| app.open_picker(cx)));
         picker.into_element()
     }
+    pub(super) fn open_picker(&mut self, cx: &mut Cx<Self>) {
+        self.picker.open = true;
+        // An empty search emits no change on reopen.
+        self.picker.list.scroll().set_offset_once_laid_out(cx, point(px(0.), px(0.)));
+        self.picker.search.update(cx, |s, cx| {
+            s.set_text(String::new(), cx);
+            s.focus(cx)
+        });
+        cx.invalidate();
+    }
+
     pub(super) fn project_popup(&mut self, cx: &mut Cx<Self>) -> Option<Element> {
         if !self.picker.open {
             return None;
@@ -279,10 +282,11 @@ impl ArmadaApp {
         let room = width - 2. * m::SPACING - 2.;
         let chrome = 2. * m::CONTROL_HEIGHT + 4. * m::TIGHT + 3. * m::SPACING;
         let list_h = olo_kit::widgets::list_height(entries.len().clamp(1, 9), 27., false);
-        let title = high >= 265. && self.picker.anchor + list_h + chrome > bar + high;
+        let anchor = if self.side_pane.showing() { self.picker.row_bottom.get() } else { 0. };
+        let title = high >= 265. && anchor + list_h + chrome > bar + high;
         let chrome = chrome + if title { m::LABEL_ROW + m::TIGHT } else { 0. };
         let fallback = bar + if high < 320. { m::TIGHT } else { 38. };
-        let top = self.picker.anchor.min(bar + high - chrome - list_h).max(fallback);
+        let top = anchor.min(bar + high - chrome - list_h).max(fallback);
         let h = list_h.min(high - (top - bar) - chrome);
         let rows = entries.clone();
         let choices = entries.clone();

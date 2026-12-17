@@ -1147,9 +1147,14 @@ impl TerminalView {
         }
         // The command key: with a Mac's keys the right Ctrl, as app_server sends ⌘; with
         // others Ctrl itself.
-        let command = keys.modifiers.control && (olo_kit::right_control_held() || !olo_kit_base::keys::command_key());
+        let command = crate::shortcuts::command_held(keys);
         if command && olo_kit::menu::shortcut_command(cx, keys).is_some() {
             self.command_chord = Some(keys.key.clone());
+            return;
+        }
+        if command && crate::shortcuts::reserved(keys) {
+            self.command_chord = Some(keys.key.clone());
+            cx.stop_propagation();
             return;
         }
         // The window captures these first. A focused terminal must

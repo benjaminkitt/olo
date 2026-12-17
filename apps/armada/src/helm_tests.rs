@@ -324,20 +324,23 @@ fn helm_filters_old_failures_and_switches_by_host_without_reading_activity() {
 
     ask(&window, |app, cx| app.command("project", cx));
     assert!(comes_saying(&window, "a", "Office", || ()));
-    let open = || {
-        let button = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Switch project")).unwrap();
-        let at = point(px(button.x + 10.), px(button.y + 10.));
-        ask(&window, move |_, cx| cx.headless_click(at));
+    let button = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Switch project")).unwrap();
+    let search_top = || {
         assert!(comes_to_show(&window, "Find a project or host…"));
-        ask(&window, |app, cx| {
-            app.picker.search.update(cx, |s, cx| s.set_text("Studio", cx));
-            cx.invalidate();
-        });
+        olo_kit::lint::nodes(&window).into_iter().find(|n| n.name.as_deref() == Some("Find a project or host…")).unwrap().y
     };
-    open();
+    let at = point(px(button.x + 10.), px(button.y + 10.));
+    ask(&window, move |_, cx| cx.headless_click(at));
+    let clicked = search_top();
+    assert!(clicked >= button.y + button.height);
     press("escape");
     assert!(ask(&window, |app, _| !app.picker.open && !app.helm.active));
-    open();
+    assert!(ask(&window, |app, cx| app.command("project.switch", cx)));
+    assert_eq!(search_top(), clicked, "Switch Project covered its own row");
+    ask(&window, |app, cx| {
+        app.picker.search.update(cx, |s, cx| s.set_text("Studio", cx));
+        cx.invalidate();
+    });
     press("enter");
     assert!(comes_saying(&window, "c", "Studio", || ()));
     ask(&window, |app, cx| app.command("back", cx));

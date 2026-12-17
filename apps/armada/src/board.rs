@@ -38,7 +38,7 @@ use super::*;
 use crate::message_row::MessageTo;
 
 /// The tab's views, in the order the saved state keeps them by.
-const VIEWS: [&str; 5] = ["List", "Board", "Fleet", "Jobs", "Ports"];
+pub(super) const VIEWS: [&str; 5] = ["List", "Board", "Fleet", "Jobs", "Ports"];
 const WITH_REFRESH: f32 = 244.0;
 
 /// The selected items' pane: as tall as it opens, and the least it is dragged to.

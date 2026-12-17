@@ -83,6 +83,36 @@ impl ArmadaApp {
         facts
     }
 
+    fn lock_refusal(&self, agent: &AgentView, locked: bool) -> Option<String> {
+        // Always let the person revoke an unlock this window remembers.
+        if !locked {
+            None
+        } else if agent.start_waits.is_some() || matches!(agent.state, AgentState::Starting) {
+            Some(olo_kit::tr!("Starting the agent…").to_owned())
+        } else if !agent.state.is_live() {
+            Some(olo_kit::tr!("{} isn't running. Start it to see its terminal.", agent.handle))
+        } else if self.conn.is_none() || !agent.has_pty || agent.pty_id.as_deref().is_none_or(|id| !self.term_sync.attached_to(id)) {
+            Some(olo_kit::tr!("Not connected").to_owned())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn agent_lock_visible(&self) -> bool {
+        !self.helm.active
+            && self.tab == MainTab::Agent
+            && !self.back_in_page()
+            && !self.is_disconnected()
+            && self.current_agent_ref().is_some_and(|a| {
+                settings(a)
+                    && match &*self.term_lock.borrow() {
+                        Lock::Locked(_) => self.lock_refusal(a, true).is_none(),
+                        Lock::Unlocked(_) => true,
+                        _ => false,
+                    }
+            })
+    }
+
     fn terminal_button(&self, agent: &AgentView, cx: &Cx<Self>) -> Option<Element> {
         if !settings(agent) {
             return None;
@@ -93,18 +123,7 @@ impl ArmadaApp {
             Lock::Unlocked(_) => (false, olo_kit::tr!("Lock Terminal"), olo_kit::tr!("Terminal Unlocked")),
             _ => return None,
         };
-        // Always let the person revoke an unlock this window remembers.
-        let reason = if !locked {
-            None
-        } else if agent.start_waits.is_some() || matches!(agent.state, AgentState::Starting) {
-            Some(olo_kit::tr!("Starting the agent…").to_owned())
-        } else if !agent.state.is_live() {
-            Some(olo_kit::tr!("{} isn't running. Start it to see its terminal.", agent.handle))
-        } else if self.conn.is_none() || !agent.has_pty || agent.pty_id.as_deref().is_none_or(|id| !self.term_sync.attached_to(id)) {
-            Some(olo_kit::tr!("Not connected").to_owned())
-        } else {
-            None
-        };
+        let reason = self.lock_refusal(agent, locked);
         let button = lock_button(format!("terminal-lock-{}", agent.agent_id), locked);
         Some(match reason {
             Some(why) => {
@@ -586,9 +605,10 @@ impl ArmadaApp {
     pub(super) fn actions_menu(&self, menu: Menu, agent: Option<&AgentView>, compact: bool) -> Menu {
         // Menus can open from inside the terminal, while the terminal is borrowed.
         let menu = match &*self.term_lock.borrow() {
-            lock @ (Lock::Locked(_) | Lock::Unlocked(_)) => lock.menu_item(menu, "agent.toggle_lock"),
+            lock @ (Lock::Locked(_) | Lock::Unlocked(_)) => lock.menu_item(menu, "agent.toggle_lock").enabled(self.agent_lock_visible()),
             _ => menu.item("Unlock Terminal…", "agent.toggle_lock").enabled(false),
         };
+        let menu = if self.tab == MainTab::Agent { menu.keyed_as("terminal.lock") } else { menu };
         let mut menu = self.elevation_menu(menu, agent).separator();
         // Stop can also withdraw a start that is waiting for Codex.
         let running = agent.is_some_and(|a| (a.has_pty || a.start_waits.is_some()) && a.state.is_live());

@@ -152,6 +152,9 @@ impl ArmadaApp {
 
     pub(super) fn capture_navigation(&mut self, event: &olo_kit::KeyDownEvent, cx: &mut Cx<Self>) {
         let k = &event.keystroke;
+        if !k.is_ime_in_progress() && self.screen_key(event, cx) {
+            return;
+        }
         if self.picker_key(k, cx) {
             return;
         }
@@ -167,6 +170,20 @@ impl ArmadaApp {
             self.navigation.held = None;
         } else if self.navigation.held.as_deref() == Some(&k.key) {
             cx.stop_propagation();
+            return;
+        }
+        if shortcuts::command_held(k)
+            && let Some(command) = olo_kit::menu::shortcut_command(cx, k)
+            && shortcuts::window_command(&command)
+        {
+            cx.stop_propagation();
+            if !event.is_held {
+                self.navigation.held = Some(k.key.clone());
+                if command != "edit.find" && command != "project.switch" {
+                    self.close_picker(cx);
+                }
+                self.command(&command, cx);
+            }
             return;
         }
         if let Some(by) = chord(k) {

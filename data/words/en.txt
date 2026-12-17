@@ -11518,3 +11518,12 @@ This signing request was answered or cancelled.
 Check Pi settings
 Check Pi’s auth.json and models.json files.
 Use /login in Pi or set a provider API key.
+Find Agents…
+Focus Message
+Helm / Project
+Section 5
+Section 6
+Section 7
+Section 8
+Switch Project…
+Status Views

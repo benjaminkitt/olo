@@ -258,6 +258,10 @@ impl History {
         }
     }
 
+    pub(super) fn open_key(&self) -> Option<Key> {
+        self.selected()?.key()
+    }
+
     fn selected(&self) -> Option<&Row> {
         self.list.state().single().and_then(|i| self.rows.lines.get(i))
     }

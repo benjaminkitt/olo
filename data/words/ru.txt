@@ -35457,3 +35457,30 @@ Check Pi’s auth.json and models.json files.
 
 Use /login in Pi or set a provider API key.
 Выполните /login в Pi или укажите ключ API поставщика.
+
+Find Agents…
+Найти агентов…
+
+Focus Message
+Перейти к полю сообщения
+
+Helm / Project
+Helm / Проект
+
+Section 5
+Раздел 5
+
+Section 6
+Раздел 6
+
+Section 7
+Раздел 7
+
+Section 8
+Раздел 8
+
+Switch Project…
+Сменить проект…
+
+Status Views
+Виды статуса
