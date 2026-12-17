@@ -66,28 +66,25 @@ something nobody here has is in "Blocked", with what it waits for.
   several keeps its menu open while its checks are turned, and typing
   in any open kit menu lights the item whose name starts so. Sidebar
   rows are next.
-- **Browser follows Olo's dark look (critical, Ben's request).** Ben,
-  2026-12-17: Browser follows the system setting, a page with its own
-  dark styles uses them, and Browser darkens a page that has none. On
-  by default, with a preference to turn it off. Ladybird has the
-  filter and Olo never turned it on. The engine part is being built:
-  the filter follows Olo's effective theme in every running profile
-  and every live tab, with five upstream fixes ported so a page that
-  already painted dark is left alone. The preference, a way to leave
-  one site alone and the words are designed by Claude Fable 5.2 at
-  xhigh before any control is built. Profiles and the bookmarks bar
-  follow, both planned.
 - **Leftovers from the number formats review (P3).** Found in the
   design review of 2026-12-17, fixed in two commits. First Kache and
   the Watchdog settings: a German value in Kache's day card is cut
   ("etwa 1 Std. 16 M…"), the caption of Slowest compiles is cut in
   German, Spanish, French, Italian, Dutch and Brazilian Portuguese,
   "Hit (remote)" reads as a removed hit in German and Russian, and
-  the Watchdog sliders show "30 min" beside "3,0 min". Then the
-  folder window, which keeps "8 items", "767 GB free" and its kinds
-  ("Document") in English in Tracker, Armada's Files pane and the
-  kit's file panels. Whether Japanese wants a space between a figure
+  the Watchdog sliders show "30 min" beside "3,0 min". That commit
+  landed on 2026-12-17 (`7cef35ff8`). Then the folder window, which
+  keeps "8 items", "767 GB free" and its kinds ("Document") in English
+  in Tracker, Armada's Files pane and the kit's file panels. It is
+  built and in review. Whether Japanese wants a space between a figure
   and its counter word still needs a native reader.
+- **A kit menu test waited out its guard once (P3, flaky).** On
+  2026-12-17 `menu::tests::a_field_asked_to_open_below_hangs_its_menu_under_itself`
+  failed once in a run of the kit's tests on `7cef35ff8`: the open
+  menu answered and could draw, and its agent tree held only the
+  window for the whole 60 seconds. It passed alone and in the next
+  full run. The author of the test is finding the cause before the
+  next kit commit lands. Retrying is not the fix.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19635,10 +19632,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
-- **Browser automatic dark mode (critical, Ben's request).** Follow the
-  system setting by default. Use a page's own dark styles when it has
-  them and darken it otherwise, starting from what Ladybird already
-  does. Add a preference to turn it off.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
@@ -36280,6 +36273,19 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Browser follows Olo's dark look (critical, Ben's request).**~~
+  Browser follows the desktop: a page with its own dark version uses
+  it, and Browser darkens a page that has none. It is on by default.
+  Preferences ▸ Browser ▸ Appearance turns the darkening off and lists
+  the sites left as they are, and Darken This Site in View, More and
+  the page menu changes one site (`eb52b926a`, `d568729c0`,
+  2026-12-17). Five upstream Ladybird fixes are ported, so a page that
+  already paints dark is left alone, and PDFs and print are never
+  darkened. The next publish builds Browser's engine from a checkout
+  with all eleven patches applied. One question is open for Ben on
+  the decisions pin (DARK1): whether Off should also stop a site's own
+  dark version. Profiles and the bookmarks bar are next, each designed
+  by Claude Fable 5.2 at xhigh before any control is built.
 - ~~**Armada's German menus (P3).**~~ "Prüfen …", "Agentendetails …"
   and "Steuerung übernehmen …" have the space German puts before the
   ellipsis, and the Agent Screens line is shorter, so it fits beside
