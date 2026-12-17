@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Sleep in Deskbar’s Olo menu
+
+*19:40* — Sleep asks the login service to suspend the computer. If the service refuses, Deskbar shows the reason.
+
+![Sleep in Deskbar’s Olo menu](2026-12-17/194011-sleep-in-deskbar-s-olo-menu.png)
+
 ### Browser in a horizontal third
 
 *19:15* — The heading, reason, Show details and Try again now fit together. A longer message scrolls from the heading.

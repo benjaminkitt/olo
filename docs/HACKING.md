@@ -11148,6 +11148,15 @@ icon on every item (`OUR_APPS` and `PREFERENCE_PANELS` icons, each
 .desktop entry's, a sunburst icon per command and category) and strips
 them all when it's off.
 
+Sleep in the Olo menu asks the login service to suspend without a
+confirmation. Restart and Shut Down ask first. Deskbar makes one request
+at a time across all displays. If the service refuses, the main bar shows
+the reason. When a block lock stops the request, Deskbar asks logind
+which program holds it and shows its name and reason if available.
+Deskbar translates access denials. An explicit cancellation is silent.
+Some versions of the service report a dismissed password prompt as
+access denied, which Deskbar shows like any other denial.
+
 The Olo menu also has the desktop-wide commands app_server's shortcuts
 do: Window Arrangement (the windowing modes, `mode:` and its id; Tile
 All, Zoom All, Cascade All, Fan Out, Cascade / Fan Out
@@ -16129,9 +16138,12 @@ look at in a headless session, which has none.
 
 ## Caffeinated mode and the level indicator (power.rs, osd.rs)
 
-Caffeinated mode holds a logind block inhibitor ("sleep:idle", plus
-"handle-lid-switch" when asked to survive the lid) and keeps idleness at
-bay; `Request::SetCaffeinated { on, minutes, lid }` sets it, the power
+Stay Awake keeps the idle timer from asking for sleep. It holds a
+logind block lock on idle and, when chosen, the lid switch. A separate
+`block-weak` sleep lock allows the same user to choose Sleep without
+turning Stay Awake off. If logind rejects the mode as unknown, Olo uses
+the older block lock. Other programs can still prevent sleep.
+`Request::SetCaffeinated { on, minutes, lid }` sets it, the power
 tick ends a timed stretch, and `PowerStatus` carries `caffeinated_until`
 and `caffeinated_lid`. Deskbar toggles it from the cup (right-click, or
 Olo ▸ Stay Awake, for durations and the lid); Ctrl+⌘A toggles it from

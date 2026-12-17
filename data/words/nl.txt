@@ -17960,7 +17960,13 @@ De komende dagen met bewolking, minimum- en maximumtemperatuur.
 The command runs once, in the new clone. Leave it empty for none.
 De opdracht wordt eenmaal uitgevoerd in de nieuwe kloon. Laat leeg om niets uit te voeren.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+De computer kon niet in de slaapstand worden gezet: {}
+
+The computer couldn’t be shut down: {}
+De computer kon niet worden afgesloten: {}
+
+The computer couldn’t be restarted: {}
 De computer herstarten is mislukt: {}
 
 The connection to the host ended first.
@@ -21807,6 +21813,9 @@ en nog {}
 another action replaced the quit
 Een andere actie heeft het afsluiten vervangen.
 
+another program is preventing it
+een ander programma verhindert dit
+
 another program set the fans’ curves
 een ander programma heeft de ventilatorcurves ingesteld
 
@@ -24548,6 +24557,12 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {} heeft geen quotum meer, en de Token Pool heeft geen ander account van die soort om het over te nemen: voeg er een toe (‘{}’).
+
+{} is preventing it
+{} verhindert dit
+
+{} is preventing it ({})
+{} verhindert dit ({})
 
 {} is protected by a password.
 {} is met een wachtwoord beveiligd.

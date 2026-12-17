@@ -17960,7 +17960,13 @@ I prossimi giorni con condizioni del cielo, minime e massime.
 The command runs once, in the new clone. Leave it empty for none.
 Il comando viene eseguito una volta nel nuovo clone. Lascia vuoto per non eseguirne alcuno.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+Impossibile sospendere il computer: {}
+
+The computer couldn’t be shut down: {}
+Impossibile spegnere il computer: {}
+
+The computer couldn’t be restarted: {}
 Impossibile riavviare il computer: {}
 
 The connection to the host ended first.
@@ -21807,6 +21813,9 @@ e altri {}
 another action replaced the quit
 Un’altra azione ha sostituito l’uscita.
 
+another program is preventing it
+un altro programma lo impedisce
+
 another program set the fans’ curves
 un altro programma ha impostato le curve delle ventole
 
@@ -24548,6 +24557,12 @@ Installazione di {} ({}, {}%). Al termine Olo userà la nuova versione. Le fines
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {} ha esaurito la quota e il Token Pool non ha un altro account dello stesso tipo che lo sostituisca: aggiungine uno («{}»).
+
+{} is preventing it
+{} lo impedisce
+
+{} is preventing it ({})
+{} lo impedisce ({})
 
 {} is protected by a password.
 {} è protetto da password.

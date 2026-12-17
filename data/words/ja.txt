@@ -17893,7 +17893,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 新しくクローンしたフォルダー内で1回だけ実行します。不要な場合は空欄にしてください。
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+コンピューターをスリープにできませんでした：{}
+
+The computer couldn’t be shut down: {}
+コンピューターをシステム終了できませんでした：{}
+
+The computer couldn’t be restarted: {}
 コンピューターを再起動できませんでした：{}
 
 The connection to the host ended first.
@@ -21721,6 +21727,9 @@ and {} more
 another action replaced the quit
 別の操作が終了を置き換えました。
 
+another program is preventing it
+別のプログラムが妨げています
+
 another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
@@ -24309,6 +24318,12 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
 {}は割り当てを使い切りました。Token Poolには代わりに使える同じ種類のアカウントがありません：追加してください（「{}」）。
+
+{} is preventing it
+{} が妨げています
+
+{} is preventing it ({})
+{} が妨げています（{}）
 
 {} is protected by a password.
 {}はパスワードで保護されています。

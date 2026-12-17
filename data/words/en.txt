@@ -5962,7 +5962,9 @@ The clock service (systemd-timedated) isn't answering.
 The code from {}, at {}.
 The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+The computer couldn’t be shut down: {}
+The computer couldn’t be restarted: {}
 The connection to the host ended first.
 The connection to this host ended.
 The copy is no longer available. Copy the picture again.
@@ -7238,6 +7240,7 @@ and {n} more
 and {n} more panes
 and {} more
 another action replaced the quit
+another program is preventing it
 another program set the fans’ curves
 answered
 answered by Auto Approve
@@ -8101,6 +8104,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is installed  ·  {} is available
 {} is no longer in this project: nothing can be sent to it.
 {} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
+{} is preventing it
+{} is preventing it ({})
 {} is protected by a password.
 {} is ready, made {} ({} to download). Install it? Olo downloads it in the background and switches to it when it's done: your windows stay open.{}
 {} is ready. Click to open Software Update.

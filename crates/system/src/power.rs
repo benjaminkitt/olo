@@ -61,7 +61,10 @@ pub fn suspend() -> Result<()> {
 pub struct Inhibitor(#[allow(dead_code)] OwnedFd);
 
 fn inhibit_on(conn: &zbus::blocking::Connection, what: &str, who: &str, why: &str, block: bool) -> Result<Inhibitor> {
-    let mode = if block { "block" } else { "delay" };
+    inhibit_mode(conn, what, who, why, if block { "block" } else { "delay" })
+}
+
+fn inhibit_mode(conn: &zbus::blocking::Connection, what: &str, who: &str, why: &str, mode: &str) -> Result<Inhibitor> {
     let fd: zvariant::OwnedFd = bus::call(conn, DEST, PATH, MANAGER, "Inhibit", &(what, who, why, mode))?;
     Ok(Inhibitor(fd.into()))
 }
@@ -71,6 +74,36 @@ fn inhibit_on(conn: &zbus::blocking::Connection, what: &str, who: &str, why: &st
 /// action outright, otherwise it is only delayed.
 pub fn inhibit(what: &str, who: &str, why: &str, block: bool) -> Result<Inhibitor> {
     inhibit_on(bus::system()?, what, who, why, block)
+}
+
+/// Keep each lock we can get, even if the other needs permission.
+pub struct StayAwake {
+    _idle: Option<Inhibitor>,
+    _sleep: Option<Inhibitor>,
+}
+
+pub fn stay_awake(lid: bool) -> Result<StayAwake> {
+    let conn = bus::system()?;
+    let take = |what, mode| inhibit_mode(conn, what, "Olo", "Caffeinated", mode);
+    let idle = take(if lid { "idle:handle-lid-switch" } else { "idle" }, "block");
+    // Since systemd 257 a block lock also stops its owner's explicit
+    // Sleep. Older logind rejects block-weak and allows Sleep with block.
+    let sleep = match take("sleep", "block-weak") {
+        Err(zbus::Error::MethodError(name, Some(reason), _)) if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs" && reason == "Invalid mode specification block-weak" => {
+            take("sleep", "block")
+        }
+        answer => answer,
+    };
+    let _idle = idle.inspect_err(|e| tracing::warn!("Stay Awake: idle lock: {e}")).ok();
+    let _sleep = sleep.inspect_err(|e| tracing::warn!("Stay Awake: sleep lock: {e}")).ok();
+    Ok(StayAwake { _idle, _sleep })
+}
+
+/// Ask only after logind reports a block. The lock may already be gone.
+pub fn blocking_inhibitor(operation: &str) -> Result<Option<(String, String)>> {
+    type Lock = (String, String, String, String, u32, u32);
+    let locks: Vec<Lock> = bus::call(bus::system()?, DEST, PATH, MANAGER, "ListInhibitors", &())?;
+    Ok(locks.into_iter().find(|(what, _, _, mode, _, _)| mode == "block" && what.split(':').any(|part| part == operation)).map(|(_, who, why, ..)| (who, why)))
 }
 
 /// Holds logind's `handle-lid-switch` inhibitor while an external display
