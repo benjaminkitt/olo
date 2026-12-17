@@ -82,8 +82,8 @@ pub(crate) fn undrawn_grip(g: &mut Painter) {
     }
 }
 
-/// A rectangle filled (`style`'s lines, frames and fills).
-pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>) {
+/// A rectangle filled with `color` (`style`'s lines, frames and fills).
+pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>, color: olo_interface::Hsla) {
     if !recording(g) {
         return;
     }
@@ -94,7 +94,7 @@ pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>) {
             return;
         }
         let cut = [r.min.y < seen.min.y, r.max.y > seen.max.y, r.min.x < seen.min.x, r.max.x > seen.max.x];
-        parts.fills.push(Fill { rect: seen, cut });
+        parts.fills.push(Fill { rect: seen, cut, color: [color.h, color.s, color.l, color.a] });
         parts.covers.push(seen);
         if seen == r {
             parts.whole_covers.push(seen);

@@ -1,11 +1,22 @@
 //! A sidebar of sections (a Mac's source list; Haiku's preference apps
 //! list theirs the same way, in a BListView down the left): rows of an
-//! icon, a name and, at the right, a quiet value ("12%"), under optional
-//! headings, the chosen one in the list's selection. Click a row, or use
-//! ↑ and ↓ while it has the keyboard (a click gives it, or Tab); rows
-//! past its height scroll. Agents find each row as a selectable
-//! `ListItem` named by it, its value as the row's value, and each heading
-//! as a `Heading`.
+//! icon, a name and, at the right, a quiet value ("12%") or a count in a
+//! disc ([`Row::count`]), under optional headings, the chosen one in the
+//! list's selection. A heading can have a quiet value at its right too
+//! ("14 of 39 running"). Click a row, or use ↑ and ↓ while it has the
+//! keyboard (a click gives it, or Tab); rows past its height scroll.
+//! Agents find each row as a selectable `ListItem` named by it, its
+//! value (or what its count counts, [`Row::tip`]) as the row's value,
+//! and each heading as a `Heading` with its value.
+//!
+//! One selection for a sidebar and a list under it (pages, then the
+//! things of one page: Agent Armada's pages over its agents): the
+//! sidebar is built with no row chosen while the list has the selection
+//! ([`Sidebar::chosen`]), ↓ on its last row and ↑ on its first tell the
+//! app ([`Sidebar::on_past_end`]), which gives the keyboard to what is
+//! there, and the list is a `ColumnListView::bare()`, whose rows are
+//! selected and lit under the pointer as these are ([`row_ground`],
+//! [`row_text`]). [`focus`] gives a sidebar the keyboard from outside.
 //!
 //! Each row is an element of its own: the pointer coming over one draws
 //! that row again and nothing else.
@@ -43,6 +54,11 @@ use crate::{icons, review, style, theme, widgets::ScrollView};
 
 /// A row's height.
 pub const ROW: f32 = 24.0;
+/// The height of a row of two lines in a bare list under a sidebar's
+/// rows (a name over a smaller line; `ColumnListView::bare`): two rows
+/// less the room between two lines of one thing. Its lines' middles are
+/// `style::two_line_centres`.
+pub const TWO_LINE_ROW: f32 = 2.0 * ROW - 8.0;
 /// A heading's.
 pub const HEADING: f32 = 22.0;
 /// What a heading after other rows has over it besides, so its group
@@ -75,17 +91,22 @@ pub struct Row {
     /// A dot of this colour where its icon would be (To-Do's lists,
     /// each in its own colour).
     pub dot: Option<olo_theme::Hue>,
+    /// A count in a disc at its right ([`Row::count`]): its figures and
+    /// the disc's colour.
+    pub count: Option<(SharedString, olo_theme::Rgba)>,
+    /// What its count or its value says, in words ([`Row::tip`]).
+    pub tip: Option<SharedString>,
 }
 
 impl Row {
     pub fn new(icon: impl Into<SharedString>, label: impl Into<SharedString>) -> Row {
-        Row { icon: icon.into(), label: crate::words::of(label), value: None, heading: false, dot: None }
+        Row { icon: icon.into(), label: crate::words::of(label), value: None, heading: false, dot: None, count: None, tip: None }
     }
 
     /// A heading; with no words, a gap setting what follows apart
     /// (Passwords' Archive, under its categories).
     pub fn heading(label: impl Into<SharedString>) -> Row {
-        Row { icon: SharedString::default(), label: crate::words::of(label), value: None, heading: true, dot: None }
+        Row { icon: SharedString::default(), label: crate::words::of(label), value: None, heading: true, dot: None, count: None, tip: None }
     }
 
     /// How tall it stands by itself ([`tall_at`]: among its rows).
@@ -97,8 +118,29 @@ impl Row {
         }
     }
 
+    /// A quiet value at its right ("12%"). A heading's is on the
+    /// heading's line, in its size, and gives way whole where the
+    /// heading's own words need the room.
     pub fn value(mut self, value: impl Into<SharedString>) -> Row {
         self.value = Some(crate::words::of(value));
+        self
+    }
+
+    /// A count in a disc at its right, the disc a tab's count is in
+    /// ([`style::count`]): `figures` on `fill`, which says what kind of
+    /// count it is (the warning's amber for faults that stand, a neutral
+    /// slate for what is new). After its value, where it has both, and
+    /// agents read both then, the value first ("3 hosts · 18").
+    pub fn count(mut self, figures: impl Into<SharedString>, fill: olo_theme::Rgba) -> Row {
+        self.count = Some((figures.into(), fill));
+        self
+    }
+
+    /// What its count says, in words ("2 agents need you"), or its
+    /// value where it has no count: the row's tip, and what agents read
+    /// in place of the figures (or of the value).
+    pub fn tip(mut self, text: impl Into<SharedString>) -> Row {
+        self.tip = Some(crate::words::of(text));
         self
     }
 
@@ -137,11 +179,13 @@ pub fn width(rows: &[Row]) -> f32 {
     let widest = rows
         .iter()
         .map(|row| {
+            let value = |size: f32| row.value.as_ref().map_or(0.0, |v| f32::from(style::text_width(v.clone(), size, plain.clone())) + m::SPACING);
             if row.heading {
-                f32::from(style::text_width(row.label.to_uppercase(), style::SMALL_SIZE, bold.clone()))
+                f32::from(style::text_width(row.label.to_uppercase(), style::SMALL_SIZE, bold.clone())) + value(style::SMALL_SIZE)
             } else {
-                let value = row.value.as_ref().map_or(0.0, |v| f32::from(style::text_width(v.clone(), style::PLAIN_SIZE, plain.clone())) + m::SPACING);
-                16.0 + 6.0 + f32::from(style::text_width(row.label.clone(), style::PLAIN_SIZE, plain.clone())) + value
+                let value = value(style::PLAIN_SIZE);
+                let count = row.count.as_ref().map_or(0.0, |(figures, _)| style::count_width(figures) + m::TIGHT);
+                16.0 + 6.0 + f32::from(style::text_width(row.label.clone(), style::PLAIN_SIZE, plain.clone())) + value + count
             }
         })
         .fold(0.0, f32::max);
@@ -159,7 +203,29 @@ pub fn edge(p: &olo_theme::Palette) -> Hsla {
     style::shade(p, p.panel_background, 1.25)
 }
 
+/// What is behind a row's words: the selection where it is chosen (in
+/// full colour while its list has the keyboard), a little light under
+/// the pointer, else nothing. One answer for a sidebar's rows and for a
+/// list drawn on a sidebar's ground (`ColumnListView::bare`), so the two
+/// can't come apart.
+pub fn row_ground(p: &olo_theme::Palette, selected: bool, focused: bool, hovered: bool) -> Option<Hsla> {
+    if selected {
+        Some(style::c(style::selection_ground(p, p.panel_background, focused)))
+    } else if hovered {
+        Some(style::shade(p, p.panel_background, 1.1))
+    } else {
+        None
+    }
+}
+
+/// The colour of a row's words on [`row_ground`].
+pub fn row_text(p: &olo_theme::Palette, selected: bool, focused: bool) -> Hsla {
+    style::c(if selected { style::selection_text(p, p.panel_text, focused) } else { p.panel_text })
+}
+
 type ChooseFn = Rc<dyn Fn(&usize, &mut WindowCx)>;
+type EndFn = Rc<dyn Fn(&bool, &mut WindowCx)>;
+type SymbolFn = Rc<dyn Fn(&mut olo_interface::Painter, Bounds<Pixels>, &str, Hsla)>;
 type PickFn = Rc<dyn Fn(&(usize, Modifiers), &mut WindowCx)>;
 type MenuFn = Rc<dyn Fn(&(usize, Point<Pixels>), &mut WindowCx)>;
 type AllFn = Rc<dyn Fn(&(), &mut WindowCx)>;
@@ -172,10 +238,13 @@ const DRAG: f32 = 4.0;
 pub struct Sidebar {
     id: SharedString,
     rows: Rc<[Row]>,
-    chosen: usize,
+    /// None: no row is chosen ([`Sidebar::chosen`]).
+    chosen: Option<usize>,
     /// Rows chosen along with `chosen`.
     also: Rc<[usize]>,
     on_choose: Option<ChooseFn>,
+    on_past_end: Option<EndFn>,
+    symbols: Option<SymbolFn>,
     on_pick: Option<PickFn>,
     on_menu: Option<MenuFn>,
     on_select_all: Option<AllFn>,
@@ -207,7 +276,39 @@ struct SidebarState {
 impl Sidebar {
     /// `chosen` is a row's index (never a heading's).
     pub fn new(id: impl Into<SharedString>, rows: impl Into<Rc<[Row]>>, chosen: usize) -> Sidebar {
-        Sidebar { id: id.into(), rows: rows.into(), chosen, also: Rc::from([]), on_choose: None, on_pick: None, on_menu: None, on_select_all: None, on_reorder: None, bare: false, checked: None, sections: false }
+        Sidebar {
+            id: id.into(),
+            rows: rows.into(),
+            chosen: Some(chosen),
+            also: Rc::from([]),
+            on_choose: None,
+            on_past_end: None,
+            symbols: None,
+            on_pick: None,
+            on_menu: None,
+            on_select_all: None,
+            on_reorder: None,
+            bare: false,
+            checked: None,
+            sections: false,
+        }
+    }
+
+    /// The row chosen, or none: for a sidebar that shares one selection
+    /// with a list under it, while that list has it. No row is drawn or
+    /// read as selected then, and ↓ goes to its first row, ↑ to its last.
+    pub fn chosen(mut self, row: Option<usize>) -> Self {
+        self.chosen = row;
+        self
+    }
+
+    /// ↑ pressed on its first row (false) or ↓ on its last (true): the
+    /// app gives the keyboard to what is there, a field over it or a
+    /// list under it, so the arrows go down a sidebar of two lists as
+    /// down one. Without this the keys stop at its ends.
+    pub fn on_past_end(mut self, f: impl Fn(&bool, &mut WindowCx) + 'static) -> Self {
+        self.on_past_end = Some(Rc::new(f));
+        self
     }
 
     /// Without its ground and edge: over what's behind it (a list's well:
@@ -239,6 +340,17 @@ impl Sidebar {
     /// others are chosen with it, it's chosen alone: told again.)
     pub fn on_choose(mut self, f: impl Fn(&usize, &mut WindowCx) + 'static) -> Self {
         self.on_choose = Some(Rc::new(f));
+        self
+    }
+
+    /// Its rows' icons are the app's own symbols, drawn by `paint` (the
+    /// painter, the icon's 16 points, the row's icon name and the ink) in
+    /// place of the kit's picture of that name: one quiet ink for all of
+    /// them, a heading's, and the row's own words' on a chosen row. For a
+    /// sidebar whose rows have counts or lights in colour beside them,
+    /// which icons in colour would be read with.
+    pub fn symbols(mut self, paint: impl Fn(&mut olo_interface::Painter, Bounds<Pixels>, &str, Hsla) + 'static) -> Self {
+        self.symbols = Some(Rc::new(paint));
         self
     }
 
@@ -298,9 +410,14 @@ fn moved_to(from: usize, slot: usize) -> usize {
     if slot > from { slot - 1 } else { slot }
 }
 
-/// The row `step` on from `from` (↑ −1, ↓ +1), over headings.
-fn stepped(rows: &[Row], from: usize, step: i32) -> Option<usize> {
-    let mut i = from as i32;
+/// The row `step` on from `from` (↑ −1, ↓ +1), over headings; from no
+/// row, the first going down and the last going up.
+fn stepped(rows: &[Row], from: Option<usize>, step: i32) -> Option<usize> {
+    let mut i = match from {
+        Some(from) => from as i32,
+        None if step > 0 => -1,
+        None => rows.len() as i32,
+    };
     loop {
         i += step;
         if i < 0 || i >= rows.len() as i32 {
@@ -312,70 +429,86 @@ fn stepped(rows: &[Row], from: usize, step: i32) -> Option<usize> {
     }
 }
 
+/// What the sidebar `id` keeps with its window.
+fn kept(cx: &mut WindowCx, id: &str) -> Rc<SidebarState> {
+    cx.keyed_state(SharedString::from(format!("olo-sidebar-{id}")), |_| SidebarState {
+        focus: FocusHandle::new(),
+        scroll: ScrollHandle::new(),
+        revealed: Cell::new(None),
+        press: Cell::new(None),
+        drop_at: Cell::new(None),
+        top: Cell::new(px(0.0)),
+    })
+}
+
+/// Gives the sidebar `id` of this window the keyboard: for the app that
+/// hands it on from a list under it ([`Sidebar::on_past_end`], the other
+/// way).
+pub fn focus(cx: &mut WindowCx, id: &str) {
+    kept(cx, id).focus.focus(cx);
+}
+
 impl Sidebar {
     /// The sidebar, in the window `cx` is (which keeps its scroller and
     /// its keyboard, by its id).
     pub fn build(self, cx: &mut WindowCx) -> Element {
-        let state = cx.keyed_state(SharedString::from(format!("olo-sidebar-{}", self.id)), |_| SidebarState {
-            focus: FocusHandle::new(),
-            scroll: ScrollHandle::new(),
-            revealed: Cell::new(None),
-            press: Cell::new(None),
-            drop_at: Cell::new(None),
-            top: Cell::new(px(0.0)),
-        });
+        let state = kept(cx, &self.id);
         let focused = state.focus.contains_focused(cx);
-        let Sidebar { id, rows, chosen, also, on_choose, on_pick, on_menu, on_select_all, on_reorder, bare, checked, sections } = self;
+        let Sidebar { id, rows, chosen, also, on_choose, on_past_end, symbols, on_pick, on_menu, on_select_all, on_reorder, bare, checked, sections } = self;
         let controls = checked.filter(|_| on_reorder.is_none() && !rows.iter().any(|r| r.heading));
         let checked = controls.is_some();
         let pitch = if checked { 28.0 } else { ROW };
         // A resize or extra filters can hide the same checked row.
-        let reveal = Some((chosen, controls.map(|h| (cx.viewport_size().height, h))));
-        if state.revealed.replace(reveal) != reveal {
+        let reveal = chosen.map(|chosen| (chosen, controls.map(|h| (cx.viewport_size().height, h))));
+        if state.revealed.replace(reveal) != reveal
+            && let Some(chosen) = chosen
+        {
             let top = if checked { pitch * chosen as f32 } else { top_of(&rows, chosen) };
             state.scroll.reveal_span(px((top - m::TIGHT).max(0.0)), px(top + pitch));
         }
         // Up to its edge line, on device pixels.
         let line = if checked && bare { 0.0 } else { 1.0 / cx.scale_factor() };
         let several = !also.is_empty();
+        let tips = id.clone();
         let list = div().w_full().flex().flex_col().pt(px(if checked { 0.0 } else { m::TIGHT })).children(rows.iter().enumerate().map(|(i, row)| {
             let tall = if checked { pitch } else { tall_at(&rows, i) };
             if row.heading && row.label.is_empty() {
                 return div().h(px(tall)).flex_shrink_0();
             }
-            let selected = !row.heading && (i == chosen || also.contains(&i));
+            let selected = !row.heading && (chosen == Some(i) || also.contains(&i));
             let key = style::key((row, checked, selected, selected && focused));
             let painted = row.clone();
+            let symbol = symbols.clone();
             let el = control_canvas(move |g, r, state| {
                 let p = theme::palette();
                 let (plain, bold) = (style::ui_font(FontWeight::NORMAL), style::ui_font(FontWeight::BOLD));
                 let row = &painted;
                 if row.heading {
                     // (Low in its row, where it's taller: over its own rows.)
-                    let t = style::label(
-                        g,
-                        r.left() + px(m::WINDOW_INSET),
-                        r.bottom() - px(HEADING / 2.0 - 2.0),
-                        style::Align::Left,
-                        row.label.to_uppercase(),
-                        style::SMALL_SIZE,
-                        bold,
-                        style::secondary_text(&p),
-                    );
-                    if sections && t.right() > r.right() - px(m::WINDOW_INSET) + px(0.5) {
+                    let middle = r.bottom() - px(HEADING / 2.0 - 2.0);
+                    let (left, right) = (r.left() + px(m::WINDOW_INSET), r.right() - px(m::WINDOW_INSET));
+                    let t = style::label(g, left, middle, style::Align::Left, row.label.to_uppercase(), style::SMALL_SIZE, bold, style::secondary_text(&p));
+                    if sections && t.right() > right + px(0.5) {
                         crate::review::cut_name(g, t, &row.label);
                     }
-                    g.agent(agent::Node { role: "Heading", name: Some(row.label.clone()), bounds: t, enabled: true, ..Default::default() });
+                    // Its value at its right, on the heading's own line
+                    // and in its size, in plain letters: whole, or not at
+                    // all where the heading's words need the room (agents
+                    // read it either way).
+                    if let Some(v) = &row.value
+                        && t.right() + px(m::SPACING) + style::text_width(v.clone(), style::SMALL_SIZE, plain.clone()) <= right + px(0.5)
+                    {
+                        style::label(g, right, middle, style::Align::Right, v.clone(), style::SMALL_SIZE, plain, style::secondary_text(&p));
+                    }
+                    g.agent(agent::Node { role: "Heading", name: Some(row.label.clone()), value: row.value.clone(), bounds: t, enabled: true, ..Default::default() });
                     return;
                 }
                 if checked && selected && focused {
                     style::frame_rect(g, r, style::c(p.navigation_base));
-                } else if selected && !checked {
-                    style::fill_rect(g, r, style::c(style::selection_ground(&p, p.panel_background, focused)));
-                } else if state.hovered {
-                    style::fill_rect(g, r, style::shade(&p, p.panel_background, 1.1));
+                } else if let Some(ground) = row_ground(&p, selected && !checked, focused, state.hovered) {
+                    style::fill_rect(g, r, ground);
                 }
-                let text = style::c(if selected && !checked { style::selection_text(&p, p.panel_text, focused) } else { p.panel_text });
+                let text = row_text(&p, selected && !checked, focused);
                 let inset = if checked { 2.0 } else { m::WINDOW_INSET };
                 let icon = Bounds { origin: point(r.left() + px(inset), r.center().y - px(8.0)), size: size(px(16.0), px(16.0)) };
                 if checked && selected {
@@ -384,11 +517,24 @@ impl Sidebar {
                 } else if !checked && let Some(hue) = row.dot {
                     paint_dot(g, icon, p.hue(hue), &p);
                 } else if !row.icon.is_empty() {
-                    icons::paint(g, icon, &row.icon);
+                    match &symbol {
+                        Some(paint) => paint(g, icon, &row.icon, if selected { text } else { style::secondary_text(&p) }),
+                        None => {
+                            icons::paint(g, icon, &row.icon);
+                        }
+                    }
                 }
                 let value_w = row.value.as_ref().map_or(0.0, |v| f32::from(style::text_width(v.clone(), style::PLAIN_SIZE, plain.clone())) + m::SPACING);
                 let left = icon.right() + px(if checked { m::STACK } else { m::TIGHT });
-                let right = r.right() - px(inset);
+                let mut right = r.right() - px(inset);
+                // Its count, last: the disc on the middle of the name's
+                // capitals, in its own colour on a chosen row too.
+                if let Some((figures, fill)) = &row.count {
+                    let wide = style::count_width(figures);
+                    let caps = style::baseline_at(g, r.center().y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0);
+                    style::count(g, right - px(wide), caps, figures, style::c(*fill), style::ink_on(*fill), (r.top(), r.bottom()));
+                    right -= px(wide + m::TIGHT);
+                }
                 let show_dot = checked && row.dot.is_some();
                 let reserve = if show_dot { 8.0 + m::TIGHT } else { 0.0 };
                 let room = (right - px(value_w + reserve) - left).max(px(0.0));
@@ -405,10 +551,21 @@ impl Sidebar {
                     let gap = if row.value.is_some() { value_w - m::SPACING + m::TIGHT } else { 0.0 };
                     style::dot(g, point(right - px(gap + 4.0), r.center().y), 8.0, style::c(p.hue(hue)));
                 }
+                // (What agents read of it is what a person does: its
+                // value, then what its count says, as a tab's is. The
+                // tip's words stand for what the tip is about: the count,
+                // or the value of a row with no count.)
+                let read = match (&row.count, &row.value) {
+                    (Some((figures, _)), value) => {
+                        let counted = row.tip.clone().unwrap_or_else(|| figures.clone());
+                        Some(value.as_ref().map_or(counted.clone(), |value| format!("{value} · {counted}").into()))
+                    }
+                    (None, value) => row.tip.clone().or_else(|| value.clone()),
+                };
                 g.agent(agent::Node {
                     role: "ListItem",
                     name: Some(row.label.clone()),
-                    value: row.value.clone(),
+                    value: read,
                     bounds: r,
                     enabled: true,
                     clickable: true,
@@ -425,6 +582,12 @@ impl Sidebar {
             }
             let (focus, choose, pick, menu) = (state.focus.clone(), on_choose.clone(), on_pick.clone(), on_menu.clone());
             let (kept, reorders) = (state.clone(), on_reorder.is_some());
+            // (A row's tip waits for the pointer to rest on it: rows are
+            // crossed on the way to others.)
+            let el = match &row.tip {
+                Some(tip) => crate::tip::on_row(el, format!("{tips}-tip-{i}"), tip.clone()),
+                None => el,
+            };
             el.on_any_mouse_down(move |e, cx| {
                 focus.focus(cx);
                 // (A press that may become a drag into another order.)
@@ -444,7 +607,7 @@ impl Sidebar {
                     && let Some(f) = &pick
                 {
                     f(&(i, held), cx);
-                } else if (i != chosen || several)
+                } else if (chosen != Some(i) || several)
                     && let Some(f) = &choose
                 {
                     f(&i, cx);
@@ -539,8 +702,17 @@ impl Sidebar {
                     _ => return,
                 };
                 cx.stop_propagation();
-                if let (Some(to), Some(f)) = (stepped(&keys_rows, chosen, step), &on_choose) {
-                    f(&to, cx);
+                match stepped(&keys_rows, chosen, step) {
+                    Some(to) => {
+                        if let Some(f) = &on_choose {
+                            f(&to, cx);
+                        }
+                    }
+                    None => {
+                        if let Some(f) = &on_past_end {
+                            f(&(step > 0), cx);
+                        }
+                    }
                 }
             })
             .children((!bare).then_some(backdrop))
@@ -550,14 +722,422 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use olo_interface::{Cx, View, WindowHandle};
+    use olo_kit_base::{
+        commands::UiNode,
+        layout_review::{Fill, Parts, Rect},
+    };
+
     use super::*;
+    use crate::widgets::{Column, ColumnListView, ListModel, WARNING_AMBER};
+
+    /// Pages in a sidebar over a bare list of agents on the same ground,
+    /// wired as an app wires them: one selection between the two, and the
+    /// arrow keys handed from one to the other.
+    struct Two {
+        page: Option<usize>,
+        agents: ListModel,
+        /// The ends the keys ran past with nothing there to go to: of the
+        /// pages or not, and going down or not.
+        stopped: Vec<(bool, bool)>,
+        /// How many agents it lists: three fit, eight scroll.
+        listed: usize,
+        /// Counted up to make the list a new element where it was (what
+        /// holds it is keyed by this).
+        made: u32,
+    }
+
+    #[derive(Clone)]
+    enum Past {
+        Page(usize),
+        Agent,
+        Pages(bool),
+        Agents(bool),
+    }
+
+    const AGENTS: [&str; 8] = ["lead", "builder", "reviewer", "tester", "writer", "painter", "courier", "keeper"];
+    const WIDE: f32 = 200.0;
+
+    fn pages() -> Vec<Row> {
+        vec![
+            Row::new("", "Status").count("2", WARNING_AMBER).tip("2 agents need you"),
+            Row::new("", "Activity").value("1,428"),
+            Row::heading("Host").value("harbor"),
+            Row::new("", "Providers").value("3 hosts").count("18", WARNING_AMBER),
+            Row::heading("Agents").value("2 of 3 running"),
+        ]
+    }
+
+    impl View for Two {
+        type Message = Past;
+
+        fn message(&mut self, message: Past, cx: &mut Cx<Self>) {
+            match message {
+                Past::Page(row) => {
+                    self.page = Some(row);
+                    self.agents.state_mut().selected.clear();
+                }
+                Past::Agent => {
+                    if self.agents.state().single().is_some() {
+                        self.page = None;
+                    }
+                }
+                Past::Pages(true) => {
+                    self.page = None;
+                    self.agents.state_mut().select(0);
+                    self.agents.focus(cx);
+                }
+                Past::Agents(false) => {
+                    self.page = pages().iter().rposition(|row| !row.heading);
+                    self.agents.state_mut().selected.clear();
+                    focus(cx, "pages");
+                }
+                Past::Pages(down) => self.stopped.push((true, down)),
+                Past::Agents(down) => self.stopped.push((false, down)),
+            }
+            cx.invalidate();
+        }
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let rows = pages();
+            let tall = height(&rows);
+            let pages = Sidebar::new("pages", rows, 0)
+                .chosen(self.page)
+                .bare()
+                .on_choose(cx.msg_with(|row: &usize| Past::Page(*row)))
+                .on_past_end(cx.msg_with(|down: &bool| Past::Pages(*down)))
+                .build(cx);
+            let agents = ColumnListView::new(cx, "agents", &self.agents, [Column::new("Agent", 120.0)], self.listed, |_: &Self, cell, g| cell.text(g, AGENTS[cell.row]))
+                .no_header()
+                .bare()
+                .row_height(TWO_LINE_ROW)
+                .on_select(cx.msg(Past::Agent))
+                .on_past_end(cx.msg_with(|down: &bool| Past::Agents(*down)));
+            // (The sidebar's rows stop a device pixel short of its edge
+            // line: so does the list, as an app lays it.)
+            let line = 1.0 / cx.scale_factor();
+            let agents = div().id(format!("agents {}", self.made)).flex_1().min_h_0().mr(px(line)).child(agents);
+            let side = div().w(px(WIDE)).h_full().flex_shrink_0().flex().flex_col().child(div().h(px(tall)).flex_shrink_0().child(pages)).child(agents);
+            div().size_full().flex().flex_row().child(side).child(div().flex_1()).into_element()
+        }
+    }
+
+    const HANG_GUARD: Duration = crate::lint::DRAWN_GUARD;
+
+    fn two() -> WindowHandle<Two> {
+        crate::open_window(crate::WindowOptions::new("Two", 420.0, 320.0), |_| Two { page: Some(0), agents: ListModel::new(false), stopped: Vec::new(), listed: 3, made: 0 })
+    }
+
+    /// The window at `scale`, once the display has given it: asked again
+    /// until it has (the display's answer is on its way, and the guard
+    /// only ends a test where it never comes).
+    fn at_scale(window: &WindowHandle<Two>, scale: f32) {
+        let began = Instant::now();
+        while crate::lint::on(window, move |cx| {
+            cx.set_headless_scale(scale);
+            cx.scale_factor() == scale
+        }) != Some(true)
+        {
+            assert!(began.elapsed() < HANG_GUARD, "{scale}×: never taken");
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// What agents read of the window once it has drawn what changed
+    /// (`lint::drawn`): asked after what was pressed reached its looper,
+    /// so one answer, with no asking again.
+    fn read<V: View>(window: &WindowHandle<V>) -> Vec<UiNode> {
+        crate::lint::drawn(window, |cx| crate::agent::tree(cx).nodes)
+    }
+
+    /// The rows agents read as selected, pages and agents alike.
+    fn selected(nodes: &[UiNode]) -> Vec<String> {
+        nodes.iter().filter(|n| matches!(n.role.as_str(), "ListItem" | "Row") && n.selected == Some(true)).map(|n| n.name.clone().unwrap_or_default()).collect()
+    }
+
+    /// The rows the window shows selected, once it has drawn.
+    fn selects(window: &WindowHandle<Two>) -> Vec<String> {
+        selected(&read(window))
+    }
+
+    /// The row agents call `name`: where it is.
+    fn row(nodes: &[UiNode], name: &str) -> Rect {
+        let n = nodes.iter().find(|n| matches!(n.role.as_str(), "ListItem" | "Row") && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no row named {name}"));
+        Rect::from_min_size(olo_kit_base::layout_review::pos2(n.x, n.y), n.width, n.height)
+    }
+
+    /// A key pressed, through the display to what has the keyboard.
+    fn key(window: &WindowHandle<Two>, name: &'static str) {
+        crate::lint::on(window, move |cx| cx.headless_key(name)).expect("the window answers").recv_timeout(HANG_GUARD).expect("the display took the key");
+    }
+
+    /// The pointer moved to `at`, and with `press` a click there.
+    fn point_at(window: &WindowHandle<Two>, at: olo_kit_base::layout_review::Pos2, press: bool) {
+        let at = point(px(at.x), px(at.y));
+        crate::lint::on(window, move |cx| cx.headless_move(at, None, Default::default())).expect("the window answers").recv_timeout(HANG_GUARD).expect("the display took the move");
+        for down in [true, false].into_iter().filter(|_| press) {
+            crate::lint::on(window, move |cx| cx.headless_button(at, MouseButton::Left, down)).expect("the window answers").recv_timeout(HANG_GUARD).expect("the display took the button");
+        }
+    }
+
+    /// Everything the window fills, once it has drawn what changed.
+    fn fills(window: &WindowHandle<Two>) -> Vec<Fill> {
+        crate::lint::drawn(window, crate::review::drawn_parts).fills
+    }
+
+    /// The band drawn behind the row at `row` (its selection, or the
+    /// light under the pointer): the fill as tall as the row that holds
+    /// its middle.
+    fn band(window: &WindowHandle<Two>, row: Rect) -> Option<Fill> {
+        fills(window).into_iter().find(|f| f.rect.contains(row.center()) && (f.rect.height() - row.height()).abs() < 0.6 && f.rect.width() > row.width() / 2.0)
+    }
+
+    /// What the window fills again for a turn of the wheel, `down` points
+    /// with the pointer at `at`. Only the drawings the wheel marks are
+    /// run, so a band found here was drawn again where the rows now are.
+    /// (`fills` draws everything again, and would find the right row lit
+    /// whether the list had it drawn again or not.)
+    fn drawn_for_wheel(window: &WindowHandle<Two>, at: olo_kit_base::layout_review::Pos2, down: f32) -> Vec<Fill> {
+        let at = point(px(at.x), px(at.y));
+        let turned = crate::lint::on(window, move |cx| {
+            cx.set_paint_ext(Some(Box::new(Parts::default())));
+            cx.headless_wheel(at, point(px(0.0), px(down)))
+        });
+        turned.expect("the window answers").recv_timeout(HANG_GUARD).expect("the display took the wheel");
+        crate::lint::drawn(window, |cx| cx.set_paint_ext(None).and_then(|parts| parts.downcast::<Parts>().ok()).expect("what the window drew for the wheel").fills)
+    }
+
+    /// A sidebar `wide` points wide whose heading has a value.
+    struct Narrow {
+        wide: f32,
+    }
+
+    fn counted() -> Vec<Row> {
+        vec![Row::heading("Agents").value("14 of 39 running"), Row::new("", "One")]
+    }
+
+    impl View for Narrow {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let list = Sidebar::new("narrow", counted(), 1).build(cx);
+            div().size_full().flex().flex_row().child(div().w(px(self.wide)).h_full().flex_shrink_0().child(list)).child(div().flex_1()).into_element()
+        }
+    }
+
+    /// A heading's value is drawn whole at the heading's right while the
+    /// sidebar has room for both, and not at all once it hasn't: never
+    /// over the heading's words and never cut short. Agents read it
+    /// either way. (How many agents are running is said beside “Agents”,
+    /// and in a language of longer words it must not land on the
+    /// heading.)
+    #[test]
+    fn a_heading_s_value_gives_way_whole_to_the_heading() {
+        let _lint = crate::lint::Lint::new();
+        let room = width(&counted());
+        for (wide, there) in [(room, true), (room - 4.0, false)] {
+            let window = crate::open_window(crate::WindowOptions::new("Narrow", wide + 100.0, 120.0), move |_| Narrow { wide });
+            let nodes = read(&window);
+            let said = nodes.iter().find(|n| n.role == "Heading").and_then(|n| n.value.clone());
+            assert_eq!(said.as_deref(), Some("14 of 39 running"), "{wide}: what agents read of the heading");
+            let parts = crate::lint::drawn(&window, crate::review::drawn_parts);
+            let heading = parts.texts.iter().find(|t| t.label == "AGENTS").unwrap_or_else(|| panic!("{wide}: the heading is cut or not drawn: {:?}", parts.texts));
+            let value = parts.texts.iter().find(|t| t.label.contains("running"));
+            assert_eq!(value.map(|t| t.label.as_str()), there.then_some("14 of 39 running"), "{wide}: the value, whole or not at all");
+            if let Some(value) = value {
+                assert!(value.rect.left() >= heading.rect.right() + m::SPACING - 0.5, "{wide}: the value at {:?} is on the heading at {:?}", value.rect, heading.rect);
+                assert!(value.rect.right() <= wide - m::WINDOW_INSET + 0.5, "{wide}: the value at {:?} runs past the rows' inset", value.rect);
+            }
+            window.close();
+        }
+    }
+
+    /// A sidebar of pages and a bare list of agents under it are one
+    /// list to the keyboard and to agents: a row's count and a heading's
+    /// value are read, one row of the two is selected and never one of
+    /// each, and ↓ and ↑ go from the pages into the agents and back
+    /// without a stop. (Agent Armada's pages and its agents were two
+    /// lists with a selection each, and the arrow keys stopped at the
+    /// last page.)
+    #[test]
+    fn a_sidebar_and_the_list_under_it_share_one_selection_and_the_arrow_keys() {
+        let _lint = crate::lint::Lint::new();
+        let window = two();
+        at_scale(&window, 1.0);
+        let nodes = read(&window);
+        assert_eq!(selected(&nodes), ["Status"]);
+        // What agents read: a count's tip as its row's value, a value and
+        // then the figures of a count with no tip, a plain value, and a
+        // heading's value.
+        let said = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no {role} named {name}")).value.clone();
+        assert_eq!(said("ListItem", "Status").as_deref(), Some("2 agents need you"));
+        assert_eq!(said("ListItem", "Providers").as_deref(), Some("3 hosts · 18"));
+        assert_eq!(said("ListItem", "Activity").as_deref(), Some("1,428"));
+        assert_eq!(said("Heading", "Agents").as_deref(), Some("2 of 3 running"));
+        assert_eq!(said("Heading", "Host").as_deref(), Some("harbor"));
+
+        // A click gives the pages the keyboard. ↓ steps over the heading,
+        // and from the last page goes on to the first agent: no page is
+        // selected then.
+        point_at(&window, row(&nodes, "Activity").center(), true);
+        assert_eq!(selects(&window), ["Activity"]);
+        key(&window, "down");
+        assert_eq!(selects(&window), ["Providers"]);
+        key(&window, "down");
+        assert_eq!(selects(&window), ["lead"], "↓ on the last page goes to the first agent");
+        // (The agents have the keyboard now: the next ↓ is theirs.)
+        key(&window, "down");
+        assert_eq!(selects(&window), ["builder"]);
+        // ↑ from the first agent goes back to the last page, which has
+        // the keyboard again.
+        key(&window, "up");
+        assert_eq!(selects(&window), ["lead"]);
+        key(&window, "up");
+        assert_eq!(selects(&window), ["Providers"], "↑ on the first agent goes to the last page");
+        key(&window, "up");
+        assert_eq!(selects(&window), ["Activity"]);
+
+        // Past the first page and past the last agent there is nothing:
+        // the app hears, and the selection stays.
+        key(&window, "up");
+        assert_eq!(selects(&window), ["Status"]);
+        key(&window, "up");
+        let agents = read(&window);
+        assert_eq!(selected(&agents), ["Status"]);
+        point_at(&window, row(&agents, "reviewer").center(), true);
+        assert_eq!(selects(&window), ["reviewer"], "a click on an agent takes the selection from the page");
+        key(&window, "down");
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |two, _| {
+            let _ = tx.send(two.stopped.clone());
+        });
+        assert_eq!(rx.recv_timeout(HANG_GUARD).expect("the window answers"), [(true, false), (false, true)], "the ends with nothing past them");
+        assert_eq!(selects(&window), ["reviewer"]);
+        window.close();
+    }
+
+    /// A bare list's rows are selected and lit under the pointer as the
+    /// sidebar's rows over it are: the band in the same colour, from the
+    /// same left edge to the same right edge, as tall as its row, at 1×
+    /// and at 2×. The row lit is the one under the pointer after the
+    /// view is made again and the wheel turns the rows under it, and a
+    /// list scrolled off its top has the sidebar's edge line across it.
+    /// (A list in its well under a sidebar's rows was a second kind of
+    /// list: its band was another blue, stopped inside a frame, and
+    /// nothing lit under the pointer.)
+    #[test]
+    fn a_bare_list_s_rows_are_banded_and_lit_as_the_sidebar_s() {
+        let _lint = crate::lint::Lint::new();
+        let window = two();
+        let mut faults = Vec::new();
+        for scale in [1.0f32, 2.0] {
+            at_scale(&window, scale);
+            // (Two bands from the same edge to the same edge; `alike`, in
+            // one colour too.)
+            let same = |what: &str, a: Option<Fill>, b: Option<Fill>, alike: bool, faults: &mut Vec<String>| match (a, b) {
+                (Some(a), Some(b)) if (a.rect.left() - b.rect.left()).abs() < 0.01 && (a.rect.right() - b.rect.right()).abs() < 0.01 && (!alike || a.color == b.color) => {}
+                (a, b) => faults.push(format!("{scale}×: {what}: a page's is {a:?}, an agent's {b:?}")),
+            };
+            // Selected: a page, then an agent.
+            let nodes = read(&window);
+            let (page, other, agent, next) = (row(&nodes, "Status"), row(&nodes, "Activity"), row(&nodes, "lead"), row(&nodes, "builder"));
+            point_at(&window, page.center(), true);
+            assert_eq!(selects(&window), ["Status"]);
+            let chosen_page = band(&window, page);
+            // Lit under the pointer: a page not chosen, then an agent not
+            // chosen, and no longer once the pointer has left it.
+            point_at(&window, other.center(), false);
+            let lit_page = band(&window, other);
+            point_at(&window, next.center(), false);
+            let lit_agent = band(&window, next);
+            if band(&window, other).is_some() {
+                faults.push(format!("{scale}×: the page the pointer left is still lit"));
+            }
+            point_at(&window, olo_kit_base::layout_review::pos2(WIDE + 80.0, 40.0), false);
+            if band(&window, next).is_some() {
+                faults.push(format!("{scale}×: the agent the pointer left is still lit"));
+            }
+            point_at(&window, agent.center(), true);
+            assert_eq!(selects(&window), ["lead"]);
+            let chosen_agent = band(&window, agent);
+            if band(&window, page).is_some() {
+                faults.push(format!("{scale}×: the page is still banded with an agent chosen"));
+            }
+            same("the selection", chosen_page, chosen_agent, true, &mut faults);
+            same("the light under the pointer", lit_page, lit_agent, true, &mut faults);
+            same("a row lit and a row selected", lit_page, chosen_page, false, &mut faults);
+            if let (Some(lit), Some(chosen)) = (lit_page, chosen_page)
+                && lit.color == chosen.color
+            {
+                faults.push(format!("{scale}×: a lit row and a chosen one are filled alike: {:?}", lit.color));
+            }
+        }
+
+        // More agents than fit, the pointer resting on the second. The
+        // wheel turns the rows part of a row up under the still pointer:
+        // the next row is under it now and is lit from its own top to
+        // its own foot, it alone, and the list has the sidebar's edge
+        // line across its top, where it had none at rest.
+        let edge = edge(&theme::palette());
+        let lines = |fills: &[Fill], top: f32| fills.iter().filter(|f| f.color == [edge.h, edge.s, edge.l, edge.a] && (f.rect.top() - top).abs() < 0.6 && f.rect.height() < 1.6 && f.rect.width() > WIDE / 2.0).count();
+        window.update(|two, cx| {
+            two.listed = AGENTS.len();
+            two.agents.state_mut().selected.clear();
+            cx.invalidate();
+        });
+        let nodes = read(&window);
+        let (first, second) = (row(&nodes, "lead"), row(&nodes, "builder"));
+        let pointer = second.center();
+        point_at(&window, pointer, false);
+        let at_rest = fills(&window);
+        let light = at_rest.iter().find(|f| f.rect.contains(pointer) && (f.rect.height() - second.height()).abs() < 0.6).expect("the agent under the pointer is lit").color;
+        assert_eq!(lines(&at_rest, first.top()), 0, "a line across the top of a list at rest");
+        // (The row under the pointer, and of some fills those in the light's colour.)
+        let under = |window: &WindowHandle<Two>| {
+            let nodes = read(window);
+            let row = nodes.iter().filter(|n| n.role == "Row").find(|n| n.y <= pointer.y && pointer.y < n.y + n.height).expect("a row under the pointer");
+            (row.name.clone().unwrap_or_default(), (row.y, row.height))
+        };
+        let lights = |fills: &[Fill]| fills.iter().filter(|f| f.color == light && f.rect.height() > 2.0 && f.rect.width() > WIDE / 2.0).map(|f| (f.rect.top(), f.rect.height())).collect::<Vec<_>>();
+        let close = |band: (f32, f32), row: (f32, f32)| (band.0 - row.0).abs() < 0.6 && (band.1 - row.1).abs() < 0.6;
+        let drawn = lights(&drawn_for_wheel(&window, pointer, 0.6 * TWO_LINE_ROW));
+        let (name, turned) = under(&window);
+        assert_eq!(name, "reviewer", "the wheel turned the next row under the pointer");
+        assert!(drawn.len() == 1 && close(drawn[0], turned), "for the wheel the row at {turned:?} alone is lit: {drawn:?}");
+        assert_eq!(lines(&fills(&window), first.top()), 1, "the sidebar's edge line across the top of a list scrolled off it");
+        // The view is made again and its list is a new element where the
+        // old one was, as when an app lays its sidebar out another way.
+        // The pointer is still, and the wheel turns a little more: the
+        // same row is under the pointer, higher, and its light is drawn
+        // again where it now is. (The light is drawn by the list's own
+        // element, which the list has from the pointer's last move over
+        // it. A new element under a still pointer is told the pointer
+        // came, so it is the one drawn again. With the old one kept
+        // nothing would be drawn, and the light would stand across two
+        // rows until the pointer moved.)
+        window.update(|two, cx| {
+            two.made += 1;
+            cx.invalidate();
+        });
+        // (Drawn, so the display knows the new list scrolls, before the wheel.)
+        read(&window);
+        let drawn = lights(&drawn_for_wheel(&window, pointer, 0.2 * TWO_LINE_ROW));
+        let (name, again) = under(&window);
+        assert_eq!(name, "reviewer", "the same row is under the pointer");
+        assert!(again.0 < turned.0 - 1.0, "the second turn of the wheel moved the rows: {turned:?} then {again:?}");
+        assert!(drawn.len() == 1 && close(drawn[0], again), "for the wheel after the list is made again, the row at {again:?} is lit where it now is: {drawn:?}");
+        window.close();
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
 
     #[test]
     fn steps_over_headings() {
         let rows = [Row::heading("A"), Row::new("", "one"), Row::heading("B"), Row::new("", "two")];
-        assert_eq!(stepped(&rows, 1, 1), Some(3));
-        assert_eq!(stepped(&rows, 3, -1), Some(1));
-        assert_eq!(stepped(&rows, 1, -1), None);
+        assert_eq!(stepped(&rows, Some(1), 1), Some(3));
+        assert_eq!(stepped(&rows, Some(3), -1), Some(1));
+        assert_eq!(stepped(&rows, Some(1), -1), None);
         // (The second heading has air over it; the first none.)
         assert_eq!(height(&rows), m::TIGHT + 2.0 * HEADING + HEADING_OVER + 2.0 * ROW);
         assert_eq!((tall_at(&rows, 0), tall_at(&rows, 2), tall_at(&rows, 1)), (HEADING, HEADING + HEADING_OVER, ROW));

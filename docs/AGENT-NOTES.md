@@ -1791,6 +1791,41 @@ at once, 15 of 194 runs failed in the three menu tests: that flush, a key sent b
 first frame, or a window's tree read before it. `flush_now()` now returns false while a
 view of the window is in use, and the same stress passed 192 of 192.
 
+### A test of a band, a light under the pointer or a colour reads what the window drew (2026-12-17, K3)
+
+`review::drawn_parts(cx)` (the kit's own tests; `pub(crate)`) answers what a window drew, in
+points: every text with its rectangle, baseline and size, and every fill with its rectangle
+and, since K3, its colour (`Fill::color`: hue, saturation, lightness, alpha). A test that two
+rows are banded alike finds each row's fill by the row's place (what agents read of it:
+`agent::tree`) and compares edges and colour (the Sidebar's
+`a_bare_list_s_rows_are_banded_and_lit_as_the_sidebar_s`). Five things it needs:
+
+- The pointer goes through the display, as a person's does: `cx.headless_move(at, None,
+  Modifiers::default())`, `cx.headless_button(at, MouseButton::Left, down)` and
+  `cx.headless_wheel(at, delta)`, each answering a receiver once what it sent is on the
+  looper's queue. Wait on the receiver. What the test asks the window after that is taken
+  after the input and everything it caused.
+- Read the drawing as the window's flush ends: `lint::drawn(&window, review::drawn_parts)`,
+  and `lint::drawn(&window, |cx| agent::tree(cx).nodes)` for what agents read. One answer,
+  with no asking again. `drawn_parts` asked alone can meet a window that can't draw yet
+  (a press not yet taken), where its `debug_assert` fails.
+- A scale is taken a turn later: set it (`cx.set_headless_scale`) and ask until
+  `cx.scale_factor()` says it, as the layout lint does.
+- A wheel is turned by the display, which scrolls what the window last drew. Read the
+  window once before the wheel, so a list made a moment ago is known to scroll.
+- `drawn_parts` draws everything again before it answers. It says where a band is drawn,
+  and can't say whether the window drew it again after an event: a light the list left
+  where it was reads as right. For that, put the recorder in before the event
+  (`cx.set_paint_ext(Some(Box::new(Parts::default())))`), send the event, and take the
+  recorder back as the next flush ends (`lint::drawn`). It holds only what the event had
+  drawn (the Sidebar tests' `drawn_for_wheel`), so a light that wasn't drawn again is
+  missing from it.
+
+A list's last column takes the rest of the list's width unless its columns are wider together
+than the list (then it scrolls sideways). A bare list's bar comes and goes with its rows, so a
+single column given the list's whole width put a second bar along its foot the moment the
+first appeared: give that column the least its rows need.
+
 ### `on_bounds_changed` on a wrapper put round something already there says nothing (2026-12-09, ARMADA-HOST-3 B1)
 
 `on_bounds_changed` is told only when layout moves or resizes its node, and children

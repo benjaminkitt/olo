@@ -4545,7 +4545,10 @@ it.
   `style::two_line_centres(cell.bounds)`. `no_header()` shows the rows
   alone (a list of things, not of columns: Passwords' items), its
   frame's line along their top; a cell drawn by hand (an icon and two
-  lines) says its text to agents with `cell.say(text)`.
+  lines) says its text to agents with `cell.say(text)`. `bare()` drops
+  its well for a list on a sidebar's ground, and `on_past_end(f)` hands
+  the keyboard on from its first and last rows: see `Sidebar` below, "A
+  sidebar and a list under it as one list".
   `crates/kit/examples/list.rs` shows one.
 - **A control that can't be used is dimmed once.** `Control`'s
   `.disabled(true)` has the element layer fade the whole of it
@@ -5903,6 +5906,51 @@ it.
   release tells `f` the row's index and the index it's to have
   (`drop_slot`, `moved_to`); the keyboard's and agents' way is the
   app's own (a menu's Move Up and Move Down, a command).
+  A row can have a count in a disc at its right:
+  `Row::new(icon, label).count(figures, fill)` draws the disc a tab's
+  count is in (`style::count`), on the middle of the name's capitals,
+  after the row's value where it has both. `fill` says what kind of
+  count it is: `WARNING_AMBER` for faults that stand,
+  `style::neutral_bar_rgba` for what is new to the person. `.tip(text)`
+  says what the count counts ("2 agents need you"): it is the row's tip
+  and what agents read in place of the figures. A row with a value and
+  a count reads both to agents, the value first ("3 hosts · 18"). A
+  heading can have a value too, `Row::heading("Agents").value("14 of 39
+  running")`: it is drawn at the heading's right on the heading's line
+  and in its size, in plain letters, whole or not at all where the
+  heading's own words need the room, and agents read it as the
+  heading's value. `sidebar::width` counts both.
+  `.symbols(paint)` draws the rows' icons with the app's own painter in
+  one quiet ink, for a sidebar whose rows have counts or lights in
+  colour beside them.
+  **A sidebar and a list under it as one list.** Pages over the things
+  of one page (Agent Armada's pages over its agents) share one
+  selection and the arrow keys:
+  - `Sidebar::chosen(None)` builds the sidebar with no row chosen,
+    while the list has the selection. No row is drawn or read as
+    selected, and from there ↓ goes to its first row and ↑ to its last.
+  - `Sidebar::on_past_end(f)` and `ColumnListView::on_past_end(f)` tell
+    the app that ↑ was pressed on the first row (`false`) or ↓ on the
+    last (`true`). The app moves the selection and gives the keyboard
+    to the other list: `ListModel::focus(cx)` for the list,
+    `sidebar::focus(cx, id)` for the sidebar. Without a handler the
+    keys stop at the ends as before.
+  - `ColumnListView::bare()` draws the list without its well, on the
+    ground behind it, with a scroll bar only while its rows don't fit.
+    Scrolled off its top it draws the sidebar's edge line across its
+    top, where a well would have its frame, and none at rest.
+    Give its last column the least width its rows need: that column
+    takes the rest of the list's width, beside the bar or without it.
+    Its rows are selected and lit under the pointer as a sidebar's are
+    (`sidebar::row_ground`, `sidebar::row_text`, which a cell gets as
+    `Cell::text_color`). A row of a name over a smaller line is
+    `sidebar::TWO_LINE_ROW` tall (40 points, under rows of 24), its
+    lines at `style::two_line_centres`. Lay the list a device pixel
+    short of the sidebar's edge line
+    (`.mr(px(1.0 / cx.scale_factor()))`), as the sidebar's own rows
+    stop, so the bands end together.
+  `crates/kit/examples/sidebar.rs` shows the two together
+  (`SIDEBAR_AGENTS=N` for a list that scrolls).
 - `widgets::SidePane` and `side_divider(&pane, x, top, height, name,
   on_change)` (a pane beside the rest the person sizes and puts away:
   a chat list, a source list, an inspector): the view keeps a

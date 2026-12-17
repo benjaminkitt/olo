@@ -566,14 +566,14 @@ fn ui_lint_a_tab_view_cut_short_is_found() {
 }
 
 /// A sidebar of sections (`Sidebar::sections`) `wide` points wide, beside a page: a
-/// heading, long names, rows with a value.
+/// heading, long names, rows with a value, one with a count in its disc.
 struct Sections {
     wide: f32,
 }
 
 fn section_rows() -> Vec<olo_kit::widgets::sidebar::Row> {
     use olo_kit::widgets::sidebar::Row;
-    vec![Row::heading("Réglages du serveur distant"), Row::new("cpu", "Напоминания").value("12"), Row::new("memory", "При следующем запуске"), Row::new("cpu", "Продолжать работу").value("Вкл.")]
+    vec![Row::heading("Réglages du serveur distant"), Row::new("cpu", "Напоминания").value("12"), Row::new("memory", "При следующем запуске"), Row::new("cpu", "Продолжать работу").value("Вкл."), Row::new("memory", "Zurück zum Anfang").count("18", olo_kit::widgets::WARNING_AMBER)]
 }
 
 impl View for Sections {
@@ -593,8 +593,8 @@ fn ui_lint_a_sidebars_sections_as_wide_as_their_width_are_whole() {
     let found = lint.window(&WindowOptions::new("Sections", wide + 200.0, tall), move |_| Sections { wide });
     assert!(found.iter().all(|f| f.kind != "text-cut"), "{wide}: {found:#?}");
     // Narrower than a row needs, that row is found cut: the heading, a long name, one with
-    // a value. (The Advanced window's sidebar was as wide as English's names, and cut two
-    // of its three in Russian.)
+    // a value, and one with a count, whose name stops short of the disc. (The Advanced
+    // window's sidebar was as wide as English's names, and cut two of its three in Russian.)
     for row in section_rows() {
         let narrower = olo_kit::widgets::sidebar::width(std::slice::from_ref(&row)) - 4.0;
         let found = lint.window(&WindowOptions::new("Sections", wide + 200.0, tall), move |_| Sections { wide: narrower });

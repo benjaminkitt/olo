@@ -199,6 +199,9 @@ pub struct Fill {
     /// Its top, bottom, left and right edges where a clip cut it (the
     /// clip's, not its own).
     pub cut: [bool; 4],
+    /// Its colour as drawn: hue, saturation, lightness and alpha. (For a
+    /// test that two things are filled alike; the review reads none.)
+    pub color: [f32; 4],
 }
 
 /// A picture drawn from a bitmap: where, its bitmap's size in pixels
@@ -1953,7 +1956,7 @@ mod tests {
     #[test]
     fn a_line_the_scroll_left_by_its_frame_is_no_seam() {
         let found = |p: &Parts| review(p, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "seam").count();
-        let fill = |x0: f32, y0: f32, x1: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), cut: [false; 4] };
+        let fill = |x0: f32, y0: f32, x1: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), cut: [false; 4], color: [0.0; 4] };
         let frame = fill(98.0, 200.0, 302.0, 201.0);
         let view = Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 200.0));
         let p = Parts { fills: vec![fill(120.0, 198.5, 280.0, 199.5), frame], scrolls: vec![view], ..Parts::default() };
@@ -1973,7 +1976,7 @@ mod tests {
         let mut words = text("1.0 TB free", 20.0, 80.0);
         words.rect = Rect::from_min_max(pos2(20.0, 45.0), pos2(100.0, 60.0));
         (words.baseline, words.middle, words.size) = (58.0, 53.0, 11.0);
-        let line = |y0: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(0.0, y0), pos2(400.0, y1)), cut: [false; 4] };
+        let line = |y0: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(0.0, y0), pos2(400.0, y1)), cut: [false; 4], color: [0.0; 4] };
         let mut p = Parts { controls: vec![button("Scroll Down", 20.0, "[down]")], texts: vec![words], ..Parts::default() };
         assert_eq!(found(&p), 1, "crowded, nothing between");
         p.fills = vec![line(43.5, 44.0)];
@@ -2030,7 +2033,7 @@ mod tests {
     #[test]
     fn a_level_bar_is_not_crowded_lines() {
         let found = |p: &Parts| review(p, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "crowded-lines").count();
-        let line = |y: f32| Fill { rect: Rect::from_min_max(pos2(20.0, y), pos2(368.0, y + 1.0)), cut: [false; 4] };
+        let line = |y: f32| Fill { rect: Rect::from_min_max(pos2(20.0, y), pos2(368.0, y + 1.0)), cut: [false; 4], color: [0.0; 4] };
         let mut p = Parts { fills: vec![line(115.0), line(119.0)], ..Parts::default() };
         assert_eq!(found(&p), 1);
         let mut bar = button("Strong", 20.0, "[bar]");

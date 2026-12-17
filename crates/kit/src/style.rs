@@ -199,7 +199,7 @@ fn rect(g: &mut Painter, min: Point<Pixels>, max: Point<Pixels>, color: Hsla) {
         let b = Bounds::from_corners(min, max);
         g.paint_quad(fill(b, color));
         if color.a > 0.0 {
-            crate::review::fill(g, b);
+            crate::review::fill(g, b, color);
         }
     }
 }
@@ -1893,7 +1893,7 @@ fn paint_count(g: &mut Painter, middle: Point<Pixels>, figures: &str, (height, f
         g.paint_quad(olo_interface::fill(outer, ground).corner_radii(outer.size.height / 2.0));
     }
     g.paint_quad(olo_interface::fill(disc, fill).corner_radii(disc.size.height / 2.0));
-    crate::review::fill(g, disc);
+    crate::review::fill(g, disc, fill);
     // The figures stand on a whole pixel with as many pixels over their
     // capitals as under them. Across, they start on the device pixel that
     // puts their ink nearest the middle: every label starts on a pixel

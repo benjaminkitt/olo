@@ -24,6 +24,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Open Effort from the keyboard in Armada](2026-12-17/131905-open-effort-from-the-keyboard-in-armada.png)
 
+### A sidebar and the list under it as one list
+
+*13:09* — A ColumnListView can be bare: no well, on the sidebar's ground, its rows selected and lit under the pointer as the sidebar's rows are. The pages and the agents share one selection, and ↑ and ↓ go from the last page to the first agent and back.
+
+![A sidebar and the list under it as one list](2026-12-17/130953-a-sidebar-and-the-list-under-it-as-one-list.png)
+
+### A sidebar row with a count, a heading with a value
+
+*13:09* — The kit's Sidebar draws a count in a disc at a row's right, amber for faults that stand and slate for what is new, and a heading's value on the heading's line. A count's tip says what it counts, and agents read that as the row's value. Built for Agent Armada's new sidebar; crates/kit/examples/sidebar.rs shows it.
+
+![A sidebar row with a count, a heading with a value](2026-12-17/130953-a-sidebar-row-with-a-count-a-heading-with-a-valu.png)
+
 ### Dark pages in Browser Preferences
 
 *12:54* — Appearance lists the sites Browser leaves alone. Remove the selected site to darken its light pages again. Turning off automatic darkening keeps the list and lets sites with a dark version continue to follow the desktop.
