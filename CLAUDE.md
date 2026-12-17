@@ -228,6 +228,11 @@ are universal and non-negotiable:
   landed, live). What a review finds outside the item goes to
   `docs/TODO.md` in its words, or becomes the next item when it is a
   bug. Nothing is released that the lead has not read.
+  One more reader since 2026-12-17, for design alone: a change to the
+  UX built by an agent on another model is also reviewed by an agent on
+  Claude Fable 5.2 at `xhigh` before it is committed ("UX design is
+  Fable's", in the Armada section below). The lead's own look counts
+  as that review while the lead runs that model at that effort.
 - **Leave the person's session alone.** Never reload, upgrade or install
   into it unless asked. Work reaches it as a release (below): their
   session asks GitHub for Olo's releases and offers a newer one in
@@ -545,6 +550,27 @@ are universal and non-negotiable:
     agents, those started later too. (Earlier that day the ones once
     on GPT 6.2 Sol ran it at medium.) Their commits end with
     `Assisted-by: GPT 6.3 Astra (Codex)`.
+  - *UX design is Fable's.* Ben, 2026-12-17: "only fable 5.2 xhigh is
+    allowed to do ux design changes and if any other agent model builds
+    something that changes the ux then fable 5.2 xhigh must do a design
+    review. please codify in the rules/skills etc." The UX is what a
+    person sees or does: a layout, a control, a menu, a shortcut, an
+    icon, a flow, the words on screen. Designing a change to it (the
+    mocks, the choice between alternatives, the look and wording of a
+    new control) is done only by an agent on Claude Fable 5.2 at
+    `xhigh` (`--cli claude --model claude-fable-5-2 --effort xhigh`):
+    a design agent, or the lead while it runs that model at that
+    effort. Such an agent builds its own design too when Ben says so.
+    When an agent on any other model builds something that changes
+    the UX, a bug fix that moves or rewords something included, a
+    Fable 5.2 `xhigh` agent reviews the design before the lead
+    approves the commit. It is given the patch, the new words and the
+    pictures (before and after at 2×, dark and light, every changed
+    state), and answers `DESIGN OK` or its findings. The builder mends
+    the findings and shows them again. The item's `READY` names the
+    review. It comes on top of the lead's reading of every line, and
+    covers outside pull requests as it covers builders. A change with
+    no UX in it needs none. When in doubt, ask for the review.
   - *No sandboxes.* Ben, 2026-12-08: "codex agents shouldn't be
     sandboxed in the first place, no sandboxes!!" That covers a
     harness's own sandbox too. Where a harness or a design keeps
