@@ -112,23 +112,31 @@ enum Detach {
     SeparateBeforeHide,
 }
 
-fn regroup_after_hide(detach: Detach) {
-    use olo_protocol::{Request, TabChoice};
-    let mut rig = Rig::start();
-    let mut clients = [Window::framed(&mut rig, 0), Window::framed(&mut rig, 1), Window::framed(&mut rig, 2)];
+fn app_bundle(rig: &mut Rig) -> ([Window; 3], Vec<crate::shell::WindowElement>) {
+    use olo_protocol::Request;
+    let mut clients = [Window::framed(rig, 0), Window::framed(rig, 1), Window::framed(rig, 2)];
     let windows: Vec<_> = rig.state.space.elements().cloned().collect();
     let app_id = windows[0].app_id();
     for (client, w) in clients.iter_mut().zip(&windows) {
-        client.app_id(&mut rig, &app_id);
+        client.app_id(rig, &app_id);
         w.meta().placed.set(true);
         rig.state.space.map_element(w.clone(), (0, 0), false);
     }
-    let ids: Vec<_> = windows.iter().map(|w| w.id()).collect();
-    rig.request_ok(Request::GroupApp { app_id: app_id.clone(), grouped: true });
+    rig.request_ok(Request::GroupApp { app_id, grouped: true });
     let front = windows.last().unwrap();
     let tabs = rig.state.bundle_frame(front).unwrap().candidates(None).unwrap();
     rig.state.bundle_tabs(front, &tabs).unwrap();
-    check_bundle_owners(&mut rig);
+    check_bundle_owners(rig);
+    (clients, windows)
+}
+
+fn regroup_after_hide(detach: Detach) {
+    use olo_protocol::{Request, TabChoice};
+    let mut rig = Rig::start();
+    let (mut clients, windows) = app_bundle(&mut rig);
+    let app_id = windows[0].app_id();
+    let front = windows.last().unwrap();
+    let ids: Vec<_> = windows.iter().map(|w| w.id()).collect();
     let id = ids[0];
     if matches!(detach, Detach::SeparateBeforeHide) {
         panel_choice(&mut rig, Some(id), TabChoice::Separate);
@@ -156,7 +164,15 @@ fn regroup_after_hide(detach: Detach) {
     rig.request_ok(Request::GroupApp { app_id, grouped: true });
     check_bundle_owners(&mut rig);
 
-    let front = rig.state.focused_window().expect("Group All must leave a document ready for typing");
+    let b = rig.state.bundles.of(front.id()).expect("hiding the app must preserve its bundle");
+    assert_eq!(b.count(), 2);
+    assert!(!b.contains(id));
+    if rig.state.focused_bundle().is_none() {
+        rig.state.open_bundle(front).unwrap();
+    }
+    panel_choice(&mut rig, None, TabChoice::ShowAll);
+    check_bundle_owners(&mut rig);
+    let front = rig.state.focused_window().expect("Show All must leave a document ready for typing");
     let active = windows.iter().position(|w| *w == front).unwrap();
     rig.state.press_physical(&[30]);
     assert_eq!(clients[active].take_keys(&mut rig), [30, 30]);
@@ -183,6 +199,103 @@ fn group_all_after_hide_and_remove_from_group() {
 #[test]
 fn group_all_after_separating_a_row_and_toggling_the_app() {
     isolated("input_handler::bundle_input_tests::group_all_after_separating_a_row_and_toggling_the_app", || regroup_after_hide(Detach::SeparateBeforeHide));
+}
+
+#[test]
+fn showing_several_minimized_rows_restores_more_than_the_last_one() {
+    isolated("input_handler::bundle_input_tests::showing_several_minimized_rows_restores_more_than_the_last_one", || {
+        use olo_protocol::{Request, TabChoice};
+        for all in [false, true] {
+            let mut rig = Rig::start();
+            let (_clients, windows) = app_bundle(&mut rig);
+            for w in &windows[..2] {
+                rig.request_ok(Request::Minimize { id: w.id() });
+            }
+            check_bundle_owners(&mut rig);
+            if all {
+                panel_choice(&mut rig, None, TabChoice::ShowAll);
+            } else {
+                rig.state.press_physical(&[57]); // Check the first row.
+                rig.state.press_physical(&[108]);
+                rig.state.press_physical(&[57]);
+                rig.state.press_physical(&[28]);
+                rig.step();
+            }
+            check_bundle_owners(&mut rig);
+            assert!(windows.iter().all(|w| !w.meta().minimized.get()));
+            if !all {
+                assert_eq!(rig.state.focused_window().as_ref(), Some(&windows[1]));
+                assert!(rig.state.bundles.of(windows[2].id()).unwrap().contains(windows[2].id()));
+            }
+        }
+    });
+}
+
+#[test]
+fn hiding_an_app_restores_the_selected_document_even_if_it_was_hidden_first() {
+    isolated("input_handler::bundle_input_tests::hiding_an_app_restores_the_selected_document_even_if_it_was_hidden_first", || {
+        use olo_protocol::Request;
+        let mut rig = Rig::start();
+        let (mut clients, [amber, blue]) = bundle(&mut rig);
+        clients[1].app_id(&mut rig, &amber.app_id());
+        rig.request_ok(Request::Activate { id: amber.id() });
+        check_bundle_owners(&mut rig);
+        for w in [&amber, &blue] {
+            rig.request_ok(Request::Minimize { id: w.id() });
+            check_bundle_owners(&mut rig);
+        }
+        rig.request_ok(Request::ActivateAll { ids: vec![amber.id(), blue.id()] });
+        check_bundle_owners(&mut rig);
+        assert_eq!(rig.state.focused_window(), Some(amber));
+        assert!(rig.state.bundles.of(blue.id()).unwrap().contains(blue.id()));
+        rig.state.press_physical(&[30]);
+        assert_eq!(clients[0].take_keys(&mut rig), [30, 30]);
+    });
+}
+
+#[test]
+fn the_last_visible_window_can_show_a_minimized_app_from_its_bundle() {
+    isolated("input_handler::bundle_input_tests::the_last_visible_window_can_show_a_minimized_app_from_its_bundle", || {
+        use olo_protocol::Request;
+        let mut rig = Rig::start();
+        let (mut clients, [amber, blue]) = bundle(&mut rig);
+        let number = rig.state.bundles.of(blue.id()).unwrap().id();
+        for keyboard in [false, true] {
+            rig.request_ok(Request::Minimize { id: blue.id() });
+            check_bundle_owners(&mut rig);
+            let front = rig.state.focused_bundle().unwrap();
+            assert_eq!(front, amber);
+            let b = rig.state.bundles.of(front.id()).unwrap();
+            assert_eq!((b.id(), b.count()), (number, 2));
+            let face = front.decoration().bundle.as_ref().unwrap().face.clone();
+            while !face.ready() {
+                rig.step();
+            }
+            let (id, row, _) = face.layout().rows[1];
+            assert_eq!(id, blue.id());
+            if keyboard {
+                rig.state.press_physical(&[107]); // End
+                rig.state.press_physical(&[28]);
+                rig.step();
+            } else {
+                let at = rig.state.space.element_location(&front).unwrap() + crate::shell::deco::content_offset();
+                click(&mut rig, (at + smithay::utils::Point::from((row.x + row.w / 2, row.y + row.h / 2))).to_f64());
+            }
+            check_bundle_owners(&mut rig);
+            assert_eq!(rig.state.focused_window().as_ref(), Some(&blue));
+            assert!(!blue.meta().minimized.get());
+            rig.state.press_physical(&[30]);
+            assert_eq!(clients[1].take_keys(&mut rig), [30, 30]);
+            let (put, _) = rig.state.offer_tabs(&blue, false).unwrap();
+            rig.state.menus.begun(None);
+            rig.state.choose_tabs(put, olo_protocol::TabChoice::Put, Some(1)).unwrap();
+        }
+        rig.request_ok(Request::Minimize { id: blue.id() });
+        check_bundle_owners(&mut rig);
+        clients[1].accept_close(&mut rig);
+        check_bundle_owners(&mut rig);
+        assert_eq!(rig.state.focused_window(), Some(amber));
+    });
 }
 
 #[test]

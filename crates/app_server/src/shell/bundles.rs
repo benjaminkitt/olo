@@ -43,6 +43,7 @@ struct Tab {
     id: u64,
     app: String,
     keep_out: Option<Block>,
+    minimized: bool,
 }
 
 // Some apps show a protected view in an ordinary resizable window.
@@ -83,7 +84,7 @@ impl Tab {
         } else {
             None
         };
-        Self { id, app, keep_out }
+        Self { id, app, keep_out, minimized: false }
     }
 }
 
@@ -101,7 +102,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn bundle_tab(&self, w: &WindowElement, hidden: bool) -> Tab {
         let meta = w.meta();
         let ordinary = self.groupable(w) && !meta.fullscreen.get() && !autotile::fullscreen(w) && !meta.scratch.get() && !meta.all_workspaces.get() && (hidden || !meta.minimized.get());
-        Tab::new(w.id(), w.app_id(), ordinary, self.shared_windows.contains(&w.id()))
+        Tab { minimized: meta.minimized.get(), ..Tab::new(w.id(), w.app_id(), ordinary, self.shared_windows.contains(&w.id())) }
     }
 
     /// Read only the group present on this display's current workspace.
@@ -113,16 +114,16 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn frame_for_tabs(&self, window: &WindowElement, purpose: TabRead) -> Option<Frame> {
         let key = self.group_key(window)?;
         let display = self.group_display(window);
-        let mates = self.groups.mates(window);
+        let mates = self.bundle_mates(window);
         if self.lock.locked() || mates.len() < 2 || display.is_empty() || self.tab_drag.is_some() || self.twitch.is_some() {
             return None;
         }
         let live: Vec<_> = self.space.elements().filter(|w| w.alive() && self.groupable(w) && self.group_key(w).as_ref() == Some(&key) && self.group_display(w) == display).collect();
-        if live.len() != mates.len() || !live.iter().all(|w| mates.contains(w)) {
+        if live.is_empty() || live.len() != mates.iter().filter(|w| !w.meta().minimized.get()).count() || !live.iter().all(|w| mates.contains(w)) {
             return None;
         }
         let front = live.last()?.id();
-        let tabs = groups::in_tab_order(&mates).iter().map(|w| self.bundle_tab(w, false)).collect();
+        let tabs = groups::in_tab_order(&mates).iter().map(|w| self.bundle_tab(w, true)).collect();
         let prompt = self.space.elements().any(|child| mates.iter().any(|w| blocks(child, w)));
         // A menu can ask for counts before its opening button comes
         // up. A scroll press can outlast the picture it requested.
@@ -206,6 +207,7 @@ pub struct Bundle {
     last_number: u64,
     places: BTreeMap<u64, u64>,
     inside: BTreeSet<u64>,
+    minimized: BTreeSet<u64>,
     // Only a tab taken out of this bundle offers Put Back.
     revealed: BTreeSet<u64>,
     former_front: u64,
@@ -232,7 +234,7 @@ impl Frame {
     /// protected front must not lose focus to the bundle.
     pub fn candidates(&self, bundle: Option<&Bundle>) -> Result<Vec<u64>, Block> {
         self.can_open()?;
-        let ids: Vec<_> = self.tabs.iter().filter(|t| t.keep_out.is_none() && !bundle.is_some_and(|b| b.contains(t.id))).map(|t| t.id).collect();
+        let ids: Vec<_> = self.tabs.iter().filter(|t| !t.minimized && t.keep_out.is_none() && !bundle.is_some_and(|b| b.contains(t.id))).map(|t| t.id).collect();
         if ids.len() < 2 { Err(Block::TooFew) } else { Ok(ids) }
     }
 
@@ -252,6 +254,7 @@ impl Frame {
             last_number: 0,
             places: BTreeMap::new(),
             inside: BTreeSet::new(),
+            minimized: BTreeSet::new(),
             revealed: BTreeSet::new(),
             former_front: self.front,
             target: Target::Window(self.front),
@@ -269,7 +272,12 @@ impl Bundle {
     }
 
     pub fn target(&self) -> Target {
-        self.target
+        // While the selected document is minimized, the remaining
+        // windows can still show the panel. Keep the selection for restore.
+        match self.target {
+            Target::Window(id) if self.minimized.contains(&id) && self.minimized.len() < self.places.len() && !self.inside.is_empty() => Target::Bundle,
+            target => target,
+        }
     }
 
     pub fn contains(&self, id: u64) -> bool {
@@ -295,6 +303,7 @@ impl Bundle {
             *number += 1;
             *number
         });
+        self.minimized = frame.tabs.iter().filter(|t| t.minimized).map(|t| t.id).collect();
         self.places.retain(|id, _| frame.tabs.iter().any(|t| t.id == *id));
         for t in &frame.tabs {
             self.places.entry(t.id).or_insert_with(|| {
@@ -470,6 +479,7 @@ fn name_of(app: &str, resolve: impl FnOnce(&str) -> String) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub(crate) mark: crate::window_name::Mark,
+    pub minimized: bool,
     pub id: u64,
     pub app_id: String,
     pub app: String,
@@ -480,16 +490,12 @@ impl Bundle {
     pub(crate) fn rows(&self, frame: &Frame, session: &Session, resolve: impl Fn(&str) -> String, title: impl Fn(u64) -> (String, crate::window_name::Mark)) -> Vec<Row> {
         let mut rows = Vec::with_capacity(self.count());
         for t in frame.tabs.iter().filter(|t| self.contains(t.id) && t.keep_out.is_none()) {
-            let (mut name, mark) = if !self.app_only && !session.masked.contains(&t.app) {
-                title(t.id)
-            } else {
-                Default::default()
-            };
+            let (mut name, mark) = if !self.app_only && !session.masked.contains(&t.app) { title(t.id) } else { Default::default() };
             if name.is_empty() {
                 name = tr!("Window {}", self.places[&t.id]);
             }
             let app = name_of(&t.app, &resolve);
-            rows.push(Row { id: t.id, app_id: t.app.clone(), app, name, mark });
+            rows.push(Row { id: t.id, minimized: t.minimized, app_id: t.app.clone(), app, name, mark });
         }
         let mut first = BTreeMap::new();
         let mut duplicates = BTreeSet::new();

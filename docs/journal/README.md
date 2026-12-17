@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Minimized windows stay in the bundle
+
+*10:10* — Deskbar’s hollow diamond marks Untitled 3 and Untitled 6. Choose either row to restore that document. Hiding and showing StyledEdit brings the whole bundle back.
+
+![Minimized windows stay in the bundle](2026-12-17/101040-minimized-windows-stay-in-the-bundle.png)
+
 ### Pi shows how to sign in
 
 *08:54* — On the same host with no credentials, Providers now says “Not signed in” and offers two ways to set up Pi.

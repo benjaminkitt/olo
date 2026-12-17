@@ -13099,8 +13099,17 @@ order again. The bundle follows the surviving window IDs across
 displays and workspaces. An app group number alone can refer to
 several workspaces. On a split the original frame keeps its name.
 If neither half can be identified as the original, both show all
-their tabs. A merge keeps the destination name. Hide Group parks
-the whole stack together, apart from individually minimized windows.
+their tabs. A merge keeps the destination name.
+
+Minimizing a window keeps its place in the bundle. The panel marks
+a minimized row with Deskbar's hollow diamond. Choosing the row
+restores the document. Show Selected and Show All restore every
+window they expose. One visible window can still host the panel
+when all its mates are minimized.
+
+Hiding the last window parks the whole stack, as Hide Group does.
+When Deskbar restores the app, the panel or document that was in
+front comes back in front. Choosing a document by name opens it.
 
 On reload, a window can take back a bundled tab only through a
 saved placement with the same app ID and a unique, nonempty

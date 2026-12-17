@@ -1548,7 +1548,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    fn unpark(&mut self, window: &WindowElement) {
+    pub(crate) fn unpark(&mut self, window: &WindowElement) {
         if self.twitch.is_none() {
             self.unhide_stack(window);
         }
@@ -1799,6 +1799,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         let mut ranked: Vec<_> =
             windows.iter().map(|w| ((!w.meta().pip.get(), !w.decoration().behind, std::cmp::Reverse(self.recency(w.id())), stack.iter().position(|id| *id == w.id())), w.clone())).collect();
         ranked.sort_by(|a, b| a.0.cmp(&b.0));
+        // Parking can change which tab was last visible. When the app
+        // comes back as a whole, give its selected document the keyboard.
+        if let Some((_, w)) = ranked.last()
+            && let Some(id) = self.bundles.hidden_selection(w.id())
+            && let Some(index) = ranked.iter().position(|(_, w)| w.id() == id)
+        {
+            let last = ranked.len() - 1;
+            ranked.swap(index, last);
+        }
         let Some((_, front)) = ranked.pop() else { return false };
         if !self.shows(&front)
             && let Some(o) = self.display_of(&front)

@@ -331,6 +331,7 @@ impl Layout {
             label(image, first(h), one, p.panel_text, font, false, false);
             label(image, second(h), two, p.panel_text, font, false, false);
         }
+        let minimized = data.rows.iter().any(|row| row.minimized);
         for (&(id, at, check), row) in self.rows.iter().zip(data.rows.iter().skip(self.first)) {
             let selected = data.edit.is_none() && matches!(data.focus, Some(Hit::Row(n) | Hit::Check(n)) if n == id);
             let (ink, bg) = if selected {
@@ -359,6 +360,13 @@ impl Layout {
             if !self.narrow {
                 who.x += icon_px + gap;
                 who.w -= icon_px + gap;
+            }
+            if minimized && caption.w >= px(9.) + gap {
+                if row.minimized {
+                    Area { w: px(9.), ..caption }.diamond(image, self.scale, ink);
+                }
+                caption.x += px(9.) + gap;
+                caption.w -= px(9.) + gap;
             }
             if caption.w >= row.mark.advance(self.scale) {
                 let gap = row.mark.draw(image, caption.x, caption.y as f32 + caption.h as f32 / 2., self.scale, ink);
@@ -507,7 +515,7 @@ mod tests {
     const SCALES: [f64; 5] = [1., 1.25, 1.5, 1.75, 2.];
 
     fn terminals() -> Panel {
-        let rows = (1..=32).map(|id| Row { id, mark: Default::default(), app_id: "olo.terminal".into(), app: "Terminal".into(), name: format!("Amber {id}") }).collect();
+        let rows = (1..=32).map(|id| Row { id, minimized: false, mark: Default::default(), app_id: "olo.terminal".into(), app: "Terminal".into(), name: format!("Amber {id}") }).collect();
         Panel { name: "Terminal 3".into(), rows, total: 32, checked: vec![6, 9], first: 5, focus: Some(Hit::Row(9)), ..Default::default() }
     }
 

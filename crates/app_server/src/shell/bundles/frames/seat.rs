@@ -222,14 +222,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                 return;
             }
             Response::Menu => return self.show_tabs_menu(w),
-            Response::Escape => record.bundle.escape(&self.recent),
-            Response::All => record.bundle.show_all(&self.recent),
-            Response::Show(ids) => {
-                let Some(target) = record.bundle.show(&ids) else { return };
-                target
-            }
+            Response::Escape => Some(record.bundle.escape(&self.recent)),
+            Response::All => self.show_bundle_rows(w, None),
+            Response::Show(ids) => self.show_bundle_rows(w, Some(&ids)),
         };
-        if let Target::Window(id) = target
+        if let Some(Target::Window(id)) = target
             && let Some(window) = self.window_by_id(id)
         {
             self.restore(&window);

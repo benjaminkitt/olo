@@ -41,6 +41,25 @@ impl Area {
         inner.edge(image, line, face.bevel.0, face.bevel.1);
     }
 
+    // Deskbar's minimized window mark (kit/src/menu.rs, diamond).
+    pub(super) fn diamond(self, image: &mut Pixmap, scale: f64, ink: Rgba) {
+        let x = (self.x + self.w / 2) as f32;
+        let y = (self.y + self.h / 2) as f32;
+        let radius = 4. * scale as f32;
+        let mut path = PathBuilder::new();
+        path.move_to(x, y - radius);
+        path.line_to(x + radius, y);
+        path.line_to(x, y + radius);
+        path.line_to(x - radius, y);
+        path.close();
+        if let Some(path) = path.finish() {
+            let mut paint = Paint::default();
+            paint.set_color(color(ink));
+            let stroke = tiny_skia::Stroke { width: 1.2 * scale as f32, ..Default::default() };
+            image.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+    }
+
     pub(super) fn check(self, image: &mut Pixmap, p: &Palette, scale: f64, tick: bool) {
         self.paint(image, p.document_background);
         self.well(image, lines(scale).0, p.check_well(), None);

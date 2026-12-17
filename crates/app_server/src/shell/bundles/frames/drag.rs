@@ -320,6 +320,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         }
         let Some(w) = self.window_by_id(drag.id) else { return };
+        if w.meta().minimized.get() {
+            self.unpark(&w);
+            self.sync_groups();
+        }
         if let Some(strip) = at.strip {
             let target = &strip.target;
             if self.groups.has(target) && !self.bundle_frame(target).is_some_and(|f| f.can_open().is_ok() && f.front == target.id()) {
