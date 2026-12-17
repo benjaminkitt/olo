@@ -43,15 +43,37 @@ something nobody here has is in "Blocked", with what it waits for.
   number keys that follow the sidebar from one ordered table, keys for
   the Status views, a lock key that asks before unlocking, and two-step
   keys for less common commands, in all three keyboard profiles.
-- **Armada sidebar and look.** Ben set two redesigns aside on
-  2026-12-17. A third rethinks the sidebar so one row is selected at a
-  time and New Terminal and New File Manager live only in the New menu.
-  Mocks go on a pin first. The build uses kit controls throughout.
+- **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
+  redesign, by Claude Fable 5.2, with four changes: the Helm and Project
+  menu opens under its field, the lock sits left of Settings with a
+  gap, the lock button is a true square, and count badges are one size
+  at every scale. It is built in stages: the kit first (count disc,
+  lock button, a menu field that opens below, sidebar rows), then the
+  Project sidebar, the head rows, Helm and the other pages.
 - **Browser page memory (Ben's report).** AP News ended in "This page
-  ran out of memory." One page was held to 768 MiB and all of Browser
-  to 2,048 MiB on any machine. Scale both limits with the machine, add
-  Page memory limit to Preferences, and measure reloads, closed tabs
-  and the compositor for leaks.
+  ran out of memory." The limits now scale with the computer, Limit
+  per page is a setting in Preferences, and a page that still runs out
+  offers Raise Limit…. Reviewed on 2026-12-17 and about to land. The
+  growth on reload is its own item below.
+- **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
+  the kit's `style::thousands` shows "1,206" in German in Activity
+  Monitor's Displays and Inputs and in Kache's counters, and Activity
+  Monitor's figures keep English decimals: the German sidebar shows
+  "7%" for CPU beside "23,7 %" for the AI page, whose own helpers group
+  and space numbers by language. `format_size` says "0 bytes" in
+  German. Use the kit's helpers for every figure
+  (Activity Monitor's units and sidebar, Kache's "67%"), with tests in
+  German and Japanese and a picture of the whole sidebar. Doctor's own
+  `thousands()` (`apps/doctor/src/checks.rs`) too: its window shows
+  "524,288" in German, while its English report keeps its digits.
+  Check the large page count (20,481) and the swap sizes (8.59 GB
+  and 1.08 GB) in the German window. Cover one request in English
+  too. Keep raw diagnostics intact. Check Watchdog's minutes,
+  switches per second, MB, R² and percentage spacing, and units
+  on Activity's graphs.
+  Planned on 2026-12-17 with the rules taken from CLDR 48. It lands as
+  two commits: the kit and Activity Monitor, then the other programs
+  and Doctor. Unit symbols are a separate item below.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19599,6 +19621,10 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **Browser grows about 90 MiB with every reload (P1, from Ben's
+  report).** Ten reloads of AP News took one renderer from 609 to
+  1,518 MiB, and the memory came back only on leaving the site. Find
+  what a reload keeps, fix it, and measure ten reloads again.
 - **Browser automatic dark mode (critical, Ben's request).** Follow the
   system setting by default. Use a page's own dark styles when it has
   them and darken it otherwise, starting from what Ladybird already
@@ -19607,13 +19633,6 @@ spaces when another filter changes. Four tests, each failing on main
   cookies, sign-ins and settings that a person can switch between.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
-- **Keep a reconnecting monitor asleep (issue #122, normal priority).**
-  If a monitor reconnects while the displays are asleep, defer its
-  first frame until wake. Count frame submissions across repeated
-  reconnects and bandwidth retries on the same GPU. Neither display
-  should receive a frame during sleep. Check that both draw on wake and
-  that a monitor connected while awake gets its first frame
-  immediately.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
   Ben chose A: a folder shows the newest date of anything inside it,
   and the column header's tip says so.
@@ -19624,6 +19643,15 @@ spaces when another filter changes. Four tests, each failing on main
   if any are left out. Keep one icon and the count in lists and columns.
   Check a scrolled folder and a large, scattered selection. Drop and
   Undo must still move the whole selection.
+- **Unit symbols follow the language (KIT-UNIT-SYMBOLS, P3).** French
+  and Russian write sizes with their own symbols (ko, Mo, Go; КБ, МБ,
+  ГБ). Several programs print KB, MB and rates themselves: Activity
+  Monitor's samples, the Watchdog sliders in Preferences, Kache's
+  sizes and Doctor's swap figures. Give them one helper, rates
+  included, and make the symbols catalog words.
+- **StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).** Found
+  while testing Tab Bundles on 2026-12-17: a line one device pixel
+  wide near the top left of the text area (logical x 37, y 63).
 - **Armada one-click harness install and Customize settings (requests 272, 273).**
   Single `Install…` button on the Providers tab that installs the harness
   and Olo's skills together, changes to `Customize…` once installed, lets
@@ -19771,22 +19799,6 @@ spaces when another filter changes. Four tests, each failing on main
   checks the translated label (`crates/kit/src/undo.rs:198`) against an
   English prefix. The labels are right; the check should look at the
   key.
-- **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
-  the kit's `style::thousands` shows "1,206" in German in Activity
-  Monitor's Displays and Inputs and in Kache's counters, and Activity
-  Monitor's figures keep English decimals: the German sidebar shows
-  "7%" for CPU beside "23,7 %" for the AI page, whose own helpers group
-  and space numbers by language. `format_size` says "0 bytes" in
-  German. Use the kit's helpers for every figure
-  (Activity Monitor's units and sidebar, Kache's "67%"), with tests in
-  German and Japanese and a picture of the whole sidebar. Doctor's own
-  `thousands()` (`apps/doctor/src/checks.rs`) too: its window shows
-  "524,288" in German, while its English report keeps its digits.
-  Check the large page count (20,481) and the swap sizes (8.59 GB
-  and 1.08 GB) in the German window. Cover one request in English
-  too. Keep raw diagnostics intact. Check Watchdog's minutes,
-  switches per second, MB, R² and percentage spacing, and units
-  on Activity's graphs.
 - **Activity Monitor's tabs and inspector are English in German
   (ACTIVITY-MONITOR-TABS-WORDS, P2)**: German `--check-words` lists 41
   English labels on the Supervisor, CPU, Memory, Disks, Network, GPU,
@@ -36206,6 +36218,33 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Tab Bundles keep minimized windows (P1, Ben's report, second
+  part).**~~ Hiding an app from Deskbar minimizes its windows one at a
+  time, and each one used to leave its bundle. A minimized window now
+  stays a member, marked in the panel with Deskbar's hollow diamond.
+  Hiding the last one parks the whole bundle, and showing the app
+  brings it back with the same document or panel in front, also
+  after a reload (`70a8140d3`).
+- ~~**A Tab Bundle panel froze after Group All (P1, Ben's
+  report).**~~ Hide All dropped the bundle's record while its parked
+  windows kept a painted panel, so the panel took keys and clicks and
+  did nothing. The parked windows are now cleared with the rest, and
+  input to a panel with no record is logged as an error (`fac94bb84`).
+- ~~**Keep a reconnecting monitor asleep (issue #122).**~~ A monitor
+  that drops and returns while the displays sleep is set up at the
+  next wake, so no frame lights it. A display is published only after
+  DRM accepts its mode, and one that reports no modes yet is retried
+  (`2969c279a`, `603e577d6`). The tests drive the deferral and window
+  placement. Nothing was run on Asahi hardware, so the reporter is
+  asked to confirm after the release.
+- ~~**Pi is Ready only once it has credentials (P3).**~~ Providers
+  says "Not signed in" and offers two ways to set Pi up until it finds
+  credentials (`77c478457`).
+- ~~**UX design is Fable's (Ben's rule, 2026-12-17).**~~ Only Claude
+  Fable 5.2 at xhigh designs or changes UX, and a UX change built by
+  another model gets its design review before the lead approves the
+  commit. In CLAUDE.md and the pair, pull request and issue skills
+  (`06acde08a`).
 - ~~**Armada reopens the selected agent from any page (P1, Ben's
   report).**~~ With Status or another page open, pressing the agent
   already selected did nothing, because the list reported only changes
