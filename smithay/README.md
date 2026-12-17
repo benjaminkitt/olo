@@ -76,6 +76,10 @@ What Olo changed, so far (see "Every frame on time" in
   Upstream names every CRTC. The contributor reports that on an M1 Pro
   running Asahi, apple-drm rejected a reset that named the idle CRTC
   after an HDMI disconnect. That ended the session on restart.
+- The same reset clears `DEGAMMA_LUT`, `CTM` and `GAMMA_LUT` where a CRTC
+  still holds one, idle or not. On an AYN Thor (msm) the mixers for
+  external displays have no color hardware, and a monitor given a CRTC
+  with a leftover gamma table was refused its mode and stayed dark.
 - The damage tracker warns of a step of a frame over 4 ms: beginning
   it, an element's draw (naming the element, its place and kind), or
   finishing it (`slow frame: …`), so a slow frame says where it went.
