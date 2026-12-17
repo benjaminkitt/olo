@@ -1232,16 +1232,19 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
     };
     let r = match flag {
         "--export" => (|| {
-            let choice = choose(backup::parts_here(&backup::roots(), &backup::Root))?;
+            let roots = backup::roots();
+            let choice = choose(backup::parts_checked(&roots, &backup::Root)?)?;
             let how = if sealed { backup::Seal::Passphrase(passphrase()?) } else { backup::Seal::Open };
-            backup::export_only(&backup::roots(), file, &how, &backup::Here::this(), &choice, &|_, _| {}, &no).map(|m| show(&m))
+            backup::export_only(&roots, file, &how, &backup::Here::this(), &choice, &|_, _| {}, &no).map(|m| show(&m))
         })(),
         "--inspect" if !sealed && only.is_none() => backup::inspect(file).map(|m| show(&m)),
         "--import" if !sealed => (|| {
+            let roots = backup::roots();
+            backup::check_roots(&roots)?;
             let manifest = backup::inspect(file)?;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_only(&backup::roots(), file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            backup::import_only(&roots, file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {

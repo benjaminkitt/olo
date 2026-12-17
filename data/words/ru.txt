@@ -36009,3 +36009,12 @@ Account Details…
 
 Stop Agents and Jobs…
 Остановить агентов и задания…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Папки настроек и состояния Olo указывают на одно и то же место ({}), поэтому Резервное копирование не может отличить их файлы. Ни один файл не был прочитан или записан.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Папки настроек и состояния Olo пересекаются ({} находится внутри {}), поэтому Резервное копирование не может отличить их файлы. Ни один файл не был прочитан или записан.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+Два пути ведут к одному и тому же защищённому файлу или папке ({} совпадает с {}), поэтому Резервное копирование не может их отличить. Ничего не было записано.

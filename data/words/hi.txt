@@ -35409,3 +35409,12 @@ Account Details…
 
 Stop Agents and Jobs…
 एजेंट और जॉब रोकें…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo के सेटिंग और स्टेट फ़ोल्डर एक ही जगह ({}) हैं, इसलिए बैकअप उनकी फ़ाइलों में अंतर नहीं कर सकता। कोई फ़ाइल पढ़ी या लिखी नहीं गई।
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo के सेटिंग और स्टेट फ़ोल्डर आपस में मिलते हैं ({}, {} के भीतर है), इसलिए बैकअप उनकी फ़ाइलों में अंतर नहीं कर सकता। कोई फ़ाइल पढ़ी या लिखी नहीं गई।
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+दो रास्ते एक ही सुरक्षित फ़ाइल या फ़ोल्डर तक जाते हैं ({} और {} एक ही हैं), इसलिए बैकअप उनमें अंतर नहीं कर सकता। कुछ भी लिखा नहीं गया।

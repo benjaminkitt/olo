@@ -10682,6 +10682,20 @@ lint at a time).
   row a `ListItem` to agents. `export_only` and `import_only` take the
   choice; what's left out of an import stays as it is here, and what's
   here is still all saved first.
+  Export, import and the automatic pre-import backup refuse to run if
+  the resolved settings and state directories are the same place or one
+  sits inside the other. That check runs before taking the pool lock,
+  walking files or opening the input (and before prompting for a
+  password on the CLI). `--inspect` still works. During the walk,
+  Backup also checks the identities of both roots, every `LEFT_OUT`
+  name, vaults (including both pool files) and `app_server.json`, and
+  refuses without writing if a second path such as a hard link or bind
+  mount reaches one of them. This guards ordinary setup mistakes, not a
+  file system arranged to mislead Backup: it does not catch a bind mount
+  of a subfolder inside a `LEFT_OUT` directory, a missing import target
+  reached through a bind mount, or a mirror that gives the same files
+  different device or inode numbers (such as an overlay or a second
+  network mount of the same export).
   Import reads the manifest and shows what it holds by part in the
   Import box's list (`Manifest::parts`), asks for the password if it's sealed, and opens it before
   replacing anything (a wrong one changes nothing); it then saves what

@@ -35106,3 +35106,12 @@ Account Details…
 
 Stop Agents and Jobs…
 停止代理程式和工作…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo 的設定資料夾和狀態資料夾指向相同位置（{}），備份無法區分它們的檔案。未讀取或寫入任何檔案。
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo 的設定資料夾和狀態資料夾重疊（{} 位於 {} 內），備份無法區分它們的檔案。未讀取或寫入任何檔案。
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+兩個路徑指向同一個受保護的檔案或資料夾（{} 與 {} 相同），備份無法區分它們。未寫入任何內容。

@@ -35106,3 +35106,12 @@ Account Details…
 
 Stop Agents and Jobs…
 エージェントとジョブを停止…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo の設定フォルダーと状態フォルダーが同じ場所（{}）にあるため、バックアップはファイルを区別できません。ファイルの読み込みも書き込みも行っていません。
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo の設定フォルダーと状態フォルダーが重なっているため（{} が {} の中にあります）、バックアップはファイルを区別できません。ファイルの読み込みも書き込みも行っていません。
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+2 つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。

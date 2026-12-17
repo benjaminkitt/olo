@@ -35406,3 +35406,12 @@ Accountgegevens…
 
 Stop Agents and Jobs…
 Agents en jobs stoppen…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+De instellingen- en statusmap van Olo zijn dezelfde plek ({}), zodat Back-up hun bestanden niet uit elkaar kan houden. Er zijn geen bestanden gelezen of geschreven.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+De instellingen- en statusmap van Olo overlappen elkaar ({} ligt in {}), zodat Back-up hun bestanden niet uit elkaar kan houden. Er zijn geen bestanden gelezen of geschreven.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+Twee paden leiden naar hetzelfde beveiligde bestand of dezelfde beveiligde map ({} is hetzelfde als {}), zodat Back-up ze niet uit elkaar kan houden. Er is niets geschreven.

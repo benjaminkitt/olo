@@ -35411,3 +35411,12 @@ Detalhes da conta…
 
 Stop Agents and Jobs…
 Parar agentes e jobs…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+As pastas de configurações e de estado do Olo são o mesmo lugar ({}), então o Backup não consegue distinguir seus arquivos. Nenhum arquivo foi lido nem gravado.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+As pastas de configurações e de estado do Olo se sobrepõem ({} está dentro de {}), então o Backup não consegue distinguir seus arquivos. Nenhum arquivo foi lido nem gravado.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+Dois caminhos levam ao mesmo arquivo ou pasta protegida ({} é o mesmo que {}), então o Backup não consegue distingui-los. Nada foi gravado.

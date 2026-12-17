@@ -38,7 +38,7 @@
 //! for some of it.
 
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
@@ -519,8 +519,18 @@ impl Choice {
 /// the Wi-Fi networks go only in a sealed backup. Walks the settings'
 /// folders: on a worker.
 pub fn parts_here(roots: &[(&'static str, PathBuf)], system: &dyn System) -> Vec<(String, usize, u64)> {
-    let mut parts: Vec<(String, usize, u64)> = Vec::new();
-    for (name, path) in collect(roots) {
+    parts_checked(roots, system).unwrap_or_default()
+}
+
+/// List this computer's parts, or explain why Backup cannot read them.
+pub fn parts_checked(roots: &[(&'static str, PathBuf)], system: &dyn System) -> Result<Parts, String> {
+    parts_with(roots, system, &Disk)
+}
+
+fn parts_with(roots: &[(&'static str, PathBuf)], system: &dyn System, disk: &dyn Lookup) -> Result<Parts, String> {
+    refuse(overlap_with(roots, disk))?;
+    let mut parts = Vec::new();
+    for (name, path) in collect(roots, &Protected::new(roots, disk)?)? {
         let size = std::fs::metadata(&path).map_or(0, |m| m.len());
         add_to(&mut parts, app_of(&name), size);
     }
@@ -535,7 +545,7 @@ pub fn parts_here(roots: &[(&'static str, PathBuf)], system: &dyn System) -> Vec
     }
     parts.push((WIFI_PART.into(), 0, 0));
     parts.sort_by_key(|p| p.0.to_lowercase());
-    parts
+    Ok(parts)
 }
 
 fn add_to(parts: &mut Vec<(String, usize, u64)>, part: String, bytes: u64) {
@@ -585,6 +595,195 @@ pub fn roots() -> Vec<(&'static str, PathBuf)> {
     vec![("config", olo_kit::config_dir()), ("state", olo_kit::state_dir())]
 }
 
+type Identity = (u64, u64);
+
+trait Lookup {
+    fn identity(&self, path: &Path) -> io::Result<Identity> {
+        use std::os::unix::fs::MetadataExt;
+        let m = path.metadata()?;
+        Ok((m.dev(), m.ino()))
+    }
+
+    fn entries(&self, path: &Path) -> io::Result<std::fs::ReadDir> {
+        std::fs::read_dir(path)
+    }
+}
+
+struct Disk;
+impl Lookup for Disk {}
+
+/// A folder overlap or path alias that prevents Backup from telling files apart.
+#[derive(Clone, Debug)]
+pub enum Overlap {
+    Same(PathBuf),
+    Nested { inner: PathBuf, outer: PathBuf },
+    Alias { alias: PathBuf, protected: PathBuf },
+}
+
+impl Overlap {
+    pub fn message(&self) -> String {
+        match self {
+            Self::Same(path) => olo_kit::tr!("Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.", path.display()),
+            Self::Nested { inner, outer } => {
+                olo_kit::tr!("Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.", inner.display(), outer.display())
+            }
+            Self::Alias { alias, protected } => {
+                olo_kit::tr!("Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.", alias.display(), protected.display())
+            }
+        }
+    }
+}
+
+fn unreadable(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), olo_kit::tr!("“{}” couldn't be read: {}", path.display(), error))
+}
+
+/// A root split into its nearest existing path and remaining missing names.
+struct Place<'a> {
+    existing: PathBuf,
+    id: Identity,
+    missing: &'a Path,
+}
+
+impl<'a> Place<'a> {
+    fn resolve(path: &'a Path, disk: &dyn Lookup) -> io::Result<Self> {
+        for parent in path.ancestors() {
+            match parent.canonicalize() {
+                Ok(existing) => {
+                    let id = disk.identity(&existing)?;
+                    return Ok(Self { existing, id, missing: path.strip_prefix(parent).unwrap() });
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound && parent.file_name().is_some() => match parent.symlink_metadata() {
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                    Err(err) => return Err(err),
+                    Ok(_) => return Err(e),
+                },
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::ErrorKind::InvalidInput.into())
+    }
+
+    fn path(&self) -> PathBuf {
+        if self.missing.as_os_str().is_empty() { self.existing.clone() } else { self.existing.join(self.missing) }
+    }
+
+    fn contains(&self, other: &Self, disk: &dyn Lookup) -> io::Result<bool> {
+        if self.id == other.id {
+            return Ok(other.missing.starts_with(self.missing));
+        }
+        if self.missing.as_os_str().is_empty() {
+            for parent in other.existing.ancestors().skip(1) {
+                if disk.identity(parent).map_err(|e| unreadable(parent, e))? == self.id {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Check both roots for overlap without listing either folder.
+pub fn overlap(roots: &[(&'static str, PathBuf)]) -> io::Result<Option<Overlap>> {
+    overlap_with(roots, &Disk)
+}
+
+fn overlap_with(roots: &[(&'static str, PathBuf)], disk: &dyn Lookup) -> io::Result<Option<Overlap>> {
+    let [(_, config), (_, state)] = roots else { return Err(io::ErrorKind::InvalidInput.into()) };
+    let a = Place::resolve(config, disk).map_err(|e| unreadable(config, e))?;
+    let b = Place::resolve(state, disk).map_err(|e| unreadable(state, e))?;
+    let config = a.path();
+    let state = b.path();
+    Ok(if config == state || (a.id == b.id && a.missing == b.missing) {
+        Some(Overlap::Same(config))
+    } else if config.starts_with(&state) || b.contains(&a, disk)? {
+        Some(Overlap::Nested { inner: config, outer: state })
+    } else if state.starts_with(&config) || a.contains(&b, disk)? {
+        Some(Overlap::Nested { inner: state, outer: config })
+    } else {
+        None
+    })
+}
+
+/// Check both roots and return refusal text for the CLI or backup worker.
+pub fn check_roots(roots: &[(&'static str, PathBuf)]) -> Result<(), String> {
+    refuse(overlap(roots))
+}
+
+fn refuse(result: io::Result<Option<Overlap>>) -> Result<(), String> {
+    match result {
+        Ok(None) => Ok(()),
+        Ok(Some(issue)) => Err(issue.message()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Files and folders that Backup must recognise under a second name.
+struct Protected<'a> {
+    disk: &'a dyn Lookup,
+    paths: std::collections::HashMap<Identity, PathBuf>,
+}
+
+impl<'a> Protected<'a> {
+    fn new(roots: &[(&'static str, PathBuf)], disk: &'a dyn Lookup) -> Result<Self, String> {
+        let mut protected = Self { disk, paths: Default::default() };
+        let names = LEFT_OUT.iter().copied().chain(VAULTS.iter().map(|(name, _)| *name)).chain(["config/app_server.json"]);
+        let paths = names.filter_map(|name| target(roots, Path::new(name)));
+        let mut parents = Vec::new();
+        for (_, path) in roots {
+            let place = Place::resolve(path, disk).map_err(|e| unreadable(path, e).to_string())?;
+            if place.missing.as_os_str().is_empty() {
+                protected.check(path, place.id)?;
+                protected.paths.insert(place.id, path.clone());
+            } else {
+                parents.push(place);
+            }
+        }
+        for path in paths {
+            if let Some(id) = protected.existing(&path)? {
+                protected.check(&path, id)?;
+                protected.paths.insert(id, path);
+            }
+        }
+        for parent in parents {
+            protected.paths.entry(parent.id).or_insert(parent.existing);
+        }
+        Ok(protected)
+    }
+
+    fn existing(&self, path: &Path) -> Result<Option<Identity>, String> {
+        match self.disk.identity(path) {
+            Ok(id) => Ok(Some(id)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match path.symlink_metadata() {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(err) => Err(unreadable(path, err).to_string()),
+                Ok(_) => Err(unreadable(path, e).to_string()),
+            },
+            Err(e) => Err(unreadable(path, e).to_string()),
+        }
+    }
+
+    fn check(&self, path: &Path, id: Identity) -> Result<(), String> {
+        if let Some(protected) = self.paths.get(&id)
+            && protected != path
+        {
+            return Err(Overlap::Alias { alias: path.to_owned(), protected: protected.clone() }.message());
+        }
+        Ok(())
+    }
+
+    fn check_target(&self, roots: &[(&'static str, PathBuf)], name: &Path) -> Result<(), String> {
+        if let Some(path) = target(roots, name) {
+            for parent in path.ancestors().take(name.components().count() - 1) {
+                if let Some(id) = self.existing(parent)? {
+                    self.check(parent, id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Where automatic backups go (left out of backups themselves).
 fn backups_dir(roots: &[(&'static str, PathBuf)]) -> Option<PathBuf> {
     roots.iter().find(|(n, _)| *n == "state").map(|(_, d)| d.join("backups"))
@@ -596,12 +795,12 @@ fn left_out(name: &str) -> bool {
 }
 
 /// Every regular file under the roots: (name in the backup, path).
-fn collect(roots: &[(&'static str, PathBuf)]) -> Vec<(String, PathBuf)> {
+fn collect(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>) -> Result<Vec<(String, PathBuf)>, String> {
     let mut out = Vec::new();
     for (name, dir) in roots {
         let mut stack = vec![dir.clone()];
         while let Some(d) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            let Ok(entries) = protected.disk.entries(&d) else { continue };
             for e in entries.flatten() {
                 let path = e.path();
                 let Ok(t) = e.file_type() else { continue };
@@ -611,7 +810,10 @@ fn collect(roots: &[(&'static str, PathBuf)]) -> Vec<(String, PathBuf)> {
                     continue;
                 }
                 if t.is_dir() {
-                    stack.push(path);
+                    if let Ok(id) = protected.disk.identity(&path) {
+                        protected.check(&path, id)?;
+                        stack.push(path);
+                    }
                     continue;
                 }
                 let file = e.file_name().to_string_lossy().into_owned();
@@ -619,12 +821,15 @@ fn collect(roots: &[(&'static str, PathBuf)]) -> Vec<(String, PathBuf)> {
                 if !t.is_file() || file.ends_with(".saving") || file.ends_with(".tmp") || file.ends_with(".partial") {
                     continue;
                 }
-                out.push((named, path));
+                if let Ok(id) = protected.disk.identity(&path) {
+                    protected.check(&path, id)?;
+                    out.push((named, path));
+                }
             }
         }
     }
     out.sort();
-    out
+    Ok(out)
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -708,6 +913,7 @@ pub fn export(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: 
 
 /// [`export`], of the parts `choice` has.
 pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: &Here, choice: &Choice, progress: Progress, cancel: &AtomicBool) -> Result<Manifest, String> {
+    check_roots(roots)?;
     let keyring = here.keyring;
     let mut files = Vec::new();
     let mut data = Vec::new();
@@ -716,8 +922,17 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
     // save that moves rows between them and the other after, nor a sidecar
     // that save made missed; Astra's and Neon's third reviews, 2026-11-29,
     // #17 and #6.)
-    let _pool = choice.has(&app_of(POOL_PAIR[0])).then(|| pool_lock(roots)).flatten();
-    let collected: Vec<(String, PathBuf)> = collect(roots).into_iter().filter(|(name, _)| choice.has(&app_of(name))).collect();
+    // Check for aliases before creating pool.lock. Find the pool files again
+    // under the lock so a concurrent save cannot split the pair.
+    let with_pool = choice.has(&app_of(POOL_PAIR[0]));
+    if with_pool
+        && let Some(lock) = target(roots, Path::new("config/pool.lock"))
+        && !lock.try_exists().map_err(|e| unreadable(&lock, e).to_string())?
+    {
+        collect(roots, &Protected::new(roots, &Disk)?)?;
+    }
+    let _pool = with_pool.then(|| pool_lock(roots)).flatten();
+    let collected: Vec<(String, PathBuf)> = collect(roots, &Protected::new(roots, &Disk)?)?.into_iter().filter(|(name, _)| choice.has(&app_of(name))).collect();
     for (name, path) in collected {
         // Read now, so the manifest and the archive agree.
         match std::fs::read(&path) {
@@ -1099,6 +1314,7 @@ pub fn import(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Option<
 /// `here` is this computer: one made elsewhere is moved in (`rehome`,
 /// `Carry`).
 pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Option<&str>, here: &Here, choice: &Choice, progress: Progress, cancel: &AtomicBool) -> Result<Imported, String> {
+    check_roots(roots)?;
     let keyring = here.keyring;
     let manifest = inspect(src)?;
     let elsewhere = manifest.from_elsewhere(&here.origin);
@@ -1128,8 +1344,15 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     // What is there, so this can be undone: sealed with a key in the
     // keyring, secrets and all; open, without them, if there is no
     // keyring (and then no secret is replaced).
+    check_roots(roots)?;
+    let protected = Protected::new(roots, &Disk)?;
+    for (name, ..) in &files {
+        if !left_out(&name.to_string_lossy()) {
+            protected.check_target(roots, name)?;
+        }
+    }
     let before = match backups_dir(roots) {
-        Some(dir) if !collect(roots).is_empty() || !kept.is_empty() => {
+        Some(dir) if !collect(roots, &protected)?.is_empty() || !kept.is_empty() => {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let stamp = jiff::Zoned::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
             let path = dir.join(olo_kit::tr!("Before import {}.{}", stamp, EXTENSION));
@@ -2382,6 +2605,198 @@ mod tests {
     }
 
     #[test]
+    fn backup_refuses_overlapping_roots_before_export_or_import() {
+        let (source, separate) = dirs("separate");
+        let keyring = Memory::default();
+        let here = on(&keyring, &here("/home/ben", "mac"));
+        let no = AtomicBool::new(false);
+        let incoming = source.path().join("incoming.olo-backup");
+        for (_, root) in &separate {
+            std::fs::create_dir_all(root).unwrap();
+            std::fs::write(root.join("ordinary.json"), b"foreign").unwrap();
+        }
+        export(&separate, &incoming, &Seal::Open, &here, &|_, _| {}, &no).unwrap();
+
+        for (config, state) in [("shared", "shared"), ("shared", "alias"), ("shared", "shared/inner"), ("shared/inner", "shared"), ("shared", "alias/missing/inner")] {
+            let (base, _) = dirs("overlap");
+            let shared = base.path().join("shared");
+            std::fs::create_dir(&shared).unwrap();
+            std::os::unix::fs::symlink(&shared, base.path().join("alias")).unwrap();
+            let roots = [("config", base.path().join(config)), ("state", base.path().join(state))];
+            for (_, root) in &roots {
+                if !root.ends_with("missing/inner") {
+                    std::fs::create_dir_all(root).unwrap();
+                    std::fs::write(root.join("ordinary.json"), b"local").unwrap();
+                }
+            }
+            let outgoing = base.path().join("outgoing.olo-backup");
+            assert!(export(&roots, &outgoing, &Seal::Open, &here, &|_, _| {}, &no).is_err(), "{config}, {state}");
+            assert!(!outgoing.exists());
+            assert!(import(&roots, &incoming, None, &here, &|_, _| {}, &no).is_err(), "{config}, {state}");
+            assert!(!shared.join("missing").exists());
+            for (_, root) in &roots {
+                if root.exists() {
+                    assert_eq!(std::fs::read(root.join("ordinary.json")).unwrap(), b"local");
+                    assert!(!root.join("pool.lock").exists());
+                    assert!(!root.join("backups").exists());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_parts_list_stops_before_walking_overlapping_roots() {
+        struct Bind {
+            at: PathBuf,
+            source: PathBuf,
+            walked: std::cell::Cell<bool>,
+        }
+        impl Lookup for Bind {
+            fn identity(&self, path: &Path) -> io::Result<Identity> {
+                if let Ok(tail) = path.strip_prefix(&self.at) { Disk.identity(&self.source.join(tail)) } else { Disk.identity(path) }
+            }
+            fn entries(&self, path: &Path) -> io::Result<std::fs::ReadDir> {
+                self.walked.set(true);
+                Disk.entries(path)
+            }
+        }
+
+        let (base, _) = dirs("bind");
+        let dir = base.path().canonicalize().unwrap();
+        let bind = Bind { at: dir.join("alias"), source: dir.join("state"), walked: std::cell::Cell::new(false) };
+        std::fs::create_dir(&bind.at).unwrap();
+        std::fs::create_dir(&bind.source).unwrap();
+        let mut roots = [("config", bind.at.join("olo")), ("state", bind.source.clone())];
+        for existing in [false, true] {
+            if existing {
+                std::fs::create_dir(&roots[0].1).unwrap();
+                std::fs::create_dir(bind.source.join("olo")).unwrap();
+            }
+            assert!(parts_with(&roots, &NoSystem, &bind).is_err());
+            roots.reverse();
+            assert!(parts_with(&roots, &NoSystem, &bind).is_err());
+            roots.reverse();
+        }
+        let mut missing = [("config", bind.at.join("new/inner")), ("state", bind.source.join("new"))];
+        assert!(parts_with(&missing, &NoSystem, &bind).is_err());
+        assert!(!bind.walked.get());
+        missing[1].1 = bind.source.join("newer");
+        assert!(parts_with(&missing, &NoSystem, &bind).is_ok());
+    }
+
+    #[test]
+    fn the_walk_detects_a_bind_below_the_state_root_and_refuses_lookup_errors() {
+        struct Bind(PathBuf, PathBuf);
+        impl Lookup for Bind {
+            fn identity(&self, path: &Path) -> io::Result<Identity> {
+                if path == self.0 { Disk.identity(&self.1) } else { Disk.identity(path) }
+            }
+        }
+        let (base, roots) = dirs("deep-bind");
+        let bound = roots[1].1.join("sub/olo");
+        std::fs::create_dir_all(&roots[0].1).unwrap();
+        std::fs::create_dir_all(&bound).unwrap();
+        let bind = Bind(bound.clone(), roots[0].1.clone());
+        assert!(parts_with(&roots, &NoSystem, &bind).is_err());
+        assert!(parts_checked(&roots, &NoSystem).is_ok());
+
+        let alias = base.path().join("alias");
+        std::fs::create_dir(&alias).unwrap();
+        let missing = [("config", alias.join("olo")), roots[1].clone()];
+        let bind = Bind(bound.parent().unwrap().to_owned(), alias);
+        assert!(parts_with(&missing, &NoSystem, &bind).is_err());
+        assert!(parts_checked(&missing, &NoSystem).is_ok());
+
+        let link = roots[0].1.join("pool-ca.key");
+        std::os::unix::fs::symlink(&link, &link).unwrap();
+        assert!(parts_checked(&roots, &NoSystem).unwrap_err().contains(link.to_str().unwrap()));
+        let bad = [("config", link.clone()), roots[1].clone()];
+        assert!(overlap(&bad).unwrap_err().to_string().contains(link.to_str().unwrap()));
+    }
+
+    #[test]
+    fn dangling_protected_links_do_not_create_files_when_export_takes_the_lock() {
+        let (base, roots) = dirs("dangling");
+        let k = Memory::default();
+        let here = on(&k, &here("/home/alice", "mac"));
+        let no = AtomicBool::new(false);
+        for (_, dir) in &roots {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let lock = roots[0].1.join("pool.lock");
+        let outgoing = base.path().join("outgoing.olo-backup");
+        for (link, dest) in [(lock.clone(), roots[1].1.join("ordinary.json")), (roots[0].1.join("pool-ca.key"), lock)] {
+            std::os::unix::fs::symlink(&dest, &link).unwrap();
+            let error = export(&roots, &outgoing, &Seal::Open, &here, &|_, _| {}, &no).unwrap_err();
+            assert!(error.contains(link.to_str().unwrap()));
+            assert!(!dest.exists());
+            assert!(!outgoing.exists());
+            std::fs::remove_file(link).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_unreadable_ordinary_folder_does_not_block_the_other_parts() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, roots) = dirs("unreadable");
+        let closed = roots[1].1.join("closed");
+        std::fs::create_dir_all(&closed).unwrap();
+        std::fs::write(closed.join("missing.json"), b"hidden").unwrap();
+        std::fs::write(roots[1].1.join("terminal.json"), b"visible").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&closed).is_ok() {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+            return;
+        }
+        let k = Memory::default();
+        let here = on(&k, &here("/home/alice", "mac"));
+        let parts = parts_here(&roots, &NoSystem);
+        let result = export(&roots, &base.path().join("out.olo-backup"), &Seal::Open, &here, &|_, _| {}, &AtomicBool::new(false));
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(parts.iter().any(|(name, count, _)| *name == app_of("state/terminal.json") && *count == 1));
+        let manifest = result.unwrap();
+        assert_eq!(manifest.files.len(), 1);
+        assert_eq!(manifest.files[0].path, "state/terminal.json");
+    }
+
+    #[test]
+    fn a_second_name_for_a_private_key_stops_export_and_import_before_writing() {
+        let (base, roots) = dirs("key-alias");
+        let k = Memory::default();
+        let here = on(&k, &here("/home/alice", "mac"));
+        let no = AtomicBool::new(false);
+        let incoming = base.path().join("incoming.olo-backup");
+        let outgoing = base.path().join("outgoing.olo-backup");
+        let (_source, separate) = dirs("incoming");
+        std::fs::create_dir_all(&separate[1].1).unwrap();
+        std::fs::write(separate[1].1.join("ordinary.json"), b"foreign").unwrap();
+        export(&separate, &incoming, &Seal::Open, &here, &|_, _| {}, &no).unwrap();
+
+        let config = &roots[0].1;
+        let state = &roots[1].1;
+        std::fs::create_dir_all(config).unwrap();
+        std::fs::create_dir_all(state).unwrap();
+        let key = config.join("pool-ca.key");
+        std::fs::write(&key, b"dummy").unwrap();
+        for alias in [state.join("ordinary.json"), config.join("app_server.json"), config.join("pool-agy-ca.key")] {
+            std::fs::hard_link(&key, &alias).unwrap();
+            assert!(export(&roots, &outgoing, &Seal::Open, &here, &|_, _| {}, &no).is_err());
+            assert!(!outgoing.exists());
+            assert!(import(&roots, &incoming, None, &here, &|_, _| {}, &no).is_err());
+            assert!(!state.join("backups").exists());
+            assert!(!config.join("pool.lock").exists());
+            assert_eq!(std::fs::read(&alias).unwrap(), b"dummy");
+            std::fs::remove_file(alias).unwrap();
+        }
+        let link = state.join("ordinary.json");
+        std::os::unix::fs::symlink(&key, &link).unwrap();
+        assert!(parts_checked(&roots, &NoSystem).is_ok());
+        assert!(import(&roots, &incoming, None, &here, &|_, _| {}, &no).is_err());
+        assert_eq!(std::fs::read_link(link).unwrap(), key);
+        assert!(!state.join("backups").exists());
+    }
+
+    #[test]
     fn export_and_import_round_trip() {
         let (base, roots) = dirs("trip");
         let (cfg, state) = (roots[0].1.clone(), roots[1].1.clone());
@@ -2423,7 +2838,7 @@ mod tests {
         let before = inspect(i.before.as_ref().unwrap()).unwrap();
         assert!(before.files.iter().any(|f| f.path == "config/new.json"));
         assert_eq!(before.sealed.as_ref().unwrap().with, "keyring");
-        assert!(collect(&roots).iter().all(|(n, _)| !n.starts_with("state/backups")));
+        assert!(collect(&roots, &Protected::new(&roots, &Disk).unwrap()).unwrap().iter().all(|(n, _)| !n.starts_with("state/backups")));
     }
 
     /// A sealed backup brings Passwords and the rest to another computer
@@ -3047,7 +3462,7 @@ mod tests {
         std::fs::write(roots[0].1.join("pool-agy.env"), b"HTTPS_PROXY=x\n").unwrap();
         std::fs::write(roots[0].1.join("pool-agy.sh"), b"agy() { :; }\n").unwrap();
 
-        let collected: Vec<String> = collect(&roots).into_iter().map(|(n, _)| n).collect();
+        let collected: Vec<String> = collect(&roots, &Protected::new(&roots, &Disk).unwrap()).unwrap().into_iter().map(|(n, _)| n).collect();
         assert!(collected.iter().any(|n| n == "config/pool.json"), "pool.json should be backed up: {collected:?}");
         for forbidden in [
             "config/pool-ca.key",

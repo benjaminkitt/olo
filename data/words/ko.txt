@@ -35106,3 +35106,12 @@ Account Details…
 
 Stop Agents and Jobs…
 에이전트 및 작업 중지…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo의 설정 폴더와 상태 폴더가 같은 위치({})여서 백업이 파일을 구분할 수 없습니다. 어떤 파일도 읽거나 쓰지 않았습니다.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo의 설정 폴더와 상태 폴더가 겹칩니다({1} 안에 {0}). 백업이 파일을 구분할 수 없어 어떤 파일도 읽거나 쓰지 않았습니다.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+두 경로가 같은 보호 대상 파일이나 폴더로 이어져({} 및 {}) 백업이 이를 구분할 수 없습니다. 아무것도 쓰지 않았습니다.

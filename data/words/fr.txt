@@ -35410,3 +35410,12 @@ Détails du compte…
 
 Stop Agents and Jobs…
 Arrêter les agents et les tâches…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Les dossiers des réglages et d’état d’Olo sont au même endroit ({}), si bien que Sauvegarde ne peut pas distinguer leurs fichiers. Aucun fichier n’a été lu ni écrit.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Les dossiers des réglages et d’état d’Olo se chevauchent ({} est dans {}), si bien que Sauvegarde ne peut pas distinguer leurs fichiers. Aucun fichier n’a été lu ni écrit.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+Deux chemins mènent au même fichier ou dossier protégé ({} est identique à {}), si bien que Sauvegarde ne peut pas les distinguer. Rien n’a été écrit.
