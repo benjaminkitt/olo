@@ -48,10 +48,11 @@ something nobody here has is in "Blocked", with what it waits for.
   project switch. Stage 2 is the two-step keys, and gives Files its own
   Keyboard entries so that changing Icon View's key no longer moves
   Status. Stage 3 is each page's actions and the Job menu.
-  Stage 2's first commit was reviewed on 2026-12-17: a window that
-  opts in takes both presses itself, so a second key never reaches a
-  terminal, and the kit and Palette draw one hint panel. Its 86
-  bindings follow as a second commit.
+  Stage 2's first commit landed on 2026-12-17 (`3339f1ab9`): a window
+  that opts in takes both presses itself, so a second key never
+  reaches a terminal, and the kit and Palette draw one hint panel. Its
+  86 bindings follow as a second commit, which also puts the Files
+  menu's title in the person's language.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -60,7 +61,11 @@ something nobody here has is in "Blocked", with what it waits for.
   lock button, a menu field that opens below, sidebar rows), then the
   Project sidebar, the head rows, Helm and the other pages.
   The count disc and the square lock buttons landed on 2026-12-17
-  (`cd5837a49`). The menu field is next.
+  (`cd5837a49`). The menu field landed the same day (`590ea843b`): it
+  can open under itself with headings over its choices, a field of
+  several keeps its menu open while its checks are turned, and typing
+  in any open kit menu lights the item whose name starts so. Sidebar
+  rows are next.
 - **Browser follows Olo's dark look (critical, Ben's request).** Ben,
   2026-12-17: Browser follows the system setting, a page with its own
   dark styles uses them, and Browser darkens a page that has none. On
@@ -72,6 +77,17 @@ something nobody here has is in "Blocked", with what it waits for.
   one site alone and the words are designed by Claude Fable 5.2 at
   xhigh before any control is built. Profiles and the bookmarks bar
   follow, both planned.
+- **Leftovers from the number formats review (P3).** Found in the
+  design review of 2026-12-17, fixed in two commits. First Kache and
+  the Watchdog settings: a German value in Kache's day card is cut
+  ("etwa 1 Std. 16 M…"), the caption of Slowest compiles is cut in
+  German, Spanish, French, Italian, Dutch and Brazilian Portuguese,
+  "Hit (remote)" reads as a removed hit in German and Russian, and
+  the Watchdog sliders show "30 min" beside "3,0 min". Then the
+  folder window, which keeps "8 items", "767 GB free" and its kinds
+  ("Document") in English in Tracker, Armada's Files pane and the
+  kit's file panels. Whether Japanese wants a space between a figure
+  and its counter word still needs a native reader.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19647,14 +19663,6 @@ spaces when another filter changes. Four tests, each failing on main
   percent and "1.2k" forms and an English tip
   (`apps/kache/src/glance.rs`). Doctor's French and Russian sentences
   put "Mo" and "МБ" beside "MB".
-- **Leftovers from the number formats review (P3).** Found in the
-  design review of 2026-12-17. In German, Kache cuts the value of
-  "Gesparte Zeit" ("etwa 1 Std. 16 M…") and the caption under its
-  builds, and "Hit (remote)" reads "Treffer (entfernt)", which says
-  the hit was removed. The Watchdog sliders show "30 min" beside
-  "3,0 min". A German folder window keeps "8 items", "767 GB free"
-  and "Document" in English. Whether Japanese wants a space between a
-  figure and its counter word needs a native reader.
 - **A label one device pixel left at 1.25× (P3).** The layout review
   of the kit's `counts` example flags one label near an edge at
   1.25×, and the segmented example shows the same at 1.75×. Both
@@ -19668,11 +19676,32 @@ spaces when another filter changes. Four tests, each failing on main
   `glance::tests::a_provider_wakes_for_its_own_business_only`
   (`crates/kit/src/glance.rs`) failed once under `stay-home` on
   2026-12-17 and passed alone.
-- **Armada's German menus (P3).** "Prüfen…", "Agentendetails…" and
-  "Steuerung übernehmen…" lack the space German puts before the
-  ellipsis elsewhere in Olo, the Files menu title stays English, and
-  the Agent Screens line is cut beside "Steuerung abgeben". Found in
-  the design review of the shortcuts on 2026-12-17.
+- **The Agent Screens line is cut in German at Rex's smallest width
+  (P3).** Beside "Steuerung abgeben" the line "Sie steuern Zeiger und
+  Tastatur." has 42 pt where it needs 178, in Rex's pane at its least
+  width of 320 pt. The words were shortened on 2026-12-17
+  (`1fef3c1de`) and fit at Armada's default width. The rest is
+  layout: leave the line out when it cannot be shown whole
+  (`crates/screen-pane`).
+- **The layout lint lost Manage Hosts' first tab once (P3, flaky).**
+  On 2026-12-17 one pre-push run failed at dark 1.5× with "tab in
+  Manage Hosts ▸ Hosts: could not restore its own tab (button 272 not
+  pressed: the pointer is over window 1 “Olo Agent Armada”, not
+  window 2)". The same build passed that entry eight times alone and
+  the whole lint on a second run. The lint reads the tab's place,
+  finds it uncovered and then presses, so the dialog moved or was
+  sized again between the two while the host was busy
+  (`tools/dev/ui-lint`, `reach` and `press`).
+- **The Guide's phone swipe check fails on main (P3).**
+  `website/tools/check-manual.mjs:237` stops with "the listing fits:
+  nothing to test" for page 16, since nothing on that page is wider
+  than a phone any more. The other three swipe checks pass. Found on
+  2026-12-17 at `1fef3c1de`.
+- **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
+  in every language (`apps/armada/src/attachments.rs`, with the words
+  from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
+  shortened ("rel…se.pdf") with room to spare. Found in the design
+  review of the shortcuts on 2026-12-17.
 - **Activity Monitor leftovers in other languages (P3).** Found in
   the design review of the number formats on 2026-12-17. The sidebar
   is too narrow for its labels in German, French, Japanese and Russian
@@ -19685,9 +19714,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Tracker's Get Info labels stay English (P3).** Its labels are not
   taken from the catalogs in any language
   (`apps/tracker/src/panels.rs`). Found on 2026-12-17.
-- **StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).** Found
-  while testing Tab Bundles on 2026-12-17: a line one device pixel
-  wide near the top left of the text area (logical x 37, y 63).
 - **Armada one-click harness install and Customize settings (requests 272, 273).**
   Single `Install…` button on the Providers tab that installs the harness
   and Olo's skills together, changes to `Customize…` once installed, lets
@@ -36254,6 +36280,17 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Armada's German menus (P3).**~~ "Prüfen …", "Agentendetails …"
+  and "Steuerung übernehmen …" have the space German puts before the
+  ellipsis, and the Agent Screens line is shorter, so it fits beside
+  "Steuerung abgeben" at Armada's default width (`1fef3c1de`). The
+  cut at Rex's smallest width is listed under Not started, and the
+  Files menu's title comes with the shortcuts' second commit.
+- ~~**StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).**~~
+  The ruler's wrapper was rounded to whole pixels before layout,
+  which made it one pixel taller than the ruler it holds. It takes
+  the ruler's height now, and a test checks that the ruler meets the
+  editor's frame at every fractional scale (`02eab6981`).
 - ~~**Numbers in the person's language (KIT-THOUSANDS-LOCALE,
   P3).**~~ Counts, decimals, percentages and file sizes follow the
   window's language in the kit, Activity Monitor, Tracker, Kache,
