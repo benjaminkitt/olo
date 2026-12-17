@@ -553,6 +553,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
     }
 
+    /// Whether what holds the pointer is a menu (its popup grab), up or
+    /// gone already: no press, and no move of a window.
+    pub(crate) fn menu_holds_pointer(&self) -> bool {
+        self.pointer.with_grab(|_, g| g.is::<PopupPointerGrab<Self>>()).unwrap_or(false)
+    }
+
     /// The menus up (the last popup grab's: a menu and its submenus) put
     /// away, all of them, unless they are `window`'s own: a window taking
     /// the keyboard (opened, brought forward, switched to) leaves them

@@ -809,9 +809,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 }
             }
             // The guide a move shows, up for the window as it is (`snap`).
+            // (Where none comes up a key says nothing: a request is
+            // answered with why, `ipc`.)
             S::ShowPlaces => {
                 if let Some(w) = focused {
-                    self.snap_toggle(&w);
+                    let _ = self.snap_ask(&w);
                 }
             }
             S::Tile(_) | S::Zoom | S::ZoomVertical | S::ZoomHorizontal | S::ZoomTo75 | S::ZoomTo50 | S::Restore | S::RestoreOrHide | S::Center | S::Hide | S::NextDisplay | S::PreviousDisplay => {
@@ -1930,6 +1932,36 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    // (With the handlers every backend shares, as a finger's are, so
+    // that a test server can put a pen's tip down.)
+    #[cfg(feature = "udev")]
+    fn on_tablet_tool_tip<B: InputBackend>(&mut self, evt: B::TabletToolTipEvent) {
+        // A pen's tip put down puts away the guide its shortcut put up,
+        // as a click and a finger do (`snap_put_away`).
+        if evt.tip_state() == TabletToolTipState::Down {
+            self.snap_put_away();
+        }
+        let tool = self.seat.tablet_seat().get_tool(&evt.tool());
+
+        if let Some(tool) = tool {
+            let serial = SCOUNTER.next_serial();
+
+            match evt.tip_state() {
+                TabletToolTipState::Down => {
+                    tool.down(self, &tablet::tool::DownEvent { serial, time: evt.time() });
+
+                    // change the keyboard focus
+                    self.update_keyboard_focus(self.pointer.current_location(), serial);
+                }
+                TabletToolTipState::Up => {
+                    tool.up(self, &tablet::tool::UpEvent { serial, time: evt.time() });
+                }
+            }
+
+            tool.frame(self, evt.time());
+        }
+    }
+
     fn on_touch_cancel<B: InputBackend>(&mut self, device: &str, evt: B::TouchCancelEvent) {
         if let Some((source, _)) = self.touch_screens.device(device) {
             let raw = evt.slot();
@@ -2853,28 +2885,6 @@ impl AnvilState<UdevData> {
         }
     }
 
-    fn on_tablet_tool_tip<B: InputBackend>(&mut self, evt: B::TabletToolTipEvent) {
-        let tool = self.seat.tablet_seat().get_tool(&evt.tool());
-
-        if let Some(tool) = tool {
-            let serial = SCOUNTER.next_serial();
-
-            match evt.tip_state() {
-                TabletToolTipState::Down => {
-                    tool.down(self, &tablet::tool::DownEvent { serial, time: evt.time() });
-
-                    // change the keyboard focus
-                    self.update_keyboard_focus(self.pointer.current_location(), serial);
-                }
-                TabletToolTipState::Up => {
-                    tool.up(self, &tablet::tool::UpEvent { serial, time: evt.time() });
-                }
-            }
-
-            tool.frame(self, evt.time());
-        }
-    }
-
     fn on_tablet_button<B: InputBackend>(&mut self, evt: B::TabletToolButtonEvent) {
         let tool = self.seat.tablet_seat().get_tool(&evt.tool());
 
@@ -3171,6 +3181,10 @@ mod twitch_input_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "places_input_tests.rs"]
 mod places_input_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "places_ask_tests.rs"]
+mod places_ask_tests;
 
 #[cfg(all(test, feature = "udev"))]
 #[path = "program_key_tests.rs"]

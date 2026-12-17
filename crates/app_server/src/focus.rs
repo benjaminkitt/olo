@@ -369,6 +369,19 @@ impl WaylandFocus for PointerFocusTarget {
     }
 }
 
+impl KeyboardFocusTarget {
+    /// Whether the keyboard, here, is `window`'s: with the window itself,
+    /// or with its frame for a window in a group of tabs. A menu is
+    /// nobody's window, the menu of `window` too.
+    pub fn is_of(&self, window: &WindowElement) -> bool {
+        match self {
+            KeyboardFocusTarget::Window(w) => *w == window.0,
+            KeyboardFocusTarget::Bundle(w) => w == window,
+            _ => false,
+        }
+    }
+}
+
 impl WaylandFocus for KeyboardFocusTarget {
     #[inline]
     fn wl_surface(&self) -> Option<Cow<'_, WlSurface>> {

@@ -328,7 +328,7 @@ pub struct Snap {
     shown_for: (f64, u64),
     /// True when `output` is in Auto-Tiling mode for the dragged window.
     auto: bool,
-    /// Up by its shortcut (`snap_toggle`), with no move: nothing holds the
+    /// Up by its shortcut (`snap_ask`), with no move: nothing holds the
     /// window, and only a letter on the guide changes where it is.
     by_keys: bool,
 }
@@ -579,6 +579,54 @@ where
 /// output is in Auto-Tiling mode for the dragged window.
 type BuiltGuide = (GuideLayout, Vec<(u64, Arranged)>, bool);
 
+/// Why the guide's shortcut put no guide up for a window (`snap_ask`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoGuide {
+    /// The screen is locked.
+    Locked,
+    /// The window's program is going away, and the window with it.
+    Gone,
+    /// The window is picture in picture.
+    PictureInPicture,
+    /// The window is full screen.
+    FullScreen,
+    /// The window stays over another: a dialog, Quick Look, an alert.
+    Child,
+    /// The window can't be resized (an alert, a panel such as DeskCalc's).
+    FixedSize,
+    /// A menu of the window's own has the keyboard and keeps it.
+    OwnMenu,
+    /// A window is being moved, or a press or a move holds the pointer or
+    /// a finger.
+    Held,
+    /// The window has no display the guide can be shown on (or no frame
+    /// yet, or its display no room for a guide).
+    NoDisplay,
+}
+
+/// What a request for the guide is refused with when it names no window
+/// and none has the keyboard.
+pub const NO_WINDOW: &str = "No window has the keyboard. Name the window the guide is for.";
+
+impl NoGuide {
+    /// What a request for the guide is refused with, of window `id`: read
+    /// by an agent, never shown to a person (English only, in no catalog).
+    pub fn reason(self, id: u64) -> String {
+        match self {
+            NoGuide::Locked => "The screen is locked.".into(),
+            // (What a request for a window that has gone is answered.)
+            NoGuide::Gone => "no such window".into(),
+            NoGuide::PictureInPicture => format!("Window {id} is picture in picture, so the guide has no places for it."),
+            NoGuide::FullScreen => format!("Window {id} is full screen. Take it out of full screen first."),
+            NoGuide::Child => format!("Window {id} is a dialog, alert, or child window, so the guide has no places for it."),
+            NoGuide::FixedSize => format!("Window {id} has a fixed size, so the guide has no places for it."),
+            NoGuide::OwnMenu => format!("Window {id} has a menu open, and the menu has the keyboard. Close the menu first."),
+            NoGuide::Held => "The pointer or a touch is held by a press or move. Try again once it is released.".into(),
+            NoGuide::NoDisplay => format!("Window {id} has no display where the guide can be shown."),
+        }
+    }
+}
+
 impl<B: Backend + 'static> AnvilState<B> {
     /// Whether the drag guide and its keys are active for `window`'s move:
     /// a window the guide places, when Preferences ▸ Windows ▸ Dragging a
@@ -590,7 +638,22 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Whether the guide places `window`: a resizable window that isn't
     /// floating-only, full screen or picture-in-picture.
     fn placeable(window: &WindowElement) -> bool {
-        !Self::floats_always(window) && !window.meta().fullscreen.get() && !window.meta().pip.get() && super::tiling::resizable(window)
+        Self::unplaceable(window).is_none()
+    }
+
+    /// Why the guide has no places for `window` (None: it places it).
+    fn unplaceable(window: &WindowElement) -> Option<NoGuide> {
+        if window.meta().pip.get() {
+            Some(NoGuide::PictureInPicture)
+        } else if window.meta().fullscreen.get() {
+            Some(NoGuide::FullScreen)
+        } else if Self::floats_always(window) {
+            Some(NoGuide::Child)
+        } else if !super::tiling::resizable(window) {
+            Some(NoGuide::FixedSize)
+        } else {
+            None
+        }
     }
 
     /// How `window` is arranged now (where it's going, if it's on its way).
@@ -769,25 +832,69 @@ impl<B: Backend + 'static> AnvilState<B> {
         Some(initial)
     }
 
-    /// The guide's shortcut (`Shortcut::ShowPlaces`): the guide for
-    /// `window` on its display, as a move shows it, with nothing moved.
-    /// It comes up whether Preferences ▸ Windows ▸ Dragging a Window has
-    /// the guide on for moves or not, since the person asked for it by
-    /// name. If its shortcut put it up already, it goes. Not while a press
-    /// or a move holds the pointer or a finger, nor while the screen is
-    /// locked.
-    pub fn snap_toggle(&mut self, window: &WindowElement) {
-        if self.snap.as_ref().is_some_and(|s| s.by_keys) {
+    /// The guide's shortcut (`Shortcut::ShowPlaces`) for `window`, pressed
+    /// or asked for by name (the Palette, a menu, an agent's
+    /// `Request::RunShortcut`): the guide for it on its display, as a move
+    /// shows it, with nothing moved. It comes up whether Preferences ▸
+    /// Windows ▸ Dragging a Window has the guide on for moves or not,
+    /// since the person asked for it by name. If its shortcut put it up
+    /// for `window` already, it goes.
+    ///
+    /// The guide takes the letters typed, so it comes up only on the
+    /// window that has the keyboard (`has_keyboard`). A window named that
+    /// doesn't have it is brought forward first, as `Request::Activate`
+    /// brings it: whoever asked (the Palette, a menu) is on its way out,
+    /// and the keyboard is the window's before `restore` returns, taken
+    /// from a layer or another surface's menu too. A window's own menu
+    /// keeps the keyboard, and then no guide comes up. Keyboard hints
+    /// showing go first, since they take letters too.
+    ///
+    /// Ok says the guide is up for `window` now, or that this put it
+    /// away. Anything else is an Err with why, which a request answers
+    /// with (`NoGuide::reason`) and a key press drops: an agent that
+    /// heard Ok with no guide up would type its letter into the window.
+    pub fn snap_ask(&mut self, window: &WindowElement) -> Result<(), NoGuide> {
+        if self.snap.as_ref().is_some_and(|s| s.by_keys && s.window == *window) {
             self.snap_put_away();
-            return;
+            return Ok(());
         }
-        if self.snap.is_some() || self.lock.locked() || self.pointer.is_grabbed() || self.seat.get_touch().is_some_and(|t| t.is_grabbed()) {
-            return;
+        if self.lock.locked() {
+            return Err(NoGuide::Locked);
         }
-        let Some(snap) = self.snap_by_keys(window) else { return };
+        // (It takes no keyboard: `focus_window`.)
+        if !super::wm::live(window) {
+            return Err(NoGuide::Gone);
+        }
+        if let Some(why) = Self::unplaceable(window) {
+            return Err(why);
+        }
+        // A window being moved keeps its guide, and a press or a move
+        // that holds the pointer or a finger goes on: nothing comes
+        // forward over either. (A menu's hold of the pointer is neither.
+        // A menu up goes below, or keeps the keyboard; one gone already,
+        // the menu the guide was chosen from, holds the pointer only
+        // until it next moves.)
+        let held = self.pointer.is_grabbed() && !self.menu_holds_pointer();
+        if held || self.snap.as_ref().is_some_and(|s| !s.by_keys) || self.seat.get_touch().is_some_and(|t| t.is_grabbed()) {
+            return Err(NoGuide::Held);
+        }
+        // (The Overview steps aside, as for a window an agent or Deskbar
+        // chose: it takes the keys the guide leaves.)
+        self.overview_interrupted();
+        if !self.has_keyboard(window) {
+            self.restore(window);
+            if !self.has_keyboard(window) {
+                return Err(NoGuide::OwnMenu);
+            }
+        }
+        if self.hints.active() {
+            self.hints.close();
+        }
+        let Some(snap) = self.snap_by_keys(window) else { return Err(NoGuide::NoDisplay) };
         tracing::info!(window = window.id(), "drag guide shown by its shortcut");
         self.snap = Some(snap);
         self.snap_show();
+        Ok(())
     }
 
     /// The guide for `window` on the display it's on, as its shortcut puts
@@ -817,14 +924,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// unless the keyboard is still its window's (or the window's frame's,
     /// for a window in a group of tabs).
     pub fn snap_focus(&mut self, target: Option<&crate::focus::KeyboardFocusTarget>) {
-        use smithay::wayland::seat::WaylandFocus as _;
         let Some(snap) = self.snap.as_ref().filter(|s| s.by_keys) else { return };
-        let its = match target {
-            Some(crate::focus::KeyboardFocusTarget::Bundle(w)) => *w == snap.window,
-            Some(t) => t.wl_surface().zip(snap.window.wl_surface()).is_some_and(|(a, b)| a == b),
-            None => false,
-        };
-        if !its {
+        if !target.is_some_and(|t| t.is_of(&snap.window)) {
             self.snap_put_away();
         }
     }

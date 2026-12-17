@@ -14107,7 +14107,7 @@ The guide stays up until one of these puts it away and leaves every
 window where it was (`snap_put_away`):
 
 - Escape, or the shortcut again;
-- a click or a touch;
+- a click, a touch, or a pen's tip put down;
 - the keyboard going to anything but the window (`snap_focus`, called
   from `focus_changed`);
 - another shortcut, the overview, keyboard hints, or the screen locking.
@@ -14118,6 +14118,34 @@ window (`types`). Keys pressed with ⌃, ⌥ or ⌘, the function keys, Print,
 and the volume and brightness keys work as usual. The shortcut does
 nothing while a press or a move holds the pointer or a finger. Moving a
 window to another display stays with the Move keys.
+
+**Asked for by name.** The Palette, Deskbar's Arrange menu, a tab's menu
+and an agent's `run_shortcut` each name the window the guide is for, and
+all of them go through `snap_ask`, as the key press does. The guide takes
+the letters typed, so it comes up only on the window that has the
+keyboard (`has_keyboard`). A named window that does not have the
+keyboard is brought forward first, as `activate` brings it. The keyboard
+is that window's before the request is answered, even when the Palette's
+layer or another window's menu had it, so a caller neither waits nor asks
+twice. Keyboard hints that are showing go before the guide comes up, and
+the overview steps aside.
+
+For `show-places`, `run_shortcut` answers `ok` only when the guide is now
+up for that window, or when the request put that window's guide away. In
+every other case it answers an error that says why (`NoGuide::reason`),
+so that an agent never types a guide's letter into a window:
+
+- the screen is locked;
+- the window is picture in picture, full screen or of a fixed size, or it
+  is a dialog, an alert or another child window;
+- a menu of the window's own is open and keeps the keyboard;
+- a press or a move holds the pointer or a finger;
+- the window has no display where the guide can be shown;
+- the request names no window and no window has the keyboard.
+
+A person who presses the shortcut in one of those cases sees nothing. An
+agent that must not take the keyboard from the person does not ask for
+the guide. It places the window with a tile's shortcut or with `place`.
 
 **Which windows.** Resizable windows that tile: not dialogs, alerts,
 fixed-size windows, PiP, or full-screen windows (`placeable`). Preferences ▸
@@ -14224,7 +14252,10 @@ the setting switched off, idle and motion counts, shortcut glides, and
 the guide's shortcut from an agent locking a slot.
 `places_input_tests.rs` presses the shortcut's keys on an in-process
 server and checks that putting the guide away moves nothing and that the
-keys the guide takes reach no window.
+keys the guide takes reach no window. `places_ask_tests.rs` sends the
+request as the Palette, a menu and an agent send it: with the Palette's
+layer or a menu going before the request and after it, for a window
+behind the one typed into, and in the cases that are refused.
 
 ## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Shortcuts)
 
