@@ -328,6 +328,12 @@ are universal and non-negotiable:
   desktop's session is still never touched. (Under the pair flow the
   lead publishes with `OLO_NO_HOST_UPGRADE=1` and replaces the host's
   agents service only by the timed note above.)
+  Ben, 2026-12-17 (decision ARM1, issue #126), chose "Publish every
+  release" for Linux on ARM64: a release also builds, checks and
+  publishes an ARM64 desktop archive and installer beside x86_64.
+  It holds from the first release whose ARM64 install, screen start
+  and upgrade checks have passed. Until then releases stay x86_64,
+  and no release is held for it.
 - **Build what you change, in dev, while you work.** While editing,
   build and test only the packages you change, in the dev profile
   (optimized too): `jato build -p`, `jato test -p`, pictures from dev

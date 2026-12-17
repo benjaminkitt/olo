@@ -19837,9 +19837,9 @@ spaces when another filter changes. Four tests, each failing on main
   #126, P3).** On an ARM64 Linux host Set Up starts and then stops,
   since releases have no desktop archive for that processor
   (`crates/rex-link/src/screens.rs:4580`). Say so before anything
-  starts, in words the lead designs, in all 13 catalogs. Whether
-  Olo publishes an ARM64 desktop is Ben's decision ARM1, asked on
-  2026-12-17.
+  starts, in words the lead designs, in all 13 catalogs. It stays
+  worth doing with ARM64 published: an older release and any other
+  processor still have no archive.
 - **Two Doctor offers are still English in every language (P2).** The
   rest of "Doctor's findings are English in every language" landed in
   seven commits (`56fe1de16` to `e74aad79e`). Two suggestions are
@@ -19946,6 +19946,23 @@ spaces when another filter changes. Four tests, each failing on main
   - On Providers in German, "Studio · The host did not answer." is
     English. It may be the fixture's or the daemon's text; find which
     (P3, seen in stage 3's pictures).
+- **An ARM64 Linux desktop in every release (Ben's decision ARM1,
+  issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
+  release" over a private trial and over source builds only: every
+  release also builds, checks and publishes a Linux ARM64 desktop
+  archive and installer beside x86_64. Today a release has `oa` and
+  `olo-armadad` for ARM64 and nothing else
+  (`tools/publish-release.sh:1103`, `tools/dev/release-upgrade:271`
+  and `crates/rex-link/src/screens.rs:4580` take x86_64 for
+  granted). The lead's two rules for it: ARM64 joins from the first
+  release whose ARM64 install, screen start and upgrade checks have
+  passed, and no release is held or weakened for it; nothing that
+  was never run is published. Next in the features lane after the
+  quick viewer, facts first: what assumes x86_64, how the build is
+  made on this host (a cross build, an emulated container), Browser's
+  engine and its signature per processor, the 16 KiB pages of Fedora
+  Asahi, how the release checks run in an emulated guest and what
+  they cost, and what can't be proven without hardware.
 - **Show the drag guide from the keyboard (issue #127, feature).**
   One shortcut, Ctrl+Alt+Cmd+G in every key profile, shows the
   placement guide for the focused window on its display, in the
