@@ -553,6 +553,71 @@ something nobody here has is in "Blocked", with what it waits for.
     holding it (`tools/hooks/prepush-checks:117,125-138`,
     `tools/hooks/checkout-at:25-30`). The lead's own script names the
     path without a slash, so its runs were not affected.
+- **Pull request #107 is closed (Ben's choice).** Ben pressed
+  PR107=close on 2026-12-17 at 21:16 UTC. pr-agent-3 posted the closing
+  comment with `copy`'s text at 21:17:22 UTC (comment 7821250964) and
+  closed it with `olo: declined`. Nothing of it was checked out, merged
+  or built. OpenRouter comes as a preset in Token Manager's API
+  accounts. If its author writes back, the reply goes to `copy` and to
+  Ben's pin before anything is posted.
+- **Minimizing any window takes the keyboard from the window that has it
+  (P2, older fault, found by ux-1 with #125; ux-1 after the menu
+  crash).** `minimize` (`crates/app_server/src/desktop.rs:1767`) calls
+  `focus_topmost` whether or not the window it hid had the keyboard.
+  Reproduced on a private desktop: with DeskCalc 1 kept on top and the
+  keyboard in DeskCalc 2, minimizing DeskCalc 3 moved the keyboard to
+  DeskCalc 1. Anyone typing under an always-on-top window loses the
+  keyboard when another window is minimized by Deskbar, a shortcut or an
+  agent. `minimize` hands the keyboard on only when the window it hid
+  had it, with a rig test; every caller of `focus_topmost` listed. The
+  lead reads it twice.
+- **#125's combined tree, the code reviewer's three findings (pr-agent-4
+  and ux-1, before it lands).** P1: an open Deskbar menu drew its team
+  once and recomputed the window ids at the choice, so a window that
+  joined the shared row while it was open was closed with the rest
+  (reproduced by pr-agent-4 with two calculators). Ruled by the lead: a
+  menu acts on the windows it was drawn for, skips one that is gone and
+  never recomputes; ux-1 gave the workspace heading's menu the same
+  rule. P2: with Main display only saved, a failed first snapshot left
+  Deskbar with no bar until an unrelated event (back into the reconnect
+  loop). P2, on #124's follow-up: on older logind a genuine AccessDenied
+  named Olo's own Stay Awake block as the blocker (the legacy same-uid
+  block is ignored by its lock identity).
+- **Token Manager stage 0, the code reviewer's two preview findings
+  (pr-agent-3).** P2: with `config/token-manager.json` beside
+  `config/pool.vault`, Backup's `--only "Token Manager"` picked the
+  wrong part and left the vault, its sidecar and its key out (the
+  display name is reserved for the stored part; `--only "Token Pool"`
+  selects it for good). P3: `oa assist --message --token-pool off` took
+  the switch for the message and changed nothing while answering success
+  (a switch in place of a missing value is refused).
+- **Browser's lost cookie: plan agreed, two engine patches (browser-1,
+  after the dark-sites lock).** browser-1's plan of 2026-12-17, 21:12
+  UTC, named the one queued call: `ConnectionBase::handle_messages` for
+  the content process's connection, queued in the Hub's last event-loop
+  pass with a strong reference, never run and never freed (69 lost runs,
+  each with exactly that call queued; 31 kept runs with none). HSTS
+  policies are saved the same way with a 30 s window. Go given at 21:14
+  UTC: `0017-save-at-exit.patch` saves cookies and HSTS as the first
+  statement of `~Application` (LibWebView alone), and
+  `0018-release-queued-at-exit.patch` frees what the queue holds so the
+  session and its database close (LibCore). They stay apart so 0017 can
+  ship without 0018. The check stops the Hub with a signal, ends the
+  worker and requires the cookie row and the cookie read back at the
+  next start; it never fails falsely and can miss a regression in about
+  one run in a hundred. The release does not wait for it; the frozen
+  sixteen-patch copy stays as it is and a new frozen copy is made when
+  both are approved. Afterwards the lead asks Ben whether to report it
+  to Ladybird, whose code has the same fault with a 30 s window.
+- **Save All's receipts, first review (builder-23).** `code-review` and
+  the lead on 8c42b0290f3b. A Preferences backup carried the receipt
+  file and an import made its folder 0755, which stopped receipts for
+  good: the store moves to `state/styled-edit-receipts`, left out of
+  backups by name. A `saved.json` that does not parse (an empty file
+  after a power loss, or a later version) also stopped them for good:
+  unparseable content starts a new history. The form the notification
+  centre accepts and both mixed-version pairs were read twice and are
+  right.
 - **StyledEdit drops every style that does not fit one file attribute
   (P0, found reading Save All's writer; builder-23, as its own commit
   before the writer's).** Styles are saved as JSON in `user.olo.styles`,
@@ -582,9 +647,9 @@ something nobody here has is in "Blocked", with what it waits for.
   took a partial copy for a whole one; it becomes a step that is rolled
   back. `failed_at` names the folder when a new name is refused there.
   Then the writer's package comes again.
-- **StyledEdit: Save asks before it replaces a file that another program
-  changed since the document read it (P2, needs a design; from
-  design-saveall).** Today Save replaces it without a word. Save All
+- **StyledEdit: Save asks before replacing a file that another program
+  changed since it was opened or saved (P2, needs a design; from
+  design-saveall).** Today Save replaces it without asking. Save All
   already refuses such a file (stage 1) and says so on its row.
 - **A sidebar without icons keeps an empty icon place (P3, Ben's
   report, in the next release).** Ben, 2026-12-17 at 20:18 UTC, with a
