@@ -7,6 +7,11 @@ use crate::{
 };
 
 fn bundle(rig: &mut Rig) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
+    bundle_on(rig, 0)
+}
+
+/// Two windows bundled in one frame on test panel `panel`.
+fn bundle_on(rig: &mut Rig, panel: i32) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
     let clients = [Window::framed(rig, 0), Window::framed(rig, 1)];
     let state = &mut rig.state;
     let windows: Vec<_> = state.space.elements().cloned().collect();
@@ -14,7 +19,7 @@ fn bundle(rig: &mut Rig) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
     for w in &windows {
         assert!(w.decorated());
         w.meta().placed.set(true);
-        state.space.map_element(w.clone(), (0, 0), false);
+        state.space.map_element(w.clone(), (panel * crate::test_panels::WIDTH, 0), false);
     }
     assert!(state.put_in_group(blue, amber, None));
     state.sync_groups();
@@ -82,6 +87,111 @@ fn deskbar_raises_the_bundle_until_a_window_is_named() {
             rig.request_ok(Request::Activate { id: front.id() });
             rig.state.tick();
             assert_eq!(rig.state.focused_window().as_ref(), Some(&front));
+        }
+    });
+}
+
+/// A turn of the loop's own work, whatever the clock says (`TICK`): the
+/// window with the keyboard becomes the one used last.
+fn turn(rig: &mut Rig) {
+    rig.state.last_tick = None;
+    rig.state.tick();
+}
+
+/// Test window `n`, as the server has it.
+fn element(rig: &Rig, n: i32) -> crate::shell::WindowElement {
+    let app_id = format!("olo.test.touch-{n}");
+    rig.state.all_windows().into_iter().find(|w| w.app_id() == app_id).unwrap()
+}
+
+#[test]
+fn one_request_brings_back_the_windows_on_every_display() {
+    isolated("input_handler::bundle_input_tests::one_request_brings_back_the_windows_on_every_display", || {
+        use olo_protocol::Request;
+
+        let mut rig = Rig::start();
+        // One on the first display; on the second, one on the workspace
+        // it shows and one on a workspace it doesn't.
+        let mut clients = [Window::framed(&mut rig, 0), Window::framed(&mut rig, 1), Window::framed(&mut rig, 3)];
+        let [first, second, away] = [0, 1, 3].map(|n| element(&rig, n));
+        let ids = vec![first.id(), second.id(), away.id()];
+        rig.request_ok(Request::MoveToWorkspace { id: away.id(), index: 1, output: None });
+        let other = rig.panels[1].clone();
+        let parked_away = |rig: &Rig| rig.state.space.element_location(&away).is_none() && !away.meta().minimized.get() && rig.state.workspace_of(&away) == 1 && rig.state.showing(&other) == 0;
+        assert!(parked_away(&rig));
+
+        // The one used last, on either display.
+        for (used, rest, takes) in [(&second, &first, [0, 1, 0]), (&first, &second, [1, 0, 0])] {
+            rig.request_ok(Request::Activate { id: used.id() });
+            turn(&mut rig);
+            // Hidden as Deskbar hides the active application.
+            for w in [rest, used] {
+                rig.request_ok(Request::Minimize { id: w.id() });
+            }
+            turn(&mut rig);
+            assert!(first.meta().minimized.get() && second.meta().minimized.get());
+            assert_eq!(rig.state.focused_window(), None);
+            for client in &mut clients {
+                client.take_enters(&mut rig);
+            }
+
+            rig.request_ok(Request::ActivateAll { ids: ids.clone() });
+            turn(&mut rig);
+            for w in [&first, &second] {
+                assert!(!w.meta().minimized.get() && rig.state.space.element_location(w).is_some(), "window {} stayed hidden, {} used last", w.id(), used.id());
+            }
+            assert_eq!(rig.state.focused_window().as_ref(), Some(used));
+            // The keyboard went there once, and nowhere on its way.
+            assert_eq!(clients.each_mut().map(|client| client.take_enters(&mut rig)), takes);
+            assert!(parked_away(&rig), "the second display's other workspace was disturbed");
+        }
+    });
+}
+
+#[test]
+fn a_bundle_on_another_display_comes_back_as_on_the_same_one() {
+    isolated("input_handler::bundle_input_tests::a_bundle_on_another_display_comes_back_as_on_the_same_one", || {
+        use olo_protocol::Request;
+
+        // The bundle on the lone window's display, then on the other.
+        for panel in [0, 1] {
+            // The lone window used last, then the bundle's frame chosen.
+            for bundle_chosen in [false, true] {
+                let mut rig = Rig::start();
+                let (_clients, windows) = bundle_on(&mut rig, panel);
+                let front = rig.state.focused_bundle().unwrap();
+                let hidden = windows.iter().find(|w| **w != front).unwrap().clone();
+                let _client = Window::framed(&mut rig, 2);
+                let lone = element(&rig, 2);
+                turn(&mut rig);
+                assert_eq!(rig.state.focused_window().as_ref(), Some(&lone));
+                let all = [&lone, &front, &hidden];
+                rig.state.hide_bundle_group(&front).unwrap();
+                rig.request_ok(Request::Minimize { id: lone.id() });
+                turn(&mut rig);
+                assert!(all.iter().all(|w| w.meta().minimized.get()));
+
+                let ids = if bundle_chosen {
+                    // None used since app_server started: the one listed
+                    // last, of those not behind another tab.
+                    rig.state.recent.clear();
+                    vec![lone.id(), front.id()]
+                } else {
+                    vec![lone.id(), hidden.id()]
+                };
+                rig.request_ok(Request::ActivateAll { ids });
+                turn(&mut rig);
+                check_bundle_owners(&mut rig);
+                let case = format!("panel {panel}, bundle chosen: {bundle_chosen}");
+                assert!(all.iter().all(|w| !w.meta().minimized.get() && rig.state.space.element_location(w).is_some()), "{case}");
+                let bundle = rig.state.bundles.of(hidden.id()).unwrap();
+                assert!(bundle.count() == 2 && bundle.contains(hidden.id()), "{case}");
+                if bundle_chosen {
+                    assert_eq!((rig.state.focused_window(), rig.state.focused_bundle().is_some()), (None, true), "{case}");
+                } else {
+                    assert_eq!((rig.state.focused_window().as_ref(), rig.state.focused_bundle()), (Some(&lone), None), "{case}");
+                }
+            }
         }
     });
 }

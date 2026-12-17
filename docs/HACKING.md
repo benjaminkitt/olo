@@ -11478,7 +11478,16 @@ it has there, as a Mac's Dock does (BeOS's brought one forward):
 `bring_forward` sends `Request::ActivateAll`, which brings them back
 (minimized ones too, going to their workspace) in the order they were
 used, so the one used last ends in front with the focus. The row's
-menu's Show All does the same. The right button (or a long touch) lists
+menu's Show All does the same. One request covers every display: the
+button of a row that is the only bar stands for the app's windows on
+the workspace each display shows, and they all come back, with the
+keyboard in the one used last whichever display it is on. Hiding sends
+the `Minimize` requests over one connection with the focused window
+last (`hiding_order`), for the click, the row's Hide All and a
+heading's. app_server hands the keyboard to the front window left
+after each one goes, so hidden first the focused window passed it to
+another of the app's, which then counted as used last and came back in
+front. The right button (or a long touch) lists
 its windows (`team_menu`), as holding the button did in BeOS's Deskbar:
 the focused one checked, one on another workspace with that workspace's
 number, and a minimized one marked as a Mac's Window menu does, a hollow
@@ -11492,7 +11501,13 @@ to right, the one they're all on checked (`move:N:OUTPUT`, a
 `requests`), and with several displays (All) to the Next / Previous
 Display (the `next-display` shortcuts for each window), and Move (All)
 to Agent Screen ▸ (as the window menu's; a workspace heading's menu has
-Move All Windows to Agent Screen ▸ too).
+Move All Windows to Agent Screen ▸ too). Both menus act on the windows
+they listed when they opened: `team_command` and `heading_command` are
+given those ids (`drawn`) and take the ones still open (`still_open`).
+They never work the list out again at the choice, since a window that
+joined the row while the menu was open was closed by a Close that named
+one window (2026-12-17). A heading's Move All and Show on AirPlay name
+the workspace itself, whatever is on it.
 
 **A window activated is told so** (`WindowElement::set_activate`;
 Ben, 2026-11-24: switched to "by clicking on the app on the deskbar or
@@ -11518,9 +11533,13 @@ first configure, a tile's configures without it, ⌘Tab back with a
 keyboard enter and no configure), and checked the same way after:
 Alacritty switched away from and back to by ⌘Tab and by Deskbar, told
 each time. *Deskbar's row* brings an app forward as ⌘Tab does
-(`activate_app`): its windows on the chosen one's workspace raised in
-their order without the keyboard, minimized ones there shown again,
-and the chosen one restored last with the keyboard: never a picture in
+(`activate_app`): its windows on the chosen one's workspace, and on the
+workspace each other display shows, raised in their order without the
+keyboard, minimized ones there shown again, and the chosen one restored
+last with the keyboard. Only the chosen one's display changes
+workspace: a window on a workspace another display isn't showing stays
+there (`one_request_brings_back_the_windows_on_every_display`, on the
+rig's two panels). The chosen one is never a picture in
 picture where there is another, nor a tab behind its group's front;
 the one used last, else the one in front (`recent` is kept only while
 app_server runs). Each was restored in turn: every window had the
@@ -31052,9 +31071,9 @@ journal and highlights every line in it.
 ## Deskbar (apps/deskbar)
 
 The Olo menu, the tray and the running applications, in the top-right
-corner of every display unless it's put elsewhere (a layer surface
-each, namespace `deskbar`, no keyboard: its menus take the keys as they
-open), on olo-kit.
+corner of every display unless it's put elsewhere or on the main display
+alone (a layer surface each, namespace `deskbar`, no keyboard: its menus
+take the keys as they open), on olo-kit.
 
 **Where it is** (`deskbar.place`, a `deskbar::Spot`; Preferences ▸
 Deskbar ▸ Place, shown first in that pane): a column in any corner, or
@@ -31127,6 +31146,21 @@ corner-to-row switch cannot clobber the display width.
   when another instance forwarded the request. Icons displaced by a
   panel or by Deskbar's column use temporary grid cells. Their saved
   places in `desktop.json` stay intact.
+
+**Which displays have one** (Preferences ▸ Deskbar ▸ Layout ▸ Position ▸
+Displays). By default each display has a bar. A row along the top or
+bottom lists apps on that display's current workspace. With "Main display
+only" (`deskbar.main_display_only`), one row lists apps on the current
+workspace of each display. A click acts on those windows together. In
+a corner, Deskbar still groups apps under each display's headings.
+
+With one bar, Deskbar waits for both settings and outputs on startup
+and reconnect. It follows the main display, or the leftmost while
+app_server has named no main display (`bar_displays`). Other displays
+keep the full edge for windows. When an older client sends settings
+without this field, app_server keeps the choice
+(`main_display_only_omitted`). The live test in
+`apps/deskbar/tests/main_display.rs` uses two displays.
 
 One model (`Deskbar`: app_server's windows, workspaces and displays as
 events say, the tray's status, other programs' tray items and launcher

@@ -903,6 +903,7 @@ impl Panel {
                 }
                 settings.deskbar.unread_dots = from.deskbar.unread_dots;
                 settings.deskbar.others_collapsed = from.deskbar.others_collapsed;
+                settings.deskbar.main_display_only = from.deskbar.main_display_only;
             }
             Panel::Power => {
                 let p = &mut settings.power;
@@ -1247,6 +1248,7 @@ mod tests {
         edited.deskbar.widgets.push(Widget::new(7, Measure::WorkspacePager));
         edited.deskbar.running_group = true;
         edited.deskbar.place = Some(Spot::BottomLeft);
+        edited.deskbar.main_display_only = true;
         edited.deskbar.unread_dots = false;
         let mut now = edited.clone();
         let defaults = Settings::default();
@@ -1254,6 +1256,7 @@ mod tests {
         widgets.reset(&mut now, &defaults, true);
         assert!(now.deskbar.widgets.is_empty() && !now.deskbar.running_group);
         assert_eq!(now.deskbar.spot(), Spot::BottomLeft);
+        assert!(now.deskbar.main_display_only);
         assert!(!now.deskbar.unread_dots);
         widgets.reset(&mut now, &edited, false);
         assert_eq!(now.deskbar, edited.deskbar);
@@ -1262,6 +1265,9 @@ mod tests {
         assert!(now.deskbar.unread_dots);
         assert_eq!(now.deskbar.widgets, edited.deskbar.widgets);
         assert!(now.deskbar.running_group);
+        assert!(!now.deskbar.main_display_only);
+        Page::Whole(Panel::Deskbar).reset(&mut now, &edited, false);
+        assert_eq!(now.deskbar, edited.deskbar);
     }
 
     #[test]

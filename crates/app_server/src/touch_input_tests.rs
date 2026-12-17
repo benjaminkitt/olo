@@ -143,6 +143,8 @@ struct Client {
     swiping: Option<(u32, f64)>,
     swipes: Vec<(u32, f64, bool)>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// How many times the keyboard came to its surface.
+    enters: usize,
     keys: Vec<u32>,
     modifiers: Vec<u32>,
     received: Vec<Touch>,
@@ -231,7 +233,10 @@ impl Dispatch<wl_seat::WlSeat, ()> for Client {
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
     fn event(c: &mut Self, _: &wl_keyboard::WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_keyboard::Event::Enter { keys, .. } => c.keys.extend(keys.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes)),
+            wl_keyboard::Event::Enter { keys, .. } => {
+                c.enters += 1;
+                c.keys.extend(keys.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes));
+            }
             wl_keyboard::Event::Key { key, .. } => c.keys.push(key),
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => c.modifiers.push(mods_depressed),
             _ => {}
@@ -504,6 +509,12 @@ impl Window {
         self.sync(rig);
         assert!(self.client.keyboard.is_some());
         std::mem::take(&mut self.client.keys)
+    }
+
+    /// How many times it was given the keyboard since this was last asked.
+    pub(super) fn take_enters(&mut self, rig: &mut Rig) -> usize {
+        self.sync(rig);
+        std::mem::take(&mut self.client.enters)
     }
 
     pub(super) fn take_modifiers(&mut self, rig: &mut Rig) -> Vec<u32> {

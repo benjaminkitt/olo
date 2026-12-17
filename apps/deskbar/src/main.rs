@@ -1,20 +1,26 @@
 //! Deskbar: the Olo menu, a status tray and the running applications,
-//! docked in the top-right corner of the screen as on BeOS. Every display
-//! has its own, showing the applications with windows there (and only
-//! those windows).
+//! docked in the top-right corner of the screen as on BeOS, in another
+//! corner, or as a row along the top or the bottom. Every display has
+//! one, or the main display alone (`deskbar.main_display_only`).
 //!
-//! Each display has its own workspaces. The applications are grouped by
-//! workspace, in order, each under its workspace's heading (as a
-//! BOutlineListView groups them): every workspace of this display with
-//! windows, and the one showing, whose heading is in the focused tab's
-//! colour. With more than one display, a heading says whose ("D1
-//! Workspace 2"). Clicking a heading goes to that workspace; its right end
-//! is the workspace's windowing mode, to choose another; its menu (the
-//! right button) shows, hides, closes or moves all its windows, to any
-//! workspace of any display.
+//! Each display has its own workspaces. A column groups the applications
+//! by workspace, in order, each under its workspace's heading (as a
+//! BOutlineListView groups them): every workspace with windows and the
+//! one showing, whose heading is in the focused tab's colour, for the
+//! bar's own display first and then for the others. With more than one
+//! display, a heading says whose ("D1 Workspace 2"). Clicking a heading
+//! goes to that workspace; its right end is the workspace's windowing
+//! mode, to choose another; its menu (the right button) shows, hides,
+//! closes or moves all its windows, to any workspace of any display.
 //!
-//! Clicking an application brings it forward, every window of it there;
-//! the right button opens the menu of its windows, to choose one.
+//! A row has no headings. It has a button for each application with a
+//! window on the workspace its display shows. Where the main display's
+//! row is the only bar, a button stands for the application's windows on
+//! the workspace every display shows (`shared_row`).
+//!
+//! Clicking an application brings it forward, every window its row or
+//! button stands for, and clicking the active one hides them; the right
+//! button opens the menu of its windows, to choose one.
 //!
 //! On olo-kit: one model (`Deskbar`) behind a lock, which the app's
 //! looper (`Hub`) keeps as app_server, the status watchers and the tray
@@ -203,12 +209,7 @@ impl Power {
         }
     }
 
-    fn blocker(self) -> Option<String> {
-        let operation = match self {
-            Power::Sleep => "sleep",
-            Power::Restart | Power::ShutDown => "shutdown",
-        };
-        let (who, why) = olo_system::power::blocking_inhibitor(operation).ok()??;
+    fn blocker((who, why): (String, String)) -> Option<String> {
         let who = lock_text(&who);
         if who.is_empty() {
             return None;
@@ -217,19 +218,21 @@ impl Power {
         Some(if why.is_empty() { olo_kit::tr!("{} is preventing it", who) } else { olo_kit::tr!("{} is preventing it ({})", who, why) })
     }
 
-    fn request(self) -> Option<String> {
-        let result = match self {
-            Power::Sleep => olo_system::power::suspend(),
-            Power::Restart => olo_system::power::reboot(),
-            Power::ShutDown => olo_system::power::power_off(),
+    fn request(self, timeout: Duration) -> Option<String> {
+        use olo_system::power::{Failure, Operation};
+        let operation = match self {
+            Power::Sleep => Operation::Sleep,
+            Power::Restart => Operation::Restart,
+            Power::ShutDown => Operation::ShutDown,
         };
-        match result.err()? {
-            // A plain AccessDenied can also mean policy refused the request.
+        let error = match olo_system::power::request(operation, timeout).err()? {
+            Failure::Timeout => return Some(olo_kit::tr!("the login service didn’t answer in time").to_owned()),
+            Failure::Denied => return Some(olo_kit::tr!("you don’t have permission").to_owned()),
+            Failure::Blocked(holder) => return Some(holder.and_then(Self::blocker).unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned())),
+            Failure::Other(error) => error,
+        };
+        match error {
             zbus::Error::MethodError(name, _, _) if matches!(name.as_str(), "org.freedesktop.PolicyKit1.Error.Cancelled" | "org.freedesktop.DBus.Error.Cancelled") => None,
-            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" => Some(olo_kit::tr!("you don’t have permission").to_owned()),
-            zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.login1.BlockedByInhibitorLock" => {
-                Some(self.blocker().unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned()))
-            }
             zbus::Error::MethodError(_, reason, _) => Some(reason.filter(|text| !text.is_empty()).unwrap_or_else(|| olo_kit::tr!("Unknown").to_owned())),
             error => Some(error.to_string()),
         }
@@ -258,11 +261,16 @@ struct PowerRequest {
 
 impl PowerRequest {
     fn start(&mut self, action: Power, send: impl FnOnce(Msg) + Send + 'static) {
+        // Allow time for a password prompt and more than one policy check.
+        self.start_with_timeout(action, Duration::from_secs(90), send);
+    }
+
+    fn start_with_timeout(&mut self, action: Power, timeout: Duration, send: impl FnOnce(Msg) + Send + 'static) {
         if self.pending {
             return;
         }
         self.pending = true;
-        if let Err(e) = std::thread::Builder::new().name("deskbar-power".into()).spawn(move || send(Msg::PowerAnswer(action, action.request()))) {
+        if let Err(e) = std::thread::Builder::new().name("deskbar-power".into()).spawn(move || send(Msg::PowerAnswer(action, action.request(timeout)))) {
             tell(Msg::PowerAnswer(action, Some(e.to_string())));
         }
     }
@@ -645,6 +653,8 @@ struct Settings {
     /// Every workspace but the one its own display shows begins
     /// collapsed, in each display's Deskbar.
     others_collapsed: bool,
+    /// A bar on the main display alone.
+    main_display_only: bool,
     /// Show Background below the workspaces or beside the tray.
     running_group: bool,
     /// Where it is on each display.
@@ -771,6 +781,7 @@ struct Deskbar {
     others_shown: std::collections::HashSet<String>,
     /// Announced apps, including those that stay open without a window.
     apps: Vec<olo_protocol::AppInfo>,
+    placement: Placement,
     running_group: bool,
     approval: approve::Status,
     approval_notes: Option<olo_kit::notify::Notifier>,
@@ -858,16 +869,34 @@ enum RowClick {
 /// of its windows there has the keyboard, and the workspace is showing):
 /// those of its windows there that show are hidden. Otherwise its
 /// windows there are shown, or, with none there, its newest.
-fn row_click(team: &[&WindowInfo], at: u32, showing: bool) -> RowClick {
-    let here = || team.iter().filter(|w| w.workspace == at);
+/// A shared row already contains only windows on visible workspaces.
+fn row_click(team: &[&WindowInfo], at: Option<u32>, showing: bool) -> RowClick {
+    let here = || team.iter().copied().filter(|w| at.is_none_or(|ws| w.workspace == ws));
     if showing && here().any(|w| w.focused && !w.minimized) {
-        return RowClick::Hide(here().filter(|w| !w.minimized).map(|w| w.id).collect());
+        return RowClick::Hide(hiding_order(here().filter(|w| !w.minimized)));
     }
     let mut ids: Vec<u64> = here().map(|w| w.id).collect();
     if ids.is_empty() {
         ids.extend(team.last().map(|w| w.id));
     }
     RowClick::Show(ids)
+}
+
+/// The order to hide `windows` in: the one with the keyboard last.
+/// app_server hands the keyboard to the front window left after each
+/// one goes (`focus_topmost`). Hidden first, the focused window would
+/// pass the keyboard to the next of these for a moment, app_server would
+/// count that one as used last, and the next Show would bring it back in
+/// front with the keyboard.
+fn hiding_order<'a>(windows: impl Iterator<Item = &'a WindowInfo>) -> Vec<u64> {
+    let mut windows: Vec<&WindowInfo> = windows.collect();
+    windows.sort_by_key(|w| w.focused);
+    windows.into_iter().map(|w| w.id).collect()
+}
+
+/// Hide windows `ids`, in that order, over one connection.
+fn hide(ids: Vec<u64>) {
+    requests(ids.into_iter().map(|id| Request::Minimize { id }).collect());
 }
 
 /// Where a launcher badge's dot shake is kept (beside notifications').
@@ -1076,16 +1105,38 @@ impl Deskbar {
         self.windows.iter().filter(move |w| on.is_none_or(|on| w.output.as_deref().or(main.as_deref()) == Some(on)))
     }
 
-    /// A Deskbar on each display (but those mirroring another), each
-    /// asking for its display by name: one that didn't (opened before the
-    /// displays were known) would follow the main display about, and its
-    /// own would be left without.
-    /// The applications with windows on display `on` (all for None), and
-    /// on workspace `ws` (any for None), each with those windows.
+    /// Those of `ids` that are still open, in the order given: what a
+    /// menu opened for `ids` acts on when a choice is made.
+    fn still_open(&self, ids: &[u64]) -> Vec<u64> {
+        ids.iter().copied().filter(|id| self.windows.iter().any(|w| w.id == *id)).collect()
+    }
+
+    fn shared_row(&self) -> bool {
+        self.spot.is_row() && self.placement.main_only == Some(true)
+    }
+
+    /// The button, its menu and its click all cover the same windows.
+    /// A single row serves each display's current workspace, even when
+    /// those workspaces have different numbers.
+    fn team_windows<'a>(&'a self, key: &'a str, on: Option<&'a str>, ws: Option<u32>) -> impl Iterator<Item = &'a WindowInfo> {
+        let shared = self.shared_row();
+        self.windows_on(if shared { None } else { on }).filter(move |w| {
+            if shared {
+                let display = w.output.as_deref().or(on);
+                if w.workspace != self.showing(display) || !self.outputs.iter().any(|o| Some(o.name.as_str()) == display && o.in_desktop()) {
+                    return false;
+                }
+            } else if ws.is_some_and(|ws| w.workspace != ws) {
+                return false;
+            }
+            team_key(w) == key
+        })
+    }
+
     fn teams(&mut self, on: Option<&str>, ws: Option<u32>) -> Vec<Team> {
         let mut teams: Vec<Team> = Vec::new();
         for key in self.order.clone() {
-            let windows: Vec<WindowInfo> = self.windows_on(on).filter(|w| team_key(w) == key && ws.is_none_or(|ws| w.workspace == ws)).cloned().collect();
+            let windows: Vec<WindowInfo> = self.team_windows(&key, on, ws).cloned().collect();
             if windows.is_empty() {
                 continue;
             }
@@ -1456,8 +1507,12 @@ impl Deskbar {
     }
 
     /// A command from `display`'s workspace heading's menu
-    /// (`heading_menu`); false if it isn't one.
-    fn heading_command(&mut self, display: Option<&str>, cmd: &str) -> bool {
+    /// (`heading_menu`); false if it isn't one. `drawn` are the windows
+    /// on the workspace when the menu opened: Show All, Hide All, Close
+    /// All and Agent Screen take those of them still open, and no window
+    /// that came to the workspace since. Move All and Show on AirPlay
+    /// are the workspace's own, whatever is on it.
+    fn heading_command(&mut self, display: Option<&str>, cmd: &str, drawn: &[u64]) -> bool {
         if let Some((ws, chosen)) = cmd.strip_prefix("ws-airplay:").and_then(|r| r.split_once(':')) {
             if let Ok(index) = ws.parse::<u32>() {
                 let what = olo_protocol::airplay::Shown::Workspace { display: display.map(str::to_owned), index, title: self.workspace_name(display, index) };
@@ -1468,14 +1523,14 @@ impl Deskbar {
         let Some((what, rest)) = cmd.split_once(':') else { return false };
         let mut parts = rest.splitn(3, ':');
         let Some(ws) = parts.next().and_then(|n| n.parse::<u32>().ok()) else { return false };
-        let ids: Vec<u64> = self.windows_on(display).filter(|w| w.workspace == ws).map(|w| w.id).collect();
+        let ids = self.still_open(drawn);
         match what {
             "ws-show" if !ids.is_empty() => request(Request::ActivateAll { ids }),
-            "ws-hide" => ids.into_iter().for_each(|id| request(Request::Minimize { id })),
+            "ws-hide" => hide(hiding_order(self.windows.iter().filter(|w| ids.contains(&w.id)))),
             "ws-close" => ids.into_iter().for_each(|id| request(Request::Close { id })),
             "ws-screen" => {
                 let rest = parts.next().unwrap_or_default();
-                let ids: Vec<u64> = self.windows_on(display).filter(|w| w.workspace == ws && w.kept).map(|w| w.id).collect();
+                let ids: Vec<u64> = self.windows.iter().filter(|w| ids.contains(&w.id) && w.kept).map(|w| w.id).collect();
                 if let Some(screen) = olo_kit::moving::screen_command(rest)
                     && !ids.is_empty()
                 {
@@ -2082,7 +2137,11 @@ impl Deskbar {
     /// BeOS's Deskbar and every taskbar since): the active application's
     /// windows on this workspace are hidden (minimized); any other's are
     /// shown together (minimized ones too), the one it used last in
-    /// front; with none here, go to its newest.
+    /// front; with none here, go to its newest. A button of the one row
+    /// that serves every display (`shared_row`) hides and shows the
+    /// application's windows on all of them. Showing them is still one
+    /// request: app_server brings back the listed windows on the
+    /// workspace each display shows.
     fn bring_forward(&self, team_key_: &str, on: Option<&str>, ws: Option<u32>) {
         // An application with no window open: a launch handed to it, as
         // starting it again would hand it one, so it opens its window.
@@ -2096,12 +2155,12 @@ impl Deskbar {
             });
             return;
         }
-        let team: Vec<&WindowInfo> = self.windows_on(on).filter(|w| team_key_ == team_key(w) && ws.is_none_or(|ws| w.workspace == ws)).collect();
+        let team: Vec<&WindowInfo> = self.team_windows(team_key_, on, ws).collect();
         // Under another workspace's heading: its windows there (and so
         // to that workspace).
         let at = ws.unwrap_or_else(|| self.showing(on));
-        match row_click(&team, at, at == self.showing(on)) {
-            RowClick::Hide(ids) => ids.into_iter().for_each(|id| request(Request::Minimize { id })),
+        match row_click(&team, (!self.shared_row()).then_some(at), at == self.showing(on)) {
+            RowClick::Hide(ids) => hide(ids),
             RowClick::Show(ids) if !ids.is_empty() => request(Request::ActivateAll { ids }),
             RowClick::Show(_) => {}
         }
@@ -2129,8 +2188,13 @@ impl Deskbar {
         }
     }
 
-    fn team_command(&mut self, team_key_: &str, cmd: &str, on: Option<&str>, ws: Option<u32>) {
-        let ids: Vec<u64> = self.windows_on(on).filter(|w| team_key_ == team_key(w) && ws.is_none_or(|ws| w.workspace == ws)).map(|w| w.id).collect();
+    /// A choice from an application's menu (`team_menu`). `drawn` are the
+    /// windows the menu listed when it opened: it shows, hides, moves and
+    /// closes those of them still open, and no other. A window that
+    /// joins the application's row while the menu is up was never in it
+    /// (Close said one window and closed two, 2026-12-17).
+    fn team_command(&mut self, team_key_: &str, cmd: &str, drawn: &[u64]) {
+        let ids = self.still_open(drawn);
         if let Some(id) = cmd.strip_prefix("win:").and_then(|s| s.parse().ok()) {
             request(Request::Activate { id });
             return;
@@ -2176,7 +2240,7 @@ impl Deskbar {
         // Show on AirPlay: the team's one window, or the one chosen.
         let (window, airplay) = match cmd.strip_prefix("airplay-win:").and_then(|r| r.split_once(':')) {
             Some((id, rest)) => (id.parse::<u64>().ok(), olo_protocol::airplay::menu_command(rest)),
-            None => (ids.first().copied().filter(|_| ids.len() == 1), olo_protocol::airplay::menu_command(cmd)),
+            None => (ids.first().copied().filter(|_| drawn.len() == 1), olo_protocol::airplay::menu_command(cmd)),
         };
         match airplay {
             Some(Some(receiver)) => {
@@ -2203,12 +2267,10 @@ impl Deskbar {
             requests(ids.into_iter().map(|id| Request::RunShortcut { id: shortcut.to_owned(), window: Some(id), output: None }).collect());
             return;
         }
-        for id in ids {
-            match cmd {
-                "hide-all" => request(Request::Minimize { id }),
-                "close-all" => request(Request::Close { id }),
-                _ => {}
-            }
+        match cmd {
+            "hide-all" => hide(hiding_order(self.windows.iter().filter(|w| ids.contains(&w.id)))),
+            "close-all" => ids.into_iter().for_each(|id| request(Request::Close { id })),
+            _ => {}
         }
     }
 
@@ -2235,7 +2297,10 @@ impl Deskbar {
         let proxy = olo_kit::proxy();
         match m {
             Msg::Windows(w) => self.set_windows(w),
-            Msg::MapsCleared => self.maps.clear(),
+            Msg::MapsCleared => {
+                self.maps.clear();
+                self.placement = Placement::default();
+            }
             Msg::WorkspaceMap(output, revision, windows) => {
                 if revision == 0 {
                     self.maps.remove(&output);
@@ -2280,6 +2345,7 @@ impl Deskbar {
                 self.unread_dots = s.unread_dots;
                 self.folded = s.folded && s.spot.can_fold();
                 self.others_collapsed = s.others_collapsed;
+                let bars = self.placement.settings(s.main_display_only);
                 self.running_group = s.running_group;
                 self.spot = s.spot;
                 for map in self.maps.values_mut() {
@@ -2287,8 +2353,8 @@ impl Deskbar {
                 }
                 self.glances.set(&s.widgets, &proxy);
                 self.live.set(s.widgets, &proxy);
-                if seconds {
-                    return Taken::Seconds(self.clock.show_seconds);
+                if seconds || bars {
+                    return Taken::Settings { seconds: seconds.then_some(self.clock.show_seconds), bars };
                 }
             }
             // Each bar draws its display's number and name: drawn again
@@ -2298,6 +2364,7 @@ impl Deskbar {
                     map.cache.get_mut().clear();
                 }
                 self.outputs = outputs;
+                self.placement.have_outputs = true;
                 return Taken::Displays;
             }
             Msg::AppImages(found) => self.appimages = found,
@@ -2468,10 +2535,15 @@ enum Taken {
     Map(String),
     /// Every bar drawn again.
     Changed,
-    /// The clock shows seconds now, or doesn't: its tick follows.
-    Seconds(bool),
     /// The displays changed: a bar on each, each drawn again.
     Displays,
+    /// Settings the app itself acts on: the clock shows seconds now or
+    /// doesn't (`Some`, and its tick follows), and which displays have a
+    /// bar changed (`bars`).
+    Settings {
+        seconds: Option<bool>,
+        bars: bool,
+    },
     /// A reading came: the bars' widgets drawn again, and the tip of the
     /// one the pointer is on (its id).
     Meters(Option<u32>),
@@ -2636,6 +2708,7 @@ fn settings_msg(settings: olo_protocol::Settings) -> Msg {
         unread_dots: settings.deskbar.unread_dots,
         folded: settings.deskbar.is_folded(),
         others_collapsed: settings.deskbar.others_collapsed,
+        main_display_only: settings.deskbar.main_display_only,
         running_group: settings.deskbar.running_group,
         spot: settings.deskbar.spot(),
         widgets: widgets_here(settings.deskbar.widgets),
@@ -4937,11 +5010,14 @@ impl Deskbar {
             let (m, v, dsp, k) = (model.clone(), view.clone(), dsp.clone(), key.clone());
             d.hits.push(hit(view, &key, r, None).on_any_button(move |e, cx| match button(e) {
                 MouseButton::Right => {
-                    let menu = m.read().heading_menu(dsp.as_deref(), ws);
+                    let (menu, drawn) = {
+                        let d = m.read();
+                        (d.heading_menu(dsp.as_deref(), ws), d.windows_on(dsp.as_deref()).filter(|w| w.workspace == ws).map(|w| w.id).collect::<Vec<u64>>())
+                    };
                     let (mm, dd) = (m.clone(), dsp.clone());
                     open_menu(cx, &v, &k, r, menu, move |cmd, _cx| {
                         mm.update(|d| {
-                            if !d.heading_command(dd.as_deref(), cmd) {
+                            if !d.heading_command(dd.as_deref(), cmd, &drawn) {
                                 d.run_command(cmd);
                             }
                         })
@@ -5194,8 +5270,9 @@ impl Deskbar {
                 MouseButton::Left => m.read().bring_forward(&team_key_, dsp.as_deref(), ws),
                 MouseButton::Right => {
                     let menu = m.read().team_menu(&menu_team);
-                    let (mm, tk, dd) = (m.clone(), team_key_.clone(), dsp.clone());
-                    open_menu(cx, &v, &k, r, menu, move |cmd, _cx| mm.update(|d| d.team_command(&tk, cmd, dd.as_deref(), ws)));
+                    let (mm, tk) = (m.clone(), team_key_.clone());
+                    let drawn: Vec<u64> = menu_team.windows.iter().map(|w| w.id).collect();
+                    open_menu(cx, &v, &k, r, menu, move |cmd, _cx| mm.update(|d| d.team_command(&tk, cmd, &drawn)));
                 }
                 _ => {}
             })
@@ -6003,12 +6080,12 @@ fn watch_connection(path: &std::path::Path, mut send: impl FnMut(Msg)) {
     if let Ok(Reply::ArrangementUndo { undo, redo }) = c.request(&Request::ArrangementUndo) {
         send(Msg::Arrangement(undo, redo));
     }
-    if let Ok(Reply::Settings { settings }) = c.request(&Request::GetSettings) {
-        send(settings_msg(settings));
-    }
-    if let Ok(Reply::Outputs { outputs }) = c.request(&Request::Outputs) {
-        send(Msg::Outputs(outputs));
-    }
+    // The subscription sends changes only. Reconnect if either initial
+    // snapshot is missing, even if the event socket is still open.
+    let Ok(Reply::Settings { settings }) = c.request(&Request::GetSettings) else { return };
+    send(settings_msg(settings));
+    let Ok(Reply::Outputs { outputs }) = c.request(&Request::Outputs) else { return };
+    send(Msg::Outputs(outputs));
     // (An app_server from before the roster answers an error: no
     // application is listed without windows, and a cached list must go.)
     match c.request(&Request::ListApps) {
@@ -6060,11 +6137,16 @@ impl Hub {
         }
     }
 
-    /// Keep a bar on each display that isn't a mirror. Even an empty
-    /// list counts. Closed can arrive first and open a replacement
-    /// for a display that has already gone.
+    /// Keep a bar on each display that isn't a mirror, or on the main
+    /// display alone with Preferences ▸ Deskbar's "Main display only"
+    /// ([`bar_displays`]). Even an empty list counts. Closed can arrive
+    /// first and open a replacement for a display that has already gone.
     fn sync_bars(&mut self) {
-        let wanted: Vec<Option<String>> = self.model.read().outputs.iter().filter(|o| o.in_desktop()).map(|o| Some(o.name.clone())).collect();
+        let wanted = {
+            let model = self.model.read();
+            let Some(wanted) = model.placement.wanted(&model.outputs) else { return };
+            wanted
+        };
         tracing::debug!(?wanted, have = ?self.bars.iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(), "displays");
         // A bar whose window the compositor closed (its display went,
         // or came back as another) is no bar: its display gets a new
@@ -6169,8 +6251,13 @@ impl Hub {
                         }
                     }
                     Taken::Changed => self.tell_bars(|| BarMsg::Changed),
-                    Taken::Seconds(on) => {
-                        let _ = self.seconds.send(on);
+                    Taken::Settings { seconds, bars } => {
+                        if let Some(on) = seconds {
+                            let _ = self.seconds.send(on);
+                        }
+                        if bars {
+                            self.sync_bars();
+                        }
                         self.tell_bars(|| BarMsg::Changed);
                     }
                     Taken::Displays => {
@@ -6271,6 +6358,7 @@ fn main() {
         let (order, restored_receipts) = olo_kit::restored_state().map(|s| SavedDeskbar::decode(&s)).unwrap_or_default();
         let mut glances = glances::Glances::new();
         glances.restore_receipts(restored_receipts);
+        let initial = olo_kit::settings::current();
         let model: Model = Arc::new(Mutex::new(Deskbar {
             drawing_for: None,
             outputs: Vec::new(),
@@ -6302,10 +6390,11 @@ fn main() {
             keys: KeyboardProfile::default(),
             unread_dots: true,
             folded: false,
-            spot: olo_kit::settings::current().map(|s| s.deskbar.spot()).unwrap_or_default(),
+            spot: initial.as_ref().map(|s| s.deskbar.spot()).unwrap_or_default(),
             over_tray: HashMap::new(),
             others_collapsed: false,
             apps: Vec::new(),
+            placement: Placement::default(),
             running_group: false,
             others_shown: Default::default(),
             approval: approve::Status::default(),
@@ -6326,11 +6415,13 @@ fn main() {
         }));
         let (seconds, ticking) = mpsc::channel();
         tick(ticking);
-        // One on each display, by name (mirrors are known later, and put
-        // away then). With none known yet (reconnecting to an app_server
-        // still finding its displays), none: they come as app_server
-        // lists them and this connection learns them (`sync_bars`).
-        let bars = olo_kit::display_names().into_iter().flatten().map(|name| (Some(name.clone()), open_bar(model.clone(), Some(name)))).collect();
+        // Keep the usual early bars. When the choice is unknown or only
+        // the main display gets a bar, wait for app_server to name it.
+        let bars = if initial.is_some_and(|s| !s.deskbar.main_display_only) {
+            olo_kit::display_names().into_iter().flatten().map(|name| (Some(name.clone()), open_bar(model.clone(), Some(name)))).collect()
+        } else {
+            Vec::new()
+        };
         let mut hub = Hub { power: PowerRequest::default(), model: model.clone(), bars, approve: None, seconds, inbox_timer: None };
         hub.sync_inbox_timer(app);
         // A display app_server listed before this app's connection knew it
@@ -6352,9 +6443,72 @@ fn main() {
     });
 }
 
+/// Wait for both snapshots from this connection. A missing list must
+/// leave the bars alone. An empty list must close them all.
+#[derive(Default)]
+struct Placement {
+    main_only: Option<bool>,
+    have_outputs: bool,
+}
+
+impl Placement {
+    fn settings(&mut self, main_only: bool) -> bool {
+        self.main_only.replace(main_only) != Some(main_only)
+    }
+
+    fn wanted(&self, outputs: &[OutputInfo]) -> Option<Vec<Option<String>>> {
+        let main_only = self.main_only?;
+        self.have_outputs.then(|| bar_displays(outputs, main_only))
+    }
+}
+
+/// The displays that have a Deskbar: each in the desktop, or with
+/// `main_only` the main display alone (the leftmost while none is main).
+fn bar_displays(outputs: &[OutputInfo], main_only: bool) -> Vec<Option<String>> {
+    let mut displays: Vec<&OutputInfo> = outputs.iter().filter(|o| o.in_desktop()).collect();
+    if main_only {
+        displays.sort_by_key(|o| (!o.main, o.position));
+        displays.truncate(1);
+    }
+    displays.into_iter().map(|o| Some(o.name.clone())).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reconnecting_bar_waits_for_both_snapshots_and_follows_the_main_display() {
+        let screen = |name, x, main| -> OutputInfo {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "position": [x, 0], "main": main, "make": "", "model": "",
+                "physical_size_mm": [0, 0], "modes": [], "scale": 1.0
+            }))
+            .unwrap()
+        };
+        let mut pair = [screen("left", 0, false), screen("right", 1280, true)];
+        let mut place = Placement::default();
+        assert!(place.settings(true));
+        assert_eq!(place.wanted(&pair), None);
+        place.have_outputs = true;
+        let right = [Some("right".to_owned())];
+        let left = [Some("left".to_owned())];
+        assert_eq!(place.wanted(&pair).unwrap(), right);
+
+        let mut place = Placement { have_outputs: true, ..Default::default() };
+        assert_eq!(place.wanted(&pair), None);
+        assert!(place.settings(true));
+        assert_eq!(place.wanted(&pair).unwrap(), right);
+        assert!(place.wanted(&[]).unwrap().is_empty());
+        assert_eq!(place.wanted(&pair[..1]).unwrap(), left);
+        assert_eq!(place.wanted(&pair).unwrap(), right);
+        assert!(place.settings(false));
+        assert_eq!(place.wanted(&pair).unwrap(), [Some("left".to_owned()), Some("right".to_owned())]);
+        pair[0].mirror_of = Some("right".into());
+        assert_eq!(place.wanted(&pair).unwrap(), right);
+        pair[1].off = true;
+        assert!(place.wanted(&pair).unwrap().is_empty());
+    }
 
     #[test]
     fn a_burst_of_unread_counts_wakes_the_bar_once_and_clearing_it_cancels_the_wake() {
@@ -6403,6 +6557,58 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_output_snapshot_restarts_the_watch_even_if_events_keep_arriving() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let deadline = std::time::Instant::now() + Duration::from_secs(75);
+        let left = || deadline.saturating_duration_since(std::time::Instant::now());
+        let dir = test_dir::new("snapshots");
+        let path = dir.path().join("server");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let watched = std::thread::spawn(move || {
+            watch_connection(&path, |msg| {
+                if matches!(msg, Msg::Windows(_)) {
+                    let _ = tx.send(false);
+                }
+            });
+            let _ = tx.send(true);
+        });
+        let mut events = accept_within(&listener, left());
+        events.set_read_timeout(Some(left())).unwrap();
+        let mut line = String::new();
+        BufReader::new(events.try_clone().unwrap()).read_line(&mut line).unwrap();
+        assert!(matches!(serde_json::from_str(&line).unwrap(), Request::SubscribeTo { .. }));
+        writeln!(events, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        let mut asked = accept_within(&listener, left());
+        asked.set_read_timeout(Some(left())).unwrap();
+        let mut reader = BufReader::new(asked.try_clone().unwrap());
+        loop {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let reply = match serde_json::from_str(&line).unwrap() {
+                Request::GetSettings => {
+                    let mut settings = olo_protocol::Settings::default();
+                    settings.deskbar.main_display_only = true;
+                    Reply::Settings { settings }
+                }
+                Request::Outputs => break,
+                _ => Reply::Ok,
+            };
+            writeln!(asked, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+        }
+        // An unrelated event must not leave Deskbar watching with no bar.
+        let event = Reply::Event { event: Event::WindowsChanged { windows: Vec::new() } };
+        writeln!(events, "{}", serde_json::to_string(&event).unwrap()).unwrap();
+        drop(reader);
+        drop(asked);
+        let retry = rx.recv_timeout(left()).unwrap();
+        drop(events);
+        watched.join().unwrap();
+        assert!(retry, "Deskbar stayed subscribed without the output list");
+    }
+
+    #[test]
     fn approval_restored_while_deskbar_subscribes_reaches_the_tray() {
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::UnixListener;
@@ -6430,6 +6636,8 @@ mod tests {
             for line in BufReader::new(peer.try_clone().unwrap()).lines() {
                 let request: Request = serde_json::from_str(&line.unwrap()).unwrap();
                 let reply = match request {
+                    Request::GetSettings => Reply::Settings { settings: Default::default() },
+                    Request::Outputs => Reply::Outputs { outputs: Vec::new() },
                     Request::PowerStatus => Reply::Power { status: status.clone() },
                     Request::SubscribeTo { .. } => {
                         status.auto_approve_until = Some(42);
@@ -6482,6 +6690,8 @@ mod tests {
         asked.set_read_timeout(Some(HANG_GUARD)).unwrap();
         for line in BufReader::new(asked.try_clone().unwrap()).lines() {
             let reply = match serde_json::from_str(&line.unwrap()).unwrap() {
+                Request::GetSettings => Reply::Settings { settings: Default::default() },
+                Request::Outputs => Reply::Outputs { outputs: Vec::new() },
                 Request::ListApps => Reply::Apps { apps: vec![mail.clone()] },
                 _ => Reply::Error { message: "not in this test".into() },
             };
@@ -6548,6 +6758,8 @@ mod tests {
         for line in questions.lines() {
             let request: Request = serde_json::from_str(&line.unwrap()).unwrap();
             let reply = match request {
+                Request::GetSettings => Reply::Settings { settings: Default::default() },
+                Request::Outputs => Reply::Outputs { outputs: Vec::new() },
                 Request::ListApps => Reply::Error { message: "bad request: unknown variant `list_apps`".into() },
                 _ => Reply::Error { message: "not in this test".into() },
             };
@@ -6624,6 +6836,8 @@ mod tests {
         for line in questions.lines() {
             let request: Request = serde_json::from_str(&line.unwrap()).unwrap();
             let reply = match request {
+                Request::GetSettings => Reply::Settings { settings: Default::default() },
+                Request::Outputs => Reply::Outputs { outputs: Vec::new() },
                 Request::ListApps => Reply::Error { message: "bad request: unknown variant `list_apps`".into() },
                 _ => Reply::Error { message: "not in this test".into() },
             };
@@ -6814,22 +7028,26 @@ mod tests {
         };
         let (a, b, elsewhere) = (win(1, 0, false, false), win(2, 0, true, false), win(3, 1, false, false));
         // Active here: its windows here go, not the one on another workspace.
-        assert_eq!(row_click(&[&a, &b, &elsewhere], 0, true), RowClick::Hide(vec![1, 2]));
+        assert_eq!(row_click(&[&a, &b, &elsewhere], Some(0), true), RowClick::Hide(vec![1, 2]));
+        // Both workspaces are on screen, one on each display. The one with
+        // the keyboard goes last, so app_server never hands the keyboard
+        // to another of these on the way.
+        assert_eq!(row_click(&[&a, &b, &elsewhere], None, true), RowClick::Hide(vec![1, 3, 2]));
         // Hidden: the next click shows them (the compositor brings them back together).
         let (a, b) = (win(1, 0, false, true), win(2, 0, false, true));
-        assert_eq!(row_click(&[&a, &b, &elsewhere], 0, true), RowClick::Show(vec![1, 2]));
+        assert_eq!(row_click(&[&a, &b, &elsewhere], Some(0), true), RowClick::Show(vec![1, 2]));
         // Not the active one: shown.
         let (a, b) = (win(1, 0, false, false), win(2, 0, false, true));
-        assert_eq!(row_click(&[&a, &b], 0, true), RowClick::Show(vec![1, 2]));
+        assert_eq!(row_click(&[&a, &b], Some(0), true), RowClick::Show(vec![1, 2]));
         // One of its windows hidden already and another active: the rest go.
         let (a, b) = (win(1, 0, true, false), win(2, 0, false, true));
-        assert_eq!(row_click(&[&a, &b], 0, true), RowClick::Hide(vec![1]));
+        assert_eq!(row_click(&[&a, &b], Some(0), true), RowClick::Hide(vec![1]));
         // Under another workspace's heading: gone to, never hidden.
         let there = win(3, 1, true, false);
-        assert_eq!(row_click(&[&there], 1, false), RowClick::Show(vec![3]));
+        assert_eq!(row_click(&[&there], Some(1), false), RowClick::Show(vec![3]));
         // None on the workspace: its newest.
-        assert_eq!(row_click(&[&elsewhere], 0, true), RowClick::Show(vec![3]));
-        assert_eq!(row_click(&[], 0, true), RowClick::Show(vec![]));
+        assert_eq!(row_click(&[&elsewhere], Some(0), true), RowClick::Show(vec![3]));
+        assert_eq!(row_click(&[], Some(0), true), RowClick::Show(vec![]));
     }
 
     #[test]

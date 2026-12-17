@@ -5326,6 +5326,9 @@ Display {}: {}. Click to go to another display.
 Displays
 ディスプレイ
 
+Displays:
+ディスプレイ:
+
 Divider
 区切り線
 
@@ -6093,6 +6096,9 @@ Every day at set times
 
 Every disk
 すべてのディスク
+
+Every display
+すべてのディスプレイ
 
 Every frame on time this last minute
 直近1分はすべてのフレームが時間内に描画されました
@@ -8421,6 +8427,9 @@ Mailは終了しませんでした：返信が送信されませんでした（�
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mailは終了しませんでした：サービスに通知できませんでした（{}）。
+
+Main display only
+メインディスプレイのみ
 
 Mirror Preview
 プレビューを反転
@@ -22944,6 +22953,9 @@ other: 過去{n}分間
 
 the last {n} seconds
 other: 過去{n}秒間
+
+the login service didn’t answer in time
+ログインサービスが時間内に応答しませんでした
 
 the newest {}
 最新の{}

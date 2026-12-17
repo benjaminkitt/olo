@@ -5360,6 +5360,9 @@ Display {}: {}. Click to go to another display.
 Displays
 Écrans
 
+Displays:
+Écrans :
+
 Divider
 Séparateur
 
@@ -6128,6 +6131,9 @@ Tous les jours à heures fixes
 
 Every disk
 Tous les disques
+
+Every display
+Tous les écrans
 
 Every frame on time this last minute
 Chaque image à l’heure cette dernière minute
@@ -8467,6 +8473,9 @@ Mail n’a pas quitté : une réponse n’a pas été envoyée (sa carte dit pou
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail n’a pas quitté : le service n’a pas pu être prévenu ({}).
+
+Main display only
+Écran principal seulement
 
 Mirror Preview
 Aperçu en miroir
@@ -23045,6 +23054,9 @@ other: les {n} dernières minutes
 the last {n} seconds
 one: la dernière seconde
 other: les {n} dernières secondes
+
+the login service didn’t answer in time
+le service de connexion n’a pas répondu à temps
 
 the newest {}
 les {} les plus récentes

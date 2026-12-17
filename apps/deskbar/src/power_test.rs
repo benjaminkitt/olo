@@ -80,6 +80,8 @@ struct State {
     answer: Option<Refusal>,
     old: bool,
     hide_locks: bool,
+    old_block_reply: bool,
+    stall: Option<&'static str>,
 }
 
 #[derive(Debug, zbus::DBusError)]
@@ -121,7 +123,10 @@ impl Login {
         Ok(OwnedFd::from(lock).into())
     }
 
-    fn list_inhibitors(&self) -> zbus::fdo::Result<Vec<Lock>> {
+    async fn list_inhibitors(&self) -> zbus::fdo::Result<Vec<Lock>> {
+        if self.0.lock().unwrap().stall == Some("ListInhibitors") {
+            std::future::pending::<()>().await;
+        }
         let state = self.0.lock().unwrap();
         if state.hide_locks {
             return Err(zbus::fdo::Error::AccessDenied("No access to locks".into()));
@@ -129,13 +134,23 @@ impl Login {
         Ok(state.locks.iter().filter(|(_, fd)| held(fd)).map(|(lock, _)| lock.clone()).collect())
     }
 
-    fn suspend(&self, interactive: bool) -> Result<(), Refusal> {
+    async fn suspend(&self, interactive: bool) -> Result<(), Refusal> {
+        let stall = {
+            let mut state = self.0.lock().unwrap();
+            state.calls += 1;
+            state.stall == Some("Suspend")
+        };
+        if stall {
+            std::future::pending::<()>().await;
+        }
         let mut state = self.0.lock().unwrap();
-        state.calls += 1;
         assert!(interactive);
         // All callers here share a uid. Since systemd 257 a strong
         // block applies even to the user who took it.
         if !state.old && state.locks.iter().any(|((what, _, _, mode, ..), fd)| what.split(':').any(|s| s == "sleep") && mode == "block" && held(fd)) {
+            if state.old_block_reply {
+                return Err(Refusal::Denied("Access denied due to active block inhibitor".into()));
+            }
             return Err(Refusal::Blocked(BLOCKED.into()));
         }
         state.answer.take().map_or(Ok(()), Err)
@@ -159,7 +174,7 @@ fn exercise() {
         let (tx, rx) = mpsc::channel();
         // Two picks before Deskbar handles the first answer.
         let first = tx.clone();
-        request.start(Power::Sleep, move |msg| first.send(msg).unwrap());
+        request.start_with_timeout(Power::Sleep, Duration::from_secs(2), move |msg| first.send(msg).unwrap());
         request.start(Power::Sleep, move |msg| tx.send(msg).unwrap());
         let Msg::PowerAnswer(Power::Sleep, reason) = rx.recv().unwrap() else { panic!("missing sleep answer") };
         assert!(rx.recv().is_err(), "a second request started while waiting");
@@ -192,20 +207,41 @@ fn exercise() {
     let _delay = olo_system::power::inhibit("sleep", "Backup", "Saving", false).unwrap();
     let writer = olo_system::power::inhibit("sleep:idle", "Writer", "Writing a disc", true).unwrap();
     assert_eq!(sleep(), Some(Power::Sleep.failure(&olo_kit::tr!("{} is preventing it ({})", "Writer", "Writing a disc"))));
+    state.lock().unwrap().old_block_reply = true;
+    assert_eq!(sleep(), Some(Power::Sleep.failure(&olo_kit::tr!("{} is preventing it ({})", "Writer", "Writing a disc"))));
     state.lock().unwrap().hide_locks = true;
+    assert_eq!(sleep(), Some(Power::Sleep.failure(olo_kit::tr!("another program is preventing it"))));
+    state.lock().unwrap().old_block_reply = false;
     assert_eq!(sleep(), Some(Power::Sleep.failure(olo_kit::tr!("another program is preventing it"))));
     state.lock().unwrap().hide_locks = false;
     drop(writer);
     let unnamed = olo_system::power::inhibit("sleep", "Disc\n\u{202e}Writer", "", true).unwrap();
     assert_eq!(sleep(), Some(Power::Sleep.failure(&olo_kit::tr!("{} is preventing it", "Disc Writer"))));
     drop(unnamed);
-    let _long = olo_system::power::inhibit("sleep", "Writer", &"あ".repeat(81), true).unwrap();
+    let long = olo_system::power::inhibit("sleep", "Writer", &"あ".repeat(81), true).unwrap();
     let short = "あ".repeat(79) + "…";
     assert_eq!(sleep(), Some(Power::Sleep.failure(&olo_kit::tr!("{} is preventing it ({})", "Writer", short))));
+    drop(long);
+    state.lock().unwrap().stall = Some("Suspend");
+    let timed_out = Some(Power::Sleep.failure(olo_kit::tr!("the login service didn’t answer in time")));
+    assert_eq!(sleep(), timed_out);
+    state.lock().unwrap().stall = Some("ListInhibitors");
+    state.lock().unwrap().answer = Some(Refusal::Blocked(BLOCKED.into()));
+    assert_eq!(sleep(), timed_out);
+    state.lock().unwrap().stall = None;
+    assert_eq!(sleep(), None);
     drop(awake);
     let start = state.lock().unwrap().locks.len();
     state.lock().unwrap().old = true;
     let _legacy = olo_system::power::stay_awake(false).unwrap();
     let s = state.lock().unwrap();
     assert!(s.locks[start..].iter().any(|((what, _, _, mode, ..), fd)| what == "sleep" && mode == "block" && held(fd)));
+    drop(s);
+    state.lock().unwrap().answer = Some(Refusal::Denied("Access denied".into()));
+    assert_eq!(sleep(), Some(Power::Sleep.failure(olo_kit::tr!("you don’t have permission"))));
+    let _other = olo_system::power::inhibit("sleep:idle", "Writer", "Writing a disc", true).unwrap();
+    state.lock().unwrap().answer = Some(Refusal::Denied("Access denied".into()));
+    assert_eq!(sleep(), Some(Power::Sleep.failure(olo_kit::tr!("you don’t have permission"))));
+    state.lock().unwrap().answer = Some(Refusal::Denied("Access denied due to active block inhibitor policy".into()));
+    assert_eq!(sleep(), Some(Power::Sleep.failure(olo_kit::tr!("you don’t have permission"))));
 }

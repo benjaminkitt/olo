@@ -186,10 +186,12 @@ pub enum Request {
         id: WindowId,
     },
     /// Bring these windows forward together, as clicking an application
-    /// in Deskbar does: minimized ones come back, and if they are on
-    /// another workspace it goes there. Among themselves they keep the
-    /// order they were used in, so the one used last ends in front, with
-    /// the focus.
+    /// in Deskbar does. Among themselves they keep the order they were
+    /// used in, so the one used last ends in front, with the focus, and
+    /// its display goes to its workspace if it shows another. The rest
+    /// come back, minimized ones too, where they are on the workspace
+    /// their display shows: no other display changes workspace, and a
+    /// window on a workspace that isn't showing stays there.
     ActivateAll {
         ids: Vec<WindowId>,
     },
@@ -2213,8 +2215,8 @@ pub fn workspace_name(display: Option<i32>, index: u32) -> String {
 }
 
 impl OutputInfo {
-    /// Part of the desktop, with windows and a Deskbar of its own: not
-    /// mirroring another, nor switched off.
+    /// Part of the desktop, with windows of its own. Mirrors and displays
+    /// switched off have none.
     pub fn in_desktop(&self) -> bool {
         self.mirror_of.is_none() && !self.off
     }
@@ -3919,9 +3921,10 @@ pub struct DisplaySettings {
     /// Scale for outputs without their own entry in `outputs`.
     pub scale: f64,
     /// The main display's key (the desktop lives there); None, or one
-    /// that isn't connected, means the first. Every display has a
-    /// Deskbar, showing the applications with windows on it, and
-    /// workspaces of its own.
+    /// that isn't connected, means the first. Every display has
+    /// workspaces of its own, and a Deskbar showing the applications with
+    /// windows on it, unless Deskbar is on the main display only
+    /// (`DeskbarSettings::main_display_only`).
     pub main: Option<String>,
     /// Per-display overrides, keyed by [`display_key`]: the monitor itself
     /// when its EDID names it, else the connector ("eDP-1"). Entries saved

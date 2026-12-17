@@ -5360,6 +5360,9 @@ Tela {}: {}. Clique para ir a outra tela.
 Displays
 Telas
 
+Displays:
+Telas:
+
 Divider
 Divisor
 
@@ -6128,6 +6131,9 @@ Diariamente em horários definidos
 
 Every disk
 Todos os discos
+
+Every display
+Todas as telas
 
 Every frame on time this last minute
 Todos os quadros no prazo no último minuto
@@ -8467,6 +8473,9 @@ O Mail não foi encerrado: uma resposta não foi enviada (o cartão dela diz por
 
 Mail didn’t quit: the service couldn’t be told ({}).
 O Mail não foi encerrado: não foi possível avisar o serviço ({}).
+
+Main display only
+Só a tela principal
 
 Mirror Preview
 Espelhar pré-visualização
@@ -23045,6 +23054,9 @@ other: os últimos {n} minutos
 the last {n} seconds
 one: o último {n} segundo
 other: os últimos {n} segundos
+
+the login service didn’t answer in time
+o serviço de login não respondeu a tempo
 
 the newest {}
 os {} mais recentes

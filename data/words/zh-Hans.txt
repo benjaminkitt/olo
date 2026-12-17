@@ -5326,6 +5326,9 @@ Display {}: {}. Click to go to another display.
 Displays
 显示器
 
+Displays:
+显示器：
+
 Divider
 分隔线
 
@@ -6093,6 +6096,9 @@ Every day at set times
 
 Every disk
 所有磁盘
+
+Every display
+所有显示器
 
 Every frame on time this last minute
 过去一分钟每帧都按时显示
@@ -8421,6 +8427,9 @@ Mail 没有退出：有一封回复未发送（卡片上写明了原因）。
 
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail 没有退出：无法通知服务（{}）。
+
+Main display only
+仅主显示器
 
 Mirror Preview
 镜像预览
@@ -22944,6 +22953,9 @@ other: 过去 {n} 分钟
 
 the last {n} seconds
 other: 过去 {n} 秒
+
+the login service didn’t answer in time
+登录服务未及时响应
 
 the newest {}
 最新的 {}
