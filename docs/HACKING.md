@@ -6959,7 +6959,7 @@ for a 3-second `sleep`.
   a running app opening a window again.
 * Olo's apps notice the lost connection (olo-kit's
   `upgrade::lost_compositor`), save their state (`olo_kit::on_upgrade`),
-  re-execute themselves (same pid and arguments) and read it back with
+  re-execute themselves (same pid and, by default, arguments) and read it back with
   `olo_kit::restored_state()` at start-up. Every re-execution sets
   `OLO_RESTARTED`, whether or not there was state to carry, so
   `olo_kit::restore::restarted()` tells a program started again with
@@ -6975,6 +6975,12 @@ for a 3-second `sleep`.
   and restarts app_server at once, so an app re-executes while the old
   app_server goes: one may start against the old one and lose it in its
   handshake, and simply goes round again. No app may die of an upgrade.
+* Call `olo_kit::omit_args_on_restart()` at startup if the launch
+  arguments belong to one request. The kit then leaves them out on
+  every re-exec, including a move to another display or a GPU reset.
+  Use `on_upgrade` to carry the open windows. An older version that
+  can't read the saved state might otherwise open the first URL again
+  in a different account.
 * A resident app can use `olo_kit::on_upgrade_check` to check its
   successor before saving state. The kit runs that same file through
   its descriptor, including on a display move, a GPU reset or a private

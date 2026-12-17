@@ -48,6 +48,7 @@ type Refusing = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 #[derive(Default)]
 struct Hooks {
     save: Option<Save>,
+    omit_args: bool,
     private: Option<Arc<Private>>,
     check: Option<Arc<Check>>,
     due: Option<Due>,
@@ -107,6 +108,13 @@ fn hooks() -> &'static Mutex<Hooks> {
 /// it, an app with one window carries that window's state as it is.
 pub fn on_upgrade(save: impl Fn(Vec<String>) -> Option<String> + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).save = Some(Arc::new(save));
+}
+
+/// Leave the launch arguments out when the kit re-executes this app.
+/// Use this with [`on_upgrade`] when replaying an old request could open
+/// a document in the wrong account. A fresh launch still gets its arguments.
+pub fn omit_args_on_restart() {
+    hooks().lock().unwrap_or_else(|e| e.into_inner()).omit_args = true;
 }
 
 /// A new version of the app's binary is installed and the app will
@@ -508,7 +516,9 @@ impl Next {
     /// the environment `env` changes (another display's: a move).
     fn exec_with(&self, state: Option<String>, gpu_lost: bool, protocol_errors: Option<u32>, env: Option<&olo_kit_base::moving::MoveTo>, reason: Option<UpgradeReason>) {
         let mut cmd = std::process::Command::new(&self.path);
-        cmd.args(std::env::args_os().skip(1));
+        if !hooks().lock().unwrap_or_else(|e| e.into_inner()).omit_args {
+            cmd.args(std::env::args_os().skip(1));
+        }
         olo_xdg::upgrade_env(&mut cmd);
         if let Some(env) = env {
             olo_kit_base::moving::apply(env, &mut cmd);
@@ -626,6 +636,43 @@ mod tests {
         let third = in_a_row(2, Some(t), t + Duration::from_secs(5));
         assert!(third >= PROTOCOL_TRIES, "the third gives up");
         assert_eq!(in_a_row(2, Some(t), t + PROTOCOL_AGAIN + Duration::from_secs(1)), 1, "long after: counted afresh");
+    }
+
+    #[test]
+    fn a_restart_replays_launch_arguments_unless_the_app_opts_out() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const CASE: &str = "upgrade::tests::a_restart_replays_launch_arguments_unless_the_app_opts_out";
+        const CHILD: &str = "OLO_TEST_RESTART_ARGS";
+        if let Ok(mode) = std::env::var(CHILD) {
+            if mode == "omit" {
+                omit_args_on_restart();
+            }
+            let next = Binary { path: std::env::temp_dir().join("next"), id: None }.for_exec().unwrap();
+            next.exec_with(None, false, None, None, Some(UpgradeReason::Binary));
+            panic!("exec failed");
+        }
+        for mode in ["keep", "omit"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            // A replacement with no arguments would run the whole Rust
+            // test suite again. Let a tiny program report what it saw.
+            let next = root.join("next");
+            std::fs::write(&next, "#!/bin/sh\nprintf '%s\\n' \"$OLO_RESTARTED\" \"$#\" \"$@\" > \"$HOME/args\"\n").unwrap();
+            std::fs::set_permissions(next, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", CASE, "--nocapture"])
+                .env_clear()
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env(CHILD, mode)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let expected = if mode == "omit" { "1\n0\n".into() } else { format!("1\n3\n--exact\n{CASE}\n--nocapture\n") };
+            assert_eq!(std::fs::read_to_string(root.join("args")).unwrap(), expected);
+        }
     }
 
     #[test]
