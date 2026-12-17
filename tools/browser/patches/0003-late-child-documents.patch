@@ -1,0 +1,50 @@
+diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
+index 7ef9c923..9e34ce5a 100644
+--- a/Libraries/LibWeb/DOM/Document.h
++++ b/Libraries/LibWeb/DOM/Document.h
+@@ -1988,6 +1988,7 @@ private:
+     void after_layout_commit(Layout::BegunRead const& read, LayoutTreeChanged);
+ 
+     void run_unloading_cleanup_steps();
++    void destroy_and_collect_remaining_children(Vector<GC::Root<HTML::LocalNavigable>>&);
+     bool showing_an_unload_prompt_is_unlikely_to_be_annoying_deceptive_or_pointless() const;
+ 
+     void evaluate_media_rules();
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 132659d2..4724ec46 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -6403,6 +6403,21 @@ void Document::run_unloading_cleanup_steps()
+ 
+ // https://html.spec.whatwg.org/multipage/document-lifecycle.html#destroy-a-document
+ void Document::destroy()
++{
++    // A pagehide or unload handler can add frames after the walk that unloaded the children.
++    // Destroy their documents without firing unload. Aborting a parser can run script, so finish
++    // iterating the containers first. Even an initial about:blank can have children of its own.
++    Vector<GC::Root<HTML::LocalNavigable>> remaining_children;
++    destroy_and_collect_remaining_children(remaining_children);
++    while (!remaining_children.is_empty()) {
++        auto child = remaining_children.take_last();
++        if (auto document = child->active_document(); document && !document->has_been_destroyed())
++            document->destroy_and_collect_remaining_children(remaining_children);
++        child->remove_from_all_local_navigables();
++    }
++}
++
++void Document::destroy_and_collect_remaining_children(Vector<GC::Root<HTML::LocalNavigable>>& remaining_children)
+ {
+     page().active_media_session_tracker().document_became_inactive(*this);
+     page().cancel_web_authentication_requests_of_document(id());
+@@ -6484,7 +6499,10 @@ void Document::destroy()
+             page().client().page_did_destroy_child_frame(child_navigable.id());
+             child_navigable.set_has_been_destroyed();
+             if (auto* local_child_navigable = as_if<HTML::LocalNavigable>(child_navigable)) {
+-                local_child_navigable->remove_from_all_local_navigables();
++                if (local_child_navigable->active_document())
++                    remaining_children.append(*local_child_navigable);
++                else
++                    local_child_navigable->remove_from_all_local_navigables();
+             } else {
+                 page().discard_provisional_navigable(child_navigable.id());
+                 as<HTML::RemoteNavigable>(child_navigable).remove_from_all_remote_navigables();

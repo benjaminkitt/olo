@@ -583,6 +583,15 @@ there is nothing left to free, Browser warns and can refuse to load a
 new page. The warning clears below 65%. The kernel can still stop the
 content group at its hard limit. The Browser window stays outside it.
 
+A `pagehide` handler can add frames after Browser has unloaded the
+existing children. The renderer destroys the remaining local documents
+and drops their queued work. It processes them in a loop to keep
+deeply nested frames from exhausting the call stack.
+`tools/browser/child-unload-check` creates four nested frames during
+`pagehide` and posts a message to each. It checks that all four lose
+their documents, the two original frames each unload once and the
+replacement can still receive a message. Use a signed development set.
+
 Run `tools/browser/page-memory-check "$TMPDIR/page-memory"` with a signed
 development set and a test desktop built from the same checkout. It
 checks the Hub timer when allocation notifications fail and the notice
