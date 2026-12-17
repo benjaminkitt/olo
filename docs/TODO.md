@@ -161,33 +161,6 @@ something nobody here has is in "Blocked", with what it waits for.
   pictures before it builds. The release doesn't wait for it. Its
   plan and the plan for instant switching must agree on what a
   client keeps subscribed.
-- **Browser: a web link can open the engine's own settings page
-  (P2).** Found by browser-1 on 2026-12-17 at 17:57 UTC. A link on
-  an ordinary page opens `about:settings#privacy`, Ladybird's own
-  page, though typing it offers Search and Browser's menus never
-  open it. It is English only and goes around Browser's
-  Preferences. Its Clear browsing data reaches
-  `RequestServerManager::clear_cache`
-  (`LibWebView/RequestServerManager.cpp:533`), which settles a
-  rejected promise as a success: with the index locked the dialog
-  closed, said 0 bytes, and both cached bodies stayed. The lead's
-  decision at 18:07 UTC: the page stays out of Olo, with one place
-  that refuses every way in. browser-1 sends its plan first, with
-  every internal page the engine has, each way in, and what Olo
-  loses with the page gone. Fourteen patches stay the release input
-  until a later one is approved and frozen.
-  Its plan at 18:22 UTC: the engine ships twelve such pages and Olo
-  uses none; a link, a script and a window opened by a click load
-  every one; no ordinary document reaches a page's handler without
-  the page itself; and a profile that once chose the engine's
-  certificate prompt gets `about:certificate` in place of Olo's own
-  Certificate error. GO at 18:23 UTC for engine patch 0015: the one
-  loader of such pages (`LocalResources.cpp::load_about_page`)
-  answers every name with the existing missing-page error, the
-  pages are left out of the staged engine, and both certificate
-  offers are sent as false. No new words. v2026.12.17's saved
-  session, with a Settings tab selected, came back on the Start
-  Page.
 - **Browser: an error page starts blank in a short tile (P2, found
   by browser-1 at 18:44 UTC on 2026-12-17).** On a 1280×800 desktop,
   a window showing “Can’t reach …” tiled into a horizontal third has
@@ -19871,6 +19844,40 @@ spaces when another filter changes. Four tests, each failing on main
   a display's covered rectangles change. Nothing Olo ships makes
   such a surface, so it needs another program to meet. Accepted on
   2026-12-17.
+- **Browser's session check once read other stored values after a
+  private window (P2 until explained).** On 2026-12-17 the first run
+  of `tools/browser/session-check --private` on the fifteen-patch
+  set failed on its last step: after four private launches the
+  ordinary profile's cookie, local storage or IndexedDB report
+  differed on reopening. The check printed no values. The unchanged
+  rerun, four runs that logged each report and eight ordinary close
+  and reopen runs passed, and no private value appeared in an
+  ordinary response. A stored value that differs after a reopen
+  would be a person's lost sign-in, so it stays open. browser-1
+  makes the check print what it expected and what it read, as its
+  own commit with engine patch 0016. The next occurrence is then
+  root-caused from its values.
+- **Browser's page for a failed load is the engine's own (P3).** The
+  page that says “Can’t reach …” comes from the engine's
+  `templates/error.html`: English in every language, with the
+  engine's raw reason under the heading (“Load failed: Request
+  finished with error: An unexpected network error occurred”,
+  “Load failed: stat: No such file or directory (errno=2)”) and
+  “Can’t reach ladybird” for a refused `resource:` link. Olo's own
+  Certificate error and memory pages are kit views in the person's
+  language. Design by the lead (Fable 5.2 at `xhigh`): the words for
+  each kind of failure, in 13 catalogs, and whether the page becomes
+  a kit view as those two are. Found in the review of engine patch
+  0015.
+- **A dismissed password prompt for Sleep, Restart or Shut Down is
+  followed by a refusal alert (P3, from pull request #124).** logind
+  folds a dismissed PolicyKit prompt into the same denial as a
+  refusal (`src/shared/bus-polkit.c` in systemd 259), so Deskbar
+  can't tell the two apart from the answer, and shows “The computer
+  couldn’t be put to sleep: …” after the person's own Cancel. The
+  prompt is rare: it appears when another program holds a block.
+  The fix is a signal from Olo's own authentication agent
+  (`apps/polkit-agent`) to the asker that its prompt was dismissed.
 - **Armada offers Agent Screens on a host it can't set up (issue
   #126, P3).** On an ARM64 Linux host Set Up starts and then stops,
   since releases have no desktop archive for that processor
@@ -36446,6 +36453,26 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Browser: a web link could open the engine's own pages (P2,
+  #56).**~~ Found on 2026-12-17: a link, a script or a window opened
+  by a click on any web page loaded `about:settings` and eleven more
+  of the engine's own pages, behind Browser's Preferences. Its Clear
+  browsing data dialog closed and said 0 bytes while a locked cache
+  still held both responses, and a profile that once chose the
+  engine's certificate prompt lost Olo's Certificate error after a
+  redirect. On `main` (`3982e8b5f`, 18:53 UTC), engine patch 0015:
+  the one loader of such pages answers every name with the existing
+  missing-page error, the 30 files of those pages are left out of
+  the staged engine, and both certificate offers are sent as false.
+  `tools/browser/internal-check` follows a link to each of the twelve
+  from a page and from a local file, by script, in a new tab and
+  through Back and Forward; `tools/browser/tls-check` tries the old
+  certificate preference. Both failed on fourteen patches and pass on
+  fifteen. v2026.12.17's saved session with a Settings tab selected
+  comes back on the Start Page. No words changed. Fifteen becomes the
+  release input once browser-1 reports its frozen copy and the four
+  checks on it.
 
 - ~~**Browser's Clear Site Data left the HTTP cache (P2, privacy,
   #56).**~~ Found on 2026-12-17: after Site Permissions ▸ Clear Site
