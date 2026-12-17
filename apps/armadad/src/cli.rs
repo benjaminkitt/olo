@@ -3513,6 +3513,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 };
                 let acct = if p.use_token_pool {
                     "-".to_owned()
+                } else if p.pi_needs_check() {
+                    olo_armada_proto::programs::PI_CHECK.to_owned()
                 } else if p.direct_signed_in {
                     p.direct_email.clone().unwrap_or_else(|| "signed in".into())
                 } else {
@@ -3520,6 +3522,9 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 };
                 let skills = p.skills.map(|s| format!(" skills={}", skills_said(s))).unwrap_or_default();
                 println!("{:<12} {:<18} cli={} account={acct}{skills}", p.display_name, mode, if p.cli_available { "ok" } else { "missing" });
+                if let Some(help) = p.pi_help() {
+                    println!("  {help}");
+                }
             }
         }
         ResponseData::AgyLoginSession(s) => {

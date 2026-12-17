@@ -34831,3 +34831,12 @@ other: {n} हस्ताक्षर के अनुरोध
 
 {} wants to sign {} {}
 {} ने {} {} पर हस्ताक्षर की अनुमति माँगी है
+
+Check Pi settings
+Pi की सेटिंग जाँचें
+
+Check Pi’s auth.json and models.json files.
+Pi की auth.json और models.json फ़ाइलें जाँचें।
+
+Use /login in Pi or set a provider API key.
+Pi में /login चलाएँ या प्रदाता की API कुंजी सेट करें।

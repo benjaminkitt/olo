@@ -488,8 +488,16 @@ impl ArmadaApp {
             };
         }
         if cli == CliKind::Pi {
-            // (Pi has no sign-in of its own: it uses the endpoints its settings name.)
-            return (olo_kit::words::tr("Its endpoint settings").into(), String::new(), StatusMark::Healthy, olo_kit::words::tr("Ready").into());
+            let (mark, status) = if p.pi_needs_check() {
+                (StatusMark::Off, olo_armada_proto::programs::PI_CHECK)
+            } else if p.direct_signed_in {
+                (StatusMark::Healthy, "Ready")
+            } else if at_fault {
+                (StatusMark::Warning, "Sign in needed")
+            } else {
+                (StatusMark::Off, "Not signed in")
+            };
+            return (olo_kit::words::tr("Its endpoint settings").into(), String::new(), mark, olo_kit::words::tr(status).into());
         }
         match (p.direct_signed_in, &p.direct_email) {
             (true, Some(email)) => (olo_kit::words::tr("Its own sign-in").into(), email.clone(), StatusMark::Healthy, olo_kit::words::tr("Ready").into()),
@@ -803,7 +811,7 @@ impl ArmadaApp {
         let why_not: Option<&str> = match &chosen {
             None => Some("Select a program."),
             Some(c) if !c.cli_available => Some("Install the program on the host first."),
-            Some(c) if !c.supports_pool && c.cli == CliKind::Pi => Some("Pi uses the endpoints its own settings name."),
+            Some(c) if c.cli == CliKind::Pi => c.pi_help().or(Some("Pi uses the endpoints its own settings name.")),
             Some(c) if !c.supports_pool && modes.is_none() => Some("The Token Pool serves Claude Code and Codex."),
             Some(c) if !c.use_token_pool && !pool_serves && c.supports_pool => Some("The Token Pool has no account to serve it with yet."),
             _ => None,
@@ -904,7 +912,10 @@ impl ArmadaApp {
             return self.account_page(cli, section.into_element(), inner_w, page_h, cx);
         }
 
-        let sign_in = Button::new("Sign In…").enabled(can_sign_in);
+        let mut sign_in = Button::new("Sign In…").enabled(can_sign_in);
+        if let Some(help) = chosen.as_ref().and_then(|c| c.pi_help()) {
+            sign_in = sign_in.tip(olo_kit::words::tr(help));
+        }
         controls = controls.child(match selected {
             Some(cli) => sign_in.on_click(cx.msg(Msg::OpenProviderLoginDialog(cli))),
             None => sign_in,
@@ -915,8 +926,7 @@ impl ArmadaApp {
         // (Each part under a heading as the window's other tabs have them, a bold name
         // with its count at the right over a well: group boxes here made three kinds of
         // heading in one window. The way back to the agents is in the first.)
-        // (Its faults counted by kind, the words true of each: "1 needs sign-in" was said of
-        // Pi, which has none, and wasn't installed.)
+        // Count a missing program separately from a missing sign-in.
         let program_faults: Vec<crate::badges::Fault> = faults.iter().filter(|f| matches!(f.of, crate::badges::FaultOf::Program(_))).cloned().collect();
         let programs_said = crate::badges::faults_counted(&program_faults, true).unwrap_or_else(|| olo_kit::words::count(PROGRAMS.len() as u64, "1 program", "{n} programs"));
         let mut programs_head = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0();
@@ -1294,6 +1304,48 @@ mod tests {
         };
         assert!(!beside(width - 2.) && beside(width));
         width
+    }
+
+    #[test]
+    fn pi_host_shows_what_to_check_without_offering_armada_sign_in() {
+        let mut lint = olo_kit::lint::Lint::new();
+        let host = agent("lead", CliKind::Pi);
+        let mut private = agent("worker", CliKind::Pi);
+        private.env_names.push("OPENAI_API_KEY".into());
+        let mut folder = agent("other", CliKind::Pi);
+        folder.env_names.push("PI_CODING_AGENT_DIR".into());
+        for (signed, detail, agents, status) in [
+            (false, None, vec![], "Not signed in"),
+            (true, Some("Direct host endpoint configuration"), vec![host.clone()], "Check Pi settings"),
+            (false, Some("Check Pi settings"), vec![host.clone()], "Check Pi settings"),
+            (false, None, vec![private.clone(), folder], "Not signed in"),
+            (false, None, vec![private, host.clone()], "Sign in needed"),
+            (true, Some("Pi credentials configured"), vec![host], "Ready"),
+        ] {
+            let mut pi = program(CliKind::Pi, signed, None, SkillsStand::Current);
+            pi.direct_detail = detail.map(str::to_owned);
+            let shown = Shown {
+                providers: vec![pi],
+                agents,
+                pool: PoolStatus::default(),
+                skills_refused: None,
+            };
+            let trees = lint.trees(&WindowOptions::new("Olo Agent Armada", 1160., 720.), move |cx| {
+                let app = on_providers(shown.clone(), cx);
+                app.program_list.select_row(3);
+                assert_eq!(app.provider_faults().len(), usize::from(status == "Sign in needed"), "{status}");
+                app
+            });
+            let nodes = &trees[0].1;
+            let row = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).find(|s| s.contains("Pi")).unwrap();
+            assert!(row.contains(status), "{row}");
+            assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Sign In…") && n.enabled));
+            if status == "Check Pi settings" {
+                assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("auth.json"))));
+            } else if !signed {
+                assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("/login"))));
+            }
+        }
     }
 
     #[test]

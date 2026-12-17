@@ -11508,3 +11508,6 @@ This signing request was answered or cancelled.
 {n} signing requests
 {} on {} · Run {}
 {} wants to sign {} {}
+Check Pi settings
+Check Pi’s auth.json and models.json files.
+Use /login in Pi or set a provider API key.

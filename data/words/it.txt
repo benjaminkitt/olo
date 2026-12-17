@@ -34833,3 +34833,12 @@ other: {n} richieste di firma
 
 {} wants to sign {} {}
 {} chiede di firmare {} {}
+
+Check Pi settings
+Verifica impostazioni Pi
+
+Check Pi’s auth.json and models.json files.
+Controlla i file auth.json e models.json di Pi.
+
+Use /login in Pi or set a provider API key.
+Usa /login in Pi o imposta una chiave API del fornitore.

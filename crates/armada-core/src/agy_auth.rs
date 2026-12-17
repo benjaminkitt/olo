@@ -110,6 +110,16 @@ impl AgyAuthManager {
     /// Inspect direct host sign-in status for any supported harness (`agy`, `claude`, `codex`, `pi`).
     pub fn status_for(&self, cli: CliKind) -> AgyAuthStatus {
         let cli_available = self.find_cli_binary(cli).is_some();
+        if cli == CliKind::Pi {
+            use olo_armada_proto::programs::{PI_CHECK, PI_LOGIN};
+            let configured = self.pi_configured();
+            let detail = match configured {
+                Some(true) => "Pi credentials configured",
+                Some(false) => PI_LOGIN,
+                None => PI_CHECK,
+            };
+            return AgyAuthStatus { cli_available, signed_in: configured == Some(true), detail: Some(detail.into()), ..Default::default() };
+        }
         let Some(rel_path) = token_rel_path(cli) else {
             return AgyAuthStatus {
                 cli_available,
@@ -152,6 +162,61 @@ impl AgyAuthManager {
                 AgyAuthStatus { cli_available, signed_in: false, email: None, auth_method: None, expires_at: None, detail: Some(format!("Unable to read {} sign-in: {e}", cli_display_name(cli))) }
             }
         }
+    }
+
+    /// Check the host defaults for a new Pi agent. A private override on an existing
+    /// agent says nothing about the host. None means we cannot tell without asking Pi.
+    fn pi_configured(&self) -> Option<bool> {
+        let configured = match self.engine.get() {
+            Some(engine) => engine.upgrade()?.program_settings(CliKind::Pi).ok()?.pi_folder,
+            None => None,
+        };
+        let mut folder = configured
+            .or_else(|| std::env::var_os("PI_CODING_AGENT_DIR").filter(|s| !s.is_empty()).map(PathBuf::from))
+            .unwrap_or_else(|| self.home_dir.join(".pi/agent"));
+        if let Ok(path) = folder.strip_prefix("~") {
+            folder = self.home_dir.join(path);
+        }
+        if !folder.is_absolute() {
+            return None;
+        }
+
+        let mut found = olo_armada_pty::pty::PROVIDER_KEYS.iter().any(|key| pi_env_key(key));
+        for (name, record) in pi_file(&folder.join("auth.json"))? {
+            if name.trim().is_empty() {
+                return None;
+            }
+            found |= match record.get("type")?.as_str()? {
+                "api_key" => pi_key(record.get("key")?.as_str()?)?,
+                "oauth" => {
+                    let access = record.get("access")?.as_str()?;
+                    let refresh = record.get("refresh")?.as_str()?;
+                    let expires = record.get("expires")?.as_f64()?;
+                    !access.trim().is_empty() && (!refresh.trim().is_empty() || expires > olo_armada_proto::now_ms() as f64)
+                }
+                _ => return None,
+            };
+        }
+        let models = pi_file(&folder.join("models.json"))?;
+        if !models.is_empty() {
+            if models.keys().any(|key| !matches!(key.as_str(), "providers" | "$schema")) {
+                return None;
+            }
+            for (name, provider) in models.get("providers")?.as_object()? {
+                if name.trim().is_empty() {
+                    return None;
+                }
+                let provider = provider.as_object()?;
+                match provider.get("apiKey") {
+                    Some(key) => found |= pi_key(key.as_str()?)?,
+                    // A URL alone supplies no credentials. Other settings, such as
+                    // custom headers, can carry authentication we cannot check.
+                    None if provider.len() == 1 && provider.get("baseUrl").is_some_and(|v| v.is_string()) => {}
+                    None => return None,
+                }
+            }
+        }
+        Some(found)
     }
 
     /// Start an interactive Google OAuth sign-in / account-switch session for Antigravity (`agy`).
@@ -682,6 +747,34 @@ fn extract_device_code(screen: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// A missing file is an empty store. Anything we cannot safely read is unknown.
+fn pi_file(path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
+        Ok(meta) if meta.is_file() => serde_json::from_slice(&read_regular_bounded(path, MAX_TOKEN_FILE)?).ok(),
+        _ => None,
+    }
+}
+
+fn pi_env_key(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| !value.trim().is_empty())
+}
+
+/// Pi can run commands and interpolate variables. Never run a command on a status
+/// request. Only recognise references to the provider keys Armada passes to Pi.
+fn pi_key(value: &str) -> Option<bool> {
+    let key = value.trim();
+    if key.starts_with('!') {
+        return None;
+    }
+    if key.contains('$') {
+        let name = key.strip_prefix('$')?;
+        let name = name.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(name);
+        return (olo_armada_pty::pty::PROVIDER_KEYS.contains(&name) && pi_env_key(name)).then_some(true);
+    }
+    Some(!key.is_empty())
 }
 
 /// The most a provider's token file is read of.

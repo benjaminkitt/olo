@@ -34530,3 +34530,12 @@ other: {n} 個簽署要求
 
 {} wants to sign {} {}
 {} 要求簽署 {} {}
+
+Check Pi settings
+檢查 Pi 設定
+
+Check Pi’s auth.json and models.json files.
+請檢查 Pi 的 auth.json 和 models.json 檔案。
+
+Use /login in Pi or set a provider API key.
+請在 Pi 中執行 /login 或設定供應商的 API 金鑰。

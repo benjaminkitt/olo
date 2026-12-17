@@ -44247,6 +44247,14 @@ touching it:
   their jobs keep an explicit manifest PATH. Sign-in and quota checks
   use the same program search with their own private home.
 
+  For Pi, Ready means Armada found credentials on the host. It checks
+  the provider keys it passes to Pi and reads `auth.json` and `models.json`
+  in the configured Pi folder. Without a folder set in Armada, it uses
+  `PI_CODING_AGENT_DIR` or `~/.pi/agent`. A URL alone supplies no key.
+  If Armada cannot read the files or recognise the settings, it says
+  “Check Pi settings”. The check never runs a key command, refreshes a
+  token or asks an endpoint to accept a key.
+
 - **Port forwarding** (Status > Ports). The project lead runs
   `oa port forward TREE PORT --to PERSON`, `oa port list TREE`,
   `oa port edit TREE ID --port N` or `oa port remove TREE ID`. A person

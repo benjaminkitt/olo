@@ -34828,3 +34828,12 @@ other: {n} ondertekeningsverzoeken
 
 {} wants to sign {} {}
 {} wil {} {} ondertekenen
+
+Check Pi settings
+Controleer Pi-instellingen
+
+Check Pi’s auth.json and models.json files.
+Controleer de bestanden auth.json en models.json van Pi.
+
+Use /login in Pi or set a provider API key.
+Gebruik /login in Pi of stel een API-sleutel van de aanbieder in.

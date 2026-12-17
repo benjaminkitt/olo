@@ -34530,3 +34530,12 @@ other: {n} 건의 서명 요청
 
 {} wants to sign {} {}
 {} 에이전트가 {} {} 서명을 요청합니다
+
+Check Pi settings
+Pi 설정 확인
+
+Check Pi’s auth.json and models.json files.
+Pi의 auth.json 및 models.json 파일을 확인하세요.
+
+Use /login in Pi or set a provider API key.
+Pi에서 /login을 실행하거나 제공업체의 API 키를 설정하세요.

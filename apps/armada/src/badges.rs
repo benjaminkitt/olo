@@ -80,15 +80,25 @@ fn provider_faults(providers: &[ProviderConfigInfo], agents: &[AgentView], pool:
         }
     };
     let program_fault = |cli: CliKind, kind: FaultKind, said: String| Fault { of: FaultOf::Program(cli), kind, said };
-    // (Not installed, and an agent uses it: it can't start. Pi's too: it has no sign-in
-    // here, but it has to be there.)
+    // An agent cannot start without its program.
     for program in providers.iter().filter(|p| !p.cli_available) {
         if let Some(who) = runs(program.cli) {
             let said = olo_kit::tr!("{} isn’t installed on this host, and it’s used by {}, which can’t start without it: install it there.", program.display_name.as_str(), who);
             faults.push(program_fault(program.cli, FaultKind::NotInstalled, said));
         }
     }
-    for program in providers.iter().filter(|p| p.cli_available && p.cli != CliKind::Pi && !managed(p.cli)) {
+    for program in providers.iter().filter(|p| p.cli_available && !managed(p.cli)) {
+        if let Some(help) = program.pi_help() {
+            // Host settings cannot tell us whether an agent with its own key
+            // or Pi folder can sign in. The daemon shares only variable names.
+            let uses_host = |a: &AgentView| {
+                a.cli == CliKind::Pi && !a.env_names.iter().any(|key| key == "PI_CODING_AGENT_DIR" || olo_armada_proto::programs::PROVIDER_KEYS.contains(&key.as_str()))
+            };
+            if !program.pi_needs_check() && agents.iter().any(uses_host) {
+                faults.push(program_fault(program.cli, FaultKind::CantSignIn, olo_kit::words::tr(help).into()));
+            }
+            continue;
+        }
         let name = program.display_name.as_str();
         let serving = |provider: &str| pool.accounts.iter().any(|a| a.enabled && a.provider == provider);
         if program.use_token_pool
@@ -359,7 +369,7 @@ mod tests {
             }]
         );
 
-        // Counted by kind, its words true of each: Pi needs no sign-in, it is missing.
+        // Count the missing Pi installation separately from Codex's missing sign-in.
         let both = provider_faults(&[claude, codex, pi], &[agent("b-copy", CliKind::Pi), agent("b-1", CliKind::Codex), agent("b-2", CliKind::Codex)], &pool, "Manage Token Pool…", |_| false);
         assert_eq!(faults_counted(&both, true).as_deref(), Some("1 not installed · 1 can’t sign in"));
         assert_eq!(providers_tip(&both).map(|tip| tip.to_string()).as_deref(), Some("1 program isn’t installed · 1 program can’t sign in"));

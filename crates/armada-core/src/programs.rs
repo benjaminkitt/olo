@@ -624,6 +624,100 @@ mod tests {
     }
 
     #[test]
+    fn pi_host_reports_configuration_separately_from_installation() {
+        // Give the daemon a private environment without changing any other test's keys.
+        if std::env::var_os("OLO_TEST_PI_STATUS").is_none() {
+            let dir = super::super::tests::short_test_dir("pi");
+            for mode in ["empty", "folder", "key"] {
+                let mut child = Command::new(std::env::current_exe().unwrap());
+                child.args(["--exact", "engine::programs::tests::pi_host_reports_configuration_separately_from_installation"])
+                    .env_clear()
+                    .env("OLO_TEST_PI_STATUS", mode)
+                    .env("HOME", &*dir)
+                    .env("TMPDIR", std::env::temp_dir())
+                    .env("PATH", &*dir)
+                    .env("OPENAI_API_KEY", if mode == "key" { "fixture-key" } else { "  " });
+                if mode == "folder" {
+                    child.env("PI_CODING_AGENT_DIR", "~/private-pi");
+                }
+                let out = child.output().unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(out.status.success() && said.contains("1 passed"), "{mode}: {said}{}", String::from_utf8_lossy(&out.stderr));
+            }
+            return;
+        }
+
+        let (engine, _dir) = test_engine();
+        let cli = CliKind::Pi;
+        let status = || engine.provider_configs().into_iter().find(|p| p.cli == cli).unwrap();
+        let check = |ready, uncertain| {
+            let row = status();
+            assert!(row.cli_available);
+            assert_eq!(row.direct_signed_in, ready);
+            assert_eq!(row.direct_detail.as_deref() == Some("Check Pi settings"), uncertain);
+            assert!(!serde_json::to_string(&row).unwrap().contains("fixture-key"));
+        };
+        let bin = engine.home_dir.join(".local/bin/pi");
+        engine.agy_auth.override_cli(cli, bin.clone());
+        assert!(!status().cli_available);
+        script(&bin, "#!/bin/sh\necho 1.10.0\n");
+        if std::env::var("OLO_TEST_PI_STATUS").unwrap() == "key" {
+            check(true, false);
+            let folder = engine.home_dir.join(".pi/agent");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("auth.json"), r#"{"openai":{"type":"api_key","key":"$OPENAI_API_KEY"}}"#).unwrap();
+            check(true, false);
+            return;
+        }
+        check(false, false);
+        let folder = engine.home_dir.join(".pi/agent");
+        fs::create_dir_all(&folder).unwrap();
+        let auth = folder.join("auth.json");
+        let key = r#"{"openai":{"type":"api_key","key":"fixture-key"}}"#;
+        if std::env::var("OLO_TEST_PI_STATUS").unwrap() == "folder" {
+            let custom = engine.home_dir.join("private-pi");
+            fs::write(auth, key).unwrap();
+            fs::create_dir_all(&custom).unwrap();
+            check(false, false);
+            fs::write(custom.join("auth.json"), key).unwrap();
+            check(true, false);
+            let settings = Settings { pi_folder: Some(engine.home_dir.clone()), ..Default::default() };
+            engine.db.set_meta(&super::key(cli), Some(&serde_json::to_string(&settings).unwrap())).unwrap();
+            check(false, false);
+            return;
+        }
+        for (data, ready, uncertain) in [
+            (key, true, false),
+            (r#"{"openai":{"type":"api_key","key":" "}}"#, false, false),
+            (r#"{"openai":{"type":"oauth","access":"fixture-key","refresh":"r","expires":1900000000000}}"#, true, false),
+            (r#"{"openai":{"type":"oauth","expires":0}}"#, false, true),
+            (r#"{"openai":{"type":"api_key","key":"!echo fixture-key"}}"#, false, true),
+            (r#"{"other":{"type":"future"}}"#, false, true),
+            ("{", false, true),
+            ("{}", false, false),
+        ] {
+            fs::write(&auth, data).unwrap();
+            check(ready, uncertain);
+        }
+        let models = folder.join("models.json");
+        std::os::unix::fs::symlink(&auth, &models).unwrap();
+        check(false, true);
+        fs::remove_file(&models).unwrap();
+        fs::write(&models, r#"{"providers":{"local":{"baseUrl":"http://localhost"}}}"#).unwrap();
+        check(false, false);
+        fs::write(&models, r#"{"providers":{"local":{"baseUrl":"http://localhost","headers":{}}}}"#).unwrap();
+        check(false, true);
+        fs::write(&models, r#"{"providers":{},"future":[]}"#).unwrap();
+        check(false, true);
+        fs::write(&models, r#"{"providers":{"local":{"apiKey":"${NO_SUCH_KEY}"}}}"#).unwrap();
+        check(false, true);
+        fs::write(&models, r#"{"providers":{"local":{"baseUrl":"http://localhost","api":"openai-completions","apiKey":"fixture-key","models":[{"id":"local"}]}}}"#).unwrap();
+        check(true, false);
+        fs::write(models, r#"{"other":[]}"#).unwrap();
+        check(false, true);
+    }
+
+    #[test]
     fn only_a_complete_download_can_start_the_unattended_installer() {
         let (engine, _dir) = test_engine();
         let home = &engine.home_dir;

@@ -35427,3 +35427,12 @@ other: {n} запроса подписи
 
 {} wants to sign {} {}
 {} запрашивает подпись {} {}
+
+Check Pi settings
+Проверьте настройки Pi
+
+Check Pi’s auth.json and models.json files.
+Проверьте файлы auth.json и models.json в папке Pi.
+
+Use /login in Pi or set a provider API key.
+Выполните /login в Pi или укажите ключ API поставщика.

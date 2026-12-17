@@ -6,6 +6,30 @@ use std::path::PathBuf;
 pub const REVISION: u32 = 1;
 pub const ALL: [CliKind; 4] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
 
+/// The provider keys the daemon can pass to Pi. Other programs get only
+/// their own provider's key. Commands get none.
+pub const PROVIDER_KEYS: &[&str] = &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"];
+
+pub const PI_CHECK: &str = /* words */ "Check Pi settings";
+pub const PI_LOGIN: &str = /* words */ "Use /login in Pi or set a provider API key.";
+
+impl crate::ProviderConfigInfo {
+    /// Older daemons reported a sign-in as soon as they found Pi on PATH.
+    pub fn pi_needs_check(&self) -> bool {
+        self.cli == CliKind::Pi && matches!(self.direct_detail.as_deref(), Some(PI_CHECK | "Direct host endpoint configuration"))
+    }
+
+    pub fn pi_help(&self) -> Option<&'static str> {
+        if self.cli != CliKind::Pi || !self.cli_available {
+            None
+        } else if self.pi_needs_check() {
+            Some(/* words */ "Check Pi’s auth.json and models.json files.")
+        } else {
+            (!self.direct_signed_in).then_some(PI_LOGIN)
+        }
+    }
+}
+
 pub struct Recipe {
     pub url: &'static str,
     pub interpreter: &'static str,

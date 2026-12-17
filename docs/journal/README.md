@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Pi shows how to sign in
+
+*08:54* — On the same host with no credentials, Providers now says “Not signed in” and offers two ways to set up Pi.
+
+![Pi shows how to sign in](2026-12-17/085423-pi-shows-how-to-sign-in.png)
+
+### Pi before signing in
+
+*08:54* — On a clean install, Armada used to show Ready as soon as it found Pi.
+
+![Pi before signing in](2026-12-17/085422-pi-before-signing-in.png)
+
 ### Review a signing request in Vault
 
 *07:16* — The agent publish wants to sign version v1.2 of sam/atlas. Check the key fingerprint and signing digest before choosing Approve Once. Back leaves the request open until someone answers or time runs out. This example uses a test project.

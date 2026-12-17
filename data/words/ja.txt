@@ -34530,3 +34530,12 @@ other: {n} 件の署名依頼
 
 {} wants to sign {} {}
 {} が {} {} への署名を求めています
+
+Check Pi settings
+Pi の設定を確認
+
+Check Pi’s auth.json and models.json files.
+Pi の auth.json と models.json を確認してください。
+
+Use /login in Pi or set a provider API key.
+Pi で /login を実行するか、プロバイダーの API キーを設定してください。
