@@ -451,28 +451,14 @@ something nobody here has is in "Blocked", with what it waits for.
   its action map, and the notice can only raise Browser. browser-1 says
   whether a private window makes the second reachable today; if so it
   goes into this release.
-- **Browser's dark-sites list: a lock that can hang Quit, and a linked
-  folder that cannot be changed (P1 and P2, browser-1; the P1 blocks the
-  release).** From `code-review` on d0c135ca4 to d568729c0, 2026-12-17
-  at 21:03 UTC, both confirmed by the lead in the code.
-  `crates/kit-base/src/settings/light_sites.rs:144-145` takes a blocking
-  lock on the Browser directory inside `store::edit`, which holds the
-  store's only writer mutex (`store.rs:155-161`): with another open
-  holding that lock (a paused second copy of Browser suffices) Darken
-  This Site waits without bound, later edits queue, a new tab waiting
-  for a profile's first list cannot start
-  (`apps/browser/src/tabs.rs:147`), and Quit or Upgrade hangs in
-  `store::flush`. Not in v2026.12.17. The same file opens the directory
-  with `O_NOFOLLOW` (`:71-74,118,144`), so where the desktop's Browser
-  directory is a link to another disk every change fails and the list
-  stays as it was without a word. Beside them: P3, a second copy of
-  Browser replaces the memory reading's only file name, so Preferences
-  shows a limit the first copy does not enforce
-  (`apps/browser/src/memory.rs:134-140,191`); and a doubt for the
-  engine, whether a busy same-site worker can use a cached response
+- **Browser: what is left of the dark pages review (P3 and one doubt,
+  browser-1).** A second copy of Browser replaces the memory reading's
+  only file name, so Preferences shows a limit the first copy does not
+  enforce (`apps/browser/src/memory.rs:134-140,191`). And a doubt for
+  the engine: whether a busy same-site worker can use a cached response
   after Clear Site Data reported success (patches 0012 and 0014 post
   one-way invalidations and do not wait), which browser-1 answers on the
-  built engine.
+  built engine. The lock and the linked folder are done (`0943e2f87`).
 - **The code reviewer's seventh group and its last check (2026-12-17 at
   21:07 and 21:09 UTC; all P2 but one; found by reading, each to be
   reproduced by its owner).** The sweep of the 96 commits since
@@ -539,11 +525,11 @@ something nobody here has is in "Blocked", with what it waits for.
   agent. `minimize` hands the keyboard on only when the window it hid
   had it, with a rig test; every caller of `focus_topmost` listed. The
   lead reads it twice.
-- **Token Manager stage 0, back from its first joined review (pr-agent-3
-  and design-tp2).** The package of 208 files came on 2026-12-17 at
-  22:41 UTC, and `copy` passed its words. `code-review` found two
-  faults. P1: with a stray `config/token-manager.json`, Backup listed
-  two parts whose names differ only by case, and `--only "Token
+- **Token Manager stage 0, back from its second joined review
+  (pr-agent-3 and design-tp2).** The package of 208 files came on
+  2026-12-17 at 22:41 UTC, and `copy` passed its words. `code-review`
+  found two faults. P1: with a stray `config/token-manager.json`, Backup
+  listed two parts whose names differ only by case, and `--only "Token
   manager"` took Token Manager's vaults and their key in place of the
   file asked for. The lead ruled at 22:47 UTC that there is nothing to
   tell apart: `app_of` gives the stored part to every file named for
@@ -551,8 +537,23 @@ something nobody here has is in "Blocked", with what it waits for.
   spelling selects it. No Olo release has written such a file. P2:
   several messages the rename rewords were built with `format!` and
   showed in English in every language; design-tp2 moved eighteen lines
-  into the words layer and `copy` translated them. A new joined package
-  follows.
+  into the words layer and `copy` translated them. The second package
+  came at 23:31 UTC on `0fb9b8dd5`. Both faults are fixed and `copy`
+  passed it. `code-review` found one more (P2): the footer's rule for
+  when a note stands beside the buttons was English's room written as a
+  constant, so in German from about 740 points the note that an account
+  joined stands beside the buttons, cannot fit there and shows as its
+  green mark alone. Back twice, so the design was agreed again at 23:35
+  UTC. The room a note needs is measured from the footer's own sentences
+  in the language shown, the rule and the drawing use one number for the
+  words' room, and a test checks what stays visible at the first width
+  where the note stands beside the buttons. A third package follows.
+- **Token Manager's service answers in English in every language (P2,
+  older; found in stage 0's review on 2026-12-17; a Fable agent after
+  stage 0).** About 40 replies in `crates/pool/src` reach the window as
+  they are written (for one, `gateway.rs:1448` and `:1497`, when an
+  account goes away during sign-in). They move to the words layer, and
+  `olo/copy` writes the twelve translations.
 - **Browser's lost cookie: plan agreed, two engine patches (browser-1,
   after the dark-sites lock).** browser-1's plan of 2026-12-17, 21:12
   UTC, named the one queued call: `ConnectionBase::handle_messages` for
@@ -660,18 +661,24 @@ something nobody here has is in "Blocked", with what it waits for.
   keyring item for the store's key is neither exported nor imported; and
   the part “Programs’ Secrets” is no longer listed. Olo's own secrets go
   on travelling one by one in a sealed backup.
-- **olo-secrets answers success for a change it could not write (P0,
-  older fault; found by `code-review`, reproduced by builder-23 on
-  2026-12-17; builder-23, its own commit after the undo commit).** With
-  the store's folder unwritable, the service logs the failed save and
-  still answers `CreateItem` with success
-  (`apps/secrets/src/service.rs:173` to `:178`, `:535` to `:557`). The
-  item lives in memory until the service restarts and is then gone:
-  Backup took such a key for a sealed undo backup. A call that changes
-  the store answers success only when the store is on disk. A change
-  that failed before the rename is taken back out of memory, and a
-  failed sync of the folder after the rename reports the error and keeps
-  what was published. It is the keyring, so the lead reads it twice.
+- **olo-secrets keeps a name it cannot make a path from (P0, older
+  fault; found by `code-review` on 2026-12-17; builder-23, its own
+  commit after Backup's undo).** The service writes an alias or a
+  collection's name to its store before it checks that the name makes a
+  D-Bus path. A name that does not is on disk from then, and
+  `alias_path` panics on it at every later start, so the login keyring
+  never comes up again. And once the built-in session collection has
+  been deleted, the next new collection is given its id. A name is
+  checked before anything is changed, the service starts with a bad name
+  already on disk, and the session's id is never given out.
+- **Backup, two things its undo commit leaves (P1 and P2, older faults;
+  from that commit's review on 2026-12-17; builder-23 after it).** An
+  import stores Passwords' key before it writes the vault, and a failure
+  between the two leaves a key that opens nothing here; Token Manager's
+  pair has a way back and Passwords needs the same. And a copy of an
+  automatic backup kept outside the backups folder opens only while a
+  backup inside it still names its key: pruning removes the key with the
+  last of them, and nothing says the copy can no longer be opened.
 - **Moving other programs' secrets to another computer (feature, from
   the decision above).** What other programs keep in the login keyring
   no longer travels in a backup. To carry it, Backup would hand the
@@ -717,7 +724,60 @@ something nobody here has is in "Blocked", with what it waits for.
   asks again if the text moved on, a refused Save As name is said in an
   alert, a Revert is served by the read under way, and an answer to a
   question is dropped when the document is no longer the file it was
-  asked about.
+  asked about. The first package came at 23:35 UTC. `code-review` found
+  that the refused name's alert belongs to the document and closes with
+  it, and that a Save As panel left open outlives its document, so a
+  name chosen there is dropped. Agreed at 23:41 UTC: the refusal is the
+  app's own alert, a document's panels close with it and each panel's
+  answer is handled exactly once, and Export starts no worker while the
+  file is read (the next item). A kit commit comes first (the item
+  after).
+- **StyledEdit: Export while the file is being read writes an empty file
+  over the original (P0, older fault; found by `code-review` on
+  2026-12-17 at 23:36 UTC; design-saveall, in the one-op commit).** Open
+  an existing `Agenda.md` from a slow disk and choose File ▸ Export ▸
+  Markdown before the read has answered. The name offered is the
+  document's own, and Replace writes the empty placeholder over it
+  (`export` in `apps/styled-edit/src/main.rs`, `convert.rs:567`). A new
+  name gets an empty file without a word. The exports are greyed while
+  the file is read or the window waits to be closed, `export` starts no
+  worker then, and a name chosen in a panel that was already open is
+  refused and said.
+- **StyledEdit: Export is a writer the window does not know (P1, older
+  fault; found by `code-review` and design-saveall on 2026-12-17;
+  design-saveall, PLAN first).** The export worker is outside `Work` and
+  the upgrade guard. An export and a Save can write one path at once,
+  and Quit or an upgrade can go ahead over a file half exported. With
+  it: the page range of a cancelled Print to PDF stays on the document
+  (`pdf_setup`), so the next Export to PDF writes only those pages, and
+  with two panels open the ranges can swap. Export becomes a state of
+  `Work`, and the paper and range travel with their own panel. Save and
+  Close then wait for a long export, which is why it gets a plan of its
+  own.
+- **Kit: a window asked for as the last one closes can be lost with the
+  program (P1, older fault, every app; found by `code-review` on
+  2026-12-17 at 23:39 UTC; design-saveall, its own commit before
+  one-op).** A window on a looper of its own counts only once its view
+  is built (`crates/interface/src/window.rs:624`), and a program that is
+  not resident quits when the count reaches zero (`app.rs:138`). An
+  alert asked for just before the last window closes may never appear:
+  StyledEdit asks for its notice that a file couldn't be opened, closes
+  the document's window, and the program can end first. Tests miss it
+  because the lint harness keeps the program resident. Agreed: a window
+  counts from the asking, a guard gives the count back if it never
+  opens, and Quit sees the count and the looper together
+  (`close_all_and_quit`, and Mail's `carried`, which reads the count).
+  The lead reads it twice.
+- **A dev or pre-push build can test an old carried daemon (P2, found
+  with jato/lead on 2026-12-17; the bugs builder).**
+  `crates/armadad-carried/build.rs` names the files that make it run
+  again, and the list misses five local crates the daemon is built from:
+  `crates/armada-elevation-wire`, `crates/armada-host-identity`,
+  `crates/pty`, `crates/screen-fill-wire` and `crates/watch` (from
+  `cargo tree -p olo-armadad`). A change to one of them alone leaves the
+  carried daemon as it was. A release is safe, since the script runs
+  again whenever the release tag is set. The list is derived, or a test
+  holds it to the daemon's real dependencies.
 - **A key that reaches a menu before its first frame is lost (P3, kit;
   found by ux-1 on 2026-12-17 by reading).** A popup takes the keyboard
   when it is made
@@ -761,19 +821,6 @@ something nobody here has is in "Blocked", with what it waits for.
   stored, when the watcher records the menu first
   (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1635`);
   pr-agent-3 proves the order before that one is changed.
-- **StyledEdit: a change made while a closing Save is written is lost
-  (P0, older fault; found by `code-review` on 2026-12-17;
-  design-saveall, its own commit after the styles window).** Close an
-  edited document and choose Save. While the worker writes generation N
-  the text can still be changed: a typed character, or a picture chosen
-  earlier that arrives now. When the save succeeds, `saved` records N
-  and `finish(After::Close)` closes the window although the document is
-  edited again, so the change goes without a question
-  (`apps/styled-edit/src/main.rs:2261` to `:2342` on 187b41150). The
-  window stays open and unsaved when the document has moved on from the
-  generation that was written, and asks again. Test: hold the answer
-  for N, make one edit, release it, and find the window open and
-  edited. Save All's close handling in stage 1 follows the same rule.
 - **The kit runs a command for an agent that its menu shows disabled
   (P2, older fault, every app; found by `code-review` on 2026-12-17;
   for ux-1).** `InvokeIn` gives a command's name to `View::command`
@@ -853,24 +900,6 @@ something nobody here has is in "Blocked", with what it waits for.
   once comes back whole every time. Only a script or an agent is that
   quick. The fix: a window moved while it has no size keeps its app's
   size when its first buffer arrives. ux-1, after the `minimize` item.
-- **StyledEdit drops every style that does not fit one file attribute
-  (P0, found reading Save All's writer; builder-23, as its own commit
-  before the writer's).** Styles are saved as JSON in `user.olo.styles`,
-  about 148 bytes a run. Measured by the lead on this host's btrfs,
-  2026-12-17: 85 runs fit in one attribute and 86 fail with `ENOSPC`;
-  ext4 keeps about 4 KiB for all of a file's attributes. `set_attr`
-  ignored the failure, so a page with some forty bold words saved
-  without a word and reopened as plain text, its pictures gone
-  (`code-review` found the same loss on a volume with no user
-  attributes). In every release since styles shipped. The fix (plan
-  agreed 21:01 UTC): today's JSON for small values, and for larger ones
-  versioned Zstandard over the same JSON in numbered attributes with an
-  integrity check, all set on the staged file before it is published;
-  this build reads every older form; a damaged set opens as plain text
-  and the window says so. Where styles still cannot be kept, the save
-  fails before the original is replaced and an alert says so and names
-  Export (design-saveall's design, olo/copy's words). No save without
-  styles in stage 1. The lead reads the format twice.
 - **Save All's writer, first review (builder-23).** `code-review` and
   the lead on a0237bff21eb. A named document's file replaced by another
   program is no longer written over by Save All: the writer is given the
@@ -37289,6 +37318,45 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**olo-secrets answers success only for a change it wrote (P0, older
+  fault).**~~ `5f09f56ec`, on its third pass. With the store's folder
+  unwritable the service logged the failed save and still answered
+  `CreateItem` with success; the item lived in memory until the next
+  restart, and Backup took such a key for a sealed undo backup. Every
+  call that changes the store now holds the store's lock until the save
+  answers. A save that fails before the rename puts the earlier data
+  back and answers an error. Once the rename has happened the answer is
+  success, and a failed sync of the folder is logged. Each save stages
+  into a new private file of its own, named for the store and ending
+  `.tmp`, so Backup passes over a draft and a hard link at the old fixed
+  name can no longer be written through.
+- ~~**Darken This Site gives up on a locked site list and says so (P1,
+  in no release).**~~ `0943e2f87`. The list of sites kept light was
+  changed under a lock taken with no limit on the store's only writer
+  thread, so a stopped second copy of Browser could hang every later
+  save, a new profile's first read and Quit. The lock is tried for 250
+  ms, the list stays as it was when it can't be had, and the window says
+  so in one alert. The profile list's lock gives up after 5 s. A Browser
+  folder that is a link to another disk works for the original desktop
+  profile.
+- ~~**StyledEdit asks again before closing a document changed while its
+  save was written (P0, older fault).**~~ `d0903a923`. Close an edited
+  document, choose Save, and type while the worker writes: the window
+  closed when the save answered and the new text was lost without a
+  question. What follows a save now goes by the document as it is then,
+  and asks when it has changed.
+- ~~**StyledEdit keeps a document's styles whatever their size, and says
+  when it can't (P0, in every release since styles shipped).**~~
+  `c17eccd2d`, `a890e9bae` and `e0a6c6a72`. Styles are stored with the
+  file in one extended attribute, and a document with more than about 85
+  styled runs did not fit: the save said nothing and the file reopened
+  as plain text, its pictures gone. Larger sets are now compressed and
+  spread over numbered attributes with a check, all written on the draft
+  before it replaces the file, and every older form is still read. Where
+  a disk can't keep the styles at all, Save writes nothing and an alert
+  names Export. A file whose stored styles are damaged opens as plain
+  text that can't be changed, with “Styles unreadable” in its status
+  line, through a reopen and an upgrade too.
 - ~~**Pull request #125 with #124's follow-up: choose which displays
   have a Deskbar.**~~ On `main` as merge `04a5a419c`, pushed on
   2026-12-17 at 23:01 UTC with both of the contributor's commits.
