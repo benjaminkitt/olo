@@ -739,6 +739,25 @@ something nobody here has is in "Blocked", with what it waits for.
   for (ux-1's b9fb7b2d64). Still open, P3: the live test for it waited
   in sleep loops; it gets one subscription to app_server's events for
   the whole case and names what it waits for.
+- **StyledEdit's status line is English in every language (P3, found by
+  design-saveall on 2026-12-17).** “Line 1, Column 1”, the word count,
+  “Loading…”, “Saving…” and “Latin-1 (saved as UTF-8)” are literals in
+  `apps/styled-edit/src/main.rs` (`DocView`'s status line) that never
+  reach the catalog, so a German window reads “Line 1, Column 1   43
+  words   Schreibgeschützt   Stile unlesbar”. The styles fix translated
+  the two words it put there. The rest are words on screen: a Fable
+  agent moves them to the catalog with counted plurals for the words,
+  and `olo/copy` writes the twelve translations.
+- **A window moved to another display before it has drawn keeps a wrong
+  size (P3, found by ux-1 on 2026-12-17 while testing #125).**
+  `MoveToWorkspace` to another display, sent in the instant a window
+  appears in the list while its frame is still 0 by 0, leaves the window
+  at 290 by 211 or 11 by 32 points for good, depending on timing. The
+  frame is wrong right after the move, before any minimize or restore,
+  and `Activate` restores the same wrong frame. A window that has drawn
+  once comes back whole every time. Only a script or an agent is that
+  quick. The fix: a window moved while it has no size keeps its app's
+  size when its first buffer arrives. ux-1, after the `minimize` item.
 - **StyledEdit drops every style that does not fit one file attribute
   (P0, found reading Save All's writer; builder-23, as its own commit
   before the writer's).** Styles are saved as JSON in `user.olo.styles`,
@@ -20783,6 +20802,12 @@ spaces when another filter changes. Four tests, each failing on main
   run it by name and read the guide's state. The reporter offered to
   build it and has this design (2026-12-17); otherwise it is the
   features lane's.
+  A contributor sent pull request #130 for it on 2026-12-17 at 21:53 UTC
+  (one commit, 27 files, 414 lines added). pr-agent-4 takes it after
+  #125 through the `external-pr` skill: the malice review first, then
+  the product review against the design on the issue, the lead's design
+  review from pictures and two readings of `input_handler.rs` and
+  `shell/snap.rs`, which sit on app_server's input path.
 - **Browser: one control that clears every site's cached files.**
   Found missing on 2026-12-17 while deciding to keep the engine's
   own settings page out of Olo: Clear History… removes visits and
