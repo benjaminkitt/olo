@@ -34401,3 +34401,18 @@ User Signal 1
 
 User Signal 2
 用户信号 2
+
+bytes
+字节
+
+locks
+锁
+
+processes
+进程
+
+seconds
+秒
+
+signals
+信号

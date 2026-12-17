@@ -14,8 +14,8 @@ use std::{
 
 use olo_kit::words::{of_text, tr};
 use olo_kit::{
-    ClipboardItem, Corner, Cx, Element, FontWeight, Hsla, IntoElement as _, Menu, MenuBar, Painter, ParentElement as _, SharedString, Styled as _, View, ViewRef, WindowCx, agent, canvas, clipboard,
-    div,
+    ClipboardItem, Corner, Cx, Element, FontWeight, Hsla, IntoElement as _, Menu, MenuBar, Painter, ParentElement as _, ScrollHandle, SharedString, Styled as _, View, ViewRef, WindowCx, agent,
+    canvas, clipboard, div,
     files::format_size,
     menu, metrics as m,
     palette::Hue,
@@ -23,7 +23,7 @@ use olo_kit::{
     style::{self, c},
     theme,
     widgets::{
-        Button, CheckBox, Column, ColumnListView, EmptyState, Graph, ListModel, MenuField, Series, StringView, TabView,
+        Button, CheckBox, Column, ColumnListView, EmptyState, Graph, HEADER_HEIGHT, ListModel, MenuField, ScrollView, Series, StringView, TabView,
         dashboard::{self, Facts, facts_label_width},
         nice_ceiling,
     },
@@ -43,6 +43,9 @@ pub const TABS: [&str; 7] = ["General", "Threads", "Open Files", "Memory", "Envi
 /// The Supervisor tab: what the supervisor's alert and Deskbar's menu open.
 pub const SUPERVISOR_TAB: usize = 6;
 const HEAD: f32 = 64.0;
+// A horizontal third has room beside the lists for a second column.
+const SHORT: f32 = 340.0;
+const TWO_COLUMNS: f32 = 880.0;
 
 const OOM: [(i32, &str); 5] = [(1000, "First to Go"), (500, "Sooner"), (0, "Normally"), (-500, "Later"), (-1000, "Never")];
 
@@ -89,6 +92,9 @@ pub struct Inspector {
     thread_cpu: HashMap<i32, f64>,
     /// Threads, open files, memory maps, environment, limits.
     lists: [ListModel; 5],
+    facts_scroll: ScrollHandle,
+    cpu_scroll: ScrollHandle,
+    memory_scroll: ScrollHandle,
     /// The cores chosen, while changing them.
     cores: Option<Vec<bool>>,
     shared: Shared,
@@ -115,6 +121,9 @@ impl Inspector {
             before: None,
             thread_cpu: HashMap::new(),
             lists,
+            facts_scroll: ScrollHandle::new(),
+            cpu_scroll: ScrollHandle::new(),
+            memory_scroll: ScrollHandle::new(),
             cores: None,
             shared,
             seen: seen.unwrap_or_default(),
@@ -196,7 +205,7 @@ impl Inspector {
         crate::act_all(self.shared.access, vec![action], cx);
     }
 
-    fn general(&self, me: &Me, d: &Details, proc: Option<&Proc>, _: &mut Cx<Self>) -> Element {
+    fn general(&self, me: &Me, d: &Details, proc: Option<&Proc>, width: f32) -> Element {
         let p = theme::palette();
         let status = |k: &str| d.status.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
         let parent = proc.map(|pr| pr.ppid).unwrap_or(0);
@@ -246,17 +255,23 @@ impl Inspector {
         let nice_me = *me;
         // Its choice on the values' line.
         let divider = label_w - m::TEXT_INSET;
-        let field =
-            MenuField::new(SharedString::from(format!("inspect-nice-{pid}")), options, chosen).label("Priority").quiet_label().divider(divider).width(divider + 200.0).on_change(move |i, cx| {
-                let nice = PRIORITIES[*i].0;
-                Inspector::act_on(&nice_me, Action::Nice { pid, nice }, cx);
-            });
-        let mut row = div().flex().flex_row().items_center().h(px(m::CONTROL_HEIGHT)).mt(px(m::TIGHT)).flex_shrink_0().child(field).child(div().flex_1());
+        let field = MenuField::new(SharedString::from(format!("inspect-nice-{pid}")), options, chosen).label("Priority").quiet_label().divider(divider).on_change(move |i, cx| {
+            let nice = PRIORITIES[*i].0;
+            Inspector::act_on(&nice_me, Action::Nice { pid, nice }, cx);
+        });
+        let mut row = div().flex().items_center().gap(px(m::SPACING)).mt(px(m::TIGHT)).flex_shrink_0();
         if parent > 1 {
             let up = *me;
-            row = row.child(Button::new("Inspect Parent").min_width(130.0).on_click(move |_, cx| Inspector::run(&up, &format!("inspect:{parent}"), cx)));
+            let button = Button::new("Inspect Parent").min_width(130.0).on_click(move |_, cx| Inspector::run(&up, &format!("inspect:{parent}"), cx));
+            let room = width - m::SPACING - button.natural_width();
+            row = if room < field.natural_width() { row.flex_col().items_end().child(field.width(width)) } else { row.flex_row().justify_between().child(field.width(room.min(divider + 200.0))) };
+            row = row.child(button);
+        } else {
+            row = row.child(field.width(width.min(divider + 200.0)));
         }
-        div().flex().flex_col().size_full().child(Facts::new(facts).colors(dim, text)).child(row).into_any_element()
+        let height = dashboard::facts_height(facts.len());
+        let facts = ScrollView::new(&self.facts_scroll).auto_hide(true).border(false).child(Facts::new(facts).colors(dim, text));
+        div().flex().flex_col().size_full().child(div().h(px(height)).min_h_0().child(facts)).child(row).into_any_element()
     }
 
     fn threads(&self, d: &Details, cx: &mut Cx<Self>) -> Element {
@@ -321,7 +336,7 @@ impl Inspector {
         )
     }
 
-    fn memory(&self, me: &Me, d: &Details, cx: &mut Cx<Self>) -> Element {
+    fn memory(&self, me: &Me, d: &Details, width: f32, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let names = [
             ("Rss", "Resident"),
@@ -339,18 +354,20 @@ impl Inspector {
         if let Some(mem) = &d.memory {
             let mut rows: Vec<(SharedString, SharedString)> =
                 names.iter().filter_map(|(k, label)| mem.iter().find(|(n, _)| n == k).map(|(_, v)| (SharedString::from(*label), SharedString::from(format_size(*v))))).collect();
-            let right = rows.split_off(rows.len().div_ceil(2));
+            // A vertical third fits one column of readings. In a horizontal
+            // third, leave the mappings their own column beside the readings.
+            let pair = width >= 540.0;
+            let right = if pair { rows.split_off(rows.len().div_ceil(2)) } else { Vec::new() };
+            let height = dashboard::facts_height(rows.len());
             let (dim, text) = (style::disabled_text(&p), c(p.panel_text));
-            out = out.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(2.0 * m::SPACING))
-                    .mb(px(m::SPACING))
-                    .flex_shrink_0()
-                    .child(div().flex_1().min_w_0().child(Facts::new(rows).colors(dim, text)))
-                    .child(div().flex_1().min_w_0().child(Facts::new(right).colors(dim, text))),
-            );
+            let column = |rows| div().flex_1().min_w_0().child(Facts::new(rows).colors(dim, text));
+            let readings = div().flex().flex_row().gap(px(m::SECTION)).flex_shrink_0().child(column(rows)).children(pair.then(|| column(right)));
+            let facts = ScrollView::new(&self.memory_scroll).auto_hide(true).border(false).child(readings);
+            out = if f32::from(cx.viewport_size().height) < SHORT && width >= TWO_COLUMNS {
+                out.flex_row().gap(px(m::SECTION)).child(div().flex_1().min_w_0().child(facts))
+            } else {
+                out.gap(px(m::SPACING)).child(div().h(px(height)).min_h_0().max_h(olo_kit::relative(0.5)).child(facts))
+            };
         }
         let Some(regions) = &d.regions else { return out.child(div().flex_1().min_h_0().child(needs_access(me, self.shared.access, "What it maps can be seen with full access."))).into_any_element() };
         let columns = vec![Column::new("Mapped", 340.0), Column::new("Mappings", 70.0).right(), Column::new("Size", 80.0).right(), Column::new("Access", 60.0)];
@@ -371,7 +388,7 @@ impl Inspector {
         }))
     }
 
-    fn resources(&self, me: &Me, d: &Details, cx: &mut Cx<Self>) -> Element {
+    fn resources(&self, me: &Me, d: &Details, width: f32, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let n = self.seen.cores.max(1);
         // The cores it may run on.
@@ -387,10 +404,23 @@ impl Inspector {
         })
         .w(px(divider))
         .flex_shrink_0();
-        let mut boxes = div().flex().flex_row().flex_wrap().flex_1().min_w_0();
-        for (i, on) in cores.iter().enumerate() {
+        // In a horizontal third, put the settings beside the limits.
+        let short = f32::from(cx.viewport_size().height) < SHORT;
+        let beside = short && width >= TWO_COLUMNS;
+        let settings_width = if beside {
+            (width - m::SECTION) / 2.0
+        } else if short {
+            width - olo_kit::widgets::SCROLL_BAR
+        } else {
+            width
+        };
+        let numbers: Vec<_> = (1..=n).map(|i| i.to_string()).collect();
+        let cell = numbers.iter().map(|label| olo_kit::widgets::check_box_width(label)).fold(0.0, f32::max) + m::SPACING;
+        let per_row = ((settings_width - divider) / cell).floor().max(1.0) as usize;
+        let mut boxes = div().flex().flex_row().flex_wrap().w_full().flex_shrink_0();
+        for (i, number) in numbers.into_iter().enumerate() {
             let (to, all) = (*me, cores.clone());
-            boxes = boxes.child(div().w(px(56.0)).h(px(m::MARK_ROW)).child(CheckBox::new((i + 1).to_string(), *on).id(format!("inspect-core-{i}")).on_toggle(move |on, cx| {
+            boxes = boxes.child(div().w(px(cell)).h(px(m::MARK_ROW)).child(CheckBox::new(number, cores[i]).id(format!("inspect-core-{i}")).on_toggle(move |on, cx| {
                 let mut next = all.clone();
                 next[i] = *on;
                 to.update(cx, move |v, cx| {
@@ -403,13 +433,17 @@ impl Inspector {
         let pid = self.pid;
         let (apply_me, revert_me) = (*me, *me);
         let chosen_cores: Vec<usize> = cores.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+        let apply = Button::new("Apply").min_width(90.0).enabled(changed && !chosen_cores.is_empty());
+        let revert = Button::new("Revert").min_width(90.0).enabled(changed);
+        let pair = apply.natural_width() + m::SPACING + revert.natural_width();
         let buttons = div()
             .flex()
             .flex_row()
+            .flex_shrink_0()
             .gap(px(m::SPACING))
-            .pl(px(divider))
+            .pl(px(divider.min((settings_width - pair).max(0.0))))
             .mt(px(m::TIGHT))
-            .child(Button::new("Apply").min_width(90.0).enabled(changed && !chosen_cores.is_empty()).on_click(move |_, cx| {
+            .child(apply.on_click(move |_, cx| {
                 let cores = chosen_cores.clone();
                 apply_me.update(cx, move |v, cx| {
                     v.cores = None;
@@ -417,7 +451,7 @@ impl Inspector {
                     cx.invalidate();
                 });
             }))
-            .child(Button::new("Revert").min_width(90.0).enabled(changed).on_click(move |_, cx| {
+            .child(revert.on_click(move |_, cx| {
                 revert_me.update(cx, |v, cx| {
                     v.cores = None;
                     cx.invalidate();
@@ -428,24 +462,32 @@ impl Inspector {
         let adj = d.oom_adjust.unwrap_or(0);
         let chosen = OOM.iter().position(|(v, _)| *v <= adj).unwrap_or(OOM.len() - 1);
         let oom_me = *me;
-        let field = MenuField::new(SharedString::from(format!("inspect-oom-{pid}")), options, chosen).label("Out of memory:").divider(divider).width(divider + 180.0).on_change(move |i, cx| {
+        let field = MenuField::new(SharedString::from(format!("inspect-oom-{pid}")), options, chosen).label("Out of memory:").divider(divider).on_change(move |i, cx| {
             Inspector::act_on(&oom_me, Action::OomAdjust { pid, value: OOM[*i].0 }, cx);
         });
         let score: SharedString = d.oom_score.map(|s| olo_kit::tr!("Score {} of 2000", s)).unwrap_or_default().into();
         let dim = style::disabled_text(&p);
+        let score_width = f32::from(style::text_width(score.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+        let stacked = field.natural_width() + m::SPACING + score_width > settings_width;
         let score_el = canvas(move |g, b| {
             // On the field's text's baseline.
             let baseline = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
             let r = style::label_on_baseline(g, b.left(), baseline, style::Align::Left, score.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), dim);
             agent::record(g, agent::Node::label(score.clone(), r));
         })
-        .flex_1()
-        .min_w_0()
-        .h_full();
-        let oom = div().flex().flex_row().gap(px(m::SPACING)).h(px(m::CONTROL_HEIGHT)).mt(px(m::SPACING)).mb(px(m::SPACING)).flex_shrink_0().child(field).child(score_el);
+        .w(px(score_width))
+        .h(px(if stacked { m::LABEL_ROW } else { m::CONTROL_HEIGHT }));
+        let mut oom = div().flex().flex_shrink_0();
+        if stacked {
+            oom = oom.flex_col().gap(px(m::TIGHT)).child(field.width(settings_width)).child(div().pl(px(divider)).child(score_el));
+        } else {
+            let room = settings_width - m::SPACING - score_width;
+            oom = oom.flex_row().gap(px(m::SPACING)).child(field.width(room.min(divider + 180.0))).child(score_el);
+        }
         // Its limits.
         let columns = vec![Column::new("Limit", 180.0), Column::new("Soft", 110.0).right(), Column::new("Hard", 110.0).right(), Column::new("Units", 80.0)];
-        let cells: Rc<Vec<[String; 4]>> = Rc::new(d.limits.iter().map(|l| [limit_name(&l.name), limit_value(&l.soft, &l.units), limit_value(&l.hard, &l.units), l.units.clone()]).collect());
+        let cells: Rc<Vec<[String; 4]>> =
+            Rc::new(d.limits.iter().map(|l| [limit_name(&l.name), limit_value(&l.soft, &l.units), limit_value(&l.hard, &l.units), limit_unit(&l.units).into()]).collect());
         let limits = Rc::new(d.limits.clone());
         let menu_me = *me;
         let limits_list = ColumnListView::new(cx, format!("inspect-limits-{pid}"), &self.lists[4], columns, cells.len(), text_cells(cells)).on_context(move |&(row, at), cx| {
@@ -463,7 +505,29 @@ impl Inspector {
                 Inspector::act_on(&to, Action::Limit { pid, resource: res.clone(), soft, hard }, cx);
             });
         });
-        div().flex().flex_col().size_full().child(div().flex().flex_row().flex_shrink_0().child(may).child(boxes)).child(buttons).child(oom).child(list(limits_list)).into_any_element()
+        let cpus = div().flex().flex_row().min_h_0().child(may);
+        let column = || div().flex().flex_col().min_h_0();
+        let scroll = ScrollView::new(&self.cpu_scroll).border(false).auto_hide(true);
+        let page = div().flex().size_full();
+        // Give the limits at least a header, a row and room to scroll sideways.
+        let table = column().flex_1().min_h(px(HEADER_HEIGHT + m::LIST_ROW + olo_kit::widgets::SCROLL_BAR + 4.0)).child(limits_list);
+        let settings = if short && !beside {
+            // At the window minimum in both directions, scroll the controls together.
+            let controls = column().flex_shrink_0().child(cpus.child(div().flex_1().min_w_0().child(boxes))).child(buttons).child(oom.mt(px(m::SECTION)));
+            column().flex_1().child(scroll.child(controls))
+        } else {
+            let cpus = cpus.child(div().flex_1().min_w_0().child(scroll.child(boxes)));
+            if beside {
+                // The first checkbox and the memory field share a baseline.
+                let inset = (m::CONTROL_HEIGHT - m::MARK_ROW) / 2.0;
+                let affinity = column().flex_1().pt(px(inset)).child(cpus.flex_1()).child(buttons);
+                let limits = column().flex_1().gap(px(m::SPACING)).child(oom).child(table);
+                return page.flex_row().gap(px(m::SECTION)).child(affinity).child(limits).into_any_element();
+            }
+            let rows = n.div_ceil(per_row) as f32;
+            column().child(cpus.h(px(rows * m::MARK_ROW))).child(buttons).child(oom.mt(px(m::SECTION)))
+        };
+        page.flex_col().gap(px(m::SPACING)).child(settings).child(table).into_any_element()
     }
 }
 
@@ -501,6 +565,19 @@ fn limit_name(name: &str) -> String {
             }
             of_text(&s).to_string()
         }
+    }
+}
+
+fn limit_unit(unit: &str) -> &str {
+    match unit {
+        "seconds" => tr("seconds"),
+        "bytes" => tr("bytes"),
+        "processes" => tr("processes"),
+        "files" => tr("files"),
+        "locks" => tr("locks"),
+        "signals" => tr("signals"),
+        "us" => "µs",
+        _ => unit,
     }
 }
 
@@ -625,6 +702,8 @@ impl View for Inspector {
             let nices: Vec<i32> = v.seen.proc.iter().map(|p| p.nice).collect();
             crate::menus(&v.shared.settings, &v.shared.sections, v.shared.access, &[v.pid], &nices, true)
         });
+        let height = f32::from(cx.viewport_size().height);
+        let show_head = height >= 480.0;
         let gone = matches!(self.details, Some(Err(_))) || (proc.is_none() && self.seen.listed);
 
         // The head: its name and how it is doing.
@@ -656,7 +735,7 @@ impl View for Inspector {
         .min_w_0()
         .h_full();
         let mut head = div().flex().flex_row().gap(px(m::SPACING)).h(px(HEAD)).flex_shrink_0().child(words);
-        let graph = if self.history.is_empty() {
+        let graph = if !show_head || self.history.is_empty() {
             div().into_any_element()
         } else {
             let top = self.history.iter().map(|(_, v)| *v).fold(100.0, f64::max);
@@ -670,7 +749,13 @@ impl View for Inspector {
         };
         head = head.child(div().flex_1().min_w_0().h_full().child(graph));
 
-        // The chosen tab's.
+        // Use the section menu in short tiles too, to save the tab panel's insets.
+        let width = f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET;
+        let short = height < SHORT;
+        let names = TABS.iter().copied().map(SharedString::from).collect::<Vec<_>>();
+        let tabs = TabView::new(format!("inspect-tabs-{pid}"), names.clone(), self.tab);
+        let show_tabs = !short && tabs.whole_width() <= width;
+        let page_width = if show_tabs { width - 2.0 * m::WINDOW_INSET } else { width };
         let content = if self.tab == SUPERVISOR_TAB {
             supervised(&me, &self.shared.supervisor, pid)
         } else {
@@ -680,20 +765,18 @@ impl View for Inspector {
                 Some(Ok(d)) => {
                     let d = d.clone();
                     match self.tab {
-                        0 => self.general(&me, &d, proc.as_ref(), cx),
+                        0 => self.general(&me, &d, proc.as_ref(), page_width),
                         2 => self.files(&me, &d, cx),
-                        3 => self.memory(&me, &d, cx),
+                        3 => self.memory(&me, &d, page_width, cx),
                         4 => self.environment(&me, &d, cx),
-                        5 => self.resources(&me, &d, cx),
+                        5 => self.resources(&me, &d, page_width, cx),
                         _ => self.threads(&d, cx),
                     }
                 }
             }
         };
-        let names = TABS.iter().copied().map(SharedString::from).collect::<Vec<_>>();
-        let tabs = TabView::new(format!("inspect-tabs-{pid}"), names.clone(), self.tab);
         let select = cx.listener(|v: &mut Inspector, i: &usize, cx| v.message(Msg::Tab(*i), cx));
-        let page = if tabs.whole_width() <= f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET {
+        let page = if show_tabs {
             tabs.on_select(select).child(content).into_any_element()
         } else {
             let chooser = MenuField::new(format!("inspect-section-{pid}"), names, self.tab).name("Section").on_change(select);
@@ -711,25 +794,35 @@ impl View for Inspector {
         let alive = proc.is_some();
         let bw = 96.0;
         let (signal_me, quit_me, force_me) = (me, me, me);
+        // The Process menu keeps these actions when the buttons do not fit.
+        let signal = Button::new("Send Signal…").min_width(120.0).enabled(alive);
+        let quit = Button::new("Quit").min_width(bw).enabled(alive);
+        let force = Button::new("Force Quit…").min_width(bw).enabled(alive);
+        let foot_width = signal.natural_width() + quit.natural_width() + force.natural_width() + 3.0 * m::SPACING;
         let foot = div()
             .flex()
             .flex_row()
             .gap(px(m::SPACING))
             .h(px(m::CONTROL_HEIGHT))
             .flex_shrink_0()
-            .child(Button::new("Send Signal…").min_width(120.0).enabled(alive).on_click(move |_, cx| {
+            .child(signal.on_click(move |_, cx| {
                 let (to, b) = (signal_me, cx.listener_bounds());
                 menu::popup(cx, signal_menu(&[pid]), b, Corner::BottomLeft, move |cmd, cx| Inspector::run(&to, cmd, cx));
             }))
             .child(div().flex_1())
-            .child(Button::new("Quit").min_width(bw).enabled(alive).on_click(move |_, cx| Inspector::run(&quit_me, &format!("quit:{pid}"), cx)))
-            .child(Button::new("Force Quit…").min_width(bw).enabled(alive).on_click(move |_, cx| Inspector::run(&force_me, &format!("force-quit:{pid}"), cx)));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(c(p.panel_background))
-            .child(bar)
-            .child(div().flex_1().min_h_0().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(head).child(div().flex_1().min_h_0().child(page)).child(foot))
+            .child(quit.on_click(move |_, cx| Inspector::run(&quit_me, &format!("quit:{pid}"), cx)))
+            .child(force.on_click(move |_, cx| Inspector::run(&force_me, &format!("force-quit:{pid}"), cx)));
+        div().size_full().flex().flex_col().bg(c(p.panel_background)).child(bar).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(m::SPACING))
+                .p(px(m::WINDOW_INSET))
+                .children(show_head.then_some(head))
+                .child(div().flex_1().min_h_0().child(page))
+                .children((!short && width >= foot_width).then_some(foot)),
+        )
     }
 }

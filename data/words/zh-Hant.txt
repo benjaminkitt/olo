@@ -34401,3 +34401,18 @@ User Signal 1
 
 User Signal 2
 使用者訊號 2
+
+bytes
+位元組
+
+locks
+鎖定
+
+processes
+行程
+
+seconds
+秒
+
+signals
+訊號

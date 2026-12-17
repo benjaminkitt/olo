@@ -2209,6 +2209,60 @@ mod tests {
         });
     }
 
+    fn resources(width: f32, height: f32) -> Vec<olo_kit::commands::UiNode> {
+        use crate::inspector::{Inspector, Msg, Seen};
+
+        Lint::new().tree_after(
+            &WindowOptions::new("Example", width, height),
+            |cx| Page(cx.new_view(|cx| Inspector::new(42, "Example".into(), 5, shared(Section::Processes), Some(Seen { cores: 64, ..Default::default() }), cx))),
+            |view, cx| {
+                view.0.update(cx, |v, cx| {
+                    let limits = ["seconds", "bytes", "processes", "files", "locks", "signals", "us", "ticks"].map(|units| crate::details::Limit {
+                        name: "Max cpu time".into(),
+                        units: units.into(),
+                        soft: "1024".into(),
+                        ..Default::default()
+                    });
+                    v.message(Msg::Details(Ok(Box::new(crate::Details { limits: limits.into(), oom_score: Some(666), ..Default::default() }))), cx);
+                })
+            },
+        )
+    }
+
+    #[test]
+    fn resources_translate_known_units_but_keep_byte_values_and_unknown_units() {
+        crate::test_language::in_language("de", || {
+            let nodes = resources(900.0, 780.0);
+            let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
+            for unit in ["Sekunden", "Byte", "Prozesse", "Dateien", "Sperren", "Signale", "µs", "ticks"] {
+                assert!(rows.iter().any(|row| row.ends_with(unit)), "{unit}: {rows:?}");
+            }
+            assert!(rows.iter().any(|row| row.contains("1.0 KB") && row.ends_with("Byte")));
+        });
+    }
+
+    #[test]
+    fn resources_separate_memory_from_affinity_and_leave_room_for_limits() {
+        // At the default English size all 64 cores fit above Apply.
+        let nodes = resources(666.0, 520.0);
+        let apply = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Apply"))).unwrap();
+        let cores = nodes.iter().filter(|n| n.role == "CheckBox" && n.height >= m::MARK_ROW && n.y + n.height + m::TIGHT <= apply.y);
+        assert_eq!(cores.count(), 64);
+
+        for (width, height) in [(740.0, 520.0), (349.0, 720.0), (618.0, 361.0), (1254.0, 225.0)] {
+            let nodes = resources(width, height);
+            let button = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Apply"))).unwrap();
+            let memory = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Out of memory:").trim_end_matches(':'))).unwrap();
+            let first = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some("1")).unwrap();
+            if memory.x > button.x + button.width {
+                assert!((first.y + first.height / 2.0 - memory.y - memory.height / 2.0).abs() < 1.0, "{width} pt");
+            } else {
+                assert!(memory.y >= button.y + button.height + m::SECTION, "{width} pt");
+            }
+            assert!(nodes.iter().any(|n| n.role == "Row" && n.y > memory.y && n.y + n.height < height), "{width} pt");
+        }
+    }
+
     #[test]
     fn tuning_shows_a_table_only_when_settings_are_readable() {
         let mut lint = Lint::new();

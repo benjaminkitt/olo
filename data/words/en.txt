@@ -11465,3 +11465,8 @@ Terminate
 Kill
 User Signal 1
 User Signal 2
+bytes
+locks
+processes
+seconds
+signals

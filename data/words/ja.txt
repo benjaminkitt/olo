@@ -34401,3 +34401,18 @@ User Signal 1
 
 User Signal 2
 ユーザーシグナル 2
+
+bytes
+バイト
+
+locks
+ロック
+
+processes
+プロセス
+
+seconds
+秒
+
+signals
+シグナル

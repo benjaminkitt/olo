@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Activity Monitor shows resource units in German
+
+*06:38* — The limits table now shows Sekunden, Byte and Dateien. A larger gap separates the memory setting from the CPU buttons.
+
+![Activity Monitor shows resource units in German](2026-12-17/063834-activity-monitor-shows-resource-units-in-german.png)
+
+### Activity Monitor before translating resource units
+
+*06:38* — The German process inspector showed the kernel’s English unit names. The memory setting sat close to the CPU buttons.
+
+![Activity Monitor before translating resource units](2026-12-17/063833-activity-monitor-before-translating-resource-uni.png)
+
 ### Activity Monitor fits the translated tabs
 
 *05:41* — The inspector makes room for all seven tabs. In a narrower window, a menu lists the same pages.

@@ -35295,3 +35295,18 @@ User Signal 1
 
 User Signal 2
 Пользовательский сигнал 2
+
+bytes
+байт
+
+locks
+блокировок
+
+processes
+процессов
+
+seconds
+секунд
+
+signals
+сигналов

@@ -34702,3 +34702,18 @@ Signal utilisateur 1
 
 User Signal 2
 Signal utilisateur 2
+
+bytes
+octets
+
+locks
+verrous
+
+processes
+processus
+
+seconds
+secondes
+
+signals
+signaux

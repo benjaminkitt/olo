@@ -34698,3 +34698,18 @@ Benutzersignal 1
 
 User Signal 2
 Benutzersignal 2
+
+bytes
+Byte
+
+locks
+Sperren
+
+processes
+Prozesse
+
+seconds
+Sekunden
+
+signals
+Signale

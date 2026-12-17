@@ -34698,3 +34698,18 @@ Gebruikerssignaal 1
 
 User Signal 2
 Gebruikerssignaal 2
+
+bytes
+bytes
+
+locks
+vergrendelingen
+
+processes
+processen
+
+seconds
+seconden
+
+signals
+signalen

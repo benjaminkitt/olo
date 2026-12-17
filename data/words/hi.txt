@@ -34701,3 +34701,18 @@ User Signal 1
 
 User Signal 2
 उपयोगकर्ता सिग्नल 2
+
+bytes
+बाइट
+
+locks
+लॉक
+
+processes
+प्रक्रियाएँ
+
+seconds
+सेकंड
+
+signals
+सिग्नल

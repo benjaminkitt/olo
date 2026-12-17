@@ -34703,3 +34703,18 @@ Segnale utente 1
 
 User Signal 2
 Segnale utente 2
+
+bytes
+byte
+
+locks
+blocchi
+
+processes
+processi
+
+seconds
+secondi
+
+signals
+segnali

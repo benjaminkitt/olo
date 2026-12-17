@@ -34703,3 +34703,18 @@ Sinal de usuário 1
 
 User Signal 2
 Sinal de usuário 2
+
+bytes
+bytes
+
+locks
+bloqueios
+
+processes
+processos
+
+seconds
+segundos
+
+signals
+sinais
