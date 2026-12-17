@@ -15493,8 +15493,8 @@ Scheduler now
 Scientific Keypad
 科学计算键盘
 
-Score {} of 2000
-得分 {}，满分 2000
+Score {} of {}
+得分 {}，满分 {}
 
 Screen
 屏幕
@@ -34587,3 +34587,6 @@ Switch Project…
 
 Status Views
 状态视图
+
+{n} bytes
+other: {n} 字节

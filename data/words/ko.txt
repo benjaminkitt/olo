@@ -15493,8 +15493,8 @@ Scheduler now
 Scientific Keypad
 공학용 키패드
 
-Score {} of 2000
-2000점 만점에 {}점
+Score {} of {}
+{1}점 만점에 {0}점
 
 Screen
 화면
@@ -34587,3 +34587,6 @@ Switch Project…
 
 Status Views
 상태 보기
+
+{n} bytes
+other: {n}바이트

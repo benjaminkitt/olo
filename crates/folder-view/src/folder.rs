@@ -4058,19 +4058,14 @@ pub fn open_with_kind(entries: &[Entry]) -> Option<String> {
     olo_kit::open_with::kind_of(entries.iter().map(|e| (e.name.as_str(), e.is_dir)))
 }
 
-/// The list view's columns as they first are, together a few points
-/// narrower than a new window's list (560 points less its frame and
-/// scroll bar), so they don't scroll sideways there and Kind, the last,
-/// fills what's left: at 580 together, "PDF Document" was cut off under
-/// the scroll bar (QA, 2026-11-28). Modified holds the widest date
-/// ("Nov 28, 2026, 12:59 PM"), Size the widest size ("1023.9 MB"; a
-/// download's progress where it fits, `Entry::size_text_within`), Kind
-/// in a new window every kind, "Olo Settings Backup" and "Downloading,
-/// 99%" the widest (at 106, a review found them cut;
-/// `list_columns_fit_a_new_window`).
+/// A new 560 pt folder window has 538 pt for its columns after
+/// the frame, scroll bar and a little slack. Name gives Size and
+/// Modified room for the current language. Kind needs its full
+/// width for “Olo Settings Backup” and “Downloading, 99%”.
 pub fn list_columns() -> [Column; 4] {
     let modified = olo_kit::file_panel::modified_width();
-    [Column::new("Name", 342.0 - modified), Column::new("Size", 74.0).right(), Column::new("Modified", modified), Column::new("Kind", 122.0)]
+    let size = olo_kit::file_panel::size_width().max(74.0);
+    [Column::new("Name", 416.0 - modified - size), Column::new("Size", size).right(), Column::new("Modified", modified), Column::new("Kind", 122.0)]
 }
 
 #[cfg(test)]
@@ -4189,6 +4184,24 @@ mod tests {
         }
         assert_eq!(download(3_250_000, 10_485_760).size_text_within(room(1)), "3.1 MB");
         assert_eq!(download(3_250_000, 10_485_760).size_text_within(200.0), "3.1 of 10 MB");
+    }
+
+    #[test]
+    fn locale_figures_fit_the_size_column() {
+        crate::test_language::in_language("en", || {
+            for language in &olo_kit::words::LANGUAGES {
+                olo_kit::words::set(language.code);
+                let cols = list_columns();
+                let room = cols[1].width - 2.0 * m::CELL_INSET;
+                let total: f32 = cols.iter().map(|c| c.width).sum();
+                assert!(total + 4.0 <= 560.0 - 4.0 - SCROLL_BAR, "{}", language.code);
+                for n in [1, 999, 1000, 1021, 1022, 1023, 1023 << 20, (1024 << 20) - 1] {
+                    let text = crate::fs::format_size(n);
+                    let width = f32::from(style::text_width(text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
+                    assert!(width <= room, "{}: {text} needs {width}, had {room}", language.code);
+                }
+            }
+        });
     }
 
     #[test]

@@ -15551,8 +15551,8 @@ Scheduler now
 Scientific Keypad
 वैज्ञानिक कीपैड
 
-Score {} of 2000
-2000 में से {} अंक
+Score {} of {}
+{1} में से {0} अंक
 
 Screen
 स्क्रीन
@@ -34888,3 +34888,7 @@ Switch Project…
 
 Status Views
 स्थिति के दृश्य
+
+{n} bytes
+one: {n} बाइट
+other: {n} बाइट

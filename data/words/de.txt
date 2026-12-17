@@ -15551,8 +15551,8 @@ Aktueller Scheduler
 Scientific Keypad
 Wissenschaftlicher Ziffernblock
 
-Score {} of 2000
-Wert {} von 2000
+Score {} of {}
+Wert {} von {}
 
 Screen
 Bildschirm
@@ -22885,7 +22885,7 @@ tags
 Tags
 
 taken as at least {}% busy
-als mindestens zu {} % beschäftigt gezählt
+als mindestens zu {} % beschäftigt gezählt
 
 tan is undefined there
 tan ist dort nicht definiert
@@ -24040,7 +24040,7 @@ Einstellungen für {} …
 {} Geben Sie Ihr Passwort ein.
 
 {} Wh of {} Wh new ({}%)
-{} Wh von {} Wh neu ({} %)
+{} Wh von {} Wh neu ({} %)
 
 {} What’s looked in for codes, and where they go: Security ▸ Passwords.
 {} Wo nach Codes gesucht wird und wohin sie gehen: Sicherheit ▸ Passwords.
@@ -25294,7 +25294,7 @@ Im Papierkorb geblieben: {}.
 {} % Kontext
 
 {}% left (warns under {}%)
-{} % übrig (warnt unter {} %)
+{} % übrig (warnt unter {} %)
 
 {}% of RAM
 {} % RAM
@@ -25303,13 +25303,13 @@ Im Papierkorb geblieben: {}.
 {} % Kernlast
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
-{} % der Handballen erkannt, {} % der Finger für Handballen gehalten, bei zurückgehaltenen Berührungen
+{} % der Handballen erkannt, {} % der Finger für Handballen gehalten, bei zurückgehaltenen Berührungen
 
 {}% of the time
-{} % der Zeit
+{} % der Zeit
 
 {}% of the time, waking in {} µs
-{} % der Zeit, Aufwachen in {} µs
+{} % der Zeit, Aufwachen in {} µs
 
 {}% of {} packets
 {} % von {} Paketen
@@ -25408,7 +25408,7 @@ Kontingent von {}
 {}, {} %
 
 {}, {}% of its life used
-{}, {} % seiner Lebensdauer verbraucht
+{}, {} % seiner Lebensdauer verbraucht
 
 {}. Click to pause or stop.
 {}. Klicken, um zu pausieren oder zu stoppen.
@@ -34649,7 +34649,7 @@ Belegt auf {}
 {} freiwillig, {} erzwungen
 
 {}% sure
-{}% sicher
+{} % sicher
 
 {}: {} to {}, now {}
 {}: {} bis {}, jetzt {}
@@ -34885,3 +34885,7 @@ Projekt wechseln …
 
 Status Views
 Statusansichten
+
+{n} bytes
+one: {n} Byte
+other: {n} Byte

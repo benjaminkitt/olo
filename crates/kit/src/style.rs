@@ -822,7 +822,7 @@ fn end_at_a_word(text: &str, end: usize) -> usize {
 /// separator with nothing after it looks unfinished; Codex's look at
 /// Notifications' waiting rows, 2026-11-19).
 fn cut_short(text: &str, end: usize) -> String {
-    let kept = text[..end].trim_end();
+    let kept = text[..olo_interface::before_number(text, end)].trim_end();
     // (Nor after an ellipsis of the text's own: "Downloading……" was two.)
     let bare = kept.trim_end_matches(['—', '–', '-', ':', ';', ',', '·', '/', '|', '…']).trim_end();
     format!("{}…", if bare.is_empty() { kept } else { bare })
@@ -1527,7 +1527,7 @@ pub fn label_runs_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align
     let ellipsis = g.text_system().shape_line("…".into(), px(font_size), &[ellipsis_run(&runs[0])], None).width;
     let mut end = line.index_for_x(max_width - ellipsis).unwrap_or(text.len());
     loop {
-        let cut = text[..end].trim_end();
+        let cut = text[..olo_interface::before_number(&text, end)].trim_end();
         // The runs as far as the cut, then the ellipsis.
         let mut cut_runs: Vec<TextRun> = Vec::new();
         let mut at = 0;
@@ -1838,26 +1838,16 @@ pub fn card(g: &mut Painter, r: Bounds<Pixels>, palette: &Palette, hover: bool, 
     g.paint_quad(olo_interface::fill(r, fill).corner_radii(radius).border_widths(hairline(g)).border_color(edge));
 }
 
-/// `n` with commas between its thousands ("12,345").
+pub use olo_kit_base::numbers::{decimal_mark, english_integer, fixed, integer, percent};
+
+/// A count in the window language, for example “12,345” in English.
 pub fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
+    integer(n as u64)
 }
 
 /// A reading rounded to one decimal place in the current language.
 pub fn decimal(v: f64) -> String {
-    let value = format!("{v:.1}");
-    match crate::words::current().code {
-        "de" | "es" | "fr" | "it" | "nl" | "pt-BR" | "ru" => value.replace('.', ","),
-        _ => value,
-    }
+    fixed(v, 1)
 }
 
 /// A rubber-band selection rectangle (Tracker, desktop, any list): a
@@ -2389,6 +2379,58 @@ pub fn paint_swatch(g: &mut Painter, b: Bounds<Pixels>, color: Hsla, p: &Palette
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn locale_figures_stay_together_in_short_and_wrapped_labels() {
+        let ts = crate::thread_text_system();
+        let font = ui_font(FontWeight::NORMAL);
+        let id = ts.resolve_font(&font);
+        assert_eq!(cut_short("build123456.log", 8), "build123…");
+        assert_eq!(cut_short("Olo 2026.12.17 notes", 9), "Olo…");
+        assert_eq!(cut_short("Host 192.168.0.1", 10), "Host…");
+        assert_eq!(cut_short("1.234.567", 5), "…");
+        assert_eq!(fit_name_overflow_chars("123456789.txt", |s| s.chars().count() <= 9), "12…89.txt");
+        for scale in [1.0, 1.5, 2.0] {
+            let size = PLAIN_SIZE * scale;
+            for space in ['\u{a0}', '\u{202f}'] {
+                assert!(ts.glyph_for_char(id, space).is_some(), "{space:?}");
+                assert!(ts.advance(id, px(size), space).unwrap().width > px(0.0));
+            }
+            for figure in ["12 345,6 %", "12 345,6 %", "12,345.6%", "1.206", "120 MB", "100%"] {
+                let text = format!("CPU {figure} busy");
+                let run = TextRun { len: text.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+                let width = crate::para::line(figure, size, font.clone(), Hsla::default(), None).w + 1.0;
+                let para = crate::para::Para::new(&text, size, &[run], width, None);
+                let line = &para.lines[0];
+                for b in line.wrap_boundaries() {
+                    let at = line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index;
+                    assert!(at <= 4 || at >= 4 + figure.len(), "{text:?} at {at}");
+                }
+                for w in 1..(width * 2.0) as usize {
+                    let cut = fit_with(&ts, text.clone().into(), size, &font, px(w as f32));
+                    assert!(!cut.contains('1') || cut.contains(figure), "{text:?} became {cut:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn locale_figures_in_menu_counts() {
+        crate::test_language::in_language("de", || {
+            for (code, small, large) in [
+                ("de", "1.206", "1.234.567"),
+                ("es", "1206", "1.234.567"),
+                ("it", "1206", "1.234.567"),
+                ("hi", "1,206", "12,34,567"),
+                ("fr", "1 206", "1 234 567"),
+                ("ru", "1 206", "1 234 567"),
+                ("ja", "1,206", "1,234,567"),
+            ] {
+                crate::words::set(code);
+                assert_eq!([1206, 1234567].map(thousands), [small, large], "{code}");
+            }
+        });
+    }
+
     #[test]
     fn decimals_follow_the_language_of_the_window() {
         crate::test_language::in_language("de", || {

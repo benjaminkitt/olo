@@ -1298,6 +1298,25 @@ mod olo_shaping_speed {
     }
 
     #[test]
+    fn locale_figures_keep_their_units_on_the_last_row() {
+        let ts = WindowTextSystem::new(TextSystem::standalone());
+        let run = |len| TextRun {
+            len, font: crate::font("Noto Sans"), color: crate::black(), background_color: None, underline: None, strikethrough: None, size: None,
+        };
+        let shape = |s: &'static str| ts.shape_line(s.into(), px(12.0), &[run(s.len())], None);
+        for (text, room, expected) in [
+            ("CPU 12 345,6 % busy", "CPU 12 345,6 %", "CPU…"),
+            ("Used 120 MB today", "Used 120 MB", "Used…"),
+            ("1234567890 today", "12345…", "12345…"),
+        ] {
+            let cut = ts.shape_text(text.into(), px(12.0), &[run(text.len())], Some(shape(room).width + px(0.1)), Some(1)).unwrap();
+            let actual: Vec<_> = cut[0].runs().iter().flat_map(|r| r.glyphs.iter().map(|g| g.id)).collect();
+            let drawn: Vec<_> = shape(expected).runs.iter().flat_map(|r| r.glyphs.iter().map(|g| g.id)).collect();
+            assert_eq!(actual, drawn, "{text} should read {expected}");
+        }
+    }
+
+    #[test]
     fn a_clamped_hard_break_draws_an_ellipsis_without_a_wrap_width() {
         let ts = WindowTextSystem::new(TextSystem::standalone());
         let run = |len| TextRun {

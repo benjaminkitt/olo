@@ -15493,8 +15493,8 @@ Scheduler now
 Scientific Keypad
 科學計算鍵盤
 
-Score {} of 2000
-得分 {}，滿分 2000
+Score {} of {}
+得分 {}，滿分 {}
 
 Screen
 螢幕
@@ -34587,3 +34587,6 @@ Switch Project…
 
 Status Views
 狀態檢視
+
+{n} bytes
+other: {n} 位元組

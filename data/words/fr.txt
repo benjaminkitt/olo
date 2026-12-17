@@ -15551,8 +15551,8 @@ Ordonnanceur actuel
 Scientific Keypad
 Pavé scientifique
 
-Score {} of 2000
-Score {} sur 2000
+Score {} of {}
+Score {} sur {}
 
 Screen
 Écran
@@ -22885,7 +22885,7 @@ tags
 étiquettes
 
 taken as at least {}% busy
-compté comme occupé à au moins {} %
+compté comme occupé à au moins {} %
 
 tan is undefined there
 tan n’est pas définie à cet endroit
@@ -24040,7 +24040,7 @@ Réglages {}…
 {} Saisissez votre mot de passe.
 
 {} Wh of {} Wh new ({}%)
-{} Wh sur {} Wh neuve ({} %)
+{} Wh sur {} Wh neuve ({} %)
 
 {} What’s looked in for codes, and where they go: Security ▸ Passwords.
 {} Où les codes sont cherchés et où ils vont : Sécurité ▸ Passwords.
@@ -25294,7 +25294,7 @@ Resté dans la corbeille : {}.
 {} % contexte
 
 {}% left (warns under {}%)
-{} % restants (alerte sous {} %)
+{} % restants (alerte sous {} %)
 
 {}% of RAM
 {} % RAM
@@ -25303,13 +25303,13 @@ Resté dans la corbeille : {}.
 {} % d’un cœur
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
-{} % des paumes détectées, {} % des doigts pris pour des paumes, sur les touchers mis de côté
+{} % des paumes détectées, {} % des doigts pris pour des paumes, sur les touchers mis de côté
 
 {}% of the time
-{} % du temps
+{} % du temps
 
 {}% of the time, waking in {} µs
-{} % du temps, réveil en {} µs
+{} % du temps, réveil en {} µs
 
 {}% of {} packets
 {} % sur {} paquets
@@ -25408,7 +25408,7 @@ quota de {}
 {}, {} %
 
 {}, {}% of its life used
-{}, {} % de sa durée de vie utilisée
+{}, {} % de sa durée de vie utilisée
 
 {}. Click to pause or stop.
 {}. Cliquez pour mettre en pause ou arrêter.
@@ -34653,7 +34653,7 @@ urgents : {}
 {} volontaires, {} forcés
 
 {}% sure
-Fiabilité de {} %
+Fiabilité de {} %
 
 {}: {} to {}, now {}
 {} : de {} à {}, actuellement {}
@@ -34889,3 +34889,7 @@ Changer de projet…
 
 Status Views
 Vues d’état
+
+{n} bytes
+one: {n} octet
+other: {n} octets

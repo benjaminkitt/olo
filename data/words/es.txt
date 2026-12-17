@@ -15551,8 +15551,8 @@ Planificador actual
 Scientific Keypad
 Teclado científico
 
-Score {} of 2000
-Puntuación {} de 2000
+Score {} of {}
+Puntuación {} de {}
 
 Screen
 Pantalla
@@ -22885,7 +22885,7 @@ tags
 etiquetas
 
 taken as at least {}% busy
-contado como ocupado al menos un {} %
+contado como ocupado al menos un {} %
 
 tan is undefined there
 tan no está definida ahí
@@ -24040,7 +24040,7 @@ Ajustes de {}…
 {} Escribe tu contraseña.
 
 {} Wh of {} Wh new ({}%)
-{} Wh de {} Wh nueva ({} %)
+{} Wh de {} Wh nueva ({} %)
 
 {} What’s looked in for codes, and where they go: Security ▸ Passwords.
 {} Dónde se buscan los códigos y adónde van: Seguridad ▸ Passwords.
@@ -25294,7 +25294,7 @@ No se importaron {}. «{}»: {}
 {} % contexto
 
 {}% left (warns under {}%)
-Queda un {} % (avisa por debajo del {} %)
+Queda un {} % (avisa por debajo del {} %)
 
 {}% of RAM
 {} % de RAM
@@ -25303,13 +25303,13 @@ Queda un {} % (avisa por debajo del {} %)
 {} % de un núcleo
 
 {}% of palms caught, {}% of fingers taken for palms, on touches kept back
-{} % de palmas detectadas, {} % de dedos tomados por palmas, en toques apartados
+{} % de palmas detectadas, {} % de dedos tomados por palmas, en toques apartados
 
 {}% of the time
-{} % del tiempo
+{} % del tiempo
 
 {}% of the time, waking in {} µs
-{} % del tiempo, despertando en {} µs
+{} % del tiempo, despertando en {} µs
 
 {}% of {} packets
 {} % de {} paquetes
@@ -25408,7 +25408,7 @@ cuota de {}
 {}, {} %
 
 {}, {}% of its life used
-{}, {} % de su vida útil usado
+{}, {} % de su vida útil usado
 
 {}. Click to pause or stop.
 {}. Haz clic para pausar o detener.
@@ -34654,7 +34654,7 @@ urgentes: {}
 {} voluntarios, {} forzados
 
 {}% sure
-{} % de certeza
+{} % de certeza
 
 {}: {} to {}, now {}
 {}: de {} a {}, ahora {}
@@ -34890,3 +34890,7 @@ Cambiar de proyecto…
 
 Status Views
 Vistas de estado
+
+{n} bytes
+one: {n} byte
+other: {n} bytes

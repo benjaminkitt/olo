@@ -2597,8 +2597,15 @@ past a width (and noted, as `cut` asks); `para::Para` wraps text to a
 width paragraph by paragraph, as wide as its widest line, and finds
 which byte is under a point (`index_at`) and where a range of it is
 (`rects_of`, for a selection; `rows_of`). With a row limit, the last
-row ends in an ellipsis when text was cut. The measured width follows
-the visible rows, and links in the cut text have no hit area. Shape when
+row ends in an ellipsis when text was cut. Here and in kit labels,
+`olo_interface::before_number` moves an end cut before a grouped or
+decimal figure, a percentage or a number joined to its unit with a
+no-break space. “CPU 12 345,6 % busy” can shorten to “CPU…” without
+leaving a misleading “CPU 12…”. Dotted versions and addresses follow
+the same rule. A cell containing only “1.234.567” shows just the ellipsis
+if the number cannot fit. Plain digits in names and the middle
+cut in a filename keep their usual rules. This does not change wrapping.
+The measured width follows the visible rows, and links in the cut text have no hit area. Shape when
 what's shown changes, keep it, paint it each frame: shaping is the cost.
 `person::picture` is someone's photograph, or their initials on a
 colour of their own, round; `person::nobody` a head and shoulders for
@@ -3429,7 +3436,7 @@ a quotation or a bulleted, numbered or task list, by their marks.
    neighbour (agents still read the whole text), never just after a
    space, dash or stop ("Token Pool…", not "Token Pool —…": a separator
    with nothing after it looks unfinished). Counts people read have
-   their thousands separated, `style::thousands(n)` ("30,001 actions").
+   digit grouping in the window language (`style::thousands(n)`).
    Fonts: `style::ui_font(weight)` and `style::mono_font(weight)`, at
    `PLAIN_SIZE` (12), `DETAIL_SIZE` (11: a subtitle, a caption, a chip)
    or `SMALL_SIZE` (10.5: graphs' labels, headings in capitals); a
@@ -6199,11 +6206,38 @@ it.
   (`STACKED_PAIR`, now 0, `STACKED_GAP`); asked its least
   and most widths (`MinContent`, `MaxContent`), it says its own
   (`facts_widths`: stacked at the least, side by side at the most). `style::card(window, r, p, hover, selected)` paints a
-  card's paper and shadow. `style::thousands(n)` writes "12,345".
-  `style::decimal(v)` rounds a reading to one decimal place in the
-  window’s language ("2,0" in German, "2.0" in Japanese). Pass the
-  result to `tr!` when the unit belongs in the translation, as on the
-  Watchdog tab in Performance preferences.
+  card's paper and shadow.
+- For counts use `style::thousands(usize)`, `style::integer(n)` for larger
+  unsigned values, or `words::grouped_count` for a count with a noun.
+  The value chooses the plural form. Sort on that value and copy the text
+  shown. Leave PIDs, ports, build numbers and settings such as MTU
+  ungrouped. A size that rounds to 1,024 KB displays as 1.0 MB in English.
+  `style::fixed(v, places)` rounds before grouping. `style::decimal(v)`
+  keeps one decimal place. `style::percent(v, places)` takes percentage
+  points (7.5 for 7.5%). If a translation includes the percent sign,
+  pass only the figure. Use `files::byte_count` for an exact size and
+  `files::format_size` for a scaled one. Allow `file_panel::size_width()`
+  for the Size column, including its insets. Keep stored values independent
+  of the window language. A field can accept `style::decimal_mark()`
+  alongside a plain dot. Use `style::english_integer` in English reports.
+
+  The kit uses the Latin digit patterns in Unicode CLDR 48.0.0
+  (`cldr-numbers-full/main/<locale>/numbers.json`, `pt` for Brazil).
+  Groups start at the right. The minimum is the number of digits
+  needed before the first separator. NBSP is U+00A0 and narrow NBSP
+  is U+202F.
+
+  | Language | Decimal | Group | Group sizes | Minimum | Before % |
+  |---|---|---|---|---|---|
+  | en, ja, ko, zh-Hans, zh-Hant | . | , | 3 | 1 | none |
+  | hi | . | , | 3 then 2 | 1 | none |
+  | de | , | . | 3 | 1 | NBSP |
+  | es | , | . | 3 | 2 | NBSP |
+  | it | , | . | 3 | 2 | none |
+  | nl, pt-BR | , | . | 3 | 1 | none |
+  | fr | , | narrow NBSP | 3 | 1 | NBSP |
+  | ru | , | NBSP | 3 | 1 | NBSP |
+
 - `menu::shortcut_command(cx, keystroke)`: the menu bar command
   a keystroke chooses, for a view that takes the keys itself and lets
   one through (Agent Screens' ⌘K while controlling). An item that's

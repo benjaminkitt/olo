@@ -798,19 +798,6 @@ impl IntoElement for Header {
     }
 }
 
-/// A number with thousands set apart ("12,345"), as counts in menus are.
-fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 impl IntoElement for FilterBar {
     fn into_element(self) -> Element {
         let keys_owned: Vec<String> = keys(&self.facets).iter().map(|k| k.to_string()).collect();
@@ -878,7 +865,7 @@ impl IntoElement for FilterBar {
                     menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
                     // How many have it, where a shortcut would be.
                     if let Some(n) = v.count {
-                        menu = menu.keys(thousands(n));
+                        menu = menu.keys(style::thousands(n));
                     }
                 }
                 let (facet, text, keys, on_change) = (facet.clone(), text.clone(), keys.clone(), on_change.clone());
@@ -988,8 +975,6 @@ mod tests {
         let got: Vec<(usize, bool, bool)> = r.iter().map(|r| (r.len, r.color == red, r.background_color.is_some())).collect();
         assert_eq!(got, vec![(2, true, false), (2, true, true), (4, false, true), (7, false, false)]);
         assert_eq!(r.iter().map(|r| r.len).sum::<usize>(), text.len());
-        assert_eq!(thousands(1234567), "1,234,567");
-        assert_eq!(thousands(12), "12");
     }
 
     /// In room for them, in one row as they are; wrapped, each row's last

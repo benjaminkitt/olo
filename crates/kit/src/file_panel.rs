@@ -53,6 +53,28 @@ use crate::{
 /// A good window size for a panel.
 pub const PANEL_SIZE: (f32, f32) = (560.0, 420.0);
 
+/// A grouped byte count can be wider than a scaled size. Try all
+/// three Russian byte forms and the last whole MB before a GB.
+pub fn size_width() -> f32 {
+    thread_local! {
+        static SAVED: std::cell::Cell<Option<(&'static str, f32)>> = const { std::cell::Cell::new(None) };
+    }
+    let language = crate::words::current().code;
+    if let Some((code, width)) = SAVED.get()
+        && code == language
+    {
+        return width;
+    }
+    let width = [1020, 1021, 1022, 1023, 1023 << 20]
+        .into_iter()
+        .map(|n| f32::from(style::text_width(files::format_size(n), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))))
+        .fold(0.0, f32::max)
+        .ceil()
+        + 2.0 * m::CELL_INSET;
+    SAVED.set(Some((language, width)));
+    width
+}
+
 /// Width in points for a Modified column, including the cell insets.
 /// Measure once per language on this looper. Keep the column still
 /// when the clock switches between 12 and 24 hours.
@@ -1030,7 +1052,7 @@ impl View for PanelView {
 
         // The list: Name takes what the others leave (no sideways
         // scrolling).
-        let (kind_w, size_w, modified_w) = (96.0, 72.0, modified_width());
+        let (kind_w, size_w, modified_w) = (96.0, size_width().max(72.0), modified_width());
         let name_w = (width - kind_w - size_w - modified_w - SCROLL_BAR - 6.0).floor().max(120.0);
         let columns = [Column::new(COLUMNS[0], name_w), Column::new(COLUMNS[1], kind_w), Column::new(COLUMNS[2], size_w).right(), Column::new(COLUMNS[3], modified_w)];
         let message = match (&self.error, self.loading) {

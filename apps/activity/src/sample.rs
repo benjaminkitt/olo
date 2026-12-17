@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use olo_kit::style;
 use olo_system::procs::{Before, Known, gpu_clients, processes, socket_owners, traffic};
 pub use olo_system::procs::{GpuClient, Proc, users};
 use olo_theme::Hue;
@@ -42,19 +43,19 @@ pub enum Unit {
 impl Unit {
     pub fn format(self, v: f64) -> String {
         match self {
-            Unit::Percent => format!("{v:.1}%"),
+            Unit::Percent => style::percent(v, 1),
             Unit::Bytes => olo_kit::files::format_size(v.max(0.0) as u64),
             // Under a kilobyte reads as part of one, not in bytes.
             Unit::Rate if v <= 0.0 => "0 KB/s".into(),
             Unit::Rate if v < 1024.0 => "<1 KB/s".into(),
             Unit::Rate => format!("{}/s", olo_kit::files::format_size(v.max(0.0) as u64)),
-            Unit::Count => format!("{v:.0}"),
-            Unit::PerSecond => format!("{v:.0}/s"),
-            Unit::Watts => format!("{v:.1} W"),
-            Unit::Celsius => format!("{v:.1} °C"),
-            Unit::Rpm => format!("{v:.0} rpm"),
-            Unit::Megahertz => format!("{v:.0} MHz"),
-            Unit::Load => format!("{v:.2}"),
+            Unit::Count => style::fixed(v, 0),
+            Unit::PerSecond => format!("{}/s", style::fixed(v, 0)),
+            Unit::Watts => format!("{} W", style::fixed(v, 1)),
+            Unit::Celsius => format!("{} °C", style::fixed(v, 1)),
+            Unit::Rpm => format!("{} rpm", style::fixed(v, 0)),
+            Unit::Megahertz => format!("{} MHz", style::fixed(v, 0)),
+            Unit::Load => style::fixed(v, 2),
         }
     }
 }

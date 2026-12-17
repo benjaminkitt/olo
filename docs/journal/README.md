@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Activity Monitor uses German number formats
+
+*10:52* — The same display now shows 1.902 dropped frames and 16,7 ms per frame.
+
+![Activity Monitor uses German number formats](2026-12-17/105256-activity-monitor-uses-german-number-formats.png)
+
+### Activity Monitor before local number formats
+
+*10:52* — The German Displays tab used a comma in the count of dropped frames and a point in the frame times.
+
+![Activity Monitor before local number formats](2026-12-17/105255-activity-monitor-before-local-number-formats.png)
+
 ### Minimized windows stay in the bundle
 
 *10:10* — Deskbar’s hollow diamond marks Untitled 3 and Untitled 6. Choose either row to restore that document. Hiding and showing StyledEdit brings the whole bundle back.

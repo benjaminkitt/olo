@@ -5162,7 +5162,7 @@ Scheduled
 Scheduler
 Scheduler now
 Scientific Keypad
-Score {} of 2000
+Score {} of {}
 Screen
 Screen Recordings
 Screen Saver
@@ -11527,3 +11527,4 @@ Section 7
 Section 8
 Switch Project…
 Status Views
+{n} bytes

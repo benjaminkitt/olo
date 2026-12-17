@@ -15551,8 +15551,8 @@ Scheduler attuale
 Scientific Keypad
 Tastierino scientifico
 
-Score {} of 2000
-Punteggio: {} su 2000
+Score {} of {}
+Punteggio: {} su {}
 
 Screen
 Schermo
@@ -34890,3 +34890,7 @@ Cambia progetto…
 
 Status Views
 Viste di stato
+
+{n} bytes
+one: {n} byte
+other: {n} byte

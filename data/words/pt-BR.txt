@@ -15551,8 +15551,8 @@ Escalonador atual
 Scientific Keypad
 Teclado científico
 
-Score {} of 2000
-Pontuação: {} de 2000
+Score {} of {}
+Pontuação: {} de {}
 
 Screen
 Tela
@@ -34890,3 +34890,7 @@ Alternar projeto…
 
 Status Views
 Visualizações de status
+
+{n} bytes
+one: {n} byte
+other: {n} bytes

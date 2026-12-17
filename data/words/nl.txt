@@ -15551,8 +15551,8 @@ Huidige scheduler
 Scientific Keypad
 Wetenschappelijk toetsenblok
 
-Score {} of 2000
-Score {} van 2000
+Score {} of {}
+Score {} van {}
 
 Screen
 Scherm
@@ -34885,3 +34885,7 @@ Van project wisselen…
 
 Status Views
 Statusweergaven
+
+{n} bytes
+one: {n} byte
+other: {n} bytes

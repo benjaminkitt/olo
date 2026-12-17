@@ -15493,8 +15493,8 @@ Scheduler now
 Scientific Keypad
 関数キーパッド
 
-Score {} of 2000
-スコア：{} / 2000
+Score {} of {}
+スコア：{} / {}
 
 Screen
 画面
@@ -34587,3 +34587,6 @@ Switch Project…
 
 Status Views
 ステータスの表示
+
+{n} bytes
+other: {n}バイト
