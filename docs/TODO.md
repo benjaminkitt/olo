@@ -188,6 +188,22 @@ something nobody here has is in "Blocked", with what it waits for.
   offers are sent as false. No new words. v2026.12.17's saved
   session, with a Settings tab selected, came back on the Start
   Page.
+- **Browser: an error page starts blank in a short tile (P2, found
+  by browser-1 at 18:44 UTC on 2026-12-17).** On a 1280×800 desktop,
+  a window showing “Can’t reach …” tiled into a horizontal third has
+  a 130 px document, and the engine's `templates/error.html` starts
+  with 132 px of top padding, so the first screen is empty and the
+  reason and both actions are a scroll away. Opening the same link
+  in the short tile looks right only because the action button
+  takes focus and is scrolled to. The template is the engine's own,
+  unchanged in the fourteen and fifteen patch sets. The lead's
+  design at 18:45 UTC: the top space follows the document's height
+  (`min(132px, 21vh)`); a document too short for the icon, heading,
+  reason and actions drops the icon and uses 12 px above and below,
+  so all three show at scroll 0 in the horizontal third at 1×, 1.5×
+  and 2×; more than fits scrolls from the heading; no words change.
+  Engine patch 0016, browser-1's after 0015, facts and plan first.
+  It joins a release only once approved and frozen.
 - **Pull requests #123, #124 and #125 (one contributor, opened
   2026-12-17 at 12:14 UTC).** They waited six hours for a first
   answer: the watch reported them, ended, and the lead did not pick
