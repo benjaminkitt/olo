@@ -90,6 +90,7 @@ fn invalid(reason: &'static str) -> io::Error {
 
 struct Scan<'a> {
     signed: Option<&'a Manifest>,
+    release_prefix: Option<&'a Path>,
     buffer: Vec<u8>,
     done: u64,
     total: u64,
@@ -98,7 +99,7 @@ struct Scan<'a> {
 
 impl<'a> Scan<'a> {
     fn new(signed: Option<&'a Manifest>, total: u64, update: &'a mut dyn FnMut(u64, u64) -> bool) -> Self {
-        Self { signed, buffer: vec![0; 128 * 1024], done: 0, total, update }
+        Self { signed, release_prefix: None, buffer: vec![0; 128 * 1024], done: 0, total, update }
     }
 
     fn progress(&mut self, read: u64) -> io::Result<()> {
@@ -111,7 +112,11 @@ impl<'a> Scan<'a> {
 }
 
 fn artifact(path: &Path, name: &str, scan: &mut Scan<'_>) -> io::Result<Artifact> {
-    let mut file = OpenOptions::new().read(true).custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32).open(path)?;
+    let file = OpenOptions::new().read(true).custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32).open(path)?;
+    scan_file(file, name, scan)
+}
+
+fn scan_file(mut file: File, name: &str, scan: &mut Scan<'_>) -> io::Result<Artifact> {
     let info = file.metadata()?;
     if !info.is_file() || info.mode() & 0o6022 != 0 {
         return Err(invalid("Unexpected file or permissions in Browser package"));
@@ -146,12 +151,33 @@ fn check_directory(info: &fs::Metadata) -> io::Result<()> {
     Ok(())
 }
 
+// An older olo-release inherits Fedora's 0002 umask. Only Browser can
+// repair this mode, inside its own release, after verifying the manifest.
+fn check_installed_directory(path: &Path, dir: &Path, scan: &Scan<'_>) -> io::Result<()> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags, fchmod, openat2};
+    let info = path.symlink_metadata()?;
+    if let (Some(prefix), Some(signed)) = (scan.release_prefix, scan.signed)
+        && info.is_dir()
+        && info.mode() & 0o7777 == 0o775
+        && signed.files.keys().any(|file| Path::new(file).parent().is_some_and(|parent| parent.starts_with(dir)))
+    {
+        let relative = path.strip_prefix(prefix).map_err(|_| invalid("Unexpected Browser installation prefix"))?;
+        let directory = File::from(openat2(File::open(prefix)?, relative, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS)?);
+        let opened = directory.metadata()?;
+        if opened.uid() == rustix::process::geteuid().as_raw() && opened.dev() == info.dev() && opened.ino() == info.ino() && opened.mode() == info.mode() {
+            fchmod(&directory, Mode::from_raw_mode(0o755))?;
+        }
+        return check_directory(&path.symlink_metadata()?);
+    }
+    check_directory(&info)
+}
+
 fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, Artifact>, scan: &mut Scan<'_>) -> io::Result<()> {
     if dir.components().count() > 24 || files.len() > 16384 {
         return Err(invalid("Browser package has too many entries"));
     }
     let path = root.join(dir);
-    check_directory(&path.symlink_metadata()?)?;
+    check_installed_directory(&path, dir, scan)?;
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let name = dir.join(entry.file_name());
@@ -248,13 +274,60 @@ pub fn running_version() -> Option<PathBuf> {
     exe.ends_with(BROWSER).then(|| root.to_owned())
 }
 
+fn running_release(exe: &Path) -> io::Result<Option<(&Path, &'static str)>> {
+    let Some(version) = option_env!("OLO_RELEASE_VERSION") else { return Ok(None) };
+    let prefix = exe.parent().and_then(Path::parent).ok_or_else(|| invalid("Missing Browser installation prefix"))?;
+    Ok(Some((prefix, version)))
+}
+
+/// Setup and older updaters copy share/olo one file at a time. Give each
+/// release its own receipt so installing it can't redirect a running UI.
+pub fn bundled_version() -> io::Result<Option<PathBuf>> {
+    if let Some(root) = running_version() {
+        return Ok(Some(root));
+    }
+    let exe = env::current_exe()?;
+    let Some((prefix, version)) = running_release(&exe)? else { return Ok(None) };
+    release_directory(prefix, version).map(Some)
+}
+
+fn release_directory(prefix: &Path, version: &str) -> io::Result<PathBuf> {
+    if !version.starts_with(|c: char| c.is_ascii_alphanumeric()) || !version.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+        return Err(invalid("Invalid Browser release name"));
+    }
+    let base = prefix.join("share/olo/Browser/Engine");
+    let receipt = bounded(base.join("Releases").join(version), 65)?;
+    let Some(digest) = receipt.strip_suffix(b"\n") else { return Err(invalid("Incomplete Browser receipt")) };
+    if digest.len() != 64 || !digest.iter().all(u8::is_ascii_hexdigit) {
+        return Err(invalid("Invalid Browser receipt"));
+    }
+    let root = base.join("Versions").join(std::str::from_utf8(digest).map_err(|_| invalid("Invalid Browser receipt"))?);
+    if !root.symlink_metadata()?.is_dir() {
+        return Err(invalid("Expected a Browser version directory"));
+    }
+    Ok(root)
+}
+
 impl Installation {
     pub fn verify(root: &Path) -> io::Result<Self> {
         Self::open(root, &trust()?, None)
     }
 
+    /// Check what Setup will install, including the copy launched by Deskbar.
+    pub fn verify_release(prefix: &Path) -> io::Result<Self> {
+        if cfg!(any(debug_assertions, feature = "development")) {
+            return Err(invalid("A development build cannot verify an Olo release"));
+        }
+        let version = option_env!("OLO_RELEASE_VERSION").ok_or_else(|| invalid("Missing Browser release name"))?;
+        let root = release_directory(prefix, version)?;
+        Self::open(&root, &trust()?, Some(File::open(prefix.join(BROWSER))?))
+    }
+
     pub(crate) fn for_browser(root: &Path, mut progress: impl FnMut(u64, u64) -> bool) -> io::Result<Self> {
-        Self::inspect(root, &trust()?, Some(&env::current_exe()?), &mut progress)
+        // An update may already have replaced bin/olo-browser. Check the
+        // executable that opened this window, even after its last unlink.
+        let exe = env::current_exe()?;
+        Self::inspect(root, &trust()?, Some(File::open("/proc/self/exe")?), running_release(&exe)?, &mut progress)
     }
 
     /// About Browser uses the same checks as launch. Call on a worker.
@@ -263,14 +336,13 @@ impl Installation {
         Self::for_browser(root, progress).map(drop)
     }
 
-    fn open(root: &Path, key: &VerifyingKey, ui: Option<&Path>) -> io::Result<Self> {
-        Self::inspect(root, key, ui, &mut |_, _| true)
+    fn open(root: &Path, key: &VerifyingKey, ui: Option<File>) -> io::Result<Self> {
+        Self::inspect(root, key, ui, None, &mut |_, _| true)
     }
 
-    fn inspect(root: &Path, key: &VerifyingKey, ui: Option<&Path>, progress: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Self> {
+    fn inspect(root: &Path, key: &VerifyingKey, ui: Option<File>, release: Option<(&Path, &str)>, progress: &mut dyn FnMut(u64, u64) -> bool) -> io::Result<Self> {
         let root = root.canonicalize()?;
-        let lock = File::open(&root)?;
-        check_directory(&lock.metadata()?)?;
+        let lock = OpenOptions::new().read(true).custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32).open(&root)?;
         lock.try_lock_shared()?;
         let body = bounded(root.join(MANIFEST), MAX_MANIFEST)?;
         let sig = bounded(root.join(SIGNATURE), 64)?;
@@ -294,15 +366,27 @@ impl Installation {
         let bytes = manifest.files.values().try_fold(0u64, |size, artifact| size.checked_add(artifact.size)).ok_or_else(|| invalid("Invalid Browser package size"))?;
         // The signed inventory includes the window executable. Hash it
         // separately only when the caller runs a different copy.
-        let ui = ui.filter(|path| *path != root.join(BROWSER));
+        let mut ui = ui;
+        if let Some(file) = &ui {
+            let running = file.metadata()?;
+            let bundled = root.join(BROWSER).symlink_metadata()?;
+            if running.dev() == bundled.dev() && running.ino() == bundled.ino() {
+                ui = None;
+            }
+        }
         let ui_size = if ui.is_some() { manifest.files.get(BROWSER).map_or(0, |file| file.size) } else { 0 };
         let mut scan = Scan::new(Some(&manifest), bytes.saturating_add(ui_size), progress);
+        if let Some((prefix, version)) = release
+            && release_directory(prefix, version).as_ref().ok() == Some(&root)
+        {
+            scan.release_prefix = Some(prefix);
+        }
         scan.progress(0)?;
         if inventory(&root, &mut scan)? != manifest.files {
             return Err(invalid("Browser package contents changed after signing"));
         }
-        if let Some(path) = ui
-            && artifact(path, BROWSER, &mut scan)? != manifest.files[BROWSER]
+        if let Some(file) = ui
+            && scan_file(file, BROWSER, &mut scan)? != manifest.files[BROWSER]
         {
             return Err(invalid("Browser and the installed engine belong to different builds"));
         }
@@ -433,6 +517,90 @@ mod tests {
     }
 
     #[test]
+    fn an_old_updater_with_umask_002_can_open_only_its_signed_browser() {
+        let home = tempfile::tempdir().unwrap();
+        let prefix = home.path();
+        let base = prefix.join("share/olo/Browser/Engine");
+        let version = "2026.12.17-b181";
+        let key = SigningKey::from_bytes(&[8; 32]);
+        let stage = staged(prefix, "stage", &key);
+        let digest = Installation::open(&stage, &key.verifying_key(), None).unwrap().digest;
+        let root = base.join("Versions").join(&digest);
+        fs::create_dir_all(base.join("Versions")).unwrap();
+        fs::create_dir_all(base.join("Releases")).unwrap();
+        fs::rename(stage, &root).unwrap();
+        fs::write(base.join("Releases").join(version), format!("{digest}\n")).unwrap();
+        let mode = |p: &Path| p.metadata().unwrap().mode() & 0o7777;
+        let set = |p: &Path, mode| fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+        let check = |version| Installation::inspect(&root, &key.verifying_key(), Some(File::open(root.join(BROWSER)).unwrap()), Some((prefix, version)), &mut |_, _| true);
+        let icons = root.join("share/olo/icons");
+        set(&root, 0o775);
+        set(&icons, 0o775);
+        assert!(Installation::open(&root, &key.verifying_key(), None).is_err());
+        assert!(check("other").is_err());
+        let signature = fs::read(root.join(SIGNATURE)).unwrap();
+        fs::write(root.join(SIGNATURE), [0; 64]).unwrap();
+        assert!(check(version).is_err());
+        assert_eq!(mode(&root), 0o775);
+        fs::write(root.join(SIGNATURE), signature).unwrap();
+        check(version).unwrap();
+        assert_eq!((mode(&root), mode(&icons)), (0o755, 0o755));
+        let outside = prefix.join("outside");
+        fs::rename(&icons, &outside).unwrap();
+        set(&outside, 0o775);
+        symlink(&outside, &icons).unwrap();
+        assert!(check(version).is_err());
+        assert_eq!(mode(&outside), 0o775);
+        fs::remove_file(&icons).unwrap();
+        fs::rename(outside, &icons).unwrap();
+        set(&icons, 0o777);
+        assert!(check(version).is_err());
+        assert_eq!(mode(&icons), 0o777);
+    }
+
+    #[test]
+    fn an_update_keeps_the_open_browsers_signed_version_for_rollback() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path();
+        let base = prefix.join("share/olo/Browser/Engine");
+        let receipts = base.join("Releases");
+        fs::create_dir_all(&receipts).unwrap();
+        fs::create_dir_all(base.join("Versions")).unwrap();
+        let ui = prefix.join(BROWSER);
+        fs::create_dir_all(ui.parent().unwrap()).unwrap();
+        let install = |version: &str, key: &SigningKey| {
+            let stage = staged(prefix, version, key);
+            let digest = Installation::open(&stage, &key.verifying_key(), None).unwrap().digest;
+            let root = base.join("Versions").join(&digest);
+            fs::rename(stage, &root).unwrap();
+            fs::write(receipts.join(version), format!("{digest}\n")).unwrap();
+            fs::copy(root.join(BROWSER), prefix.join("next")).unwrap();
+            fs::rename(prefix.join("next"), &ui).unwrap();
+            root
+        };
+        let old = SigningKey::from_bytes(&[5; 32]);
+        let new = SigningKey::from_bytes(&[6; 32]);
+        let first = install("2026.12.16-b181", &old);
+        let running = File::open(&ui).unwrap();
+        let second = install("2026.12.17-a192", &new);
+        let previous = release_directory(prefix, "2026.12.16-b181").unwrap();
+        let current = release_directory(prefix, "2026.12.17-a192").unwrap();
+        assert_eq!((previous, current), (first.clone(), second.clone()));
+        let check = |root: &Path, key: &SigningKey, file| Installation::open(root, &key.verifying_key(), Some(file));
+        check(&first, &old, running).unwrap();
+        check(&second, &new, File::open(&ui).unwrap()).unwrap();
+        assert!(check(&first, &old, File::open(&ui).unwrap()).is_err());
+        assert!(check(&second, &old, File::open(&ui).unwrap()).is_err());
+        fs::copy(first.join(BROWSER), &ui).unwrap();
+        check(&first, &old, File::open(&ui).unwrap()).unwrap();
+        fs::write(receipts.join("broken"), b"../Current\n").unwrap();
+        assert!(release_directory(prefix, "broken").is_err());
+        symlink(receipts.join("2026.12.16-b181"), receipts.join("link")).unwrap();
+        assert!(release_directory(prefix, "link").is_err());
+        assert!(!base.join("Current").exists());
+    }
+
+    #[test]
     fn activation_keeps_the_running_set_and_rejects_partial_or_mixed_updates() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
@@ -463,19 +631,19 @@ mod tests {
         fs::rename(&update, &mislabeled).unwrap();
         assert!(open(&mislabeled).is_err());
         fs::rename(&mislabeled, &update).unwrap();
-        let attempt = Installation::inspect(&update, &key.verifying_key(), None, &mut |done, total| done < total / 2);
+        let attempt = Installation::inspect(&update, &key.verifying_key(), None, None, &mut |done, total| done < total / 2);
         assert_eq!(attempt.err().unwrap().kind(), io::ErrorKind::Interrupted);
         assert_eq!(open(&current).unwrap().digest, running.digest);
-        assert!(Installation::open(&update, &key.verifying_key(), Some(&running.root.join(BROWSER))).is_err());
+        assert!(Installation::open(&update, &key.verifying_key(), Some(File::open(running.root.join(BROWSER)).unwrap())).is_err());
         let window = update.join(BROWSER);
         let signed_window = fs::read(&window).unwrap();
         fs::copy(running.root.join(BROWSER), &window).unwrap();
-        assert!(Installation::open(&update, &key.verifying_key(), Some(&window)).is_err());
+        assert!(Installation::open(&update, &key.verifying_key(), Some(File::open(&window).unwrap())).is_err());
         fs::write(&window, signed_window).unwrap();
         let rules = update.join("share/Browser/Shield.txt");
         let approved = fs::read(&rules).unwrap();
         File::options().write(true).open(&rules).unwrap().set_len(256 * 1024).unwrap();
-        let oversized = Installation::inspect(&update, &key.verifying_key(), None, &mut |checked, total| {
+        let oversized = Installation::inspect(&update, &key.verifying_key(), None, None, &mut |checked, total| {
             assert!(checked <= total, "Verification read past the signed package size");
             true
         });

@@ -29,7 +29,7 @@ use std::{
     time::Duration,
 };
 
-use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 
 use sha2::Digest as _;
 
@@ -890,7 +890,9 @@ fn put_file(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Copy the tree `from` into `to`, every file over its old self.
 fn put_tree(from: &Path, to: &Path, done: &mut dyn FnMut()) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
+    // A group writable directory would invalidate a signed Browser set
+    // on accounts with a 0002 umask.
+    std::fs::DirBuilder::new().recursive(true).mode(0o755).create(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let target = to.join(e.file_name());
@@ -924,6 +926,12 @@ pub fn place_files(olo: &Path, home: &Path, progress: &mut dyn FnMut(u64, u64)) 
     std::fs::create_dir_all(&bin).map_err(err)?;
     let total = count_files(&olo.join("bin")) + count_files(&olo.join("share/olo"));
     let mut n = 0u64;
+    // Install the engine and its receipt before exposing the new Browser.
+    put_tree(&olo.join("share/olo"), &share, &mut || {
+        n += 1;
+        progress(n, total);
+    })
+    .map_err(|e| format!("{}: {e}", share.display()))?;
     for e in std::fs::read_dir(olo.join("bin")).map_err(err)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         n += 1;
@@ -936,12 +944,6 @@ pub fn place_files(olo: &Path, home: &Path, progress: &mut dyn FnMut(u64, u64)) 
         }
         put_file(&e.path(), &bin.join(&name)).map_err(|e| format!("{}: {e}", bin.join(&name).display()))?;
     }
-    put_tree(&olo.join("share/olo"), &share, &mut || {
-        n += 1;
-        progress(n, total);
-    })
-    .map_err(|e| format!("{}: {e}", share.display()))?;
-
     for (name, ours) in [("op", "olo-op"), ("pbcopy", "olo-pbcopy"), ("pbpaste", "olo-pbpaste")] {
         let link = bin.join(name);
         if bin.join(ours).is_file() && std::fs::symlink_metadata(&link).is_err() {
@@ -1073,6 +1075,14 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
     let total = count_files(&olo.join("bin")) + count_files(&olo.join("share/olo"));
     let mut n = 0u64;
     let mut changed = Vec::new();
+    // A running Browser still reads the previous release's directory.
+    if olo.join("share/olo").is_dir() {
+        put_tree(&olo.join("share/olo"), &share, &mut || {
+            n += 1;
+            progress(n, total);
+        })
+        .map_err(|e| err(&share, e))?;
+    }
     for e in std::fs::read_dir(olo.join("bin")).map_err(|e| err(&olo.join("bin"), e))?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         n += 1;
@@ -1096,13 +1106,6 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
         }
     }
     changed.sort();
-    if olo.join("share/olo").is_dir() {
-        put_tree(&olo.join("share/olo"), &share, &mut || {
-            n += 1;
-            progress(n, total);
-        })
-        .map_err(|e| err(&share, e))?;
-    }
     for name in retire {
         let gone = bin.join(name);
         match std::fs::remove_file(&gone) {
@@ -1406,6 +1409,7 @@ mod tests {
         for needed in [
             "bin/olo-session",
             "bin/olo-app-server",
+            "bin/olo-browser",
             "bin/olo-faced",
             "bin/libpam_olo_face.so",
             "bin/pam_olo_keyring.so",
@@ -1430,6 +1434,14 @@ mod tests {
         }
         for sources in ["share/olo/icons/src", "share/olo/wallpapers/src", "share/olo/icons/reference", "share/olo/icons/16", "share/olo/themes/platinum/icons/16"] {
             assert!(!olo.join(sources).exists(), "{sources} isn't for a release");
+        }
+        for path in ["bin/olo-browser-package", "bin/olo-browser-engine", "share/olo/Browser/Engine/Current"] {
+            assert!(olo.join(path).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound), "{path} isn't for a release");
+        }
+        if let Some(tool) = std::env::var_os("OLO_BROWSER_PACKAGE") {
+            let home = scratch.path().join("home");
+            place_files(&olo, &home, &mut |_, _| {}).unwrap();
+            assert!(std::process::Command::new(tool).arg("verify-release").arg(home.join(".local")).status().unwrap().success());
         }
     }
 
@@ -1657,6 +1669,28 @@ mod tests {
 
     /// An archive as tools/release.sh makes one, unpacked and put in place
     /// in a home folder, twice (a second run over the first).
+    #[test]
+    fn interrupted_engine_install_leaves_the_old_browser_in_place() {
+        let temp = crate::test_dir::new("release-");
+        let src = temp.path().join("olo");
+        let home = temp.path().join("home");
+        let prefix = home.join(".local");
+        let engine = "share/olo/Browser/Engine";
+        for root in [&src, &prefix] {
+            std::fs::create_dir_all(root.join("bin")).unwrap();
+            std::fs::create_dir_all(root.join(engine)).unwrap();
+        }
+        let ui = prefix.join("bin/olo-browser");
+        std::fs::write(&ui, "old").unwrap();
+        std::fs::write(src.join("bin/olo-browser"), "new").unwrap();
+        std::fs::create_dir(src.join(engine).join("Versions")).unwrap();
+        std::fs::write(prefix.join(engine).join("Versions"), "cannot create directory").unwrap();
+        assert!(place_files(&src, &home, &mut |_, _| {}).is_err());
+        assert_eq!(std::fs::read_to_string(&ui).unwrap(), "old");
+        assert!(place_prefix(&src, &prefix, &[], None, &mut |_, _| {}).is_err());
+        assert_eq!(std::fs::read_to_string(&ui).unwrap(), "old");
+    }
+
     #[test]
     fn unpacked_and_placed() {
         let scratch = crate::test_dir::new("release-");

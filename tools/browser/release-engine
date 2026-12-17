@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Build the Browser UI and worker with one public key. Only the signed
+# package and the compiled public key leave this build container.
+set +x
+set -euo pipefail
+ulimit -c 0
+umask 022
+cd "$(dirname "$0")/../.."
+: "${OLO_RELEASE_VERSION:?missing Olo release version}"
+: "${OLO_LADYBIRD_SRC:?set OLO_LADYBIRD_SRC to the pinned build-engine checkout}"
+target=${CARGO_TARGET_DIR:-target}
+mkdir -p "$target"
+work=$(mktemp -d "$target/.browser.XXXXXXXX")
+private=
+cleanup() {
+    if [[ -n $private ]]; then rm -rf -- "$private"; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
+    # A configured signer must supply both halves of the handoff. Never
+    # silently switch a broken signing configuration to a new key.
+    [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
+        { echo "Expected the Browser public key and detached signature" >&2; exit 1; }
+else
+    ram=/run/olo-browser-signing
+    [[ $(stat -f -c %T "$ram") == tmpfs ]] || { echo "Browser signing requires a private tmpfs" >&2; exit 1; }
+    private=$(mktemp -d "$ram/key.XXXXXXXX")
+    (umask 077; openssl genpkey -algorithm ED25519 -out "$private/key")
+    # RFC 8410 SubjectPublicKeyInfo ends in the 32 raw Ed25519 bytes.
+    public=$(openssl pkey -in "$private/key" -pubout -outform DER | od -An -tx1 -v | tr -d ' \n')
+    [[ $public =~ ^302a300506032b6570032100([a-f0-9]{64})$ ]] || exit 1
+    export OLO_BROWSER_SIGNING_PUBLIC=${BASH_REMATCH[1]}
+fi
+
+jato build --release "$@"
+TMPDIR=$(realpath "$work") tools/browser/stage-engine "$work/set"
+if [[ -n $private ]]; then
+    openssl pkeyutl -sign -rawin -inkey "$private/key" -in "$work/set/Browser.json" -out "$work/set/Browser.sig"
+    rm -- "$private/key"
+    rmdir "$private"
+    private=
+    echo "Browser $OLO_RELEASE_VERSION: the release build generated an Ed25519 key for this release, signed Browser.json and destroyed the private key."
+else
+    cp -- "$OLO_BROWSER_SIGNATURE" "$work/set/Browser.sig"
+    echo "Browser $OLO_RELEASE_VERSION: the publisher supplied the Ed25519 signature for Browser.json."
+fi
+"$target/release/olo-browser-package" verify "$work/set"
+# release.sh runs in a new container with this same target mounted.
+rm -rf -- "$target/browser-release"
+mv -T -- "$work/set" "$target/browser-release"

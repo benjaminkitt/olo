@@ -224,8 +224,9 @@ def desktop(home, prefix, archive, version, tag):
         request(menus, tree=True)
         require(document.read_text() == "Saved text", "The draft was already saved")
         print(f"Opened {document.name} on {old}, session {session.pid}, server {before}, editor {editor.pid}", flush=True)
+        # Older updaters create directories with the desktop's umask.
         install = subprocess.run([binary / "olo-release", "install", "--prefix", prefix, "--from", archive],
-                                 cwd=home, env=env, check=True, timeout=600, stdout=subprocess.PIPE, text=True)
+                                 cwd=home, env=env, umask=0o002, check=True, timeout=600, stdout=subprocess.PIPE, text=True)
         receipt = json.loads(install.stdout.splitlines()[-1])
         require(receipt.get("version") == version and (share / "version").read_text().strip() == version,
                 f"Expected the updater to install {version}")
@@ -241,6 +242,25 @@ def desktop(home, prefix, archive, version, tag):
         wait_for("the exact unsaved edit after the upgrade", lambda: document.read_text() == draft)
         print(f"Session {session.pid} and editor {editor.pid} kept running, new server {after}. "
               "Verified settings and saved the unsaved edit.", flush=True)
+
+        # Exercise the older updater's copy, without a development engine
+        # path or network access. The title changes only after script runs.
+        article = home / "Article.html"
+        article.write_text("<title>Opening</title><p>West ridge</p><script>document.title='West ridge'</script>")
+        browser = launch(binary / "olo-browser", article)
+        socket_path = runtime / f"olo-menus-{browser.pid}.sock"
+
+        def reading():
+            require(running(browser, binary / "olo-browser"), "Browser exited before opening the article")
+            return socket_path.is_socket() and any(w["pid"] == browser.pid and w["title"].startswith("West ridge ·")
+                                                   for w in request(path, type="list_windows")["windows"])
+
+        wait_for("the installed Browser to open the article", reading, 30)
+        require(request(socket_path, invoke="about-app").get("ok"), "Browser did not open About")
+        wait_for("About to verify the installed engine", lambda: any(
+            node.get("name") == "The installed engine matches this Browser build."
+            for window in request(socket_path, tree=True) for node in window["nodes"]), 30)
+        print("Browser ran the article script and verified the installed engine in About.", flush=True)
     finally:
         for process in reversed(children):
             stop(process)

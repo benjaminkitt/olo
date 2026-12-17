@@ -42,7 +42,7 @@ impl Browser {
         cx.work(
             move || {
                 let mut last = 0;
-                let checked = Installation::check_for_browser(&profile::engine_directory(), |done, total| {
+                let progress = |done: u64, total: u64| {
                     if progress.strong_count() == 0 {
                         return false;
                     }
@@ -52,7 +52,8 @@ impl Browser {
                         last = percent;
                     }
                     true
-                });
+                };
+                let checked = profile::engine_directory().and_then(|root| Installation::check_for_browser(&root, progress));
                 match checked {
                     Ok(()) => Status::Ready,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => Status::Missing,

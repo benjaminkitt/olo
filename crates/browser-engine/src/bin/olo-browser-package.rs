@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     olo_crash::install();
     let mut args = env::args_os().skip(1);
-    let op = args.next().ok_or("Expected prepare, develop, verify or activate")?;
+    let op = args.next().ok_or("Expected prepare, develop, verify, verify-release or activate")?;
     let root = PathBuf::from(args.next().ok_or("Expected a package directory")?);
     let destination = args.next().map(PathBuf::from);
     if args.next().is_some() || (op == "activate") != destination.is_some() {
@@ -25,8 +25,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.write_all(&signed.to_bytes())?;
         out.sync_all()?;
         println!("{}", hex::encode(signer.verifying_key().to_bytes()));
-    } else if op == "verify" || op == "activate" {
-        let set = Installation::verify(&root)?;
+    } else if op == "verify" || op == "activate" || op == "verify-release" {
+        let set = if op == "verify-release" { Installation::verify_release(&root)? } else { Installation::verify(&root)? };
         if let Some(base) = destination {
             set.activate(&base)?;
         }

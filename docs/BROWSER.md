@@ -565,41 +565,76 @@ Name both people in the release record before offering a build.
    `build-engine --previous`. A change to the Hub protocol requires
    reviewing both IPC files, updating the adapter and matching the
    protocol hash in the Rust worker. Only stage the pinned release.
-2. Build the two Rust packages with `--release` and the approved
-   32-byte Ed25519 public key in hex in `OLO_BROWSER_SIGNING_PUBLIC`
-   at compile time. Run `tools/browser/stage-engine DIRECTORY` on an
-   empty destination path. Use the same build and version of `strip`
-   as the desktop release. Both scripts keep function names and remove
-   debug sections. Browser checks that its executable matches the one
-   in the signed set. Compare the two copies of `bin/olo-browser`
-   with `cmp` before signing. The staging tool writes `Browser.json`. Read
-   `share/Browser/build.json` for the input hashes, flags, bundled
-   libraries and host dependencies. Check the resource inventory and
-   the notices under `share/licenses`. Review codec and font
-   redistribution for each image.
-3. The release signer signs the exact bytes of `Browser.json`. Place
-   the detached 64-byte signature in `Browser.sig`. Keep the private
-   key off the build and test machines. Check the unpacked directory
-   with `olo-browser-package verify DIRECTORY`. Save the manifest
-   digest, installed size and compressed size with the results.
-4. Download and unpack beside the intended store. Allow space for the
-   active set, the download, the new files and a supported rollback
-   set. Run `olo-browser-package activate DIRECTORY STORE` on the same
-   filesystem. The tool verifies the set, moves it into
-   `STORE/Versions/DIGEST` and replaces the `Current` link atomically.
-   The default store is `$XDG_DATA_HOME/olo/Browser/Engine`.
-   Start the matching `Current/bin/olo-browser`. Each installed copy
-   holds a shared lock on its version directory, even on the Start Page.
-   Keep the previous version until every window and helper exits.
-5. If the update stops, verify `Current` before trying again. If the
-   complete new directory already exists under `Versions`, pass that
-   directory to `activate`. Leave partial files out of `Current`.
-   For a rollback choose a supported, signed version and use the
-   package tool built for that version. Close Browser before reverting
-   an incompatible profile format. Restore a compatible backup of
-   the ordinary profile and library together. Keep the newer copy in
-   case the user wants it later. Never edit `OloProfile` to force
-   an older worker to read newer data.
+2. Set `OLO_LADYBIRD_SRC` to the absolute path of the pinned
+   `build-engine` checkout, including Git metadata, vcpkg, the WebRTC
+   archive and the native build. The default is `$OLO_RELEASE_WORK/ladybird`.
+   Keep it unchanged during publication. The release VM and the Fedora
+   build container mount the checkout read only. The builder checks
+   all three source trees and the revision and Hub protocol in the
+   adapter, UI, worker and package tool.
+3. `tools/publish-release.sh` calls `tools/browser/release-engine` for
+   the workspace build. It generates an Ed25519 key for this release in
+   the container's private tmpfs. Build scripts running as the same user
+   can read the private key until signing finishes.
+   Jato gets the 32 public bytes in hex
+   through `OLO_BROWSER_SIGNING_PUBLIC`. The script stages the release
+   binaries in a new directory with `tools/browser/stage-engine`. OpenSSL
+   signs the exact bytes of `Browser.json` and writes a detached 64 byte
+   `Browser.sig`. The script removes the private key before running
+   `olo-browser-package verify` and also cleans up on failure. Replacing
+   that engine later requires a new Olo build. The release record in
+   `publish.log` says when the build created and destroyed its own key.
+4. To use an external signer, provide both `OLO_BROWSER_SIGNING_PUBLIC`
+   and `OLO_BROWSER_SIGNATURE`, the path to the detached signature for
+   that exact manifest. A missing or mismatched value stops publication.
+   Keep the signer's private key off the builder. In either case Browser
+   verifies the signature and each file even when Setup has only the
+   archive checksum. The engine key binds the set to the executable.
+   It cannot authenticate the Olo download itself.
+5. `tools/release.sh` compares the stripped UI copies and runs
+   `olo-browser-package verify-release PREFIX` against the assembled
+   desktop. Check the input hashes, flags and libraries in
+   `share/Browser/build.json` inside the set and the notices under
+   `share/licenses`. Review codec and font redistribution for each image.
+   Record the manifest digest, installed size and compressed size.
+
+### Install and roll back
+
+Setup and older updaters copy regular files. For `PREFIX/bin/olo-browser`
+the store is `PREFIX/share/olo/Browser/Engine`. The file
+`Releases/VERSION` contains the SHA256 of the manifest followed by a
+newline. Browser uses the Olo version compiled into its own executable
+to find `Versions/DIGEST`. It verifies its running executable as well as
+the signed set. Each open window keeps its original version even when
+an update replaces the desktop executable. The archive has no `Current`
+link and puts the worker only inside the signed set.
+
+Older updaters running with umask 0002 create directories with mode
+0775. After checking the receipt and signature, Browser removes group
+write permission from those directories in its own set. It only changes
+directories the user owns and the signed file list requires. The normal
+permission and file checks still run before Browser starts Ladybird.
+
+The publish checks install the archive under a temporary home and
+exercise the upgraded Browser on a private desktop. To check another
+installation with a test desktop, run
+`tools/browser/installed-check --prefix PREFIX --pictures DIRECTORY`.
+Add `--https` to visit Example Domain. To roll back, reinstall the
+previous Olo archive with its matching Browser executable and receipt.
+Keep the previous directory until all its windows and workers exit.
+
+For a standalone set, download and unpack beside the intended store.
+Run `olo-browser-package activate DIRECTORY STORE` on the same filesystem.
+The tool verifies the set, moves it into `STORE/Versions/DIGEST` and
+replaces the `Current` link atomically. Start `Current/bin/olo-browser`.
+After an interruption, verify `Current` before trying again. Pass an
+already complete version directory to `activate` with the package tool
+built for that version.
+
+Close Browser before reverting an incompatible profile format. Restore
+the ordinary profile and library together from a compatible backup.
+Keep the newer copy. Never edit `OloProfile` to force an older worker
+to read newer data.
 
 For a local rehearsal, run `tools/browser/update-check "$TMPDIR/update"`
 with a verified development set and the system Python cryptography

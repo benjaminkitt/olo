@@ -1022,8 +1022,9 @@ fn main() {
     // viewport and a memory reservation before it can start a worker.
     if let Open::New(urls, check) = &mut open
         && !urls.is_empty()
+        && let Ok(root) = profile::engine_directory()
     {
-        *check = olo_browser_engine::Verification::begin(profile::engine_directory(), (!private).then(|| home.root.join("Profile"))).ok();
+        *check = olo_browser_engine::Verification::begin(root, (!private).then(|| home.root.join("Profile"))).ok();
     }
     olo_kit::run(APP, move |cx| {
         instance::listen(APP, olo_kit::proxy());

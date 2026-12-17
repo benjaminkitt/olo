@@ -19,10 +19,10 @@
 #
 # VERSION is the date and the commit (2026.11.07-60cbfff5). The bundle
 # holds, under olo/:
-#   bin/       every olo-* program, pam_olo_keyring.so and
+#   bin/       the desktop programs, pam_olo_keyring.so and
 #              libpam_olo_face.so, each with its symbol table and without
 #              its line tables (below)
-#   share/olo/ Olo's data: icons, brand, fonts, the models that read
+#   share/olo/ Browser's signed engine, icons, brand, fonts, the models that read
 #              text in pictures, the themes' icons (what an upgrade
 #              installs: crates/session/src/upgrade.rs); the wallpapers'
 #              archive holds olo/share/olo/wallpapers
@@ -40,13 +40,14 @@
 # 2026-12-10, the symbols made the bundle 9.0% larger (725.8 MB to 790.9)
 # and its programs 27% (2.4 GB to 3.1 installed); with the line tables
 # too the bundle was 116% larger, which Ben chose not to ship (request 97).
-# Run `jato build --release --workspace` first. This script packages
-# the build. Publishing to GitHub is a separate step.
+# tools/browser/release-engine builds the workspace and signs Browser
+# before this step. Publishing to GitHub is a separate step.
 set -eu
 cd "$(dirname "$0")/.."
 OUT=${1:-target/dist}
 ARCH=$(uname -m)
 VERSION="${OLO_RELEASE_VERSION:-$(date -u +%Y.%m.%d)-$(git rev-parse --short=8 HEAD)}"
+case "$VERSION" in '' | [!a-zA-Z0-9]* | *[!a-zA-Z0-9._-]*) echo "Invalid release name" >&2; exit 1 ;; esac
 if [ -x target/release/olo-armada ]; then
     sh tools/verify-armada-elevation.sh target/release/olo-armada target/elevation/release
 fi
@@ -63,7 +64,8 @@ for b in target/release/olo-*; do
     # its agents service, so it answers 126 for what Rex asks a local host.
     # Rex carries the agents-capable build itself and installs it on a host
     # — HACKING, "A helper on the host"; BUG-29.)
-    case "$name" in *.*) continue ;; olo-installer | olo-scx-lavd | olo-rex-link) continue ;; esac
+    # Only the worker in the signed directory loads the matching adapter.
+    case "$name" in *.*) continue ;; olo-installer | olo-scx-lavd | olo-rex-link | olo-browser-engine | olo-browser-package) continue ;; esac
     strip --strip-debug -o "$STAGE/olo/bin/$name" "$b"
 done
 strip --strip-debug -o "$STAGE/olo/bin/pam_olo_keyring.so" target/release/libpam_olo_keyring.so
@@ -78,6 +80,17 @@ strip --strip-debug -o "$STAGE/olo/bin/libpam_olo_face.so" target/release/libpam
 # not in the repository), which went into the bundle and made it 4.7 GB
 # (2026-11-17; GitHub takes 2 GiB a file).
 SHARE="$STAGE/olo/share/olo"
+# An older updater copies regular files under share/olo. A receipt for
+# this release leaves every previous version available for rollback.
+engine="$SHARE/Browser/Engine"
+setdir=target/browser-release
+cmp "$STAGE/olo/bin/olo-browser" "$setdir/bin/olo-browser"
+digest=$(sha256sum "$setdir/Browser.json")
+digest=${digest%% *}
+mkdir -p "$engine/Releases" "$engine/Versions"
+cp -a --reflink=auto "$setdir" "$engine/Versions/$digest"
+printf '%s\n' "$digest" > "$engine/Releases/$VERSION"
+target/release/olo-browser-package verify-release "$STAGE/olo"
 # An icon set's drawings (svg/), and a theme's colours for the classic
 # set's (recolour.txt); not its sources.
 drawings() {

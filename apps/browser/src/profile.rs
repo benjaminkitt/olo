@@ -87,18 +87,23 @@ static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
 /// Hold the version directory even before the first tab needs a worker.
 /// Each worker also takes its own lock and verifies all signed files.
 pub fn pin_engine() -> Option<File> {
-    let root = olo_browser_engine::package::running_version()?;
+    let root = olo_browser_engine::package::bundled_version().ok()??;
     let directory = INSTALLED.get_or_init(|| root);
     let reader = File::open(directory).ok()?;
     reader.try_lock_shared().ok()?;
     Some(reader)
 }
 
-pub fn engine_directory() -> PathBuf {
+pub fn engine_directory() -> io::Result<PathBuf> {
     if let Some(installed) = INSTALLED.get() {
-        return installed.clone();
+        return Ok(installed.clone());
     }
-    std::env::var_os("OLO_BROWSER_ENGINE").map(PathBuf::from).unwrap_or_else(|| olo_xdg::data_dir().join("Browser/Engine/Current"))
+    // A release never falls back to another installation if its receipt
+    // is unavailable. About can retry after Setup finishes copying it.
+    if let Some(root) = olo_browser_engine::package::bundled_version()? {
+        return Ok(root);
+    }
+    Ok(std::env::var_os("OLO_BROWSER_ENGINE").map(PathBuf::from).unwrap_or_else(|| olo_xdg::data_dir().join("Browser/Engine/Current")))
 }
 
 impl Profile {
@@ -183,7 +188,7 @@ impl Profile {
         if running.is_some() {
             return Ok(());
         }
-        let root = engine_directory();
+        let root = engine_directory()?;
         let profile = self.directory.clone();
         let modifiers = olo_kit::external_modifiers(u32::from_le_bytes(*b"XR24"));
         let options = Launch {

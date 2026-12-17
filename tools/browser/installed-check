@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Check a signed Browser installation without a network or a live desktop."""
+"""Check an installed Browser on a private desktop. HTTPS is opt-in."""
 
 import argparse
 from contextlib import ExitStack, redirect_stdout
@@ -29,13 +29,14 @@ onkeydown = e => {
 </script>"""
 
 
-def exercise(desk, root):
+def exercise(desk, root, pictures, https):
     home = Path(desk.ts["client_env"](desk.name)["HOME"])
     if not home.resolve().is_relative_to(desk.directory.resolve()):
         raise RuntimeError("The check needs a private desktop home")
     page = home / "Ridge notes.html"
     page.write_text(PAGE)
-    window = desk.launch(page)
+    desk.command("run", root / "bin/olo-browser", page)
+    window = desktop["until"](lambda: desk.mapped(desk.window()), 45)
     desk.wait_title("West ridge", 45)
     pid = window["pid"]
     if not (root / "bin/olo-browser").samefile(f"/proc/{pid}/exe"):
@@ -58,21 +59,44 @@ def exercise(desk, root):
         desk.key(49)
         desk.wait_title("North ridge")
         desktop["until"](lambda: painted((37, 71, 96)), 20)
-        family.close()
         print("Browser opened the local page and changed its title and colour on N.")
+        if https:
+            desk.navigate("https://example.com/")
+            desk.wait_title("Example Domain", 30)
+            print("Browser opened Example Domain over HTTPS.")
+        if pictures:
+            desk.shot(pictures / "page.png")
+        assert desk.ask(invoke="about-app")["ok"]
+        desktop["until"](lambda: desk.control("Check Again") and any(
+            n.get("name") == "The installed engine matches this Browser build." for n in desk.nodes()), 30)
+        desk.command("review")
+        if pictures:
+            desk.shot(pictures / "about.png")
+        print("About verified the installed engine.")
+        desk.button("Close")
+        family.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("current", type=Path, help="The active Engine/Current link")
-    current = parser.parse_args().current
-    root = current.resolve(strict=True)
-    if not current.is_symlink() or root.parent != current.parent.resolve() / "Versions":
+    parser.add_argument("current", type=Path, nargs="?", help="The active Engine/Current link for a standalone set")
+    parser.add_argument("--prefix", type=Path, help="The Olo installation containing bin/olo-browser")
+    parser.add_argument("--pictures", type=Path)
+    parser.add_argument("--https", action="store_true", help="Also open https://example.com/")
+    args = parser.parse_args()
+    if bool(args.current) == bool(args.prefix):
+        parser.error("Give the Current link or --prefix")
+    root = (args.current or args.prefix).resolve(strict=True)
+    if args.current and (not args.current.is_symlink() or root.parent != args.current.parent.resolve() / "Versions"):
         parser.error("Activate the signed set before running this check")
-    os.environ["OLO_BROWSER_ENGINE"] = str(root)
+    if args.pictures:
+        args.pictures.mkdir(parents=True, exist_ok=True)
+    os.environ.pop("OLO_BROWSER_ENGINE", None)
+    if args.prefix:
+        os.environ.pop("OLO_BROWSER_ENGINE_DEV_KEY", None)
     with desktop["private"]("2560x1600") as desk:
         try:
-            exercise(desk, root)
+            exercise(desk, root, args.pictures, args.https)
         finally:
             log = desk.directory / "olo-browser.log"
             if log.is_file():

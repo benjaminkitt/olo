@@ -85,6 +85,10 @@
 # The two builds run side by side, the suite's test programs (test-budget
 # --build-only) and the release's, then the suite alone (test-budget's
 # two halves), on a machine nothing else runs in.
+# OLO_LADYBIRD_SRC names the pinned tools/browser/build-engine checkout.
+# The VM and release container mount it read only. Unless the release
+# signer supplies OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE,
+# one key lives in the build container's tmpfs until it signs Browser.
 # OLO_RELEASE_MACHINE=1 asks for the machine where containers could run.
 # Where the build goes, the suite goes: wherever the build is a
 # machine's, the suite runs in that machine too, never in the session
@@ -465,6 +469,20 @@ ROOT=$(tools/hooks/checkout-at "$SHA" "$WORK/src" 2>> "$LOG") || fail "couldn't 
 cd "$ROOT"
 # Check the release commit's wallpaper history before building anything.
 problem=$(bash tools/pack-wallpapers.sh --check 2>&1) || fail "$problem"
+native=${OLO_LADYBIRD_SRC:-$WORK/ladybird}
+[[ $native = /* && -x "$native/Build/olo/libexec/ladybird-hub" ]] ||
+    fail "set OLO_LADYBIRD_SRC to the full path of the pinned tools/browser/build-engine checkout"
+native=$(realpath -e "$native")
+browser_args=(-v "$native:/opt/olo-ladybird:ro" -e OLO_LADYBIRD_SRC=/opt/olo-ladybird)
+if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
+    [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
+        fail "give both OLO_BROWSER_SIGNING_PUBLIC and OLO_BROWSER_SIGNATURE"
+    install -m 644 "$OLO_BROWSER_SIGNATURE" "$WORK/Browser.sig"
+    browser_args+=(-e "OLO_BROWSER_SIGNING_PUBLIC=$OLO_BROWSER_SIGNING_PUBLIC"
+                   -v "$WORK/Browser.sig:/opt/Browser.sig:ro" -e OLO_BROWSER_SIGNATURE=/opt/Browser.sig)
+else
+    browser_args+=(--tmpfs /run/olo-browser-signing:rw,nosuid,nodev,noexec,size=1m,mode=1777)
+fi
 # (The release's container has its target mounted over the checkout's
 # target/, and the suite's build here writes to target/ itself: made
 # first, as the caller's. Left for the container to make as its mount
@@ -771,7 +789,7 @@ machine_up() {
             say "the machine's prepared image: $PREPARED, made $(date -u -d "@$made" '+%Y-%m-%d %H:%M') UTC"
         fi
         start_machine "olo-release-$$" "$PREPARED" --attach "release:$KEPT_GB" \
-            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" \
+            --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" --share "$native:ro" \
             || fail "the release's machine didn't start, or its names were taken or no ports were free, six tries (see $LOG)"
         MACHINE=$STARTED
         MACHINE_UP=1
@@ -1003,8 +1021,8 @@ began=$(date +%s)
 suite_pid=$!
 (
     t=$(date +%s) rc=0
-    IN='jato build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" jato build --release --workspace' \
-        in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" > "$WORK/release-build.out" 2>&1 || rc=$?
+    IN='jato build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" tools/browser/release-engine --workspace' \
+        in_image "${browser_args[@]}" -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" > "$WORK/release-build.out" 2>&1 || rc=$?
     echo "$rc $(($(date +%s) - t))" > "$WORK/release-build.rc"
 ) &
 release_pid=$!
@@ -1104,7 +1122,9 @@ say "$(grep -E '^PASS: ' "$LOG" | tail -1)"
 lap "helper"
 
 step "4. unpacked as Setup does"
-IN="jato test --release -p olo-release a_real_release -- --ignored --nocapture" in_image -e "OLO_RELEASE=$ROOT/target/dist/$(basename "$ARCHIVE")" >> "$LOG" 2>&1 || fail "the release doesn't unpack (see $LOG)"
+IN="jato test --release -p olo-release a_real_release -- --ignored --nocapture" in_image \
+    -e "OLO_RELEASE=$ROOT/target/dist/$(basename "$ARCHIVE")" -e "OLO_BROWSER_PACKAGE=$ROOT/target/release/olo-browser-package" \
+    -e "TMPDIR=$ROOT/target" >> "$LOG" 2>&1 || fail "Setup couldn't unpack the release or verify the installed Browser (see $LOG)"
 grep -q "test tests::a_real_release_unpacks ... ok" "$LOG" || fail "the unpacking test didn't run"
 say "$(grep -E '^version .* unpacked' "$LOG" | tail -1)"
 lap "unpacked"
@@ -1140,10 +1160,18 @@ cat > "$WORK/ldd-check.sh" <<'EOF'
 set -e
 # (What dnf says when it can't is said: thrown away, a mirror it couldn't
 # reach ended the publish with no word of why.)
-dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs pulseaudio-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
 mkdir -p /x && cd /x && zstd -dc /dist/$ARCHIVE | tar -xf -
 n=0; for b in olo/bin/*; do out=$(ldd "$b" 2>&1 | grep "not found" || true); if [ -n "$out" ]; then echo "$b: $out"; n=$((n+1)); fi; done
-echo "missing: $n of $(ls olo/bin | wc -l), $(ldd --version | head -1)"
+total=$(ls olo/bin | wc -l)
+for b in olo/share/olo/Browser/Engine/Versions/*; do
+    for f in "$b"/bin/* "$b"/lib/* "$b"/libexec/*; do
+        total=$((total+1))
+        out=$(ldd -r "$f" 2>&1) && ! printf '%s\n' "$out" | grep -Eq 'not found|undefined symbol' && continue
+        echo "$f: $out"; n=$((n+1))
+    done
+done
+echo "missing: $n of $total, $(ldd --version | head -1)"
 # (What a crash report names: each program made to panic as its crash
 # handler is installed (OLO_CRASH_CHECK=panic), asked for --version so
 # that one which didn't panic ends by itself, and its report read. The
