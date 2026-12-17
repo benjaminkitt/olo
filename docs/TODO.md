@@ -51,8 +51,10 @@ something nobody here has is in "Blocked", with what it waits for.
   Stage 2's first commit landed on 2026-12-17 (`3339f1ab9`): a window
   that opts in takes both presses itself, so a second key never
   reaches a terminal, and the kit and Palette draw one hint panel. Its
-  86 bindings follow as a second commit, which also puts the Files
-  menu's title in the person's language.
+  86 bindings landed the same day (`7b6f3e5cf`), with the Files
+  menu's title in the person's language. Choose Host, Who's Here, New
+  and Playback Speed open beside their menu row when called by key, as
+  Effort, Send Key and Colors do. Stage 3 is next.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -66,19 +68,19 @@ something nobody here has is in "Blocked", with what it waits for.
   several keeps its menu open while its checks are turned, and typing
   in any open kit menu lights the item whose name starts so. Sidebar
   rows are next.
-- **A kit menu test waited out its guard once (P3, flaky).** On
-  2026-12-17 `menu::tests::a_field_asked_to_open_below_hangs_its_menu_under_itself`
-  failed once in a run of the kit's tests on `7cef35ff8`: the open
-  menu answered and could draw, and its agent tree held only the
-  window for the whole 60 seconds. It passed alone and in the next
-  full run. The cause is in the interface kit: a flush asked for
-  while a view's own handler runs passed over that view's body, drew
-  its canvases as nothing and still said it had drawn, so a menu whose
-  first flush came that way stayed empty. It was reproduced under
-  load (15 of 194 runs of the kit's tests). The fix makes such a flush
-  answer false and draw nothing, and the menu tests read the window as
-  its flush ends. It lands as its own commit before the kit's
-  sidebar rows.
+- **A submenu opened in the same turn as its menu runs off the display
+  (P2).** Seen on 2026-12-17 in the shortcut bindings' pictures: on a
+  1440 × 900 display at 2×, Armada's Colors list opened by key ran off
+  the foot of the display with its last row cut and no scroll arrow.
+  By pointer it is placed right, because the menu above it has long
+  been drawn. The cause is in app_server: `unconstrain_popup`
+  (`crates/app_server/src/shell/xdg.rs:991`) takes the popup's place
+  on the display from each parent's committed geometry, and a parent
+  popup that has not drawn its first buffer counts as sitting at
+  zero, so the positioner sees room that isn't there. The fix places
+  a popup from its parents' configured geometry when they have not
+  committed one, with a test of three nested popups asked for at
+  once.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19628,9 +19630,16 @@ spaces when another filter changes. Four tests, each failing on main
 
 - **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
   Each still needs its cause checked on `main`.
-  - Terminal's Colors list, opened from the menu bar on a 1440 × 900
-    display at 2×, runs off the foot of the display with "Night Owl
-    Dark" cut in half and no scroll arrow (P2 if `main` does it too).
+  - Browser's Clear Site Data leaves the HTTP cache: after Site
+    Permissions ▸ Clear Site Data ▸ Clear Data the cookies,
+    localStorage and IndexedDB are empty, and the next request still
+    sends `If-None-Match` with the site's old ETag, which a site can
+    use to know the person again. `view_clear_site_data`
+    (`0002-olo-engine.patch:12920`) clears cookies, storage, the file
+    system and IndexedDB only (P2, privacy).
+  - A kit menu that scrolls budgets whole rows of 20 pt, and a
+    separator is 10 pt: on a 540 pt display Armada's Colors list
+    shows its last row half painted above the Scroll Down arrow (P3).
   - `agent::tests::an_open_menu_follows_its_window_off_the_commands_socket`
     in the kit reads the windows' trees under the socket's one second
     deadline, so a busy host fails it (2 of 512 runs under load). A
@@ -36318,6 +36327,16 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**A kit menu test waited out its guard once (P3, flaky).**~~ On
+  2026-12-17 `menu::tests::a_field_asked_to_open_below_hangs_its_menu_under_itself`
+  read an empty menu for its whole 60 second guard. A flush asked for
+  while a view's own handler ran passed over that view's body, drew
+  its canvases as nothing and still said it had drawn, so a menu whose
+  first flush came that way stayed empty for good. Under load 15 of
+  194 runs of the kit's tests failed that way. `flush_now` now answers
+  false and draws nothing while a view of the window is in use, the
+  menu tests read a window as its flush ends (`lint::drawn`), and the
+  same stress passed 192 of 192 (`19981a127`).
 - ~~**Armada stopped hearing its keys after a click (P2).**~~ Found
   on 2026-12-17 while driving the new shortcuts, and on `main` since
   their first stage: ⌘N for a file manager, a click on an agent, then
