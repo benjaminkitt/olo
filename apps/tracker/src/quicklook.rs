@@ -426,7 +426,8 @@ impl QuickLook {
                 self.preview.update(cx, |p, cx| p.show_edited(image, full, note, cx));
                 true
             }
-            EditEvent::Saved(_) => false,
+            // (Copy is the Viewer's.)
+            EditEvent::Saved(_) | EditEvent::Copied(_) => false,
             EditEvent::Failed(why) => {
                 self.failed = Some(why);
                 false

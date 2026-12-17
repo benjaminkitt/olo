@@ -28,8 +28,9 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, Child, ClickEvent, Corner, Cx, Element, ExternalPaths, FocusHandle, FontWeight, Gamut, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, MenuBar, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, Styled as _, View, ViewRef, WindowCx, WindowHandle, WindowOptions, agent, canvas, div,
+    Bounds, Child, ClickEvent, ClipboardItem, Corner, Cx, Element, ExternalPaths, FocusHandle, FontWeight, Gamut, Image, ImageFormat, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu,
+    MenuBar, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, Styled as _, View, ViewRef, WindowCx, WindowHandle, WindowOptions, agent, canvas,
+    clipboard, div,
     file_panel::{self, FilePanel, PanelResult},
     files::{self, Kind},
     instance::{self, Launch},
@@ -776,6 +777,9 @@ impl Doc {
                 let next = if to != self.path { After::Open(to) } else { after };
                 self.finish(next, cx);
             }
+            // (Held by the kit once this window has gone, until something
+            // else is copied.)
+            EditEvent::Copied(png) => clipboard::write(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))),
             EditEvent::Failed(m) => {
                 self.after_save = After::Nothing;
                 self.error(m, cx);
@@ -1230,7 +1234,10 @@ impl Doc {
                     .item(if crop.is_some() { "Crop to Selection" } else { "Crop…" }, "crop")
                     .key("k")
                     .enabled(crop.is_none_or(|c| c.sel.is_some()))
-                    .item("Adjust Size…", "resize"),
+                    .item("Adjust Size…", "resize")
+                    .separator()
+                    .item("Copy to Clipboard", "copy-picture")
+                    .enabled(matches!(&self.content, Content::Other(prev) if matches!(prev.read(cx).body(), Some(Body::Image { .. })))),
             );
         }
         let mut go = Menu::new("Go")
@@ -1420,7 +1427,9 @@ impl Doc {
             });
             return;
         }
-        if matches!(command, "rotate-left" | "rotate-right" | "flip-h" | "flip-v" | "crop" | "crop-cancel" | "resize" | "revert") || (self.edit.is_some() && matches!(command, "undo" | "redo")) {
+        if matches!(command, "rotate-left" | "rotate-right" | "flip-h" | "flip-v" | "crop" | "crop-cancel" | "resize" | "revert" | "copy-picture")
+            || (self.edit.is_some() && matches!(command, "undo" | "redo"))
+        {
             return self.picture_command(command, cx);
         }
         // A text or a formatted document: its text copied, all of it
@@ -1572,6 +1581,8 @@ impl Doc {
         let image = prev.read(cx).image_view().downgrade();
         let Some(e) = self.edit.as_mut() else { return };
         match command {
+            // (The whole picture: a crop not taken yet stays as it is.)
+            "copy-picture" => return e.editor.copy(),
             "rotate-left" => e.editor.push(Op::RotateLeft),
             "rotate-right" => e.editor.push(Op::RotateRight),
             "flip-h" => e.editor.push(Op::FlipHorizontal),
@@ -2153,7 +2164,7 @@ impl View for Doc {
                 if let Some(bar) = self.trim_bar(prev, cx) {
                     area = area.child(bar);
                 }
-                if self.edit.as_ref().is_some_and(|e| e.editor.busy || e.editor.saving) {
+                if self.edit.as_ref().is_some_and(|e| e.editor.busy || e.editor.saving || e.editor.copying) {
                     let spin = canvas(|g, b| {
                         let p = theme::palette();
                         style::spinner(g, point(b.right() - px(20.0), b.top() + px(20.0)), 9.0, style::disabled_text(&p));

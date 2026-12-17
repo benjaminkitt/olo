@@ -18976,6 +18976,9 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 此頁顯示了 {} 的一次性驗證碼。要將它新增到哪個登入項目？
 
+This picture can’t be copied ({}).
+無法複製此圖片（{}）。
+
 This picture can’t be shown: {}.
 無法顯示此圖片：{}。
 

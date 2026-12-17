@@ -18976,6 +18976,9 @@ This page is from a sign-in that is no longer waited for. Close it, and begin ag
 This page shows a one-time code for {}. Add it to which login?
 이 페이지에 {}의 일회용 코드가 표시되어 있습니다. 어느 로그인 항목에 추가할까요?
 
+This picture can’t be copied ({}).
+이 그림을 복사할 수 없습니다({}).
+
 This picture can’t be shown: {}.
 이 그림을 표시할 수 없습니다: {}.
 

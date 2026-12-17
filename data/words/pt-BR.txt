@@ -19056,6 +19056,9 @@ Esta página é de um login que não é mais aguardado. Feche-a e comece de novo
 This page shows a one-time code for {}. Add it to which login?
 Esta página mostra um código de uso único para {}. A qual login quer adicioná-lo?
 
+This picture can’t be copied ({}).
+Esta imagem não pode ser copiada ({}).
+
 This picture can’t be shown: {}.
 Esta imagem não pode ser exibida: {}.
 

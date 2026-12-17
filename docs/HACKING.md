@@ -19018,7 +19018,10 @@ offer).
   shape set as it paints; drag out a frame, move it or its edges, Return
   crops, Escape cancels) and Adjust Size… (a child dialog), steps undone
   and redone and saved by `olo_preview::edit`'s worker, a spinner while
-  it works.
+  it works. Copy to Clipboard (⇧⌘C) has that worker make a PNG of the
+  whole picture with its steps, saved or not (`Editor::copy`, 8 bits a
+  channel as shown), and the same spinner shows until it's on the
+  clipboard. A crop not taken yet isn't in it.
 - PDF (`pdfdoc.rs` the model, `pdfwork.rs` the worker, `pdfview.rs` the
   view): pages rendered by hayro on the worker in 1024-pixel tiles for
   the zoom and scale, at most 12 MB uploaded a frame, the pages near the

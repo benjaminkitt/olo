@@ -6323,6 +6323,7 @@ This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
 This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
 This page shows a one-time code for {}. Add it to which login?
+This picture can’t be copied ({}).
 This picture can’t be shown: {}.
 This picture is too large to paste. The limit is 16 MB. Use Attach Files instead.
 This picture is too large. The limits are 8,192 pixels per side and 16,777,216 pixels in total.

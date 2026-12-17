@@ -107,12 +107,15 @@ pub enum EditEvent {
         steps: usize,
     },
     Saved(PathBuf),
+    /// The picture after the steps so far, as a PNG (`Editor::copy`).
+    Copied(Vec<u8>),
     Failed(String),
 }
 
 enum Job {
     Show(Vec<Op>),
     Save(Vec<Op>, PathBuf),
+    Copy(Vec<Op>),
 }
 
 /// The editing state of one picture.
@@ -128,6 +131,8 @@ pub struct Editor {
     /// Steps sent and not yet shown.
     pub busy: bool,
     pub saving: bool,
+    /// A copy asked for and not yet made.
+    pub copying: bool,
 }
 
 impl Editor {
@@ -137,7 +142,7 @@ impl Editor {
         let (to, from) = mpsc::channel();
         let p = path.clone();
         std::thread::Builder::new().name("image-edit".into()).spawn(move || work(p, from, send)).ok();
-        Editor { path, ops: Vec::new(), undone: Vec::new(), saved: Vec::new(), original: size, to, busy: false, saving: false }
+        Editor { path, ops: Vec::new(), undone: Vec::new(), saved: Vec::new(), original: size, to, busy: false, saving: false, copying: false }
     }
 
     pub fn ops(&self) -> &[Op] {
@@ -216,6 +221,13 @@ impl Editor {
         let _ = self.to.send(Job::Save(self.ops.clone(), path));
     }
 
+    /// Make a PNG of the whole picture as it is now, its steps saved or
+    /// not, for the clipboard (`EditEvent::Copied`).
+    pub fn copy(&mut self) {
+        self.copying = true;
+        let _ = self.to.send(Job::Copy(self.ops.clone()));
+    }
+
     /// The worker reports `event`: keep up.
     pub fn handle(&mut self, event: &EditEvent) {
         match event {
@@ -228,8 +240,10 @@ impl Editor {
                 self.saving = false;
                 self.saved = self.ops.clone();
             }
+            EditEvent::Copied(_) => self.copying = false,
             EditEvent::Failed(_) => {
                 self.saving = false;
+                self.copying = false;
                 self.busy = false;
             }
         }
@@ -240,15 +254,15 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
     let mut source: Option<DynamicImage> = None;
     // The last result and the steps that made it.
     let mut last: Option<(Vec<Op>, DynamicImage)> = None;
-    // A save that came in while views were being skipped.
+    // A save or a copy that came in while views were being skipped.
     let mut pending: Option<Job> = None;
     while let Some(mut job) = pending.take().or_else(|| from.recv().ok()) {
-        // Only the newest view matters; saves are all kept (and done
+        // Only the newest view matters; saves and copies are all kept (and done
         // after the view asked for before them).
         while let Job::Show(_) = job {
             match from.try_recv() {
-                Ok(save @ Job::Save(..)) => {
-                    pending = Some(save);
+                Ok(kept @ (Job::Save(..) | Job::Copy(_))) => {
+                    pending = Some(kept);
                     break;
                 }
                 Ok(next) => job = next,
@@ -266,7 +280,7 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
         }
         let src = source.as_ref().expect("loaded");
         let ops = match &job {
-            Job::Show(ops) | Job::Save(ops, _) => ops.clone(),
+            Job::Show(ops) | Job::Save(ops, _) | Job::Copy(ops) => ops.clone(),
         };
         let img = match &last {
             Some((done, img)) if ops.starts_with(done) => ops[done.len()..].iter().fold(img.clone(), |i, op| op.apply(&i)),
@@ -280,6 +294,14 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
                 let shown = if w.max(h) > max { img.resize(max, max, FilterType::Triangle) } else { img };
                 let image = load::color_image(shown.to_rgba8());
                 send(EditEvent::Shown { image, full: [w as f32, h as f32], note: format!("Edited image, {w} × {h}"), steps: ops.len() });
+            }
+            Job::Copy(_) => {
+                // (8-bit, as it is shown: PNG takes no floating point.)
+                let mut png = Vec::new();
+                match DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png) {
+                    Ok(()) => send(EditEvent::Copied(png)),
+                    Err(e) => send(EditEvent::Failed(olo_kit_base::tr!("This picture can’t be copied ({}).", e))),
+                }
             }
             Job::Save(_, to) => match write(&img, &to) {
                 Ok(()) => send(EditEvent::Saved(to)),
@@ -339,6 +361,57 @@ mod tests {
         assert_eq!((s.width(), s.height()), (10, 5));
         let ops = [Op::RotateLeft, Op::Crop { x: 0, y: 0, w: 10, h: 30 }, Op::Resize { w: 5, h: 15 }];
         assert_eq!(ops.iter().fold((40, 20), |s, o| o.size(s)), (5, 15));
+    }
+
+    /// Copy gives the whole picture as it is now, its steps not saved and
+    /// the file left alone, however many views were asked for before it.
+    #[test]
+    fn a_copy_is_the_picture_with_its_steps() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("a.png");
+        picture(40, 20).save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (to, from) = mpsc::channel();
+        let mut e = Editor::new(path.clone(), (40, 20), move |ev| {
+            let _ = to.send(ev);
+        });
+        let copied = || loop {
+            match from.recv_timeout(std::time::Duration::from_secs(75)).unwrap() {
+                EditEvent::Copied(png) => break image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap(),
+                EditEvent::Failed(m) => panic!("{m}"),
+                _ => {}
+            }
+        };
+        e.copy();
+        assert_eq!(copied().to_rgba8(), picture(40, 20).to_rgba8());
+        e.push(Op::RotateRight);
+        e.push(Op::Crop { x: 0, y: 0, w: 10, h: 12 });
+        e.copy();
+        let got = copied();
+        assert_eq!((got.width(), got.height(), got.to_rgba8().get_pixel(0, 0).0), (10, 12, [0, 19, 0, 255]));
+        assert!(e.dirty() && std::fs::read(&path).unwrap() == before, "a copy saves nothing");
+    }
+
+    /// A picture with floating-point channels, which PNG doesn't take, is
+    /// copied as it is shown.
+    #[test]
+    fn a_floating_point_picture_is_copied() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("a.tif");
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(4, 2, image::Rgb([1.0, 0.0, 0.0]))).save(&path).unwrap();
+        let (to, from) = mpsc::channel();
+        let mut e = Editor::new(path, (4, 2), move |ev| {
+            let _ = to.send(ev);
+        });
+        e.copy();
+        match from.recv_timeout(std::time::Duration::from_secs(75)).unwrap() {
+            EditEvent::Copied(png) => {
+                let got = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap().to_rgba8();
+                assert_eq!((got.width(), got.height(), got.get_pixel(0, 0).0), (4, 2, [255, 0, 0, 255]));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!e.dirty());
     }
 
     #[test]
@@ -401,6 +474,7 @@ mod tests {
             match ev {
                 EditEvent::Shown { full, .. } => got.0 = full == [30.0, 10.0],
                 EditEvent::Saved(_) => got.1 = true,
+                EditEvent::Copied(_) => {}
                 EditEvent::Failed(why) => panic!("{why}"),
             }
         }
