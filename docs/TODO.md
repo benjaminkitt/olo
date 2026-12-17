@@ -66,25 +66,19 @@ something nobody here has is in "Blocked", with what it waits for.
   several keeps its menu open while its checks are turned, and typing
   in any open kit menu lights the item whose name starts so. Sidebar
   rows are next.
-- **Leftovers from the number formats review (P3).** Found in the
-  design review of 2026-12-17, fixed in two commits. First Kache and
-  the Watchdog settings: a German value in Kache's day card is cut
-  ("etwa 1 Std. 16 M…"), the caption of Slowest compiles is cut in
-  German, Spanish, French, Italian, Dutch and Brazilian Portuguese,
-  "Hit (remote)" reads as a removed hit in German and Russian, and
-  the Watchdog sliders show "30 min" beside "3,0 min". That commit
-  landed on 2026-12-17 (`7cef35ff8`). Then the folder window, which
-  keeps "8 items", "767 GB free" and its kinds ("Document") in English
-  in Tracker, Armada's Files pane and the kit's file panels. It is
-  built and in review. Whether Japanese wants a space between a figure
-  and its counter word still needs a native reader.
 - **A kit menu test waited out its guard once (P3, flaky).** On
   2026-12-17 `menu::tests::a_field_asked_to_open_below_hangs_its_menu_under_itself`
   failed once in a run of the kit's tests on `7cef35ff8`: the open
   menu answered and could draw, and its agent tree held only the
   window for the whole 60 seconds. It passed alone and in the next
-  full run. The author of the test is finding the cause before the
-  next kit commit lands. Retrying is not the fix.
+  full run. The cause is in the interface kit: a flush asked for
+  while a view's own handler runs passed over that view's body, drew
+  its canvases as nothing and still said it had drawn, so a menu whose
+  first flush came that way stayed empty. It was reproduced under
+  load (15 of 194 runs of the kit's tests). The fix makes such a flush
+  answer false and draw nothing, and the menu tests read the window as
+  its flush ends. It lands as its own commit before the kit's
+  sidebar rows.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -19632,6 +19626,38 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
+  Each still needs its cause checked on `main`.
+  - Terminal's Colors list, opened from the menu bar on a 1440 × 900
+    display at 2×, runs off the foot of the display with "Night Owl
+    Dark" cut in half and no scroll arrow (P2 if `main` does it too).
+  - `agent::tests::an_open_menu_follows_its_window_off_the_commands_socket`
+    in the kit reads the windows' trees under the socket's one second
+    deadline, so a busy host fails it (2 of 512 runs under load). A
+    test is not judged by the clock (P3, flaky).
+  - One file has two kinds by window: `Reader.desktop` is "Starter" in
+    Tracker and "Text" in Armada's Files pane and the Open panel, and
+    a `.crdownload` file is "Document" in Armada. Tracker reads the
+    launcher, Armada sets none, and the Open panel asks the kit's
+    classifier, which takes the extension for text (P3).
+  - Get Info's labels (Size, Where, Created, Modified, Permissions),
+    the columns preview's labels and the Extract To panel's tab title
+    stay in English in other languages (P3).
+  - German dates show a 12-hour clock ("17. Dez. 2026, 1:33 PM").
+    Check whether the clock's default follows the language (P3).
+  - German has "Tastenkürzel…" and "Hochladen…" without the space
+    before the ellipsis, and French says "À propos de Olo Agent
+    Armada" where it should elide to "d’Olo" (P3).
+  - At 1.5× the third attachment's name in Armada's message bar is cut
+    ("rel…se.pdf") with room to spare (P3).
+  - Five of Armada's Keyboard names are in sentence case: "Earlier
+    message", "Later message", "Bigger text", "Smaller text" and "Text
+    at its own size" (P3).
+  - Traditional Chinese calls a presentation 示範 (a demonstration;
+    a slide file is 簡報), and Japanese uses ドキュメント, 書類 and 文書
+    for a document (P3).
+  - Whether Japanese wants a space between a figure and its counter
+    word still needs a native reader (from the number formats review).
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
@@ -36273,6 +36299,15 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Leftovers from the number formats review (P3).**~~ Two commits
+  on 2026-12-17. Kache's day card and its captions are whole in German
+  and five more languages, "Hit (remote)" no longer reads as a removed
+  hit, and Watchdog's sliders show whole minutes (`7cef35ff8`). The
+  folder window shows its counts, free space and file kinds in the
+  person's language in Tracker, Get Info, Armada's Files pane and the
+  file panels, sorts by the kind it shows, keeps the selected file
+  when the language changes, and the Open panel's Kind column is
+  measured once for each language (`23a7ce059`).
 - ~~**Browser follows Olo's dark look (critical, Ben's request).**~~
   Browser follows the desktop: a page with its own dark version uses
   it, and Browser darkens a page that has none. It is on by default.
