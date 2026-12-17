@@ -146,7 +146,8 @@ impl ToolBar {
         for m in menus {
             walk(&m.items, &wanted, &mut found);
         }
-        let mut own = [Menu { title: SharedString::default(), items: found.into_iter().map(MenuItem::Action).collect(), icon: None }];
+        let mut own = [Menu::new(SharedString::default())];
+        own[0].items = found.into_iter().map(MenuItem::Action).collect();
         menu::resolve(&mut own, false);
         let [own] = own;
         self.actions = own.items.into_iter().filter_map(|i| if let MenuItem::Action(a) = i { Some((a.command.clone(), a)) } else { None }).collect();

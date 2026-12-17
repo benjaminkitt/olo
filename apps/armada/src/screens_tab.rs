@@ -185,7 +185,7 @@ pub struct ScreensPane {
     /// Stopped screens currently hidden because `show_stopped` is false.
     hidden_stopped: usize,
     /// Total stopped screens in scope (for the Filter menu count).
-    stopped_total: usize,
+    pub(super) stopped_total: usize,
 }
 
 impl Drop for ScreensPane {
@@ -521,6 +521,10 @@ fn screens_command(command: &str) -> Option<ScreenAction> {
 }
 
 impl ScreensPane {
+    pub(super) fn history_filtered(&self, cx: &olo_kit::WindowCx) -> Option<bool> {
+        self.pane.as_ref()?.read(cx).history_filtered(cx)
+    }
+
     /// The tab's main control: the screens' list.
     pub(crate) fn main_list(&self) -> &ListModel {
         &self.list
@@ -1032,12 +1036,114 @@ impl ArmadaApp {
         Some(self.trees.iter().find(|t| t.tree_id == tree).map_or_else(|| tree.to_owned(), |t| t.name.clone()))
     }
 
-    fn focused_screen(&self, cx: &Cx<Self>) -> Option<&Child<ScreenPane>> {
+    pub(super) fn focused_screen(&self, cx: &Cx<Self>) -> Option<&Child<ScreenPane>> {
         let pane = self.screens_pane.pane.as_ref()?;
         (!self.helm.active && self.tab == MainTab::Screens && self.screens_ready() && pane.is_focused(cx) && pane.read(cx).shown_tab() == Tab::Live).then_some(pane)
     }
 
     pub(super) fn screen_controls(&self, cx: &Cx<Self>) -> Menu {
+        let list = &self.screens_pane;
+        let state = list.pane.as_ref().map(|pane| pane.read(cx).menu_state(cx)).unwrap_or_default();
+        let history = state.has_screen && state.shown_tab == Tab::History;
+        let transport = history && state.has_history;
+        let filtered = list.history_filtered(cx);
+        let speed = list.pane.as_ref().and_then(|pane| pane.read(cx).playback_speed(cx));
+        let mut speeds = Menu::new("Playback Speed").open_with("Playback Speed…", "screens.speed");
+        for (i, label) in ScreenPane::PLAYBACK_SPEEDS.iter().enumerate() {
+            speeds = speeds.item(*label, format!("screens.speed:{i}")).checked(speed == Some(i)).enabled(transport);
+        }
+        self.control_menu(cx)
+            .separator()
+            .item("Show Screens", "screens.show")
+            .item("Open Screen", "screens.open")
+            .enabled(list.picked.len() == 1)
+            .item("New Screen…", "screens.new")
+            .separator()
+            .item("Live", "screens.live")
+            .enabled(state.running)
+            .checked(state.has_screen && state.shown_tab == Tab::Live)
+            .item("History", "screens.history")
+            .enabled(state.has_screen)
+            .checked(history)
+            .item("Stats", "screens.stats")
+            .enabled(state.has_screen)
+            .checked(state.has_screen && state.shown_tab == Tab::Stats)
+            .item("Vault Passwords", "screens.passwords")
+            .enabled(state.has_screen)
+            .checked(state.has_screen && state.shown_tab == Tab::Passwords)
+            .separator()
+            .item("Search History…", "screens.search")
+            .enabled(state.has_screen)
+            .item("Clear Search", "screens.clear")
+            .enabled(filtered == Some(true))
+            .item("Filter History…", "screens.filter")
+            .enabled(filtered.is_some())
+            .separator()
+            .item("Previous Action", "screens.previous")
+            .enabled(transport)
+            .item("Next Action", "screens.next")
+            .enabled(transport)
+            .item(if state.playing { "Pause" } else { "Play" }, "screens.play")
+            .enabled(transport)
+            .item(if state.running { "Follow Live" } else { "Latest" }, "screens.latest")
+            .enabled(transport)
+            .submenu(speeds)
+            .separator()
+            .item("Take Screenshot…", "screens.shot")
+            .enabled(state.can_screenshot)
+            .item("Export Video…", "screens.export")
+            .enabled(state.can_export)
+    }
+
+    pub(super) fn screen_shortcut(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if self.tab != MainTab::Screens || !self.screens_ready() {
+            return false;
+        }
+        let name = match command {
+            "screens.show" => {
+                self.screens_message(ScreensMsg::ShowList, cx);
+                return true;
+            }
+            "screens.open" => {
+                let selected = self.screens_pane.list.state().single();
+                if let Some(i) = selected {
+                    self.screens_message(ScreensMsg::OpenRow(i), cx);
+                }
+                return true;
+            }
+            "screens.new" => {
+                self.screens_message(ScreensMsg::ShowList, cx);
+                self.screen_name_field.focus(cx);
+                return true;
+            }
+            "screens.live" => "tab-live",
+            "screens.history" => "tab-history",
+            "screens.stats" => "tab-stats",
+            "screens.passwords" => "tab-passwords",
+            "screens.search" => "find",
+            "screens.clear" => "clear-search",
+            "screens.filter" => "filter-history",
+            _ if let Some(index) = command.strip_prefix("screens.speed:").and_then(|s| s.parse::<usize>().ok()) => {
+                if let Some(pane) = &self.screens_pane.pane {
+                    pane.update(cx, |v, cx| v.set_playback_speed(index, cx));
+                }
+                return true;
+            }
+            "screens.previous" => "previous",
+            "screens.next" => "next",
+            "screens.play" => "play",
+            "screens.latest" => "latest",
+            "screens.shot" => "screenshot",
+            "screens.export" => "export",
+            _ => return false,
+        };
+        if let Some(pane) = self.screens_pane.pane.as_ref() {
+            pane.update(cx, |v, cx| v.run_command(name, cx));
+        }
+        true
+    }
+
+    fn control_menu(&self, cx: &Cx<Self>) -> Menu {
         let focused = self.focused_screen(cx);
         let controlling = focused.is_some_and(|pane| pane.read(cx).controlling());
         let menu = self.screen_menu_for(Menu::new("Screen"), &self.screens_pane.picked_screens(), false, controlling);
@@ -3452,6 +3558,33 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_focused_list_keeps_the_other_lists_filter() {
+        use olo_kit::View as _;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_on_a_host(|_| (true, String::new()));
+        push_tree_screens(&window);
+        screen_tree_ask(&window, |app, cx| {
+            app.tab = MainTab::Screens;
+            app.handle(Msg::SidebarFiltered("builder".into()), cx);
+            app.screens_message(ScreensMsg::Filtered("unowned".into()), cx);
+            app.agent_list.focus(cx);
+        });
+        screen_tree_ask(&window, |app, cx| {
+            assert!(app.command("filter.clear", cx));
+            assert!(app.sidebar_query.is_empty());
+            assert_eq!(app.screens_pane.query(), "unowned");
+            app.handle(Msg::SidebarFiltered("builder".into()), cx);
+            app.screens_pane.main_list().focus(cx);
+        });
+        screen_tree_ask(&window, |app, cx| {
+            assert!(app.command("filter.clear", cx));
+            assert!(app.screens_pane.query().is_empty());
+            assert_eq!(app.sidebar_query, "builder");
+        });
+        window.close();
+    }
+
+    #[test]
     fn screen_push_nests_both_owners_and_uses_the_tree_stopped_and_fold_rules() {
         use crate::sidebar_filter::RowKey;
         use olo_kit::MouseButton::Left;
@@ -3811,7 +3944,15 @@ mod tests {
             let mut menus = ask(window, |app, cx| app.menus(cx));
             olo_kit::menu::resolve(&mut menus, true);
             let screen = menus.into_iter().find(|m| m.title.as_ref() == "Screen").expect("no Screen menu in the bar");
-            screen.items.iter().filter_map(|i| if let olo_kit::menu::MenuItem::Action(a) = i { Some((a.label.to_string(), a.enabled)) } else { None }).collect()
+            assert!(!screen.find_action("screens.open").unwrap().enabled, "Open Screen needs one screen");
+            screen
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    olo_kit::menu::MenuItem::Action(a) if matches!(a.command.as_str(), "screens.stop" | "screens.delete" | "screens.take-control") => Some((a.label.to_string(), a.enabled)),
+                    _ => None,
+                })
+                .collect()
         };
         let key = |keys: &'static str| ask(&window, move |_, cx| cx.headless_key(keys)).recv_timeout(WAIT).expect("the display thread takes the key");
         let (plain, shift, command) = (Modifiers::default(), Modifiers { shift: true, ..Default::default() }, Modifiers { platform: true, ..Default::default() });

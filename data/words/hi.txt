@@ -34956,3 +34956,180 @@ Word दस्तावेज़
 
 {} free
 {} खाली
+
+About Olo Agent Armada
+Olo Agent Armada का परिचय
+
+Active Projects Only
+सिर्फ़ सक्रिय प्रोजेक्ट
+
+Advanced
+उन्नत
+
+Back in Folder
+फ़ोल्डर में पीछे जाएँ
+
+Change Harness or Model
+प्रोग्राम या मॉडल बदलें
+
+Choose Attachment to Remove
+हटाने के लिए अटैचमेंट चुनें
+
+Choose Attachment to Remove…
+हटाने के लिए अटैचमेंट चुनें…
+
+Choose Host
+होस्ट चुनें
+
+Choose Host…
+होस्ट चुनें…
+
+Choose Leads
+प्रमुख चुनें
+
+Collapse Needs You
+अनुरोध समेटें
+
+Collapse Group
+समूह समेटें
+
+Colors…
+रंग…
+
+Effort…
+प्रयास…
+
+Expand Needs You
+अनुरोध फैलाएँ
+
+Expand or Collapse Needs You
+अनुरोध फैलाएँ या समेटें
+
+Filter History
+इतिहास फ़िल्टर करें
+
+Filter Options
+फ़िल्टर विकल्प
+
+Filter Options…
+फ़िल्टर विकल्प…
+
+Find Agents
+एजेंट खोजें
+
+Focus Agent Tree
+एजेंट ट्री पर फ़ोकस करें
+
+Focus Main View
+मुख्य दृश्य पर फ़ोकस करें
+
+Forward in Folder
+फ़ोल्डर में आगे जाएँ
+
+Import from Passwords
+Passwords से आयात करें
+
+Load Earlier Runs
+पिछले रन लोड करें
+
+Manage Token Pool
+Token Pool सँभालें
+
+New Terminal in Folder
+फ़ोल्डर में नया टर्मिनल
+
+New…
+नया…
+
+Next Lead
+अगला प्रमुख
+
+Open Screen
+स्क्रीन खोलें
+
+Play or Pause
+चलाएँ या थामें
+
+Previous Lead
+पिछला प्रमुख
+
+Project Folder
+प्रोजेक्ट फ़ोल्डर
+
+Refresh Folder
+फ़ोल्डर रीफ़्रेश करें
+
+Search History
+इतिहास में खोजें
+
+Section 1
+अनुभाग 1
+
+Section 2
+अनुभाग 2
+
+Section 3
+अनुभाग 3
+
+Section 4
+अनुभाग 4
+
+Send Key…
+कुंजी भेजें…
+
+Set Up New Host
+नया होस्ट सेट अप करें
+
+Set Up This Host Again
+इस होस्ट को फिर से सेट अप करें
+
+Show All Runs
+सभी रन दिखाएँ
+
+Show or Hide Runs
+रन दिखाएँ या छिपाएँ
+
+Stop Auto Answer
+अपने आप जवाब देना रोकें
+
+Switch Project
+प्रोजेक्ट बदलें
+
+Waiting on You
+आपकी प्रतीक्षा में
+
+Who’s Here…
+कौन यहाँ है…
+
+With Open Requests
+खुले अनुरोध वाले
+
+Clear Agent Filters
+एजेंट के फ़िल्टर हटाएँ
+
+Clear History Filters
+इतिहास के फ़िल्टर हटाएँ
+
+Clear Job Filters
+जॉब के फ़िल्टर हटाएँ
+
+Clear Screen Filters
+स्क्रीन के फ़िल्टर हटाएँ
+
+Show Stopped Agents
+रुके हुए एजेंट दिखाएँ
+
+Show Stopped Screens
+रुकी हुई स्क्रीन दिखाएँ
+
+Show Available Runs
+उपलब्ध रन दिखाएँ
+
+Playback Speed…
+प्लेबैक गति…
+
+Search History…
+इतिहास में खोजें…
+
+Filter History…
+इतिहास फ़िल्टर करें…

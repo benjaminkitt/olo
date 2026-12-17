@@ -14,7 +14,7 @@ use crate::{
     app::FrameMessage,
     app_kit::TimerId,
     chord_panel::Panel,
-    menu::{self, Action, Menu, MenuItem},
+    menu::{self, Menu, MenuItem},
     metrics as m,
 };
 
@@ -130,10 +130,16 @@ fn show(cx: &mut WindowCx) {
     }
 }
 
-fn action<'a>(menu: &'a Menu, choice: &Choice) -> Option<&'a Action> {
+fn action(menu: &Menu, choice: Choice) -> Option<Item> {
+    let command = choice.entry.command;
     menu.items.iter().find_map(|item| match item {
-        MenuItem::Action(a) if !a.informational && crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)) == choice.entry.command => Some(a),
-        MenuItem::Submenu(m) => action(m, choice),
+        MenuItem::Action(a) if !a.informational && crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)) == command => {
+            Some(Item { choice, command: a.command.clone(), title: a.label.clone(), enabled: a.enabled })
+        }
+        MenuItem::Submenu(m) => match m.opening(command) {
+            Some((label, enabled)) => Some(Item { choice, command: command.into(), title: label.clone(), enabled }),
+            None => action(m, choice),
+        },
         _ => None,
     })
 }
@@ -156,7 +162,7 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
             && let Some(item) = pending.items.iter().find(|i| i.choice.alone == key || i.choice.held == key)
             && item.enabled
             && let Some((menus, _, choose)) = menu::chord_bar(cx)
-            && menus.iter().find_map(|menu| action(menu, &item.choice)).is_some_and(|a| a.enabled && a.command == item.command)
+            && menus.iter().find_map(|menu| action(menu, item.choice)).is_some_and(|a| a.enabled && a.command == item.command)
         {
             let choose = choose.clone();
             choose(&item.command, cx);
@@ -176,13 +182,7 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
     }
     let choices = choices.to_vec();
     let Some((menus, _, _)) = menu::chord_bar(cx) else { return false };
-    let items = choices
-        .into_iter()
-        .filter_map(|choice| {
-            let a = menus.iter().find_map(|menu| action(menu, &choice))?;
-            Some(Item { choice, command: a.command.clone(), title: a.label.clone(), enabled: a.enabled })
-        })
-        .collect::<Vec<_>>();
+    let items = choices.into_iter().filter_map(|choice| menus.iter().find_map(|menu| action(menu, choice))).collect::<Vec<_>>();
     if items.is_empty() {
         return false;
     }

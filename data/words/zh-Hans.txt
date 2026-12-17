@@ -34653,3 +34653,180 @@ Word 文档
 
 {} free
 可用 {}
+
+About Olo Agent Armada
+关于 Olo Agent Armada
+
+Active Projects Only
+仅活跃项目
+
+Advanced
+高级
+
+Back in Folder
+在文件夹中后退
+
+Change Harness or Model
+更换程序或模型
+
+Choose Attachment to Remove
+选择要移除的附件
+
+Choose Attachment to Remove…
+选择要移除的附件…
+
+Choose Host
+选择主机
+
+Choose Host…
+选择主机…
+
+Choose Leads
+选择负责人
+
+Collapse Needs You
+折叠待处理项
+
+Collapse Group
+折叠组
+
+Colors…
+颜色…
+
+Effort…
+推理强度…
+
+Expand Needs You
+展开待处理项
+
+Expand or Collapse Needs You
+展开或折叠待处理项
+
+Filter History
+筛选历史记录
+
+Filter Options
+筛选选项
+
+Filter Options…
+筛选选项…
+
+Find Agents
+查找智能体
+
+Focus Agent Tree
+聚焦智能体树
+
+Focus Main View
+聚焦主视图
+
+Forward in Folder
+在文件夹中前进
+
+Import from Passwords
+从 Passwords 导入
+
+Load Earlier Runs
+加载更早的运行记录
+
+Manage Token Pool
+管理 Token Pool
+
+New Terminal in Folder
+在文件夹中新建终端
+
+New…
+新建…
+
+Next Lead
+下一位负责人
+
+Open Screen
+打开屏幕
+
+Play or Pause
+播放或暂停
+
+Previous Lead
+上一位负责人
+
+Project Folder
+项目文件夹
+
+Refresh Folder
+刷新文件夹
+
+Search History
+搜索历史记录
+
+Section 1
+分区 1
+
+Section 2
+分区 2
+
+Section 3
+分区 3
+
+Section 4
+分区 4
+
+Send Key…
+发送按键…
+
+Set Up New Host
+设置新主机
+
+Set Up This Host Again
+重新设置此主机
+
+Show All Runs
+显示全部记录
+
+Show or Hide Runs
+显示或隐藏运行记录
+
+Stop Auto Answer
+停止自动回答
+
+Switch Project
+切换项目
+
+Waiting on You
+等待您的操作
+
+Who’s Here…
+谁在这里…
+
+With Open Requests
+有待处理请求
+
+Clear Agent Filters
+清除智能体筛选条件
+
+Clear History Filters
+清除历史记录筛选条件
+
+Clear Job Filters
+清除作业筛选条件
+
+Clear Screen Filters
+清除屏幕筛选条件
+
+Show Stopped Agents
+显示已停止的智能体
+
+Show Stopped Screens
+显示已停止的屏幕
+
+Show Available Runs
+显示可用记录
+
+Playback Speed…
+播放速度…
+
+Search History…
+搜索历史记录…
+
+Filter History…
+筛选历史记录…

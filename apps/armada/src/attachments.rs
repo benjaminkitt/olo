@@ -227,6 +227,13 @@ pub(crate) fn attach_button_of(id: Option<String>, enabled: bool, tip: String, o
 /// and whole in its tip), its size and a way to take it off (`remove` of its place, its
 /// button's id `ids` and the place), side by side while they fit.
 pub(crate) fn attached_row<F: Fn(&ClickEvent, &mut WindowCx) + 'static>(files: &[Attached], width: f32, ids: &str, remove: impl Fn(usize) -> F) -> Element {
+    row_of_files(files, width, ids, &[], remove)
+}
+
+#[derive(Default)]
+struct RemoveButtons(Vec<olo_kit::FocusHandle>);
+
+fn row_of_files<F: Fn(&ClickEvent, &mut WindowCx) + 'static>(files: &[Attached], width: f32, ids: &str, focus: &[olo_kit::FocusHandle], remove: impl Fn(usize) -> F) -> Element {
     // (A name and its size as one phrase; its ✕ a control's room from them; one file and the
     // next further apart than that, so each ✕ is plainly its own file's.)
     const BESIDE: f32 = 4.0;
@@ -245,6 +252,10 @@ pub(crate) fn attached_row<F: Fn(&ClickEvent, &mut WindowCx) + 'static>(files: &
             .gap(px(BESIDE))
             .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(file.name.clone()).small(true).name(true).height(m::LABEL_ROW)))
             .child(StringView::new(size).small(true).dim(true).height(m::LABEL_ROW));
+        let mut button = GlyphButton::new(olo_kit::tr!("Remove {}", file.name), Glyph::Close).id(format!("{ids}-{i}")).on_click(remove(i));
+        if let Some(handle) = focus.get(i) {
+            button = button.track_focus(handle);
+        }
         row = row.child(
             div()
                 .flex()
@@ -252,7 +263,7 @@ pub(crate) fn attached_row<F: Fn(&ClickEvent, &mut WindowCx) + 'static>(files: &
                 .items_center()
                 .gap(px(m::TIGHT))
                 .child(named)
-                .child(GlyphButton::new(olo_kit::tr!("Remove {}", file.name), Glyph::Close).id(format!("{ids}-{i}")).on_click(remove(i))),
+                .child(button),
         );
     }
     row.into_element()
@@ -288,7 +299,32 @@ impl ArmadaApp {
         if attached.is_empty() {
             return None;
         }
-        Some(attached_row(attached.files(), width, "attached", |i| cx.msg(Msg::Attach(AttachMsg::Remove(AttachFor::Bar(from), i)))))
+        let remove = cx.view_ref();
+        let handles = &mut cx.window_state::<RemoveButtons>().0;
+        handles.resize_with(attached.files().len(), olo_kit::FocusHandle::new);
+        let row = row_of_files(attached.files(), width, "attached", handles, |i| {
+            let view = remove;
+            move |_, cx| view.send(cx, Msg::Attach(AttachMsg::Remove(AttachFor::Bar(from), i)))
+        });
+        let field = self.message_row(from).field.downgrade();
+        Some(row.on_key_down(move |e, cx| {
+            if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
+                field.focus(cx);
+                cx.stop_propagation();
+            }
+        }))
+    }
+
+    pub(super) fn removable_files(&self) -> bool {
+        self.visible_bar().is_some_and(|from| !self.message_uploading(from) && !self.message_attached(from).is_empty())
+    }
+
+    pub(super) fn focus_remove(&self, cx: &mut Cx<Self>) {
+        if self.removable_files()
+            && let Some(first) = cx.window_state::<RemoveButtons>().0.first().cloned()
+        {
+            first.focus(cx);
+        }
     }
 
     pub(crate) fn attach_message(&mut self, msg: AttachMsg, cx: &mut Cx<Self>) {
@@ -360,7 +396,16 @@ impl ArmadaApp {
             // (The bar's field has the keyboard's paste of its own.)
             AttachMsg::Keyboard(..) => {}
             AttachMsg::Remove(_, i) => {
+                let button = cx.window_state::<RemoveButtons>().0.get(i).cloned();
                 self.message_detach(from, i);
+                if button.is_some_and(|b| b.is_focused(cx)) {
+                    let left = self.message_attached(from).files().len();
+                    if left == 0 {
+                        self.message_row(from).field.focus(cx);
+                    } else {
+                        cx.window_state::<RemoveButtons>().0[i.min(left - 1)].clone().focus(cx);
+                    }
+                }
                 cx.invalidate();
             }
             AttachMsg::Progress(_, progress) => {

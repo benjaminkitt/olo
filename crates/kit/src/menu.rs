@@ -131,6 +131,15 @@ pub struct Menu {
     pub items: Vec<MenuItem>,
     /// Drawn beside the title where this is a submenu (an icon name).
     pub icon: Option<SharedString>,
+    opener: Option<Opener>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Opener {
+    command: &'static str,
+    label: SharedString,
+    keys: Option<SharedString>,
+    shortcut: Option<Shortcut>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -266,7 +275,18 @@ pub struct Action {
 
 impl Menu {
     pub fn new(title: impl Into<SharedString>) -> Menu {
-        Menu { title: crate::words::ellipsis(crate::words::of(title)), items: Vec::new(), icon: None }
+        Menu { title: crate::words::ellipsis(crate::words::of(title)), items: Vec::new(), icon: None, opener: None }
+    }
+
+    /// Give the submenu itself a command. Handle it with
+    /// [`open_submenu`] to show its choices without choosing one.
+    pub fn open_with(mut self, label: &'static str, command: &'static str) -> Self {
+        self.opener = Some(Opener { command, label: crate::words::of(label), keys: None, shortcut: None });
+        self
+    }
+
+    pub(crate) fn opening(&self, command: &str) -> Option<(&SharedString, bool)> {
+        self.opener.as_ref().filter(|o| o.command == command).map(|o| (&o.label, self.any_enabled()))
     }
 
     /// The last item's (an action's or a submenu's) icon.
@@ -566,7 +586,7 @@ impl Menu {
     pub fn find_shortcut(&self, k: &olo_interface::Keystroke) -> Option<&str> {
         self.items.iter().find_map(|item| match item {
             MenuItem::Action(a) if a.enabled && a.shortcut.is_some_and(|s| keys::pressed(&s, k)) => Some(a.command.as_str()),
-            MenuItem::Submenu(m) => m.find_shortcut(k),
+            MenuItem::Submenu(m) => m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| keys::pressed(&s, k)) && m.any_enabled()).map(|o| o.command).or_else(|| m.find_shortcut(k)),
             _ => None,
         })
     }
@@ -598,6 +618,10 @@ impl Menu {
         }
     }
 
+    fn contains_opener(&self, command: &str) -> bool {
+        self.opening(command).is_some_and(|(_, enabled)| enabled) || self.items.iter().any(|item| matches!(item, MenuItem::Submenu(m) if m.contains_opener(command)))
+    }
+
     fn any_enabled(&self) -> bool {
         self.items.iter().any(|i| match i {
             MenuItem::Action(a) => a.enabled,
@@ -620,7 +644,19 @@ impl Menu {
                         enabled: a.enabled,
                         checked: a.checked,
                     }),
-                    MenuItem::Submenu(m) => walk(m, path, out),
+                    MenuItem::Submenu(m) => {
+                        if let Some(o) = &m.opener {
+                            out.push(olo_kit_base::commands::Entry {
+                                path: path.clone(),
+                                label: o.label.to_string(),
+                                command: o.command.to_owned(),
+                                keys: o.keys.as_ref().map(ToString::to_string),
+                                enabled: m.any_enabled(),
+                                checked: false,
+                            });
+                        }
+                        walk(m, path, out);
+                    }
                     MenuItem::Separator => {}
                 }
             }
@@ -658,7 +694,14 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
                         }
                     }
                 },
-                MenuItem::Submenu(m) => walk(&mut m.items, raw),
+                MenuItem::Submenu(m) => {
+                    if let Some(o) = &mut m.opener {
+                        let keys = olo_kit_base::keys::known(o.command, raw).and_then(|known| known.keys);
+                        o.shortcut = keys.as_ref().and_then(|(s, _)| *s);
+                        o.keys = keys.map(|(_, label)| label.into());
+                    }
+                    walk(&mut m.items, raw);
+                }
                 MenuItem::Separator => {}
             }
         }
@@ -777,6 +820,10 @@ impl Pitch {
     }
 }
 
+fn arrow_column(menu: &Menu) -> f32 {
+    if menu.items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.opener.as_ref().is_some_and(|o| o.keys.is_some()))) { olo_kit_base::metrics::SPACING } else { 0.0 }
+}
+
 /// A popup's size for `menu`, at `scale` (its window's: [`Pitch`]).
 #[cfg(test)]
 fn popup_size(menu: &Menu, scale: f32, least: f32) -> (f32, f32) {
@@ -819,14 +866,14 @@ fn popup_size_hung(menu: &Menu, scale: f32, least: f32, snug: bool) -> (f32, f32
             MenuItem::Submenu(m) => {
                 label_w = label_w.max(f32::from(style::text_width(m.title.clone(), style::PLAIN_SIZE, font.clone())));
                 has_keys = true;
-                key_w = key_w.max(10.0);
+                key_w = key_w.max(m.opener.as_ref().and_then(|o| o.keys.as_ref()).map_or(10.0, |keys| style::key_combo_column_width(keys)));
             }
             MenuItem::Separator => {}
         }
     }
     let (pref_w, stat_w) = if has_detail { detail_columns(menu) } else { (0.0, 0.0) };
     let detail_total = pref_w + if pref_w > 0.0 && stat_w > 0.0 { DETAIL_COL_GAP } else { 0.0 } + stat_w;
-    let labels = labels_width(label_w, alone_w, has_keys.then_some(key_w), detail_total);
+    let labels = labels_width(label_w, alone_w, has_keys.then_some(key_w + arrow_column(menu)), detail_total);
     // On the two-point grid: whole device pixels at 1×, 1.5× and 2×.
     let natural = columns(menu).1 + labels + ITEM_RIGHT;
     let inner = if snug && natural > least && natural - least <= SNUG { least } else { natural.max(least) };
@@ -1528,6 +1575,31 @@ impl MenuPopup {
         true
     }
 
+    /// Opened from the keyboard, a popup starts on its first available row.
+    pub fn select_first(&mut self, cx: &mut Cx<Self>) {
+        self.selected = (0..self.menu.items.len()).find(|&i| self.selectable(i));
+        self.reveal();
+        cx.invalidate();
+    }
+
+    fn show_choice(&mut self, command: &str, cx: &mut Cx<Self>) {
+        let Some(i) = self.menu.items.iter().position(|row| matches!(row, MenuItem::Submenu(m) if m.contains_opener(command))) else { return };
+        self.selected = Some(i);
+        self.reveal();
+        self.open_sub(i, cx);
+        if let Some((_, sub)) = self.sub {
+            sub.update(cx, |popup, cx| {
+                if popup.menu.opening(command).is_some() {
+                    popup.selected = popup.menu.items.iter().position(|row| matches!(row, MenuItem::Action(a) if a.checked && a.enabled)).or_else(|| popup.step(1));
+                    popup.reveal();
+                    cx.invalidate();
+                } else {
+                    popup.show_choice(command, cx);
+                }
+            });
+        }
+    }
+
     fn open_sub(&mut self, i: usize, cx: &mut Cx<Self>) {
         if self.sub.is_some_and(|(s, _)| s == i) {
             return;
@@ -1669,6 +1741,7 @@ impl MenuPopup {
         let selected = self.selected;
         let open = self.sub.map(|(i, _)| i);
         let (icon_left, label_left) = columns(menu);
+        let key_right = ITEM_RIGHT + arrow_column(menu);
         let (arrow_up, arrow_down) = self.arrows();
         let ground = menu_ground(&p);
         paint_frame(g, b, &p, ground);
@@ -1778,7 +1851,7 @@ impl MenuPopup {
                         let size = if a.informational { style::DETAIL_SIZE } else { style::PLAIN_SIZE };
                         style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
                         if let Some(keys) = &a.keys {
-                            style::key_combo_column(g, point(row.right() - px(ITEM_RIGHT), cy), keys, ink);
+                            style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
                         } else if let Some(detail) = &a.detail {
                             let base = style::baseline_at(g, cy, style::PLAIN_SIZE);
                             let right_edge = row.right() - px(ITEM_RIGHT);
@@ -1842,6 +1915,9 @@ impl MenuPopup {
                             item_icon(g, row, caps, left, icon, selectable);
                         }
                         style::label(g, row.left() + px(label_left), cy, style::Align::Left, m.title.clone(), style::PLAIN_SIZE, font.clone(), ink);
+                        if let Some(keys) = m.opener.as_ref().and_then(|o| o.keys.as_ref()) {
+                            style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
+                        }
                         // A triangle pointing right, on the label's line.
                         let tx = row.right() - px(ITEM_RIGHT);
                         let mut path = PathBuilder::fill();
@@ -2592,6 +2668,21 @@ fn open_bar_menu(cx: &mut WindowCx, i: usize, title: Bounds<Pixels>, pressed: bo
     repaint_bar(cx);
 }
 
+/// Open a submenu by its command, through More Menus if necessary.
+pub fn open_submenu(cx: &mut WindowCx, command: &str) -> bool {
+    menus_now(cx);
+    let menus = &cx.window_state::<Bar>().menus;
+    let Some(owner) = menus.iter().position(|menu| menu.contains_opener(command)) else { return false };
+    let titles = bar_titles(menus);
+    let bounds = Bounds { origin: point(px(0.0), px(0.0)), size: size(cx.viewport_size().width, px(BAR_HEIGHT)) };
+    let (rects, more) = title_rects(&titles, bounds);
+    let i = owner.min(more.unwrap_or(owner));
+    let Some(rect) = rects.get(i) else { return false };
+    open_bar_menu(cx, i, *rect, false, more);
+    let Some((_, popup, _)) = cx.window_state::<Bar>().open else { return false };
+    popup.update(cx, |menu, cx| menu.show_choice(command, cx)).is_some()
+}
+
 /// Opens the window's menu bar's menu titled `title`, as a click on its
 /// title does: hung from the title, which is lit while it's open. For an
 /// agent or a test that opens a menu by its name (the bar is across the
@@ -2974,6 +3065,40 @@ mod tests {
         let menu = Menu::new("M").separator().item("A", "a").separator().separator().item("B", "b").separator().tidied();
         let separators: Vec<bool> = menu.items.iter().map(|item| matches!(item, MenuItem::Separator)).collect();
         assert_eq!(separators, [false, true, false]);
+    }
+
+    #[test]
+    fn a_submenu_shortcut_waits_for_return_on_the_checked_choice() {
+        struct Looks(std::sync::mpsc::Sender<String>);
+        impl View for Looks {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let choices = Menu::new("Look").open_with("Look…", "looks").item("Light", "light").item("Dark", "dark").checked(true).item("Night", "night");
+                let send = self.0.clone();
+                MenuBar::with(cx, vec![Menu::new("View").submenu(choices)], move |id, _| send.send(id.to_owned()).unwrap(), false).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let (send, received) = std::sync::mpsc::channel();
+        let window = crate::open_window(crate::WindowOptions::new("Looks", 320.0, 200.0), move |_| Looks(send));
+        let (ready, drawn) = std::sync::mpsc::channel();
+        window.with(move |cx| cx.after_flush(move |_| ready.send(()).unwrap()));
+        drawn.recv_timeout(HANG_GUARD).unwrap();
+        assert!(asked(&window, |cx| open_submenu(cx, "looks")));
+        assert!(received.try_recv().is_err());
+        let enter = asked(&window, |cx| {
+            let (_, owner, _) = cx.window_state::<Bar>().open.unwrap();
+            owner
+                .update(cx, |menu, cx| {
+                    let (_, sub) = menu.sub.unwrap();
+                    sub.update(cx, |_, cx| cx.headless_key_event(key("enter"))).unwrap()
+                })
+                .unwrap()
+        });
+        enter.recv_timeout(HANG_GUARD).unwrap();
+        assert_eq!(received.recv_timeout(HANG_GUARD).unwrap(), "dark");
+        window.close();
     }
 
     /// Fields as a window's head row has them: one asked to open below,

@@ -35556,3 +35556,180 @@ Word Document
 
 {} free
 Свободно {}
+
+About Olo Agent Armada
+О приложении «Olo Agent Armada»
+
+Active Projects Only
+Только активные проекты
+
+Advanced
+Дополнительно
+
+Back in Folder
+Назад в папке
+
+Change Harness or Model
+Изменить программу или модель
+
+Choose Attachment to Remove
+Выбрать вложение для удаления
+
+Choose Attachment to Remove…
+Выбрать вложение для удаления…
+
+Choose Host
+Выбрать хост
+
+Choose Host…
+Выбрать хост…
+
+Choose Leads
+Выбрать ведущих
+
+Collapse Needs You
+Свернуть запросы
+
+Collapse Group
+Свернуть группу
+
+Colors…
+Цвета…
+
+Effort…
+Усилие…
+
+Expand Needs You
+Развернуть запросы
+
+Expand or Collapse Needs You
+Развернуть или свернуть запросы
+
+Filter History
+Фильтр истории
+
+Filter Options
+Параметры фильтра
+
+Filter Options…
+Параметры фильтра…
+
+Find Agents
+Найти агентов
+
+Focus Agent Tree
+Перейти к дереву агентов
+
+Focus Main View
+Перейти к основному виду
+
+Forward in Folder
+Вперёд в папке
+
+Import from Passwords
+Импорт из Passwords
+
+Load Earlier Runs
+Загрузить старые запуски
+
+Manage Token Pool
+Управлять Token Pool
+
+New Terminal in Folder
+Новый терминал в папке
+
+New…
+Создать…
+
+Next Lead
+Следующий ведущий
+
+Open Screen
+Открыть экран
+
+Play or Pause
+Воспроизвести или приостановить
+
+Previous Lead
+Предыдущий ведущий
+
+Project Folder
+Папка проекта
+
+Refresh Folder
+Обновить папку
+
+Search History
+Поиск по истории
+
+Section 1
+Раздел 1
+
+Section 2
+Раздел 2
+
+Section 3
+Раздел 3
+
+Section 4
+Раздел 4
+
+Send Key…
+Отправить клавишу…
+
+Set Up New Host
+Настроить новый хост
+
+Set Up This Host Again
+Настроить этот хост заново
+
+Show All Runs
+Показать все запуски
+
+Show or Hide Runs
+Показать или скрыть запуски
+
+Stop Auto Answer
+Остановить автоответ
+
+Switch Project
+Сменить проект
+
+Waiting on You
+Ждёт вас
+
+Who’s Here…
+Кто здесь…
+
+With Open Requests
+С открытыми запросами
+
+Clear Agent Filters
+Сбросить фильтры агентов
+
+Clear History Filters
+Сбросить фильтры истории
+
+Clear Job Filters
+Сбросить фильтры заданий
+
+Clear Screen Filters
+Сбросить фильтры экранов
+
+Show Stopped Agents
+Показать остановленных агентов
+
+Show Stopped Screens
+Показать остановленные экраны
+
+Show Available Runs
+Показать доступные запуски
+
+Playback Speed…
+Скорость воспроизведения…
+
+Search History…
+Поиск по истории…
+
+Filter History…
+Фильтр истории…

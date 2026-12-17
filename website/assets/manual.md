@@ -242,7 +242,7 @@ For local work, **Terminal** keeps its shells inside a separate daemon (`olo-ter
 
 **Olo Agent Armada** (`olo-armada`, `olo-armadad`, and the `oa` CLI) connects over SSH and post-quantum CNSA 2.0 QUIC using in-memory `op://` SSH keys from Olo Passwords or 1Password, keeping agent trees alive through sleep, reloads and network changes. Run it inside Olo Desktop or standalone (`Olo-Agent-Armada-x86_64.AppImage`), which needs x86_64 Linux, Wayland, and glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
 
-Hold Command on Mac, Ctrl+Shift on Windows or Alt on BeOS. Press 9 to switch between Helm and Project, 1 to 8 for Project’s sidebar or 1 to 5 for Helm’s views. In Files, 1 to 4 change folder views. E focuses Message, U attaches a file and J opens a request for review. L locks the terminal or asks to unlock it.
+Hold Command on Mac, Ctrl+Shift on Windows or Alt on BeOS. Press 9 to switch between Helm and Project, 1 to 8 for Project’s sidebar or 1 to 5 for Helm’s views. E focuses Message, U attaches a file, J opens a request for review and L locks the terminal or asks to unlock it. In Files, press Alt+Command+G (Ctrl+Alt+G on Windows), then 1 to 4 to change views.
 
 > **Try This:** Safe `/fork` and verified resume
 >

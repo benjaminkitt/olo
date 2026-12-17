@@ -856,9 +856,6 @@ pub(crate) fn filter_row(
 
     let on_toggle_stopped = Rc::new(on_toggle_stopped);
     let on_set_query = Rc::new(on_set_query);
-    let query_click = query_text.clone();
-    let facets_click = facets.clone();
-
     let btn = control(SharedString::from(format!("{id}-filter")), FILTER_BTN_W, m::CONTROL_HEIGHT, move |g, r, s| {
         let p = theme::palette();
         let base = if active { olo_theme::mix(p.keyboard_navigation, p.menu_background, 0.82) } else { p.menu_background };
@@ -910,19 +907,16 @@ pub(crate) fn filter_row(
     .agent_value("ComboBox", "Filter", summary)
     .on_click(move |_, cx| {
         let anchor = cx.listener_bounds();
-        let popup = build_filter_menu(&query_click, &facets_click, show_stopped, stopped_count);
-        let query_cmd = query_click.clone();
-        let facets_cmd = facets_click.clone();
         let on_toggle = on_toggle_stopped.clone();
         let on_query = on_set_query.clone();
-        menu::popup(cx, popup, anchor, Corner::BottomLeft, move |cmd, wcx| {
-            if let Some(choice) = apply_filter_menu_command(cmd, &query_cmd, &facets_cmd) {
-                match choice {
-                    FilterChoice::ToggleStopped => on_toggle(wcx),
-                    FilterChoice::SetQuery(next) => on_query(next, wcx),
-                }
-            }
+        open_filter(cx, anchor, false, query_text.clone(), facets.clone(), show_stopped, stopped_count, move |choice, cx| match choice {
+            FilterChoice::ToggleStopped => on_toggle(cx),
+            FilterChoice::SetQuery(next) => on_query(next, cx),
         });
+    })
+    .into_element()
+    .on_bounds_changed(move |bounds, cx| {
+        cx.window_state::<Anchors>().0[usize::from(id == "screens")] = Some(*bounds);
     });
 
     // `SearchField` intercepts `down` in `capture_key_down` while its suggestion list is open;
@@ -939,6 +933,53 @@ pub(crate) fn filter_row(
         .child(search);
 
     div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0().child(field_wrap).child(btn).into_element()
+}
+
+#[derive(Default)]
+struct Anchors([Option<Bounds<Pixels>>; 2]);
+
+#[allow(clippy::too_many_arguments)]
+fn open_filter(cx: &mut WindowCx, anchor: Bounds<Pixels>, keyboard: bool, text: String, facets: Rc<Vec<Facet>>, stopped: bool, count: usize, choose: impl Fn(FilterChoice, &mut WindowCx) + 'static) {
+    let popup = build_filter_menu(&text, &facets, stopped, count);
+    let window = menu::popup(cx, popup, anchor, Corner::BottomLeft, move |cmd, cx| {
+        if let Some(choice) = apply_filter_menu_command(cmd, &text, &facets) {
+            choose(choice, cx);
+        }
+    });
+    if keyboard && let Some(window) = window {
+        window.update(cx, |menu, cx| menu.select_first(cx));
+    }
+}
+
+impl crate::ArmadaApp {
+    pub(super) fn open_filter_options(&self, screens: bool, cx: &mut olo_kit::Cx<Self>) {
+        use crate::{Msg, screens_tab::ScreensMsg};
+        let Some(anchor) = cx.window_state::<Anchors>().0[usize::from(screens)] else { return };
+        let (text, facets, stopped, total) = if screens {
+            let pane = &self.screens_pane;
+            (pane.query().to_owned(), Rc::default(), pane.show_stopped(), pane.stopped_total)
+        } else {
+            let ids = self
+                .side_inputs
+                .iter()
+                .filter_map(|row| match &row.key {
+                    RowKey::Screen(id) => self.screens_pane.project_screen(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            (self.sidebar_query.clone(), sidebar_facets(&self.agents, &ids), self.sidebar_show_stopped, self.side_inputs.iter().filter(|row| row.is_stopped).count())
+        };
+        let view = cx.view_ref();
+        open_filter(cx, anchor, true, text, facets, stopped, total, move |choice, cx| {
+            let msg = match (screens, choice) {
+                (true, FilterChoice::ToggleStopped) => Msg::Screens(ScreensMsg::ShowStopped(!stopped)),
+                (true, FilterChoice::SetQuery(next)) => Msg::Screens(ScreensMsg::Filtered(next)),
+                (false, FilterChoice::ToggleStopped) => Msg::SidebarShowStopped(!stopped),
+                (false, FilterChoice::SetQuery(next)) => Msg::SidebarFiltered(next),
+            };
+            view.send(cx, msg);
+        });
+    }
 }
 
 /// The footer under the agent list. Keep both boxes as tall as Dismiss Item.

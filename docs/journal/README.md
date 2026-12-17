@@ -18,6 +18,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ![Tracker showed English file kinds in German folders](2026-12-17/132715-tracker-showed-english-file-kinds-in-german-fold.png)
 
+### Open Effort from the keyboard in Armada
+
+*13:19* — With Mac keys, press ⌥⌘A, then E. Effort opens with the current setting selected. Return applies the highlighted setting. Escape leaves the setting alone.
+
+![Open Effort from the keyboard in Armada](2026-12-17/131905-open-effort-from-the-keyboard-in-armada.png)
+
 ### Dark pages in Browser Preferences
 
 *12:54* — Appearance lists the sites Browser leaves alone. Remove the selected site to darken its light pages again. Turning off automatic darkening keeps the list and lets sites with a dark version continue to follow the desktop.

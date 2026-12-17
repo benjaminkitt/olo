@@ -34958,3 +34958,180 @@ Documento do Word
 
 {} free
 {} livres
+
+About Olo Agent Armada
+Sobre Olo Agent Armada
+
+Active Projects Only
+Só projetos ativos
+
+Advanced
+Avançado
+
+Back in Folder
+Voltar na pasta
+
+Change Harness or Model
+Alterar programa ou modelo
+
+Choose Attachment to Remove
+Escolher o anexo a remover
+
+Choose Attachment to Remove…
+Escolher o anexo a remover…
+
+Choose Host
+Escolher host
+
+Choose Host…
+Escolher host…
+
+Choose Leads
+Escolher líderes
+
+Collapse Needs You
+Recolher solicitações
+
+Collapse Group
+Recolher grupo
+
+Colors…
+Cores…
+
+Effort…
+Esforço…
+
+Expand Needs You
+Expandir solicitações
+
+Expand or Collapse Needs You
+Expandir ou recolher solicitações
+
+Filter History
+Filtrar histórico
+
+Filter Options
+Opções de filtro
+
+Filter Options…
+Opções de filtro…
+
+Find Agents
+Buscar agentes
+
+Focus Agent Tree
+Focar na árvore de agentes
+
+Focus Main View
+Focar na visualização principal
+
+Forward in Folder
+Avançar na pasta
+
+Import from Passwords
+Importar do Passwords
+
+Load Earlier Runs
+Carregar execuções anteriores
+
+Manage Token Pool
+Gerenciar Token Pool
+
+New Terminal in Folder
+Novo terminal na pasta
+
+New…
+Novo…
+
+Next Lead
+Próximo líder
+
+Open Screen
+Abrir tela
+
+Play or Pause
+Reproduzir ou pausar
+
+Previous Lead
+Líder anterior
+
+Project Folder
+Pasta do projeto
+
+Refresh Folder
+Atualizar pasta
+
+Search History
+Buscar no histórico
+
+Section 1
+Seção 1
+
+Section 2
+Seção 2
+
+Section 3
+Seção 3
+
+Section 4
+Seção 4
+
+Send Key…
+Enviar tecla…
+
+Set Up New Host
+Configurar novo host
+
+Set Up This Host Again
+Configurar este host novamente
+
+Show All Runs
+Ver todas as execuções
+
+Show or Hide Runs
+Mostrar ou ocultar execuções
+
+Stop Auto Answer
+Parar resposta automática
+
+Switch Project
+Alternar projeto
+
+Waiting on You
+Aguardando você
+
+Who’s Here…
+Quem está aqui…
+
+With Open Requests
+Com solicitações pendentes
+
+Clear Agent Filters
+Limpar filtros de agentes
+
+Clear History Filters
+Limpar filtros do histórico
+
+Clear Job Filters
+Limpar filtros de jobs
+
+Clear Screen Filters
+Limpar filtros de telas
+
+Show Stopped Agents
+Mostrar agentes parados
+
+Show Stopped Screens
+Mostrar telas paradas
+
+Show Available Runs
+Ver execuções disponíveis
+
+Playback Speed…
+Velocidade de reprodução…
+
+Search History…
+Buscar no histórico…
+
+Filter History…
+Filtrar histórico…

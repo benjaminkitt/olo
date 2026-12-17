@@ -76,11 +76,26 @@ impl List {
 
 #[derive(Default)]
 pub(super) struct Table {
+    pub(super) short: bool,
+    pub(super) has_requests: bool,
+    pub(super) first_filter: olo_kit::FocusHandle,
     requests: List,
     projects: List,
 }
 
 impl Table {
+    pub(super) fn focus(&self, page: Page, cx: &mut Cx<ArmadaApp>) {
+        if page == Page::Needs {
+            self.requests.model.focus(cx);
+        } else {
+            self.projects.model.focus(cx);
+        }
+    }
+
+    pub(super) fn toggle(&self) -> Message {
+        if self.short { Message::Page(Page::Needs) } else { Message::Fold }
+    }
+
     pub(super) fn selection(&self, page: Page, cx: &Cx<ArmadaApp>) -> Option<(&Key, &'static str)> {
         let list = if page == Page::Needs || self.requests.model.is_focused(cx) { &self.requests } else { &self.projects };
         let i = list.model.state().single()?;
@@ -791,7 +806,7 @@ impl ArmadaApp {
                 div()
                     .flex().flex_col().flex_shrink_0()
                     .pl(px(mark - m::SPACING))
-                    .child(toggle("Active projects only", view.active_only, Message::Active))
+                    .child(toggle("Active projects only", view.active_only, Message::Active).into_element().track_focus(&self.helm.table.first_filter))
                     .child(toggle("With open requests", view.needs, Message::Needs)),
             );
         }
@@ -826,11 +841,13 @@ impl ArmadaApp {
         let edge = if width < 400. { m::SPACING } else { m::WINDOW_INSET };
         let room = width - 2. * edge;
         let short = height < 430.;
+        self.helm.table.short = short;
         let compact = height < 255.;
         let footer = shell::FOOTER;
         let gap = if short { m::TIGHT } else { m::SPACING };
         let queue = self.helm.view.page == Page::Needs;
         let count = rows.requests.len();
+        self.helm.table.has_requests = count != 0;
         let folded = self.helm.view.folded || short;
         if self.active_tiles() {
             let total = rows.cards.len();
@@ -901,10 +918,11 @@ impl ArmadaApp {
             };
             body = body.child(StringView::new(empty).dim(true).height(m::LABEL_ROW));
         } else if count > 0 && !queue {
+            let action = table.toggle();
             let toggle = PaneSwitch::new(olo_kit::tr!("Needs You ({})", count), !folded)
                 .id("helm-fold")
                 .bold(true)
-                .on_toggle(cx.msg_with(move |_: &bool| Msg::Helm(if short { Message::Page(Page::Needs) } else { Message::Fold })));
+                .on_toggle(cx.msg_with(move |_: &bool| Msg::Helm(action.clone())));
             body = body.child(heading().child(toggle).child(div().flex_1()).child(olo_kit::widgets::LinkButton::new("Review Requests").on_click(cx.msg(Msg::Helm(Message::Page(Page::Needs))))));
         }
         if show > 0 {

@@ -50437,9 +50437,16 @@ in it is a fixture, a demo or a painted stand-in):
   `MainTab::ALL` when reordering the sidebar. The keyboard profile uses
   Command on Mac, Ctrl+Shift on Windows and Alt on BeOS. Hold that
   modifier and press 9 to switch between Project and Helm. In Project,
-  1 through 8 follow the sidebar. While Files is in front, 1 through 4
-  still change folder views. In Helm, 1 through 5 show Overview, Needs
-  You, Job History, Table and Tiles.
+  1 through 8 follow the sidebar even in Files. In Helm, 1 through 5
+  show Overview, Needs You, Job History, Table and Tiles. In Files,
+  Alt+Command+G (Ctrl+Alt+G on Windows) then 1 through 4 changes
+  folder views. Remapping Icon View leaves Section 1 alone.
+  Use `Menu::open_with` on a submenu and `menu::open_submenu` in
+  the command handler to open it from the keyboard. Return chooses
+  the checked item or the first enabled one. `FilterBar::focus_first`
+  gives a shortcut a target and lets Left and Right move between
+  filters. A `GlyphButton` with `track_focus` joins the tab order.
+  Space or Return presses it.
   E focuses Message, U attaches a file and J opens a request for
   review. Reviewing a request never answers it. L locks the visible
   terminal or asks to unlock it. Cancel is the default. The lock key

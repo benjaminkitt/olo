@@ -939,13 +939,17 @@ asked for it.
 
 In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
 or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
-1 through 8 follow the sidebar, with the selected agent on 4. When the
-file manager is in front, 1 through 4 change folder views. In Helm,
-1 through 5 select Overview, Needs You, Job History, Table and Tiles.
+1 through 8 follow the sidebar, even in Files. In Helm, 1 through 5
+select Overview, Needs You, Job History, Table and Tiles.
 Press P to switch projects. The View and Go menus show the keys for
 the current window.
 
-With the same modifier, E focuses Message, U attaches a file and J
+In Files, press Alt+Command+G on Mac or BeOS, or Ctrl+Alt+G on
+Windows. Then press 1 for Icon View, 2 for Mini Icon View, 3 for
+List View or 4 for Column View. Pause after G to see the choices.
+Escape cancels the first key.
+
+With the modifier for your profile, E focuses Message, U attaches a file and J
 opens a request for review without answering it. L locks the visible
 agent or job terminal. Press it again to ask to unlock the terminal.
 Cancel is the default. Plain Ctrl+L still goes to the terminal program.

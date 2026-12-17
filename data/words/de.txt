@@ -34953,3 +34953,180 @@ Word-Dokument
 
 {} free
 {} frei
+
+About Olo Agent Armada
+Über Olo Agent Armada
+
+Active Projects Only
+Nur aktive Projekte
+
+Advanced
+Erweitert
+
+Back in Folder
+Im Ordner zurück
+
+Change Harness or Model
+Programm oder Modell ändern
+
+Choose Attachment to Remove
+Zu entfernenden Anhang wählen
+
+Choose Attachment to Remove…
+Zu entfernenden Anhang wählen …
+
+Choose Host
+Host wählen
+
+Choose Host…
+Host wählen …
+
+Choose Leads
+Leitagenten wählen
+
+Collapse Needs You
+Anfragen einklappen
+
+Collapse Group
+Gruppe einklappen
+
+Colors…
+Farben …
+
+Effort…
+Aufwand …
+
+Expand Needs You
+Anfragen ausklappen
+
+Expand or Collapse Needs You
+Anfragen ein- oder ausklappen
+
+Filter History
+Verlauf filtern
+
+Filter Options
+Filteroptionen
+
+Filter Options…
+Filteroptionen …
+
+Find Agents
+Agenten suchen
+
+Focus Agent Tree
+Fokus auf den Agentenbaum setzen
+
+Focus Main View
+Fokus auf die Hauptansicht setzen
+
+Forward in Folder
+Im Ordner vorwärts
+
+Import from Passwords
+Aus Passwords importieren
+
+Load Earlier Runs
+Frühere Läufe laden
+
+Manage Token Pool
+Token Pool verwalten
+
+New Terminal in Folder
+Neues Terminal im Ordner
+
+New…
+Neu …
+
+Next Lead
+Nächster Leitagent
+
+Open Screen
+Bildschirm öffnen
+
+Play or Pause
+Abspielen oder pausieren
+
+Previous Lead
+Vorheriger Leitagent
+
+Project Folder
+Projektordner
+
+Refresh Folder
+Ordner aktualisieren
+
+Search History
+Verlauf durchsuchen
+
+Section 1
+Bereich 1
+
+Section 2
+Bereich 2
+
+Section 3
+Bereich 3
+
+Section 4
+Bereich 4
+
+Send Key…
+Taste senden …
+
+Set Up New Host
+Neuen Host einrichten
+
+Set Up This Host Again
+Diesen Host erneut einrichten
+
+Show All Runs
+Alle Läufe zeigen
+
+Show or Hide Runs
+Läufe ein- oder ausblenden
+
+Stop Auto Answer
+Automatische Antwort stoppen
+
+Switch Project
+Projekt wechseln
+
+Waiting on You
+Wartet auf Sie
+
+Who’s Here…
+Wer ist da …
+
+With Open Requests
+Mit offenen Anfragen
+
+Clear Agent Filters
+Agentenfilter löschen
+
+Clear History Filters
+Verlaufsfilter löschen
+
+Clear Job Filters
+Jobfilter löschen
+
+Clear Screen Filters
+Bildschirmfilter löschen
+
+Show Stopped Agents
+Gestoppte Agenten zeigen
+
+Show Stopped Screens
+Gestoppte Bildschirme zeigen
+
+Show Available Runs
+Verfügbare Läufe zeigen
+
+Playback Speed…
+Wiedergabegeschwindigkeit …
+
+Search History…
+Verlauf durchsuchen …
+
+Filter History…
+Verlauf filtern …

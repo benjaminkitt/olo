@@ -34958,3 +34958,180 @@ Documento Word
 
 {} free
 {} liberi
+
+About Olo Agent Armada
+Informazioni su Olo Agent Armada
+
+Active Projects Only
+Solo progetti attivi
+
+Advanced
+Avanzate
+
+Back in Folder
+Indietro nella cartella
+
+Change Harness or Model
+Cambia programma o modello
+
+Choose Attachment to Remove
+Scegli l’allegato da rimuovere
+
+Choose Attachment to Remove…
+Scegli l’allegato da rimuovere…
+
+Choose Host
+Scegli host
+
+Choose Host…
+Scegli host…
+
+Choose Leads
+Scegli responsabili
+
+Collapse Needs You
+Comprimi le richieste
+
+Collapse Group
+Comprimi gruppo
+
+Colors…
+Colori…
+
+Effort…
+Impegno…
+
+Expand Needs You
+Espandi le richieste
+
+Expand or Collapse Needs You
+Espandi o comprimi le richieste
+
+Filter History
+Filtra cronologia
+
+Filter Options
+Opzioni filtro
+
+Filter Options…
+Opzioni filtro…
+
+Find Agents
+Cerca agenti
+
+Focus Agent Tree
+Sposta il focus sull’albero degli agenti
+
+Focus Main View
+Sposta il focus sulla vista principale
+
+Forward in Folder
+Avanti nella cartella
+
+Import from Passwords
+Importa da Passwords
+
+Load Earlier Runs
+Carica esecuzioni precedenti
+
+Manage Token Pool
+Gestisci Token Pool
+
+New Terminal in Folder
+Nuovo terminale nella cartella
+
+New…
+Nuovo…
+
+Next Lead
+Responsabile successivo
+
+Open Screen
+Apri schermo
+
+Play or Pause
+Riproduci o metti in pausa
+
+Previous Lead
+Responsabile precedente
+
+Project Folder
+Cartella del progetto
+
+Refresh Folder
+Aggiorna cartella
+
+Search History
+Cerca nella cronologia
+
+Section 1
+Sezione 1
+
+Section 2
+Sezione 2
+
+Section 3
+Sezione 3
+
+Section 4
+Sezione 4
+
+Send Key…
+Invia tasto…
+
+Set Up New Host
+Configura nuovo host
+
+Set Up This Host Again
+Configura di nuovo questo host
+
+Show All Runs
+Mostra tutte le esecuzioni
+
+Show or Hide Runs
+Mostra o nascondi le esecuzioni
+
+Stop Auto Answer
+Interrompi la risposta automatica
+
+Switch Project
+Cambia progetto
+
+Waiting on You
+In attesa di te
+
+Who’s Here…
+Chi c’è…
+
+With Open Requests
+Con richieste aperte
+
+Clear Agent Filters
+Cancella filtri degli agenti
+
+Clear History Filters
+Cancella filtri della cronologia
+
+Clear Job Filters
+Cancella filtri dei job
+
+Clear Screen Filters
+Cancella filtri degli schermi
+
+Show Stopped Agents
+Mostra agenti arrestati
+
+Show Stopped Screens
+Mostra schermi arrestati
+
+Show Available Runs
+Mostra esecuzioni disponibili
+
+Playback Speed…
+Velocità di riproduzione…
+
+Search History…
+Cerca nella cronologia…
+
+Filter History…
+Filtra cronologia…

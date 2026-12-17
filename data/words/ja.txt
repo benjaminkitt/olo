@@ -34653,3 +34653,180 @@ Word書類
 
 {} free
 空き容量 {}
+
+About Olo Agent Armada
+Olo Agent Armadaについて
+
+Active Projects Only
+アクティブなプロジェクトのみ
+
+Advanced
+詳細設定
+
+Back in Folder
+フォルダー内で戻る
+
+Change Harness or Model
+プログラムまたはモデルを変更
+
+Choose Attachment to Remove
+取り除く添付ファイルを選択
+
+Choose Attachment to Remove…
+取り除く添付ファイルを選択…
+
+Choose Host
+ホストを選択
+
+Choose Host…
+ホストを選択…
+
+Choose Leads
+リードを選択
+
+Collapse Needs You
+「要対応」を折りたたむ
+
+Collapse Group
+グループを折りたたむ
+
+Colors…
+色…
+
+Effort…
+エフォート…
+
+Expand Needs You
+「要対応」を展開
+
+Expand or Collapse Needs You
+「要対応」を展開または折りたたむ
+
+Filter History
+履歴を絞り込む
+
+Filter Options
+フィルタオプション
+
+Filter Options…
+フィルタオプション…
+
+Find Agents
+エージェントを検索
+
+Focus Agent Tree
+エージェントツリーにフォーカス
+
+Focus Main View
+メインビューにフォーカス
+
+Forward in Folder
+フォルダー内で進む
+
+Import from Passwords
+Passwords から読み込む
+
+Load Earlier Runs
+過去の実行を読み込む
+
+Manage Token Pool
+Token Pool を管理
+
+New Terminal in Folder
+フォルダで新規ターミナル
+
+New…
+新規…
+
+Next Lead
+次のリード
+
+Open Screen
+画面を開く
+
+Play or Pause
+再生または一時停止
+
+Previous Lead
+前のリード
+
+Project Folder
+プロジェクトのフォルダー
+
+Refresh Folder
+フォルダーを更新
+
+Search History
+履歴を検索
+
+Section 1
+セクション 1
+
+Section 2
+セクション 2
+
+Section 3
+セクション 3
+
+Section 4
+セクション 4
+
+Send Key…
+キーを送信…
+
+Set Up New Host
+新しいホストを設定
+
+Set Up This Host Again
+このホストを再設定
+
+Show All Runs
+すべての実行を表示
+
+Show or Hide Runs
+実行を表示または非表示
+
+Stop Auto Answer
+自動応答を停止
+
+Switch Project
+プロジェクトを切り替える
+
+Waiting on You
+確認待ち
+
+Who’s Here…
+ここにいる人…
+
+With Open Requests
+未対応の依頼あり
+
+Clear Agent Filters
+エージェントのフィルタを解除
+
+Clear History Filters
+履歴のフィルタを解除
+
+Clear Job Filters
+ジョブのフィルタを解除
+
+Clear Screen Filters
+画面のフィルタを解除
+
+Show Stopped Agents
+停止中のエージェントを表示
+
+Show Stopped Screens
+停止中の画面を表示
+
+Show Available Runs
+取得済みの実行を表示
+
+Playback Speed…
+再生速度…
+
+Search History…
+履歴を検索…
+
+Filter History…
+履歴を絞り込む…

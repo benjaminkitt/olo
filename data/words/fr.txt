@@ -34957,3 +34957,180 @@ Document Word
 
 {} free
 {} libres
+
+About Olo Agent Armada
+À propos de Olo Agent Armada
+
+Active Projects Only
+Projets actifs uniquement
+
+Advanced
+Avancé
+
+Back in Folder
+Reculer dans le dossier
+
+Change Harness or Model
+Changer de programme ou de modèle
+
+Choose Attachment to Remove
+Choisir la pièce jointe à retirer
+
+Choose Attachment to Remove…
+Choisir la pièce jointe à retirer…
+
+Choose Host
+Choisir un hôte
+
+Choose Host…
+Choisir un hôte…
+
+Choose Leads
+Choisir les responsables
+
+Collapse Needs You
+Replier les demandes
+
+Collapse Group
+Replier le groupe
+
+Colors…
+Couleurs…
+
+Effort…
+Effort…
+
+Expand Needs You
+Déplier les demandes
+
+Expand or Collapse Needs You
+Déplier ou replier les demandes
+
+Filter History
+Filtrer l’historique
+
+Filter Options
+Options de filtrage
+
+Filter Options…
+Options de filtrage…
+
+Find Agents
+Rechercher des agents
+
+Focus Agent Tree
+Placer le focus sur l’arborescence des agents
+
+Focus Main View
+Placer le focus sur la vue principale
+
+Forward in Folder
+Avancer dans le dossier
+
+Import from Passwords
+Importer depuis Passwords
+
+Load Earlier Runs
+Charger les exécutions précédentes
+
+Manage Token Pool
+Gérer le Token Pool
+
+New Terminal in Folder
+Nouveau terminal dans un dossier
+
+New…
+Nouveau…
+
+Next Lead
+Responsable suivant
+
+Open Screen
+Ouvrir l’écran
+
+Play or Pause
+Lire ou mettre en pause
+
+Previous Lead
+Responsable précédent
+
+Project Folder
+Dossier du projet
+
+Refresh Folder
+Actualiser le dossier
+
+Search History
+Rechercher dans l’historique
+
+Section 1
+Section 1
+
+Section 2
+Section 2
+
+Section 3
+Section 3
+
+Section 4
+Section 4
+
+Send Key…
+Envoyer une touche…
+
+Set Up New Host
+Configurer un nouvel hôte
+
+Set Up This Host Again
+Reconfigurer cet hôte
+
+Show All Runs
+Afficher toutes les exécutions
+
+Show or Hide Runs
+Afficher ou masquer les exécutions
+
+Stop Auto Answer
+Arrêter la réponse automatique
+
+Switch Project
+Changer de projet
+
+Waiting on You
+En attente de vous
+
+Who’s Here…
+Qui est là…
+
+With Open Requests
+Avec demandes en attente
+
+Clear Agent Filters
+Effacer les filtres des agents
+
+Clear History Filters
+Effacer les filtres de l’historique
+
+Clear Job Filters
+Effacer les filtres des tâches
+
+Clear Screen Filters
+Effacer les filtres des écrans
+
+Show Stopped Agents
+Afficher les agents arrêtés
+
+Show Stopped Screens
+Afficher les écrans arrêtés
+
+Show Available Runs
+Afficher les exécutions disponibles
+
+Playback Speed…
+Vitesse de lecture…
+
+Search History…
+Rechercher dans l’historique…
+
+Filter History…
+Filtrer l’historique…

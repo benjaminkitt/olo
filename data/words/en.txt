@@ -11549,3 +11549,62 @@ PDF Document
 Spreadsheet
 Word Document
 {} free
+About Olo Agent Armada
+Active Projects Only
+Advanced
+Back in Folder
+Change Harness or Model
+Choose Attachment to Remove
+Choose Attachment to Remove…
+Choose Host
+Choose Host…
+Choose Leads
+Collapse Needs You
+Collapse Group
+Colors…
+Effort…
+Expand Needs You
+Expand or Collapse Needs You
+Filter History
+Filter Options
+Filter Options…
+Find Agents
+Focus Agent Tree
+Focus Main View
+Forward in Folder
+Import from Passwords
+Load Earlier Runs
+Manage Token Pool
+New Terminal in Folder
+New…
+Next Lead
+Open Screen
+Play or Pause
+Previous Lead
+Project Folder
+Refresh Folder
+Search History
+Section 1
+Section 2
+Section 3
+Section 4
+Send Key…
+Set Up New Host
+Set Up This Host Again
+Show All Runs
+Show or Hide Runs
+Stop Auto Answer
+Switch Project
+Waiting on You
+Who’s Here…
+With Open Requests
+Clear Agent Filters
+Clear History Filters
+Clear Job Filters
+Clear Screen Filters
+Show Stopped Agents
+Show Stopped Screens
+Show Available Runs
+Playback Speed…
+Search History…
+Filter History…

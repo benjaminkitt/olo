@@ -34953,3 +34953,180 @@ Word-document
 
 {} free
 {} vrij
+
+About Olo Agent Armada
+Over Olo Agent Armada
+
+Active Projects Only
+Alleen actieve projecten
+
+Advanced
+Geavanceerd
+
+Back in Folder
+Terug in map
+
+Change Harness or Model
+Programma of model wijzigen
+
+Choose Attachment to Remove
+Te verwijderen bijlage kiezen
+
+Choose Attachment to Remove…
+Te verwijderen bijlage kiezen…
+
+Choose Host
+Host kiezen
+
+Choose Host…
+Host kiezen…
+
+Choose Leads
+Leiders kiezen
+
+Collapse Needs You
+Verzoeken samenvouwen
+
+Collapse Group
+Groep samenvouwen
+
+Colors…
+Kleuren…
+
+Effort…
+Inspanning…
+
+Expand Needs You
+Verzoeken uitvouwen
+
+Expand or Collapse Needs You
+Verzoeken uit- of samenvouwen
+
+Filter History
+Geschiedenis filteren
+
+Filter Options
+Filteropties
+
+Filter Options…
+Filteropties…
+
+Find Agents
+Agents zoeken
+
+Focus Agent Tree
+Focus op agentenboom zetten
+
+Focus Main View
+Focus op hoofdweergave zetten
+
+Forward in Folder
+Vooruit in map
+
+Import from Passwords
+Importeren uit Passwords
+
+Load Earlier Runs
+Eerdere uitvoeringen laden
+
+Manage Token Pool
+Token Pool beheren
+
+New Terminal in Folder
+Nieuwe terminal in map
+
+New…
+Nieuw…
+
+Next Lead
+Volgende leider
+
+Open Screen
+Scherm openen
+
+Play or Pause
+Afspelen of pauzeren
+
+Previous Lead
+Vorige leider
+
+Project Folder
+Projectmap
+
+Refresh Folder
+Map verversen
+
+Search History
+Geschiedenis doorzoeken
+
+Section 1
+Onderdeel 1
+
+Section 2
+Onderdeel 2
+
+Section 3
+Onderdeel 3
+
+Section 4
+Onderdeel 4
+
+Send Key…
+Toets sturen…
+
+Set Up New Host
+Nieuwe host instellen
+
+Set Up This Host Again
+Deze host opnieuw instellen
+
+Show All Runs
+Alle uitvoeringen tonen
+
+Show or Hide Runs
+Uitvoeringen tonen of verbergen
+
+Stop Auto Answer
+Automatisch antwoorden stoppen
+
+Switch Project
+Van project wisselen
+
+Waiting on You
+Wacht op u
+
+Who’s Here…
+Wie is er…
+
+With Open Requests
+Met open verzoeken
+
+Clear Agent Filters
+Agentfilters wissen
+
+Clear History Filters
+Geschiedenisfilters wissen
+
+Clear Job Filters
+Jobfilters wissen
+
+Clear Screen Filters
+Schermfilters wissen
+
+Show Stopped Agents
+Gestopte agents tonen
+
+Show Stopped Screens
+Gestopte schermen tonen
+
+Show Available Runs
+Beschikbare uitvoeringen tonen
+
+Playback Speed…
+Afspeelsnelheid…
+
+Search History…
+Geschiedenis doorzoeken…
+
+Filter History…
+Geschiedenis filteren…

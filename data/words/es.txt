@@ -34958,3 +34958,180 @@ Documento de Word
 
 {} free
 {} libres
+
+About Olo Agent Armada
+Acerca de Olo Agent Armada
+
+Active Projects Only
+Solo proyectos activos
+
+Advanced
+Avanzado
+
+Back in Folder
+Atrás en la carpeta
+
+Change Harness or Model
+Cambiar programa o modelo
+
+Choose Attachment to Remove
+Elegir el adjunto que se quitará
+
+Choose Attachment to Remove…
+Elegir el adjunto que se quitará…
+
+Choose Host
+Elegir host
+
+Choose Host…
+Elegir host…
+
+Choose Leads
+Elegir responsables
+
+Collapse Needs You
+Contraer Solicitudes
+
+Collapse Group
+Contraer grupo
+
+Colors…
+Colores…
+
+Effort…
+Esfuerzo…
+
+Expand Needs You
+Expandir Solicitudes
+
+Expand or Collapse Needs You
+Expandir o contraer Solicitudes
+
+Filter History
+Filtrar historial
+
+Filter Options
+Opciones de filtro
+
+Filter Options…
+Opciones de filtro…
+
+Find Agents
+Buscar agentes
+
+Focus Agent Tree
+Enfocar el árbol de agentes
+
+Focus Main View
+Enfocar la vista principal
+
+Forward in Folder
+Adelante en la carpeta
+
+Import from Passwords
+Importar desde Passwords
+
+Load Earlier Runs
+Cargar ejecuciones anteriores
+
+Manage Token Pool
+Gestionar Token Pool
+
+New Terminal in Folder
+Nuevo terminal en carpeta
+
+New…
+Nuevo…
+
+Next Lead
+Responsable siguiente
+
+Open Screen
+Abrir pantalla
+
+Play or Pause
+Reproducir o pausar
+
+Previous Lead
+Responsable anterior
+
+Project Folder
+Carpeta del proyecto
+
+Refresh Folder
+Actualizar carpeta
+
+Search History
+Buscar en el historial
+
+Section 1
+Sección 1
+
+Section 2
+Sección 2
+
+Section 3
+Sección 3
+
+Section 4
+Sección 4
+
+Send Key…
+Enviar tecla…
+
+Set Up New Host
+Configurar nuevo host
+
+Set Up This Host Again
+Configurar este host de nuevo
+
+Show All Runs
+Ver todas las ejecuciones
+
+Show or Hide Runs
+Mostrar u ocultar ejecuciones
+
+Stop Auto Answer
+Detener la respuesta automática
+
+Switch Project
+Cambiar de proyecto
+
+Waiting on You
+Esperando tu respuesta
+
+Who’s Here…
+Quién está aquí…
+
+With Open Requests
+Con solicitudes pendientes
+
+Clear Agent Filters
+Borrar filtros de agentes
+
+Clear History Filters
+Borrar filtros del historial
+
+Clear Job Filters
+Borrar filtros de trabajos
+
+Clear Screen Filters
+Borrar filtros de pantallas
+
+Show Stopped Agents
+Mostrar agentes detenidos
+
+Show Stopped Screens
+Mostrar pantallas detenidas
+
+Show Available Runs
+Ver ejecuciones disponibles
+
+Playback Speed…
+Velocidad de reproducción…
+
+Search History…
+Buscar en el historial…
+
+Filter History…
+Filtrar historial…

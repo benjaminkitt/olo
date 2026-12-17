@@ -34653,3 +34653,180 @@ Word 문서
 
 {} free
 {} 사용 가능
+
+About Olo Agent Armada
+Olo Agent Armada 정보
+
+Active Projects Only
+활성 프로젝트만
+
+Advanced
+고급
+
+Back in Folder
+폴더에서 뒤로
+
+Change Harness or Model
+프로그램 또는 모델 변경
+
+Choose Attachment to Remove
+제거할 첨부 파일 선택
+
+Choose Attachment to Remove…
+제거할 첨부 파일 선택…
+
+Choose Host
+호스트 선택
+
+Choose Host…
+호스트 선택…
+
+Choose Leads
+리드 선택
+
+Collapse Needs You
+요청 접기
+
+Collapse Group
+그룹 접기
+
+Colors…
+색상…
+
+Effort…
+노력 수준…
+
+Expand Needs You
+요청 펼치기
+
+Expand or Collapse Needs You
+요청 펼치기 또는 접기
+
+Filter History
+기록 필터링
+
+Filter Options
+필터 옵션
+
+Filter Options…
+필터 옵션…
+
+Find Agents
+에이전트 찾기
+
+Focus Agent Tree
+에이전트 트리에 초점 맞추기
+
+Focus Main View
+기본 보기에 초점 맞추기
+
+Forward in Folder
+폴더에서 앞으로
+
+Import from Passwords
+Passwords에서 가져오기
+
+Load Earlier Runs
+이전 실행 불러오기
+
+Manage Token Pool
+Token Pool 관리
+
+New Terminal in Folder
+폴더에서 새 터미널
+
+New…
+새로 만들기…
+
+Next Lead
+다음 리드
+
+Open Screen
+화면 열기
+
+Play or Pause
+재생 또는 일시 정지
+
+Previous Lead
+이전 리드
+
+Project Folder
+프로젝트 폴더
+
+Refresh Folder
+폴더 새로 고침
+
+Search History
+기록 검색
+
+Section 1
+섹션 1
+
+Section 2
+섹션 2
+
+Section 3
+섹션 3
+
+Section 4
+섹션 4
+
+Send Key…
+키 보내기…
+
+Set Up New Host
+새 호스트 설정
+
+Set Up This Host Again
+이 호스트 다시 설정
+
+Show All Runs
+모든 실행 보기
+
+Show or Hide Runs
+실행 표시 또는 숨기기
+
+Stop Auto Answer
+자동 응답 중지
+
+Switch Project
+프로젝트 전환
+
+Waiting on You
+응답 대기 중
+
+Who’s Here…
+여기 있는 사람…
+
+With Open Requests
+미처리 요청 있음
+
+Clear Agent Filters
+에이전트 필터 지우기
+
+Clear History Filters
+기록 필터 지우기
+
+Clear Job Filters
+작업 필터 지우기
+
+Clear Screen Filters
+화면 필터 지우기
+
+Show Stopped Agents
+중지된 에이전트 표시
+
+Show Stopped Screens
+중지된 화면 표시
+
+Show Available Runs
+사용 가능한 실행 보기
+
+Playback Speed…
+재생 속도…
+
+Search History…
+기록 검색…
+
+Filter History…
+기록 필터링…

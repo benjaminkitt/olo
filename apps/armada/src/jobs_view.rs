@@ -297,6 +297,7 @@ pub(crate) struct JobsPane {
     /// each an index into the host's list.
     slot_order: Vec<usize>,
     lock_order: Vec<usize>,
+    pub(super) first_filter: olo_kit::FocusHandle,
     search: Child<SearchField>,
     pub(crate) query: String,
     pub(crate) chosen: Option<String>,
@@ -385,6 +386,7 @@ impl JobsPane {
             locks: ListModel::new(false),
             slot_order: Vec::new(),
             lock_order: Vec::new(),
+            first_filter: Default::default(),
             search,
             query,
             chosen: kept.chosen,
@@ -1886,7 +1888,11 @@ impl ArmadaApp {
         let asker = |by: &str| self.asker_said(by);
         let facets = facets(&self.jobs, listed, &asker);
         self.jobs_pane.search.update(cx, |s, cx| s.set_facets(facets.clone(), cx));
-        let filters = FilterBar::new("jobs-filters", self.jobs_pane.query.clone(), facets).no_clear().max_width(w).on_change(cx.msg_with(|text: &String| Msg::Jobs(JobsMsg::Filtered(text.clone()))));
+        let filters = FilterBar::new("jobs-filters", self.jobs_pane.query.clone(), facets)
+            .focus_first(&self.jobs_pane.first_filter)
+            .no_clear()
+            .max_width(w)
+            .on_change(cx.msg_with(|text: &String| Msg::Jobs(JobsMsg::Filtered(text.clone()))));
         // (Short of room, the filter bar and the slots give way: the search offers the same
         // filters.)
         let roomy = avail_h >= 420.0;

@@ -545,6 +545,7 @@ pub struct GlyphButton {
     id: SharedString,
     name: SharedString,
     glyph: Glyph,
+    focus: Option<olo_interface::FocusHandle>,
     enabled: bool,
     quiet: bool,
     /// Lined up by its mark at its left (`GlyphButton::flush`).
@@ -557,7 +558,13 @@ impl GlyphButton {
     /// and its tip.
     pub fn new(name: impl Into<SharedString>, glyph: Glyph) -> GlyphButton {
         let name = crate::words::of(name);
-        GlyphButton { id: name.clone(), name, glyph, enabled: true, quiet: false, flush: false, on_click: None }
+        GlyphButton { id: name.clone(), name, glyph, focus: None, enabled: true, quiet: false, flush: false, on_click: None }
+    }
+
+    /// Give this button a place in the tab order. Space and Return press it.
+    pub fn track_focus(mut self, handle: &olo_interface::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
     }
 
     /// Lined up by its mark, not its face: first in a row at a content
@@ -628,17 +635,40 @@ impl IntoElement for GlyphButton {
                 Glyph::SplitRight => style::split_mark(g, center, false, ink),
                 Glyph::SplitDown => style::split_mark(g, center, true, ink),
             }
+            if s.focused {
+                style::frame_rect(g, style::snap(g, r), style::c(p.keyboard_navigation));
+            }
         })
         .look((&self.name, glyph, quiet))
         .enabled(self.enabled)
         .agent("Button", self.name.clone(), None);
-        if let Some(f) = self.on_click {
+        if let Some(f) = self.on_click.clone() {
             c = c.on_click(move |event, cx| f(event, cx));
         }
         if self.flush {
             c = c.agent_inset(glyph_inset(glyph), 0.0);
         }
-        let element = crate::tip::on(c.into_element(), self.id, self.name);
+        let mut element = c.into_element();
+        if self.enabled
+            && let Some(handle) = self.focus
+        {
+            use olo_interface::{InteractiveElement as _, KeyboardClickEvent};
+            element = element.track_focus(&handle).tab_stop().on_key_down(move |e, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                // Holding a key must not remove the next file too.
+                if e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "enter"
+                    && let Some(f) = &self.on_click
+                {
+                    cx.stop_propagation();
+                    f(&ClickEvent::Keyboard(KeyboardClickEvent { bounds: cx.listener_bounds(), ..Default::default() }), cx);
+                }
+            });
+        }
+        let element = crate::tip::on(element, self.id, self.name);
         if self.flush { element.ml(px(-glyph_inset(glyph))) } else { element }
     }
 }

@@ -34653,3 +34653,180 @@ Word 文件
 
 {} free
 可用 {}
+
+About Olo Agent Armada
+關於 Olo Agent Armada
+
+Active Projects Only
+只顯示使用中的專案
+
+Advanced
+進階
+
+Back in Folder
+在資料夾中後退
+
+Change Harness or Model
+更換程式或模型
+
+Choose Attachment to Remove
+選取要移除的附件
+
+Choose Attachment to Remove…
+選取要移除的附件…
+
+Choose Host
+選取主機
+
+Choose Host…
+選取主機…
+
+Choose Leads
+選取負責人
+
+Collapse Needs You
+收合待處理項目
+
+Collapse Group
+收合群組
+
+Colors…
+顏色…
+
+Effort…
+推理強度…
+
+Expand Needs You
+展開待處理項目
+
+Expand or Collapse Needs You
+展開或收合待處理項目
+
+Filter History
+篩選歷史記錄
+
+Filter Options
+篩選選項
+
+Filter Options…
+篩選選項…
+
+Find Agents
+尋找代理程式
+
+Focus Agent Tree
+將焦點移至代理程式樹狀列表
+
+Focus Main View
+將焦點移至主要顯示區
+
+Forward in Folder
+在資料夾中前進
+
+Import from Passwords
+從 Passwords 匯入
+
+Load Earlier Runs
+載入更早的執行記錄
+
+Manage Token Pool
+管理 Token Pool
+
+New Terminal in Folder
+在資料夾中開新終端機
+
+New…
+新增…
+
+Next Lead
+下一位負責人
+
+Open Screen
+打開螢幕
+
+Play or Pause
+播放或暫停
+
+Previous Lead
+上一位負責人
+
+Project Folder
+專案資料夾
+
+Refresh Folder
+重新整理資料夾
+
+Search History
+搜尋歷史記錄
+
+Section 1
+區段 1
+
+Section 2
+區段 2
+
+Section 3
+區段 3
+
+Section 4
+區段 4
+
+Send Key…
+傳送按鍵…
+
+Set Up New Host
+設定新主機
+
+Set Up This Host Again
+重新設定此主機
+
+Show All Runs
+顯示全部記錄
+
+Show or Hide Runs
+顯示或隱藏執行記錄
+
+Stop Auto Answer
+停止自動回答
+
+Switch Project
+切換專案
+
+Waiting on You
+等待您的操作
+
+Who’s Here…
+誰在這裡…
+
+With Open Requests
+有未處理要求
+
+Clear Agent Filters
+清除代理程式篩選條件
+
+Clear History Filters
+清除歷史記錄篩選條件
+
+Clear Job Filters
+清除工作篩選條件
+
+Clear Screen Filters
+清除螢幕篩選條件
+
+Show Stopped Agents
+顯示已停止的代理程式
+
+Show Stopped Screens
+顯示已停止的螢幕
+
+Show Available Runs
+顯示可用記錄
+
+Playback Speed…
+播放速度…
+
+Search History…
+搜尋歷史記錄…
+
+Filter History…
+篩選歷史記錄…

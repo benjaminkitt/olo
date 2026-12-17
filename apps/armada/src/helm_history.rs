@@ -105,6 +105,8 @@ pub(super) struct History {
     rows: Rc<Rows>,
     dirty: bool,
     filter: (Option<String>, String),
+    pub(super) earlier: bool,
+    pub(super) retry: bool,
 }
 
 impl Default for History {
@@ -121,6 +123,8 @@ impl Default for History {
             rows: Rc::default(),
             dirty: true,
             filter: Default::default(),
+            earlier: false,
+            retry: false,
         }
     }
 }
@@ -256,6 +260,21 @@ impl History {
             p.before = None;
             p.pages = 0;
         }
+    }
+
+    pub(super) fn focus(&self, cx: &mut Cx<ArmadaApp>) {
+        self.list.focus(cx);
+    }
+
+    pub(super) fn group(&self) -> Option<(&'static str, &Item)> {
+        let row = self.selected()?;
+        let title = match row.item {
+            Item::Group(_) if row.expanded => "Collapse Group",
+            Item::Group(_) | Item::All(_) if row.partial => "Show Available Runs",
+            Item::Group(_) | Item::All(_) => "Show All Runs",
+            Item::Run(_) => return None,
+        };
+        Some((title, &row.item))
     }
 
     pub(super) fn open_key(&self) -> Option<Key> {
@@ -740,10 +759,12 @@ impl ArmadaApp {
             .h(px(m::CONTROL_HEIGHT))
             .child(StringView::new(run_count).bold(true))
             .child(div().flex_1().min_w_0().child(StringView::new(note).dim(true).cut_words(true)));
-        if retry {
+        h.retry = retry;
+        h.earlier = more && !waiting;
+        if h.retry {
             heading = heading.child(Button::new("Try Again").on_click(cx.msg(msg(Message::Retry))));
         }
-        if more && !waiting {
+        if h.earlier {
             heading = heading.child(Button::new("Load earlier runs").on_click(cx.msg(msg(Message::Earlier))));
         } else if room > 540. && !legacy && !retry && !waiting && !unavailable {
             let totals = format!("{} · {}", olo_kit::tr!("{} failed", rows.failed), olo_kit::tr!("{} passed", rows.passed));

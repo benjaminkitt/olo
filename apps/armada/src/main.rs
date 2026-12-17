@@ -2941,14 +2941,17 @@ impl ArmadaApp {
         let is_ro_fork = cur.as_ref().is_some_and(|a| a.lineage.read_only_fork);
         let is_shell = cur.as_ref().is_some_and(|a| a.cli == CliKind::Command);
         let live = cur.as_ref().is_some_and(|a| a.has_pty && a.state.is_live());
-        let mut effort_sub = Menu::new("Effort");
+        let mut effort_sub = Menu::new("Effort").open_with("Effort…", "agent.effort");
         let cli = cur.as_ref().map_or(CliKind::Claude, |a| a.cli);
         for &effort in Effort::choices_at(cli, cur.as_ref().and_then(|a| a.model.as_deref()), self.status.as_ref().map_or(0, |s| s.wire)) {
-            effort_sub = effort_sub.item(launch_lead_dialog::effort_label(effort), format!("effort.{}", effort.as_str())).enabled(has_agent && !is_ro_fork && !is_shell);
+            effort_sub = effort_sub
+                .item(launch_lead_dialog::effort_label(effort), format!("effort.{}", effort.as_str()))
+                .checked(cur.as_ref().and_then(AgentView::shown_effort) == Some(effort))
+                .enabled(has_agent && !is_ro_fork && !is_shell);
         }
         // (Keys sent without unlocking, through the daemon: each under the name of what it
         // does where the harness has one.)
-        let mut send_key = Menu::new("Send Key");
+        let mut send_key = Menu::new("Send Key").open_with("Send Key…", "agent.send_key");
         for (label, key) in send_keys(cur.as_ref().map(|a| a.cli)) {
             send_key = send_key.item(label, format!("key:{key}")).enabled(live && !is_ro_fork);
         }
@@ -2977,6 +2980,10 @@ impl ArmadaApp {
             .enabled(self.can_review_request())
             .item("Focus Request", "agent.focus_request")
             .enabled(self.tab == MainTab::Agent && cur.as_ref().is_some_and(|a| matches!(a.state, AgentState::WaitingApproval(_))))
+            .item("Answer in Terminal", "agent.answer_terminal")
+            .enabled(self.standing.as_ref().is_some_and(|q| self.request_here(q)))
+            .item("Stop Auto Answer", "agent.stop_auto")
+            .enabled(self.tab == MainTab::Agent && cur.as_ref().and_then(|a| self.counting(a)).is_some_and(|(left, _)| left > 0))
             .item("Interrupt", "agent.interrupt")
             .key(".")
             .enabled(live && !is_ro_fork)
@@ -3106,6 +3113,7 @@ impl ArmadaApp {
     // ---- Menu Bar ----------------------------------------------------------
 
     fn menus(&mut self, cx: &mut Cx<Self>) -> Vec<Menu> {
+        self.shortcut_context(cx);
         if self.helm.active {
             return self.helm_menus(cx);
         }
@@ -3117,7 +3125,11 @@ impl ArmadaApp {
 
         let armada_menu = Menu::new("Armada")
             .app_items(None)
+            .item("Software Update…", "host.software")
+            .enabled(!self.standalone && self.desktop_heard_exists)
             .separator()
+            .item(if self.project_unread.is_some() { "Try Again" } else { "Connect" }, "host.connect")
+            .enabled(!self.connecting && (self.conn.is_none() || self.project_unread.is_some()))
             .item("Manage Hosts…", "host.manage")
             .item("Set Up New Host…", "host.setup")
             .item("Set Up This Host Again…", "host.update")
@@ -3189,12 +3201,16 @@ impl ArmadaApp {
             .key("f")
             .enabled(!self.is_disconnected() && !self.connecting)
             .item("Find Agents…", "edit.agents")
-            .enabled(!self.is_disconnected() && !self.connecting)
+            .enabled(!self.is_disconnected() && !self.connecting);
+        let edit_menu = self
+            .filters(edit_menu, cx)
             .separator()
             .item("Focus Message", "message.focus")
             .enabled(self.visible_bar().is_some())
             .item("Attach…", "message.attach")
             .enabled(self.attach_target(cx).is_some())
+            .item("Choose Attachment to Remove…", "message.remove")
+            .enabled(self.removable_files())
             .item("Earlier Message", "message.earlier")
             .shortcut(olo_kit_base::keys::Shortcut { key: olo_kit::keys::evdev("up"), shift: false, command: false, alt: true })
             .enabled(earlier_msg)
@@ -3206,9 +3222,9 @@ impl ArmadaApp {
         let board_action_label = crate::board::dismiss_label(dismissing);
         // (The project's own commands first, as the picker's menu ends with them; New
         // Project… on ⌥⌘N, ⌘N being New File Manager's on this desktop.)
-        let tree_menu = self
-            .project_actions()
-            .separator()
+        let project = self.project_actions().separator();
+        let new_row = project.items.len();
+        let mut tree_menu = project
             .item("Launch Lead Agent…", "lead.launch")
             .enabled(has_project && self.project_lead().is_none())
             .separator()
@@ -3225,6 +3241,8 @@ impl ArmadaApp {
             .enabled(dismissing > 0 && self.pending_confirm.is_none())
             .item("Make This Fork the Lead", "tree.adopt")
             .enabled(is_ro_fork);
+        let new = side_new_menu([&armada_menu, &tree_menu]).open_with("New…", "project.actions");
+        tree_menu.items.insert(new_row, olo_kit::menu::MenuItem::Submenu(new));
 
         let agent_menu = self.agent_menu();
 
@@ -3234,7 +3252,7 @@ impl ArmadaApp {
         };
         let mut view_menu = Menu::new("View").item(sidebar_label, "sidebar").key("s").item(preview_label, "preview").enabled(preview_enabled).separator();
         view_menu = self
-            .sections(view_menu, files_shown)
+            .sections(view_menu)
             .separator()
             .item("Collapse All", "tree.fold-all")
             .enabled(!self.is_disconnected() && self.side_foldable_open > 0)
@@ -3269,7 +3287,7 @@ impl ArmadaApp {
             };
             let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
             let chosen = if dark { look.dark_theme_id.as_deref() } else { look.light_theme_id.as_deref() };
-            let mut colors = Menu::new("Colors").item("The Look’s Own", "term.colors:").checked(chosen.is_none()).separator();
+            let mut colors = Menu::new("Colors").open_with("Colors…", "term.colors").item("The Look’s Own", "term.colors:").checked(chosen.is_none()).separator();
             for terminal in olo_theme::looks::terminals(olo_theme::looks::DEFAULT, mode) {
                 colors = colors.item(terminal.name.clone(), format!("term.colors:{}", terminal.id)).checked(chosen == Some(terminal.id.as_str()));
             }
@@ -3304,7 +3322,7 @@ impl ArmadaApp {
         // (While a file manager is shown, its own menu: what it does, as Tracker's window has
         // it, and closing it.)
         let files_menu = self.shown_file_manager().filter(|_| self.tab == MainTab::Agent).map(|fm| {
-            self.upload_menu_note(fm.view.read(cx).pane_menu("Files", "files:").separator().item("Upload…", "files.upload").enabled(self.files_can_upload(&fm.host)))
+            self.upload_menu_note(fm.view.read(cx).pane_menu(olo_kit::words::tr("Files"), "files:").separator().item("Upload…", "files.upload").enabled(self.files_can_upload(&fm.host)))
                 .separator()
                 .item("Close File Manager", "files.close")
         });
@@ -3317,7 +3335,8 @@ impl ArmadaApp {
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
         all.extend(screens_shown.then(|| self.screen_controls(cx)));
-        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").item("Helm", "helm");
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch");
+        let go = self.places(go).separator().item("Helm", "helm");
         all.extend([tree_menu, agent_menu, view_menu, go.keyed_as("mode.switch")]);
         all
     }
@@ -5527,15 +5546,7 @@ impl ArmadaApp {
                 }
             }
             Msg::WhosHere(anchor) => {
-                // (Everyone connected: this app's person first, then each other with what they
-                // have in front of them; chosen, what they have in front of them then.)
-                let mut menu = Menu::new(olo_kit::words::tr("Who’s Here")).item(olo_kit::words::tr("You"), "who.you").enabled(false);
-                for other in self.people.others() {
-                    menu = menu.item(other.someone.name.clone(), format!("who.go:{}", other.someone.handle)).enabled(other.at.is_some());
-                    if !other.where_said.is_empty() {
-                        menu = menu.detail(other.where_said.clone());
-                    }
-                }
+                let menu = self.people_menu();
                 let view = cx.view_ref();
                 olo_kit::menu::popup(cx, menu, anchor, olo_kit::Corner::BottomLeft, move |command, wcx| {
                     if let Some(handle) = command.strip_prefix("who.go:") {
@@ -8166,10 +8177,10 @@ const SIDE_NEW: [(&str, &str); 4] = [("files.new", "folder-open"), ("terminal.ne
 /// (its words, its keys and whether it can be chosen now, which the bar alone says), with
 /// its icon, so the two can't come to say different things; Launch Lead Agent… after a
 /// line, as the menu that has it is another.
-fn side_new_menu(bar: &[Menu]) -> Menu {
+fn side_new_menu<'a>(bar: impl IntoIterator<Item = &'a Menu> + Copy) -> Menu {
     let mut menu = Menu::new("New");
     for (command, icon) in SIDE_NEW {
-        let Some(action) = bar.iter().find_map(|m| m.find_action(command)) else { continue };
+        let Some(action) = bar.into_iter().find_map(|m| m.find_action(command)) else { continue };
         if command == "lead.launch" {
             menu = menu.separator();
         }
@@ -13688,25 +13699,26 @@ mod tree_rows {
         // said, its command, keys, and whether it can be chosen.)
         type Said = Vec<(String, String, Option<String>, bool)>;
         let said = |menu: &Menu| -> Said {
-            fn walk(items: &[olo_kit::menu::MenuItem], out: &mut Said) {
-                for item in items {
-                    match item {
-                        olo_kit::menu::MenuItem::Action(a) if ["files.new", "terminal.new", "terminal.new_in", "lead.launch"].contains(&a.command.as_str()) => {
-                            out.push((a.label.to_string(), a.command.to_string(), a.keys.as_ref().map(ToString::to_string), a.enabled))
-                        }
-                        olo_kit::menu::MenuItem::Submenu(m) => walk(&m.items, out),
-                        _ => {}
-                    }
+            let mut out = Vec::new();
+            for item in &menu.items {
+                if let olo_kit::menu::MenuItem::Action(a) = item
+                    && ["files.new", "terminal.new", "terminal.new_in", "lead.launch"].contains(&a.command.as_str())
+                {
+                    out.push((a.label.to_string(), a.command.to_string(), a.keys.as_ref().map(ToString::to_string), a.enabled));
                 }
             }
-            let mut out = Vec::new();
-            walk(&menu.items, &mut out);
             out
         };
         let bar = move |window: &WindowHandle<ArmadaApp>| -> Said {
             let mut bar = ask(window, |app, cx| app.menus(cx));
             olo_kit::menu::resolve(&mut bar, true);
-            bar.iter().flat_map(&said).collect()
+            let direct = bar.iter().flat_map(&said).collect::<Said>();
+            let new = bar.iter().flat_map(|m| &m.items).find_map(|item| match item {
+                olo_kit::menu::MenuItem::Submenu(m) if m.title == olo_kit::words::tr("New") => Some(m),
+                _ => None,
+            });
+            assert_eq!(said(new.expect("Project has no New submenu")), direct, "Project's New submenu differs from the individual commands");
+            direct
         };
         let shown = |window: &WindowHandle<ArmadaApp>| ask(window, |_, cx| olo_kit::menu::shown(cx)).map(|m| said(&m));
         let click = |window: &WindowHandle<ArmadaApp>, at: olo_kit::Point<Pixels>, button: MouseButton| {
@@ -14174,33 +14186,36 @@ mod tree_rows {
     }
 
     #[test]
-    fn numbers_change_the_files_view_only_while_files_are_in_front() {
+    fn section_numbers_and_file_views_can_be_reassigned_separately() {
         use olo_protocol::shortcuts::{KeyboardProfile, Platform};
-        if !crate::projects::test_host::alone_in("en", "tree_rows::numbers_change_the_files_view_only_while_files_are_in_front") {
+        if !crate::projects::test_host::alone_in("de", "tree_rows::section_numbers_and_file_views_can_be_reassigned_separately") {
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
         olo_kit_base::keys::set_app_id(APP_ID);
         let dir = crate::test_dir::TestDir::new("files-keys-test");
         let window = agent_then_files("files-keys-test", dir.join("d.sock"), |_, _| ());
-        let first = |command: &str| {
-            for platform in Platform::ALL {
-                olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
-                let chosen = ask(&window, |app, cx| {
+        for platform in Platform::ALL {
+            let mut profile = KeyboardProfile::builtin(platform);
+            for remapped in [false, true] {
+                if remapped {
+                    profile.shortcuts.insert("armada.files-view-icons".into(), vec!["F8".into()]);
+                }
+                olo_kit_base::keys::set(&profile);
+                let (first, icons, f8) = ask(&window, |app, cx| {
                     let mut menus = app.menus(cx);
                     olo_kit::menu::resolve(&mut menus, true);
-                    olo_kit::menu::find_shortcut(&menus, &olo_kit::Keystroke::parse("ctrl-shift-1").unwrap())
+                    let key = |s| olo_kit::menu::find_shortcut(&menus, &olo_kit::Keystroke::parse(s).unwrap());
+                    let files = menus.iter().find(|m| m.find_action("files:view-icons").is_some()).unwrap();
+                    assert_eq!(files.title.as_str(), "Dateien");
+                    let icons = files.find_action("files:view-icons").unwrap().keys.clone();
+                    (key("ctrl-shift-1"), icons, key("f8"))
                 });
-                assert_eq!(chosen.as_deref(), Some(command), "{platform:?}");
+                assert_eq!(first.as_deref(), Some("tab.board"), "{platform:?}");
+                assert!(icons.is_some());
+                assert_eq!(f8.as_deref(), remapped.then_some("files:view-icons"));
             }
-        };
-        first("files:view-icons");
-        ask(&window, |app, cx| {
-            app.choose_agent("a".into());
-            app.sync_terminal_for_selected(cx);
-            cx.invalidate();
-        });
-        first("tab.board");
+        }
         window.close();
     }
 }
@@ -15989,6 +16004,46 @@ mod command_keys {
     }
 
     #[test]
+    fn removing_an_attachment_keeps_the_keyboard_with_the_draft() {
+        let Some(platform) = keys_of_run("command_keys::removing_an_attachment_keeps_the_keyboard_with_the_draft") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, typed) = on_agent(CliKind::Claude);
+        let dir = crate::test_dir::TestDir::new("choose-attachment");
+        let files = ["one.txt", "two.txt", "three.txt"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, name).unwrap();
+            attachments::Attached::file(path)
+        });
+        ask(&window, move |app, cx| {
+            let from = message_row::MessageFrom::Agent;
+            let (key, _) = app.draft_owner_of(from).unwrap();
+            app.message_attach(from, &key, files.into());
+            cx.invalidate();
+        });
+        let choose = || {
+            press_command(&window, "ctrl-shift-d", platform);
+            press(&window, "u");
+        };
+        let focused = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.focused && n.role == "Button").and_then(|n| n.name);
+        let draft = || ask(&window, |app, cx| (app.message_attached(message_row::MessageFrom::Agent).files().len(), app.agent_message.field.is_focused(cx)));
+        choose();
+        assert_eq!(focused().as_deref(), Some("Remove one.txt"));
+        press(&window, "escape");
+        assert_eq!(draft(), (3, true));
+        choose();
+        press(&window, "tab");
+        assert_eq!(focused().as_deref(), Some("Remove two.txt"));
+        press(&window, "space");
+        assert_eq!(focused().as_deref(), Some("Remove three.txt"));
+        press(&window, "enter");
+        assert_eq!(focused().as_deref(), Some("Remove one.txt"));
+        press(&window, "enter");
+        assert_eq!(draft(), (0, true));
+        assert!(sent(&typed).is_empty());
+        window.close();
+    }
+
+    #[test]
     fn section_keys_leave_plain_control_with_the_shell() {
         let Some(platform) = keys_of_run("command_keys::section_keys_leave_plain_control_with_the_shell") else { return };
         let _lint = olo_kit::lint::Lint::new();
@@ -16005,6 +16060,8 @@ mod command_keys {
         assert_eq!(ask(&window, |app, _| app.tab), MainTab::Agent);
         press_command(&window, "ctrl-shift-9", platform);
         assert!(ask(&window, |app, _| app.helm.active));
+        let choose_host = ask(&window, |app, cx| app.menus(cx).iter().flat_map(|m| m.entries(APP_ID).entries).find(|e| e.command == "host.choose").map(|e| e.enabled));
+        assert_eq!(choose_host, Some(false), "Helm must dim Choose Host when there are no hosts");
         press_command(&window, "ctrl-shift-2", platform);
         assert!(ask(&window, |app, cx| app.menus(cx).iter().any(|m| m.find_action("helm.needs").is_some_and(|a| a.checked))));
         assert!(sent(&typed).is_empty());

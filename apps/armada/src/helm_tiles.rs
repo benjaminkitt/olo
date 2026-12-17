@@ -182,7 +182,25 @@ impl Deck {
         }
     }
 
-    fn jump(&mut self, index: usize, cx: &mut Cx<ArmadaApp>) {
+    pub(super) fn step(&self, by: isize, cx: &Cx<ArmadaApp>) -> Option<usize> {
+        let grid = self.grid?;
+        let i = match self.keys.iter().position(|k| self.focus[k].is_focused(cx)) {
+            Some(i) => i.checked_add_signed(by)?,
+            None => grid.visible(self.left).start,
+        };
+        (i < self.keys.len()).then_some(i)
+    }
+
+    pub(super) fn paused(&self, cx: &Cx<ArmadaApp>) -> Option<&Key> {
+        self.keys.iter().find(|k| self.focus[*k].is_focused(cx) && self.readers.get(*k).is_some_and(|r| r.paused))
+    }
+
+    pub(super) fn resume(&mut self, key: &Key, cx: &mut Cx<ArmadaApp>) {
+        self.readers.remove(key);
+        cx.invalidate();
+    }
+
+    pub(super) fn jump(&mut self, index: usize, cx: &mut Cx<ArmadaApp>) {
         let Some(g) = self.grid else { return };
         let Some(key) = self.keys.get(index) else { return };
         self.focus[key].focus(cx);
@@ -411,8 +429,7 @@ impl Deck {
             let k = key.clone();
             head = head
                 .child(Button::new("Go Live").id(format!("resume-{}", style::key(&key))).on_click(cx.listener(move |app: &mut ArmadaApp, _, cx| {
-                    app.helm.deck.readers.remove(&k);
-                    cx.invalidate();
+                    app.helm.deck.resume(&k, cx);
                 })))
                 .child(div().w(px(m::TIGHT)));
         }
