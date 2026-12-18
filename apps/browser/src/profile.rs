@@ -86,7 +86,7 @@ pub fn engine_directory() -> io::Result<PathBuf> {
 }
 
 impl Profile {
-    pub fn new(private: bool, folder: Arc<Folder>, writers: &mut Writers, watch: Arc<crate::watchdog::Watch>) -> Arc<Self> {
+    pub fn new(private: bool, folder: Arc<Folder>, writers: &mut Writers, watch: Arc<crate::watchdog::Watch>, reports: Arc<crate::downloads::Reports>) -> Arc<Self> {
         let number = next_id();
         let agent = folder.screen.is_some();
         let routes = Arc::new(Mutex::new(Routes::default()));
@@ -126,7 +126,7 @@ impl Profile {
             folder,
             store,
             recent: Default::default(),
-            transfers: Default::default(),
+            transfers: crate::downloads::Transfers::new(number, reports),
             hub: AtomicU32::new(0),
             gpu: AtomicBool::new(false),
             high_resolution: AtomicBool::new(false),

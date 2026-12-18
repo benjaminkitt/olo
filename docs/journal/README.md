@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-18
 
+### A download's notice keeps Show in Tracker after Browser quits
+
+*03:20* — Notifications now shows a finished download in Tracker itself. The button stays on the notice in History after Browser has quit, and it works after the window that downloaded the file has closed. Before, it did nothing once that window had closed.
+
+![A download's notice keeps Show in Tracker after Browser quits](2026-12-18/032010-a-download-s-notice-keeps-show-in-tracker-after-.png)
+
 ### StyledEdit says when a copy wasn’t saved
 
 *01:06* — A name chosen in Save As while StyledEdit was still reading or saving the document was dropped without a word. StyledEdit now shows this alert, and one like it for a name chosen in Export while the document was being read. The alert belongs to the app, so it stays open when the document’s window closes.

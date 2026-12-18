@@ -253,6 +253,14 @@ pub mod hint {
     pub const SHOWN_ONLY: &str = "x-olo-shown-only";
 }
 
+/// The action of a Browser download notice that shows the saved file in
+/// Tracker, and the word its entry in `hint::RUNS` starts with. The
+/// file's whole path follows that word. Notifications shows the file
+/// itself, so these two words are not arguments for Browser's program
+/// as every other entry's are.
+pub const REVEAL_ACTION: &str = "reveal";
+pub const REVEAL: &str = "--reveal";
+
 /// A file as it was when it was found: its device, its number there and
 /// when it was made, in nanoseconds (where the file system doesn't say,
 /// when it was last written: a number is given again once its file is

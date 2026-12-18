@@ -227,7 +227,14 @@ profile. Run the Python programs with the system interpreter.
 
 Run `jato test -p olo-browser --lib profiles_on_one_site -- --ignored`
 to check two profiles at one origin, including private windows, site
-data, bookmarks and erasure. To check an upgrade and a return to an
+data, bookmarks and erasure. It also holds a download open in each
+profile and reads the counts Browser tells Deskbar to show on its
+badge. They are one download, then two, then one when either
+finishes, then none. It then finishes 100 more downloads in one
+profile and chooses Show in Tracker on the other profile's notice.
+That step runs Olo's own Notifications on the test desktop's bus, so
+build it first with `jato build -p olo-notifications`.
+To check an upgrade and a return to an
 older Browser, set `OLO_BROWSER_OLD_ENGINE` and `OLO_BROWSER_OLD_KEY`
 to the staged set and development key from before profiles. The test
 uses a temporary data directory for both versions.
@@ -1100,6 +1107,45 @@ for the short check. It pauses a download, reads the expected size from
 the open transfer in Downloads, checks the resumed bytes and verifies
 that the saved file has no progress marker. It also changes the remote
 file before a resume and interrupts another transfer.
+
+The check also covers a finished download's notice. It runs Olo's
+own Notifications on the test desktop's bus, with a recorder named
+`olo-tracker` beside it, so build Notifications first with
+`jato build -p olo-notifications`. The check downloads a file, opens a
+private window and closes the ordinary one. It then chooses Show in
+Tracker on the notice as an agent does and expects Notifications to
+ask Tracker for the file. It chooses the action again after Browser
+has quit. It also downloads the file in the private window and in an
+agent's Browser, and expects Notifications to hold no notice and no
+path for either. A last step answers on the bus as a service that
+sends the action to Browser, as an older Olo's Notifications does, and
+stands in for a running Tracker. It waits for a third download's
+notice, which shows that Browser has kept the first two notices'
+numbers. It then sends a click and an action of another name for the
+first notice, and Show in Tracker for the second. It expects Tracker
+to hear of the second file first, and of the first file once its own
+Show in Tracker is sent. The helpers are in
+`tools/browser/desktop.py`.
+
+A finished download's notice says which file its Show in Tracker
+shows: the `reveal` action carries `--reveal` and the file's whole
+path in `x-olo-runs`. Notifications shows that file in Tracker itself.
+The button therefore works after the download's window has closed,
+after it was used once and after Browser has quit. A click on the
+notice brings Browser forward.
+
+Notifications keeps that path with the notice. The path is in
+History's file and in the Cleared list's, and `List` and
+`ListArchived` give it to an agent as the notice's `runs`. Before, a
+download's notice held the file's name and size only. A private
+window's downloads and an agent's give no notice, so Notifications
+holds no path for them.
+
+Browser also answers a notification service that sends the action to
+it, as an older Olo's Notifications does. For that it keeps the files
+of up to 100 finished downloads' notices, the latest whose closing it
+has not heard of. It answers `reveal` alone. A click on the notice or
+an action of any other name shows no file.
 
 Browser writes a partial file named `NAME.ID.UUID.download`. Tracker
 shows the final name and kind. When the server gives a total and the

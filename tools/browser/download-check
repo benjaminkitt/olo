@@ -10,6 +10,7 @@ import runpy
 import select
 import shutil
 import statistics
+import tempfile
 import threading
 import time
 from urllib.parse import quote
@@ -20,6 +21,8 @@ until = helpers["until"]
 fixture = runpy.run_path(HERE / "fixture-site")
 SIZE = 32 * 1024 ** 2
 BIG = 10 * 1024 ** 3
+# Ends a broken run. No step is timed against it.
+HANG_GUARD = 75
 
 
 class Transfers(fixture["Site"]):
@@ -55,6 +58,107 @@ class Transfers(fixture["Site"]):
         finally:
             if self.command == "GET" and "Range" not in self.headers:
                 self.server.ended.add(name)
+
+
+def ended(desk):
+    """Close Browser's last window and wait for its process to end."""
+    (window,) = desk.windows()
+    fd = os.pidfd_open(window["pid"])
+    try:
+        assert desk.ipc("close", id=window["id"])["type"] == "ok"
+        assert select.select([fd], [], [], HANG_GUARD)[0], "Browser stayed after its last window closed"
+    finally:
+        os.close(fd)
+
+
+def downloads(desk):
+    folder = desk.directory / "home/Downloads"
+    return set(folder.iterdir()) if folder.is_dir() else set()
+
+
+def new_download(desk, before):
+    """Return the one file Downloads has gained since BEFORE, once no download is still being written."""
+    def finished():
+        files = downloads(desk)
+        done = len(files - before) == 1 and not any(f.name.endswith(".download") for f in files)
+        return next(iter(files - before)) if done else None
+
+    return until(finished, HANG_GUARD)
+
+
+def notice_keeps_its_action(desk, server):
+    """Show in Tracker works after the download's window closed and after Browser quit. A private window's
+    download and an agent's give no notice."""
+    with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as scratch:
+        centre = helpers["Centre"](desk, scratch)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        first = desk.launch(origin + "/transfers")
+        until(lambda: desk.window()["title"].startswith("Observation archive"), 30)
+        until(lambda: desk.control("Reload"))
+        desk.point(74, 235)
+        saved = new_download(desk, set())
+        notice = until(lambda: next(iter(centre.notices()), None), HANG_GUARD)
+        assert [key for key, _ in notice["actions"]] == ["reveal"], notice["actions"]
+        # A private window is another profile. It keeps Browser open after the ordinary profile's
+        # last window has closed. Nothing can read or press its page, so it opens on the file itself.
+        desk.launch("--private", origin + "/download/chart.svg")
+        until(lambda: len(desk.windows()) == 2 and all(map(desk.mapped, desk.windows())), HANG_GUARD)
+        private = new_download(desk, {saved})
+        assert desk.ipc("close", id=first["id"])["type"] == "ok"
+        until(lambda: first["id"] not in [w["id"] for w in desk.windows()], HANG_GUARD)
+        assert centre.reveal(notice, HANG_GUARD) == ["--reveal", str(saved)]
+        print("Show in Tracker worked after the download's window closed and a private window stayed.")
+        ended(desk)
+        assert centre.reveal(centre.notice(notice["summary"], HANG_GUARD), HANG_GUARD) == ["--reveal", str(saved)]
+        print("Show in Tracker worked after Browser quit.")
+        # An agent's Browser is a profile of its own on that agent's screen.
+        desk.launch(origin + "/download/chart.svg", env={"OLO_SCREEN": "survey"})
+        agent = new_download(desk, {saved, private})
+        ended(desk)
+        # Notifications writes its list from a thread of its own. The ordinary download's file
+        # shows that it has written.
+        until(lambda: str(saved) in centre.stored(), HANG_GUARD)
+        held = centre.listed() + centre.stored()
+        assert len(centre.notices()) == 1 and str(saved) in held
+        for file in (private, agent):
+            assert str(file) not in held and file.name not in held, f"Notifications holds {file.name}"
+        print("A private window's download and an agent's gave no notice and left no path with Notifications.")
+
+
+def notice_from_a_plain_service(desk, server):
+    """A service that sends the chosen action to Browser gets the file from Browser, as an older Olo's did.
+    Browser answers Show in Tracker alone."""
+    notices = helpers["Notices"](desk)
+    tracker = helpers["RunningTracker"](desk)
+    origin = f"http://127.0.0.1:{server.server_port}"
+    desk.launch(origin + "/transfers")
+    until(lambda: desk.window()["title"].startswith("Observation archive"), 30)
+    until(lambda: desk.control("Reload"))
+    desk.point(74, 235)
+    chart = new_download(desk, set())
+    desk.navigate(origin + "/download/chart.svg")
+    copy = new_download(desk, {chart})
+    # Browser gives one notice at a time and keeps each notice's number when the service answers.
+    # A third notice has come only after it kept the first two numbers, so it can place an action
+    # sent for either from here on.
+    desk.navigate(origin + "/download/chart.svg")
+    new_download(desk, {chart, copy})
+    until(lambda: len(notices.shown) == 3, HANG_GUARD)
+    first, second, _ = notices.shown
+    # The words Olo's own Notifications goes by are on the notice all the same.
+    assert first["runs"] == {"reveal": ["--reveal", str(chart)]}, first["runs"]
+    # Browser takes what a service sends in the order sent, and Tracker hears of each file in
+    # that order. A click on the first notice and an action of another name ask for nothing, so
+    # the second notice's file is the first that Tracker hears of.
+    notices.choose(first, "default")
+    notices.choose(first, "open")
+    notices.choose(second, "reveal")
+    until(lambda: tracker.asked, HANG_GUARD)
+    assert tracker.asked == [["--reveal", str(copy)]], tracker.asked
+    notices.choose(first, "reveal")
+    until(lambda: len(tracker.asked) > 1, HANG_GUARD)
+    assert tracker.asked[1:] == [["--reveal", str(chart)]], tracker.asked
+    print("Show in Tracker worked through a service that sends the action to Browser, and no other action showed a file.")
 
 
 def verify(file, size, version):
@@ -345,6 +449,10 @@ def main():
             if not args.large:
                 with helpers["private"]() as desk:
                     script_close(desk, server)
+                with helpers["private"]() as desk:
+                    notice_keeps_its_action(desk, server)
+                with helpers["private"]() as desk:
+                    notice_from_a_plain_service(desk, server)
             with helpers["private"]() as desk:
                 try:
                     exercise(desk, server, args.destination, args.large)

@@ -1151,8 +1151,10 @@ impl Notifications {
             // note's life goes on as an action's would: read; and, but for
             // a resident one, closed at its app (told so) and off the screen.
             Dispatch::RunHere => {
+                // (With its key, as a note no longer open is run: what the
+                // centre does itself for one action is never done for another.)
                 if let Some((entry, app, args)) = self.runs_own(id, &key)
-                    && !run_what(entry.as_deref(), &args)
+                    && !act_what(entry.as_deref(), &key, &args)
                 {
                     raise_app(entry.as_deref(), &app);
                 }
@@ -1758,6 +1760,9 @@ const RELAUNCHES: &[(&str, &str, usize)] = &[
 /// run a Delete, nor any action act on another file than the one it
 /// shows.
 pub fn relaunch_for(desktop_entry: Option<&str>, key: &str, args: &[String], file: Option<&str>, file_id: Option<olo_protocol::notifications::FileId>) -> bool {
+    if reveals(desktop_entry, key, args).is_some() {
+        return true;
+    }
     if !relaunch_allowed(desktop_entry, args) {
         return false;
     }
@@ -1771,6 +1776,44 @@ pub fn relaunch_for(desktop_entry: Option<&str>, key: &str, args: &[String], fil
     };
     let (Some(file), Some(id)) = (file, file_id) else { return false };
     args[1] == verb && args[2] == file && olo_protocol::notifications::FileId::parse(&args[3]) == Some(id)
+}
+
+/// The file that a Browser download notice's Show in Tracker action
+/// names (`x-olo-runs`: `--reveal` and the file's whole path), which
+/// Notifications shows in Tracker itself ([`act_what`]). No program of
+/// Browser's is started with the path, because an older Browser would
+/// open it as a page. This holds for that app and that action alone, so
+/// a click never does it and no other app's note can. The path has to be
+/// written out whole: absolute, with no `.` or `..`, no doubled or
+/// closing `/` and no NUL. Tracker is then asked for the file the notice
+/// names and never for another.
+pub fn reveals<'a>(desktop_entry: Option<&str>, key: &str, args: &'a [String]) -> Option<&'a std::path::Path> {
+    use olo_protocol::notifications::{REVEAL, REVEAL_ACTION};
+    use std::path::{Component, Path, PathBuf};
+    let [option, path] = args else { return None };
+    if own_program(desktop_entry) != Some("olo-browser") || key != REVEAL_ACTION || option != REVEAL || path.contains('\0') {
+        return None;
+    }
+    let path = Path::new(path);
+    let whole = path.is_absolute()
+        && path.file_name().is_some()
+        && path.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+        && path.components().collect::<PathBuf>().as_os_str() == path.as_os_str();
+    whole.then_some(path)
+}
+
+/// Shows `path` in Tracker from a thread of its own. A Tracker that is
+/// already running can take seconds to answer, and the windows' thread
+/// does not wait for it.
+fn reveal(path: std::path::PathBuf) {
+    let started = std::thread::Builder::new().name("notifications-reveal".into()).spawn(move || {
+        if let Err(e) = olo_kit::tracker::open(&path) {
+            tracing::warn!("notifications: can't show a download in Tracker: {e}");
+        }
+    });
+    if let Err(e) = started {
+        tracing::warn!("notifications: can't show a download in Tracker: {e}");
+    }
 }
 
 /// What Screenshot's action `key` is called, whatever a note calls it
@@ -1811,8 +1854,13 @@ pub fn show_what(desktop_entry: Option<&str>, show: &[String]) -> bool {
 }
 
 /// Action `key`'s `args` started: a click's as a click (`show_what`), any
-/// other's as an action (`run_what`).
+/// other's as an action (`run_what`). A Browser download notice's Show
+/// in Tracker is done here instead ([`reveals`]).
 pub fn act_what(desktop_entry: Option<&str>, key: &str, args: &[String]) -> bool {
+    if let Some(path) = reveals(desktop_entry, key, args) {
+        reveal(path.to_owned());
+        return true;
+    }
     if key == "default" { show_what(desktop_entry, args) } else { run_what(desktop_entry, args) }
 }
 
@@ -2590,6 +2638,29 @@ mod tests {
         // A click is an Open, whatever asks it.
         assert!(!show_what(Some("olo-screenshot"), &saved("delete")));
         assert!(!act_what(Some("olo-screenshot"), "default", &saved("delete")));
+    }
+
+    /// A Browser download notice read back from History keeps its Show in Tracker for its own file. The
+    /// same words under another action, as a click, for another app or with a path that isn't whole are
+    /// dropped, whoever wrote the file.
+    #[test]
+    fn a_kept_download_notice_shows_only_its_file() {
+        let dir = crate::test_dir::new("notes-reveal-test-");
+        let words = |path: &str| vec!["--reveal".to_owned(), path.to_owned()];
+        let file = "/home/a/Downloads/chart.html";
+        let kept = Entry { desktop_entry: Some("olo-browser".into()), runs: vec![("reveal".into(), words(file))], ..unread(4, 100) };
+        let renamed = Entry { id: 5, uid: 0, runs: vec![("open".into(), words(file))], ..kept.clone() };
+        let clicked = Entry { id: 6, uid: 0, show: words(file), runs: Vec::new(), ..kept.clone() };
+        let others = Entry { id: 7, uid: 0, desktop_entry: Some("olo-terminal".into()), ..kept.clone() };
+        let elsewhere = Entry { id: 8, uid: 0, runs: vec![("reveal".into(), words("/home/a/Downloads/../.ssh/id"))], ..kept.clone() };
+        let path = dir.path().join("history.json");
+        std::fs::write(&path, serde_json::to_string(&vec![kept, renamed, clicked, others, elsewhere]).unwrap()).unwrap();
+        let h = History::load(Some(path));
+        assert_eq!(h.entries[0].runs_for("reveal"), Some(&words(file)[..]));
+        assert_eq!(reveals(h.entries[0].desktop_entry.as_deref(), "reveal", &h.entries[0].runs[0].1), Some(std::path::Path::new(file)));
+        for e in &h.entries[1..] {
+            assert!(e.runs.is_empty() && e.show.is_empty(), "note {} kept {:?} {:?}", e.id, e.runs, e.show);
+        }
     }
 
     /// After a put-away an app's new banners wait out its hold, then come up (another app's don't wait); a

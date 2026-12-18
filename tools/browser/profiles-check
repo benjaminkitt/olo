@@ -12,12 +12,35 @@ import select
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 
 HERE = Path(__file__).resolve().parent
 desktop = runpy.run_path(HERE / "desktop.py")
 until = desktop["until"]
 fixture = runpy.run_path(HERE / "fixture-site")
+# Ends a broken run. No step is timed against it.
+HANG_GUARD = 75
+# A held download sends this much of its megabyte and waits.
+HELD, PART = 1024 ** 2, 64 * 1024
+# Finished downloads in one profile between another profile's notice and the choice of its action.
+BATCH = 100
+# Each download starts once Notifications lists the notice of the one before. A page that starts
+# a download while Browser is still taking its last one loses that one.
+BATCH_PAGE = b"""<!doctype html><title>Batch</title><body><script>
+let sheet = 0
+async function next() {
+    if (sheet == %d) return
+    const link = document.createElement('a')
+    link.href = '/sheet/' + sheet
+    link.download = ''
+    document.body.append(link)
+    link.click()
+    await fetch('/taken/' + sheet++)
+    next()
+}
+next()
+</script>""" % BATCH
 
 PAGE = b"""<!doctype html><meta charset=utf-8>
 <link rel=icon href="data:,">
@@ -78,8 +101,59 @@ class Station(fixture["Site"]):
             self.send(b"", headers={"Cache-Control": "no-store"})
         elif self.path.startswith(("/save/", "/read/")):
             self.send(PAGE, headers={"Cache-Control": "no-store"})
+        elif self.path.startswith("/held/"):
+            # The download stays under way until the check lets it finish.
+            name = self.path.removeprefix("/held/")
+            self.send_response(200)
+            self.send_header("Content-Disposition", f'attachment; filename="{name}.dat"')
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(HELD))
+            self.end_headers()
+            self.wfile.write(bytes(PART))
+            self.wfile.flush()
+            if self.server.finish[name].wait(HANG_GUARD):
+                self.wfile.write(bytes(HELD - PART))
+        elif self.path == "/batch":
+            self.send(BATCH_PAGE, headers={"Cache-Control": "no-store"})
+        elif self.path.startswith("/sheet/"):
+            name = self.path.removeprefix("/sheet/")
+            self.send(b"reading\n", "application/octet-stream",
+                      {"Content-Disposition": f'attachment; filename="sheet-{name}.dat"', "Cache-Control": "no-store"})
+        elif self.path.startswith("/taken/"):
+            self.server.taken(f"sheet-{self.path.removeprefix('/taken/')}.dat")
+            self.send(b"", headers={"Cache-Control": "no-store"})
         else:
             super().do_GET()
+
+
+class Badge:
+    """Read what Browser tells Deskbar to show on its one badge."""
+
+    def __init__(self, desk):
+        self.bus = desk.bus()
+        self.shown, self.read = [], 0
+        self.bus.signal_subscribe(None, "com.canonical.Unity.LauncherEntry", "Update", None, None, 0, self.update)
+
+    def update(self, bus, sender, path, interface, member, params):
+        app, named = params.unpack()
+        # Deskbar keeps a badge for each app, so another app's update is not Browser's.
+        if app == "application://olo-browser.desktop":
+            count = named.get("count", 0) if named.get("count-visible") else 0
+            self.shown.append((count, round(named["progress"] * 1000) if named.get("progress-visible") else None))
+
+    def reach(self, count, thousandths=None, passing=()):
+        """Wait for the badge to show COUNT downloads. Any count on the way that is not in PASSING is a fault."""
+        def reached():
+            while self.read < len(self.shown):
+                seen = self.shown[self.read]
+                self.read += 1
+                if seen[0] != count and seen[0] not in passing:
+                    raise AssertionError(f"Browser's badge showed {seen[0]} downloads on the way to {count}")
+                if seen == (count, thousandths):
+                    return True
+            return False
+
+        until(reached, HANG_GUARD)
 
 
 def digest(root):
@@ -104,7 +178,7 @@ def quit_browser(desk):
         os.close(fd)
 
 
-def check(desk, server, data, phase):
+def check(desk, server, data, phase, scratch):
     base = f"http://127.0.0.1:{server.server_port}"
     root = data / "olo/Browser"
     env = {"XDG_DATA_HOME": str(data)}
@@ -196,6 +270,9 @@ def check(desk, server, data, phase):
         state.write_text(json.dumps(digest(a)))
         return
     assert phase == "together" and len(profiles) == 3
+    # Olo's own Notifications takes the notices, with a Tracker beside it that writes down what
+    # it is asked.
+    centre = desktop["Centre"](desk, scratch)
     desk.launch(env=env)
     desk.drawn()
     assert {p.name for p in a.iterdir()} == {"Identity"}
@@ -248,6 +325,38 @@ def check(desk, server, data, phase):
     assert all(tag != '"Aster"' for _, tag in server.maps[1:-1]), server.maps
     print("Map validators", server.maps)
 
+    # Deskbar has one badge for Browser, so two profiles' downloads count together. Each part
+    # is a sixteenth of its megabyte, which the badge rounds to 63 thousandths.
+    badge = Badge(desk)
+    part = (1000 * PART + HELD // 2) // HELD
+    desk.navigate(base + "/held/aster")
+    badge.reach(1, part)
+    assert desk.ipc("activate", id=two["id"])["type"] == "ok"
+    desk.wait_title("BirchAgain")
+    desk.navigate(base + "/held/birch")
+    badge.reach(2, part)
+    # One profile's download finishes. The other profile's stays on the badge.
+    server.finish["birch"].set()
+    badge.reach(1, part, passing=(2,))
+    server.finish["aster"].set()
+    badge.reach(0, passing=(1,))
+    print("The badge counted both profiles' downloads, then one, then none.")
+
+    # A notice keeps its Show in Tracker however many downloads finish after it in another profile.
+    notice = centre.notice("aster.dat", HANG_GUARD)
+    server.taken = lambda name: centre.notice(name, HANG_GUARD)
+    desk.navigate(base + "/batch")
+    try:
+        centre.notice(f"sheet-{BATCH - 1}.dat", HANG_GUARD)
+    except TimeoutError:
+        given = sum(n["summary"].startswith("sheet-") for n in centre.notices())
+        raise AssertionError(f"{given} of {BATCH} downloads gave a notice") from None
+    saved = desk.directory / "home/Downloads/aster.dat"
+    assert centre.reveal(notice, HANG_GUARD) == ["--reveal", str(saved)]
+    print(f"Show in Tracker worked for one profile's download after {BATCH} more finished in the other.")
+    assert desk.ipc("activate", id=one["id"])["type"] == "ok"
+    desk.wait_title("First")
+
     for profile, label in [(first, "PrivateA"), (second, "PrivateB")]:
         desk.launch("--private", "--profile", profile, base + "/save/" + label, env=env)
         report("save", label)
@@ -271,6 +380,8 @@ if __name__ == "__main__":
         server.reports = defaultdict(list)
         server.maps = []
         server.legends = []
+        server.finish = defaultdict(threading.Event)
+        server.taken = lambda name: None
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        with desktop["private"]() as desk:
-            check(desk, server, data, sys.argv[2])
+        with desktop["private"]() as desk, tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as scratch:
+            check(desk, server, data, sys.argv[2], scratch)

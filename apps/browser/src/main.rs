@@ -102,6 +102,7 @@ struct Application {
     videos: media::Scheduler,
     watch: Arc<watchdog::Watch>,
     profiles: BTreeMap<(Id, bool), Weak<Profile>>,
+    downloads: Arc<downloads::Reports>,
     writers: session::Writers,
     moves: launch::Moves,
     windows: BTreeMap<u64, WindowHandle<Browser>>,
@@ -119,7 +120,7 @@ impl Application {
         if let Some(owner) = slot.upgrade() {
             return owner;
         }
-        let owner = Profile::new(private, folder, &mut self.writers, self.watch.clone());
+        let owner = Profile::new(private, folder, &mut self.writers, self.watch.clone(), self.downloads.clone());
         *slot = Arc::downgrade(&owner);
         owner
     }
@@ -1053,6 +1054,7 @@ fn run() -> std::io::Result<()> {
             videos: media::Scheduler::default(),
             watch: Arc::default(),
             profiles: BTreeMap::new(),
+            downloads: Arc::default(),
             writers: session::Writers::default(),
             moves: launch::Moves::watch(),
             windows: BTreeMap::new(),

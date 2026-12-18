@@ -155,6 +155,48 @@ Each note: what to do, then why (what happened), then how to apply it.
   process in that test's Browser tree before closing the window.
   [The cache lock check](../tools/browser/cache-lock-check) waits for
   those descriptors to become readable before locking `INDEX.db`.
+- **Browser's download notices and badge belong to the app, not to a
+  profile.** The app holds each profile weakly, and a profile goes
+  with its last window. What has to outlive a window lives in one
+  worker for the app (`apps/browser/src/downloads.rs`): the notifier
+  and the count Deskbar shows on Browser's one badge. Each profile
+  posts its own downloads under its own key and the worker publishes
+  the sum. A private window is a profile of its own. While each
+  profile had its own worker, closing the ordinary window beside a
+  private one dropped the notifier, and nobody heard the notice's
+  action (2026-12-18).
+- **A notice's action that needs nothing of the running app is done
+  by Notifications, not by a list in the app.** Browser's notice says
+  which file Show in Tracker shows (`x-olo-runs`: `--reveal` and the
+  path), and Notifications shows it through Tracker
+  (`reveals` in `apps/notifications/src/main.rs`). A list of files in
+  Browser could not be right. Notifications reports no close for a
+  banner that times out and stays in History, for a snoozed notice,
+  or for one that newer notices push out to Cleared. The kit reports
+  nothing for a notice the service never took. Closing a notice from
+  the app loses a click made a moment before, because the kit forgets
+  the notice's number at `NotificationClosed` and drops the late
+  action. Browser keeps the files of its latest 100 notices only to
+  answer a service that sends the action to the app, as an older
+  Olo's Notifications does.
+- **To test what a notice does, run Olo's own Notifications on the
+  test desktop's bus** (`olo-notifications --bus ADDRESS`; `Centre` in
+  `tools/browser/desktop.py`). It has an agent's interface on the same
+  bus name (`List`, `Invoke`), and it lists a notice only once it has
+  taken it. `find_program` looks beside the running program before
+  `PATH`, so a recorder named `olo-tracker` has to sit in the folder
+  Notifications runs from. A hard link to the built program gives it
+  such a folder, and a symbolic link does not. `Notices` in the same
+  file stands in for a service that only sends `ActionInvoked`. To
+  check that an action asks Tracker for nothing, stand in for a
+  running Tracker (`RunningTracker`). A program asks the running copy
+  before it starts one and waits for its answer, so the requests
+  arrive in the order they were made. A recorder started for each
+  request cannot show that order. A page that starts a download while
+  Browser is still taking its last one loses that one. To finish many
+  in a check, a script clicks an `<a download>` link for each after
+  Notifications lists the notice for the one before (`BATCH_PAGE` in
+  `tools/browser/profiles-check`).
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

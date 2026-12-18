@@ -27596,8 +27596,17 @@ as that verb says; a note with no file of its own keeps none. And as
 any program on the bus may send a note that says it's an Olo app's,
 the program started makes sure of what it's asked to act on
 (Screenshot acts only on the very file that save made, by its
-receipt). At most 16 actions, 32 arguments each, 4 KB an argument
-(`RUNS_MOST`), at most 64 of a hint's entries looked at, 64 bytes a
+receipt). One entry is not for its app's program. A Browser download
+notice gives its `reveal` action the word `--reveal` and the saved
+file's whole path, and the centre shows that file in Tracker itself
+(`reveals`, `act_what`) from a thread of its own, because a running
+Tracker can take seconds to answer. Browser's program is never started
+with the path: an older `olo-browser` would open it as a page. The
+centre takes this form from Browser's notes for that action alone,
+never for a click, and only with a path written out whole (absolute,
+no `.` or `..`, no doubled or closing `/`). At most 16 actions, 32
+arguments each, 4 KB an argument (`RUNS_MOST`), at most 64 of a
+hint's entries looked at, 64 bytes a
 key, each looked at where it lies in the message before anything's
 copied, the actions it may run indexed once.
 (A note whose banner timed out stayed open at an app that had quit,
